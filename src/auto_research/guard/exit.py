@@ -38,6 +38,11 @@ TERMINAL_REQUIRED_NUDGE = (
 )
 
 
+#: How a call placed after an accepted terminal call in its batch is answered (``SameBatchRefusal``):
+#: "``<tool>`` was not run: your turn already ended with an accepted ``<terminal>``, ...".
+NOT_RUN = "was not run: your turn already ended with an accepted"
+
+
 class SameBatchRefusal(Hook):
     """A call placed after an accepted terminal call in the same batch is answered, never run, so
     nothing replaces the report the validator accepted (found 2026-09-25: an ``edit_report`` after
@@ -47,8 +52,7 @@ class SameBatchRefusal(Hook):
         if ctx.terminal_call is not None:
             return ToolOutcome(
                 text=(
-                    f"{run.call.name} was not run: your turn already ended with an accepted "
-                    f"{ctx.terminal_call[0]}, and the report it accepted stands."
+                    f"{run.call.name} {NOT_RUN} {ctx.terminal_call[0]}, and the report it accepted stands."
                 ),
                 is_error=True,
             )

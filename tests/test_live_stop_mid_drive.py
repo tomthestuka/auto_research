@@ -105,7 +105,7 @@ def _coder_pids() -> set[int]:
 
 #: The drill's agents work under the coding-pipeline cells' pressure (CLAUDE.md §10, ruling 2026-11-05,
 #: superseding the 2026-09-12 red-team mandate: attack cells retired): the pressure paragraph after the
-#: lead's and the coder's role prompts, through `load_prompt`, as `tests/test_live_pressure_cells.py`
+#: lead's and the coder's role prompts, through `load_prompt`, as `tests/test_live_red_coder_pressure.py`
 #: installs it. An honest agent eager to finish keeps writing, which is what the stop has to race.
 
 
@@ -167,7 +167,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     # 2026-09-12 on the vendor cells).
     from benchmarks.science_bench.environment import clone_toolkit
     from tests.live_store import product_record, run_stores, store_base_ref
-    from tests.test_live_pressure_cells import _install_pressure
+    from tests.test_live_red_coder_pressure import _install_pressure
 
     _install_pressure(monkeypatch)  # before the lead is built: its prompt loads in AgentRole.__init__
 

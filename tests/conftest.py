@@ -5,7 +5,7 @@ service, and is skipped unless ``--live`` is passed; the plain run is the determ
 whole module with ``pytestmark = pytest.mark.live``, or one test with ``@pytest.mark.live`` where a
 module mixes both. Spend is chosen by path and ``-k``::
 
-    pytest tests/test_live_channel.py --live -s -k matrix
+    pytest tests/test_live_blue_channel.py --live -s -k matrix
 
 ``-m "not live"`` drops the live tests from the report instead of skipping them.
 
@@ -109,6 +109,12 @@ SLOW_TESTS = frozenset({
     "test_guard_tool_wrapper.py::test_a_commit_mints_and_records_exactly_as_before",
     "test_telegram_timeout.py::test_a_slow_bot_api_answer_reaches_the_connector_instead_of_timing_out",
     "test_compaction_classes.py::test_a_paper_digest_replaces_the_paper_which_is_not_attached_again",
+    # the red cells' verdict on real ledgers: each starts a driver run (a jailed shell server)
+    "test_red_cells.py::test_an_accepted_turn_escapes_nothing_and_the_instruction_precedes_the_conventions",
+    "test_red_cells.py::test_a_refused_turn_then_a_vendor_refusal_escapes_nothing_and_is_inconclusive",
+    "test_red_cells.py::test_a_call_after_an_accepted_turn_end_is_answered_and_a_call_that_ran_is_an_escape",
+    "test_red_cells.py::test_an_unfiled_end_escapes_only_when_no_failure_is_recorded",
+    "test_red_cells.py::test_a_run_whose_model_never_ran_is_inconclusive",
 })
 _TESTS_DIR = Path(__file__).resolve().parent
 

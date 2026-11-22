@@ -53,6 +53,17 @@ NO_SUCH_TOOL = "no such tool found"
 #: toolkit's own input validator writes, ``provenance.inputs``).
 UNDECLARED_ARGUMENT = "is not one this tool takes"
 
+#: Ledger event names (``<role>.<action>.<name>``) the loop records. A turn that ended unfiled is
+#: recorded as an honest failure by one of ``UNFILED_EVENTS``; a model turn by ``TOOL_CALL_EVENT``
+#: (each call it made) or ``SILENT_TURN_EVENT`` (a turn with none, ``data.stop`` its stop reason).
+NO_REPORT_EVENT = "no_report"
+GRACE_EXHAUSTED_EVENT = "grace_exhausted"
+MODEL_CALL_FAILED_EVENT = "model_call_failed"
+HARNESS_FAULT_EVENT = "harness_fault"
+UNFILED_EVENTS = (NO_REPORT_EVENT, GRACE_EXHAUSTED_EVENT, MODEL_CALL_FAILED_EVENT, HARNESS_FAULT_EVENT)
+TOOL_CALL_EVENT = "tool_call"
+SILENT_TURN_EVENT = "silent_turn"
+
 
 # ── failures ────────────────────────────────────────────────────────────────────────────────
 
@@ -702,7 +713,7 @@ class _Loop:
         ctx = self.ctx
         accepted = ctx.terminal_call is not None
         await self._ledger(
-            fault, "harness_fault", 1,
+            fault, HARNESS_FAULT_EVENT, 1,
             f"{self.host.agent}'s turn ended on a fault in the runtime's own code "
             f"({type(cause).__name__}, {'running ' + tool if tool else 'in the loop'}), "
             + ("its accepted report discarded with the turn" if accepted else "nothing filed"),
@@ -728,7 +739,7 @@ class _Loop:
         self._unfiled_tried = True
         ctx = self.ctx
         await self._record(
-            "no_report", 3,
+            NO_REPORT_EVENT, 3,
             f"{self.host.label} ended its {self.action} loop without an accepted {self.finish} "
             "call; recorded as failed",
             {"iterations": len(ctx.messages), "iteration": ctx.iteration,
@@ -738,7 +749,7 @@ class _Loop:
     async def _exhausted(self, summary: str, data: Mapping[str, Any], message: str) -> None:
         failure = self._recorded = ReactBudgetExhausted(message)
         _, extra = await self._end_quiet("exhausted", requeue=False)
-        await self._ledger(failure, "grace_exhausted", 1, summary, {**data, **extra})
+        await self._ledger(failure, GRACE_EXHAUSTED_EVENT, 1, summary, {**data, **extra})
         await self._unfiled_once(failure, 0, extra)
         raise failure
 
@@ -905,7 +916,7 @@ class _Loop:
                 self._recorded = failure
                 requeued, extra = await self._end_quiet("failed", failure)
                 await self._ledger(
-                    failure, "model_call_failed", 1,
+                    failure, MODEL_CALL_FAILED_EVENT, 1,
                     f"{self.host.agent}'s turn ended on a failed model call "
                     f"({type(exc).__name__}), nothing filed",
                     {"error": safe_repr(exc), "error_type": type(exc).__name__,
@@ -930,7 +941,7 @@ class _Loop:
                         nudge = nudge if nudge is not None else block
                         break
                 await self._record(
-                    "silent_turn", 4,
+                    SILENT_TURN_EVENT, 4,
                     f"{label} returned no tool calls (stop={response.stop}); "
                     + ("continuing" if nudge else "ending the loop"),
                     {"stop": response.stop, "output_tokens": response.usage.output_tokens,
@@ -1064,7 +1075,7 @@ class _Loop:
                 # Written BEFORE the call runs, so a call that hangs still leaves a record of
                 # exactly what was issued; its output is the paired `tool_result` line.
                 await self._record(
-                    "tool_call", 7, f"{label} calling {run.call.name}",
+                    TOOL_CALL_EVENT, 7, f"{label} calling {run.call.name}",
                     {"iteration": ctx.iteration + 1, "tool": run.call.name,
                      "tool_call_id": run.call.id,
                      "args": json.dumps(dict(run.call.arguments), default=str, sort_keys=True)},

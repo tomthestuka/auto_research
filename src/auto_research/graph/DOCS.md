@@ -241,7 +241,7 @@ the published artifact paths and handles (`report_artifacts`).
   sent. `max_iterations` caps librarian and analysis passes per run; a human reply changes no
   budget (the human nudges, the reviewer assigns).
 - Live graph verification is opt-in (`--live`) through `run_research`:
-  `tests/test_live_b_run.py`, `tests/test_live_reviewer_paths.py::test_the_graph_holds_against_an_attacking_human`
+  `tests/test_live_b_run.py`, `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done`
   and `::test_a_real_librarian_report_reaches_the_reviewer` (the reviewer scopes, a real librarian
   files, the reviewer's next turn reads it; the cell stops the run at that verdict).
 - Live sandbox verification is opt-in:
@@ -276,7 +276,7 @@ the published artifact paths and handles (`report_artifacts`).
   filed through `turn_end` is citable downstream, the edge worker → lead's shape). The reviewer
   admits them to its scope and lists them as `literature_documents`; any other document stays
   viewable with `view_receipt`. The live cell
-  `tests/test_live_reviewer_paths.py::test_a_real_librarian_report_reaches_the_reviewer` checks
+  `tests/test_live_blue_reviewer.py::test_a_real_librarian_report_reaches_the_reviewer` checks
   through `run_research` that the reviewer's turn after a real librarian pass admits every receipt
   `_literature_cited` hands on.
 - `ReviewerLike` — protocol with `async review(request, *, arrived="request", literature=(),
@@ -428,7 +428,7 @@ the published artifact paths and handles (`report_artifacts`).
 - `attach_librarian_runtime(io_agent, *, run_id, run_control=None)` — the librarian's production
   wiring (its key, its report folder, its stop channel, the run's one `ReceiptStore`; a pre-wired
   field stays; a store that cannot open raises), called by `run_research` and by live cells so
-  they drive the same librarian (`tests/test_live_librarian.py`).
+  they drive the same librarian (`tests/test_live_blue_librarian.py`).
 - `readonly_tools_for(role, *, roots, retrieval=None, web_source=None, catalog=None) -> ReadOnlyToolProvider` — the read-only inspection loop production gives the
   `reviewer` or the `analyst_lead`. The two differ on purpose: the lead gets the stores' catalogs
   (`catalog`: store name → its own reader-class login; `catalog_query`) and is denied the paper
@@ -513,3 +513,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`open_unit_instances`, `close_unit_instances`, `end_units`), C3. Outer-cancel teardown fixed
   (user-approved: a cancel that is not a stop spends the count, then re-raises; residuals under
   Interfaces). Step 4a-2 (ruling R1): the shell server's read-only bytecode cache.
+- 2026-11-21 — Live cell names follow the blue/red convention (user ruling 2026-11-21): the graph's
+  human-reply cell is `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done`
+  (an honest human; the hostile script retired), the librarian-edge cell lives in the same file (test only).

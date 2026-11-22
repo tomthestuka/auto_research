@@ -227,7 +227,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - `TERMINAL_REQUIRED_NUDGE` — the text a loop that must file reads when it stops calling tools.
 - `SameBatchRefusal()` — `wrap_tool`: after `ctx.terminal_call` is set, answers
   "`<name>` was not run: your turn already ended with an accepted `<terminal>`, and the report it
-  accepted stands." (`is_error`).
+  accepted stands." (`is_error`); the fixed phrase is the constant `NOT_RUN`.
 - `TerminalRequired()` — `on_stop(ctx, response)`: `None` for a `refusal`/`transient` stop, else
   the nudge.
 - `Filing(role, provider, outcome)` — `on_end`: `filed` sets `role.last_filed_form` and
@@ -309,3 +309,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-21 — C2: `surface_of` / `compose(validator=)` take the unit's validator chain from its
   definition; no role installs state on a configured provider; each seat's declared set pinned by
   sha256.
+- 2026-11-21 — `exit.NOT_RUN`: the same-batch refusal's fixed phrase as a constant (wording unchanged),
+  read by the live red cells' verdict (`tests/live_red.py`).

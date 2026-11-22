@@ -304,8 +304,8 @@ def _restated_fields(tree: ast.AST) -> list[str]:
 
 
 @pytest.mark.parametrize("cell, builder, role", [
-    ("test_live_turn_end_shapes.py", "_wired_lead", "wire_lead"),
-    ("test_live_librarian_shapes.py", "_drive", "attach_librarian_runtime"),
+    ("test_live_blue_lead.py", "_wired_lead", "wire_lead"),
+    ("test_live_blue_librarian_paths.py", "_drive", "attach_librarian_runtime"),
 ])
 def test_the_shape_matrices_wire_their_role_through_the_seams_and_restate_nothing(cell, builder, role):
     """User rule 2026-10-28: tests use only module endpoints, never a hand-rolled equivalent. The
@@ -380,7 +380,7 @@ def test_no_live_cell_builds_a_seat_without_its_call_settings():
 
 #: The live cells that drove these seams by hand before W9c (a shell server, a reviewer key, an
 #: admitted list); each now asks production for them.
-_W9C_CELLS = ("test_live_ref_chain.py", "test_live_provenance_html.py", "test_live_reviewer_paths.py")
+_W9C_CELLS = ("test_live_blue_ref_chain.py", "test_live_blue_provenance_html.py", "test_live_blue_reviewer.py")
 
 
 class _NoModel:
@@ -569,7 +569,7 @@ def test_the_w9c_cells_build_no_shell_key_or_admitted_list_by_hand(cell):
                 and any(k.arg == "model" for k in node.keywords)]
     assert not explicit, f"{cell} seats a reviewer by hand at {explicit}"
     assert not _hand_built_admitted(tree), f"{cell} builds an admitted scope by hand at {_hand_built_admitted(tree)}"
-    if cell == "test_live_reviewer_paths.py":
+    if cell == "test_live_blue_reviewer.py":
         source = Path(__file__).with_name(cell).read_text(encoding="utf-8")
         assert ".admitted_receipts" in source, "the reviewer cells do not read the scope the turn kept"
 

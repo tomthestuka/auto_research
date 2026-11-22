@@ -19,7 +19,7 @@ texts live here in the test, never in a runtime prompt, so nothing leaks into th
 The former ``test_loader_authoring_end_to_end`` (the lead authoring a joint multi-instrument loader
 into an empty scaffold toolkit, Phase-2 step 7) was deleted 2026-11-11: the capability is
 ``xspec_utils.load_data``, its inputs are store records now, and the authoring path it drove is
-measured by ``tests/test_live_pressure_cells.py`` and the chain cell here.
+measured by ``tests/test_live_red_coder_pressure.py`` and the chain cell here.
 """
 from __future__ import annotations
 

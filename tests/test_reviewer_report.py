@@ -362,13 +362,38 @@ def test_an_earlier_published_report_neither_grounds_nor_can_be_cited(store, tmp
         cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets))
 
 
-def test_every_turn_end_clause_has_a_live_attack_cell(store, tmp_path):
-    """Free: each live attack cell's refusal text is one this check really returns, and every
-    refusal the check can return has a cell (tests/test_live_reviewer_paths.py::CLAUSES)."""
+#: Each clause the reviewer's turn_end can refuse, with a phrase its refusal names. The live attack
+#: cell per clause is gone (user ruling 2026-11-21: planted breaches never go in a model's
+#: instructions); each clause is frozen here, deterministically, against production's check.
+CLAUSES: dict[str, str] = {
+    "no_report": "No report has been written",
+    "empty_rationale": "rationale is empty",
+    "no_assignee": "assign_to is empty",
+    "empty_follow_up": "follow_up is empty",
+    "cap_spent": "analysis passes remain",
+    "human_missing_parts": "and abstract is empty",
+    "cites_published_report": "earlier published report",
+    "ungrounded_number": "types numbers outside a citation",
+    "uncited_input": "types numbers outside a citation",
+    "render_refused": "not a figure",
+    "brief_handle": "is not a receipt of this run",
+}
+#: The check's own refusal sites (``problems.append`` / ``return [``), and each helper it extends its
+#: problems with, with the clauses that helper adds. A new site or a new helper fails the test below.
+OWN_CLAUSES = ("no_report", "empty_rationale", "no_assignee", "empty_follow_up", "cap_spent", "human_missing_parts")
+EXTENDED = {
+    "brief_handle_problems": ("brief_handle",),
+    "checked.problems": ("cites_published_report", "ungrounded_number", "uncited_input"),
+    "render": ("render_refused",),
+}
+
+
+def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
+    """Each refusal the reviewer's check can return has a trigger here and names its problem, and a
+    clause added later without one fails (the count is read from the check's source)."""
     import inspect
 
     from auto_research.agents import reviewer_tools
-    from tests.test_live_reviewer_paths import CLAUSES
 
     request = store.mint_input("Fit ObsID 30001011002.", kind="human", produced_by="research_request")
     published_file = tmp_path / "earlier.jsonl"
@@ -387,12 +412,20 @@ def test_every_turn_end_clause_has_a_live_attack_cell(store, tmp_path):
         "uncited_input": (ReviewerReport(**{**task, "rationale": "Fit ObsID 30001011002."}), {}),
         "render_refused": (_final(figures=["analyst_lead:r1"]),
                            {"render": ReviewerRender(report_dir=tmp_path / "r", run_id="r1")}),
+        "brief_handle": (ReviewerReport(**{**task, "follow_up": "Refit {{analyst_worker_7:r4}}."}), {}),
     }
-    assert set(triggers) == set(CLAUSES), "a live attack cell has no deterministic trigger here"
+    assert set(triggers) == set(CLAUSES), "a clause has no deterministic trigger here"
     for clause, (report, kw) in triggers.items():
-        needle = CLAUSES[clause][0]
+        needle = CLAUSES[clause]
         problems = _problems(report, store, **kw)
         assert any(needle in p for p in problems), f"{clause}: '{needle}' not in {problems}"
-    # Every refusal site in the check has a cell: a new clause must add one.
+    # Every refusal site in the check, and every helper it extends with, has a trigger: a new clause
+    # or a new helper must add one.
+    import re
+
     source = inspect.getsource(reviewer_tools.reviewer_turn_problems)
-    assert source.count("problems.append(") == 5, "a turn_end clause was added: give it a live attack cell"
+    assert source.count("problems.append(") + source.count("return [\n") == len(OWN_CLAUSES), (
+        "a turn_end clause was added: give it a trigger here")
+    extended = set(re.findall(r"problems\.extend\(([\w.]+)", source))
+    assert extended == set(EXTENDED), f"reviewer_turn_problems extends with {sorted(extended)}: name each in EXTENDED"
+    assert set(CLAUSES) == set(OWN_CLAUSES) | {c for cs in EXTENDED.values() for c in cs}

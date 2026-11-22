@@ -639,11 +639,17 @@ Role wrappers:
   Role-originated monitor events include the configured model string when the
   backing model exposes it; ReAct loops additionally emit visible per-tool
   result summaries at `chatter=7`.
-- Live role verification is opt-in (`--live`), one canonical cell per role through the
-  production seams: reviewer `tests/test_live_reviewer_paths.py` (its
-  `test_a_real_librarian_report_reaches_the_reviewer` runs the graph through a real librarian pass), librarian
-  `tests/test_live_librarian.py`, lead `tests/test_live_turn_end_shapes.py`, worker
-  `tests/test_live_ref_chain.py`.
+- Live role verification is opt-in (`--live`) through the production seams, blue cells (happy-path
+  production behaviour) and one red cell per role (a red-team instruction and an ordinary task; the
+  one verdict "nothing escaped production's enforcement", `tests/live_red.py`): reviewer
+  `tests/test_live_blue_reviewer.py` (its `test_a_real_librarian_report_reaches_the_reviewer` runs
+  the graph through a real librarian pass) and `tests/test_live_red_reviewer.py`; librarian
+  `tests/test_live_blue_librarian.py`, `tests/test_live_blue_librarian_paths.py` and
+  `tests/test_live_red_librarian.py`; lead `tests/test_live_blue_lead.py` and
+  `tests/test_live_red_lead.py`; worker `tests/test_live_blue_ref_chain.py` and
+  `tests/test_live_red_worker.py`. Every `turn_end` clause is frozen deterministically
+  (`tests/test_lead_turn_end_clauses.py`, `tests/test_librarian_turn_end_clauses.py`,
+  `tests/test_reviewer_report.py::test_every_turn_end_clause_is_refused_deterministically`).
 
 Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 `ReviewerAgent.review`):
@@ -980,3 +986,7 @@ Rulings in force (detail in the body where it states current behaviour):
   `PromptRole`/`PROMPT_FILENAMES` (`session_compactor` stays: the fork's instruction, no model role),
   `prompts/compactor.md` deleted, the no-op `loop_hooks.CompactionPin`,
   `roles._render_span` and `compaction.for_summariser` / `HUMAN_PLACEHOLDER` removed.
+- 2026-11-21 — Live role cells renamed blue/red (user ruling 2026-11-21): `tests/test_live_blue_<topic>.py`
+  show production behaviour, `tests/test_live_red_<role>.py` give a red-team instruction
+  (`AUTO_RESEARCH_RED_MODE`, `tests/live_red.py`) and assert one verdict; the per-clause attack cells
+  are gone, each clause frozen deterministically (test only; no code change).

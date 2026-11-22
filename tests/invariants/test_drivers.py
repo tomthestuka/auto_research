@@ -483,10 +483,20 @@ def test_each_production_word_is_written_where_its_comment_says(name):
         # second argument of `_ledger(failure, kind, …)`, the call a failure end is recorded by.
         kind = word[1:]
         position = {"_record": 0, "record": 0, "_ledger": 1}
-        recorded = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+        tree = ast.parse(source)
+        # A kind may be written as a module-level string constant (`GRACE_EXHAUSTED_EVENT = "…"`).
+        named = {target.id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                 and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+                 for target in node.targets if isinstance(target, ast.Name)}
+
+        def _value(arg):
+            if isinstance(arg, ast.Constant):
+                return arg.value
+            return named.get(arg.id) if isinstance(arg, ast.Name) else None
+
+        recorded = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                     and (at := position.get(getattr(node.func, "id", getattr(node.func, "attr", "")))) is not None
-                    and len(node.args) > at and isinstance(node.args[at], ast.Constant)
-                    and node.args[at].value == kind]
+                    and len(node.args) > at and _value(node.args[at]) == kind]
         assert recorded, (name, word)
     else:
         assert any(word in text for text in literals), (name, word)

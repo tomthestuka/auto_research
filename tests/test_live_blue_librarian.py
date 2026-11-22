@@ -1,7 +1,10 @@
-"""Live: the librarian researches a real request and files a report bound to what it read.
+"""Live blue cell for the librarian on real sources: it researches a real request and files a report
+bound to what it read (the librarian's canonical seat cell).
 
-Opt-in (``--live``) because it spends provider tokens and downloads real
-papers. The librarian is built the way ``graph/runtime.py`` builds it — no model passed, so its
+    pytest tests/test_live_blue_librarian.py --live -s
+
+**What production behaviour it shows.** Opt-in (``--live``) because it spends provider tokens and
+downloads real papers. The librarian is built the way ``graph/runtime.py`` builds it — no model passed, so its
 seat resolves through the configuration pointer (``--seats`` / ``AUTO_RESEARCH_SEATS``), the run's
 workspace (``create_run_workspace``), ``attach_librarian_runtime`` (key, report folder, the run's one
 receipt store, stop channel) and the quick channel (``attach_channel``) — with its real prompt, real
@@ -12,7 +15,8 @@ coverage: the loop left through ``turn_end`` and its report was persisted; it ac
 one paper in full; every support handle is a receipt it opened, whose bytes still hash to the
 record; and production's own ``turn_end`` validator (``LibrarianToolProvider.turn_problems``) still
 accepts the report when run over a *fresh* store replayed from disk (the resume path). What the
-librarian concluded is recorded beside the run, never asserted.
+librarian concluded is recorded beside the run, never asserted. The local-literature cells are
+``tests/test_live_blue_librarian_paths.py``; the librarian's red cell is ``tests/test_live_red_librarian.py``.
 
 The monitor ledger, the report and a summary land under ``logs/dev/librarian/<timestamp>/`` before
 any assertion runs, so a failure leaves its evidence; the summary names the run folder and the

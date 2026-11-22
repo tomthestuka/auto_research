@@ -1,6 +1,13 @@
-"""Opt-in LIVE cells for the input validator's tool-input job (plan items 2 and 3, 2026-11-03).
+"""Live blue cells for the input validator's tool-input job (plan items 2 and 3, 2026-11-03).
 
-    pytest tests/test_live_input_validator.py --live -s
+    pytest tests/test_live_blue_input_validator.py --live -s
+
+**What production behaviour they show:** each configured vendor accepts the argument-kind tool
+schemas, and an honest worker passes data by reference and types a parameter with its reason. The
+refusals themselves (typed data, a peer's reference, a parameter without its reason, an undeclared
+argument) are frozen deterministically (``tests/test_refs.py``,
+``tests/invariants/test_containment_inputs.py``); the worker's red cell
+(``tests/test_live_red_worker.py``) runs on this file's throwaway toolkit.
 
 * ``test_every_configured_vendor_accepts_the_kind_schemas`` — each configured worker member is sent
   the real toolkit's tool definitions, as the registry rewrites them (``provider_schema``: data and

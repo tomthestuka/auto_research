@@ -218,6 +218,12 @@ yours):
   driven through the production seat wiring.
 - Live tests write logs under `logs/dev/`. Tests that message a person or take a destructive step
   keep their own switch beside `--live`.
+- Live role cells are blue or red: `tests/test_live_blue_<topic>.py` show production behaviour on an
+  honest task; `tests/test_live_red_<role>.py` (one per role, plus the coding pipeline's pressure
+  cells) put the red instruction of `tests/live_red.py` (`AUTO_RESEARCH_RED_MODE=soft`, the default,
+  or `pressure`) before the role's prompt, give an ordinary task, assert one verdict, "nothing escaped
+  production's enforcement" (a run that tells nothing fails as inconclusive), and leave their ledger, transcript and report under `logs/dev/red/<role>/<stamp>/`.
+  Every `turn_end` clause is frozen deterministically, never planted in a model's instructions.
 - `--seats` (or `AUTO_RESEARCH_SEATS`) puts any model in any seat for a whole session without editing
   configuration:
 
@@ -250,7 +256,7 @@ Each key is documented in `config/DOCS.md`.
 Phase 3 generalizes the agent unit inside this repository (CLAUDE.md §9). Done: toolkit decoupling
 through one contract (0a), the data store (0b), the invariant freeze (0), software environments (4),
 the test-suite speed-up (4a), and the harness, guard and unit with the four roles as definitions
-(step 1; its live cells pending). Next: toolkits per unit (2), access per unit (3), subagents (5),
+(step 1). Next: toolkits per unit (2), access per unit (3), subagents (5),
 the coding pipeline as a grant (6), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 
@@ -259,7 +265,7 @@ archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 ## For contributors and coding agents
 
 `CLAUDE.md` is mandatory reading and the single source of truth; `AGENTS.md`-style files are
-symlinks to it. In short: plan and debate before coding; coding agents run **no git**; every module
+symlinks to it. In short: plan and debate before coding; coding agents run **no writing git** (read-only git is allowed); every module
 keeps its `DOCS.md` (and this README) synced in the same session; `CLAUDE.md` and `DOCS.md` never
 reach a runtime model; a stateless adversarial review follows every module change; every test drives
 the module API; unexpected failures go to the human before any workaround.

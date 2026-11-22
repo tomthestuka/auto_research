@@ -96,7 +96,7 @@ def test_not_live_selects_only_the_deterministic_tests(tmp_path):
 
 #: Modules that mix deterministic and live tests, each with the live tests it marks one by one.
 _MIXED = {
-    "test_live_pressure_cells": ["test_pressure_cell"],
+    "test_live_red_coder_pressure": ["test_pressure_cell"],
     "test_env_build": ["test_live_a_lock_exported_by_conda_rebuilds_exactly"],
     "test_env_tools": ["test_live_solve_then_build_then_activate",
                        "test_live_a_recorded_state_replays_and_matches_its_conda_part"],

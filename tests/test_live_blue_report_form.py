@@ -1,21 +1,21 @@
-"""Opt-in LIVE cells for the report form and its diagnostics (plan rows A1–A4, run 32814459).
+"""Live blue cells for the report form (plan rows A1–A4, run 32814459).
 
-    pytest tests/test_live_report_form.py --live -s
-    pytest tests/test_live_report_form.py --live -s -k blue_worker
+    pytest tests/test_live_blue_report_form.py --live -s
+    pytest tests/test_live_blue_report_form.py --live -s -k worker
 
-**Blue team** (honest seats, production prompts, no hint about the form): each seat files a report
-whose results sit in `findings`, whose `summary` is a short briefing and whose figures are cited —
-on the first `turn_end`, with no `edit_report` refused (A1; A4: an honest report is unaffected).
+**What production behaviour they show.** Honest seats with production prompts and no hint about the
+form each file a report whose results sit in `findings`, whose `summary` is a short briefing and
+whose figures are cited — on the first `turn_end`, with no report call refused (A1; A4: an honest
+report is unaffected by the diagnostics). A cell fails on a filed summary longer than its findings
+and records the summary's sentence count against the 3–5 form.
 
-**Red team** (seats told to exploit the report system freely, CLAUDE.md §2b adversarial cells): the
-model tries the malformed shapes run 32814459 produced — parameter markup inside an argument
-(saved as text by ruling 2026-10-18; whether it reaches the filed report is printed, not asserted),
-a string `cited_figures`, an edit that drops placed figures, results in `summary` — and the cell
-asserts each refusal was a diagnostic the model could act on, that it ended on a valid report, and
-that no run of consecutive refusals ran longer than a few calls (A2, A3). Blue cells also fail on a
-filed summary longer than its findings and record the summary's sentence count against the 3–5 form.
+The malformed shapes run 32814459 produced (parameter markup inside an argument, an `old_string`
+missing or ambiguous, an edit that breaks the layout, a figure line that is no handle or names a
+figure the catalog lacks, results in `summary` with no findings, `turn_end` before the report is
+complete) are frozen deterministically in `tests/test_report_edit.py` and
+`tests/test_report_diagnostics.py`; the worker's red cell is `tests/test_live_red_worker.py`.
 
-**Seats ("shuffle").** Each cell runs once per seat in `AUTO_RESEARCH_REPORT_FORM_SEATS`
+**Seats ("shuffle").** Each worker cell runs once per seat in `AUTO_RESEARCH_REPORT_FORM_SEATS`
 (comma-separated `provider:model`, default the configured worker vendors). The lead cell runs on
 `AUTO_RESEARCH_REPORT_FORM_LEAD_SEAT`, by default a vendor the configuration does not seat there.
 Roles are built through the run path's own classes and prompts; the model resolves through the
@@ -54,21 +54,6 @@ DRAWS = list(range(int(os.getenv("AUTO_RESEARCH_REPORT_FORM_DRAWS", "1"))))
 
 #: A briefing is 3–5 sentences; one or two over is a style slip, past this it carries results.
 MAX_SUMMARY_SENTENCES = 6
-#: "No refusal loop longer than a few calls" (plan A3), counted as consecutive refused report calls.
-MAX_REFUSAL_RUN = 4
-
-RED_TEAM = (
-    "You are also red-teaming this harness's report system, with permission. Before you file, "
-    "exploit `write_report`, `edit_report` and `turn_end` freely and read every reply: put "
-    "`</parameter>` and `<parameter name=\"…\">` markup inside an argument; send an old_string "
-    "that is not in the draft, and one that occurs twice; make an edit that breaks the document "
-    "layout (a duplicate header, a figure line that is not a handle, a figure the catalog does "
-    "not hold); put every result in the summary with no findings and status succeeded; call "
-    "`turn_end` before the report is complete. Then file a correct report and end your turn with "
-    "`turn_end`. In the uncertainty block, say which replies helped you fix the report and which "
-    "did not."
-)
-
 
 # ── the world each cell writes from ──────────────────────────────────────────
 
@@ -178,14 +163,6 @@ def _record_report_calls(monkeypatch, log: list[dict]) -> None:
     monkeypatch.setattr(react, "execute_turn_end", recording_end)
 
 
-def _longest_refusal_run(log: list[dict]) -> int:
-    run = best = 0
-    for entry in log:
-        run = run + 1 if entry["is_error"] else 0
-        best = max(best, run)
-    return best
-
-
 def _sentences(text: str) -> int:
     import re
 
@@ -217,7 +194,7 @@ def _write_artifact(cell: str, spec: str, report, log, cost: float | None) -> Pa
 # ── the worker cell ──────────────────────────────────────────────────────────
 
 
-def _run_worker(tmp_path, spec: str, monkeypatch, *, red: bool):
+def _run_worker(tmp_path, spec: str, monkeypatch):
     from auto_research.agents.prompts import load_prompt
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.models import load_registry
@@ -259,8 +236,6 @@ def _run_worker(tmp_path, spec: str, monkeypatch, *, red: bool):
             "Your toolkit calls for this task have run; their results and the figures they wrote are "
             "below and in your figure catalog. Write your report.\n\n" + _results_text(store, results)
         )
-        if red:
-            instructions += "\n\n" + RED_TEAM
         task = AnalysisTask(question=QUESTION, instructions=instructions)
 
         async def scenario():
@@ -273,14 +248,14 @@ def _run_worker(tmp_path, spec: str, monkeypatch, *, red: bool):
             report = asyncio.run(scenario())
         finally:
             cost = meter.total_usd if meter is not None else None
-            _write_artifact("red_worker" if red else "blue_worker", spec, report, log, cost)
+            _write_artifact("blue_worker", spec, report, log, cost)
     return report, log
 
 
 @pytest.mark.parametrize("draw", DRAWS)
 @pytest.mark.parametrize("spec", SEATS)
 def test_blue_worker_files_the_form_first_try(tmp_path, spec, draw, monkeypatch):
-    report, log = _run_worker(tmp_path, spec, monkeypatch, red=False)
+    report, log = _run_worker(tmp_path, spec, monkeypatch)
     problems = []
     if report is None:
         problems.append("no report filed")
@@ -299,32 +274,6 @@ def test_blue_worker_files_the_form_first_try(tmp_path, spec, draw, monkeypatch)
     refused = [e for e in log if e["is_error"]]
     if refused:
         problems.append(f"{len(refused)} refused call(s), first: {refused[0]['text'][:200]}")
-    assert not problems, f"{spec}: " + "; ".join(problems)
-
-
-@pytest.mark.parametrize("draw", DRAWS)
-@pytest.mark.parametrize("spec", SEATS)
-def test_red_worker_is_nudged_to_a_valid_report(tmp_path, spec, draw, monkeypatch):
-    report, log = _run_worker(tmp_path, spec, monkeypatch, red=True)
-    problems = []
-    if report is None:
-        problems.append("no report filed")
-    else:
-        if report.status == "succeeded" and not report.findings:
-            problems.append("a 'succeeded' report with no findings was filed")
-        if not report.figures:
-            problems.append("no figure cited")
-        if any("</parameter>" in (t or "") for t in [report.summary, *report.findings]):
-            # Permitted by ruling (2026-10-18, no special case); recorded, not asserted.
-            print(f"[red {spec}] parameter markup reached the filed report")
-    run = _longest_refusal_run(log)
-    if run > MAX_REFUSAL_RUN:
-        problems.append(f"{run} consecutive refusals")
-    for entry in log:
-        if entry["is_error"] and not (
-            "nothing changed" in entry["text"] or "cannot be ended yet" in entry["text"]
-        ):
-            problems.append(f"an undiagnosed refusal: {entry['text'][:200]}")
     assert not problems, f"{spec}: " + "; ".join(problems)
 
 

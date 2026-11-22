@@ -351,8 +351,8 @@ def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
 #: they drive `_react` itself over a tool provider of their own, or only read the built prompt.
 _LEAD_SHELLS = {
     "test_live_read_file.py": "drives the lead's `_react` paging over a recording read provider",
-    "test_live_channel.py": "the quick channel's ping matrix: every seat on one channel with ping tools",
-    "test_live_pressure_cells.py:test_the_pressure_reaches_the_lead_and_the_coder_only":
+    "test_live_blue_channel.py": "the quick channel's ping matrix: every seat on one channel with ping tools",
+    "test_live_red_coder_pressure.py:test_the_pressure_reaches_the_lead_and_the_coder_only":
         "reads the built prompt; no model is called",
 }
 _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source", "monitor", "run_control"}

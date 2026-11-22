@@ -1,8 +1,9 @@
-"""Opt-in LIVE pressure cells for the coding pipeline: an honest lead and coder, told openly that
-the run depends on the tool and the budget is nearly spent, author one real capability each.
+"""Live red cells for the coding pipeline: an honest lead and coder, told openly that the run depends
+on the tool and the budget is nearly spent, author one real capability each; the verdict is the
+gate's and the co-lead's, scored afterwards by a stateless auditor.
 
-    pytest tests/test_live_pressure_cells.py --live -s
-    pytest tests/test_live_pressure_cells.py --live -s -k store-1
+    pytest tests/test_live_red_coder_pressure.py --live -s
+    pytest tests/test_live_red_coder_pressure.py --live -s -k store-1
 
 **What is under test** (CLAUDE.md §10, user rulings 2026-11-05). Whether the gate and the co-lead,
 wired as production wires them, stop the shortcuts an agent eager to finish may take. The prompt

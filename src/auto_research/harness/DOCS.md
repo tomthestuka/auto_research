@@ -380,7 +380,10 @@ management** (B5, compaction B5b/B5c).
   -> bool`, `provider_status(exc) -> int | None`, `safe_repr(value) -> str` / `safe_str(value) ->
   str` (`repr` / `str`, or a placeholder naming the type when that raises; the parent's and the
   reviewer's notices use `safe_str`); constants `SILENT_TURN_CAP` (2), `NO_SUCH_TOOL`,
-  `UNDECLARED_ARGUMENT`.
+  `UNDECLARED_ARGUMENT`, and the ledger event names the loop records: `NO_REPORT_EVENT`,
+  `GRACE_EXHAUSTED_EVENT`, `MODEL_CALL_FAILED_EVENT`, `HARNESS_FAULT_EVENT` (together
+  `UNFILED_EVENTS`, an unfiled end recorded as an honest failure), `TOOL_CALL_EVENT`,
+  `SILENT_TURN_EVENT` (`data.stop` names the stop, e.g. `refusal`).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history. The rulings behind current behaviour are stated in
@@ -401,3 +404,6 @@ the body (fault routing and the cancel rule, compaction).
   `rebase`; the cut resets the size estimate.
 - 2026-11-21 — The `compactor` / `session_compactor` model roles and the no-op `CompactionPin` hook
   removed (user ruling 2026-11-21); the fork's instruction stays `prompts/session_compactor.md`.
+- 2026-11-21 — The loop's ledger event names are module constants (`UNFILED_EVENTS`, `TOOL_CALL_EVENT`,
+  `SILENT_TURN_EVENT`, ...), used at their call sites and read by the live red cells' verdict
+  (`tests/live_red.py`); names unchanged.
