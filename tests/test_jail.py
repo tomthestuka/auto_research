@@ -36,7 +36,7 @@ def _pairs(argv: list[str], flag: str) -> list[tuple[str, str]]:
 def test_wrap_always_prefixes_the_jail(bwrap):
     """The jail is unconditional (D25): the command runs after bwrap's own argv and ``--``."""
     argv = ["/bin/python", "-c", "print(1)"]
-    wrapped = jail.wrap(argv, JailPolicy())
+    wrapped, _ = jail.command(JailPolicy(), argv, env={})
     assert wrapped[0] == "/usr/bin/bwrap" and wrapped[-4:] == ["--", *argv]
 
 
@@ -45,9 +45,9 @@ def test_nothing_runs_unjailed_when_bwrap_is_absent(monkeypatch, tmp_path):
     launcher both raise, naming bwrap."""
     monkeypatch.setattr(jail, "bwrap_path", lambda: None)
     with pytest.raises(RuntimeError, match="bwrap"):
-        jail.wrap(["/bin/python", "-c", "print(1)"], JailPolicy())
+        jail.command(JailPolicy(), ["/bin/python", "-c", "print(1)"], env={})
     with pytest.raises(RuntimeError, match="bwrap"):
-        jail.write_launcher(tmp_path / "codex-jailed", "/opt/real/codex", JailPolicy())
+        jail.launcher(tmp_path / "codex-jailed", "/opt/real/codex", JailPolicy(), pass_env=())
     assert not (tmp_path / "codex-jailed").exists()
 
 
@@ -218,40 +218,172 @@ def test_home_is_set_inside_the_jail(bwrap, tmp_path):
     assert argv[argv.index("--setenv") + 1 : argv.index("--setenv") + 3] == ["HOME", str(home)]
 
 
-def test_the_policy_splits_the_allow_list_into_read_only_and_writable(monkeypatch):
-    """This split is what makes the jail tighter than the guard rather than a copy of it: nothing
-    writes to the conda environment, HEASoft or CALDB for the whole life of a run."""
+def test_the_configured_roots_split_into_read_only_and_writable(monkeypatch):
+    """This split is what makes the jail tighter than a path rule: nothing writes to the conda
+    environment, HEASoft or CALDB for the whole life of a run. The host /tmp is never a root (each
+    jailed process gets its own)."""
     monkeypatch.setattr(
         jail,
         "_config",
         lambda: {
-            "agent_fs_allow": ["/toolkit", "/obs", "/conda", "/caldb"],
+            "agent_fs_allow": ["/toolkit", "/obs", "/conda", "/caldb", "/tmp"],
             "agent_fs_readonly": ["/conda", "/caldb"],
         },
     )
-    policy = jail.policy_from_config(network=False, label="gate")
-    assert policy.ro == ("/conda", "/caldb")
-    assert policy.rw == ("/toolkit", "/obs")
-    assert policy.network is False
+    assert jail.configured_roots() == (("/conda", "/caldb"), ("/toolkit", "/obs"))
+
+
+def test_a_shared_root_holding_a_process_folder_and_the_toolkit_are_read_only(monkeypatch, tmp_path):
+    """A process writes only its own folder inside a shared root (the runs root holds every worker's
+    folder), and only the pipeline writes toolkit code (F20 reviews)."""
+    runs, kit = tmp_path / "runs", tmp_path / "kit"
+    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [str(kit / "sub"), str(runs), "/obs"]})
+    read, write = jail.configured_roots(own=(str(runs / "r1" / "w0"),), toolkit=kit)
+    assert read == (str(kit / "sub"), str(runs)) and write == ("/obs",)
 
 
 def test_an_unconfigured_readonly_list_leaves_everything_writable(monkeypatch):
     """Absent config is not a licence to tighten: a machine that never declared the split keeps
-    today's semantics, where the guard treats every allowed root as read and write."""
+    today's semantics, where every allowed root is read and written."""
     monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": ["/a", "/b"]})
-    policy = jail.policy_from_config()
-    assert policy.ro == ()
-    assert policy.rw == ("/a", "/b")
+    assert jail.configured_roots() == ((), ("/a", "/b"))
+
+
+# --------------------------------------------------------------------------- the one launcher
+
+
+def test_a_unit_process_reads_its_toolkit_and_writes_only_its_own_folders(bwrap, tmp_path):
+    """The toolkit is bound read-only on top of a writable root holding it; the host /tmp is
+    replaced by the process's own; its home is seen at the fixed jail home; network on."""
+    shared, kit, own = tmp_path / "shared", tmp_path / "shared" / "kit", tmp_path / "own"
+    for folder in (kit, own):
+        folder.mkdir(parents=True)
+    policy = jail.unit_policy(kind="repl", read=("/tmp",), write=(str(shared), str(own)),
+                              toolkits=(str(kit),), tmp=tmp_path / "t", home=tmp_path / "h")
+    assert policy.network and policy.ro == (str(kit),) and policy.home_at == jail.JAIL_HOME_AT
+    argv = jail.jail_argv(policy)
+    binds = _pairs(argv, "--bind") + _pairs(argv, "--ro-bind")
+    assert binds.index((str(kit), str(kit))) > binds.index((str(shared), str(shared)))  # on top
+    assert (str((tmp_path / "t").resolve()), "/tmp") in _pairs(argv, "--bind")
+    assert ("/tmp", "/tmp") not in binds
+
+
+def test_a_unit_process_refuses_a_writable_symlink(bwrap, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    with pytest.raises(RuntimeError, match="symlink"):
+        jail.unit_policy(kind="shell", read=(), write=(str(tmp_path / "link"),), tmp=tmp_path / "t",
+                         home=tmp_path / "h")
+
+
+def test_an_opener_binds_everything_read_only_with_no_network(bwrap, tmp_path):
+    """The opener reads for its unit: every root read-only, its unit's /tmp read-only, no network,
+    no home."""
+    policy = jail.unit_policy(kind="opener", read=(str(tmp_path / "r"),), write=(str(tmp_path / "w"),),
+                              tmp=tmp_path / "t", home=None)
+    assert policy.rw == () and set(policy.ro) == {str(tmp_path / "r"), str(tmp_path / "w")}
+    argv = jail.jail_argv(policy)
+    assert "--unshare-net" in argv and (str((tmp_path / "t").resolve()), "/tmp") in _pairs(argv, "--ro-bind")
+    assert "HOME" not in argv
+    with pytest.raises(ValueError, match="no home"):
+        jail.unit_policy(kind="opener", read=(), tmp=tmp_path / "t", home=tmp_path / "h")
+    with pytest.raises(ValueError, match="needs a home"):
+        jail.unit_policy(kind="repl", read=(), tmp=tmp_path / "t", home=None)
+
+
+def test_a_command_hands_the_child_exactly_its_environment(bwrap, monkeypatch):
+    """``env`` is the child's whole environment, never merged with this process's; a store admin
+    secret is refused."""
+    monkeypatch.setenv("FAKE_VENDOR_KEY", "sentinel")
+    monkeypatch.setattr("auto_research.store.config.admin_env_names", lambda: frozenset({"ADMIN_SECRET"}))
+    argv, env = jail.command(JailPolicy(), ["/bin/true"], env={"PATH": "/usr/bin"})
+    assert env == {"PATH": "/usr/bin"} and argv[-2:] == ["--", "/bin/true"]
+    with pytest.raises(ValueError, match="ADMIN_SECRET"):
+        jail.command(JailPolicy(), ["/bin/true"], env={"ADMIN_SECRET": "x"})
+
+
+def test_a_launcher_names_variables_never_values_and_refuses_an_admin_secret(bwrap, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_VENDOR_KEY", "sentinel-value")
+    monkeypatch.setattr("auto_research.store.config.admin_env_names", lambda: frozenset({"ADMIN_SECRET"}))
+    body = jail.launcher(tmp_path / "l", "/opt/real/cli", JailPolicy(), pass_env=("PATH", "MY_KEY")).read_text()
+    assert "b'MY_KEY'" in body and "b'ADMIN_SECRET'" in body and "sentinel-value" not in body
+    for bad, why in ((("ADMIN_SECRET",), "admin secret"), (("A=B",), "not variable names")):
+        with pytest.raises(ValueError, match=why):
+            jail.launcher(tmp_path / "l", "/opt/real/cli", JailPolicy(), pass_env=bad)
+
+
+@pytest.mark.skipif(not jail.jail_available()[0], reason="the OS jail is required and bwrap cannot run here")
+@pytest.mark.parametrize("pass_env", [("PATH", "KEPT"), None])
+def test_a_launched_binary_sees_only_the_variables_passed(tmp_path, monkeypatch, pass_env):
+    """Started with a whole environment (as the Claude SDK starts its CLI), the jailed binary sees
+    only the named variables; with no pass-list, everything but a store admin secret."""
+    import subprocess
+
+    monkeypatch.setattr("auto_research.store.config.admin_env_names", lambda: frozenset({"ADMIN_SECRET"}))
+    binary = tmp_path / "bin" / "cli"
+    binary.parent.mkdir()
+    binary.write_text("#!/bin/sh\n/usr/bin/env\n")
+    binary.chmod(0o755)
+    script = jail.launcher(tmp_path / "cli-jailed", str(binary), JailPolicy(network=False), pass_env=pass_env)
+    parent = {"PATH": "/usr/bin:/bin", "KEPT": "k", "FAKE_VENDOR_KEY": "sentinel", "ADMIN_SECRET": "admin",
+              "A.B": "odd-name"}
+    done = subprocess.run([str(script)], env=parent, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    seen = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    assert seen["KEPT"] == "k" and "ADMIN_SECRET" not in seen
+    if pass_env is None:
+        assert seen["FAKE_VENDOR_KEY"] == "sentinel"
+    else:
+        assert not {"FAKE_VENDOR_KEY", "A.B"} & set(seen)
+
+
+def test_a_networked_jail_binds_the_resolver_file_where_etc_points(bwrap, monkeypatch, tmp_path):
+    """On WSL2 /etc/resolv.conf links to /mnt/wsl/resolv.conf, which the /etc bind leaves dangling
+    (spike P1, 2026-11-22): a networked jail binds the target; a sealed one does not."""
+    target = tmp_path / "resolv.conf"
+    target.write_text("nameserver 127.0.0.53\n")
+    real_resolve = Path.resolve
+
+    def resolve(self, strict=False):
+        return target if str(self) == "/etc/resolv.conf" else real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(jail.Path, "resolve", resolve)
+    assert (str(target), str(target)) in _pairs(jail.jail_argv(JailPolicy(network=True)), "--ro-bind")
+    assert (str(target), str(target)) not in _pairs(jail.jail_argv(JailPolicy(network=False)), "--ro-bind")
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not jail.jail_available()[0], reason="the OS jail is required and bwrap cannot run here")
+def test_a_networked_jailed_process_resolves_a_host_name():
+    """Name resolution works inside a networked jail on this host (WSL's resolver link included)."""
+    import socket
+    import subprocess
+
+    try:
+        socket.getaddrinfo("pypi.org", 443)
+    except OSError:
+        pytest.skip("no network or DNS on this host")
+    argv, env = jail.command(JailPolicy(network=True), ["/usr/bin/python3", "-I", "-S", "-c",
+                             "import socket; socket.getaddrinfo('pypi.org', 443)"], env={"PATH": "/usr/bin:/bin"})
+    done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
 
 
 def test_launcher_execs_the_real_binary_inside_the_jail(bwrap, tmp_path):
     """The harnesses take a path to their binary and build their own arguments after that, so the
     wrapper passes "$@" through: whatever a vendor decides to pass next release still lands inside
     the jail."""
-    script = jail.write_launcher(tmp_path / "claude-jailed", "/opt/real/claude", JailPolicy())
+    import ast
+    import shlex
+
+    script = jail.launcher(tmp_path / "claude-jailed", "/opt/real/claude", JailPolicy(), pass_env=())
     body = script.read_text()
-    assert body.startswith("#!/bin/sh\nexec /usr/bin/bwrap ")
-    assert body.rstrip().endswith("-- /opt/real/claude \"$@\"")
+    assert body.startswith(f"#!{__import__('sys').executable} -IS\n")
+    line = next(ln for ln in body.splitlines() if ln.startswith("argv = shlex.split("))
+    argv = shlex.split(ast.literal_eval(line[len("argv = shlex.split("):-1]))
+    assert argv[0] == "/usr/bin/bwrap" and argv[-2:] == ["--", "/opt/real/claude"]
+    assert "argv + sys.argv[1:]" in body  # its own arguments passed on
     assert os.access(script, os.X_OK)
 
 
@@ -362,7 +494,7 @@ def test_the_launcher_binds_the_binary_it_execs(tmp_path):
     trials. Both harnesses ship their CLI inside the orchestration environment's site-packages, a
     tree the allow-list deliberately does not name, so nothing else would ever bind it.
     """
-    from auto_research.sandbox.jail import JailPolicy, write_launcher
+    from auto_research.sandbox.jail import JailPolicy, launcher
 
     vendor = tmp_path / "vendor" / "bin"
     vendor.mkdir(parents=True)
@@ -370,9 +502,9 @@ def test_the_launcher_binds_the_binary_it_execs(tmp_path):
     binary.write_text("#!/bin/sh\nexit 0\n")
     binary.chmod(0o755)
 
-    script = write_launcher(
+    script = launcher(
         tmp_path / "launcher", str(binary),
-        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"),
+        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"), pass_env=(),
     )
     body = script.read_text()
 
@@ -383,7 +515,7 @@ def test_the_launcher_binds_the_binary_it_execs(tmp_path):
 def test_the_launcher_binds_the_directory_not_only_the_file(tmp_path):
     """A bundled CLI normally needs its siblings (a runtime, a wasm blob, a licence file), so the
     parent directory is bound rather than the single file."""
-    from auto_research.sandbox.jail import JailPolicy, write_launcher
+    from auto_research.sandbox.jail import JailPolicy, launcher
 
     vendor = tmp_path / "pkg" / "bin"
     vendor.mkdir(parents=True)
@@ -392,9 +524,9 @@ def test_the_launcher_binds_the_directory_not_only_the_file(tmp_path):
     binary.chmod(0o755)
     (vendor / "runtime.so").write_text("x")
 
-    body = write_launcher(
+    body = launcher(
         tmp_path / "l", str(binary),
-        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"),
+        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"), pass_env=(),
     ).read_text()
 
     assert str(vendor.resolve()) in body
@@ -434,7 +566,7 @@ def test_the_launcher_execs_the_same_path_it_binds(tmp_path):
     environment through a symlink the Claude author still failed ``execvp`` after its own directory
     had been bound. The launch check resolved too, so it passed while the launcher failed.
     """
-    from auto_research.sandbox.jail import JailPolicy, write_launcher
+    from auto_research.sandbox.jail import JailPolicy, launcher
 
     real_dir = tmp_path / "real" / "bin"
     real_dir.mkdir(parents=True)
@@ -444,9 +576,9 @@ def test_the_launcher_execs_the_same_path_it_binds(tmp_path):
     link = tmp_path / "via-symlink"
     link.symlink_to(tmp_path / "real")
 
-    body = write_launcher(
+    body = launcher(
         tmp_path / "l", str(link / "bin" / "cli"),
-        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"),
+        JailPolicy(ro=(), rw=(str(tmp_path),), network=True, home=None, label="t"), pass_env=(),
     ).read_text()
 
     assert str(binary.resolve()) in body, "the exec target must be the resolved path"
@@ -535,7 +667,7 @@ def test_two_authors_on_identically_named_trees_get_different_homes(tmp_path):
     from auto_research.models.types import RoleModelConfig
     from auto_research.sandbox.coder.codex_sdk import CodexBackend
 
-    member = RoleModelConfig(name="m", provider="deepseek", harness="codex",
+    member = RoleModelConfig(name="m", provider="deepseek", harness="openai-codex",
                              model="deepseek-v4-flash", base_url="https://api.deepseek.com/")
     labels = set()
     for parent in ("trial-01", "trial-02"):
@@ -564,7 +696,7 @@ def test_the_claude_launcher_binds_the_worktree_the_author_edits(tmp_path):
     worktree = tmp_path / "clone" / "repo"
     worktree.mkdir(parents=True)
 
-    body = Path(_jail_launcher(base, worktree)).read_text()
+    body = Path(_jail_launcher(base, worktree, pass_env=("PATH",))).read_text()
 
     assert f"--bind {worktree}" in body, "the author cannot edit a tree outside its jail"
     assert f"--bind {base}" in body, "artifacts still need a writable home"
@@ -580,13 +712,13 @@ def test_both_harness_launchers_bind_their_worktree(tmp_path):
     worktree = tmp_path / "repo"
     worktree.mkdir()
 
-    claude = Path(_jail_launcher(tmp_path / "authoring", worktree)).read_text()
+    claude = Path(_jail_launcher(tmp_path / "authoring", worktree, pass_env=("PATH",))).read_text()
     codex_backend = CodexBackend(
-        member=RoleModelConfig(name="m", provider="deepseek", harness="codex",
+        member=RoleModelConfig(name="m", provider="deepseek", harness="openai-codex",
                                model="deepseek-v4-flash", base_url="https://api.deepseek.com/"),
         worktree=worktree, system_prompt="p",
     )
-    codex_body = Path(codex_backend._jail_launcher(None)).read_text()
+    codex_body = Path(codex_backend._jail_launcher(None, pass_env=("PATH",))).read_text()
 
     assert f"--bind {worktree}" in claude
     assert f"--bind {worktree}" in codex_body
@@ -618,16 +750,16 @@ def test_the_codex_launcher_is_not_written_into_the_working_tree(tmp_path, monke
 
     written: dict[str, Path] = {}
 
-    def _fake_write_launcher(path, target, policy):
+    def _fake_launcher(path, target, policy, *, pass_env):
         written["path"] = Path(path)
         return Path(path)
 
-    monkeypatch.setattr(jail, "write_launcher", _fake_write_launcher)
+    monkeypatch.setattr(jail, "launcher", _fake_launcher)
     monkeypatch.setattr(jail, "coder_policy", lambda **kw: object())
     monkeypatch.setattr(jail, "coder_home", lambda label: tmp_path / "home" / label)
     (tmp_path / "home").mkdir(exist_ok=True)
 
-    backend._jail_launcher("/usr/bin/codex")
+    backend._jail_launcher("/usr/bin/codex", pass_env=("PATH",))
 
     assert "path" in written, "the launcher was never written"
     launcher = written["path"].resolve()

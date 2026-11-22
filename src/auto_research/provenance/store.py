@@ -22,7 +22,7 @@ from pathlib import Path
 
 from auto_research.schemas.artifacts import KIND_LETTER, InputFile, Receipt
 from auto_research.provenance.calls import args_digest
-from auto_research.toolkit_contract import is_toolkit_producer
+from auto_research.toolkit_contract import is_toolkit_receipt
 
 #: The source of every input a unit is handed: the research request and each dispatched task.
 #: Every unit may cite it, since what a role was asked is part of what it may repeat.
@@ -43,8 +43,9 @@ def is_evidence(receipt: Receipt) -> bool:
     """Whether a receipt can back a number: what the analysis produced, never what a role read.
 
     Human ruling 2026-09-25: "citing in a report must be to sth it has produced, not just read."
-    Evidence is a toolkit tool's return and the files and figures it produced (a producer
-    ``<name>.<package>.<tool>`` of a declared toolkit, ``toolkit_contract``); a ``commit`` the
+    Evidence is a toolkit tool's return and the files and figures it produced (the receipt
+    records a toolkit declared in this run's contract and the commit its tool ran at,
+    ``toolkit_contract.is_toolkit_receipt``); a ``commit`` the
     coding pipeline minted; a paper (attributed with its place, never text-matched); and the
     human's research request, which grounds only where cited. Everything else is the record of
     where a role looked or what it was told — ``read_file``, ``list_dir``, searches, web pages,
@@ -54,7 +55,7 @@ def is_evidence(receipt: Receipt) -> bool:
         return True
     if receipt.source == INPUT_SOURCE:
         return receipt.produced_by == REQUEST_PRODUCER
-    return is_toolkit_producer(receipt.produced_by)
+    return is_toolkit_receipt(receipt)
 
 
 #: How a refusal names a receipt that is not evidence, by producer (the rest: "a tool return").

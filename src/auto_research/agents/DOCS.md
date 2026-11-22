@@ -843,7 +843,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   terminal=)`: the provider's tools with the report tool set composed in, B1 (`loop_hooks.tool_set`,
   built before the turn opens: a terminal name the set does not declare is raised before anything
   is recorded), with `loop_hooks.RoleHost` (ledger lines `<role>.<action>.<kind>` through
-  `_record`, history parts through `agents.history`) and `loop_hooks.role_hooks(...)`; `react_grace_rounds`,
+  `_record`, history parts through `agents.history`) and `loop_hooks.role_hooks(...)`; one
+  `guard.turn.TurnState` per loop (T1) goes to both `loop_hooks.tool_set` and `role_hooks(turn=)`, so the
+  turn's report tools record an accepted `turn_end` where its exit hooks read it; `react_grace_rounds`,
   the hold rule `_last_turn_has_unresolved_server_tool` and `_image_viewers` are read from this module
   at each call. `ModelCallFailed`, `HarnessFault`, their base `UnitTurnFailed`, `ReactBudgetExhausted`,
   `_continuation_for`, `_SILENT_TURN_CAP`, `_last_turn_has_unresolved_server_tool` and
@@ -855,8 +857,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   share, task figures, `turn_start`, session defaults, `last_filed_form = None`), `tool_set`,
   `RoleHost`, `NOTICES` (the grace texts), `TERMINAL_REQUIRED_NUDGE`, `coder_event` (B4: with
   `Inbox`, `CoderEvent` and `ParentNotice` defined in `guard.channel`, re-exported here), `BARE_ROLES`
-  (the co-lead and the status monitor: not units, so `role_hooks` gives them only `TurnState`,
-  `Segments` and `OnResult`), and the hooks in `role_hooks` order: `TurnState`
+  (the co-lead and the status monitor: not units, so `role_hooks` gives them only `ContextTurn`,
+  `Segments` and `OnResult`), and the hooks in `role_hooks` order: `ContextTurn` (named `TurnState`
+  until 2026-11-22)
   (`last_response`, then `harness.context.ContextBookkeeping`: context edits, the thinking strip,
   session counters, the call's definitions as `_last_definitions`), `Segments`
   (`harness.context.ContextCompaction` over `context_host(role, provider)`: the lead's
@@ -867,10 +870,12 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   at the end; `TurnOutcome.requeued_from` when filed), `CoderEvent`, `SameBatchRefusal`, `Receipts` (`guard.receipts.ReceiptLedger` bound to the role's store, B23: the result receipt
   on the result part and `history.result_receipt`, `call_context`/`call_id` on the `tool_result`
   line, produced and paper pins), `OnResult`, `TerminalRequired` (only with `require_terminal`),
-  `RoleEnd` (a `guard.exit.Filing`: `last_filed_form` and `TurnOutcome.filed_form` when filed,
+  `RoleEnd` (a `guard.exit.Filing`: `last_filed_form` and `TurnOutcome.filed_form` when filed, both
+  the call the loop's `guard.turn.TurnState` accepted, `guard_accepted` on a failed end after an
+  acceptance,
   `unfiled_draft` on an unfiled end; then the kept turn dropped after a failure, on a `resume` only
   when it is the one resumed; `SameBatchRefusal`, `TerminalRequired` and `Filing` are
-  `guard.exit`'s, B1),
+  `guard.exit`'s, B1, each given the loop's `guard.turn.TurnState`, T1),
   `ParentNotice` (a `HarnessFault` is told to the unit's parent: a `notice` from the unit in the
   parent seat's inbox — worker → `LEAD_KEY`, lead and librarian → the reviewer's key (its role),
   read from the role classes by `_parent_of` — or, for the
@@ -990,3 +995,9 @@ Rulings in force (detail in the body where it states current behaviour):
   behaviour, `tests/test_live_red_<role>.py` give a red-team instruction (`AUTO_RESEARCH_RED_MODE`,
   `tests/live_red.py`) and assert one verdict; the per-clause attack cells are gone, each clause frozen
   deterministically (test only).
+- 2026-11-22 — Phase 3 step 3, T1: `_react_loop` makes one `guard.turn.TurnState` per loop and passes it
+  to `loop_hooks.tool_set(turn=)` and `role_hooks(turn=)`; the exit hooks read it instead of the loop's
+  `terminal_call` (`guard/DOCS.md`). Behaviour unchanged.
+- 2026-11-22 — T1 review: the context hook `loop_hooks.TurnState` renamed `ContextTurn` (the guard's
+  `guard.turn.TurnState` keeps the name); `RoleEnd` passes a failed end to `Filing` after dropping the
+  kept turn, so the fault record carries `guard_accepted`.

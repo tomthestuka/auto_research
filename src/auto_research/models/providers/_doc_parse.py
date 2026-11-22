@@ -320,7 +320,7 @@ def check_document_parser_ready() -> None:
     for group in registry.config.roles.values():
         for config in group.members:
             # A harness member (the coder) is never a chat call, so it is never sent a document.
-            if config.harness is None and not media_capability(config).native_documents:
+            if config.runtime == "auto_research" and not media_capability(config).native_documents:
                 needs_parsing = True
     if not needs_parsing:
         return

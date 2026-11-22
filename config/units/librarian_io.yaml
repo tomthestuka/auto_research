@@ -11,3 +11,7 @@ toolkits: []
 coding_pipeline: false
 caps:
   react_loop: librarian_react_loop_cap   # an orchestration.yaml key; the value stays there
+reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)
+  read: []                       # papers are opened by read_paper, the runtime's accessor
+  write: []
+  stores: {}

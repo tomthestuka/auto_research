@@ -257,7 +257,7 @@ CODER = Seat(
 )
 
 #: The Codex app-server drives the author; DeepSeek publishes the Responses endpoint it needs.
-CODER_HARNESS = "codex"
+CODER_HARNESS = "openai-codex"
 CODER_KEY_ENV = "DEEPSEEK_API_KEY"
 CODER_BASE_URL = "https://api.deepseek.com/"
 

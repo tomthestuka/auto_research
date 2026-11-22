@@ -26,6 +26,7 @@ import pytest
 from auto_research import toolkit_contract
 from auto_research.config_paths import CONFIG_DIR_ENV
 from tests.fixtures import toolkit as fixture
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 PACKAGES = (fixture.PKG_NAME, fixture.OTHER_PKG)
 ANALYSIS_PREFIX = Path(sys.prefix)  # this interpreter, with pytest: the analysis environment
@@ -383,7 +384,7 @@ def test_no_declarable_toolkit_name_makes_a_harness_receipt_evidence(tmp_path, m
 
     store = ReceiptStore(tmp_path / "receipts")
     producers = _harness_producers()
-    receipts = [store.mint(source="analyst_worker_0", kind="result", produced_by=p, data=f"from {p}")
+    receipts = [store.mint(source="analyst_worker_0", kind="result", produced_by=p, toolkit_commit=RECORDED_COMMIT, data=f"from {p}")
                 for p in producers]
     candidates = {seg for p in producers for seg in re.split(r"[.:]", p)} | {fixture.TOOLKIT_NAME, "demo_toolkit"}
     accepted = []
@@ -397,7 +398,7 @@ def test_no_declarable_toolkit_name_makes_a_harness_receipt_evidence(tmp_path, m
         _declare(tmp_path, monkeypatch, name)
         assert [r.produced_by for r in receipts if is_evidence(r)] == [], name
         control = store.mint(source="analyst_worker_0", kind="result",
-                             produced_by=f"{name}.{fixture.PKG_NAME}.band_pa_summary", data=name)
+                             produced_by=f"{name}.{fixture.PKG_NAME}.band_pa_summary", toolkit_commit=RECORDED_COMMIT, data=name)
         assert is_evidence(control), name
     assert {"builtin", "bash_exec", "other_utils", fixture.TOOLKIT_NAME} <= set(accepted)
 

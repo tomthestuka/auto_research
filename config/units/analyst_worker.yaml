@@ -10,3 +10,7 @@ toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names
 coding_pipeline: false
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
+reach:                           # places the unit reads and writes (src/auto_research/units/reach.py); its toolkits are read too
+  read: [runs, software]         # every run's workspace (runtime dir readable), the analysis software
+  write: [own]                   # its own folder
+  stores: {db: producer}         # its own producer keys (its REPLs only)

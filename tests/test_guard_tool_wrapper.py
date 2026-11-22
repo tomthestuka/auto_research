@@ -38,6 +38,7 @@ from tests.invariants.drivers import (
     run_chain,
     tool_named,
 )
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 FIXTURE = Path(__file__).parent / "fixtures" / "guard_tool_wrapper_parity.json"
 REGENERATE = "REGEN_GUARD_TOOL_WRAPPER_PARITY=1 pytest tests/test_guard_tool_wrapper.py -k regenerate"
@@ -404,7 +405,7 @@ class _Backend:
     async def stamps(self, entry, ran):
         from auto_research.guard.receipts import Stamps
 
-        return Stamps(env="e" * 64 if self.untested else None, env_default=True, commit=None,
+        return Stamps(env="e" * 64 if self.untested else None, env_default=True, commit=RECORDED_COMMIT,
                       environment="ar-other" if self.untested else None)
 
     def finish(self, call, raw, figures, exit_code, elapsed):
@@ -458,7 +459,7 @@ def test_a_call_the_wrapper_refuses_runs_nothing_and_mints_nothing(tmp_path, cas
     from auto_research.guard.receipts import guard_toolkit_call
 
     store = _store(tmp_path)
-    peer = store.mint(source="unit_b", kind="result", produced_by="research_toolkit.pkg.make", data="{}")
+    peer = store.mint(source="unit_b", kind="result", produced_by="research_toolkit.pkg.make", toolkit_commit=RECORDED_COMMIT, data="{}")
     cwd = tmp_path / UNIT
     cwd.mkdir()
     backend = _Backend(route_error="Environment e is not available here." if case == "route" else None,

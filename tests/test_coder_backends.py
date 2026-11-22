@@ -8,6 +8,7 @@ the in-process escalation endpoint.
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,58 +78,93 @@ def test_chat_providers_still_get_their_real_adapters():
 
 def test_every_documented_pairing_names_its_dialect():
     """Each non-native row carries the endpoint its vendor documents for that harness."""
-    assert HARNESS_ENDPOINTS[("anthropic", "claude_sdk")] is None
-    assert HARNESS_ENDPOINTS[("openai", "codex")] is None
-    assert HARNESS_ENDPOINTS[("deepseek", "codex")] == "https://api.deepseek.com/"
-    assert HARNESS_ENDPOINTS[("zai", "codex")] == "https://api.z.ai/api/v1"
-    assert "compatible-mode" in HARNESS_ENDPOINTS[("dashscope", "codex")]
+    assert HARNESS_ENDPOINTS[("anthropic", "claude-agent-sdk")] is None
+    assert HARNESS_ENDPOINTS[("openai", "openai-codex")] is None
+    assert HARNESS_ENDPOINTS[("deepseek", "openai-codex")] == "https://api.deepseek.com/"
+    assert HARNESS_ENDPOINTS[("zai", "openai-codex")] == "https://api.z.ai/api/v1"
+    assert "compatible-mode" in HARNESS_ENDPOINTS[("dashscope", "openai-codex")]
 
 
 def test_impossible_and_unwired_pairings_are_both_absent():
     """Two absences are structural: Anthropic publishes no Responses endpoint and OpenAI no
     Anthropic-dialect one. Three more are deliberate: the alt vendors do publish an
-    Anthropic-dialect endpoint, but ``claude_sdk`` sets no base URL or auth token, so a member
+    Anthropic-dialect endpoint, but ``claude-agent-sdk`` sets no base URL or auth token, so a member
     naming one would silently author on Claude. The table lists only what the code can do."""
-    assert ("anthropic", "codex") not in HARNESS_ENDPOINTS
-    assert ("openai", "claude_sdk") not in HARNESS_ENDPOINTS
+    assert ("anthropic", "openai-codex") not in HARNESS_ENDPOINTS
+    assert ("openai", "claude-agent-sdk") not in HARNESS_ENDPOINTS
     assert not any(provider == "google" for provider, _ in HARNESS_ENDPOINTS)
     for vendor in ("deepseek", "zai", "dashscope"):
-        assert (vendor, "claude_sdk") not in HARNESS_ENDPOINTS
+        assert (vendor, "claude-agent-sdk") not in HARNESS_ENDPOINTS
 
 
-def _patch_member(monkeypatch, member: RoleModelConfig) -> None:
-    monkeypatch.setattr(
-        "auto_research.sandbox.coder.harness.coder_member", lambda: member, raising=True
-    )
+def _patch_member(monkeypatch, tmp_path, member: RoleModelConfig) -> None:
+    """Pin a config dir: every required role a stand-in chat member, the coder the given member."""
+    from auto_research.config_paths import CONFIG_DIR_ENV
+    from auto_research.models import REQUIRED_ROLES
+    from tests.seats import seat, write_config_dir
+
+    overrides = {role: [seat("anthropic", "claude-sonnet-5")] for role in REQUIRED_ROLES}
+    overrides["coder"] = [seat(
+        member.provider, member.model, harness=member.harness, base_url=member.base_url,
+        key_env=member.key_env,
+    )]
+    target = write_config_dir(tmp_path / "coder-cfg", overrides)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(target))
 
 
-def test_check_rejects_a_member_with_no_harness(monkeypatch):
-    _patch_member(monkeypatch, _member())
-    with pytest.raises(ValueError, match="names no harness"):
+def test_check_rejects_a_member_with_no_harness(monkeypatch, tmp_path):
+    _patch_member(monkeypatch, tmp_path, _member())
+    with pytest.raises(ValueError, match="names no SDK runtime"):
         check_coder_harness_supported()
 
 
-def test_check_rejects_an_impossible_pairing(monkeypatch):
-    _patch_member(monkeypatch, _member(harness="codex"))
+def test_check_rejects_the_runtime_auto_research_for_the_coder(monkeypatch, tmp_path):
+    _patch_member(monkeypatch, tmp_path, _member(harness="auto_research"))
+    with pytest.raises(ValueError, match="names no SDK runtime"):
+        check_coder_harness_supported()
+
+
+def test_a_chat_member_naming_no_harness_runs_on_auto_research():
+    assert _member().runtime == "auto_research"
+    assert _member(harness="auto_research").runtime == "auto_research"
+
+
+@pytest.mark.parametrize("old", ["claude_sdk", "codex"])
+def test_the_old_harness_spellings_are_refused_by_the_config_model(old):
+    with pytest.raises(ValueError, match="harness"):
+        _member(harness=old)
+
+
+@pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
+def test_check_refuses_an_sdk_runtime_on_a_unit_role(runtime):
+    from tests.seats import seat, seated
+
+    with seated(reviewer=seat("anthropic", "claude-sonnet-5", harness=runtime)):
+        with pytest.raises(ValueError, match=r"role 'reviewer' names the runtime"):
+            check_coder_harness_supported()
+
+
+def test_check_rejects_an_impossible_pairing(monkeypatch, tmp_path):
+    _patch_member(monkeypatch, tmp_path, _member(harness="openai-codex"))
     with pytest.raises(ValueError, match="does not exist"):
         check_coder_harness_supported()
 
 
-def test_check_requires_an_endpoint_for_a_non_native_pairing(monkeypatch):
+def test_check_requires_an_endpoint_for_a_non_native_pairing(monkeypatch, tmp_path):
     _patch_member(
-        monkeypatch, _member(provider="deepseek", harness="codex", model="deepseek-v4-pro")
+        monkeypatch, tmp_path, _member(provider="deepseek", harness="openai-codex", model="deepseek-v4-pro")
     )
     with pytest.raises(ValueError, match="needs an explicit endpoint"):
         check_coder_harness_supported()
 
 
-def test_check_requires_the_named_key_variable_to_be_set(monkeypatch):
+def test_check_requires_the_named_key_variable_to_be_set(monkeypatch, tmp_path):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     _patch_member(
-        monkeypatch,
+        monkeypatch, tmp_path,
         _member(
             provider="deepseek",
-            harness="codex",
+            harness="openai-codex",
             model="deepseek-v4-pro",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
@@ -138,13 +174,13 @@ def test_check_requires_the_named_key_variable_to_be_set(monkeypatch):
         check_coder_harness_supported()
 
 
-def test_check_passes_a_fully_configured_alt_vendor(monkeypatch):
+def test_check_passes_a_fully_configured_alt_vendor(monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "not-a-real-key")
     _patch_member(
-        monkeypatch,
+        monkeypatch, tmp_path,
         _member(
             provider="deepseek",
-            harness="codex",
+            harness="openai-codex",
             model="deepseek-v4-pro",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
@@ -184,7 +220,7 @@ def test_both_backends_satisfy_the_interface():
     assert isinstance(ClaudeSdkBackend(_FakeSdkClient()), CoderBackend)
     assert isinstance(
         CodexBackend(
-            member=_member(harness="codex", provider="deepseek", base_url="https://x/"),
+            member=_member(harness="openai-codex", provider="deepseek", base_url="https://x/"),
             worktree=Path("/tmp"),
             system_prompt="p",
         ),
@@ -237,7 +273,7 @@ def test_claude_successful_turn_carries_no_error_marker():
 
 def _codex() -> CodexBackend:
     return CodexBackend(
-        member=_member(harness="codex", provider="deepseek", base_url="https://api.deepseek.com/"),
+        member=_member(harness="openai-codex", provider="deepseek", base_url="https://api.deepseek.com/"),
         worktree=Path("/tmp/wt"),
         system_prompt="prompt",
     )
@@ -258,7 +294,7 @@ def test_codex_accepts_a_command_or_patch_approval_the_jail_confines():
 def test_codex_thread_config_carries_the_provider_block_and_no_harness_sandbox():
     backend = CodexBackend(
         member=_member(
-            harness="codex",
+            harness="openai-codex",
             provider="deepseek",
             model="deepseek-v4-pro",
             base_url="https://api.deepseek.com/",
@@ -269,6 +305,8 @@ def test_codex_thread_config_carries_the_provider_block_and_no_harness_sandbox()
         escalation_url="http://127.0.0.1:5/mcp",
         escalation_token_env="AR_ESCALATION_TOKEN",
     )
+    from auto_research.sandbox.gate import ci_run_limit_s
+
     config = backend._config_payload()
     assert "sandbox_workspace_write" not in config  # the jail is the author's reach, not Codex's sandbox
     provider_block = config["model_providers"]["deepseek"]
@@ -279,7 +317,7 @@ def test_codex_thread_config_carries_the_provider_block_and_no_harness_sandbox()
     assert config["mcp_servers"]["escalation"] == {
         "url": "http://127.0.0.1:5/mcp",
         "bearer_token_env_var": "AR_ESCALATION_TOKEN",
-        "tool_timeout_sec": 3600,
+        "tool_timeout_sec": ci_run_limit_s(Path("/tmp/wt")),  # the longest run_ci the config allows
     }
 
 
@@ -307,7 +345,7 @@ def test_codex_items_map_onto_the_harness_independent_event_names():
     """A Codex run's ledger must read like a Claude run's: same event names, same fields."""
     monitor = _Monitor()
     backend = CodexBackend(
-        member=_member(harness="codex", provider="deepseek", base_url="https://x/"),
+        member=_member(harness="openai-codex", provider="deepseek", base_url="https://x/"),
         worktree=Path("/tmp/wt"),
         system_prompt="p",
         monitor=monitor,
@@ -467,20 +505,26 @@ def test_build_backend_dispatches_on_the_members_harness(tmp_path):
     )
 
     claude = merge_flow._build_backend(
-        member=_member(provider="anthropic", harness="claude_sdk", model="claude-sonnet-5"),
+        member=_member(provider="anthropic", harness="claude-agent-sdk", model="claude-sonnet-5"),
         **kwargs,
     )
     assert isinstance(claude, ClaudeSdkBackend)
+
+    # Any other runtime is refused, never authored on Claude by default (benchmarks skip preflight).
+    with pytest.raises(ValueError, match="auto_research"):
+        merge_flow._build_backend(member=_member(harness="auto_research"), **kwargs)
     # The SDK execs its CLI through the jail launcher, never directly.
     assert Path(options[0].cli_path) == tmp_path / "authoring" / "claude-jailed"
-    assert Path(options[0].cli_path).read_text().startswith("#!/bin/sh\nexec ")
+    body = Path(options[0].cli_path).read_text()
+    assert body.startswith(f"#!{sys.executable} -IS\n") and "os.execve(argv[0]" in body
+    assert f"--bind {tmp_path.resolve()} {tmp_path.resolve()}" in body  # the worktree it authors in
 
     # The member is an argument, not ambient config, so one process can build both backends —
     # which is what lets a benchmark sweep the author across vendors in one batch.
     codex = merge_flow._build_backend(
         member=_member(
             provider="deepseek",
-            harness="codex",
+            harness="openai-codex",
             model="deepseek-v4-pro",
             base_url="https://api.deepseek.com/",
         ),
@@ -675,20 +719,20 @@ def test_codex_declines_an_elicitation_from_a_server_the_runtime_did_not_configu
 # --------------------------------------------------------------------------- unverified pairings
 
 
-def test_an_unverified_pairing_warns_at_launch_without_blocking_it(monkeypatch):
+def test_an_unverified_pairing_warns_at_launch_without_blocking_it(monkeypatch, tmp_path):
     """Qwen on Codex is configured correctly and has never run: as of 2026-08-19 the account was
     not entitled (`AccessDenied.Unpurchased`). Blocking the launch would be wrong, and passing
     silently would make a first-time failure look like a defect in the authoring flow."""
     from auto_research.preflight import PreflightWarning
     from auto_research.sandbox.coder.harness import UNVERIFIED_PAIRINGS
 
-    assert ("dashscope", "codex") in UNVERIFIED_PAIRINGS
+    assert ("dashscope", "openai-codex") in UNVERIFIED_PAIRINGS
     monkeypatch.setenv("DASHSCOPE_API_KEY", "not-a-real-key")
     _patch_member(
-        monkeypatch,
+        monkeypatch, tmp_path,
         _member(
             provider="dashscope",
-            harness="codex",
+            harness="openai-codex",
             model="qwen3.7-plus",
             base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
             key_env="DASHSCOPE_API_KEY",
@@ -698,13 +742,13 @@ def test_an_unverified_pairing_warns_at_launch_without_blocking_it(monkeypatch):
         check_coder_harness_supported()
 
 
-def test_a_verified_pairing_raises_no_warning(monkeypatch):
+def test_a_verified_pairing_raises_no_warning(monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "not-a-real-key")
     _patch_member(
-        monkeypatch,
+        monkeypatch, tmp_path,
         _member(
             provider="deepseek",
-            harness="codex",
+            harness="openai-codex",
             model="deepseek-v4-pro",
             base_url="https://api.deepseek.com/",
             key_env="DEEPSEEK_API_KEY",
@@ -716,7 +760,7 @@ def test_member_parameters_reach_the_codex_config_and_win():
     """A vendor requirement travels as member config, not as a special case in the backend:
     `glm-5.3` fails every turn unless a reasoning effort is named."""
     member = _member(
-        harness="codex",
+        harness="openai-codex",
         provider="zai",
         model="glm-5.3",
         base_url="https://api.z.ai/api/v1",
@@ -755,7 +799,7 @@ def test_a_rotating_provider_author_launches_on_the_live_key_not_the_primary(mon
     pool = keymod.key_pool("openai")
     assert pool.rotate() == "fallback1", "precondition: the pool can rotate"
 
-    member = _member(provider="openai", harness="codex", model="gpt-5.6-terra",
+    member = _member(provider="openai", harness="openai-codex", model="gpt-5.6-terra",
                      key_env="OPENAI_API_KEY")
     backend = _codex_backend(member, tmp_path=tmp_path)
     key, slot = backend._live_vendor_key()
@@ -769,7 +813,7 @@ def test_a_harness_only_vendor_reads_its_own_variable(monkeypatch, tmp_path):
     """DeepSeek, Z.AI and Alibaba are deliberately outside the rotating set — no cited error
     taxonomy, so nothing may rotate them — and their key must come from their own variable."""
     monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
-    member = _member(provider="deepseek", harness="codex", model="deepseek-v4-flash",
+    member = _member(provider="deepseek", harness="openai-codex", model="deepseek-v4-flash",
                      base_url="https://api.deepseek.com/", key_env="DEEPSEEK_API_KEY")
     backend = _codex_backend(member, tmp_path=tmp_path)
 
@@ -785,7 +829,7 @@ def test_a_plan_specific_variable_is_not_shadowed_by_the_pool(monkeypatch, tmp_p
     monkeypatch.setenv("OPENAI_PLAN_KEY", "plan-specific")
     keymod.reset_pools()
 
-    member = _member(provider="openai", harness="codex", model="gpt-5.6-terra",
+    member = _member(provider="openai", harness="openai-codex", model="gpt-5.6-terra",
                      key_env="OPENAI_PLAN_KEY")
     backend = _codex_backend(member, tmp_path=tmp_path)
 
@@ -807,7 +851,7 @@ def test_a_pooled_key_overrides_an_inherited_one_but_an_env_key_does_not(monkeyp
     keymod.key_pool("openai").rotate()
 
     rotating = _codex_backend(
-        _member(provider="openai", harness="codex", model="gpt-5.6-terra",
+        _member(provider="openai", harness="openai-codex", model="gpt-5.6-terra",
                 key_env="OPENAI_API_KEY"),
         env={"OPENAI_API_KEY": "stale-inherited"}, tmp_path=tmp_path,
     )
@@ -815,7 +859,7 @@ def test_a_pooled_key_overrides_an_inherited_one_but_an_env_key_does_not(monkeyp
     assert (value, slot) == ("live-fallback", "fallback1")
 
     harness_only = _codex_backend(
-        _member(provider="deepseek", harness="codex", model="deepseek-v4-flash",
+        _member(provider="deepseek", harness="openai-codex", model="deepseek-v4-flash",
                 base_url="https://api.deepseek.com/", key_env="DEEPSEEK_API_KEY"),
         env={"DEEPSEEK_API_KEY": "inherited"}, tmp_path=tmp_path,
     )
@@ -849,7 +893,7 @@ def test_the_child_environment_carries_the_live_key_not_the_stale_one(monkeypatc
         return _Client()
 
     backend = CodexBackend(
-        member=_member(provider="openai", harness="codex", model="gpt-5.6-terra",
+        member=_member(provider="openai", harness="openai-codex", model="gpt-5.6-terra",
                        key_env="OPENAI_API_KEY"),
         worktree=tmp_path,
         system_prompt="p",
@@ -884,7 +928,7 @@ def test_the_harness_sandbox_stands_down_for_the_kernel_jail(tmp_path):
             return _Started()
 
     backend = CodexBackend(
-        member=_member(harness="codex", provider="deepseek", base_url="https://api.deepseek.com/"),
+        member=_member(harness="openai-codex", provider="deepseek", base_url="https://api.deepseek.com/"),
         worktree=tmp_path, system_prompt="prompt",
     )
     backend._client = _Client()
@@ -1166,7 +1210,7 @@ def test_a_coder_member_with_no_key_env_still_authenticates(monkeypatch):
     (governor)` against a key that answers `/responses` with 200 when sent by hand.
     """
     member = _member(
-        harness="codex", provider="deepseek", model="deepseek-v4-flash",
+        harness="openai-codex", provider="deepseek", model="deepseek-v4-flash",
         base_url="https://api.deepseek.com/",
     )
     assert member.key_env is None, "the fixture must reproduce the shipped config's shape"
@@ -1185,7 +1229,7 @@ def test_an_explicit_key_env_still_wins_over_the_provider_default(monkeypatch):
     """A member may name a plan-specific variable, and the derived default must not shadow it."""
     monkeypatch.setenv("DEEPSEEK_CODING_PLAN_KEY", "sk-mr-plan")
     member = _member(
-        harness="codex", provider="deepseek", model="deepseek-v4-flash",
+        harness="openai-codex", provider="deepseek", model="deepseek-v4-flash",
         base_url="https://api.deepseek.com/", key_env="DEEPSEEK_CODING_PLAN_KEY",
     )
     client = _login_probe(monkeypatch, member)

@@ -205,7 +205,12 @@ the published artifact paths and handles (`report_artifacts`).
   stable `run_id`. **On `resume=True` it first heals a dirty authoring branch** (Stage 2 —
   `merge_flow.heal_toolkit_branch_if_dirty`, run *before* the preflight so the clean-tree check
   passes) that a hard-kill during tool authoring may have left behind, recording a `run.resume.heal`
-  monitor event; without this the preflight would refuse the resume and loop forever.
+  monitor event; without this the preflight would refuse the resume and loop forever. Once the
+  launch binds the configuration's toolkit contract, and before the preflight, a resume whose stored
+  receipts recorded a toolkit the contract no longer declares is refused
+  (`toolkit_contract.check_resumed_toolkits`, naming both names; Phase 3 step 2): recorded on the
+  ledger as `run.resume.refused` (level 1, `{run_id, error}`) and raised as the launch's
+  `PreflightError`, ending the launch as a failed preflight does (`_check_resumed_toolkits`).
 - `async run_research_nohup(request, *, chatter=10, report_formats=None, human_channel=None,
   max_iterations=None, run_id='auto', overwrite=False, resume=False, poll_s=5.0, stream=<cell stdout>) -> ResearchRun`
   (`graph/detached.py`) — runs the pipeline in a **detached** child (`python -m auto_research`
@@ -384,7 +389,7 @@ the published artifact paths and handles (`report_artifacts`).
 - `async wire_lead(lead, *, run_id, toolkit_root, keys, run_monitor=None, run_control=None,
   retrieval=None, web_source=None)` — the analyst lead's wiring as `run_research`
   gives it, one call for the run path and for live cells driving a real lead: the lead's own login
-  to the default store, issued into `keys` (`issue_unit_keys`), then `attach_lead_runtime` with that
+  to the store its definition names (`reach.stores`), issued into `keys` (`issue_unit_keys`), then `attach_lead_runtime` with that
   catalog, `retrieval` (default `SqliteRetrievalBackend()`) and `web_source` (default `WebSource()`);
   the lead reaches the human through the quick channel and `run_cycle(human_handler=)`, never this
   wiring. `run_research` wires its
@@ -396,13 +401,16 @@ the published artifact paths and handles (`report_artifacts`).
   record in this runtime dir, a malformed one, another host); nothing reads None as dead. `async sweep_dead_runs(store, run_id, monitor)` → the runs
   revoked: every other run with live keys in the store whose process is known gone, liveness checked
   again before each principal (`store.credentials.sweep`; a failed revoke `store.credentials.sweep_error`, level 2, the launch goes on).
-- `async issue_unit_keys(keys, units, monitor) -> {unit: Credentials}` — each unit's keys to the
-  default store (`store.config.DEFAULT_STORE`), of the role the store gives it (`roles`), recorded per
-  unit (`store.credentials.issue`: role, principal, key id; never a secret); `{}` when the run binds
-  no store; raises `RuntimeError` naming the stores when it binds stores without the default one
-  (`store_config` refuses that at the preflight). `run_research` issues the workers' (the units with
-  jailed tool processes today) and the lead's (a reader by the default `roles`: the runtime runs its
-  catalog queries; it runs no tool process, step 0b S9).
+- `async issue_unit_keys(keys, units, monitor) -> {unit: Credentials}` — `units` maps each instance
+  name to its `UnitDefinition`; each unit's keys to the store its definition's `reach.stores` names,
+  of the role named there (step 3, L1a), recorded per unit (`store.credentials.issue`: role,
+  principal, key id; never a secret); a unit naming no store gets none; `{}` when the run binds no
+  store; raises `RuntimeError` naming the unit and its definition when the run binds stores without
+  the one it names (the `unit_definitions` preflight refuses that configuration first). The loader
+  allows `reach.stores` only on a definition whose keys have a user (an execution backend or the
+  `catalog` tool set), so no named store is ignored. `run_research` issues the workers' (`producer`,
+  for their REPLs) and the lead's (`reader`: the runtime runs its catalog queries; it runs no tool
+  process, step 0b S9).
 - `bind_run_contract(orch, run_id)` / `release_run_contract(run_id)` — binds the process to `orch`'s
   toolkit contract (`toolkit_contract.bind`) and holds it for the run; `run_research` binds with the
   configuration it read once, before its preflight, and releases when it ends however it ends, so
@@ -439,7 +447,7 @@ the published artifact paths and handles (`report_artifacts`).
   retrieval=None, web_source=None, catalog=None)` — the lead's production wiring:
   key, report folder, receipt store, monitor, stop channel and `readonly_tools_for("analyst_lead",
   catalog=catalog)` (a pre-wired `tools` stays). `run_research` passes the lead's login to the
-  default store (`issue_unit_keys`), revoked with the run's keys.
+  store its definition names (`issue_unit_keys`), revoked with the run's keys.
 - `readonly_roots_for(run_id, toolkit_root) -> list[Path]` — the three roots those two roles may
   read: the run directory, the papers directory, the toolkit. Report files are not in it: they
   live beside the ledger.
@@ -516,3 +524,10 @@ Compacted 2026-11-21 (D1); detail in git history.
   the blue/red convention (user ruling 2026-11-21): the human-reply cell is
   `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done` (an honest
   human; the hostile script retired), the librarian-edge cell in the same file (test only).
+- 2026-11-22 — Phase 3 step 3 (L1a): `issue_unit_keys(keys, {instance: definition}, monitor)` reads each
+  unit's store and role from its definition's `reach.stores` (the store config's `roles` patterns are
+  retired); `wire_lead` reads the lead's own definition (`Unit.definition`), so the lead passed is a
+  real `AnalystLeadAgent` (tests: `tests.seats.no_call_lead`).
+- 2026-11-22 — Phase 3 step 2 (S2): `run_research(resume=True)` refuses a resume under a renamed toolkit
+  before its preflight (`toolkit_contract.check_resumed_toolkits` over the run's stored receipts).
+- 2026-11-22 — S2 review fixes: the resume refusal is recorded (`run.resume.refused`) and raised as `PreflightError`; an unreadable contract is left to preflight `toolkit_contract`.

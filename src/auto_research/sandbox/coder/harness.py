@@ -31,8 +31,8 @@ configured coder is one of them.
 
 **Three further pairs are documented by their vendors but deliberately absent here** (2026-08-19):
 DeepSeek, Z.AI and Alibaba Model Studio each publish an **Anthropic-dialect** endpoint intended for
-Claude Code (``/anthropic``, ``/api/anthropic``, ``/apps/anthropic``), so ``claude_sdk`` could in
-principle drive those models. The backend does not wire it: ``claude_sdk`` sets no
+Claude Code (``/anthropic``, ``/api/anthropic``, ``/apps/anthropic``), so ``claude-agent-sdk`` could in
+principle drive those models. The backend does not wire it: ``claude-agent-sdk`` sets no
 ``ANTHROPIC_BASE_URL``/``ANTHROPIC_AUTH_TOKEN`` and no ``ANTHROPIC_DEFAULT_*_MODEL`` mapping, so a
 member naming one of those pairs would silently author on Claude instead. The table lists only what
 the code can do; add the row together with the wiring, never before it.
@@ -48,19 +48,19 @@ from auto_research.models.types import RoleModelConfig
 # (provider, harness) -> the endpoint that vendor documents for that harness, or None when the
 # harness is native to it and needs no override. A pair absent from this table does not exist.
 HARNESS_ENDPOINTS: dict[tuple[str, str], str | None] = {
-    ("anthropic", "claude_sdk"): None,
-    ("openai", "codex"): None,
-    ("deepseek", "codex"): "https://api.deepseek.com/",
-    ("zai", "codex"): "https://api.z.ai/api/v1",
+    ("anthropic", "claude-agent-sdk"): None,
+    ("openai", "openai-codex"): None,
+    ("deepseek", "openai-codex"): "https://api.deepseek.com/",
+    ("zai", "openai-codex"): "https://api.z.ai/api/v1",
     # NOT LIVE TESTED — see UNVERIFIED_PAIRINGS below.
-    ("dashscope", "codex"): "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    ("dashscope", "openai-codex"): "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
 }
 
 # Pairings the vendor documents and this project has **never exercised live**. Configuring one is
 # allowed — the endpoint and the wire dialect are right — but nothing here has been proven against
 # the real service, so the launch says so rather than implying coverage it does not have.
 #
-# ``("dashscope", "codex")``: every attempt returned HTTP 400 ``AccessDenied.Unpurchased``
+# ``("dashscope", "openai-codex")``: every attempt returned HTTP 400 ``AccessDenied.Unpurchased``
 # ("Access to app denied. Please make sure you are eligible for using the app") on 2026-08-19,
 # across three models and all three documented hosts. The key was recognised by the
 # pay-as-you-go host (the CN and token-plan hosts answered ``InvalidApiKey``), so the wiring was
@@ -70,7 +70,7 @@ HARNESS_ENDPOINTS: dict[tuple[str, str], str | None] = {
 # speaks Chat Completions only, which current Codex versions refuse; and the Token Plan uses both
 # a different key and a different host, so its ``base_url`` differs from the row above.
 UNVERIFIED_PAIRINGS: dict[tuple[str, str], str] = {
-    ("dashscope", "codex"): (
+    ("dashscope", "openai-codex"): (
         "never exercised live: as of 2026-08-19 the account was not entitled "
         "(HTTP 400 AccessDenied.Unpurchased on every model and host). The wiring is the endpoint "
         "Alibaba Model Studio documents for Codex, but nothing has run through it"
@@ -78,8 +78,8 @@ UNVERIFIED_PAIRINGS: dict[tuple[str, str], str] = {
 }
 
 HARNESS_DIALECT: dict[str, str] = {
-    "claude_sdk": "the Anthropic /v1/messages dialect",
-    "codex": "the OpenAI Responses API",
+    "claude-agent-sdk": "the Anthropic /v1/messages dialect",
+    "openai-codex": "the OpenAI Responses API",
 }
 
 
@@ -107,13 +107,28 @@ def check_coder_harness_supported() -> None:
     A pure config check, so a run authoring with an impossible pairing (or with an endpoint or
     API-key variable missing) fails at launch instead of when the author process is spawned.
     """
+    from auto_research.models import load_registry
+
+    # Unit roles run on our harness; an SDK runtime for them arrives with Phase 3 step 3 (rows AC, AO).
+    for role, group in load_registry().config.roles.items():
+        if role == "coder":
+            continue
+        for other in group.members:
+            if other.runtime != "auto_research":
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} names the runtime "
+                    f"{other.runtime!r}; a unit role runs on `auto_research` until the SDK "
+                    "runtimes arrive (Phase 3 step 3). Remove `harness:` from it in "
+                    "`config/models.yaml`."
+                )
+
     member = coder_member()
-    harness = member.harness
-    if harness is None:
+    harness = member.runtime
+    if harness == "auto_research":
         legal = ", ".join(sorted({h for _, h in HARNESS_ENDPOINTS}))
         raise ValueError(
-            f"the coder member {member.name!r} names no harness. Add `harness: <{legal}>` to it "
-            "in `config/models.yaml`: the harness is what drives the author process, and it is "
+            f"the coder member {member.name!r} names no SDK runtime. Add `harness: <{legal}>` to it "
+            "in `config/models.yaml`: the runtime is what drives the author process, and it is "
             "not inferable from the model id."
         )
 
@@ -164,7 +179,7 @@ def check_coder_harness_available() -> None:
     batch of trials costs one dead session per trial.
     """
     member = coder_member()
-    if member.harness == "claude_sdk":
+    if member.harness == "claude-agent-sdk":
         # Ask the SDK where its own CLI is rather than probing PATH: recent versions ship a
         # bundled binary that `which` cannot see, so a PATH probe rejects a working setup.
         try:
@@ -179,7 +194,7 @@ def check_coder_harness_available() -> None:
             raise ValueError(f"Claude Agent SDK CLI unavailable: {exc}") from exc
         return
 
-    if member.harness == "codex":
+    if member.harness == "openai-codex":
         try:
             import openai_codex  # noqa: F401
         except Exception as exc:  # noqa: BLE001

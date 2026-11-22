@@ -343,8 +343,9 @@ class PersistentSandbox:
             env["AR_BOOT_PY"] = str(self.environment.boot)
         # The OS jail (unconditional, D25): the REPL is where toolkit tools and ``bash_exec`` run.
         # Network stays on — acquisition tools download observations. The toolkit is read-only and
-        # /tmp private (``jail.analysis_policy``, F20 review 2026-10-06).
-        from auto_research.sandbox.jail import analysis_policy, private_tmp, wrap
+        # /tmp private (``jail.unit_policy``, F20 review 2026-10-06).
+        from auto_research.sandbox import jail
+        from auto_research.sandbox.jail import private_tmp
 
         env["PYTHONNOUSERSITE"] = "1"  # the jail home persists; a user site there would run at boot
         # The working folder is kept off sys.path by the script's first statement (any Python version;
@@ -375,15 +376,14 @@ class PersistentSandbox:
                                     pass_args=True, keep=("AR_BOOT_PY", "PYTHONPYCACHEPREFIX", STORE_ENV_VARIABLE),
                                     quiet=True)
             command = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *command[1:]]
-        argv = wrap(
-            command,
-            analysis_policy(
-                label=self._label, toolkit_root=self._toolkit_root,
-                writable=(str(self._workdir),), tmp=self._private_tmp, readonly=readonly,
-                # This worker's own home, outside every agent-writable folder (a planted symlink there
-                # became a writable bind of its target), checked like the private /tmp.
-                home=private_tmp(f"{self._label}-home", self._workdir),
-            ),
+        # Today's configured roots until the unit's reach replaces them (step 3, L1c).
+        read, write = jail.configured_roots(own=(str(self._workdir),), toolkit=self._toolkit_root)
+        policy = jail.unit_policy(
+            kind="repl", read=read, write=(*write, str(self._workdir)), toolkits=(str(self._toolkit_root),),
+            tmp=self._private_tmp, extra_ro=readonly, label=self._label,
+            # This worker's own home, outside every agent-writable folder (a planted symlink there
+            # became a writable bind of its target), checked like the private /tmp.
+            home=private_tmp(f"{self._label}-home", self._workdir),
         )
         # Its own folder for each declared private variable (F23), in the jail's private /tmp.
         from auto_research.env import private_variables
@@ -408,11 +408,17 @@ class PersistentSandbox:
         from auto_research.provenance.capture import toolkit_commit
 
         self.booted_commit = await asyncio.to_thread(toolkit_commit, self._toolkit_root)
+        if self.booted_commit is None:
+            # A receipt names the code its tool ran (CLAUDE.md §9.3.3): a REPL whose toolkit commit
+            # does not read starts nothing, and its calls fail as a failed start does.
+            raise RuntimeError(f"the toolkit's commit at {self._toolkit_root} does not read (git rev-parse "
+                               "HEAD), so this REPL's tool calls could name no commit")
         if self._store_env:
             stamp = self.booted_fingerprint if self.booted_lock_written else None
             keyed = keyed_env(self._store_env, commit=self.booted_commit, fingerprint=stamp)
             secrets_file = write_store_env(keyed, self._private_tmp)
             env[STORE_ENV_VARIABLE] = f"/tmp/{secrets_file.name}"
+        argv, env = jail.command(policy, command, env=env)
         self._proc = await asyncio.create_subprocess_exec(
             *argv,
             stdin=asyncio.subprocess.PIPE,

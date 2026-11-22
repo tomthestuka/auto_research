@@ -131,7 +131,8 @@ carried by **reference** (`FigureRef`), never embedded
   bibliography field: references derive from the cited receipts' `title` + `ids`.
 
 - `UnitDefinition` (`unit.py`, not a message: configuration) is frozen, `extra="forbid"`, every field
-  required but `source`, so a definition naming reach, a spawn grant or environments (steps 3 and 5) is refused.
+  required but `source`, so a definition naming a spawn grant or environments (step 5) is refused, and
+  so is a reach naming network.
   It checks shape only; every name it holds is resolved by `units.definitions.load_definitions`.
 
 ## Dependencies
@@ -148,7 +149,7 @@ carried by **reference** (`FigureRef`), never embedded
   lowercase hexadecimal digest. `receipt` is the figure receipt's handle when the ref was made
   from one (`Receipt.to_figure_ref`); the model-input sanitiser names it in the note replacing the
   image for a text-only member (A3).
-- `Receipt(handle, kind, path, sha256, produced_by, created_at, call_id=None,
+- `Receipt(handle, kind, path, sha256, produced_by, created_at, call_id=None, toolkit=None,
   toolkit_commit=None, toolkit_root=None, env=None, env_untested=False, args_sha256=None, inputs=[], writes=[], parents=[], flags=[], caption=None,
   mime_type=None, title=None, ids={}, source_sha256=None, parser=None, commit_sha=None, returned_sha256=None)` — the
   runtime's record of one artifact (`returned_sha256`: the JSON blob of the keys a toolkit tool
@@ -163,7 +164,13 @@ carried by **reference** (`FigureRef`), never embedded
   `overwrote` the key's latest version before the call and `declared` whether the tool's manifest
   names the store in `writes`.
 - `ReceiptFlag` — `failed`, `synthetic` (read in a bucket the store declares synthetic),
-  `undeclared_write`, `unverified`; any one makes a receipt unable to ground a number.
+  `undeclared_write`, `unverified` (also: a toolkit call whose toolkit commit could not be read); any one makes a receipt unable to ground a number.
+- `Receipt.toolkit` (Phase 3 step 2) is the declared name of the toolkit whose tool produced the
+  artifact, recorded at mint time (`toolkit_contract.owner`), so the receipt names its toolkit
+  whatever contract later reads it; `None` for a harness producer and on receipts minted before
+  2026-11-22 (read by the producer's first segment). Evidence is the producer-name rule plus a
+  `toolkit_commit` (`toolkit_contract.is_toolkit_receipt`); the recorded name serves the resume check
+  and the HTML display.
 - `Receipt.toolkit_root` names the toolkit checkout the
   toolkit tool ran from (stamped only on toolkit producers; the commit is stamped on every call).
 - `KIND_LETTER` / `LETTER_KIND` / `HANDLE_PATTERN` / `ArtifactKind` / `ReceiptFlag` — the handle
@@ -321,11 +328,16 @@ carried by **reference** (`FigureRef`), never embedded
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
 - `UnitDefinition(name, source: str | None = None, model, prompt, report, validators: tuple[str, ...] (≥1), tool_sets:
   tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: bool (strict),
-  caps: UnitCaps)` — one unit definition (`config/units/<name>.yaml`); `name` matches
+  caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
   `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
   part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits` requires `execution`. Field meanings
   and the roles each one separates: `units/DOCS.md`.
 - `UnitCaps(react_loop: str)` — the `orchestration.yaml` key holding the unit's tool budget.
+- `ReachSpec(read: tuple[str, ...], write: tuple[str, ...], stores: tuple[(str, "reader" | "producer"), ...]
+  (≤ 1 entry))` — frozen, `extra="forbid"`, every field required: the places the unit reads and writes
+  (names resolved per instance by `units.reach`) and the store role it holds in the one store it names.
+  `stores` is written as a mapping (`{db: reader}`), held as pairs so the definition stays hashable,
+  dumped as a mapping, and described as an object in the JSON Schema.
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -345,3 +357,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-19 — Phase 3 step 1 C1: `unit.py` (`UnitDefinition`, `UnitCaps`, `NAME_PATTERN`,
   `SOURCE_PATTERN`), exported from the package; `UnitDefinition.source` (user identity ruling,
   option A).
+- 2026-11-22 — Phase 3 step 2 (S2): `Receipt.toolkit` (the producing toolkit's declared name,
+  recorded at mint time); `unverified` also marks a toolkit call whose commit could not be read.
+- 2026-11-22 — Phase 3 step 3 (L1a): `ReachSpec` and `UnitDefinition.reach` (required), exported from
+  the package.

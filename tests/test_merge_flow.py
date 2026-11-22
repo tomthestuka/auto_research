@@ -34,7 +34,7 @@ def _coder_member(model: str):
     from auto_research.models.types import RoleModelConfig
 
     return RoleModelConfig(
-        name="test_coder", provider="anthropic", harness="claude_sdk", model=model
+        name="test_coder", provider="anthropic", harness="claude-agent-sdk", model=model
     )
 
 
@@ -835,7 +835,7 @@ def test_one_coder_member_carries_model_provider_and_harness_together(monkeypatc
     (toolkit / ".git").mkdir(parents=True)
 
     member = RoleModelConfig(
-        name="sweep_leg", provider="openai", harness="codex", model="gpt-5.6-terra"
+        name="sweep_leg", provider="openai", harness="openai-codex", model="gpt-5.6-terra"
     )
     session = build_authoring_session(
         _spec(),

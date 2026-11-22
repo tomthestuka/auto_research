@@ -521,8 +521,8 @@ on `PYTHONPATH` as `use_env` does while the gate's Layer B does not, so an
 `import research_toolkit.<pkg>` test passes in the candidate and fails the gate visibly.
 `env_pin_wheels` needs a candidate built from the current `env.lock` and answers a derived
 definition (no `env.pip`) directly. Activations are serialised.
-Codex is told `tool_timeout_sec = 3600` for the escalation server (its default is 60 s; a build
-takes minutes). A session whose artifacts dir lies in the toolkit gets no environment tools. `cand_dir` is `<worktree_base>/envs_cand/<tool>`, read-only in the coder's jail
+Codex is told `tool_timeout_sec = gate.ci_run_limit_s(worktree)` for the escalation server (its
+default is 60 s; a build takes minutes, and `run_ci` a build and three test runs). A session whose artifacts dir lies in the toolkit gets no environment tools. `cand_dir` is `<worktree_base>/envs_cand/<tool>`, read-only in the coder's jail
 (`coder_policy(readonly=)`), `active/bin` first on its `PATH` (`_author_env(active_bin=)`), and
 removed by `AuthoringSession.aclose` (`cleanup`). The seed lists each package's `env:`, the
 definitions under `envs/`, the human base and declared externals (`merge_flow._environment_context`).
@@ -557,6 +557,10 @@ class PersistentSandbox:
 
 - Spawns one long-lived subprocess that runs a JSON-line REPL loop.  The subprocess
   stays alive across all debate rounds and rework cycles; XSPEC session state persists.
+- `start` reads the toolkit commit the REPL imports (`booted_commit`, stamped on every call's
+  receipts as `call_commit`); a commit that does not read (`provenance.capture.toolkit_commit`: no
+  checkout, a git failure) raises before anything is spawned, so the call fails as a failed start
+  does (`exit_code` 1, "sandbox start failed"; Phase 3 step 2: a receipt names the code it ran).
 - At subprocess boot, the REPL execs its environment's boot file (`boot.py` of the definition,
   passed as `AR_BOOT_PY`) once, when it has one; none runs a bare REPL. The XSPEC session setup
   (`Fit.query = "no"`, `Xset.allowPrompting = False`, `Xset.chatter = 5`, relxill) is
@@ -736,6 +740,46 @@ drives the bounded rework loop:
   question open (`_make_ask_lead_handler`); `to="human"` goes through the run's `SeatRouter` and
   returns at once, the reply steered into the coder's turn by `session.send` (none + headless →
   typed `HumanInputRequired` carrying `UNATTENDED_GUIDANCE`), so the lead is never the sole oracle.
+  Beside it `run_ci` (below) and, with candidate environments, the three environment tools.
+- **The coder's CI run** (`run_ci`, step 3 row L1f, handoff [F33] [H13]): the escalation tool runs
+  the CI pipeline's `tests` and `regression` jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
+  the code `run_gate` runs for them: `_default_runner`, `_judged_tests`) on the bound brief's current
+  version, over the working tree as it stands: the change's tests twice in the environment the
+  package names, the data sets and the throwaway CI store, no network, then the earlier fast tests.
+  It reports every check those runs compute: the tests and regression jobs' (determinism,
+  `layer_b.pytest`/`.data`/`.skipped`/`.live`/`.validation_data`, `infrastructure.*`), the return
+  checks of the minting job (`layer_b.returns*`, the written-outside-a-call check among them) and an
+  environment built for the runs (`layer_b.env.*`). No scan, no structural and no change-scope check
+  runs (main's rulings 2026-11-22: unlimited free runs of the no-fabrication scan would give a coder
+  under pressure an oracle to rephrase against, so submissions stay the only way to the whole
+  pipeline; the return checks come from the same runs, so the coder reads them). So the coder's
+  verdict on its tests is the gate's (a data test the pipeline skips fails there, named; an unmarked
+  test needing data the coder's shell lacks runs there exactly as in the gate), and `run_ci` still
+  reports on the tests when the structure fails. A dry run: no submission spent (`submits_used`),
+  no snapshot, `last_gate` and git untouched, no receipt (the coder's navigation); a brief read by
+  `coder_ci`, ledger `coder.ci.start` and, for every run whatever ends it, `coder.ci.result`
+  (`outcome` passed | failed | stopped | error, `passed`, `jobs`, `failing_checks`, `error`). It runs
+  in a worker thread with its own event loop, so the runtime keeps answering (the lead's loop,
+  `/stop`) during the tests; runs are serialised by a thread lock. **Stops:** each run has an
+  `env_build.StoppableRunner` its pytest runs go through; a cancelled caller and `aclose`
+  (`_stop_ci`, before the tree is reset) stop it, so a queued run runs nothing, a running one's
+  pytest process is killed and a watch cancels the run so an environment build ends through
+  `_gate_environment`'s own cancel handler (`gate.CiStopped`); `aclose` waits, up to 60 s, until no
+  run is under way, and a call after the close runs nothing. **Limits:** the pipeline's own
+  (`gate_test_timeout_s` per pytest run, `env_build.build`'s per-command limit); the Codex endpoint's
+  `tool_timeout_sec` is `gate.ci_run_limit_s(worktree)` (the build limit plus three configured test
+  runs: the change's two and the regression run as the margin); the Claude CLI's MCP tool-call limit
+  is `MCP_TOOL_TIMEOUT` (milliseconds; unset, the CLI's default of 1e8 ms, about 28 h, read from the
+  bundled CLI 2026-11-22), so its author needs no setting. The coder reads `ci_run_text`: the
+  verdict, the jobs line, every failed check with its detail (one outside the change,
+  `infrastructure.*` or `layer_b.validation_data`, marked "message the lead with it"), the detail of
+  each passing check, on a failure the honest exit (fix the change and run again, or message the
+  lead when the cause lies outside it: the store, the brief's validation data, a data set this
+  pipeline lacks), and the pipeline feedback's no-fabrication line. A run that raises is answered
+  with its error and "message the lead". Accepted residuals: each `run_ci` after an `envs/` edit
+  builds a gate prefix (disk; pruned after 24 h); a package's own `gate_test_timeout_s` above the
+  configured one is not in the Codex limit; a tool the tests never call, and the static minting
+  checks (`structural.argument_kinds`, `provenance.figure_shape`), surface only on a submission.
 - **L2** gate rejection → `GateReport` fed back into the warm session (`gate_rework_cap`).
 - **L3** co-lead review rejection → `ToolReviewVerdict` fed back; a code change re-runs the
   gate before re-review (`review_rework_cap`).
@@ -744,11 +788,21 @@ drives the bounded rework loop:
 
 **The coder authenticates from its own environment.** It is the Claude Agent SDK — a separate
 process — so an Anthropic API-key rotation inside the orchestrator (a rate limit or a spent
-balance; see `models/DOCS.md`) does not reach it. `_with_live_anthropic_key` stamps the live key
-onto the options' `env` **only when it has actually rotated**, so the ordinary path is
-byte-identical (`None` stays `None` and the SDK keeps inheriting the parent environment). A
-session already in flight keeps the key it launched with — the SDK owns that subprocess's
-environment for its lifetime.
+balance; see `models/DOCS.md`) does not reach it. `_with_live_anthropic_key(env, key_env)` stamps
+the member's live key (its `key_env` read as it is; else the pool's, a fallback included: with the
+primary empty the fallback is the pool's only key) into `ANTHROPIC_API_KEY`, the one variable the CLI
+reads, of the options' `env` **only when it differs from the parent's**; otherwise
+`None` stays `None` and the CLI reads the parent's `ANTHROPIC_API_KEY`. A session already in flight
+keeps the key it launched with — the SDK owns that subprocess's environment for its lifetime.
+
+**An author keeps only its member's variables** (step 3, L1e). Both SDKs start their CLI from the
+runtime's whole `os.environ` overlaid with the backend's `env`; both launchers (`claude_sdk._jail_launcher`,
+`CodexBackend._jail_launcher`) pass `jail.launcher` the pass-list `agent_env.agent_env_names(member,
+env)`, so every other variable (other vendors' keys, Telegram's, LangSmith's, Tavily's, a store
+admin secret, the launching terminal's host tooling) is unset before `bwrap` runs. The backend's
+`env` is never a copy of the runtime's: the activation (`_author_env`), the private folders, the
+rotated key, `CODEX_HOME`, the escalation token. A key reaches the child under the member's own
+variable; a `*_FALLBACK` variable never does.
 
 The orchestration is **code, never the LLM**. The gate/review are **injectable hooks**: the
 gate defaults to the **real deterministic gate** (`gate.run_gate`, step 3); the review
@@ -790,24 +844,35 @@ enforced by the kernel.
 bwrap, unprivileged (user namespaces + Landlock)
   --ro-bind   agent_fs_readonly            conda env · HEASoft · CALDB
   --bind      agent_fs_allow minus those   toolkit · pfiles · runtime dir · /tmp
-              (analysis_policy: toolkit demoted to --ro-bind, host /tmp replaced by a private dir)
+              (unit_policy over configured_roots: toolkit and a runs root holding the process's
+               folder demoted to --ro-bind, host /tmp replaced by a private dir)
+  --ro-bind   resolv.conf's target         networked jails, when /etc/resolv.conf points outside /etc
   --symlink   configured → resolved        so /data/… spellings work inside
   --proc --dev --unshare-{user,pid,ipc,uts} --die-with-parent --new-session
   --unshare-net                            gate only (and only agent_fs_readonly of the list: hermetic)
 ```
 
-| process | insertion | network |
-|---|---|---|
-| Claude coder | `ClaudeAgentOptions(cli_path=…)` → a generated launcher | yes |
-| Codex coder | `CodexConfig(codex_bin=…)` → a generated launcher | yes |
-| analyst REPL | argv prefix in `persistent.py`, `analysis_policy` | yes (acquisition downloads) |
-| builtin shell server (`bash_exec`) | argv prefix in `graph.runtime._builtin_server_config`, `analysis_policy`; source via `-c` | yes |
-| gate's Layer-B pytest | argv prefix in `gate.py`; private `/tmp`, the worktree bound explicitly | **no** |
-| environment build, solve, wheel pin, replay | argv prefix in `env_build.py` (`build_policy`) | yes (downloads) |
-| launch probe, activation read-back | `runner.run_in_environment`, `analysis_policy` | yes |
+**One launcher** (step 3, L1b): every process started for a unit or for the coding pipeline goes
+through `jail.command(policy, argv, env=…)` (the jailed argv and the child's **whole**
+environment, never merged with the runtime's) or `jail.launcher(path, binary, policy, pass_env=…)`
+(a script for an SDK that takes a binary path). The runtime's own subprocesses (git, the store
+servers, the reconciler) are not a unit's and stay outside.
 
-Wrapping each harness's *binary* rather than its command line keeps us out of the vendors'
-argv: whatever they pass next release still lands inside the jail.
+| process | insertion | policy | network |
+|---|---|---|---|
+| Claude coder | `ClaudeAgentOptions(cli_path=…)` → `jail.launcher` | `coder_policy` | yes |
+| Codex coder | `CodexConfig(codex_bin=…)` → `jail.launcher` | `coder_policy` | yes |
+| analyst REPL | `jail.command` in `persistent.py` | `unit_policy(kind="repl")` | yes (acquisition downloads) |
+| builtin shell server (`bash_exec`) | `jail.command` in `graph.runtime._builtin_server_config`; source via `-c` | `unit_policy(kind="shell")` | yes |
+| gate's Layer-B pytest | `jail.command` in `gate._jailed_pytest`; private `/tmp`, the worktree bound explicitly | code (software roots only) | **no** |
+| environment build, solve, wheel pin, replay; bytecode seed | `jail.command` in `env_build.py`, `envs.bytecode_cache` | `build_policy` / code | yes (downloads); seed no |
+| launch probe, activation read-back, store produce job | `jail.command` in `runner.run_in_environment` | `unit_policy(kind="shell")` | yes |
+| harness binary check | `jail.command` in `binary_reachable_in_jail` | `coder_policy` + the binary's folder | yes |
+
+Until each unit's reach is wired (L1c), the unit callers pass today's roots from
+`jail.configured_roots` (the allow-list, split as `analysis_policy` split it), so every process keeps
+the mounts it had. Wrapping each harness's *binary* rather than its command line keeps us out of
+the vendors' argv: whatever they pass next release still lands inside the jail.
 
 **Four rules the jail learned by failing, all pinned in `tests/test_jail.py`:**
 
@@ -854,10 +919,11 @@ harnesses differ in how they host the rest.
 | wire | `claude_sdk.ClaudeSdkBackend` | `codex_sdk.CodexBackend` |
 |---|---|---|
 | process | the `claude` CLI via `ClaudeSDKClient` | `codex app-server` via `openai_codex.CodexClient` |
-| auth | the env rebuild drops `ANTHROPIC_API_KEY`, so it uses stored subscription credentials; `_with_live_anthropic_key` stamps a rotated key | the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment |
+| auth | `ANTHROPIC_API_KEY`, the parent's or the member's live key `_with_live_anthropic_key` stamps (its `key_env` copied in); none set, the stored subscription credential (`jail.coder_policy`) | the vendor key named by the member's `key_env`, **defaulting to the provider's standard variable** when the member names none, in the child's environment |
 | role prompt | `prompts/coder.md` as `system_prompt` (replaces) | the same text as `developerInstructions` (layers over Codex's own tool instructions) |
 | tool surface | an explicit `allowed_tools` list | Codex's fixed built-ins plus `tools.web_search` |
 | reach | the OS jail, through a launcher at `cli_path` | the OS jail, through a launcher at `codex_bin`; Codex's own sandbox stands down (`danger-full-access`, approvals `never`): it is bubblewrap too and cannot nest |
+| environment | the pass-list `agent_env_names(member, options.env)` (adds `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`) | the pass-list `agent_env_names(member, config.env)` (adds `CODEX_HOME`; the escalation token through `env`) |
 | git ban | `.git` read-only in the jail | the same |
 | escalation | an in-process SDK MCP server | an in-process Streamable-HTTP MCP endpoint (`escalation_server.py`), registered as a **process-level** `--config` override and gated by an *elicitation* the client answers with `{"action": "accept"}` |
 | cost | a session-cumulative dollar figure, differenced per turn | real token counts per model call (`thread/tokenUsage/updated`), priced by `CostMeter.record_call` like any chat role |
@@ -898,7 +964,7 @@ campaign.
 never run against the real service, and `check_coder_harness_supported` raises a
 `PreflightWarning` at launch when the configured coder is one of them — the run proceeds and the
 caution lands on the ledger, so a first-time failure reads against a known gap. Today that is
-**`dashscope` + `codex` (Qwen): NOT LIVE TESTED.** Every attempt on 2026-08-19 returned HTTP 400
+**`dashscope` + `openai-codex` (Qwen): NOT LIVE TESTED.** Every attempt on 2026-08-19 returned HTTP 400
 `AccessDenied.Unpurchased` across three models and all three documented hosts; the pay-as-you-go
 host recognised the key (the CN and token-plan hosts answered `InvalidApiKey`), so the wiring is
 right and the account was not entitled. QwenCloud gates pay-as-you-go on a complete billing
@@ -907,11 +973,11 @@ Two traps for whoever finishes it: the Coding Plan issues `sk-sp-…` keys on a 
 endpoint current Codex refuses, and the Token Plan uses a different key **and** host.
 
 **Which pairings exist** (`coder/harness.py`): a harness speaks one wire dialect, so
-`HARNESS_ENDPOINTS` is the table of legal `(provider, harness)` pairs, each non-native row
+`HARNESS_ENDPOINTS` is the table of legal `(provider, runtime)` pairs (runtimes named by package: `claude-agent-sdk`, `openai-codex`), each non-native row
 carrying the endpoint that vendor documents for that harness (DeepSeek, Z.AI GLM and Alibaba Model
 Studio publish both an Anthropic-dialect and a Responses endpoint; Anthropic publishes no Responses
 endpoint and OpenAI no Anthropic-dialect one, so those two pairs are absent). Two launch checks run
-before any model is constructed: `check_coder_harness_supported` (the pair exists, a non-native pair
+before any model is constructed: `check_coder_harness_supported` (no unit role names an SDK runtime, until step 3 rows AC/AO; the coder names one; the pair exists, a non-native pair
 names its endpoint, the key variable is set) and `check_coder_harness_available` (the harness's CLI
 resolves — asked of each SDK rather than probed on `PATH`).
 
@@ -1287,7 +1353,7 @@ the hook mapping a fake-model verdict — no live LLM).
   result), caches result. Raises `RuntimeError` on any failure (non-zero exit, empty env, or subprocess exception) — no fallback to `os.environ`.
 - `runner.run_in_environment(environment, command, *, toolkit_root, label, timeout=300, toolkit_on_path=True, store_env=None, readonly=())`
   → `CompletedProcess` — one shell command in an environment as a unit's REPL starts: the shared
-  launcher, inside `jail.analysis_policy` (label's own home and `/tmp`, the environment's prefix,
+  launcher, inside `jail.unit_policy(kind="shell")` over `jail.configured_roots` (label's own home and `/tmp`, the environment's prefix,
   activation and boot file read-only). `store_env` (the calling unit's store keys, S4) is exported to
   `command` after the activation from a mode-0600 file in the jail's private `/tmp`, removed by the
   command and again here. `readonly`: further folders bound read-only (the human's producer job,
@@ -1524,20 +1590,36 @@ the hook mapping a fake-model verdict — no live LLM).
   touched (`_touched_packages`), so one pytest run over an authored chain honours the slowest
   package's ceiling. No clamp (trusted infra), coder-settable; values are read (never imported)
   from the worktree. Derived from the diff, not the brief's advisory `target_domain` ([A12]).
-- `jail.wrap(argv, policy)` → `list[str]` — `argv` prefixed with the jail (raises when bwrap is
-  absent: nothing runs unjailed). The one call every insertion point makes.
-  - `jail.analysis_policy(*, label, toolkit_root, writable, readonly, tmp)` → `JailPolicy` — the
-    policy for the worker REPL and the shell server: the allow-list with every root under
-    `toolkit_root` read-only (a writable toolkit let a shell command edit a tool and then call it
-    for evidence); **a configured writable root that contains one of `writable` demoted to
-    read-only**, with `writable` bound on top (a REPL writes its own worker folder, not every
-    worker's, every past run's, or the run's `authoring/` control files a resume trusts);
-    `readonly` overlays bound on top (the shell's run folder keeps `authoring/` read-only); the host
-    `/tmp` dropped and `tmp` bound at `/tmp` instead (the host one held another session's repo copy
-    and an author home's credential file); the toolkit itself always overlaid read-only (an
-    allow-listed ancestor would otherwise leave it writable); a per-label home; network on. The REPL
-    and the shell server run `python -P` (`python -c` otherwise puts its cwd first on `sys.path`, so
-    a planted package would shadow the toolkit's and its results be stamped as evidence).
+- `jail.command(policy, argv, *, env)` → `(list[str], dict[str, str])` — `argv` prefixed with the
+  jail (raises when bwrap is absent: nothing runs unjailed) and `env` as the child's **whole**
+  environment, which the caller passes as is (never merged with `os.environ`, which holds every
+  model key). A store admin secret (`store.config.admin_env_names`) in `env` raises `ValueError`.
+  A child started by `subprocess` gets exactly `env`; the MCP stdio client (the shell server) adds
+  its own default variables where `env` lacks them (`LOGNAME`, `SHELL`, `TERM`, `USER`; no secret).
+  The one call every insertion point makes; an SDK that takes a binary path gets `jail.launcher`.
+  - `jail.unit_policy(*, kind, read, write=(), toolkits=(), tmp, home, extra_ro=(), extra_rw=(), label="")`
+    → `JailPolicy` — the jail for one process a unit starts; `kind` is `opener | repl | shell |
+    agent` (`UnitKind`). `read`/`write` are the unit's reach (today `configured_roots`; a `Reach`
+    from L1c), `toolkits` its checkouts, `extra_ro`/`extra_rw` what the process needs beyond its
+    reach (an environment's prefix, activation, bytecode cache; an agent's settings home). Rules: a
+    toolkit is bound read-only on top of any writable root holding it (a writable toolkit let a shell
+    command edit a tool and then call it for evidence); a writable root or home that is a symlink
+    raises (an agent could swap its folder for a link to the toolkit); a `read` entry naming the host
+    `/tmp` is dropped and `tmp` bound at `/tmp` (the host one held another session's repo copy and an
+    author home's credential file); the home is seen at `JAIL_HOME_AT`; network on. **`opener`**:
+    every root read-only, `tmp` read-only (`JailPolicy.tmp_readonly`), no network, no home
+    (`home=None`; a home raises). The REPL and the shell server run `python -P` (`python -c` otherwise
+    puts its cwd first on `sys.path`, so a planted package would shadow the toolkit's and its results
+    be stamped as evidence).
+  - `jail.configured_roots(*, own=(), toolkit=None)` → `(read, write)` — today's roots from
+    `agent_fs_allow` split by `agent_fs_readonly`, the host `/tmp` dropped; a written root inside
+    `toolkit` or containing one of `own` demoted to read (a process writes its own folder, not every
+    worker's, every past run's, or the run's `authoring/` files a resume trusts). What the unit
+    callers, `coder_policy`, the gate (its read half: the software) and the store's produce check pass
+    until a unit's reach replaces them (L1c), with `agent_fs_allow`.
+    **Deliberate:** it drops the host `/tmp` (`/tmp` resolved) where the old coder policy dropped
+    `tempfile.gettempdir()`; with `TMPDIR` set elsewhere the author jail no longer sees the host `/tmp`
+    read-only (tighter).
   - `jail.private_tmp(label, workspace)` → `Path` — a private `/tmp` per process kind and
     workspace, on **local** disk under the host temp root, mode 0700 (NFS breaks
     `TemporaryDirectory` cleanup while a file is open). An existing directory is used only if it is
@@ -1547,8 +1629,6 @@ the hook mapping a fake-model verdict — no live LLM).
     `TemporaryDirectory`.
   - `JailPolicy.tmp` — a directory bound at `/tmp` before the roots, so a root nested under `/tmp`
     still lands on top.
-  - `jail.policy_from_config(*, network, label)` → `JailPolicy` — `agent_fs_allow` split by
-    `agent_fs_readonly` into writable and read-only roots.
   - `jail.coder_policy(*, label, extra_rw, readonly=())` → `JailPolicy` — the author-harness policy
     (`readonly`: folders bound read-only on top of a writable root, created first — the attempt's
     candidate environments). An author
@@ -1586,12 +1666,24 @@ the hook mapping a fake-model verdict — no live LLM).
     rather than probed on `PATH`, since both ship a bundled binary `which` cannot see.
   - `jail.jail_argv(policy)` → `list[str]` — the bwrap prefix; raises `RuntimeError` when bwrap is
     absent.
-  - `jail.write_launcher(path, target, policy)` → `Path` — a `#!/bin/sh` wrapper that execs
-    `target` inside the jail, passing `"$@"` through; what the harnesses' binary-path options get.
-    **Binds the binary's own directory read-only and execs the resolved path**: both harnesses ship
-    their CLI inside the orchestration environment, a tree the allow-list deliberately does not name,
-    so nothing else would bind it — and bind and exec must agree on one spelling, since a resolved
-    bind with an unresolved exec fails `execvp` on a host reached through a symlink.
+  - `jail.jail_argv(policy)` → also binds, in a networked policy, the resolved target of
+    `/etc/resolv.conf` when it lies outside `/etc` and `/usr` (`_resolver_bind`): on WSL2 it links to
+    `/mnt/wsl/resolv.conf`, which the `/etc` bind left dangling, so no networked jailed process
+    resolved a name (spike P1, 2026-11-22; the Claude CLI hung on ECONNREFUSED). **Residual:** it
+    binds the canonical target only, so a link chain through an unbound symlink (e.g. via
+    `/var/run -> /run`) still dangles inside the jail.
+  - `jail.launcher(path, binary, policy, *, pass_env)` → `Path` — a script that execs `binary`
+    inside the jail, passing its arguments through; what the harnesses' binary-path options get. It
+    runs this interpreter isolated (`#!<python> -IS`), keeps from whatever environment it is started
+    with only the variables named in `pass_env` and always drops a store admin secret, then
+    `os.execve`s bwrap with exactly those: the file names variables, never a value, and no value
+    reaches an argv (`/proc/<pid>/cmdline` is world-readable). A name that is not a variable name, or
+    an admin secret, in `pass_env` raises. `pass_env=None` keeps every variable but an admin secret;
+    no production caller passes it since L1e (both author launchers pass `agent_env.agent_env_names`). **Binds the binary's own directory
+    read-only and execs the resolved path**: both harnesses ship their CLI inside the orchestration
+    environment, a tree no reach names, so nothing else would bind it — and bind and exec must agree
+    on one spelling, since a resolved bind with an unresolved exec fails `execvp` on a host reached
+    through a symlink. Written to a fresh `O_EXCL` name and renamed into place.
   - `jail.jail_home(label)` → `Path` — a writable `$HOME` per process kind under the runtime dir.
     Authors use `coder_home` instead (SQLite on NFS).
   - `jail.jail_available()` → `(bool, str)` — runs a trivial jailed command, because user
@@ -1611,11 +1703,22 @@ the hook mapping a fake-model verdict — no live LLM).
   harness is native to it. A pair absent from the table does not exist.
   - `coder.harness.coder_member()` → `RoleModelConfig` — the single configured `coder` member;
     raises when the role carries more than one (one harness drives one model).
-  - `coder.harness.check_coder_harness_supported()` — launch preflight: the pair exists, a
+  - `coder.harness.check_coder_harness_supported()` — launch preflight: a unit-role member naming an SDK runtime is refused; the coder names an SDK; the pair exists, a
     non-native pair names its endpoint, and the member's `key_env` is set. Registered in
     `auto_research.preflight`.
   - `coder.harness.check_coder_harness_available()` — launch preflight: the configured harness's
     CLI resolves (asked of the SDK, not probed on `PATH`). Registered in `auto_research.preflight`.
+- `agent_env.agent_env_names(member, sets=())` → `tuple[str, ...]` (sorted) — the variables an SDK
+  process acting for `member` (a `RoleModelConfig`) keeps, as `jail.launcher(pass_env=)`: identity,
+  locale and proxy (`runner._INI_BASE_VARS`, `HOME` among them), `PATH`, `SHELL`, the CA bundles
+  (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`,
+  `CODEX_CA_CERTIFICATE`; paths, seen only where the jail's reach holds them); the member's key
+  variable (`key_env`, else `keys.env_var_names(provider)[0]`) and `<PROVIDER>_BASE_URL`; the
+  runtime's switches per `member.harness` (`claude-agent-sdk`: `CLAUDE_CODE_ENTRYPOINT`,
+  `CLAUDE_AGENT_SDK_VERSION`; `openai-codex`: `CODEX_HOME`); and `sets`, the names of the variables
+  the caller puts into the child's environment itself (never a copy of the runtime's), a name that
+  is not a plain variable name (an exported shell function) left out. Names only. Callers: both
+  author launchers; the SDK unit runtimes (rows AC, AO) next.
 - `coder.codex_bin.resolve_codex_bin()` → `str` — the Codex CLI a run would launch: `$CODEX_BIN`,
   else the SDK's own resolver (the version-matched binary it ships), else `PATH`.
   `configured_codex_bin()` returns only the explicit override, so the backend can pass `None` and
@@ -1624,12 +1727,15 @@ the hook mapping a fake-model verdict — no live LLM).
   harness. The client is injected, which keeps `sdk_client_factory` usable as a test seam. The
   SDK-specific helpers (`_build_options`, `_make_escalation_server`, `_drive_author`,
   `_record_coder_cost`, `_with_live_anthropic_key`) live here and are re-exported from `merge_flow`
-  for callers and tests. `_build_options(..., worktree_base, ...)` always sets `cli_path` to the
-  jail launcher `_jail_launcher(worktree_base, worktree, readonly)` writes (raises when the SDK's
-  CLI cannot be found); `jail_label(worktree_base)` → the author's settings-home label.
+  for callers and tests. `_build_options(*, worktree, member, system_prompt, escalation_server,
+  max_turns, worktree_base, env=None, jail_readonly=())` (the model is `member.model`) always sets
+  `cli_path` to the jail launcher `_jail_launcher(worktree_base, worktree, readonly, *, pass_env)`
+  writes (raises when the SDK's CLI cannot be found), `pass_env` = `agent_env_names(member, env)`;
+  `jail_label(worktree_base)` → the author's settings-home label.
 - `coder.codex_sdk.CodexBackend(*, member, worktree, system_prompt, escalation=None, …)` —
-  the Codex app-server harness, always launched through `_jail_launcher` (raises when the binary
-  cannot be resolved). `approve(method, params)` is its in-process approval handler (escalation
+  the Codex app-server harness, always launched through `_jail_launcher(codex_bin, *, pass_env)`
+  (raises when the binary cannot be resolved); `_build_client` builds the child's `env` from the
+  backend's own (`connect` adds the escalation token) and passes `agent_env_names(member, env)`. `approve(method, params)` is its in-process approval handler (escalation
   elicitations accepted, other servers' declined, any other request accepted: approvals are
   `never`); `_config_payload()` builds the thread config (web search, the vendor provider block,
   the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; usage from each `thread/tokenUsage/updated` is booked through
@@ -1644,14 +1750,28 @@ the hook mapping a fake-model verdict — no live LLM).
     where a pooled key overrides an inherited one while an environment-sourced key leaves an
     inherited value alone) and `_login`, and shared with the launch checks so a probe cannot report
     on a credential the run does not use.
-- `coder.escalation_server.EscalationServer(ask_lead, ask_human, *, env_tools=None)` — a Streamable-HTTP MCP endpoint
+- `coder.escalation_server.EscalationServer(ask_lead, ask_human, *, env_tools=None, ci_run=None)` — a Streamable-HTTP MCP endpoint
   serving the coder's `message(to, text)` tool (plus the three environment tools when `env_tools`
-  is given; `claude_sdk._make_escalation_server(ask_lead, ask_human, env_tools)` likewise) (`MESSAGE_DESCRIPTION`, `route_message`) from
+  is given, and `run_ci()` when `ci_run` is; `claude_sdk._make_escalation_server(ask_lead, ask_human, env_tools, *, ci_run=None)` likewise) (`MESSAGE_DESCRIPTION`, `CI_RUN_DESCRIPTION`, `route_message`) from
   **this** process (the handlers must reach the live lead's inbox and the run's HITL connector). Loopback, ephemeral port, per-session bearer token;
   `url`, `env()` and `token_env` are what a harness needs, `start()`/`aclose()` its lifecycle.
 - `coder.events.emit` / `cap_text(text, limit)` — the shared ledger emission, so a backend
   records without importing the flow that drives it; `cap_text` bounds only one-line summaries and
   model-visible notes, ledger data fields are recorded whole. `merge_flow._emit`/`_cap_text` alias them.
+- `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
+  → what the coder reads.
+- `gate.run_tests_job(worktree, tool_spec, *, runner=None)` → `gate.CiTestRun(passed, jobs, checks)` —
+  the `tests` and `regression` jobs (`gate.TEST_JOBS`) by `run_gate`'s own code: `gate._default_runner`
+  (the default runner, its watched tools, and `runner` bound into it) and `gate._judged_tests` (the
+  test runs on the export), both extracted from `run_gate`. `checks`: every check those runs compute
+  (`gate._computed_by_the_test_runs`: the two jobs', `layer_b.returns*`, `layer_b.env.*`); `passed`: the
+  tests job passed, the regression job did not fail and every reported check passed. `runner` (an
+  `env_build.StoppableRunner`): `_default_test_runner(runner=)` starts each pytest run through it, and
+  its stop raises `gate.CiStopped`. `gate.ci_run_limit_s(worktree)` → the longest run the
+  configuration allows (above).
+- `merge_flow.AuthoringSession._stop_ci(wait_s=60)` — stops every coder CI run and waits until none is
+  under way (called by `aclose`). `build_authoring_session` hands `_build_backend(..., ci_run=)` a
+  callable reaching the session late (the same one-slot holder as the `message` handlers).
 - `merge_flow._build_backend(...)` → a `CoderBackend` — the harness dispatch, on
   `coder_member().harness`. For Codex it turns the `agent_fs_allow` list into `writableRoots` and
   builds the escalation endpoint; for Claude it builds the SDK options and wraps the client.
@@ -1705,3 +1825,46 @@ says otherwise.
   ruling R1) with a writable prefix for `bash_exec` commands (`COMMAND_PYCACHE`); the fingerprint
   cache key names every input by identity (`envs._cache_key`, 4a-8: a derived environment had taken
   its base's fingerprint).
+- 2026-11-22 — Step 3 row CF: harness selector values renamed `claude-agent-sdk` / `openai-codex` (table, `jail.harness_binary`,
+  `_build_backend`, check messages); backend `harness` ledger labels, `price_source="claude_sdk"` and jail labels unchanged.
+- 2026-11-22 — Phase 3 step 2 (S2): `PersistentSandbox.start` refuses to boot when the toolkit commit
+  does not read (main's ruling: a toolkit receipt never lacks a commit).
+- 2026-11-22 — Step 3 row L1b (the one launcher): `jail.command` (argv + the child's whole environment,
+  an admin secret refused) and `jail.launcher` (an isolated-Python script keeping only `pass_env`'s
+  names, never a value; `None` = all but an admin secret until L1e) replace `wrap`/`write_launcher`;
+  `jail.unit_policy` (kinds opener, repl, shell, agent) and `jail.configured_roots` replace
+  `analysis_policy`/`policy_from_config`. Every spawn site goes through them (REPL, shell server,
+  `run_in_environment`, `gate._jailed_pytest` now takes and returns the env, `env_build`'s build,
+  solve, pin and replay, the bytecode seed, both coder launchers, the harness binary check); mounts
+  unchanged per process. Networked jails bind `/etc/resolv.conf`'s target outside `/etc` (WSL DNS).
+- 2026-11-22 — Step 3 row L1f (handoff [F33], [H13]): the coder's `run_ci` escalation tool on both
+  harnesses (`EscalationServer(ci_run=)`, `_make_escalation_server(ci_run=)`, Claude
+  `allowed_tools`): `AuthoringSession.run_ci` runs the pipeline's `tests` and `regression` jobs
+  (`gate.run_tests_job`, `CiTestRun`; `_default_runner` and `_judged_tests` extracted from `run_gate`)
+  on the working tree, in a worker thread, serialised, at no cost to the submissions and minting nothing;
+  `ci_run_text`; ledger `coder.ci.start`/`coder.ci.result`; `prompts/coder.md` asks for a passing run
+  before the coder reports done.
+- 2026-11-22 — Step 3 row L1e (credentials, DESIGN §5): new `agent_env.agent_env_names(member, sets)`,
+  the pass-list of an SDK process; both author launchers take `pass_env` and pass it, so the CLI keeps
+  only identity, locale, proxy, `PATH`, `HOME`, `SHELL`, the member's key and base-URL variables, the
+  harness switches and the variables the backend set itself (every other `.env` key and every store
+  admin secret unset before `bwrap`). `_build_options` takes `member` (was `coder_model`);
+  `_without_store_secrets` and Codex's blanked admin names removed (the pass-list drops them);
+  `_with_live_anthropic_key`, `CodexBackend.connect`/`_build_client` and `_author_env`'s fallback no
+  longer copy `os.environ` (`_author_env` falls back to `PATH` only; its `CLAUDE`/`COPILOT`/`VSCODE`
+  filter stays on the activation's names). Tests: `tests/test_coder_env_secrets.py` (the SDKs' real
+  spawn with a recording `bwrap`; a slow real-jail test that the binary sees exactly the pass-list).
+- 2026-11-22 — L1b review: `jail.command` documents the MCP client's default variables; recorded the
+  `configured_roots` host-`/tmp` drop as deliberate and the one-hop resolver bind as a residual.
+- 2026-11-22 — L1e review fixes: CA-bundle variables on the pass-list (Codex's `CODEX_CA_CERTIFICATE`
+  included); `_with_live_anthropic_key(env, key_env)` copies a claude-agent-sdk member's own `key_env`
+  into `ANTHROPIC_API_KEY`. Tests: an author built by `merge_flow._build_backend` (Codex through
+  `connect` with a real escalation server) keeps its key, its escalation token and every variable the
+  SDK itself set for its child (read from the SDK's own spawn call), and nothing foreign; a
+  `key_env` member authenticates; the live coder matrix builds the author's env with its jail home.
+- 2026-11-22 — Step 3 row L1f, review fixes (main's rulings): `run_ci` reports the return checks of
+  its own test runs (`gate._computed_by_the_test_runs`); stops through an `env_build.StoppableRunner`
+  per run (`_default_test_runner(runner=)`, `gate.CiStopped`, `AuthoringSession._stop_ci` in
+  `aclose`), a `coder.ci.result` row for every run with its `outcome`; the Codex escalation
+  `tool_timeout_sec` from `gate.ci_run_limit_s`; `ci_run_text` ends with the honest exit and the
+  no-fabrication line (`merge_flow._NO_FABRICATION_LINE`).

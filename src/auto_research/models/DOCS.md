@@ -402,8 +402,11 @@ turns on one distinction:
 - `_media.media_load(messages) -> (images, base64_bytes)` — see the R2/R3 changelog entry.
 - `responses_vendors() -> tuple[ResponsesVendor, ...]` — every Responses-dialect descriptor, so
   a check can hold a property across all of them instead of per adapter.
-- `HarnessName` — which author harness drives a `coder` member: `claude_sdk` or `codex`. Legal
-  `(provider, harness)` pairs live in `sandbox/coder/harness.py`, checked at launch.
+- `HarnessName` — the agent runtime driving a member, named by package: `auto_research` (our harness; the
+  meaning of a member naming none), `claude-agent-sdk`, `openai-codex`. The `coder` must name an SDK; a unit
+  role naming one is refused at launch until step 3 rows AC/AO. Legal `(provider, runtime)` pairs live in
+  `sandbox/coder/harness.py`, checked at launch. `RoleModelConfig.runtime` is `harness or "auto_research"`;
+  the media probe and the document-parse census skip a member whose runtime is not `auto_research`.
 - `MessageRole` — one of `"system"`, `"user"`, or `"assistant"`.
 - `ModelMessage(role: MessageRole, content: str)` — provider-neutral text
   message. Unknown fields are forbidden.
@@ -475,8 +478,8 @@ turns on one distinction:
   otherwise litellm's `max_input_tokens` (`observability.costs.context_window_for`); the Anthropic
   adapter reads that limit for its window-dependent ceilings (`anthropic._limits_for`: 600 images
   above a 200k window, 600 PDF pages at 1M). The
-  last three are the **coder-role** fields and are ignored by chat roles: which harness drives
-  this model, the endpoint it is reached at when the vendor is not the harness's native one, and
+  last three are the **coder-role** fields and are ignored by chat roles: which runtime drives
+  this model (`claude_sdk`/`codex` spellings renamed `claude-agent-sdk`/`openai-codex`, 2026-11-22), the endpoint it is reached at when the vendor is not the harness's native one, and
   the environment variable holding that vendor's key.
 - `RoleModelGroup(members: list[RoleModelConfig])` — non-empty model group for
   one role.
@@ -634,3 +637,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-21 — D1: the required roles listed as the registry holds them; `compactor` removed from
   `REQUIRED_ROLES`, and the `compactor` / `session_compactor` roles from `models.yaml` (user ruling
   2026-11-21): compaction is a fork on each seat's own model.
+- 2026-11-22 — Step 3 row CF: `HarnessName` = `auto_research | claude-agent-sdk | openai-codex` (ruling: runtimes by
+  package name); `RoleModelConfig.runtime`; `media_probe` and `_doc_parse` test the runtime, not `harness is None`.

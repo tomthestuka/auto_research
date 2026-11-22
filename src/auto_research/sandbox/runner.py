@@ -19,8 +19,8 @@ _ini_env_cache: dict[str, dict[str, str]] = {}
 #: download may need. Everything else the parent holds — every API key ``load_dotenv`` put there,
 #: the launching shell's ``PWD`` (this repository), host-tooling variables — stays out, because the
 #: result becomes the environment of the analysis REPL, the jailed shell and the gate's test run.
-#: (The author harnesses also start from it, but both SDKs merge their ``env`` over the parent's
-#: ``os.environ``, so an author still inherits the parent's variables.) Measured 2026-10-06 (F20
+#: (The author harnesses also start from it; both SDKs merge their ``env`` over the parent's
+#: ``os.environ``, and the jail launcher keeps only ``agent_env.agent_env_names``.) Measured 2026-10-06 (F20
 #: review): 21 key/token variables reached the jailed, network-enabled shell before this.
 _INI_BASE_VARS = (
     "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
@@ -120,8 +120,8 @@ def run_in_environment(
 ) -> subprocess.CompletedProcess:
     """Run one shell ``command`` in ``environment`` the way a unit's REPL and shell start: the
     shared launcher (``envs.in_environment``: a clean start, the activation sourced there, the
-    toolkit on ``PYTHONPATH``) inside the analysis jail (``jail.analysis_policy``, the environment's
-    prefix, activation and boot file bound read-only). A pipeline environment's
+    toolkit on ``PYTHONPATH``) inside a unit's jail (``jail.unit_policy`` over today's configured
+    roots, the environment's prefix, activation and boot file bound read-only). A pipeline environment's
     activation is never sourced in this process. Used by the launch checks (the probe, the private
     variables) and the coder's shell variables. ``toolkit_on_path=False``: the toolkit is bound but
     left off ``PYTHONPATH``. ``store_env``: the calling unit's store credentials
@@ -131,11 +131,11 @@ def run_in_environment(
     ``readonly``: further folders bound read-only (the human's producer job reads its sources there,
     ``python -m auto_research.store produce``)."""
     from auto_research.sandbox.envs import in_environment
-    from auto_research.sandbox.jail import analysis_policy, jail_home, private_tmp, wrap
+    from auto_research.sandbox import jail
 
     label = _keyed_label(label, store_env)
-    home = jail_home(label)
-    tmp = private_tmp(label, home)
+    home = jail.jail_home(label)
+    tmp = jail.private_tmp(label, home)
     if store_env:
         from auto_research.provenance.capture import toolkit_commit
 
@@ -149,11 +149,12 @@ def run_in_environment(
         script = in_environment(environment, command, toolkit_root if toolkit_on_path else None)
         readonly = tuple(str(p) for p in (environment.prefix, environment.activate, environment.boot)
                          if p is not None) + tuple(str(p) for p in readonly)
-        argv = wrap(["/bin/bash", "--noprofile", "--norc", "-c", script],
-                    analysis_policy(label=label, toolkit_root=toolkit_root, tmp=tmp, home=home,
-                                    readonly=readonly))
+        read, write = jail.configured_roots(toolkit=toolkit_root)
+        policy = jail.unit_policy(kind="shell", read=read, write=write, toolkits=(str(toolkit_root),), tmp=tmp,
+                                  home=home, extra_ro=readonly, label=label)
         env = {name: os.environ[name] for name in _INI_BASE_VARS if name in os.environ}
         env.update(PATH=_INI_BASE_PATH, HOME=str(home), TMPDIR="/tmp")
+        argv, env = jail.command(policy, ["/bin/bash", "--noprofile", "--norc", "-c", script], env=env)
         return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=timeout, cwd=str(home),
                               stdin=subprocess.DEVNULL)
     finally:

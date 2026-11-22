@@ -28,7 +28,7 @@ def _declare_store(make_store, tmp_path):
     declared = {"name": fixture.TOOLKIT_NAME, "root": str(root), "package_glob": "*_utils",
                 "template_package": fixture.PKG_NAME, "authoring_branch": fixture.BRANCH,
                 "default_env": fixture.ENV_ID}
-    made = make_store(extra_config={"toolkits": [declared]}, roles={"producer": ["analyst_worker_*"]})
+    made = make_store(extra_config={"toolkits": [declared]})
     from auto_research.store import launch
 
     launch.start(made)
@@ -168,7 +168,7 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
     declared = {"name": fixture.TOOLKIT_NAME, "root": str(root), "package_glob": "*_utils",
                 "template_package": fixture.PKG_NAME, "authoring_branch": fixture.BRANCH,
                 "default_env": fixture.ENV_ID}
-    made = make_store(extra_config={"toolkits": [declared]}, roles={"producer": ["analyst_worker_*"]})
+    made = make_store(extra_config={"toolkits": [declared]})
     orch = yaml.safe_load(orchestration_yaml().read_text())
     monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
     held = keys.RunKeys(RUN)
@@ -328,18 +328,21 @@ def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
     issued: list[tuple] = []
 
     async def issue(keys, units, monitor):
-        issued.append((keys, tuple(units)))
-        return {units[0]: _Login()}
+        issued.append((keys, tuple(units), tuple(d.name for d in units.values())))
+        return {next(iter(units)): _Login()}
 
     monkeypatch.setattr(runtime, "issue_unit_keys", issue)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
 
-    class _Lead:
-        tools = None
+    from auto_research.agents.roles import AnalystLeadAgent
 
-    lead, held = _Lead(), object()
+    class _NoModel:  # never called: wiring makes no model call
+        provider = "anthropic"
+        model = "stand-in"
+
+    lead, held = AnalystLeadAgent(model=_NoModel()), object()
     asyncio.run(runtime.wire_lead(lead, run_id="r1", toolkit_root=tmp_path, keys=held))
-    assert issued == [(held, (runtime.LEAD_KEY,))]
+    assert issued == [(held, (runtime.LEAD_KEY,), ("analyst_lead",))]
     assert lead.agent_key == runtime.LEAD_KEY
     assert isinstance(lead.tools.catalog["db"], _Login)
     assert isinstance(lead.tools.web_source, WebSource)

@@ -32,17 +32,29 @@ Two policies are per-process rather than global, because the right answer differ
 The jail is unconditional (ruling D25, 2026-11-09): every process a unit starts runs inside it.
 Availability is a machine fact, so it is a launch check rather than an assumption: see
 :func:`check_os_jail_available`, which refuses the launch on a host that cannot run it.
+
+**One launcher** (Phase 3 step 3, L1b): every process started for a unit or for the coding pipeline
+goes through :func:`command` (an argv and the child's *whole* environment, never merged with this
+process's) or :func:`launcher` (a script for an SDK that takes a binary path, keeping only the
+variables it names). A unit's processes take :func:`unit_policy`; the author harness, the CI test
+run and the environment builds keep their policies in code (:func:`coder_policy`,
+``gate._jailed_pytest``, ``env_build.build_policy``). The runtime's own subprocesses (git, the
+store servers) are not a unit's and stay outside.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 
 # Read-only system paths any dynamically-linked program needs. Kept minimal on purpose: this is
@@ -57,8 +69,9 @@ _SYSTEM_SYMLINKS = (("usr/bin", "/bin"), ("usr/sbin", "/sbin"),
 class JailPolicy:
     """What one jailed process may see and reach.
 
-    ``ro``/``rw`` come from config by default (:func:`policy_from_config`); a caller adds what its
-    own process needs — the coder's credential file, a per-attempt scratch directory.
+    Built by :func:`unit_policy` for a unit's processes, and in code for the author harness
+    (:func:`coder_policy`), the CI test run and the environment builds; a caller adds what its own
+    process needs — the coder's credential file, a per-attempt scratch directory.
     """
 
     ro: tuple[str, ...] = ()
@@ -87,6 +100,8 @@ class JailPolicy:
     other processes' scratch — another session's working copy of this repository, an author
     home's credential file, IDE sockets (measured 2026-10-06, F20 review) — so a process that
     only needs *a* ``/tmp`` gets its own, on disk rather than in RAM."""
+    tmp_readonly: bool = False
+    """``tmp`` bound read-only (a unit's opener reads its unit's ``/tmp`` and writes nothing)."""
 
 
 def _config() -> dict:
@@ -163,22 +178,83 @@ def _symlink_pairs(paths: list[str]) -> list[tuple[str, str]]:
     return [(target, link) for link, target in sorted(outermost.items())]
 
 
-def policy_from_config(*, network: bool = True, label: str = "") -> JailPolicy:
-    """The base policy: ``agent_fs_allow`` as writable roots, ``agent_fs_readonly`` as read-only.
+def configured_roots(*, own: Iterable[str] = (), toolkit: Path | str | None = None
+                     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Today's roots from the configured allow-list, as ``(read, write)``: ``agent_fs_readonly``
+    entries of ``agent_fs_allow`` read, the rest written, the host ``/tmp`` dropped (a jailed process
+    gets its own). A written entry is demoted to read when it lies inside ``toolkit`` (only the
+    pipeline's worktree writes toolkit code, CLAUDE.md §2) or contains one of ``own``: a process
+    writes only its own folder inside a shared root (the runs root holds every worker's folder,
+    every past run and the authoring files a resume trusts; F20 reviews, 2026-10-06).
 
-    The split is what makes the jail tighter than the guard rather than a copy of it: the analyst
-    conda environment, HEASoft and CALDB are read for the whole run and written by nobody, so a
-    process that tries is stopped by the kernel, not by a review.
-    """
+    The roots every existing caller passes until a unit's reach replaces them (step 3, L1c), with
+    ``agent_fs_allow``."""
     config = _config()
     allow = [str(entry) for entry in (config.get("agent_fs_allow") or [])]
     readonly = {str(entry) for entry in (config.get("agent_fs_readonly") or [])}
-    return JailPolicy(
-        ro=tuple(entry for entry in allow if entry in readonly),
-        rw=tuple(entry for entry in allow if entry not in readonly),
-        network=network,
-        label=label,
-    )
+    host_tmp = Path("/tmp").resolve()
+    kit = Path(toolkit).resolve() if toolkit is not None else None
+    mine = [Path(entry).resolve() for entry in own]
+
+    def demoted(entry: str) -> bool:
+        root = Path(entry).resolve()
+        return (kit is not None and root.is_relative_to(kit)) or any(
+            folder != root and folder.is_relative_to(root) for folder in mine)
+
+    kept = [entry for entry in allow if Path(entry).resolve() != host_tmp]
+    read = tuple(e for e in kept if e in readonly) + tuple(e for e in kept if e not in readonly and demoted(e))
+    write = tuple(e for e in kept if e not in readonly and not demoted(e))
+    return read, write
+
+
+#: The process kinds a unit starts: its opener (in-process reads, step 3 L1c), its REPL (one per
+#: environment), its shell server, and an SDK agent runtime (AC/AO).
+UnitKind = Literal["opener", "repl", "shell", "agent"]
+
+
+def unit_policy(
+    *, kind: UnitKind, read: Iterable[str], write: Iterable[str] = (), toolkits: Iterable[str] = (),
+    tmp: Path | str, home: Path | str | None, extra_ro: Iterable[str] = (), extra_rw: Iterable[str] = (),
+    label: str = "",
+) -> JailPolicy:
+    """The jail for one process a unit starts: ``read`` and ``write`` are the unit's reach, ``toolkits``
+    the checkouts it declares, ``extra_ro``/``extra_rw`` what this process needs beyond its reach (an
+    environment's prefix, activation and bytecode cache; an agent's settings home).
+
+    The rules every unit process gets, whatever its reach (F20 reviews, 2026-10-06):
+
+    * **a toolkit is read-only**, bound on top of whatever writable root contains it (binds go
+      outermost first). A writable toolkit lets a command edit a tool's source and then call that
+      tool, whose result counts as evidence: the gated pipeline bypassed (CLAUDE.md §2). The caller
+      keeps ``write`` out of a toolkit (``configured_roots`` demotes a configured root inside one);
+      a folder named in ``write`` inside a toolkit is bound writable on top, as before;
+    * **a writable root that is a symlink is refused**, the home included: the folder belongs to an
+      agent, which can replace it with a link to the toolkit, and bwrap would bind the link's target
+      writable;
+    * **the host ``/tmp`` is replaced** by ``tmp`` (``JailPolicy.tmp``); a ``read`` entry naming the
+      host ``/tmp`` is dropped;
+    * ``home`` is the process's own, seen at :data:`JAIL_HOME_AT`: a home holds state later runs would
+      inherit (an ``Xspec.init``, a user ``site-packages``);
+    * the network is on (acquisition tools download, an agent talks to its model API), except for the
+      **opener**, which reads only: every bind read-only (``tmp`` too), no network, no home.
+    """
+    write, extra_rw, toolkits = tuple(map(str, write)), tuple(map(str, extra_rw)), tuple(map(str, toolkits))
+    if (kind == "opener") != (home is None):
+        raise ValueError("an opener runs with no home" if home is not None else f"a {kind} process needs a home")
+    homes = (str(home),) if home is not None else ()
+    for entry in (*write, *extra_rw, *homes):
+        if Path(entry).is_symlink():
+            raise RuntimeError(f"refusing a writable jail root that is a symlink: {entry}")
+    host_tmp = Path("/tmp").resolve()
+    ro = tuple(dict.fromkeys(e for e in (*map(str, read), *toolkits, *map(str, extra_ro))
+                             if Path(e).resolve() != host_tmp))
+    rw = tuple(dict.fromkeys((*write, *extra_rw)))
+    if kind == "opener":
+        return JailPolicy(ro=tuple(dict.fromkeys((*ro, *rw))), network=False, label=label or kind,
+                          tmp=str(tmp), tmp_readonly=True)
+    Path(home).mkdir(parents=True, exist_ok=True)
+    return JailPolicy(ro=ro, rw=(*rw, *homes), network=True, home=str(home), label=label or kind,
+                      tmp=str(tmp), home_at=JAIL_HOME_AT)
 
 
 #: Where an analysis or gate process sees its home: outside /tmp, on bwrap's own root.
@@ -224,61 +300,20 @@ def _owned_private_dir(path: Path) -> Path:
     return path
 
 
-def analysis_policy(
-    *, label: str, toolkit_root: Path | str, writable: tuple[str, ...] = (),
-    readonly: tuple[str, ...] = (), tmp: Path | str, home: Path | str | None = None,
-) -> JailPolicy:
-    """The jail for an analysis process — the worker REPL and the shell server.
+def _resolver_bind() -> list[str]:
+    """The name-resolver file, read-only, when ``/etc/resolv.conf`` points outside the system binds.
 
-    The configured allow-list, changed where these processes, which run model-chosen commands with
-    the network on, would otherwise reach too far (F20 reviews, 2026-10-06):
-
-    * **the toolkit is read-only.** A writable toolkit lets a shell command edit a tool's source and
-      then call that tool, whose result counts as evidence — the gated pipeline bypassed. Only the
-      pipeline's own worktree writes toolkit code (CLAUDE.md §2);
-    * **a process writes only its own directory inside a shared root.** A configured writable root
-      that contains one of ``writable`` (the runs root contains a worker's folder) is demoted to
-      read-only, and ``writable`` is bound writable on top. Without this every REPL could write
-      every worker's folder, every past run, and the authoring control files a resume trusts;
-    * ``readonly`` overlays (e.g. the run's ``authoring/`` inside a writable run folder) are bound
-      read-only on top of whatever contains them;
-    * **the host ``/tmp`` is replaced** by ``tmp``, a private directory (see ``JailPolicy.tmp``);
-    * ``home``, the process's own (default: a per-label home under the runtime dir). Per process,
-      not shared: a home holds state later runs would inherit (an XSPEC ``Xspec.init`` changing
-      default abundances or the fit statistic, a user ``site-packages``).
-
-    A ``writable`` entry that is a symlink is refused: the folder belongs to an agent, which can
-    replace it with a link to the toolkit, and bwrap would bind the link's target writable.
+    On WSL2 it is a link to ``/mnt/wsl/resolv.conf``, which ``--ro-bind /etc /etc`` carries as a
+    dangling link: a networked jailed process could reach no host by name, and the Claude CLI hung on
+    ECONNREFUSED (spike P1, 2026-11-22). The same holds for systemd-resolved's ``/run/...`` file.
     """
-    for entry in (*writable, *((str(home),) if home is not None else ())):
-        if Path(entry).is_symlink():
-            raise RuntimeError(f"refusing a writable jail root that is a symlink: {entry}")
-    base = policy_from_config(network=True, label=label)
-    toolkit = Path(toolkit_root).resolve()
-    host_tmp = Path("/tmp").resolve()
-    own = [Path(entry).resolve() for entry in writable]
-
-    def resolved(entry: str) -> Path:
-        return Path(entry).resolve()
-
-    def demoted(entry: str) -> bool:
-        root = resolved(entry)
-        return root.is_relative_to(toolkit) or any(
-            mine != root and mine.is_relative_to(root) for mine in own
-        )
-
-    home = Path(home) if home is not None else jail_home(label)
-    home.mkdir(parents=True, exist_ok=True)
-    rw = tuple(e for e in base.rw if resolved(e) != host_tmp and not demoted(e))
-    ro = tuple(e for e in base.ro if resolved(e) != host_tmp)
-    demoted_ro = tuple(e for e in base.rw if resolved(e) != host_tmp and demoted(e))
-    # The toolkit is bound read-only on top whatever contains it: an allow-listed *ancestor* of the
-    # toolkit (a whole data directory) would otherwise leave it writable.
-    return JailPolicy(
-        ro=(*ro, *demoted_ro, str(toolkit), *readonly),
-        rw=(*rw, *writable, str(home)),
-        network=True, home=str(home), label=label, tmp=str(tmp), home_at=JAIL_HOME_AT,
-    )
+    try:
+        target = Path("/etc/resolv.conf").resolve(strict=True)
+    except OSError:
+        return []
+    if not target.is_file() or any(target.is_relative_to(root) for root in _SYSTEM_RO):
+        return []
+    return ["--ro-bind", str(target), str(target)]
 
 
 def jail_argv(policy: JailPolicy) -> list[str]:
@@ -305,10 +340,12 @@ def jail_argv(policy: JailPolicy) -> list[str]:
             argv += ["--ro-bind", entry, entry]
     for target, link in _SYSTEM_SYMLINKS:
         argv += ["--symlink", target, link]
+    if policy.network:
+        argv += _resolver_bind()
 
     # Before the roots: a root nested under /tmp (a test's scratch) still lands on top of it.
     if policy.tmp:
-        argv += ["--bind", str(Path(policy.tmp).resolve()), "/tmp"]
+        argv += ["--ro-bind" if policy.tmp_readonly else "--bind", str(Path(policy.tmp).resolve()), "/tmp"]
 
     # Outermost first, so a nested entry with a different mode still takes effect: a later bind
     # lands on top of an earlier one, which is how a read-only subtree inside a writable root (or
@@ -349,9 +386,21 @@ def jail_argv(policy: JailPolicy) -> list[str]:
     return argv
 
 
-def wrap(argv: list[str], policy: JailPolicy) -> list[str]:
-    """``argv`` prefixed with the jail (:func:`jail_argv`; raises when ``bwrap`` is absent)."""
-    return [*jail_argv(policy), "--", *argv]
+def command(policy: JailPolicy, argv: list[str], *, env: Mapping[str, str]) -> tuple[list[str], dict[str, str]]:
+    """``argv`` inside the jail (:func:`jail_argv`; raises when ``bwrap`` is absent), and ``env`` as
+    the child's **whole** environment: the caller starts the process with exactly this mapping, never
+    merged with this process's (which holds every model key and the store admin's). A store admin
+    secret (``store.config.admin_env_names``) in ``env`` is refused: no process acting for a model
+    holds one. A child started by ``subprocess`` gets exactly ``env``; the MCP stdio client (the shell
+    server) adds its own default variables where ``env`` lacks them (``LOGNAME``, ``SHELL``, ``TERM``,
+    ``USER``; no secret)."""
+    from auto_research.store.config import admin_env_names
+
+    child = {str(name): str(value) for name, value in env.items()}
+    held = sorted(set(child) & admin_env_names())
+    if held:
+        raise ValueError(f"a jailed process is never handed a store admin secret: {', '.join(held)}")
+    return [*jail_argv(policy), "--", *argv], child
 
 
 def check_os_jail_available() -> None:
@@ -365,40 +414,61 @@ def check_os_jail_available() -> None:
         )
 
 
-def write_launcher(path: Path, target: str, policy: JailPolicy) -> Path:
-    """Write a wrapper script that execs ``target`` inside the jail, passing its arguments on.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-    The author harnesses take a path to their own binary (``ClaudeAgentOptions.cli_path``,
-    ``CodexConfig.codex_bin``) rather than a command line, and each SDK builds its own arguments
-    after that. Wrapping the *binary* instead of the argv keeps us out of that: whatever a vendor
-    decides to pass next release still lands inside the jail.
 
-    **The binary is bound read-only into the jail here**, because a wrapper that execs a path the
-    mount namespace does not contain fails with ``execvp: No such file or directory`` — which is
-    what happened to all 40 trials of the first jailed sweep (2026-08-20). Both harnesses ship
-    their CLI *inside the orchestration environment's* ``site-packages``, a tree the allow-list
-    deliberately does not name, so nothing else would ever bind it. The **parent directory** is
-    bound rather than the single file, since a bundled CLI normally needs its siblings (a runtime,
-    a wasm blob, a licence file); it is one vendor package directory, and the working tree that
-    holds the governance files and the gate's own source stays denied, so §4 is unaffected.
+def launcher(path: Path, binary: str, policy: JailPolicy, *, pass_env: tuple[str, ...] | None) -> Path:
+    """Write a script that execs ``binary`` inside the jail, passing its arguments on, with only the
+    variables named in ``pass_env`` kept from whatever environment it is started with.
+
+    The author harnesses (and an SDK unit's runtime) take a path to their own binary
+    (``ClaudeAgentOptions.cli_path``, ``CodexConfig.codex_bin``) and build their own arguments and
+    environment after that: the Claude SDK starts its CLI from this process's whole ``os.environ``.
+    Wrapping the *binary* keeps us out of the command line (whatever a vendor passes next release
+    still lands inside the jail), and filtering in the script keeps the environment ours: the file
+    names variables only, never a value, and no value reaches an argv (``/proc/<pid>/cmdline`` is
+    readable by every local user). The script runs this interpreter isolated (``-IS``) and hands
+    ``bwrap`` exactly the kept variables (``os.execve``). A store admin secret is always dropped, and
+    naming one in ``pass_env`` is refused. ``pass_env=None`` keeps every other variable; production
+    callers pass a pass-list (``sandbox.agent_env.agent_env_names``, L1e).
+
+    **The binary's directory is bound read-only into the jail here**, because a wrapper that execs a
+    path the mount namespace does not contain fails with ``execvp: No such file or directory`` —
+    which is what happened to all 40 trials of the first jailed sweep (2026-08-20). Both harnesses
+    ship their CLI *inside the orchestration environment's* ``site-packages``, a tree no reach names.
+    The **parent directory** is bound rather than the single file, since a bundled CLI normally needs
+    its siblings (a runtime, a wasm blob, a licence file); the working tree holding the governance
+    files and the gate's own source stays absent, so §4 is unaffected.
     """
-    # Resolved on both sides, and they must match: the bind is of the resolved directory, so a
-    # launcher that execs the *unresolved* path asks for something the namespace does not contain.
-    # On this host the environment is reached through a symlink, so the two differed and the Claude
-    # author still failed `execvp` after its directory was bound (2026-08-20).
-    resolved_target = str(Path(target).resolve())
-    target_dir = str(Path(resolved_target).parent)
-    from dataclasses import replace
-
-    # Every other field carried over, the mask included (a field added later is never dropped).
-    policy = replace(policy, ro=(*policy.ro, target_dir) if target_dir not in policy.ro else policy.ro)
-    # No store admin secret enters the jail, whatever environment the SDK spawns the launcher with
-    # (the Claude SDK's version check passes this process's whole environment).
     from auto_research.store.config import admin_env_names
 
-    unset = [part for name in sorted(admin_env_names()) for part in ("--unsetenv", name)]
-    command = [*jail_argv(policy), *unset, "--", resolved_target]
-    body = "#!/bin/sh\nexec " + " ".join(_quote(part) for part in command)
+    admin = admin_env_names()
+    if pass_env is not None:
+        bad = sorted(name for name in pass_env if not _ENV_NAME.fullmatch(name))
+        if bad:
+            raise ValueError(f"not variable names: {bad}")
+        held = sorted(set(pass_env) & admin)
+        if held:
+            raise ValueError(f"a jailed process is never handed a store admin secret: {', '.join(held)}")
+    # Resolved on both sides, and they must match: the bind is of the resolved directory, so a
+    # launcher that execs the *unresolved* path asks for something the namespace does not contain.
+    # On a host reaching the environment through a symlink the two differed and the Claude author
+    # still failed `execvp` after its directory was bound (2026-08-20).
+    resolved = str(Path(binary).resolve())
+    folder = str(Path(resolved).parent)
+    # Every other field carried over, the mask included (a field added later is never dropped).
+    policy = replace(policy, ro=policy.ro if folder in policy.ro else (*policy.ro, folder))
+    argv = [*jail_argv(policy), "--", resolved]
+    keep = None if pass_env is None else sorted({name.encode() for name in pass_env})
+    body = (
+        f"#!{sys.executable} -IS\n"
+        "import os, shlex, sys\n"
+        f"keep = {keep!r}\n"
+        f"drop = {sorted(name.encode() for name in admin)!r}\n"
+        f"argv = shlex.split({shlex.join(argv)!r})\n"
+        "env = {k: v for k, v in os.environb.items() if (keep is None or k in keep) and k not in drop}\n"
+        "os.execve(argv[0], argv + sys.argv[1:], env)\n"
+    )
     # Not through a symlink: the launcher's folder can be writable to the author it launches, which
     # could plant one there and have this write (and chmod 755) land on a host file of its choice.
     # Written to a fresh temp name (O_EXCL) and renamed into place: a planted FIFO or symlink at
@@ -406,17 +476,10 @@ def write_launcher(path: Path, target: str, policy: JailPolicy) -> Path:
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(body + ' "$@"\n')
+        handle.write(body)
         os.fchmod(handle.fileno(), 0o755)
     os.replace(tmp_path, path)
     return path
-
-
-def _quote(part: str) -> str:
-    """Shell-quote one argv element for the launcher script."""
-    import shlex
-
-    return shlex.quote(part)
 
 
 def binary_reachable_in_jail(binary: str, *, label: str) -> tuple[bool, str]:
@@ -437,11 +500,10 @@ def binary_reachable_in_jail(binary: str, *, label: str) -> tuple[bool, str]:
         ro=(*policy.ro, str(resolved.parent)), rw=policy.rw, network=policy.network,
         home=policy.home, label=policy.label, ro_files=policy.ro_files,
     )
+    argv, env = command(policy, ["/bin/sh", "-c", f"test -x {shlex.quote(str(resolved))}"],
+                        env={"PATH": "/usr/bin:/bin"})
     try:
-        probe = subprocess.run(
-            [*jail_argv(policy), "--", "/bin/sh", "-c", f"test -x {shlex.quote(str(resolved))}"],
-            capture_output=True, text=True, timeout=60,
-        )
+        probe = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"the jail could not start to check it: {exc}"
     if probe.returncode != 0:
@@ -456,14 +518,14 @@ def harness_binary(harness: str) -> str | None:
     Each SDK is asked for its own binary rather than probed on ``PATH``: both ship a bundled one
     that ``which`` cannot see.
     """
-    if harness == "codex":
+    if harness == "openai-codex":
         from auto_research.sandbox.coder.codex_bin import resolve_codex_bin
 
         try:
             return resolve_codex_bin()
         except Exception:  # noqa: BLE001 — a missing binary is the harness check's to report
             return None
-    if harness == "claude_sdk":
+    if harness == "claude-agent-sdk":
         try:
             from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
@@ -500,7 +562,7 @@ def check_os_jail_harness() -> None:
         raise ValueError(
             f"the {harness} author's CLI ({binary}) is not usable inside the OS jail: {why}. "
             "Its wrapper execs that path inside the mount namespace, so an unbound one fails as "
-            "`execvp: No such file or directory` in every authoring attempt. `write_launcher` "
+            "`execvp: No such file or directory` in every authoring attempt. `jail.launcher` "
             "binds the binary's own directory; if that is not enough, add what it needs to "
             "`agent_fs_readonly`."
         )
@@ -578,7 +640,7 @@ def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[
     overlays = tuple(readonly)
     import tempfile
 
-    base = policy_from_config(network=True, label=label)
+    read, write = configured_roots()
     # Resolved, because the home is *bound* at its resolved path: on a host that reaches the
     # runtime directory through a symlink, a destination built from the unresolved path lands
     # outside the bound home and the file is invisible again.
@@ -593,7 +655,7 @@ def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[
     writable = tuple(dict.fromkeys((*extra_rw, str(home))))
     temp_root = str(Path(tempfile.gettempdir()).resolve())
     readonly = tuple(
-        entry for entry in dict.fromkeys((*base.ro, *base.rw))
+        entry for entry in dict.fromkeys((*read, *write))
         if entry not in writable and str(Path(entry).resolve()) != temp_root
     )
     # ``.git`` is read-only inside every writable root, which is what makes the coder's git ban

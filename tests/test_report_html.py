@@ -24,6 +24,7 @@ from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.report.html import HTML_NAME, _pid, check_page
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 LOAD, FIT = "research_toolkit.tk.load", "research_toolkit.tk.fit"
 
@@ -172,7 +173,7 @@ def test_text_after_a_result_quote_is_refused_before_anything_renders(tmp_path, 
 
 def test_a_value_reference_shows_its_display_value_and_the_full_value_one_click_away(tmp_path, run):
     store, ledger, _, _ = run
-    result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT,
+    result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT, toolkit_commit=RECORDED_COMMIT,
                         data=json.dumps({"pd_pct": 4.021534, "b_g": 24826061.57515391}))
     problems, render = _render(tmp_path, store, ledger, _report(
         abstract=f"We find PD = {{{{{result.handle}#/pd_pct}}}} % and B = {{{{{result.handle}#/b_g}}}} G."),
@@ -359,7 +360,7 @@ def test_figures_are_embedded_so_the_page_travels_alone(tmp_path, run):
     png = tmp_path / "w0" / "plot.png"
     png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
                     + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
-    figure = store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.tk.plot",
+    figure = store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.tk.plot", toolkit_commit=RECORDED_COMMIT,
                         path=png, caption="PD vs E", mime_type="image/png")
     problems, render = _render(tmp_path, store, ledger, _report(figures=[figure.handle]),
                                admitted=("analyst_worker_0:r2", figure.handle))
@@ -404,7 +405,7 @@ def test_a_call_whose_ledger_names_no_module_gets_no_reproduce_code(tmp_path):
     from auto_research.report.html import reproduce_code
 
     store = ReceiptStore(tmp_path / "receipts")
-    receipt = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.zeta_utils.listing",
+    receipt = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.zeta_utils.listing", toolkit_commit=RECORDED_COMMIT,
                          data="listed /x", toolkit_root=str(tmp_path))
     call = LedgerCall(actor="analyst_worker_0", tool="listing", tool_call_id="t", call_id="c",
                       model_args={}, context={}, ran_args={"folder": "/x"}, args_sha256="0")
@@ -462,7 +463,7 @@ def test_a_text_value_is_shown_as_written_and_rounding_keeps_three_digits(tmp_pa
     assert [display_value(v) for v in (9.9996, 999999.7, 0.00099996, 2.48e7, "source1")] == [
         "10.0", "1.00e6", "0.00100", "2.48e7", "source1"]
     store, ledger, _, _ = run
-    result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT,
+    result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT, toolkit_commit=RECORDED_COMMIT,
                         data=json.dumps({"region": "source1", "unit": "cm e²", "b_g": 2.48e7}))
     problems, render = _render(tmp_path, store, ledger, _report(
         abstract=f"Region {{{{{result.handle}#/region}}}} in {{{{{result.handle}#/unit}}}}, "
@@ -477,7 +478,7 @@ def test_a_nested_reference_argument_shows_the_value_it_carried(tmp_path):
     from auto_research.report.html import _arguments_html
 
     store = ReceiptStore(tmp_path / "receipts")
-    peer = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT,
+    peer = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT, toolkit_commit=RECORDED_COMMIT,
                       data=json.dumps({"bins": [{"q": 0.25}, {"q": 0.5}]}))
     row = _arguments_html({"bins": [{"$ref": f"{peer.handle}#/bins/1"}]}, store)
     assert "[{&quot;q&quot;: 0.5}]" in row and f"← {peer.handle}#/bins/1" in row

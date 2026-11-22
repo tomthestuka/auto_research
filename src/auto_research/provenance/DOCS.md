@@ -84,8 +84,9 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   `{{h "key": 2.71}}` read `key` as the quote and hid 46 of 83 numbers in the unchecked locator.
 - **Evidence vs record** (human ruling 2026-09-25: "citing in a report must be to sth it has
   produced, not just read"). Every receipt is a record; only `store.is_evidence(receipt)` receipts
-  back a number: a toolkit tool's return and its files/figures (producer `<name>.<package>.<tool>` of
-  a toolkit the contract declares, `toolkit_contract.is_toolkit_producer`), a
+  back a number: a toolkit tool's return and its files/figures (the receipt records a toolkit the
+  run's contract declares and the toolkit commit its tool ran at, `toolkit_contract.is_toolkit_receipt`;
+  Phase 3 step 2, run-wide), a
   `commit`, a paper (attributed), and the request (`input:`, `research_request`, cite-only).
   `_Resolved.entry` is the one gate: a cited non-evidence receipt is refused by name
   (`NOT_EVIDENCE_NAMES`: "a file you read", "a web page", "shell output", "a task brief", "a tool brief", …); in
@@ -178,7 +179,8 @@ report prose ──► check_bindings / check_report_fields ──► problems (
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every
   role gets its store here (two instances on one directory would mint duplicate handles).
-- `store.is_evidence(receipt) -> bool` (a toolkit producer per `toolkit_contract.is_toolkit_producer`);
+- `store.is_evidence(receipt) -> bool` (a toolkit result per `toolkit_contract.is_toolkit_receipt`:
+  recorded toolkit declared, recorded toolkit commit);
   `REQUEST_PRODUCER = "research_request"`, `NOT_EVIDENCE_NAMES` (producer → how a refusal names it);
   `HARNESS_PRODUCERS` — every producer the runtime mints that is not a toolkit tool (`mcp` for every
   MCP kind, `docling` for a parsed document's figures): a toolkit's declared name equals and prefixes
@@ -204,7 +206,15 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   reads=(), writes=(), flags=()) -> CallReceipts` (`reads`/`writes`/`flags`: a `store.records.CallIO`'s) — one tool call to receipts (`products` minted as above, inside `products_dir`); `call_id` is the id the caller allocated before the call ran (it names the
   call's products folder), a fresh one otherwise; `parents`
   (the call's `$ref` receipts) go on every receipt it mints; `.header()` is the line the model sees
-  (`[receipt h] ← parents`). `capture.toolkit_commit(root)` reads HEAD (read-only).
+  (`[receipt h] ← parents`). Every receipt of a toolkit producer records its toolkit
+  (`Receipt.toolkit`, `toolkit_contract.owner`). The recorded name decides no evidence status:
+  `owner` is the producer's first segment and `is_toolkit_receipt` requires the producer inside the
+  recorded toolkit, so evidence is the producer-name rule plus a recorded commit; the field serves the
+  resume check (`check_resumed_toolkits`) and the HTML display (`report.html._tool_name`); one whose commit is `None` on a call that did not
+  fail is marked `unverified` with a note (it and its descendants ground nothing).
+  `capture.toolkit_commit(root)` reads HEAD (read-only): a full SHA-1 or SHA-256 object name, else
+  `None`. A worker REPL whose boot commit does not read refuses to start (`PersistentSandbox.start`),
+  so its calls fail as a failed start does.
 - `refs.resolve_refs(args, store, usable) -> (resolved_args, parents)` — every `{"$ref": …}` in an
   argument tree replaced by its value; `usable(handle)` is the caller's scope; raises `RefError`
   (its message is the model's) on the first that does not resolve, so nothing runs. A `data`
@@ -351,3 +361,8 @@ Rulings in force:
 - 2026-11-10 — no shim for the removed observation-path fill (human ruling); one record shape for the
   catalog and the toolkit helper (coordinator); manifest `reads` (main ruling 2).
 - 2026-11-11 — no domain name in `src/` (domain-neutral ruling).
+- 2026-11-22 — Phase 3 step 2 (S2): `is_evidence` reads the recorded toolkit and requires a recorded
+  toolkit commit; `receipt_call` records `Receipt.toolkit` and marks a commit-less toolkit result
+  `unverified`; `toolkit_commit` accepts SHA-256 object names (main's ruling: close every commit gap
+  at its root, then require the commit).
+- 2026-11-22 — S2 review fixes: documented that `Receipt.toolkit` decides no evidence status (resume check and display only).

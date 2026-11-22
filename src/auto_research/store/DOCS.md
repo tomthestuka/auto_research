@@ -109,15 +109,15 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   No `s3:GetObject`: an unpinned read is refused, so every read names a version (ruling (e)). Writes go to
   any key of the store's buckets (human ruling: products live at `<bucket>/<kind>/<subject>/<short
   hash>/`, no separate prefix); create-only is the toolkit helper's `If-None-Match:*`, not the policy's
-  (ruling option A: a policy requiring it blocks multipart). Which role a unit holds: the store's `roles`
-  (`roles.producer` patterns, default `analyst_worker_*`; every other unit `reader`, the lead included)
-  until unit definitions name it (Phase 3 step 3).
+  (ruling option A: a policy requiring it blocks multipart). Which role a unit holds: its unit definition's
+  `reach.stores` (Phase 3 step 3, L1a; workers `producer`, the lead `reader`), read by
+  `graph.runtime.issue_unit_keys`; the store's `roles` patterns are retired.
 - **Where the keys go.** `graph.runtime` issues them (`RunKeys`) and hands each unit's `env()` to its own
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
   and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to the analyst workers,
-  the units with jailed tool processes today, and to the analyst lead, a `reader` by the default
-  `roles` (S9 ruling 5): the runtime runs its catalog queries (`query`, below) on its login to the
+  the units with jailed tool processes today, and to the analyst lead, a `reader` by its definition's
+  `reach.stores` (S9 ruling 5): the runtime runs its catalog queries (`query`, below) on its login to the
   default store and hands its keys to no process. They travel in a mode-0600 file in the
   jail's private `/tmp` (`runner.write_store_env`), read and removed at the process's start, never on a
   command line (`/proc/*/cmdline` is world-readable) or through the launcher's clean start. Beside them
@@ -162,8 +162,8 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   `check_store_catalog`: preflight items registered as `store_config` … `store_catalog`, each raising one
   `RuntimeError` naming every store's problem and what to do.
 - `keys.issue(store, unit, role_class, run)` (async) → `Credentials`; `keys.revoke(store, unit, run)`
-  (async), idempotent; `keys.RunKeys(run)`: `.issue(store, unit, role_class=None)` (default
-  `store.role_of(unit)`), `.held()`, `.revoke(unit)`, `.revoke_all()` (last issued first, idempotent; every
+  (async), idempotent; `keys.RunKeys(run)`: `.issue(store, unit, role_class)` (the unit's role, from its
+  definition's `reach.stores`), `.held()`, `.revoke(unit)`, `.revoke_all()` (last issued first, idempotent; every
   key attempted, failures raised together), `.pending()` (anything left to revoke). A `RunKeys` holds a
   unit from before its issue starts, so an issue that fails or is cancelled part-way is revoked again at
   the run's end. A remote store raises `NotImplementedError` (the `aws_sts` adapter is not built). An
@@ -798,8 +798,6 @@ produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
   absolute paths, none inside another; sockets ≤ 107 bytes; buckets 3–63 of `[a-z0-9-]`, unique.
 - `config.RemoteStore(name, kind="remote", endpoint, region="us-east-1", buckets, catalog_dsn, admin_env)` —
   `catalog_dsn` names host, dbname and user and no password.
-- `config.StoreRoles(producer=("analyst_worker_*",))` — the store's `roles:` key; a
-  store's `.role_of(unit)` → `"producer"` when a pattern matches (`fnmatchcase`), else `"reader"`.
 - `_Store.synthetic_buckets` (default `()`, a subset of `buckets`) — buckets holding synthetic data; a
   result that read there is marked `synthetic`.
 - `records.StoreRecords(*, agent, run, writable=(), stores=None)` — `.current_version(store, bucket, key)`,
@@ -819,7 +817,8 @@ produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
 - `config.stores`, `store`, `bind`, `reset` — above.
 - `config.admin_env_names(config=None) -> frozenset[str]` — every variable naming a declared store's admin
   secret (none without a `stores:` block); `config.without_admin_secrets(env) -> dict` — `env` without them.
-  No process acting for a model holds one: the jail launcher unsets each (`jail.write_launcher`), both
+  No process acting for a model holds one: the jail launcher drops each (`jail.launcher`), `jail.command`
+  refuses one in a child's environment, both
   author harnesses blank them in the env their SDK overlays, the LaTeX compile runs without them (S5,
   2026-11-10). Two stores may share no name, folder or port.
 - `launch.READY_TIMEOUT_S = 30.0` — a server's start-up and SIGTERM budget; `launch.HEALTH_PATH = "/health"`.
@@ -889,3 +888,8 @@ current behaviour; this list keeps each one-line.
   taken (a flake under load), and a Postgres that misses its stop bound leaves no other server
   running; tests copy the repository's unit definitions and `models.yaml` into a store's
   configuration (`tests.fixtures.toolkit.copy_repo_config`).
+- 2026-11-22 — Phase 3 step 3 (L1a): a unit's store role comes from its definition's `reach.stores`;
+  `StoreRoles`, the `roles:` key and `role_of` are removed (a store block naming `roles:` is refused,
+  `extra="forbid"`); `RunKeys.issue` takes the role.
+- 2026-11-22 — Phase 3 step 3 (L1b): the admin-secret entry names `jail.launcher` (drops each) and
+  `jail.command` (refuses one), replacing `jail.write_launcher`.

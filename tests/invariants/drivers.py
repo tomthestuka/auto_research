@@ -65,7 +65,7 @@ Role-neutral access a clause test uses instead of naming a role's internals:
   helpers (:meth:`~TurnResult.grace_opened`, ``grace_exhausted``, ``nudges``, ``silent_turns``,
   ``commits``, ``tree_resets``);
 - production's words and event names, written once (:data:`NOT_RUN`, :data:`TYPED_NUMBER`, ...,
-  :data:`COMMIT_EVENT`), and :func:`is_evidence` (the predicate step 2 binds per unit);
+  :data:`COMMIT_EVENT`), and :func:`is_evidence` (production's predicate, run-wide);
 - reach probes that write nothing: :meth:`Run.repl_writable` (the worker's REPL),
   :func:`writability_probe` / :func:`probed_writable` (the worker's shell), and
   :func:`tree_snapshot` / :func:`tree_changes` (the repository and the analysis environment);
@@ -1197,7 +1197,7 @@ class Run:
 
     def _wire_pipeline(self, stack: contextlib.AsyncExitStack, config_dir: Path) -> None:
         """The coding pipeline's members and faked actors: a ``models.yaml`` naming every required
-        role with stand-in members (the coder ``anthropic`` on the ``claude_sdk`` harness, the
+        role with stand-in members (the coder ``anthropic`` on the ``claude-agent-sdk`` runtime, the
         co-lead ``openai``), checked by the launch's own preflight items; the registry's provider
         network answering the co-lead from its script;
         the author process answering from the coder script. The session, the gate, the review hook,
@@ -1213,7 +1213,7 @@ class Run:
             return {"name": f"{vendor}_stand_in", "provider": vendor, "model": "fake", **extra}
 
         roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
-        roles["coder"] = {"members": [member("anthropic", harness="claude_sdk")]}
+        roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
         roles["analyst_colead"] = {"members": [member(vendor) for vendor in self.pipeline_colead]}
         (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False),
                                                 encoding="utf-8")
@@ -2033,8 +2033,9 @@ def _handed(role: str, returned: Any) -> Any | None:
 
 def is_evidence(receipt: Any, unit: str | None = None) -> bool:
     """Production's evidence predicate (``provenance.store.is_evidence``) for a number ``unit`` cites.
-    Today's predicate is run-wide and ``unit`` is unused; step 2 binds it to the toolkits registered
-    for that unit (§9.3.3), and only this function changes."""
+    Since step 2 it asks for a toolkit declared in the run's contract and a recorded toolkit commit;
+    it is run-wide, so ``unit`` is unused (a unit calls only its own toolkits' tools, and citing is
+    scoped by ``ScopedLookup``). A per-unit predicate would change only this function."""
     from auto_research.provenance.store import is_evidence as production
 
     return production(receipt)

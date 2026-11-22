@@ -256,7 +256,7 @@ management** (B5, compaction B5b/B5c).
   `models.keys.key_pool` (the live key's label, for the cold-cache trigger) and `models.providers`
   (`media_limits`, `media_capability`, `_media.media_load`, `_dimensions`, `_pdf_page_count`).
 - Depended on by: `agents/compaction.py` (the roles' `ContextHost`; re-exports), `agents/images.py`
-  and `agents/history.py` (re-exports), `agents/loop_hooks.py` (`TurnState` and `Segments`
+  and `agents/history.py` (re-exports), `agents/loop_hooks.py` (`ContextTurn` and `Segments`
   subclass the context hooks), `units/unit.py` (`_history_seed`),
   `agents/roles.py` (`_record_context_edit`); `agents/react.py` (re-exports `ToolOutcome`); `agents/roles.py` (`_react_loop`
   runs `run_loop`; re-exports the failures and helpers under their old names);
@@ -407,3 +407,4 @@ the body (fault routing and the cancel rule, compaction).
   loop's ledger event names are module constants (`UNFILED_EVENTS`, `TOOL_CALL_EVENT`,
   `SILENT_TURN_EVENT`, ...), used at their call sites and read by the live red cells' verdict
   (`tests/live_red.py`); names unchanged.
+- 2026-11-22 — T1 review (docs only): the context hook in `agents/loop_hooks.py` is now `ContextTurn`.

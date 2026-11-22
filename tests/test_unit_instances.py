@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from auto_research.monitor import RunMonitor, instance_id
+from tests.seats import no_call_lead
 
 
 def _lines(path) -> list[dict]:
@@ -133,7 +134,7 @@ def test_a_run_resumed_over_its_ledger_after_a_hard_kill_opens_no_instance_twice
 
     lines = _lines(ledger)
     assert [e["event"] for e in lines if e.get("actor") == "analyst_worker_0"].count("unit.spawn") == 1
-    _assert_each_unit_ends_last(lines, {"analyst_worker_0"})
+    _assert_each_unit_ends_last(lines, {"analyst_worker_0", "analyst_lead"})
 
 
 # ── the definition is what the unit runs on ───────────────────────────────────────────────
@@ -168,7 +169,7 @@ def _seats_run_research_wires(tmp_path, monkeypatch, config) -> object:
 
     with pytest.raises(_Seated):
         asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=Seat(), io_agent=Seat(), lead=object(),
+            ResearchRequest(question="q"), reviewer=Seat(), io_agent=Seat(), lead=no_call_lead(),
             max_iterations=1, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         ), timeout=60))
     return wired["seats"]

@@ -39,7 +39,7 @@ Handle = Annotated[str, Field(pattern=rf"^{HANDLE_PATTERN}$")]
 #: store its tool's manifest does not name in ``writes``, wrote what the store's version listing does
 #: not show, or removed a version. ``unverified``: the runtime could not establish what it read or
 #: wrote in a store (a listing, the access log or a hash failed, or the bytes disagree with the
-#: store's own checksum or with the receipt that wrote them).
+#: store's own checksum or with the receipt that wrote them), or the toolkit commit a toolkit tool ran at.
 ReceiptFlag = Literal["failed", "synthetic", "undeclared_write", "unverified"]
 
 
@@ -108,6 +108,12 @@ class Receipt(MessageModel):
     produced_by: NonEmptyStr = Field(description="Tool kind, 'web_fetch', 'ask_human', 'coder', …")
     created_at: datetime
     call_id: str | None = None
+    toolkit: str | None = Field(
+        default=None,
+        description="The declared name of the toolkit whose tool produced this artifact, recorded when "
+        "it was minted (`toolkit_contract.owner`). None for a harness producer, and before 2026-11-22 "
+        "(such a receipt is read by its producer's first segment).",
+    )
     toolkit_commit: str | None = None
     toolkit_root: Path | None = Field(
         default=None,

@@ -3,7 +3,7 @@
 Every rule here sat in the body of ``AgentRole._react_loop`` before A2 and keeps its behaviour; the
 group-B items of step 1 move each into ``auto_research.guard`` or ``harness/context.py``:
 
-- :class:`TurnState`, :class:`Segments` — the harness's context hooks (``harness.context``, B5)
+- :class:`ContextTurn`, :class:`Segments` — the harness's context hooks (``harness.context``, B5)
   bound to the role: its view of each response (``last_response``) and the lead's coding-span cut
   (B14);
 - ``Inbox``, ``CoderEvent`` — moved to ``auto_research.guard.channel`` (B4), re-exported here;
@@ -57,6 +57,7 @@ from auto_research.guard.exit import (  # noqa: E402, F401
     SameBatchRefusal,
     TerminalRequired,
 )
+from auto_research.guard.turn import TurnState  # noqa: E402
 
 #: The grace notices every role reads: said once at budget exhaustion, then appended to every
 #: tool result inside the window, so the countdown is unmissable.
@@ -166,17 +167,19 @@ def turn_place(role: Any, action: str, history_base: Mapping[str, Any] | None) -
 
 
 def tool_set(provider: Any, *, free: frozenset[str], terminal: frozenset[str],
-             channel: Any = None, validator: Any = None) -> ToolSet:
+             channel: Any = None, validator: Any = None, turn: TurnState | None = None) -> ToolSet:
     """The provider as the loop's tool set, with its unit's report tool set composed in
     (``guard.report.compose``, B1; ``validator`` the unit's validator chain, C2) and, given a
     ``channel`` (``guard.channel.Channel``), the seat's quick channel beside it (B4; a resumed
-    turn's set is the kept definitions). A terminal name the final set does not declare is a wiring
-    fault of our own code, raised before any model call; a free name may be absent."""
+    turn's set is the kept definitions). ``turn`` (``guard.turn.TurnState``) is the loop's turn,
+    where an accepted ``turn_end`` is recorded, the same state :func:`role_hooks` gives the exit
+    hooks. A terminal name the final set does not declare is a wiring fault of our own code, raised
+    before any model call; a free name may be absent."""
     from auto_research.guard.report import compose
 
-    tools = compose(provider, free=free, terminal=terminal, validator=validator)
+    tools = compose(provider, free=free, terminal=terminal, validator=validator, turn=turn)
     if channel is not None:
-        tools = channel.tool_set(tools, provider=provider, free=free, terminal=terminal)
+        tools = channel.tool_set(tools, provider=provider, free=free, terminal=terminal, turn=turn)
     missing = sorted(set(terminal) - set(tools.snapshot().names()))
     if missing:
         raise RuntimeError(
@@ -238,7 +241,7 @@ class RoleHost:
 # restates (C4) and holds (C3), and its receipts.
 
 
-class TurnState(context.ContextBookkeeping):
+class ContextTurn(context.ContextBookkeeping):
     """The role's view of each response (``last_response``), then the harness's context
     bookkeeping: provider context edits, the thinking strip, the session counters, the cache tokens
     of the call after a compaction."""
@@ -382,8 +385,9 @@ class OnResult(Hook):
 
 class RoleEnd(Filing):
     """The role's state at the loop's end: the filing record (``guard.exit.Filing``: the filed
-    form, and whether an unfiled end left a draft), and after a failure, a kept turn a text could
-    resume is dropped (E12)."""
+    form its turn's ``guard.turn.TurnState`` accepted, whether an unfiled end left a draft, and on a
+    failed end whether the guard had accepted), and after a failure, a kept turn a text could resume
+    is dropped (E12)."""
 
     async def on_end(self, ctx: LoopContext, end: LoopEnd) -> Mapping[str, Any] | None:
         role = self.role
@@ -394,32 +398,32 @@ class RoleEnd(Filing):
             kept = getattr(role, "_kept_turn", None)
             if ctx.action != "resume" or (kept is not None and kept.get("messages") is ctx.messages):
                 role._kept_turn = None
-            return None
         return await super().on_end(ctx, end)
 
 
 def role_hooks(
-    role: Any, provider: Any, *, outcome: Any, require_terminal: bool, on_result: Any,
+    role: Any, provider: Any, *, outcome: Any, require_terminal: bool, on_result: Any, turn: TurnState,
 ) -> list[Hook]:
     """The hook list a role's loop runs, in order. A role in :data:`BARE_ROLES` (the co-lead, the
     status monitor) gets only the context hooks it uses today — its view of each response and the
     segment boundary — and the caller's ``on_result``: no inbox (it holds no
-    seat), no coder, no receipts, no exit rules."""
+    seat), no coder, no receipts, no exit rules. ``turn`` (``guard.turn.TurnState``) is the loop's
+    turn, the one its report tools record into (:func:`tool_set`): the exit hooks read it."""
     if getattr(role, "role", None) in BARE_ROLES:
-        return [TurnState(role), Segments(role, provider), OnResult(on_result)]
+        return [ContextTurn(role), Segments(role, provider), OnResult(on_result)]
     inbox = Inbox(role, outcome)
     hooks: list[Hook] = [
-        TurnState(role),
+        ContextTurn(role),
         Segments(role, provider),
         inbox,
         CoderEvent(provider),
-        SameBatchRefusal(),
+        SameBatchRefusal(turn),
         Receipts(role),
         OnResult(on_result),
     ]
     if require_terminal:
-        hooks.append(TerminalRequired())
-    hooks += [RoleEnd(role, provider, outcome), ParentNotice(role)]
+        hooks.append(TerminalRequired(turn))
+    hooks += [RoleEnd(role, provider, outcome, turn), ParentNotice(role)]
     return hooks
 
 

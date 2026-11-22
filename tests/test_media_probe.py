@@ -49,7 +49,7 @@ def _configure(tmp_path, monkeypatch, reviewer_model: str, coder: bool = False):
              for role in REQUIRED_ROLES}
     roles["reviewer"]["members"][0]["model"] = reviewer_model
     if coder:
-        roles["coder"]["members"][0].update(model="fake-lead", harness="codex")
+        roles["coder"]["members"][0].update(model="fake-lead", harness="openai-codex")
     config = tmp_path / "cfg"
     config.mkdir()
     (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}), encoding="utf-8")

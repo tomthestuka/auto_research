@@ -286,7 +286,7 @@ def test_the_tool_reviewer_is_decorrelated_from_the_author():
 
 
 def test_the_author_is_a_codex_harness_member_with_its_own_endpoint():
-    assert arms.CODER_HARNESS == "codex"
+    assert arms.CODER_HARNESS == "openai-codex"
     assert arms.CODER_KEY_ENV == "DEEPSEEK_API_KEY"
     assert arms.CODER_BASE_URL
 

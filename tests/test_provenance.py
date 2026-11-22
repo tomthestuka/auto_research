@@ -13,6 +13,7 @@ from auto_research.provenance import (
     render_bindings,
 )
 from auto_research.schemas.artifacts import Receipt
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 
 @pytest.fixture
@@ -21,7 +22,8 @@ def store(tmp_path):
 
 
 def _result(store, text, source="analyst_worker_0", **kw):
-    return store.mint(source=source, kind="result", produced_by="research_toolkit.xspec_utils.fit", data=text, **kw)
+    return store.mint(source=source, kind="result", produced_by="research_toolkit.xspec_utils.fit", data=text,
+                      **{"toolkit_commit": RECORDED_COMMIT, **kw})
 
 
 # -- store ------------------------------------------------------------------------------------
@@ -31,7 +33,7 @@ def test_handles_count_per_source_and_kind(store, tmp_path):
     b = _result(store, "two")
     png = tmp_path / "p.png"
     png.write_bytes(b"\x89PNG")
-    f = store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.t.plot", path=png,
+    f = store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.t.plot", toolkit_commit=RECORDED_COMMIT, path=png,
                    caption="c", mime_type="image/png")
     other = _result(store, "three", source="lib")
     assert [a.handle, b.handle, f.handle, other.handle] == [
@@ -48,7 +50,7 @@ def test_store_replays_its_ledger_so_handles_survive_a_resume(store):
 def test_sha_is_runtime_computed_and_verify_catches_tampering(store, tmp_path):
     data = tmp_path / "t.csv"
     data.write_text("a,b\n1,2\n")
-    r = store.mint(source="w", kind="data", produced_by="research_toolkit.t.tool", path=data)
+    r = store.mint(source="w", kind="data", produced_by="research_toolkit.t.tool", toolkit_commit=RECORDED_COMMIT, path=data)
     assert store.verify(r.handle) is None
     data.write_text("a,b\n1,3\n")
     assert "no longer match" in store.verify(r.handle)
@@ -59,7 +61,7 @@ def test_sha_is_runtime_computed_and_verify_catches_tampering(store, tmp_path):
 def test_input_hash_links_parent_and_flags_propagate(store, tmp_path):
     produced = tmp_path / "prod.csv"
     produced.write_text("x\n")
-    parent = store.mint(source="w", kind="data", produced_by="research_toolkit.t.reduce", path=produced, failed=True)
+    parent = store.mint(source="w", kind="data", produced_by="research_toolkit.t.reduce", toolkit_commit=RECORDED_COMMIT, path=produced, failed=True)
     child = _result(store, "derived", inputs=[store.hash_input(produced)])
     assert child.parents == [parent.handle]
     assert child.flags == ["failed"]
@@ -197,7 +199,7 @@ def test_render_replaces_quotes_and_cites(store):
 def test_a_broken_scope_receipt_grounds_nothing_and_raises_nothing(store, tmp_path):
     data = tmp_path / "gone.csv"
     data.write_text("PD 9.9\n")
-    stale = store.mint(source="w", kind="data", produced_by="research_toolkit.t.t", path=data)
+    stale = store.mint(source="w", kind="data", produced_by="research_toolkit.t.t", toolkit_commit=RECORDED_COMMIT, path=data)
     data.unlink()
     good = _result(store, "PD=3.453")
     res = check_report_fields({"summary": "PD 3.453."}, store, itemised=(),
@@ -316,7 +318,7 @@ def test_the_closest_passage_is_itself_quotable(store):
 
     text = ("The PA is -20.7 ◦ ± 1.4 ◦ in the soft state, and -20 ◦.7 ± 1◦.4 in the hard state, respec-\n"
             "tively, with PD = 4.01 ± 0.20% overall.")
-    r = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.extract", data=text, title="T")
+    r = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.extract", toolkit_commit=RECORDED_COMMIT, data=text, title="T")
     for bad in ('-20.7 ± 1.4 in the hard state, respectively', 'PD = 4.1 ± 0.20%', 'soft state, and -21'):
         res = check_bindings(f'{{{{{r.handle} "{bad}"}}}}', store)
         hint = _re.search(r'closest passage in \S+ reads: "(.*)"\.', res.problems[0])
@@ -338,7 +340,7 @@ def test_a_line_broken_word_matches_in_raw_and_collapsed_form():
 def test_a_signed_value_in_a_table_row_is_not_read_as_a_range(store):
     from auto_research.provenance.bindings import bounded_find, normalise
 
-    r = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.extract",
+    r = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.extract", toolkit_commit=RECORDED_COMMIT,
                    data="Cyg X-1 4.1 ± 0.2 −22 ± 2 [31]\nband 2 - 8 keV")
     assert check_bindings(f'{{{{{r.handle} "−22 ± 2"}}}}', store).problems == []
     assert check_bindings(f"PA = −22 ± 2 {{{{{r.handle}}}}}", store).problems  # typed beside a citation
@@ -359,15 +361,15 @@ def test_enumerators_identifiers_and_status_codes_are_not_numbers(store):
 def test_quote_hint_names_the_receipt_that_holds_it(store):
     from auto_research.provenance import ScopedLookup
 
-    a = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.r", data="lag of 12.5 ± 3.1 days")
-    b = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.r", data="virial factor 4.3 ± 1.1 here")
+    a = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.r", toolkit_commit=RECORDED_COMMIT, data="lag of 12.5 ± 3.1 days")
+    b = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.r", toolkit_commit=RECORDED_COMMIT, data="virial factor 4.3 ± 1.1 here")
     view = ScopedLookup(store, own_source="lib")
     res = check_bindings(f'{{{{{a.handle} "4.3 ± 1.1"}}}}', view)
     assert f"It does appear in {b.handle}" in res.problems[0]
 
 
 def test_quote_hint_never_offers_a_text_that_lost_the_sign(store):
-    r = store.mint(source="rev", kind="result", produced_by="research_toolkit.t.r",
+    r = store.mint(source="rev", kind="result", produced_by="research_toolkit.t.r", toolkit_commit=RECORDED_COMMIT,
                    data="Cyg X-3 8.3 ± 0.5 22 ± 2 [44]")
     res = check_bindings(f'{{{{{r.handle} "−22 ± 2"}}}}', store)
     assert "without the sign" in res.problems[0] and "closest passage" not in res.problems[0]
@@ -480,7 +482,8 @@ def test_the_shell_grounds_nothing_even_arithmetic(store):
         assert any("shell output" in p for p in problems), (command, problems)
     # a toolkit tool echoing its own parameter (a band edge) grounds as ever
     fit = receipt_call(store, source="analyst_worker_0", produced_by="research_toolkit.xspec_utils.fit",
-                       args={"emin": 2, "emax": 8}, text="fit 2-8 keV: PD=4.0", failed=False).result
+                       args={"emin": 2, "emax": 8}, text="fit 2-8 keV: PD=4.0", failed=False,
+                       commit=RECORDED_COMMIT).result
     assert check_bindings(f'{{{{{fit.handle} "fit 2-8 keV: PD=4.0"}}}}', store).problems == []
 
 
@@ -496,9 +499,9 @@ def test_what_a_role_read_is_recorded_but_never_evidence(store, tmp_path, produc
     if kind == "data":
         f = tmp_path / "x.jsonl"
         f.write_text("PD = 4.4")
-        r = store.mint(source="rev", kind=kind, produced_by=producer, path=f)
+        r = store.mint(source="rev", kind=kind, produced_by=producer, toolkit_commit=RECORDED_COMMIT, path=f)
     else:
-        r = store.mint(source="rev", kind=kind, produced_by=producer, data="    31\tPD = 4.4", title="T")
+        r = store.mint(source="rev", kind=kind, produced_by=producer, toolkit_commit=RECORDED_COMMIT, data="    31\tPD = 4.4", title="T")
     assert not is_evidence(r)
     cited = check_bindings(f"PD = 4.4 {{{{{r.handle}}}}}", store).problems
     assert any(what in p and "not evidence" in p for p in cited), cited
@@ -509,7 +512,7 @@ def test_what_a_role_read_is_recorded_but_never_evidence(store, tmp_path, produc
 def test_what_counts_as_evidence(store):
     from auto_research.provenance.store import is_evidence
 
-    tool = store.mint(source="w", kind="result", produced_by="research_toolkit.xspec_utils.fit", data="x")
+    tool = store.mint(source="w", kind="result", produced_by="research_toolkit.xspec_utils.fit", toolkit_commit=RECORDED_COMMIT, data="x")
     commit = store.mint(source="analyst_lead", kind="commit", produced_by="approve_edit", data="{}")
     request = store.mint_input("Fit ObsID 1.", kind="human", produced_by="research_request")
     brief = store.mint_input("Fit 2-8 keV.")
@@ -666,7 +669,7 @@ def test_a_citation_whose_bytes_changed_is_refused(store, tmp_path):
     data = tmp_path / "t.csv"
     data.write_text("PD,4.0\n")
     r = store.mint(source="analyst_worker_0", kind="data",
-                   produced_by="research_toolkit.x_utils.t", path=data)
+                   produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, path=data)
     data.write_text("PD,9.9\n")
     problems = check_bindings(f"PD is 9.9 {{{{{r.handle}}}}}", store).problems
     assert any("no longer match" in p for p in problems), problems
@@ -679,7 +682,7 @@ def test_a_citation_check_reads_the_receipt_once(store, tmp_path, monkeypatch):
     data = tmp_path / "t.csv"
     data.write_text("PD,4.0\n")
     r = store.mint(source="analyst_worker_0", kind="data",
-                   produced_by="research_toolkit.x_utils.t", path=data)
+                   produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, path=data)
     calls = []
     real_read = store.read
     monkeypatch.setattr(store, "read", lambda h: calls.append(h) or real_read(h))
@@ -722,7 +725,7 @@ def test_a_parsed_document_cache_under_a_symlinked_root_keeps_its_figures(tmp_pa
 
 
 def test_a_reference_to_a_flagged_result_is_refused(store):
-    bad = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit",
+    bad = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit", toolkit_commit=RECORDED_COMMIT,
                      data=json.dumps({"pd": 4.02}), failed=True)
     (problem,) = check_bindings(f"PD {{{{{bad.handle}#/pd}}}}.", store).problems
     assert "marked failed" in problem

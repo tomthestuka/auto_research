@@ -2,8 +2,8 @@
 versitygw (+ IAM) and Postgres in temporary folders.
 
 Driven through the run path's own seams: the lead's login is issued by
-``graph.runtime.issue_unit_keys`` (as ``run_research`` issues it; the store's default ``roles`` make
-it a reader), its tools are built by
+``graph.runtime.issue_unit_keys`` (as ``run_research`` issues it; its definition's ``reach.stores``
+makes it a reader), its tools are built by
 ``attach_lead_runtime``, and every query goes through ``ReadOnlyToolProvider.execute``. Products are
 made by a producer login through the catalog's own SQL functions, as the toolkit's helper makes them.
 """
@@ -75,7 +75,9 @@ def world(make_store, tmp_path, monkeypatch):
             conn.execute("SELECT catalog.verify(%s)", (new,))
             conn.execute("SELECT catalog.move_current('ixpe', 'spectrum', 's1', %s, 0, 'test')", (new,))
         monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
-        lead_keys = asyncio.run(runtime.issue_unit_keys(held, ["analyst_lead"], monitor))
+        from auto_research.units.definitions import definition_of
+
+        lead_keys = asyncio.run(runtime.issue_unit_keys(held, {"analyst_lead": definition_of("analyst_lead")}, monitor))
         lead = SimpleNamespace(tools=None)
         runtime.attach_lead_runtime(lead, run_id=RUN, toolkit_root=root,
                                     catalog={c.store: c for c in lead_keys.values()})

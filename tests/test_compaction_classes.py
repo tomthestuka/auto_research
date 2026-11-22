@@ -33,6 +33,7 @@ from auto_research.models.types import (
 from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore
 from auto_research.run_control import RunControl
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 KEY = "analyst_worker_0"
 RULING = "keep the band at 2-8 keV"
@@ -134,11 +135,11 @@ class _Seat:
         call_id = f"call-{i}-{len(self.store.receipts())}"
         if args.get("fail"):  # a toolkit failure is receipted too, flagged failed
             text = f"fit {i} failed: the model did not converge. " + "trace " * 80
-            self.store.mint(source=KEY, kind="result", produced_by="research_toolkit.fit_utils.fit",
+            self.store.mint(source=KEY, kind="result", produced_by="research_toolkit.fit_utils.fit", toolkit_commit=RECORDED_COMMIT,
                             data=text, call_id=call_id, failed=True)
             return ToolOutcome(text=text, is_error=True, receipt_call_id=call_id)
         text = json.dumps({"chi2": 1.25 + i, "rows": [{"x": 1}] * 3, "pad": "z" * self.result_chars})
-        self.store.mint(source=KEY, kind="result", produced_by="research_toolkit.fit_utils.fit",
+        self.store.mint(source=KEY, kind="result", produced_by="research_toolkit.fit_utils.fit", toolkit_commit=RECORDED_COMMIT,
                         data=text, call_id=call_id)
         return ToolOutcome(text=text, receipt_call_id=call_id, documents=list(self.documents))
 

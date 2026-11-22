@@ -1,0 +1,515 @@
+"""The coder's ``run_ci`` escalation tool ([F33], [H13]): the CI pipeline's ``tests`` and
+``regression`` jobs, on the coder's working tree, at no cost to the submissions.
+
+Driven through production: the session comes from ``build_authoring_session``, and the tool is
+called through the escalation server each harness is given (the Claude SDK's in-process server, the
+Codex harness's Streamable-HTTP endpoint). The quick cells stand in for the gate's test jobs; the
+slow cells run the real ones (``gate.run_tests_job``) and the real pipeline (``gate.run_gate``) on
+the fixture toolkit, jailed, with its throwaway store: the coder's verdict equals the gate's on the
+checks the test runs compute (a data test provided and absent; a flip between the two runs, a
+skipped test, a live test), it reports on the tests when the structure fails, and a cancel kills a
+running test.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import pathlib
+import time
+
+import pytest
+
+from auto_research.schemas import CheckResult, GateJob
+from tests.test_toolkit_contract import brief_store, make_toolkit  # noqa: F401 — fixtures
+
+
+def _call_sdk_tool(server: dict, name: str) -> str:
+    """Call ``name`` on a Claude SDK in-process MCP server, as the CLI does."""
+    from mcp import types
+
+    handler = server["instance"].request_handlers[types.CallToolRequest]
+    result = asyncio.run(handler(types.CallToolRequest(
+        method="tools/call", params=types.CallToolRequestParams(name=name, arguments={}))))
+    return result.root.content[0].text
+
+
+def _sdk_tool_names(server: dict) -> set[str]:
+    from mcp import types
+
+    listed = asyncio.run(server["instance"].request_handlers[types.ListToolsRequest](
+        types.ListToolsRequest(method="tools/list")))
+    return {tool.name for tool in listed.root.tools}
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+
+    async def record(self, _team, event, *, level, summary, actor="", data=None):  # noqa: ARG002
+        self.events.append((event, data or {}))
+
+
+class _Client:
+    async def disconnect(self):
+        return None
+
+
+def _session(tmp_path, monkeypatch, *, run_gate=None, toolkit=None, direct_branch=None, monitor=None,
+             spec=None, harness="claude-agent-sdk"):
+    """An authoring session built as production builds it; ``captured["options"]`` holds the Claude
+    SDK options (its escalation server among them)."""
+    from tests.test_merge_flow import _spec
+
+    from auto_research.models.types import RoleModelConfig
+    from auto_research.sandbox.merge_flow import build_authoring_session
+
+    monkeypatch.setattr("auto_research.sandbox.review.make_review_hook", lambda **_k: (lambda *a, **k: None))
+    captured: dict = {}
+
+    def factory(options):
+        captured["options"] = options
+        return _Client()
+
+    if toolkit is None:
+        toolkit = tmp_path / "tk"
+        (toolkit / ".git").mkdir(parents=True)
+    provider = "anthropic" if harness == "claude-agent-sdk" else "openai"
+    session = build_authoring_session(
+        spec or _spec(), lead=object(), toolkit_root=toolkit, worktree_base=tmp_path / "wt",
+        coder=RoleModelConfig(name="c", provider=provider, harness=harness, model="m"),
+        sdk_client_factory=factory, run_gate=run_gate, direct_branch=direct_branch, monitor=monitor,
+        worktree_factory=lambda _r, base, slug: _mk(pathlib.Path(base) / slug.replace("/", "_")),
+    )
+    return session, captured
+
+
+def _mk(path: pathlib.Path) -> pathlib.Path:
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _run(passed: bool):
+    from auto_research.sandbox.gate import CiTestRun
+
+    if passed:
+        return CiTestRun(True, [GateJob(name="tests", status="pass"), GateJob(name="regression", status="pass")], [
+            CheckResult(name="layer_b.pytest", layer="B", passed=True),
+            CheckResult(name="layer_b.data", layer="B", passed=True, detail="1 data tests ran")])
+    return CiTestRun(False, [GateJob(name="tests", status="fail", reason="failed: layer_b.data"),
+                             GateJob(name="regression", status="pass")], [
+        CheckResult(name="layer_b.data", layer="B", passed=False, detail="t (data demo_rows) was skipped: unset")])
+
+
+def _fake_tests_job(monkeypatch, outcome) -> dict:
+    """Stand in for the gate's test jobs (the real ones run in the slow cells): ``outcome(n, runner)``
+    gives the n-th run's result (it may await). Returns its calls and how many runs are under way."""
+    state: dict = {"calls": [], "active": 0}
+
+    async def run_tests_job(worktree, spec, *, runner=None):
+        state["calls"].append((worktree, spec))
+        state["active"] += 1
+        try:
+            result = outcome(len(state["calls"]), runner)
+            return await result if asyncio.iscoroutine(result) else result
+        finally:
+            state["active"] -= 1
+
+    monkeypatch.setattr("auto_research.sandbox.gate.run_tests_job", run_tests_job)
+    return state
+
+
+async def _no_submission_gate(*_a, **_k):
+    raise AssertionError("run_ci ran the submission's whole pipeline")
+
+
+async def _until_stopped(runner):
+    """A run that lasts until its stop (minutes of pytest, in production)."""
+    from auto_research.sandbox.gate import CiStopped
+
+    while not runner.stopped:
+        await asyncio.sleep(0.05)
+    raise CiStopped("the run was stopped")
+
+
+def _results(recorder) -> list[dict]:
+    return [d for event, d in recorder.events if event == "coder.ci.result"]
+
+
+# --------------------------------------------------------------------------- quick: the wiring
+
+
+def test_both_escalation_servers_declare_run_ci_only_when_given():
+    from auto_research.sandbox.coder.claude_sdk import _make_escalation_server
+    from auto_research.sandbox.coder.escalation_server import EscalationServer
+
+    async def handler(*_a, **_k):
+        return ""
+
+    async def ci_run() -> str:
+        return "The CI pipeline passes on your working tree."
+
+    assert _sdk_tool_names(_make_escalation_server(handler, handler)) == {"message"}
+    server = _make_escalation_server(handler, handler, ci_run=ci_run)
+    assert _sdk_tool_names(server) == {"message", "run_ci"}
+    assert _call_sdk_tool(server, "run_ci") == "The CI pipeline passes on your working tree."
+    assert EscalationServer(handler, handler)._ci_run is None
+
+
+def test_the_http_escalation_server_serves_run_ci_behind_its_token():
+    import httpx
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    from auto_research.sandbox.coder.escalation_server import EscalationServer
+
+    async def handler(*_a, **_k):
+        return ""
+
+    async def ci_run() -> str:
+        return "ran"
+
+    async def run() -> None:
+        server = EscalationServer(handler, handler, ci_run=ci_run)
+        await server.start()
+        try:
+            client = httpx.AsyncClient(headers={"Authorization": f"Bearer {server.token}"}, timeout=30)
+            async with client, streamable_http_client(server.url, http_client=client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    assert {tool.name for tool in (await session.list_tools()).tools} == {"message", "run_ci"}
+                    assert (await session.call_tool("run_ci", {})).content[0].text == "ran"
+        finally:
+            await server.aclose()
+
+    asyncio.run(run())
+
+
+def test_the_description_states_positive_actions():
+    from tests.test_prompts import model_text_problems
+
+    from auto_research.sandbox.coder.escalation_server import CI_RUN_DESCRIPTION
+
+    assert model_text_problems(CI_RUN_DESCRIPTION) == []
+
+
+def test_run_ci_runs_the_tests_job_on_the_bound_brief_and_spends_no_submission(tmp_path, monkeypatch):
+    """Through the Claude author's escalation server: the gate's test jobs run on the working tree and
+    the brief the session authors, never the submission's whole pipeline; no submission is spent, no
+    gate verdict is kept, the ledger names each run, and the coder reads the verdict with every failed
+    check, the honest exit and the no-fabrication line."""
+    from auto_research.sandbox.merge_flow import _NO_FABRICATION_LINE
+
+    state = _fake_tests_job(monkeypatch, lambda n, _r: _run(passed=n > 1))
+    recorder = _Recorder()
+    session, captured = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+    options = captured["options"]
+    assert "mcp__escalation__run_ci" in options.allowed_tools
+    server = options.mcp_servers["escalation"]
+    failing = _call_sdk_tool(server, "run_ci")
+    assert state["calls"] == [(session.worktree, session.tool_spec)]
+    assert failing.startswith("Your change's tests fail in the CI pipeline's test runs.")
+    assert "layer_b.data failed: t (data demo_rows) was skipped" in failing and "tests fail" in failing
+    assert "message the lead" in failing and failing.endswith(_NO_FABRICATION_LINE)
+    passing = _call_sdk_tool(server, "run_ci")
+    assert passing.startswith("Your change's tests pass") and "layer_b.data: 1 data tests ran" in passing
+    assert passing.endswith(_NO_FABRICATION_LINE)
+    assert session.submits_used == 0 and session.last_gate is None
+    assert [(r["outcome"], r["passed"]) for r in _results(recorder)] == [("failed", False), ("passed", True)]
+    assert _results(recorder)[0]["failing_checks"] == ["layer_b.data"]
+    assert sum(event == "coder.ci.start" for event, _ in recorder.events) == 2
+    asyncio.run(session.aclose())
+
+
+def test_a_check_outside_the_change_is_marked_for_the_lead():
+    from auto_research.sandbox.gate import CiTestRun
+    from auto_research.sandbox.merge_flow import ci_run_text
+    from tests.test_prompts import model_text_problems
+
+    run = CiTestRun(False, [GateJob(name="tests", status="fail"), GateJob(name="regression", status="pass")], [
+        CheckResult(name="infrastructure.store_start", layer="B", passed=False, detail="the store did not start"),
+        CheckResult(name="layer_b.pytest", layer="B", passed=False, detail="1 failed")])
+    text = ci_run_text(run)
+    assert "infrastructure.store_start failed (outside your change: message the lead with it)" in text
+    assert "layer_b.pytest failed: 1 failed" in text
+    assert model_text_problems(text) == []
+
+
+def test_a_run_that_raises_is_recorded_and_told_to_the_coder(tmp_path, monkeypatch):
+    def broken(_n, _r):
+        raise AttributeError("'list' object has no attribute 'get'")
+
+    _fake_tests_job(monkeypatch, broken)
+    recorder = _Recorder()
+    session, captured = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+    text = _call_sdk_tool(captured["options"].mcp_servers["escalation"], "run_ci")
+    assert text.startswith("The CI pipeline's test runs could not finish: AttributeError") and "message the lead" in text.lower()
+    assert [(r["outcome"], r["error"].split(":")[0]) for r in _results(recorder)] == [("error", "AttributeError")]
+    asyncio.run(session.aclose())
+    assert session._ci_running == 0
+
+
+def test_a_cancel_mid_run_stops_it_records_it_and_the_close_waits_for_it(tmp_path, monkeypatch):
+    """A caller cancelled mid-run (an MCP cancel, a /stop): its stop ends the run, the ledger records
+    it stopped, and once the session's close returns no run is under way."""
+    state = _fake_tests_job(monkeypatch, lambda _n, runner: _until_stopped(runner))
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+
+    async def main() -> None:
+        task = asyncio.create_task(session.run_ci())
+        while state["active"] == 0:
+            await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await session.aclose()
+        assert state["active"] == 0 and session._ci_running == 0
+
+    started = time.monotonic()
+    asyncio.run(main())
+    assert time.monotonic() - started < 10
+    assert [r["outcome"] for r in _results(recorder)] == ["stopped"]
+
+
+def test_a_cancelled_caller_waiting_on_the_lock_runs_nothing(tmp_path, monkeypatch):
+    """Two calls, the second queued behind the first; both cancelled: the first run stops, the second
+    never starts, each leaves its result row, and the close finds nothing under way."""
+    state = _fake_tests_job(monkeypatch, lambda _n, runner: _until_stopped(runner))
+    recorder = _Recorder()
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, monitor=recorder)
+
+    async def main() -> None:
+        first = asyncio.create_task(session.run_ci())
+        while state["active"] == 0:
+            await asyncio.sleep(0.02)
+        second = asyncio.create_task(session.run_ci())
+        await asyncio.sleep(0.3)
+        first.cancel()
+        second.cancel()
+        for task in (first, second):
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        await session.aclose()
+        assert state["active"] == 0 and session._ci_running == 0
+
+    asyncio.run(main())
+    assert len(state["calls"]) == 1
+    assert [r["outcome"] for r in _results(recorder)] == ["stopped", "stopped"]
+
+
+def test_a_run_after_the_close_runs_nothing(tmp_path, monkeypatch):
+    state = _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    session, captured = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate)
+    asyncio.run(session.aclose())
+    text = _call_sdk_tool(captured["options"].mcp_servers["escalation"], "run_ci")
+    assert state["calls"] == [] and "stopped" in text
+
+
+def test_the_codex_author_gets_run_ci_and_a_call_limit_covering_the_longest_run(tmp_path, monkeypatch):
+    from auto_research.sandbox.gate import _gate_test_timeout, ci_run_limit_s
+
+    _fake_tests_job(monkeypatch, lambda _n, _r: _run(passed=True))
+    session, _ = _session(tmp_path, monkeypatch, run_gate=_no_submission_gate, harness="openai-codex")
+    backend = session._backend
+    escalation = backend._escalation
+    assert escalation._ci_run is not None
+    assert asyncio.run(escalation._ci_run()).startswith("Your change's tests pass")
+    backend._escalation_url = "http://127.0.0.1:1/mcp"
+    limit = backend._config_payload()["mcp_servers"]["escalation"]["tool_timeout_sec"]
+    assert limit == ci_run_limit_s(session.worktree) > 3 * _gate_test_timeout(session.worktree, {})
+    asyncio.run(session.aclose())
+
+
+# --------------------------------------------------------------------------- slow: the real pipeline
+
+
+def _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store, *, data_set: bool):
+    """The fixture toolkit (a data set provided or not), a session on its authoring branch as the
+    runtime authors (direct branch), and the brief of the band-totals change."""
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _need_jail
+
+    from auto_research.schemas import ToolSpec, ValidationDataset
+
+    _need_jail()
+    data = tmp_path / "demo_rows"
+    data.mkdir()
+    root = make_toolkit(stores=[brief_store["entry"]], **({"test_data": {"demo_rows": str(data)}} if data_set else {}))
+    spec = ToolSpec(
+        science_context="Total counts per band are the denominator of every band ratio.",
+        expected_behavior="Sums each band over the rows of a product CSV and writes them as a table.",
+        proposed_tool_name="band_totals", target_domain=fixture.PKG_NAME, disposition="extend_existing",
+        validation_data=[ValidationDataset(**brief_store["record"])],
+    )
+    recorder = _Recorder()
+    session, captured = _session(tmp_path, monkeypatch, toolkit=root, direct_branch=fixture.BRANCH,
+                                 monitor=recorder, spec=spec)
+    return root, spec, session, captured["options"].mcp_servers["escalation"], recorder
+
+
+def _gate_side(gate) -> tuple[dict, list[str]]:
+    """The gate's verdict on what its test runs computed: the tests and regression jobs, and every
+    failing check those runs computed (return checks and environment builds included)."""
+    from auto_research.sandbox.gate import TEST_JOBS, _computed_by_the_test_runs
+
+    return ({j.name: j.status for j in gate.jobs if j.name in TEST_JOBS},
+            sorted(c.name for c in (*gate.layer_a, *gate.layer_b)
+                   if not c.passed and _computed_by_the_test_runs(c.name)))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("provided", [True, False], ids=["data-set-provided", "data-set-absent"])
+def test_the_coders_run_gives_the_gates_test_verdict_on_a_data_test(provided, make_toolkit, brief_store, tmp_path,
+                                                                      monkeypatch):
+    """[H13]: a data test runs in the coder's CI run exactly as in the gate: on the data set the
+    pipeline provides it passes in both; with the set absent both fail it, naming the test and the
+    set. A banned word the gate's scan fails is not the coder's run's to report. The working tree,
+    HEAD and the submission count are left as they were."""
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _DATA_TEST, _add_band_totals
+
+    from auto_research.sandbox.gate import run_gate
+    from auto_research.sandbox.merge_flow import _git_in
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=provided)
+    _add_band_totals(root, extra_test=_DATA_TEST)
+    lib = root / fixture.PKG_NAME / "lib" / "demo_totals.py"
+    lib.write_text(lib.read_text(encoding="utf-8") + "# TODO: tidy the band names\n", encoding="utf-8")
+    head, status = _git_in(root, "rev-parse", "HEAD"), _git_in(root, "status", "--porcelain")
+
+    text = _call_sdk_tool(server, "run_ci")
+    coder = _results(recorder)[0]
+    gate = asyncio.run(run_gate(root, spec))
+
+    assert not gate.passed and any(c.name.startswith("no_fabrication") and not c.passed for c in gate.layer_a)
+    jobs, failing = _gate_side(gate)
+    assert (coder["jobs"], sorted(coder["failing_checks"])) == (jobs, failing), text
+    assert coder["passed"] is provided and "no_fabrication" not in text, text
+    assert "layer_b.returns" in text, text  # the return checks of the same runs are reported
+    if provided:
+        assert jobs == {"tests": "pass", "regression": "pass"}, jobs
+        assert text.startswith("Your change's tests pass") and "layer_b.data: 1 data tests ran" in text, text
+    else:
+        assert failing == ["layer_b.data"], failing
+        assert text.startswith("Your change's tests fail"), text
+        assert "test_band_totals_on_the_named_data_set (data demo_rows) was skipped" in text, text
+    assert (_git_in(root, "rev-parse", "HEAD"), _git_in(root, "status", "--porcelain")) == (head, status)
+    assert session.submits_used == 0 and session.last_gate is None
+    asyncio.run(session.aclose())
+
+
+_UNSETTLED_TESTS = '''
+
+def test_the_second_run_sees_the_first(tmp_path):
+    import pathlib
+    marker = pathlib.Path("/tmp/ar_ci_flip_marker")
+    first = not marker.exists()
+    marker.write_text("seen")
+    assert first
+
+
+@pytest.mark.skip(reason="not yet")
+def test_skipped_here():
+    assert True
+
+
+@pytest.mark.live
+def test_reaches_the_network():
+    assert True
+'''
+
+
+@pytest.mark.slow
+def test_a_flip_a_skip_and_a_live_test_read_the_same_in_the_coders_run_and_the_gate(make_toolkit, brief_store,
+                                                                                    tmp_path, monkeypatch):
+    """The checks only the test runs compute and the data cell leaves passing: an outcome that flips
+    between the two runs (determinism), a skipped test (layer_b.skipped) and a live test listed for the
+    co-lead (layer_b.live) read the same in the coder's run as in the gate's."""
+    from tests.test_toolkit_contract import _add_band_totals
+
+    from auto_research.sandbox.gate import run_gate
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root, extra_test=_UNSETTLED_TESTS)
+    text = _call_sdk_tool(server, "run_ci")
+    coder = _results(recorder)[0]
+    gate = asyncio.run(run_gate(root, spec))
+    jobs, failing = _gate_side(gate)
+    assert (coder["jobs"], sorted(coder["failing_checks"])) == (jobs, failing), text
+    assert {"determinism", "layer_b.skipped"} <= set(failing), failing
+    assert "layer_b.live: 1 tests of the change are marked live" in text, text
+    assert "test_skipped_here was skipped" in text and "test_the_second_run_sees_the_first" in text, text
+    asyncio.run(session.aclose())
+
+
+@pytest.mark.slow
+def test_the_coders_run_reports_on_the_tests_when_the_structure_fails(make_toolkit, brief_store, tmp_path,
+                                                                      monkeypatch):
+    """A change whose manifest entry is missing fails the gate's structural job, and the gate's tests
+    wait for it; the coder's run still runs the tests and reports on them, and names no structural check."""
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    from auto_research.sandbox.gate import run_gate
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    manifest = root / fixture.PKG_NAME / "skills" / "__init__.py"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('.band_totals"', '.band_sums"'), encoding="utf-8")
+    text = _call_sdk_tool(server, "run_ci")
+    gate = asyncio.run(run_gate(root, spec))
+    assert {j.name: j.status for j in gate.jobs}["tests"] == "skip"
+    assert _results(recorder)[0]["jobs"]["tests"] == "pass", text
+    assert "structural" not in text and text.startswith("Your change's tests pass"), text
+    asyncio.run(session.aclose())
+
+
+_SLEEPING_TEST = '''\
+def test_waits_a_long_time():
+    import time
+    time.sleep(600)
+'''
+
+
+@pytest.mark.slow
+def test_a_cancel_kills_the_running_tests_and_the_close_returns_promptly(make_toolkit, brief_store, tmp_path,
+                                                                         monkeypatch):
+    """The real run: a test that would run ten minutes is killed when the caller is cancelled; the
+    result row says stopped, and the close returns with nothing under way."""
+    import uuid
+
+    from tests.fixtures import toolkit as fixture
+    from tests.test_toolkit_contract import _add_band_totals
+
+    root, spec, session, server, recorder = _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store,
+                                                             data_set=False)
+    _add_band_totals(root)
+    probe = f"test_ci_cancel_{uuid.uuid4().hex[:12]}"  # this cell's own pytest process, by its file name
+    (root / fixture.PKG_NAME / "tests" / f"{probe}.py").write_text(_SLEEPING_TEST, encoding="utf-8")
+
+    def pytest_running() -> bool:
+        import subprocess
+
+        out = subprocess.run(["pgrep", "-f", probe], capture_output=True, text=True).stdout
+        return bool(out.strip())
+
+    async def main() -> float:
+        task = asyncio.create_task(session.run_ci())
+        deadline = time.monotonic() + 120
+        while not pytest_running():
+            assert time.monotonic() < deadline, "the tests never started"
+            await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        started = time.monotonic()
+        await session.aclose()
+        return time.monotonic() - started
+
+    closed_in = asyncio.run(main())
+    assert closed_in < 30 and session._ci_running == 0
+    assert [r["outcome"] for r in _results(recorder)] == ["stopped"]
+    assert not pytest_running()

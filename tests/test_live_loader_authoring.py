@@ -311,14 +311,14 @@ def _copy_real_toolkit(tmp_path: Path) -> Path:
 def _coder_seat() -> SeatOverride:
     """The coder seat to write into the faked configuration.
 
-    ``AUTO_RESEARCH_CODER_HARNESS=codex`` measures the campaign's own author (the seat
+    ``AUTO_RESEARCH_CODER_HARNESS=openai-codex`` measures the campaign's own author (the seat
     ``science_bench`` pins, carried whole so the test cannot drift from the batch);
-    ``claude_sdk`` measures the other backend. Absent, the repository's configured coder is
+    ``claude-agent-sdk`` measures the other backend. Absent, the repository's configured coder is
     re-declared unchanged — the point being that the configuration is *written*, so the log says
     which author produced the result.
     """
     choice = os.getenv(CODER_HARNESS_ENV, "").strip().lower()
-    if choice == "codex":
+    if choice == "openai-codex":
         from benchmarks.science_bench import arms
 
         # `replace`, not attribute assignment: SeatOverride is a frozen dataclass.
@@ -328,13 +328,13 @@ def _coder_seat() -> SeatOverride:
             key_env=arms.CODER_KEY_ENV,
             base_url=arms.CODER_BASE_URL,
         )
-    if choice == "claude_sdk":
+    if choice == "claude-agent-sdk":
         return seat(
             "anthropic", "claude-sonnet-5",
-            harness="claude_sdk",
+            harness="claude-agent-sdk",
         )
     if choice:
-        raise ValueError(f"{CODER_HARNESS_ENV} takes 'codex' or 'claude_sdk', got {choice!r}")
+        raise ValueError(f"{CODER_HARNESS_ENV} takes 'openai-codex' or 'claude-agent-sdk', got {choice!r}")
     configured = (
         yaml.safe_load((repo_config_dir() / "models.yaml").read_text())["roles"]["coder"]["members"][0]
     )

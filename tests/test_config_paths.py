@@ -176,7 +176,7 @@ def test_the_model_registry_reads_it(elsewhere):
 
     def _member(role: str) -> str:
         # The coder member names a harness as well as a model; every other role is a plain pair.
-        extra = ", harness: claude_sdk" if role == "coder" else ""
+        extra = ", harness: claude-agent-sdk" if role == "coder" else ""
         provider = "anthropic" if role == "coder" else "openai"
         return (
             f"  {role}: {{members: [{{name: n-{role}, provider: {provider}, "

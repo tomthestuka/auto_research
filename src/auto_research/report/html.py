@@ -202,8 +202,9 @@ def _output_html(receipt: Receipt, final: bool) -> str:
 
 
 def _tool_name(receipt: Receipt) -> tuple[str, bool]:
-    """``(display name, is a toolkit tool)``: ``<toolkit root>/<package>.<function>``."""
-    if is_toolkit_producer(receipt.produced_by):
+    """``(display name, is a toolkit tool)``: ``<toolkit root>/<package>.<function>``. A toolkit tool
+    by the toolkit its receipt recorded, so a report rendered under another contract keeps the mark."""
+    if receipt.toolkit is not None or is_toolkit_producer(receipt.produced_by):
         root = str(receipt.toolkit_root) if receipt.toolkit_root else "<toolkit root>"
         return f"{root}/{receipt.produced_by.split('.', 1)[1]}", True
     what = NOT_EVIDENCE_NAMES.get(receipt.produced_by)

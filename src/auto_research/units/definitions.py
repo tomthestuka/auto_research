@@ -53,6 +53,7 @@ from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import AnalystReport, ReviewerReport
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.schemas.unit import UnitDefinition
+from auto_research.units.reach import PLACES, reach_problems
 
 # -- registries: what each name in a definition means today -------------------------------------
 
@@ -212,6 +213,18 @@ def _toolkit_names() -> frozenset[str]:
         raise DefinitionError(f"{orchestration_yaml()}: cannot read the declared toolkits ({exc})") from exc
 
 
+def _store_names() -> frozenset[str] | None:
+    """The declared stores' names (``store.config.stores()``, the process's bound block), or ``None``
+    when the configuration declares none: a run without stores issues no keys, so a definition's
+    store is then checked by nothing (``graph.runtime.issue_unit_keys``)."""
+    from auto_research.store.config import stores
+
+    try:
+        return frozenset(declared.name for declared in stores())
+    except ValueError:
+        return None
+
+
 def _name_problems(definition: UnitDefinition, path: Path, toolkit_names: Callable[[], frozenset[str]]) -> list[str]:
     """Every name in ``definition`` that does not resolve, each as ``field: why``."""
     problems: list[str] = []
@@ -243,6 +256,18 @@ def _name_problems(definition: UnitDefinition, path: Path, toolkit_names: Callab
         for name in definition.toolkits:
             if name not in declared:
                 unknown("toolkits", name, declared)
+    problems += reach_problems(definition.reach)
+    if definition.reach.stores:
+        declared_stores = _store_names()
+        for name, _role in definition.reach.stores:
+            if declared_stores is not None and name not in declared_stores:
+                unknown("reach.stores", name, declared_stores)
+        # A store's keys reach only what uses them: the unit's REPLs (execution) and the lead's catalog
+        # query (graph.runtime.issue_unit_keys feeds those two); a store named for anything else would
+        # be issued to nothing, so it is refused rather than ignored.
+        if not definition.execution and "catalog" not in definition.tool_sets:
+            problems.append("reach.stores: a store's keys are used only by an execution backend "
+                            "(execution: true) or the catalog tool set; this definition has neither")
     tools = [tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())]
     tools += list(EXECUTION_TOOLS) if definition.execution else []
     tools += list(CODING_PIPELINE_TOOLS) if definition.coding_pipeline else []
@@ -299,10 +324,9 @@ def load_definitions(directory: Path | None = None) -> dict[str, UnitDefinition]
 
 
 def check_unit_definitions() -> None:
-    """Launch preflight ``unit_definitions``: every definition in the configuration's ``units/``
-    loads and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a
-    missing folder, a misnamed toolkit or a role without a definition fails at launch, before any
-    seat spends."""
+    """Launch preflight ``unit_definitions``: every definition in the configuration's ``units/`` loads
+    and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
+    folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends."""
     from auto_research.agents.roles import (
         AnalystLeadAgent,
         AnalystWorkerAgent,
@@ -334,6 +358,7 @@ __all__ = [
     "CODING_PIPELINE_TOOLS",
     "DefinitionError",
     "EXECUTION_TOOLS",
+    "PLACES",
     "REPORTS",
     "ReportKind",
     "TOOL_SETS",

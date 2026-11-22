@@ -26,6 +26,7 @@ from auto_research.hitl.router import SeatRouter
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
 from auto_research.run_control import RunControl
 from auto_research.schemas import AnalysisTask, AnalystReport
+from tests.seats import no_call_lead
 
 LEAD = "analyst_lead"
 
@@ -360,7 +361,7 @@ def test_a_reviewers_harness_fault_reaches_the_human_once_through_the_run(tmp_pa
     with pytest.raises(HarnessFault) as caught:
         asyncio.run(asyncio.wait_for(run_research(
             ResearchRequest(question="q"), reviewer=reviewer, io_agent=Never(), retrieval=None,
-            workers=[], lead=object(), consensus=Never(), max_iterations=1, chatter=10,
+            workers=[], lead=no_call_lead(), consensus=Never(), max_iterations=1, chatter=10,
             monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human,
         ), timeout=30))
     assert caught.value.agent == "reviewer" and caught.value.told == "human"

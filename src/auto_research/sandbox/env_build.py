@@ -384,7 +384,8 @@ Runner = Callable[..., subprocess.CompletedProcess]
 #: then visible to those scripts (accepted: the packages are pinned by hash and from conda-forge).
 _BUILD_PASS = ("PATH", "LANG", "LC_ALL", "TZ", "http_proxy", "https_proxy", "no_proxy",
                "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR")
-Wrap = Callable[[list[str]], list[str]]
+#: An argv to its jailed argv and the child's whole environment (``jail.command``).
+Wrap = Callable[[list[str]], tuple[list[str], dict[str, str]]]
 
 
 def build(
@@ -535,15 +536,15 @@ def build(
                     "CONDA_SAFETY_CHECKS": "enabled", "CONDA_EXTRA_SAFETY_CHECKS": "true",
                     "CONDA_SSL_VERIFY": "true", "PYTHONNOUSERSITE": "1",
                 })
-                wrap = _jail(conda_exe, staged, target, work, package_archive)
+                wrap = _jail(conda_exe, staged, target, work, env, package_archive)
                 log = work / "output.log"  # in work, which no build binds
-                _check_pkgs_dirs(runner, wrap, conda_exe, env, pkgs, timeout_s, log, package_archive)
-                _run(runner, wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
-                                   "--file", str(staged.lock_path)]), env, timeout_s, log)
+                _check_pkgs_dirs(runner, wrap, conda_exe, pkgs, timeout_s, log, package_archive)
+                _run(runner, *wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
+                                    "--file", str(staged.lock_path)]), timeout_s, log)
                 if _pins(staged):
-                    _run(runner, wrap([str(target / "bin" / "python"), "-m", "pip", "install", "--isolated",
-                                       "--no-deps", "--no-input", "--no-cache-dir", "--require-hashes",
-                                       "--only-binary=:all:", "-r", str(staged.pip_path)]), env, timeout_s, log)
+                    _run(runner, *wrap([str(target / "bin" / "python"), "-m", "pip", "install", "--isolated",
+                                        "--no-deps", "--no-input", "--no-cache-dir", "--require-hashes",
+                                        "--only-binary=:all:", "-r", str(staged.pip_path)]), timeout_s, log)
                 _verify(staged, target)
             except BaseException:
                 if kept is not None:
@@ -830,10 +831,11 @@ def solve(
                 "CONDA_SSL_VERIFY": "true", "PYTHONNOUSERSITE": "1"})
     argv = [conda_exe, "create", "--dry-run", "--json", "--override-channels", "-c", "conda-forge",
             "--prefix", str(work / "target"), *specs]
-    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, wrap
+    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, command
 
-    argv = wrap(argv, JailPolicy(ro=(str(conda_root(conda_exe)),), rw=(str(work),), network=True,
-                                 home=str(home), home_at=JAIL_HOME_AT, tmp=str(tmp), label="env-solve"))
+    argv, env = command(JailPolicy(ro=(str(conda_root(conda_exe)),), rw=(str(work),), network=True,
+                                   home=str(home), home_at=JAIL_HOME_AT, tmp=str(tmp), label="env-solve"),
+                        argv, env=env)
     result = runner(argv, env=env, capture_output=True, text=True, timeout=timeout_s)
     try:
         plan = json.loads(result.stdout or "{}")
@@ -879,13 +881,13 @@ def pin_wheels(
         target.mkdir(exist_ok=True)
         argv = [str(python), "-m", "pip", "download", "--isolated", "--no-deps", "--no-input",
                 "--no-cache-dir", "--only-binary=:all:", "-d", str(target), requirement]
-        from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, wrap
+        from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, command
 
         # The prefix as spelled (the argv names `python` that way; see build_policy).
-        argv = wrap(argv, JailPolicy(ro=(str(Path(python).parent.parent),), rw=(str(work),),
-                                     network=True, home=str(home), home_at=JAIL_HOME_AT, tmp=str(tmp),
-                                     label="env-pin"))
-        result = runner(argv, env=env, capture_output=True, text=True, timeout=timeout_s)
+        argv, child = command(JailPolicy(ro=(str(Path(python).parent.parent),), rw=(str(work),),
+                                         network=True, home=str(home), home_at=JAIL_HOME_AT, tmp=str(tmp),
+                                         label="env-pin"), argv, env=env)
+        result = runner(argv, env=child, capture_output=True, text=True, timeout=timeout_s)
         wheels = sorted(target.glob("*.whl"))
         if result.returncode != 0 or len(wheels) != 1:
             raise RuntimeError(f"no single binary wheel for {requirement}: "
@@ -1065,11 +1067,11 @@ def replay(
                     "CONDA_SAFETY_CHECKS": "enabled", "CONDA_EXTRA_SAFETY_CHECKS": "true",
                     "CONDA_SSL_VERIFY": "true", "PYTHONNOUSERSITE": "1",
                 })
-                wrap = _jail(conda_exe, staged, target, work)
+                wrap = _jail(conda_exe, staged, target, work, env)
                 log = work / "output.log"
-                _check_pkgs_dirs(runner, wrap, conda_exe, env, work / "pkgs", timeout_s, log)
-                _run(runner, wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
-                                   "--file", str(root / "env.lock")]), env, timeout_s, log)
+                _check_pkgs_dirs(runner, wrap, conda_exe, work / "pkgs", timeout_s, log)
+                _run(runner, *wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
+                                    "--file", str(root / "env.lock")]), timeout_s, log)
             finally:
                 _remove_tree(work, missing_ok=True)
         rebuilt = sorted(_conda_records(target, follow=False))
@@ -1239,13 +1241,14 @@ def _read_plain(path, *, single_link: bool = False, limit: int | None = None, di
     return data
 
 
-def _jail(conda_exe: str, staged: EnvDefinition, target: Path, work: Path,
+def _jail(conda_exe: str, staged: EnvDefinition, target: Path, work: Path, env: dict[str, str],
           archive: Path | None = None) -> Wrap:
-    from auto_research.sandbox.jail import jail_argv
+    """Each command of one build in its jail (:func:`build_policy`), with ``env`` as its whole
+    environment."""
+    from auto_research.sandbox.jail import command
 
-    argv = jail_argv(build_policy(conda_exe=conda_exe, staged=staged, target=target, work=work,
-                                  archive=archive))
-    return lambda command: [*argv, "--", *command]
+    policy = build_policy(conda_exe=conda_exe, staged=staged, target=target, work=work, archive=archive)
+    return lambda argv: command(policy, argv, env=env)
 
 
 def build_policy(*, conda_exe: str, staged: EnvDefinition, target: Path, work: Path,
@@ -1283,11 +1286,11 @@ def conda_root(conda_exe: str) -> Path:
     return root
 
 
-def _check_pkgs_dirs(runner: Runner, wrap: Wrap, conda_exe: str, env: dict, pkgs_dir: Path,
+def _check_pkgs_dirs(runner: Runner, wrap: Wrap, conda_exe: str, pkgs_dir: Path,
                      timeout_s: int, log: Path, archive: Path | None = None) -> None:
     """conda's effective ``pkgs_dirs`` must be exactly the build's own cache, then the shared
     package archive when one is given (read-only to the build, D3b)."""
-    code, out = _call(runner, wrap([conda_exe, "config", "--show", "pkgs_dirs", "--json"]), env, timeout_s,
+    code, out = _call(runner, *wrap([conda_exe, "config", "--show", "pkgs_dirs", "--json"]), timeout_s,
                       log, keep=1024 * 1024)
     if code != 0:
         raise RuntimeError(f"conda config --show exited {code}:\n{out[-400:]}")

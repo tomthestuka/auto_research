@@ -23,10 +23,11 @@ CHAT_PROVIDERS: frozenset[str] = frozenset(
     {"anthropic", "google", "openai", "deepseek", "zai", "dashscope"}
 )
 
-# Which author harness drives a ``coder`` member: the Claude Agent SDK, or the Codex app-server.
-# A harness speaks exactly one wire dialect, so the legal (provider, harness) pairs are a table
-# checked at launch (``sandbox.coder.harness``), never inferred at the call site.
-HarnessName = Literal["claude_sdk", "codex"]
+# The agent runtime driving a member, named by package: ``auto_research`` (our harness, the default
+# of a member naming none), ``claude-agent-sdk`` or ``openai-codex``. An SDK speaks exactly one wire
+# dialect, so the legal (provider, runtime) pairs are a table checked at launch
+# (``sandbox.coder.harness``), never inferred at the call site.
+HarnessName = Literal["auto_research", "claude-agent-sdk", "openai-codex"]
 MessageRole = Literal["system", "user", "assistant"]
 
 
@@ -405,13 +406,19 @@ class RoleModelConfig(BaseModel):
     above 200k, 600 PDF pages at 1M) and the compaction trigger."""
     # --- coder-role fields (ignored by chat roles) ---
     harness: HarnessName | None = None
-    """Author harness driving this member; required for the ``coder`` role."""
+    """Agent runtime driving this member, by package name; absent means ``auto_research``. The
+    ``coder`` role must name an SDK (``claude-agent-sdk`` or ``openai-codex``)."""
     base_url: str | None = None
     """Endpoint the harness is pointed at; required when the provider is not the harness's
     native one (e.g. a DeepSeek model driven by the Codex app-server)."""
     key_env: str | None = None
     """Environment variable holding this vendor's API key. Absent means the harness
     authenticates the way it does by default (the Claude SDK's stored credentials)."""
+
+    @property
+    def runtime(self) -> str:
+        """The runtime driving this member; ``auto_research`` unless an SDK is named."""
+        return self.harness or "auto_research"
 
 
 class RoleModelGroup(BaseModel):

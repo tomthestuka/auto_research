@@ -305,12 +305,12 @@ class RunKeys:
         self.run = run
         self._held: dict[tuple[str, str], tuple[object, Credentials]] = {}
 
-    async def issue(self, store, unit: str, role_class: str | None = None) -> Credentials:
-        """``unit``'s keys to ``store``, of ``role_class`` (default: the store's ``role_of(unit)``).
-        Held from before the issue starts, so one that fails or is cancelled part-way is revoked again
-        with the rest."""
+    async def issue(self, store, unit: str, role_class: str) -> Credentials:
+        """``unit``'s keys to ``store``, of ``role_class`` (a unit's: its definition's
+        ``reach.stores``, ``graph.runtime.issue_unit_keys``). Held from before the issue starts, so one
+        that fails or is cancelled part-way is revoked again with the rest."""
         self._held[(store.name, unit)] = (store, None)
-        credentials = await issue(store, unit, role_class or store.role_of(unit), self.run)
+        credentials = await issue(store, unit, role_class, self.run)
         self._held[(store.name, unit)] = (store, credentials)
         return credentials
 

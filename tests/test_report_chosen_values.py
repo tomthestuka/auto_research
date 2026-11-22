@@ -24,6 +24,7 @@ from auto_research.provenance import ReceiptStore
 from auto_research.schemas.review import ReviewerSection
 from tests.test_report_html import _Scan, _render, _report as _html_report
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 MAKE, FIT = "research_toolkit.tk.make", "research_toolkit.tk.fit"
 ME = "analyst_worker_0"
@@ -68,7 +69,7 @@ def run(tmp_path, monkeypatch):
 
     store = ReceiptStore(tmp_path / "receipts")
     ledger = tmp_path / "monitor.jsonl"
-    sandbox = _FakeSandbox(tool_fn=tool)
+    sandbox = _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(_FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
                                 cwd=tmp_path / "w0", receipts=store, receipt_source=ME)
     worker = AnalystWorkerAgent(model=_Model([

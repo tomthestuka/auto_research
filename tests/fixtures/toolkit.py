@@ -934,6 +934,23 @@ def git(repo: Path, *args: str) -> str:
     return out.stdout
 
 
+#: The toolkit commit a hand-minted toolkit receipt stamps, as every production toolkit receipt
+#: stamps the commit its tool ran at (CLAUDE.md §9.3.3: only a recorded commit grounds).
+RECORDED_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def commit_root(root: Path) -> Path:
+    """``root`` as a git checkout, its files committed (clean), so a REPL boots on it and a toolkit
+    call's receipts stamp its commit (``provenance.capture.toolkit_commit``). Returns ``root``."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "-c", "user.name=analyst", "-c", "user.email=analyst@localhost",
+        "commit", "-q", "--allow-empty", "-m", "base")
+    return root
+
+
 def init_repo(dest: Path, readme: str, *, branch: str | None = None) -> Path:
     """A git repository at ``dest`` with one commit: ``README.md`` and the toolkit's ignore rules.
 

@@ -202,13 +202,13 @@ def test_a_revoke_the_catalog_missed_is_completed_by_the_next(store, monkeypatch
     assert _live(store) == []
 
 
-def test_run_keys_take_the_role_from_the_store_and_revoke_together(store):
+def test_run_keys_hold_the_role_they_are_issued_and_revoke_together(store):
     held = keys.RunKeys(RUN)
 
     async def go():
-        worker = await held.issue(store, "analyst_worker_3")
-        lead = await held.issue(store, "analyst_lead")
-        librarian = await held.issue(store, "librarian_io")
+        worker = await held.issue(store, "analyst_worker_3", "producer")
+        lead = await held.issue(store, "analyst_lead", "reader")
+        librarian = await held.issue(store, "librarian_io", "reader")
         await held.revoke("librarian_io")  # a dead unit's alone
         assert [c.unit for c in held.held()] == ["analyst_worker_3", "analyst_lead"]
         await held.revoke_all()
@@ -418,7 +418,7 @@ class _Model:
 
 def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store, monkeypatch, tmp_path):
     """``start_run_stores`` starts the store and reconciles it as the run's reconciler login;
-    ``issue_unit_keys`` gives each unit the store's role for it; ``attach_worker_runtime`` hands each
+    ``issue_unit_keys`` gives each unit the role its definition names; ``attach_worker_runtime`` hands each
     worker's REPL its keys and the worker its view of the store's records; ``revoke_all`` ends them.
     No secret reaches the ledger."""
     import yaml
@@ -437,7 +437,7 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
     declared = {"name": fixture.TOOLKIT_NAME, "root": str(root), "package_glob": "*_utils",
                 "template_package": fixture.PKG_NAME, "authoring_branch": fixture.BRANCH,
                 "default_env": fixture.ENV_ID}
-    made = make_store(extra_config={"toolkits": [declared]}, roles={"producer": ["analyst_worker_*"]})
+    made = make_store(extra_config={"toolkits": [declared]})
     orch = yaml.safe_load(orchestration_yaml().read_text())
     monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
     held = keys.RunKeys(RUN)
@@ -468,7 +468,11 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
         assert [c.unit for c in held.held()] == [runtime.RECONCILER_UNIT]
         assert held.held()[0].role_class == "reconciler"
 
-        unit_keys = asyncio.run(runtime.issue_unit_keys(held, ["analyst_worker_0", "analyst_lead"], monitor))
+        from auto_research.units.definitions import definition_of
+
+        unit_keys = asyncio.run(runtime.issue_unit_keys(
+            held, {"analyst_worker_0": definition_of("analyst_worker"), "analyst_lead": definition_of("analyst_lead")},
+            monitor))
         assert {u: c.role_class for u, c in unit_keys.items()} == {"analyst_worker_0": "producer",
                                                                     "analyst_lead": "reader"}
         worker = AnalystWorkerAgent(model=_Model(), prompt="w")
@@ -520,7 +524,7 @@ def test_status_and_stop(store, capsys):
     from auto_research.store.__main__ import main
 
     held = keys.RunKeys(RUN)
-    asyncio.run(held.issue(store, "analyst_worker_0"))
+    asyncio.run(held.issue(store, "analyst_worker_0", "producer"))
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "servers: running on" in out and "answering: all" in out and "live keys: 2" in out
@@ -625,8 +629,8 @@ def test_the_launch_sweeps_the_keys_of_dead_runs_on_this_host_only(store, monkey
     kept = ("run-elsewhere", "run-alive", "run-unrecorded", "run-nostart", "run-corrupt", "run-list")
     held = {run: keys.RunKeys(run) for run in ("run-dead", "run-recycled", *kept)}
     for run, run_keys in held.items():
-        asyncio.run(run_keys.issue(store, "analyst_worker_0"))
-    asyncio.run(held["run-dead"].issue(store, "librarian_io"))
+        asyncio.run(run_keys.issue(store, "analyst_worker_0", "producer"))
+    asyncio.run(held["run-dead"].issue(store, "librarian_io", "reader"))
     dead = held["run-dead"].held()
 
     monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
@@ -698,16 +702,23 @@ def test_a_catalog_without_its_schema_fails_the_launch_step_before_any_key(store
     assert health.ready_problems(store) == []
 
 
-def test_only_the_runtimes_stamp_reaches_a_keyed_repl(store, monkeypatch, tmp_path):
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "lockless"])
+def test_only_the_runtimes_stamp_reaches_a_keyed_repl(store, monkeypatch, tmp_path, locked):
     """An activation that sets the stamp's names never supplies them: the REPL holds the runtime's
-    values, and a value the runtime does not know (a toolkit with no commit) is absent."""
-    import shutil
-
+    values (the toolkit commit it booted at, the environment fingerprint), never the activation's guess.
+    A value the runtime does not know is dropped, never guessed: an environment whose lock cannot be
+    written has no fingerprint, so its REPL gets no fingerprint stamp (``runner.keyed_env``). A toolkit
+    whose commit does not read starts no REPL at all (Phase 3 step 2), so the commit is always known."""
+    from auto_research import env as app_env
+    from auto_research.provenance.capture import toolkit_commit
     from auto_research.sandbox.envs import Environment
     from auto_research.sandbox.persistent import PersistentSandbox
 
+    if not locked:  # the lock folder is a file, so no lock can be written there
+        (tmp_path / "locks").write_text("not a folder\n")
+        monkeypatch.setattr(app_env, "env_lock_dir", lambda: tmp_path / "locks")
     toolkit = _jail_on_this_interpreter(monkeypatch, tmp_path)
-    shutil.rmtree(toolkit / ".git")  # no commit to name
+    runtime_commit = toolkit_commit(toolkit)  # the checkout's HEAD, read by the runtime
     ini = tmp_path / "guessing.sh"
     ini.write_text("export AR_TOOLKIT_COMMIT=guess AR_ENV_FINGERPRINT=guess\n")
     credentials = asyncio.run(keys.issue(store, "analyst_worker_0", "producer", RUN))
@@ -726,5 +737,8 @@ def test_only_the_runtimes_stamp_reaches_a_keyed_repl(store, monkeypatch, tmp_pa
         seen, stamp, commit = asyncio.run(go())
     finally:
         asyncio.run(keys.revoke(store, "analyst_worker_0", RUN))
-    assert commit is None and stamp, (commit, stamp)
-    assert seen["stamp"] == {"AR_ENV_FINGERPRINT": stamp}, seen["stamp"]
+    assert runtime_commit and commit == runtime_commit, (commit, runtime_commit)
+    if locked:
+        assert stamp and seen["stamp"] == {"AR_TOOLKIT_COMMIT": runtime_commit, "AR_ENV_FINGERPRINT": stamp}, seen
+    else:
+        assert stamp is None and seen["stamp"] == {"AR_TOOLKIT_COMMIT": runtime_commit}, (stamp, seen["stamp"])

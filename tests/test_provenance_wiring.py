@@ -20,6 +20,7 @@ from auto_research.agents.react import (
 from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.schemas import AnalystReport
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +36,7 @@ def _provider(tmp_path, store, tool_fn, schema=None):
         "out_path": {"kind": "output", "shape": "file"}, "out_dir": {"kind": "output", "shape": "folder"},
         "csv_path": {"kind": "path"}}})
     return SandboxToolProvider(
-        reg, _FakeSandbox(tool_fn=tool_fn), cwd=tmp_path,
+        reg, _FakeSandbox(tool_fn=tool_fn, commit=RECORDED_COMMIT), cwd=tmp_path,
         receipts=store, receipt_source="analyst_worker_0",
     )
 
@@ -217,7 +218,7 @@ def test_worker_turn_end_refuses_an_ungrounded_number_then_accepts_it_cited(tmp_
 
 def test_a_worker_cannot_ground_a_number_in_a_peers_unseen_receipt(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
-    peer = store.mint(source="analyst_worker_1", kind="result", produced_by="research_toolkit.tk.fit", data="PD=5.1")
+    peer = store.mint(source="analyst_worker_1", kind="result", produced_by="research_toolkit.tk.fit", toolkit_commit=RECORDED_COMMIT, data="PD=5.1")
     ws = _workspace(tmp_path, ScopedLookup(store, own_source="analyst_worker_0"))
     asyncio.run(execute_write_report(ws, {
         "content": f"# summary\ns\n# status\nsucceeded\n# findings\n- PD 5.1 {{{{{peer.handle}}}}}\n",
@@ -229,7 +230,7 @@ def test_the_lead_may_cite_what_a_received_worker_report_cites(tmp_path):
     from auto_research.agents.roles import _receipt_scope
 
     store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit", data="PD=3.453")
+    r = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit", toolkit_commit=RECORDED_COMMIT, data="PD=3.453")
     worker_report = AnalystReport(summary="s", findings=[f'PD {{{{{r.handle} "PD=3.453"}}}}'], status="succeeded")
     ws = _workspace(tmp_path, _receipt_scope(store, "analyst_lead", [worker_report]), "analyst_lead")
     ws.prose_fields = react.LEAD_REPORT_FIELDS

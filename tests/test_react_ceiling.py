@@ -24,6 +24,8 @@ from auto_research.models.types import ModelHandle, ModelResponse, RoleModelConf
 from auto_research.monitor import RunMonitor
 from auto_research.schemas import AnalysisTask
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import commit_root
+from tests.seats import no_call_lead
 
 # CEILING sits above the floor `_react_loop` enforces (CAP + GRACE + 1 = 8), so the configured
 # ceiling is the one under test.
@@ -656,6 +658,7 @@ def _hermetic_run(tmp_path, monkeypatch):
     toolkit = tmp_path / "toolkit"
     (toolkit / "envs" / "analysis").mkdir(parents=True)
     (toolkit / "envs" / "analysis" / "env.yaml").write_text("purpose: tests\nbase: host\n", encoding="utf-8")
+    commit_root(toolkit)  # a checkout: a REPL boots only where the toolkit's commit reads
     orch = {"toolkits": [{"name": "research_toolkit", "root": str(toolkit), "template_package": "xspec_utils",
                           "authoring_branch": "ai", "default_env": "analysis"}],
             "human_envs": {"host": sys.prefix},
@@ -696,7 +699,7 @@ def _research(tmp_path, reviewer):
 
     return asyncio.run(asyncio.wait_for(run_research(
         ResearchRequest(question="q"), reviewer=reviewer, io_agent=_ExhaustedLibrarian(),
-        retrieval=None, workers=[], lead=object(), consensus=Consensus(),
+        retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
         max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
         report_formats=[],
     ), timeout=20))

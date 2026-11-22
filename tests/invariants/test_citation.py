@@ -242,9 +242,6 @@ def test_a_catalog_listing_grounds_nothing():  # §9.3.3 a catalog listing is na
                 "open_run option keeps one")
 
 
-@pytest.mark.xfail(strict=True, reason="built in Phase 3 step 2: the evidence predicate asks whether a toolkit "
-                   "registered for the unit, at a recorded commit, produced the receipt; today it reads the "
-                   "producer's name alone")
 def test_a_toolkit_receipt_without_a_recorded_commit_grounds_nothing(tmp_path):  # §9.3.3 a registered toolkit at a recorded commit
     """The worker's own result is evidence for the worker (and its citation is accepted); the same
     producer stamped with no toolkit commit is not. A reviewer's citation of a handed worker result

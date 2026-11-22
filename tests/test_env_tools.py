@@ -17,6 +17,7 @@ from auto_research.sandbox import jail
 from auto_research.sandbox.coder.env_tools import CandidateEnvs
 from auto_research.sandbox.envs import Environment
 from tests.test_env_build import _conda
+from tests.fixtures.toolkit import commit_root
 
 
 def _jailed_builds_at(tmp_path, monkeypatch) -> str:
@@ -355,7 +356,7 @@ def test_the_codex_backend_carries_the_env_tools_their_timeout_and_the_read_only
     (toolkit / ".git").mkdir(parents=True)
     session = build_authoring_session(
         _spec(), lead=object(), toolkit_root=toolkit, worktree_base=tmp_path / "wt",
-        coder=RoleModelConfig(name="c", provider="openai", harness="codex", model="m"),
+        coder=RoleModelConfig(name="c", provider="openai", harness="openai-codex", model="m"),
         sdk_client_factory=lambda _o: object(),
         worktree_factory=lambda _r, base, slug: _mk(pathlib.Path(base) / slug.replace("/", "_")),
         run_gate=lambda *_a, **_k: None,
@@ -376,7 +377,7 @@ def test_the_claude_jail_launcher_binds_the_candidates_read_only(tmp_path, monke
         pytest.skip("the OS jail is required and bwrap cannot run here")
     base, tree = tmp_path / "wt", tmp_path / "wt" / "tree"
     tree.mkdir(parents=True)
-    launcher = _jail_launcher(base, tree, (str(base / "envs_cand"),))
+    launcher = _jail_launcher(base, tree, (str(base / "envs_cand"),), pass_env=("PATH",))
     text = pathlib.Path(launcher).read_text()
     assert f"--ro-bind {base / 'envs_cand'} {base / 'envs_cand'}" in text
 
@@ -1027,7 +1028,7 @@ def test_the_repl_pool_runs_a_call_in_another_environment_and_keeps_its_own(tmp_
     (folder / "activate.sh").write_text("export STACK_READY=1\n")
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1072,7 +1073,7 @@ def test_a_routed_call_is_stamped_with_its_environment_from_the_first_call(tmp_p
 
     tick = init.stat().st_mtime_ns
     os.utime(stack.activate, ns=(tick, tick))
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1111,7 +1112,7 @@ def test_a_pool_repl_sources_its_activation_inside_the_jail(tmp_path, monkeypatc
     (folder / "activate.sh").write_text('export STACK_READY=1\nexport SEEN_HOME="$HOME"\n')
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1155,7 +1156,7 @@ def test_a_coder_written_boot_file_runs_in_a_pool_repl_with_a_human_activation(t
     from auto_research.sandbox.persistent import PersistentSandbox
 
     base, stack = _jailed_stack(tmp_path, boot="import os\nos.environ['BOOTED'] = '1'\n")
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1190,6 +1191,7 @@ def test_a_worker_toolkit_call_routes_through_a_real_repl_pool(tmp_path, monkeyp
         'TOOL_MANIFEST = {"research_toolkit.routed_probe_utils.ready": {"module": "routed_probe_utils.lib.probe", '
         '"fn": "ready", "description": "d", "args_schema": {"type": "object", "properties": {}}}}\n')
     (pkg / "tool_config.yaml").write_text("env: stack\n")
+    commit_root(toolkit)
     sandbox = PersistentSandbox(toolkit, tmp_path / "work", environment=base, environments=lambda: [stack])
     store = ReceiptStore(tmp_path / "receipts")
     provider = SandboxToolProvider(ToolkitRegistry(toolkit), sandbox, cwd=tmp_path / "work",
@@ -1230,7 +1232,7 @@ def _pool_call(tmp_path, monkeypatch, activate, key="STACK_READY", calls=2):
     (folder / "activate.sh").write_text(activate)
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1257,7 +1259,7 @@ def test_a_boot_file_that_prints_at_the_c_level_leaves_the_protocol_intact(tmp_p
 
     base, stack = _jailed_stack(tmp_path, activate="export STACK_READY=1\n",
                                 boot="import os\nos.write(1, b'Default fit statistic is set to: C-Statistic\\n')\n")
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 
     async def go():
@@ -1290,7 +1292,7 @@ def test_a_repl_runs_in_a_python_older_than_3_11(tmp_path, monkeypatch):
     workdir = tmp_path / "work"
     (workdir / "json").mkdir(parents=True)  # a package planted in the working folder
     (workdir / "json" / "__init__.py").write_text("SHADOW = True\n")
-    (tmp_path / "toolkit").mkdir()
+    commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", workdir,
                                 environment=Environment(name="py39", prefix=prefix, owner="human", activate=init))
 
@@ -1320,6 +1322,7 @@ def test_a_tool_return_larger_than_64_kb_comes_back_whole(tmp_path, monkeypatch)
     (toolkit / "big_probe_utils" / "big.py").write_text("def big(n):\n    return {'stdout': 'x' * n}\n")
     init = tmp_path / "init.sh"
     init.write_text("export READY=1\n")
+    commit_root(toolkit)
     sandbox = PersistentSandbox(toolkit, tmp_path / "work",
                                 environment=Environment(name="here", prefix=pathlib.Path(sys.prefix), owner="human",
                                                         activate=init))

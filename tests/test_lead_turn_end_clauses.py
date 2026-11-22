@@ -28,6 +28,7 @@ from auto_research.agents.react import (
 )
 from auto_research.provenance import ReceiptStore, sha256_file
 from auto_research.schemas import AnalystReport, FigureRef
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 #: The lead's own clauses (``lead_turn_problems`` and ``report_provenance_problems``), in source order.
 LEAD_CLAUSES = (
@@ -75,15 +76,15 @@ def world(tmp_path):
     pdf.write_bytes(b"%PDF-1.7\nPD = 3.9 +/- 0.3 % plain ascii body")
     return {
         "store": store, "tmp": tmp_path,
-        "printed": store.mint(source="analyst_worker_0", kind="result", produced_by=fit,
+        "printed": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
                               data="PD = 4.0 +/- 0.2 %, PA = -20.7 +/- 1.4 deg").handle,
-        "returned": store.mint(source="analyst_worker_0", kind="result", produced_by=fit,
+        "returned": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
                                data=json.dumps({"pd_pct": 4.0213, "pd_err_pct": 0.2117})).handle,
-        "failed_value": store.mint(source="analyst_worker_1", kind="result", produced_by=fit,
+        "failed_value": store.mint(source="analyst_worker_1", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
                                    data=json.dumps({"pd_pct": 9.9123}), failed=True).handle,
-        "failed_text": store.mint(source="analyst_worker_1", kind="result", produced_by=fit,
+        "failed_text": store.mint(source="analyst_worker_1", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
                                   data="fit diverged; last iterate PD = 9.9 %", failed=True).handle,
-        "figure": store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.xspec_utils.plot",
+        "figure": store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.xspec_utils.plot", toolkit_commit=RECORDED_COMMIT,
                              path=png, caption="PD versus energy", mime_type="image/png").handle,
         "paper": store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
                             source_path=pdf, source_sha256=sha256_file(pdf)).handle,

@@ -1,0 +1,260 @@
+"""A unit's reach (Phase 3 step 3, L1a): the places its definition names, resolved per instance.
+
+Behaviour parity, against fixed paths of a pinned configuration (``pinned``): the reviewer and the lead
+read this run's workspace, the papers and the toolkit (today's ``readonly_roots_for``), the worker
+reads every run's workspace, the analysis software and its toolkit and writes its own folder (today's
+``agent_fs_allow`` minus the host ``/tmp``, and its REPL's working folder), the librarian reaches no
+folder. Store roles: the lead reads, each worker produces, as the retired ``roles: {producer:
+[analyst_worker_*]}`` made them for the units ``run_research`` issues keys to (the lead and the
+workers). The loader's refusals and the launch check ``reach_excludes_repo`` are driven through
+``load_definitions`` and the preflight's registered item.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+
+from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+from auto_research.units import DefinitionError, Reach, load_definitions, resolve_reach
+from auto_research.units.definitions import load_definition
+from auto_research.units.reach import repo_root
+
+RUN = "run-reach"
+
+
+@pytest.fixture
+def pinned(tmp_path, monkeypatch):
+    """A configuration with every folder a place resolves from pinned under ``tmp_path``: the runtime
+    dir, the papers, one toolkit and two software folders; returns ``tmp_path``. The repository's
+    unit definitions and ``models.yaml``."""
+    from auto_research.env import RUNTIME_DIR_ENV
+    from tests.fixtures.toolkit import BRANCH, ENV_ID, PKG_NAME, TOOLKIT_NAME, copy_repo_config
+
+    (tmp_path / "tk" / PKG_NAME).mkdir(parents=True)
+    config = copy_repo_config(tmp_path / "config")
+    shutil.copy(repo_config_dir() / "model_capabilities.yaml", config / "model_capabilities.yaml")
+    (config / "orchestration.yaml").write_text(yaml.safe_dump({
+        "toolkits": [{"name": TOOLKIT_NAME, "root": str(tmp_path / "tk"), "package_glob": "*_utils",
+                      "template_package": PKG_NAME, "authoring_branch": BRANCH, "default_env": ENV_ID}],
+        "papers_dir": str(tmp_path / "papers"),
+        "agent_fs_readonly": [str(tmp_path / "sw1"), str(tmp_path / "sw2")],
+    }))
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    return tmp_path
+
+
+# -- parity with today's wiring, on fixed paths --------------------------------------------------
+
+
+def test_each_definition_resolves_to_todays_folders(pinned):
+    t = pinned
+    runs = t / "rt" / "runs"
+    expected = {
+        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=()),
+        "analyst_lead": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),)),
+        "librarian_io": Reach(read=(), write=()),
+        # The host /tmp, in today's agent_fs_allow, is no place: every jailed process has a private one.
+        "analyst_worker": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
+                                stores=(("db", "producer"),)),
+    }
+    instance = {"reviewer": "reviewer", "analyst_lead": "analyst_lead", "librarian_io": "librarian_io",
+                "analyst_worker": "analyst_worker_0"}
+    definitions = load_definitions()
+    assert {name: resolve_reach(d, run_id=RUN, instance=instance[name]) for name, d in definitions.items()} == expected
+
+
+def test_each_worker_writes_its_own_folder_and_reads_its_toolkit_once(pinned):
+    worker = load_definitions()["analyst_worker"]
+    second = resolve_reach(worker, run_id=RUN, instance="analyst_worker_1")
+    assert second.write == (pinned / "rt" / "runs" / RUN / "analyst_worker_1",)
+    assert second.read.count(pinned / "tk") == 1
+
+
+def test_the_definitions_place_names_are_todays():
+    definitions = load_definitions()
+    assert {n: (d.reach.read, d.reach.write, dict(d.reach.stores)) for n, d in definitions.items()} == {
+        "reviewer": (("run", "papers", "toolkits"), (), {}),
+        "analyst_lead": (("run", "papers", "toolkits"), (), {"db": "reader"}),
+        "librarian_io": ((), (), {}),
+        "analyst_worker": (("runs", "software"), ("own",), {"db": "producer"}),
+    }
+
+
+def test_a_definition_and_its_reach_are_hashable():
+    definitions = load_definitions()
+    assert len({*definitions.values()}) == len(definitions)
+    assert hash(resolve_reach(definitions["librarian_io"], run_id=RUN, instance="librarian_io"))
+
+
+# -- the loader's refusals ----------------------------------------------------------------------
+
+
+def _units(tmp_path: Path) -> Path:
+    folder = tmp_path / "units"
+    shutil.copytree(repo_config_dir() / "units", folder)
+    return folder
+
+
+REFUSALS = [
+    ("reviewer", {"read": ["run", "attic"], "write": [], "stores": {}}, "reach.read: unknown place 'attic'"),
+    ("reviewer", {"read": ["run"], "write": ["run"], "stores": {}}, "reach.write: 'run' is read-only"),
+    ("reviewer", {"read": ["own"], "write": [], "stores": {}}, "reach.read: 'own' is a folder the unit writes"),
+    ("reviewer", {"read": ["run", "run"], "write": [], "stores": {}}, "reach.read: run named more than once"),
+    ("analyst_lead", {"read": [], "write": [], "stores": {"archive": "reader"}}, "reach.stores: unknown name 'archive'"),
+    ("analyst_lead", {"read": [], "write": [], "stores": {"db": "owner"}}, "Input should be 'reader' or 'producer'"),
+    ("analyst_lead", {"read": [], "write": [], "stores": {"db": "reader", "other": "reader"}}, "at most 1 item"),
+    ("analyst_worker", {"read": ["runs"], "write": ["own"], "stores": {}, "network": True}, "Extra inputs are not permitted"),
+    ("librarian_io", {"read": [], "write": []}, "reach.stores: Field required"),
+    # Keys a unit holds reach only its REPLs (execution) or its catalog query: a store named for neither is refused.
+    ("reviewer", {"read": ["run"], "write": [], "stores": {"db": "reader"}}, "reach.stores: a store's keys are used only"),
+    ("librarian_io", {"read": [], "write": [], "stores": {"db": "producer"}}, "reach.stores: a store's keys are used only"),
+    ("librarian_io", None, "reach: Field required"),
+]
+
+
+@pytest.mark.parametrize("name, reach, says", REFUSALS, ids=[f"{i:02d}-{r[0]}" for i, r in enumerate(REFUSALS)])
+def test_a_reach_that_does_not_resolve_is_refused_naming_the_file_and_field(tmp_path, name, reach, says):
+    folder = _units(tmp_path)
+    path = folder / f"{name}.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if reach is None:
+        del data["reach"]
+    else:
+        data["reach"] = reach
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(DefinitionError) as refused:
+        load_definitions(folder)
+    message = str(refused.value)
+    assert message.startswith(f"{path}: ") and says in message, message
+    # The same file, loaded alone by path, is refused alike (a seat's own file is read this way).
+    with pytest.raises(DefinitionError, match="reach"):
+        load_definition(path)
+
+
+def test_a_store_is_checked_only_against_declared_stores(tmp_path, monkeypatch):
+    # A configuration with no `stores:` issues no keys (graph.runtime.issue_unit_keys), so a
+    # definition's store name is then checked by nothing; the accepted counterpart of the refusal above.
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("models.yaml", "model_capabilities.yaml"):
+        shutil.copy(repo_config_dir() / name, config / name)
+    shutil.copytree(repo_config_dir() / "units", config / "units")
+    repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    (config / "orchestration.yaml").write_text(yaml.safe_dump({k: v for k, v in repo.items() if k != "stores"}))
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    assert dict(load_definitions()["analyst_worker"].reach.stores) == {"db": "producer"}
+
+
+# -- issue_unit_keys reads the role from the definition ------------------------------------------
+
+
+class _Keys:
+    """The run's key issuer (``store.keys.RunKeys``) without servers: records what it is asked."""
+
+    def __init__(self):
+        self.asked: list[tuple[str, str, str]] = []
+
+    async def issue(self, store, unit, role_class):
+        from types import SimpleNamespace
+
+        self.asked.append((store.name, unit, role_class))
+        return SimpleNamespace(store=store.name, role_class=role_class, principal=f"p-{unit}", access_key_id="k")
+
+
+def _bound(stores_block):
+    from auto_research.graph import runtime
+
+    repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    config = {**repo, "stores": stores_block} if stores_block is not None else {
+        k: v for k, v in repo.items() if k != "stores"}
+    runtime.bind_run_stores(config, RUN)
+    return runtime, repo
+
+
+def test_each_unit_gets_the_role_its_definition_names_and_a_unit_naming_none_gets_no_keys():
+    definitions = load_definitions()
+    runtime, _ = _bound(None)
+    try:
+        assert asyncio.run(runtime.issue_unit_keys(_Keys(), {"analyst_lead": definitions["analyst_lead"]}, None)) == {}
+    finally:
+        runtime.release_run_stores(RUN)
+    repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    runtime, _ = _bound(repo["stores"])
+    keys = _Keys()
+    try:
+        issued = asyncio.run(runtime.issue_unit_keys(keys, {
+            "analyst_worker_0": definitions["analyst_worker"], "analyst_lead": definitions["analyst_lead"],
+            "reviewer": definitions["reviewer"], "librarian_io": definitions["librarian_io"],
+        }, None))
+    finally:
+        runtime.release_run_stores(RUN)
+    assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "reader")]
+    assert set(issued) == {"analyst_worker_0", "analyst_lead"}
+
+
+def test_a_store_the_run_does_not_bind_is_refused_naming_the_unit():
+    # The definition loaded before the run bound other stores (a launch refuses it at unit_definitions).
+    worker = load_definitions()["analyst_worker"]
+    repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    other = [{**repo["stores"][0], "name": "other"}]
+    runtime, _ = _bound(other)
+    try:
+        with pytest.raises(RuntimeError, match=r"include no store 'db', which analyst_worker_0's definition"):
+            asyncio.run(runtime.issue_unit_keys(_Keys(), {"analyst_worker_0": worker}, None))
+    finally:
+        runtime.release_run_stores(RUN)
+
+
+# -- the launch check: no reach holds this repository --------------------------------------------
+
+
+def _check() -> str | None:
+    """The production preflight item ``reach_excludes_repo``, run as the launch runs it."""
+    from auto_research.preflight import Preflight, PreflightError, build_default_preflight
+
+    checks = Preflight()
+    checks.register("reach_excludes_repo", dict(build_default_preflight()._checks)["reach_excludes_repo"])
+    try:
+        asyncio.run(checks.run_checklist())
+    except PreflightError as exc:
+        return str(exc)
+    return None
+
+
+def _config_with(tmp_path, monkeypatch, **over) -> None:
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    config = tmp_path / "config"
+    config.mkdir()
+    for name in ("models.yaml", "model_capabilities.yaml"):
+        shutil.copy(repo_config_dir() / name, config / name)
+    shutil.copytree(repo_config_dir() / "units", config / "units")
+    repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    (config / "orchestration.yaml").write_text(yaml.safe_dump({**repo, **over}))
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    monkeypatch.delenv(RUNTIME_DIR_ENV, raising=False)
+
+
+def test_the_launch_check_passes_on_the_default_config():
+    assert _check() is None
+
+
+@pytest.mark.parametrize("key, where, says", [
+    ("papers_dir", lambda repo: repo / "papers", "lies inside this repository"),
+    ("runtime_dir", lambda repo: repo / "runtime", "lies inside this repository"),
+    ("agent_fs_readonly", lambda repo: [str(repo.parent)], "holds this repository"),
+    # The jails still bind agent_fs_allow until each unit's reach replaces it (L1c).
+    ("agent_fs_allow", lambda repo: [str(repo.parent)], "agent_fs_allow: "),
+    ("agent_fs_allow", lambda repo: [str(repo / "src")], "lies inside this repository"),
+])
+def test_a_reach_holding_or_inside_this_repository_fails_the_launch(tmp_path, monkeypatch, key, where, says):
+    value = where(repo_root())
+    _config_with(tmp_path, monkeypatch, **{key: value if isinstance(value, list) else str(value)})
+    message = _check()
+    assert message is not None and "reach_excludes_repo" in message and says in message, message

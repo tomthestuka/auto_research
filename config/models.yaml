@@ -60,7 +60,7 @@ roles:
   coder:
     members: # exactly 1 — one author harness drives one model
       - name: deepseek-flash
-        harness: codex       # author process; legal harness/provider pairs: sandbox/coder/harness.py
+        harness: openai-codex     # author process; legal harness/provider pairs: sandbox/coder/harness.py
         provider: deepseek
         model: deepseek-flash  # DeepSeek-V4.1-Flash-1017 (the vendor's current Flash name)
         base_url: https://api.deepseek.com/   # required: the endpoint deepseek documents for codex

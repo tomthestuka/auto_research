@@ -256,7 +256,10 @@ Each key is documented in `config/DOCS.md`.
 Phase 3 generalizes the agent unit inside this repository (CLAUDE.md §9). Done: toolkit decoupling
 through one contract (0a), the data store (0b), the invariant freeze (0), software environments (4),
 the test-suite speed-up (4a), and the harness, guard and unit with the four roles as definitions
-(step 1). Next: toolkits per unit (2), access per unit (3), subagents (5),
+(step 1), and toolkits per unit (2: each receipt names its toolkit, a toolkit result grounds only at a
+recorded commit of a toolkit in the run's contract). In progress: the membrane (3: one jail per unit, one
+launcher, the guard behind one tool door, a driver outside the agent, and the unit on `auto_research`,
+`claude-agent-sdk` or `openai-codex`). Next: subagents (5),
 the coding pipeline as a grant (6), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 

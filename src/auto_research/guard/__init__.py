@@ -1,6 +1,8 @@
 """The MTA guard: the rules that make a harness loop a Minimal Trustable Agent (CLAUDE.md §2b,
 §9.3), as hook implementations and tool sets on ``auto_research.harness`` (Phase 3 step 1).
 
+- ``guard.turn`` — one unit turn's exit state (``TurnState``), written by the guard where
+  ``turn_end`` is accepted, read by the exit rules with no loop object (step 3, T1);
 - ``guard.exit`` — the one exit: same-batch refusal, the terminal nudge, the filing record;
 - ``guard.report`` — the report tool set (``write_report``, ``edit_report``, ``turn_end``) and the
   lock;

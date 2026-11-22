@@ -38,10 +38,27 @@ definition.
 | `toolkits` | `toolkits:` names | worker `[research_toolkit]` vs the other three `[]` |
 | `coding_pipeline` | strict bool | lead `true` vs the other three `false` |
 | `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the other three `react_loop_cap` |
+| `reach.read` | place names | reviewer and lead `[run, papers, toolkits]` vs worker `[runs, software]` vs librarian `[]` |
+| `reach.write` | place names (`own` only) | worker `[own]` vs the other three `[]` |
+| `reach.stores` | `{store: reader\|producer}`, ≤ 1 entry | lead `{db: reader}` vs worker `{db: producer}` vs reviewer and librarian `{}` |
 
   Left out because no two roles differ today: the absolute cap and the grace window (same keys for
-  all four), the report and channel tools (every unit has them). Left out by scope: reach, spawn
-  grants for child units, environments per unit (steps 3 and 5); a definition naming one is refused.
+  all four), the report and channel tools (every unit has them), and a reach's network and
+  environments (every jailed unit process has network today; environments follow from `execution`).
+  Left out by scope: spawn grants for child units, environments per unit (step 5); a definition
+  naming one is refused.
+- **Reach by place name** (step 3, L1a; design rulings 2026-11-22). A definition names places, never
+  paths, so it is one data file on any machine; `units.reach.resolve_reach(definition, run_id=,
+  instance=)` resolves them per instance (`PLACES`): `run` (`runs/<run_id>/`), `runs` (every run's
+  workspace: the runtime dir stays readable, ruling 2026-09-03; the worker keeps it for parity),
+  `papers` (`papers_dir`), `toolkits` (every toolkit checkout of the run, source read, never run),
+  `software` (`orchestration.yaml` `agent_fs_readonly`), `own` (the instance's folder, the only
+  write place). A unit also reads its declared toolkits' checkouts without naming a place. Paths stay
+  as configured (the jail binds each resolved and recreates the spelling). The jail binds what the
+  `Reach` lists (step 3, L1b/L1c); this module decides no mount. The store a unit holds keys to and its
+  role there are `reach.stores`, read by `graph.runtime.issue_unit_keys` (the store config's
+  `roles: {producer: [patterns]}` is retired: an instance-name pattern cannot match a spawned
+  instance's name).
 - **Caps by reference** (C1 decision; C2 keeps the reference as the definition's form). A definition
   names the `orchestration.yaml` key; the value stays in `orchestration.yaml`, read by the same
   function production calls (`CAP_KEYS[key]()`: `roles._react_loop_cap`,
@@ -104,14 +121,31 @@ definition.
   (`validators: unknown name 'x' (known: …)`, `reach: Extra inputs are not permitted`,
   `caps: Field required`). The declared toolkits are the bound toolkit contract's
   (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit.
-- `load_definition(path) -> UnitDefinition`: one file, same checks.
+- `load_definition(path) -> UnitDefinition`: one file at any path, same checks (its `name` is its
+  stem); a seat's own file is loaded this way (step 3, L1g).
+- Reach checks at load: an unknown place (`reach.read: unknown place 'x' (known: …)`), a read-only
+  place under `write` or `own` under `read`, a place named twice, a store no `stores:` entry declares
+  (checked only when the configuration declares stores: a run without stores issues no keys), more
+  than one store, a role other than `reader`/`producer`, and a store on a definition with neither
+  `execution` nor the `catalog` tool set (its keys would reach nothing: only a unit's REPLs and the
+  lead's catalog query use them, so a named store is never silently ignored).
+- `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores)` (`units.reach`):
+  the instance's folders, each once, in place order, then its own toolkits' checkouts; `stores` as
+  `(store, role)` pairs, as the definition holds them (hashable).
+- `check_reach_excludes_repo()`: the launch preflight item `reach_excludes_repo` (after
+  `unit_definitions`): every definition resolved for a stand-in run, and the configured roots the
+  jails bind until each unit's reach replaces them (`agent_fs_allow`, `agent_fs_readonly`, without the
+  host `/tmp`); a folder that is, holds or lies inside this repository (`repo_root()`) fails the launch
+  naming the definition (or the configuration key) and the folder. It
+  replaces the in-process refusal of governance file names (`PathGuard`, retiring at L1d): this
+  repository's code and governance files are absent from every jail by construction.
 - `check_unit_definitions()`: the launch preflight item `unit_definitions` (after the toolkit
   contract): `load_definitions()` and a definition for each graph role, else `DefinitionError`.
   Each seat's wiring seam (`graph.runtime.bind_definition`, called by every `attach_*`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
   false`, every field required but `source`). Name membership is the loader's, not the schema's.
-- Invariants: a definition's `name` equals its file stem; `toolkits` non-empty requires
+- Invariants: a definition's `name` equals its file stem; `reach.write` holds only `own`; `toolkits` non-empty requires
   `execution: true` (§9.6: a toolkit's tools run in the unit's backend); `validators` holds at least
   one name.
 - `Unit` (`units/unit.py`), subclassed by `agents.roles.{ReviewerAgent, LibrarianIOAgent,
@@ -147,6 +181,11 @@ definition.
 - A validator is not matched to its report kind at load (e.g. `lead_turn_problems` beside
   `worker_report`).
 - `ReadOnlyToolProvider.for_turn` builds a new `PathGuard` (reading the allow-list) for each turn.
+- The resolved reach is not yet what any process is bound to (L1a resolves it; L1b/L1c bind it); the
+  in-process reads still follow `readonly_roots_for` and `agent_fs_allow` until L1d, and the parity
+  test (`tests/test_unit_reach.py`) pins the two equal until then.
+- A store named in `reach.stores` is checked at load only against a configuration that declares
+  stores; one declaring none issues no keys at all.
 - `read_only_source` mints under the unit's `receipts`, not the configured provider's; a lead wired
   without `receipts` mints nothing in its turn (`attach_lead_runtime` sets both to the run's store).
 - Two spellings of `rev`/`lib` remain: the definition's `source`, and `REVIEWER_SOURCE` inside
@@ -174,7 +213,8 @@ definition.
   (carried into CLAUDE.md by its pending rewrite).
 
 ## Dependencies
-- Internal: `schemas.unit`, `schemas` (report classes), `sandbox.registry` (served tool names), `agents.react`, `agents.reviewer_tools`,
+- Internal: `schemas.unit`, `schemas` (report classes), `sandbox.workspace` and `env` (reach places),
+  `store.config` (declared store names), `sandbox.registry` (served tool names), `agents.react`, `agents.reviewer_tools`,
   `agents.librarian_tools`, `agents.paper_tools`, `agents.report_edit`, `agents.prompts`,
   `agents.roles` (cap readers), `config_paths`, `models.registry`, `toolkit_contract`.
 - External: `pydantic>=2`, `PyYAML`.
@@ -182,7 +222,12 @@ definition.
   `tests/test_unit.py`; the agent map (step 6b).
 
 ## Dictionary-level reference
-- `UnitDefinition` / `UnitCaps` — re-exported from `schemas.unit` (see `schemas/DOCS.md`).
+- `UnitDefinition` / `UnitCaps` / `ReachSpec` — from `schemas.unit` (see `schemas/DOCS.md`).
+- `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
+  `WRITE_PLACES` (`{"own"}`), `reach_problems(spec) -> list[str]`, `Reach(read, write, stores)`
+  (frozen; exported as `auto_research.units.Reach`, the class step 5 extends with network,
+  environments and `narrowed()`), `resolve_reach(definition, *, run_id, instance)`, `repo_root()`,
+  `check_reach_excludes_repo()`.
 - `DefinitionError(ValueError)` — a definition file that does not load.
 - `units_dir() -> Path` — `config_dir() / "units"`.
 - `load_definition(path) -> UnitDefinition`; `load_definitions(directory=None) -> dict[str, UnitDefinition]`.
@@ -226,3 +271,16 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`graph.runtime.bind_definition`). C3: the definition's `model`, `prompt` and `report` are what the unit runs on;
   toolkit names from the bound contract; each role's report class checked at load and at launch
   (`report_models`, `report_problem`); `definition_of`.
+- 2026-11-22 — Step 3 L1a: `reach` (`ReachSpec`: `read`, `write`, `stores`) on every definition with
+  today's values; `units/reach.py` (`PLACES`, `resolve_reach`, `Reach`, preflight
+  `reach_excludes_repo`); store roles move from the store config's name patterns into
+  `reach.stores` (`graph.runtime.issue_unit_keys` takes `{instance: definition}`). Rulings (2026-11-22, main/user): worker keeps
+  `runs`; `agent_fs_allow` retires, `agent_fs_readonly` is the `software` place; no `network` or
+  `environments` field until step 5; per-seat files go to the run folder (L1g), so the loader keeps
+  `load_definition(path)` for one file at a path.
+- 2026-11-22 — L1a review: `reach.stores` held as `(store, role)` pairs (written and dumped as a
+  mapping, JSON Schema an object) so definitions stay hashable; `Reach.stores` likewise; a store on a
+  definition with neither `execution` nor `catalog` is refused; `reach_excludes_repo` also covers
+  `agent_fs_allow` and `agent_fs_readonly`; parity tests pinned to fixed paths.
+- 2026-11-22 — L1a item 3 (option b, main): `seat_definition` deleted; `wire_lead` reads the lead's own
+  definition, and tests pass a real lead (`tests.seats.no_call_lead`).

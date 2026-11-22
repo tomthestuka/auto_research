@@ -149,9 +149,9 @@ def test_a_sweep_seat_round_trips_with_its_price():
 
 def test_coder_harness_fields_reach_the_member():
     member = seat(
-        "deepseek", "deepseek-v4-flash", harness="codex", base_url="https://x/", key_env="K"
+        "deepseek", "deepseek-v4-flash", harness="openai-codex", base_url="https://x/", key_env="K"
     ).member()
-    assert member["harness"] == "codex"
+    assert member["harness"] == "openai-codex"
     assert member["base_url"] == "https://x/"
     assert member["key_env"] == "K"
 
@@ -315,7 +315,7 @@ def test_by_default_the_session_overrides_nothing(_seat_overrides):
     assert Path(os.environ.get(CONFIG_DIR_ENV, repo_config_dir())) == repo_config_dir()
 
 
-@pytest.mark.parametrize("choice", ["codex", "claude_sdk", ""])
+@pytest.mark.parametrize("choice", ["openai-codex", "claude-agent-sdk", ""])
 def test_the_live_coding_tests_coder_seat_builds_for_every_harness(monkeypatch, choice):
     """The seat a paid live test opens with is constructed for free, here.
 

@@ -139,7 +139,8 @@ def _builtin_server_config(
 
     from auto_research.sandbox.builtin_server import __file__ as _bs_file
     from auto_research.sandbox.envs import in_environment
-    from auto_research.sandbox.jail import analysis_policy, jail_home, private_tmp, wrap
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.jail import jail_home, private_tmp
     from auto_research.env import private_variables
     from auto_research.sandbox.runner import _source_ini_env, private_folders
 
@@ -197,15 +198,14 @@ def _builtin_server_config(
     from auto_research.sandbox.envs import bytecode_cache
 
     cache = bytecode_cache(environment, runtime_data_dir() / "pycache")
-    argv = wrap(
-        command,
-        analysis_policy(
-            label="shell", toolkit_root=toolkit_root,
-            writable=tuple(str(folder) for folder in writable),
-            readonly=(str(authoring), *(str(folder) for folder in built), *own,
-                      *((str(cache.parent),) if cache else ())),
-            tmp=tmp, home=private_tmp("shell-home", scratch),  # this run's own, outside its folder
-        ),
+    # Today's configured roots until each unit's reach replaces them (step 3, L1c).
+    mine = tuple(str(folder) for folder in writable)
+    read, write = jail.configured_roots(own=mine, toolkit=toolkit_root)
+    policy = jail.unit_policy(
+        kind="shell", read=read, write=(*write, *mine), toolkits=(str(toolkit_root),),
+        extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
+                  *((str(cache.parent),) if cache else ())),
+        tmp=tmp, home=private_tmp("shell-home", scratch), label="shell",  # this run's own, outside its folder
     )
     # Its own folder for each declared private variable (F23), in the jail's private /tmp. In a
     # pipeline environment the launcher puts the kept part back after the activation.
@@ -215,6 +215,7 @@ def _builtin_server_config(
     # compiles in memory (a write the read-only folder refuses is skipped by Python). Without a cache,
     # the server's private /tmp, as before.
     env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else "/tmp/ar-pycache"
+    argv, env = jail.command(policy, command, env=env)
 
     return {
         "name": "builtin",
@@ -571,30 +572,30 @@ def _plain(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-async def issue_unit_keys(keys: Any, units: Sequence[str], monitor: Any) -> dict[str, Any]:
-    """Each unit's keys to the default store (``store.config.DEFAULT_STORE``), issued into ``keys``
-    with the role the store gives the unit (``roles``), as ``{unit: Credentials}`` for
-    :func:`attach_worker_runtime` and :func:`attach_lead_runtime`. Recorded per unit
-    (``store.credentials.issue``: role, principal, key id; never a secret). Empty when the run binds
-    no store; raises when it binds stores without the default one (``store_config`` refuses that
-    configuration at the preflight)."""
-    from auto_research.store.config import DEFAULT_STORE
-
-    bound = _bound_stores()
-    store = next((s for s in bound if s.name == DEFAULT_STORE), None)
-    if store is None:
-        if bound:  # never a silent absence: the units would run without their store
-            raise RuntimeError(f"the run's stores ({', '.join(s.name for s in bound)}) include no default "
-                               f"store {DEFAULT_STORE!r}; name one of them {DEFAULT_STORE!r} in stores:")
+async def issue_unit_keys(keys: Any, units: Mapping[str, Any], monitor: Any) -> dict[str, Any]:
+    """Each unit's keys to the store its definition names, with the role it names there
+    (``reach.stores``), issued into ``keys``: ``units`` maps each instance name to its
+    ``UnitDefinition``; returns ``{instance: Credentials}`` for :func:`attach_worker_runtime` and
+    :func:`attach_lead_runtime`, without the units whose definition names no store. Recorded per
+    unit (``store.credentials.issue``: role, principal, key id; never a secret). Empty when the run
+    binds no store; raises when it binds stores without the one a definition names (never a silent
+    absence: the unit would run without its store)."""
+    bound = {s.name: s for s in _bound_stores()}
+    if not bound:
         return {}
     out: dict[str, Any] = {}
-    for unit in units:
-        credentials = await keys.issue(store, unit)
-        await _record(monitor, "store.credentials.issue", level=3,
-                      summary=f"{unit} holds {credentials.role_class} keys to store {store.name}",
-                      data={"store": store.name, "unit": unit, "role": credentials.role_class,
-                            "principal": credentials.principal, "access_key_id": credentials.access_key_id})
-        out[unit] = credentials
+    for unit, definition in units.items():
+        for name, role in definition.reach.stores:
+            store = bound.get(name)
+            if store is None:
+                raise RuntimeError(f"the run's stores ({', '.join(bound)}) include no store {name!r}, which "
+                                   f"{unit}'s definition ({definition.name}) names in reach.stores")
+            credentials = await keys.issue(store, unit, role)
+            await _record(monitor, "store.credentials.issue", level=3,
+                          summary=f"{unit} holds {credentials.role_class} keys to store {store.name}",
+                          data={"store": store.name, "unit": unit, "role": credentials.role_class,
+                                "principal": credentials.principal, "access_key_id": credentials.access_key_id})
+            out[unit] = credentials
     return out
 
 
@@ -772,8 +773,8 @@ def attach_lead_runtime(
 ) -> None:
     """Give the lead the identity, report folder, monitor, stop channel and tools production gives it.
 
-    ``catalog``: store name → the lead's own login (:func:`issue_unit_keys`; the store's ``roles``
-    make it a reader), through which its ``catalog_query`` reads each store's catalog.
+    ``catalog``: store name → the lead's own login (:func:`issue_unit_keys`; its definition's
+    ``reach.stores`` makes it a reader), through which its ``catalog_query`` reads each store's catalog.
 
     The analyst lead's wiring was spread across ~40 lines of ``run_request`` while the workers'
     had a seam of their own (:func:`attach_worker_runtime`, 2026-09-08), so anything driving a
@@ -833,7 +834,7 @@ async def wire_lead(
 ) -> None:
     """The analyst lead's wiring as ``run_research`` gives it, one call for the run path and for
     anything driving a real lead outside the graph (S13a, main's ruling): the lead's own login to
-    the default store, issued into ``keys`` (the run's ``store.keys.RunKeys``, :func:`issue_unit_keys`),
+    the store its definition names, issued into ``keys`` (the run's ``store.keys.RunKeys``, :func:`issue_unit_keys`),
     then :func:`attach_lead_runtime` with that catalog, the run's retrieval and web source
     (``retrieval`` defaults to the knowledge base's ``SqliteRetrievalBackend()`` and ``web_source``
     to ``WebSource()``, as :func:`attach_reviewer_runtime` defaults them). The lead reaches the human
@@ -841,7 +842,7 @@ async def wire_lead(
     never through this wiring (nor through :func:`attach_lead_runtime`)."""
     from auto_research.sources import WebSource
 
-    lead_keys = await issue_unit_keys(keys, [LEAD_KEY], run_monitor)
+    lead_keys = await issue_unit_keys(keys, {LEAD_KEY: lead.definition}, run_monitor)
     attach_lead_runtime(
         lead,
         run_id=run_id,
@@ -1163,8 +1164,8 @@ async def wire_seats(
         retrieval=retrieval, web_source=web_source,
     )
     # V-4: a stable key and report folder for the lead, its monitor, its stop channel and its
-    # read-only tools, through the one seam. The lead reads the default store's catalog as itself:
-    # a login of its own, of the role the store's `roles` gives it (S9).
+    # read-only tools, through the one seam. The lead reads its store's catalog as itself: a login
+    # of its own, of the role its definition's `reach.stores` names (S9; step 3, L1a).
     await wire_lead(
         lead, run_id=run_id, toolkit_root=toolkit_root, keys=keys, run_monitor=monitor,
         run_control=run_control, retrieval=retrieval, web_source=web_source,
@@ -1205,7 +1206,7 @@ async def wire_seats(
     # per unit per run); then identity, memory, one persistent sandbox each and the registry, whose
     # aborter a /stop fires.
     unit_keys = await issue_unit_keys(
-        keys, [f"analyst_worker_{i}" for i, w in enumerate(workers) if isinstance(w, AnalystWorkerAgent)],
+        keys, {f"analyst_worker_{i}": w.definition for i, w in enumerate(workers) if isinstance(w, AnalystWorkerAgent)},
         monitor,
     )
     sandboxes = attach_worker_runtime(
@@ -1579,6 +1580,8 @@ async def run_research(
     store_keys = launch.keys
     try:
         orch = await launch.start()
+        if resume:
+            await _check_resumed_toolkits(run_id, run_monitor)
         await run_preflight(human_handler=human_handler, monitor=run_monitor)
     except BaseException:
         await launch.end()
@@ -1887,6 +1890,21 @@ async def run_research(
         report_pdf=final_state.get("report_pdf"),
         report_html=final_state.get("report_html"),
     )
+
+
+async def _check_resumed_toolkits(run_id: str, monitor: Any) -> None:
+    """A resume's toolkit check (``toolkit_contract.check_resumed_toolkits``), before its preflight:
+    a refusal is recorded on the run's ledger (``run.resume.refused``, level 1, as a failed preflight
+    check is) and raised as the launch's ``PreflightError``, so a detached run's ledger says why."""
+    from auto_research.preflight import PreflightError
+    from auto_research.toolkit_contract import check_resumed_toolkits
+
+    try:
+        check_resumed_toolkits(ReceiptStore.for_run(run_dir(run_id)).receipts())
+    except RuntimeError as exc:
+        await _record(monitor, "run.resume.refused", level=1, summary=f"Resume refused: {exc}",
+                      data={"run_id": run_id, "error": str(exc)})
+        raise PreflightError(f"Resume refused: {exc}") from exc
 
 
 def _refuse_pre_sole_io_checkpoint(existing: Any) -> None:

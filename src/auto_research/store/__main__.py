@@ -321,7 +321,7 @@ def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int,
     import subprocess
     from pathlib import Path
 
-    from auto_research.sandbox.jail import policy_from_config
+    from auto_research.sandbox.jail import configured_roots
     from auto_research.sandbox.merge_flow import ToolkitBranchUnclean, check_toolkit_branch_clean
     from auto_research.sandbox.runner import run_in_environment
     from auto_research.store import keys
@@ -343,7 +343,7 @@ def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int,
         raise SystemExit(f"--readonly names no folder: {', '.join(missing)}")
     # A folder the jail binds writable (agent_fs_allow) would stay writable under, or over, the
     # read-only bind: refused, so --readonly always means read-only.
-    writable = [Path(r).resolve() for r in policy_from_config().rw]
+    writable = [Path(r).resolve() for r in configured_roots()[1]]
     overlap = [str(d) for d in folders for w in writable if d.is_relative_to(w) or w.is_relative_to(d)]
     if overlap:
         raise SystemExit(f"--readonly {', '.join(overlap)} meets a folder the jail binds writable (agent_fs_allow); "

@@ -15,6 +15,7 @@ from auto_research.toolkit_contract import toolkit
 from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import AnalysisTask, ToolCallRequest
 from auto_research.schemas.tools import ToolResult
+from tests.fixtures.toolkit import commit_root
 
 
 # ---------------------------------------------------------------------------
@@ -143,8 +144,7 @@ class TestJailedCall:
 
         init = tmp_path / "init.sh"
         init.write_text("export READY=1\n")
-        (tmp_path / "toolkit").mkdir(exist_ok=True)
-        sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work",
+        sandbox = PersistentSandbox(commit_root(tmp_path / "toolkit"), tmp_path / "work",
                                     environment=Environment(name="here", prefix=Path(sys.prefix), activate=init))
 
         async def go() -> list[dict]:
@@ -186,9 +186,13 @@ class TestJailedCall:
 # ---------------------------------------------------------------------------
 
 class _FakeSandbox:
-    """Records dispatches; result dicts come from injectable callables."""
+    """Records dispatches; result dicts come from injectable callables. ``commit``: the toolkit commit
+    its calls ran at, as a REPL stamps its boot commit (``PersistentSandbox.call_commit``); ``None``
+    (default) leaves the attribute out, so the backend falls back to the toolkit's HEAD."""
 
-    def __init__(self, *, mcp_fn=None, tool_fn=None) -> None:
+    def __init__(self, *, mcp_fn=None, tool_fn=None, commit: str | None = None) -> None:
+        if commit is not None:
+            self.call_commit = commit
         self.is_alive = True
         self.mcp_calls: list[tuple[str, dict]] = []
         self.tool_calls: list[tuple[str, str, dict]] = []
@@ -802,6 +806,7 @@ class TestShellServerJail:
         orch = self._orch()
         runs = tmp_path / "runs"
         toolkit = self._synthetic_toolkit(tmp_path)
+        commit_root(toolkit)
         self._synthetic_jail(monkeypatch, orch, runs, toolkit)
         monkeypatch.setenv("AR_F20_FAKE_API_KEY", "sk-should-never-arrive")
         monkeypatch.setattr(runner, "_ini_env_cache", {})
@@ -862,7 +867,7 @@ class TestShellServerJail:
         worktree.mkdir()
         junit = tmp_path / "junit" / "junit1.xml"
         junit.parent.mkdir()
-        argv = gate._jailed_pytest(["python", "-m", "pytest"], junit_path=str(junit), worktree=worktree)
+        argv, _ = gate._jailed_pytest(["python", "-m", "pytest"], env={}, junit_path=str(junit), worktree=worktree)
         pairs = list(zip(argv, argv[1:], argv[2:]))
         assert ("--bind", str((junit.parent / "tmp").resolve()), "/tmp") in pairs
         assert ("--bind", str(Path("/tmp").resolve()), str(Path("/tmp").resolve())) not in pairs
@@ -1063,12 +1068,13 @@ def test_a_symlinked_writable_root_or_home_is_refused(tmp_path, monkeypatch):
     link = tmp_path / "worker"
     link.symlink_to(target)
     with pytest.raises(RuntimeError, match="symlink"):
-        jail.analysis_policy(label="repl", toolkit_root=target, writable=(str(link),), tmp=tmp_path / "t")
+        jail.unit_policy(kind="repl", read=(), write=(str(link),), toolkits=(str(target),), tmp=tmp_path / "t",
+                         home=tmp_path / "h")
     real = tmp_path / "real_worker"
     real.mkdir()
     with pytest.raises(RuntimeError, match="symlink"):
-        jail.analysis_policy(label="repl", toolkit_root=target, writable=(str(real),), tmp=tmp_path / "t",
-                             home=link)
+        jail.unit_policy(kind="repl", read=(), write=(str(real),), toolkits=(str(target),), tmp=tmp_path / "t",
+                         home=link)
 
 
 def test_an_analysis_home_is_mounted_outside_tmp(tmp_path, monkeypatch):
@@ -1079,7 +1085,7 @@ def test_an_analysis_home_is_mounted_outside_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [], "agent_fs_readonly": []})
     monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
     home = tmp_path / "home"
-    policy = jail.analysis_policy(label="repl", toolkit_root=tmp_path / "tk", tmp=tmp_path / "t", home=home)
+    policy = jail.unit_policy(kind="repl", read=(), toolkits=(str(tmp_path / "tk"),), tmp=tmp_path / "t", home=home)
     argv = jail.jail_argv(policy)
     assert ("--bind", str(home.resolve()), jail.JAIL_HOME_AT) in list(zip(argv, argv[1:], argv[2:]))
     assert ("--setenv", "HOME", jail.JAIL_HOME_AT) in list(zip(argv, argv[1:], argv[2:]))
@@ -1137,7 +1143,7 @@ def test_each_repl_call_gets_its_own_empty_parameter_folder(tmp_path, monkeypatc
 
     from auto_research.sandbox.envs import Environment
 
-    sandbox = PersistentSandbox(toolkit, tmp_path / "w",
+    sandbox = PersistentSandbox(commit_root(toolkit), tmp_path / "w",
                                 environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
 
     async def run():

@@ -155,6 +155,7 @@ def test_boot_file_runs_at_boot(tmp_path):
     sentinel = tmp_path / "wd" / "ran.txt"
     boot = tmp_path / "boot.py"
     boot.write_text(f"open({str(sentinel)!r}, 'w').write('yes')\n", encoding="utf-8")
+    fixture.commit_root(tmp_path)
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),
@@ -172,6 +173,7 @@ def test_boot_file_runs_at_boot(tmp_path):
 @jail_required
 def test_no_boot_file_is_bare_repl(tmp_path):
     """No boot file ⇒ AR_BOOT_PY unset ⇒ bare REPL still serves calls."""
+    fixture.commit_root(tmp_path)
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),
@@ -188,6 +190,7 @@ def test_no_boot_file_is_bare_repl(tmp_path):
 def test_non_json_return_fails_its_call_and_the_sandbox_survives(tmp_path):
     """A return the REPL cannot serialise fails that one call; the next call is still served."""
     (tmp_path / "badret.py").write_text("def f():\n    return {'stdout': 'x', 's': {1, 2}}\n")
+    fixture.commit_root(tmp_path)
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),

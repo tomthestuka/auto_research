@@ -45,6 +45,7 @@ from auto_research.agents.react import (
 )
 from auto_research.env import react_grace_rounds
 from auto_research.agents import loop_hooks
+from auto_research.guard.turn import TurnState
 # The loop's failures, rules and constants live in the harness; their old names here stay.
 from auto_research.harness.loop import (  # noqa: F401
     SILENT_TURN_CAP as _SILENT_TURN_CAP,
@@ -488,10 +489,13 @@ class AgentRole:
         Returns ``(messages, figures, documents)``: the whole trajectory, the figures tools
         produced, and the documents a tool attached (each once).
         """
+        # The guard's record of this turn's exit (T1): its report tools record an accepted
+        # turn_end there, and its exit hooks read it.
+        turn = TurnState()
         # Built first: a wiring fault (a terminal tool the provider does not declare) leaves no
         # half-open turn in the ledger.
         tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
-                                       channel=channel, validator=validator)
+                                       channel=channel, validator=validator, turn=turn)
         opened = await loop_hooks.open_turn(
             self, seed_messages=seed_messages, share_messages=share_messages, images=images,
             action=action, turn_id=turn_id, history_base=history_base,
@@ -509,7 +513,7 @@ class AgentRole:
             grace_rounds=react_grace_rounds() if terminal_tools else 0,
             hooks=[*loop_hooks.role_hooks(
                 self, tools, outcome=outcome, require_terminal=require_terminal,
-                on_result=on_result,
+                on_result=on_result, turn=turn,
             ), *([channel.hook] if channel is not None else [])],
             session=opened.session,
             notices=loop_hooks.NOTICES,

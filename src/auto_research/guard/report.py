@@ -62,6 +62,7 @@ from auto_research.agents.react import (
     write_report_tool_def,
 )
 from auto_research.agents.report_edit import WRITE_REPORT_TOOL, change, reply_lines
+from auto_research.guard.turn import TurnState
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.schemas import FigureCitation
 
@@ -82,6 +83,7 @@ async def execute_turn_end(
     arguments: Mapping[str, Any],
     warnings: Callable[[], list[str]] | None = None,
     lock: Callable[[], None] | None = None,
+    turn: TurnState | None = None,
 ) -> ToolOutcome:
     """Accept the turn, or reject it naming exactly what is missing (F5c).
 
@@ -98,6 +100,9 @@ async def execute_turn_end(
     ``warnings`` (ruling 2026-10-18) are shown and never refuse: beside the problems on a
     rejection, and after "Turn ended." on an accepted turn, which files the report as it stands.
     ``lock`` runs once the turn is accepted: it locks every report of the turn (ruling Q3, C3).
+    ``turn`` is the guard's record of the unit's turn (``guard.turn``, T1): the acceptance is
+    recorded there, the lock run by it in the same step, and the exit rules read it
+    (``guard.exit``).
     """
     problems = list(validator() if validator is not None else [])
     notes = list(warnings() if warnings is not None else [])
@@ -111,7 +116,9 @@ async def execute_turn_end(
             ),
             is_error=True,
         )
-    if lock is not None:
+    if turn is not None:
+        turn.accept(TURN_END_TOOL, arguments, lock)
+    elif lock is not None:
         lock()
     summary = str(arguments.get("summary") or "").strip()
     text = f"Turn ended. {summary}".strip()
@@ -489,11 +496,12 @@ def write_report_copies(provider: Any) -> Path | None:
 
 
 async def _composed_execute(provider: Any, name: str, arguments: Mapping[str, Any],
-                            validator: Validator | None = None) -> ToolOutcome:
+                            validator: Validator | None = None,
+                            turn: TurnState | None = None) -> ToolOutcome:
     """One call: a report tool runs through the surface, read again now; every other name goes to
     the provider. After a write to a report of the turn (or a chain that filed briefs, or the turn's
     end), the plain-text copies are written again (:func:`write_report_copies`)."""
-    outcome = await _composed_call(provider, name, arguments, validator)
+    outcome = await _composed_call(provider, name, arguments, validator, turn)
     if name in COPY_AFTER and not outcome.is_error:
         try:
             write_report_copies(provider)
@@ -503,7 +511,8 @@ async def _composed_execute(provider: Any, name: str, arguments: Mapping[str, An
 
 
 async def _composed_call(provider: Any, name: str, arguments: Mapping[str, Any],
-                         validator: Validator | None = None) -> ToolOutcome:
+                         validator: Validator | None = None,
+                         turn: TurnState | None = None) -> ToolOutcome:
     if name not in REPORT_TOOLS:
         return await provider.execute(name, arguments)
     # A report tool runs only through the report surface (§2b): with no surface or no
@@ -512,23 +521,27 @@ async def _composed_call(provider: Any, name: str, arguments: Mapping[str, Any],
     if name == TURN_END_TOOL:
         if surface is None or surface.validator is None:
             return ToolOutcome(text=TURN_END_UNAVAILABLE, is_error=True)
-        return await execute_turn_end(surface.validator, arguments, surface.warnings, surface.lock)
+        return await execute_turn_end(surface.validator, arguments, surface.warnings, surface.lock,
+                                      turn=turn)
     if surface is None or surface.edit is None:
         return ToolOutcome(text=f"{name} is not available for this role.", is_error=True)
     return await surface.edit(arguments, name)
 
 
 def compose(provider: Any, *, free: frozenset[str] = frozenset(),
-            terminal: frozenset[str] = frozenset(), validator: Validator | None = None) -> ToolSet:
+            terminal: frozenset[str] = frozenset(), validator: Validator | None = None,
+            turn: TurnState | None = None) -> ToolSet:
     """``provider``'s tools with its unit's report tool set composed in, live, each report tool in
     the place the provider declared it before B1 (:class:`ReportSurface`). ``free`` and
     ``terminal`` name the flagged tools, report tools included, as the loop's caller passes them
     (a unit's come from its definition, ``units.unit.Unit.run_turn``). ``validator`` is the unit's
     validator chain, which ``turn_end`` runs in place of the provider kind's (:func:`surface_of`). A
     provider whose unit writes no report (:func:`surface_of` ``None``) keeps its own definitions,
-    and a report tool name it declares is refused (fail closed)."""
+    and a report tool name it declares is refused (fail closed). ``turn`` (``guard.turn``) is the
+    unit's turn: an accepted ``turn_end`` is recorded there (the loop's caller passes the state its
+    exit hooks read, ``loop_hooks.role_hooks``)."""
     async def execute(name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
-        return await _composed_execute(provider, name, arguments, validator)
+        return await _composed_execute(provider, name, arguments, validator, turn)
 
     return ToolSet.live(lambda: _composed_definitions(provider, validator), execute, free=free,
                         terminal=terminal)

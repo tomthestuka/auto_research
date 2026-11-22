@@ -9,7 +9,8 @@ Where the two harnesses genuinely differ, and how each difference is handled her
 
 * **Jail.** The app-server runs inside the OS jail (:meth:`CodexBackend._jail_launcher`,
   ``jail.coder_policy``): the allow-list is all it reads, its working tree and its own settings home
-  all it writes. Codex's own sandbox is bubblewrap too and cannot nest inside ours, so it stands
+  all it writes, the member's pass-list of variables all it keeps (``agent_env.agent_env_names``).
+  Codex's own sandbox is bubblewrap too and cannot nest inside ours, so it stands
   down (``danger-full-access``, approvals ``never``) and the jail is the one wall.
 * **Escalation approvals.** The app-server routes an MCP tool call to the client as an
   elicitation; our own escalation server's tools are accepted, any other server's declined.
@@ -26,7 +27,6 @@ Where the two harnesses genuinely differ, and how each difference is handled her
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -194,7 +194,6 @@ class CodexBackend:
 
     async def connect(self) -> None:
         import asyncio
-        import os as _os
 
         if self._escalation is not None:
             await self._escalation.start()
@@ -202,8 +201,7 @@ class CodexBackend:
             self._escalation_token_env = self._escalation.token_env
             # The author process reads the bearer token from its own environment, so it has to
             # be stamped on before the client is built.
-            self._env = {**(dict(self._env) if self._env else dict(_os.environ)),
-                         **self._escalation.env()}
+            self._env = {**(self._env or {}), **self._escalation.env()}
         self._client = await asyncio.to_thread(self._build_client)
         self._thread_id = await asyncio.to_thread(self._start_thread)
 
@@ -212,15 +210,11 @@ class CodexBackend:
 
         from auto_research.sandbox.coder.codex_bin import configured_codex_bin
 
-        # The SDK merges this into the inherited environment rather than replacing it (unlike the
-        # Claude harness, which starts from the analyst init script's rebuilt env), so what is set
-        # here is an overlay: the analyst science stack, the vendor key, the escalation token.
-        env = dict(self._env) if self._env else dict(os.environ)
-        # The SDK starts the child from this process's os.environ overlaid with ``env``, so every store
-        # admin secret is named here with an empty value: the author never holds one.
-        from auto_research.store.config import admin_env_names
-
-        env.update({name: "" for name in admin_env_names()})
+        # The SDK merges this into the inherited environment rather than replacing it, so what is set
+        # here is an overlay: the analyst science stack, the vendor key, the escalation token. Never a
+        # copy of this process's environment: the launcher keeps the member's pass-list and these
+        # names, nothing else (``agent_env.agent_env_names``; store secrets included).
+        env = dict(self._env or {})
         # The harness authenticates from the vendor key named on the coder member; the SDK
         # resolves it inside the child, so it has to be present in the child's environment.
         if self._key_env:
@@ -248,6 +242,9 @@ class CodexBackend:
         from auto_research.sandbox.runner import private_folders
 
         env, _ = private_folders(env, private_variables(), at=coder_home(self._jail_label()))
+        from auto_research.sandbox.agent_env import agent_env_names
+
+        pass_env = agent_env_names(self._member, env)
         overrides = [
             "preferred_auth_method=apikey",
             "forced_login_method=api",
@@ -257,7 +254,7 @@ class CodexBackend:
         config = CodexConfig(
             # A wrapper that execs the binary inside the jail: the configured one (see
             # coder.codex_bin), else the version-matched one the SDK ships.
-            codex_bin=self._jail_launcher(codex_bin),
+            codex_bin=self._jail_launcher(codex_bin, pass_env=pass_env),
             env=env,
             cwd=str(self._worktree),
             config_overrides=tuple(overrides),
@@ -340,8 +337,12 @@ class CodexBackend:
             config["model_provider"] = self._provider
         if self._escalation_url:
             # Codex abandons an MCP call after 60 s by default (config reference,
-            # `mcp_servers.<id>.tool_timeout_sec`); an environment solve or build takes minutes.
-            server: dict[str, Any] = {"url": self._escalation_url, "tool_timeout_sec": 3600}
+            # `mcp_servers.<id>.tool_timeout_sec`); an environment build takes minutes and the
+            # longest `run_ci` the configuration allows is a build and three test runs.
+            from auto_research.sandbox.gate import ci_run_limit_s
+
+            server: dict[str, Any] = {"url": self._escalation_url,
+                                      "tool_timeout_sec": ci_run_limit_s(self._worktree)}
             if self._escalation_token_env:
                 server["bearer_token_env_var"] = self._escalation_token_env
             config["mcp_servers"] = {"escalation": server}
@@ -354,14 +355,16 @@ class CodexBackend:
         return config
 
 
-    def _jail_launcher(self, codex_bin: str | None) -> str:
-        """A wrapper running the app-server inside the OS jail.
+    def _jail_launcher(self, codex_bin: str | None, *, pass_env: tuple[str, ...]) -> str:
+        """A wrapper running the app-server inside the OS jail, keeping only the variables named in
+        ``pass_env`` (``agent_env.agent_env_names``).
 
         This harness is the reason the jail exists: its reads are ungated by design, and a coder on
         it read this repository's own source unprompted (§13). The mount namespace makes a read
         outside the allow-list impossible.
         """
-        from auto_research.sandbox.jail import coder_home, coder_policy, write_launcher
+        from auto_research.sandbox import jail
+        from auto_research.sandbox.jail import coder_home, coder_policy
 
         real = codex_bin
         if not real:
@@ -387,7 +390,7 @@ class CodexBackend:
         # nothing about the sandbox depends on the script sitting inside the repository. Keeping
         # runtime artifacts out of `research_toolkit` is also what §9.9 asks for: the only thing
         # the runtime puts in that repository is an `approve_edit` commit.
-        return str(write_launcher(coder_home(label) / ".codex-jailed", real, policy))
+        return str(jail.launcher(coder_home(label) / ".codex-jailed", real, policy, pass_env=pass_env))
 
     def _jail_label(self) -> str:
         """A settings-home label unique to this author (:func:`jail_label`)."""

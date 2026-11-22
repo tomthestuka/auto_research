@@ -13,6 +13,7 @@ import asyncio
 import pytest
 
 from tests.test_react_ceiling import _hermetic_run
+from tests.seats import no_call_lead
 
 
 class _Connector:
@@ -52,7 +53,7 @@ def _run(tmp_path, connector):
 
     return asyncio.run(asyncio.wait_for(run_research(
         ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), retrieval=None,
-        workers=[], lead=object(), consensus=Never(), max_iterations=1, chatter=10,
+        workers=[], lead=no_call_lead(), consensus=Never(), max_iterations=1, chatter=10,
         monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=connector,
     ), timeout=30))
 
@@ -100,7 +101,7 @@ def test_a_run_that_fails_still_closes_its_connector(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="the reviewer broke"):
         asyncio.run(asyncio.wait_for(run_research(
             ResearchRequest(question="q"), reviewer=FailingReviewer(), io_agent=Never(),
-            retrieval=None, workers=[], lead=object(), consensus=Never(), max_iterations=1,
+            retrieval=None, workers=[], lead=no_call_lead(), consensus=Never(), max_iterations=1,
             chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
             human_handler=connector,
         ), timeout=30))

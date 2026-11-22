@@ -125,7 +125,10 @@ async def worker_keys(keys: Any, units: Sequence[str], monitor: Any) -> dict[str
     each worker's own keys (``credentials``) and the runtime's reconciler login (``reconciler``)."""
     from auto_research.graph.runtime import issue_unit_keys, run_reconciler
 
-    credentials = await issue_unit_keys(keys, list(units), monitor)
+    from auto_research.units.definitions import definition_of
+
+    worker = definition_of("analyst_worker")  # each worker's definition, as default_workers gives it
+    credentials = await issue_unit_keys(keys, {unit: worker for unit in units}, monitor)
     return {"credentials": credentials,
             "reconciler": next((run_reconciler(keys, c.store) for c in credentials.values()), None)}
 

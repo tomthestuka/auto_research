@@ -30,6 +30,7 @@ import inspect
 import json
 import os
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -1380,8 +1381,8 @@ _DEFAULT_APPROVE_EDIT = approve_edit
 
 
 
-#: Environment-variable prefixes of the operator's own editor/agent tooling, dropped from the
-#: author's environment (see ``_author_env``).
+#: Variable-name prefixes of editor and agent tooling (the harness's own among them), dropped from
+#: what the activation sets (see ``_author_env``).
 _HOST_TOOLING_PREFIXES = ("CLAUDE", "COPILOT", "VSCODE")
 
 
@@ -1415,8 +1416,16 @@ def _author_env(
     would be blind to import-time failures (§9.4 the author and the analysts are the only
     code-runners; both must share the analyst env).
 
-    Best-effort: returns ``None`` (inherit the parent env) when the default environment cannot be
-    resolved or sourced, so unit tests and science-stack-free setups still build options.
+    Best-effort: returns ``None`` when the default environment cannot be resolved or sourced (only
+    ``PATH`` with ``active_bin`` first when that is given), so unit tests and science-stack-free
+    setups still build options.
+
+    Never a copy of this process's environment: every name returned joins the author's pass-list
+    (``agent_env.agent_env_names``), which is all its jail keeps, so the launching terminal's
+    host-tooling variables (``CLAUDE_CODE_EXECPATH``, Copilot's, VS Code's; measured 2026-09-03, run
+    fbb93f26, seq 922) and every ``.env`` key stay out by construction. Such names set by the
+    activation itself are dropped too (:data:`_HOST_TOOLING_PREFIXES`): a ``CLAUDE_*`` variable here
+    would also steer the harness's own CLI.
 
     ``active_bin`` (env plan B3c-3) goes first on ``PATH``: the folder ``cand_env_activate`` fills
     with wrappers for a candidate environment, empty until then, so plain ``python``/``pytest``
@@ -1431,20 +1440,10 @@ def _author_env(
 
         environment = analysis_environment(cfg)
         env = analysis_activation_env(cfg, home=str(home) if home is not None else None)
-    except Exception:  # noqa: BLE001 — inherit rather than fail the whole options build
+    except Exception:  # noqa: BLE001 — the parent's PATH rather than fail the whole options build
         if active_bin is None:
             return None
-        from auto_research.store.config import without_admin_secrets
-
-        env = {k: v for k, v in without_admin_secrets(os.environ).items()
-               if not k.upper().startswith(_HOST_TOOLING_PREFIXES)}
-        env["PATH"] = f"{active_bin}:" + env.get("PATH", "")
-        return env
-    # Host-tooling variables ride in from the terminal that launched the run and are none of the
-    # author's business. Measured 2026-09-03 (run fbb93f26, ledger seq 922): the coder ran
-    # `env | grep -i path` and read `CLAUDE_CODE_EXECPATH=…/anthropic.claude-code-…/claude` and a
-    # Copilot variable out of it — constant across benchmark arms, so not condition-bearing, but
-    # host identity reaching an actor all the same.
+        return {"PATH": f"{active_bin}:" + os.environ.get("PATH", "")}
     env = {k: v for k, v in env.items() if not k.upper().startswith(_HOST_TOOLING_PREFIXES)}
     env["PATH"] = f"{environment.prefix / 'bin'}:" + env.get("PATH", "")
     if active_bin is not None:
@@ -1535,6 +1534,40 @@ def _gate_feedback_message(gate: GateReport) -> str:
     )
 
 
+#: Checks whose failure lies outside the coder's change: the lead acts on them.
+_OUTSIDE_THE_CHANGE = ("infrastructure.", "layer_b.validation_data")
+
+
+def ci_run_text(run: Any) -> str:
+    """What the coder's ``run_ci`` returns from a :class:`~auto_research.sandbox.gate.CiTestRun`: the
+    verdict of the CI pipeline's test runs on its working tree, each job's status, every failed check
+    with its detail (one outside the change marked for the lead), the detail a passing check carries,
+    the honest exit and the no-fabrication line the pipeline's feedback ends with."""
+    failed = [c for c in run.checks if not c.passed]
+    noted = [c for c in run.checks if c.passed and c.detail]
+    lines = [("Your change's tests pass in the CI pipeline's test runs." if run.passed else
+              "Your change's tests fail in the CI pipeline's test runs."), gate_jobs_line(run)]
+    lines += [f"- {c.name} failed" + (" (outside your change: message the lead with it)"
+                                      if c.name.startswith(_OUTSIDE_THE_CHANGE) else "") + f": {c.detail}"
+              for c in failed]
+    lines += [f"- {j.name} job failed: {j.reason}" for j in run.jobs if j.status == "fail" and not failed]
+    lines += [f"- {c.name}: {c.detail}" for c in noted]
+    if not run.passed:
+        lines.append(_CI_RUN_EXIT)
+    lines.append(_NO_FABRICATION_LINE)
+    return "\n".join(filter(None, lines))
+
+
+#: The honest exit a failed run_ci gives the coder.
+_CI_RUN_EXIT = ("Fix each failed check in your change and run it again. When a check fails for a reason "
+                "outside your change (the pipeline's store did not answer, the brief's validation data is "
+                "missing, or a test needs a data set this pipeline does not provide), message the lead "
+                "with the check and the reason.")
+#: The line the CI pipeline's feedback to the coder ends with.
+_NO_FABRICATION_LINE = ("Never fabricate data or results; fix the underlying cause rather than weakening a "
+                        "check to pass.")
+
+
 def _review_feedback_message(review: ToolReviewVerdict) -> str:
     issues = "\n".join(f"- {i}" for i in review.issues) or review.rationale
     return (
@@ -1571,6 +1604,8 @@ class AuthoringSession:
 
     brief: Any | None = None
     reviewed_spec_sha: str | None = None
+    _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
+    _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
 
     def __init__(
@@ -1598,6 +1633,13 @@ class AuthoringSession:
         self.tool_spec = tool_spec
         self.spec_reads: list[dict[str, str]] = []
         self._env_tools = env_tools  # the attempt's candidate environments (B3c-3), cleared at close
+        # The coder's run_ci: one run at a time, each with a stop (its runner), and the count of runs
+        # under way, which the close waits on.
+        self._ci_lock = threading.Lock()
+        self._ci_runners: set[Any] = set()
+        self._ci_closed = False
+        self._ci_idle = threading.Condition()
+        self._ci_running = 0
         self.worktree = worktree
         self.branch = branch
         self._closed = False  # aclose() is idempotent — the interrupt path may beat the finally
@@ -2098,6 +2140,86 @@ class AuthoringSession:
             )
         return g
 
+    async def run_ci(self) -> str:
+        """The coder's ``run_ci`` escalation tool ([F33], [H13]): the CI pipeline's ``tests`` and
+        ``regression`` jobs with every check their runs compute (``gate.run_tests_job``, the code a
+        submission's gate runs) on the bound brief's current version, over the working tree as it
+        stands, returned as text to the coder (:func:`ci_run_text`). No scan, no structural and no
+        change-scope check runs here.
+
+        A dry run: it costs no submission, saves no snapshot, leaves ``last_gate`` and git alone,
+        and mints no receipt (the coder's navigation). It runs in a thread with its own event loop,
+        so the runtime (the lead's loop, ``/stop``) keeps answering while the tests run; runs are
+        serialised. Each run has a stop (an ``env_build.StoppableRunner``), set when its caller is
+        cancelled and by :meth:`aclose`: a queued run then runs nothing, a running one's pytest runs are
+        killed and its environment build ends through the gate's own cancel handler. Every run ends
+        with a ``coder.ci.result`` row: ``passed``, ``failed``, ``stopped`` or ``error``."""
+        from auto_research.sandbox import gate
+        from auto_research.sandbox.env_build import StoppableRunner
+
+        spec = self.tool_spec
+        runner = StoppableRunner()
+        self._ci_runners.add(runner)
+        if self._ci_closed:
+            runner.stop()
+
+        def _locked() -> Any:
+            with self._ci_lock:
+                if runner.stopped:
+                    return None
+                with self._ci_idle:
+                    self._ci_running += 1
+                try:
+                    return asyncio.run(gate.run_tests_job(self.worktree, spec, runner=runner))
+                finally:
+                    with self._ci_idle:
+                        self._ci_running -= 1
+                        self._ci_idle.notify_all()
+
+        run, outcome, error = None, "error", ""
+        try:
+            await self._brief_read("coder_ci")
+            await _emit(self._monitor, "coder.ci.start", level=5, summary="coder runs the CI pipeline's tests")
+            run = await asyncio.to_thread(_locked)
+            outcome = "stopped" if run is None else "passed" if run.passed else "failed"
+        except asyncio.CancelledError:
+            runner.stop()
+            outcome = "stopped"
+            raise
+        except gate.CiStopped:
+            outcome = "stopped"
+        except Exception as exc:  # noqa: BLE001 — told to the coder and recorded, never a silent end
+            error = f"{type(exc).__name__}: {str(exc)[-800:]}"
+        finally:
+            self._ci_runners.discard(runner)
+            await _emit(
+                self._monitor, "coder.ci.result", level=5, summary=f"coder's CI tests run {outcome}",
+                data={"outcome": outcome, "passed": outcome == "passed", "error": error,
+                      "jobs": {j.name: j.status for j in run.jobs} if run is not None else {},
+                      "failing_checks": [c.name for c in run.checks if not c.passed] if run is not None else []},
+            )
+        if outcome == "stopped":
+            return "The CI pipeline's test runs stopped before they finished: the session is closing."
+        if outcome == "error":
+            return (f"The CI pipeline's test runs could not finish: {error}. Message the lead with this text. "
+                    + _NO_FABRICATION_LINE)
+        return ci_run_text(run)
+
+    async def _stop_ci(self, wait_s: float = 60.0) -> None:
+        """Stop every coder CI run (queued ones run nothing) and wait, up to ``wait_s``, for the one
+        under way to end, so no run outlives the close."""
+        self._ci_closed = True
+        for runner in list(getattr(self, "_ci_runners", ())):
+            runner.stop()
+        if getattr(self, "_ci_idle", None) is None:
+            return
+
+        def _idle() -> None:
+            with self._ci_idle:
+                self._ci_idle.wait_for(lambda: self._ci_running == 0, timeout=wait_s)
+
+        await asyncio.to_thread(_idle)
+
     async def run_review_step(
         self, gate: GateReport, *, lead_rebuttal: str | None = None
     ) -> ToolReviewVerdict:
@@ -2321,6 +2443,7 @@ class AuthoringSession:
                 return
             if self._env_tools is not None:
                 self._env_tools.close()  # a tool still running writes nothing into the tree being reset
+            await self._stop_ci()  # the coder's CI runs end before the tree is reset
             # B2: the background drive dies before the backend goes away and before the tree is
             # touched, so a coder cannot be writing into a worktree that is being reset under it.
             await self._cancel_drive()
@@ -2384,6 +2507,7 @@ def _build_backend(
     monitor: Any | None,
     sdk_client_factory: Callable[[Any], Any],
     env_tools: Any | None = None,
+    ci_run: Callable[[], Awaitable[str]] | None = None,
 ) -> Any:
     """Build the author harness ``member`` names (§6, ``coder.harness``).
 
@@ -2398,14 +2522,15 @@ def _build_backend(
 
     ``env_tools`` (a :class:`~auto_research.sandbox.coder.env_tools.CandidateEnvs`) adds the
     environment tools to the escalation server, its ``active/bin`` first on the author's ``PATH``
-    and its folder read-only in the author's jail (env plan B3c-3).
+    and its folder read-only in the author's jail (env plan B3c-3). ``ci_run`` adds the ``run_ci``
+    tool (:meth:`AuthoringSession.run_ci`).
     """
     coder_model = member.model
     active_bin = env_tools.active_bin if env_tools is not None else None
     cand_ro = (str(env_tools.cand_dir),) if env_tools is not None else ()
     from auto_research.sandbox.jail import coder_home
 
-    if member.harness == "codex":
+    if member.harness == "openai-codex":
         from auto_research.sandbox.coder.codex_sdk import CodexBackend, jail_label
         from auto_research.sandbox.coder.escalation_server import EscalationServer
 
@@ -2413,7 +2538,7 @@ def _build_backend(
             member=member,
             worktree=worktree,
             system_prompt=system_prompt,
-            escalation=EscalationServer(ask_lead, ask_human, env_tools=env_tools),
+            escalation=EscalationServer(ask_lead, ask_human, env_tools=env_tools, ci_run=ci_run),
             # author's shell == analyst/gate execution env, read for its own jail home; its private
             # folders are set by the backend, which knows that home (F23)
             env=_author_env(toolkit_root, active_bin=active_bin,
@@ -2422,11 +2547,16 @@ def _build_backend(
             monitor=monitor,
         )
 
+    if member.harness != "claude-agent-sdk":
+        raise ValueError(
+            f"the author member {member.name!r} names the runtime {member.runtime!r}; the "
+            "author runs on `claude-agent-sdk` or `openai-codex`."
+        )
     from auto_research.sandbox.coder.claude_sdk import jail_label
 
     options = _build_options(
-        worktree=worktree, coder_model=coder_model, system_prompt=system_prompt,
-        escalation_server=_make_escalation_server(ask_lead, ask_human, env_tools), max_turns=max_turns,
+        worktree=worktree, member=member, system_prompt=system_prompt,
+        escalation_server=_make_escalation_server(ask_lead, ask_human, env_tools, ci_run=ci_run), max_turns=max_turns,
         # author's Bash == analyst/gate code-execution env, read for its own jail home; its private
         # folders in its artifacts dir
         env=_author_env(toolkit_root, _author_private_at(worktree_base, toolkit_root), active_bin,
@@ -2571,9 +2701,14 @@ def build_authoring_session(
     inside = [root.resolve() for root in (toolkit_root, worktree)]
     env_tools = None if any(cand_root.resolve().is_relative_to(root) for root in inside) else \
         CandidateEnvs(worktree, CandidateEnvs.attempt_dir(cand_root, tool_spec.proposed_tool_name))
+
+    async def ci_run() -> str:  # the coder's `run_ci`, on the session built below
+        return await session_slot[0].run_ci()
+
     backend = _build_backend(
         member=coder,
         env_tools=env_tools,
+        ci_run=ci_run,
         worktree=worktree,
         toolkit_root=toolkit_root,
         worktree_base=worktree_base,

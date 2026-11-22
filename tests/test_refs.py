@@ -21,6 +21,7 @@ from auto_research.provenance.calls import calls_by_receipt, ledger_calls
 from auto_research.provenance.refs import CONSOLE_SEPARATOR, handles_named, returned_value
 from auto_research.sandbox.runner import normalize_tool_raw
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 EXTRACT = "research_toolkit.tk.extract"
 FIT = "research_toolkit.tk.fit"
@@ -64,7 +65,7 @@ def _provider(tmp_path, store, *, source="analyst_worker_0"):
                                                     "obsid": {"kind": "setting"}},
                                      "required": ["cl"]})
     return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool, mcp_fn=lambda k, a: {
-        "exit_code": 0, "stdout": json.dumps({"bins": BINS}), "stderr": ""}),
+        "exit_code": 0, "stdout": json.dumps({"bins": BINS}), "stderr": ""}, commit=RECORDED_COMMIT),
         cwd=tmp_path / source, receipts=store, receipt_source=source)
 
 
@@ -118,7 +119,7 @@ def test_the_console_tail_is_set_aside_exactly_where_the_runner_puts_it(tmp_path
     raw = normalize_tool_raw({"exit_code": 0, "bins": BINS, "console_tail": "noise"})
     assert CONSOLE_SEPARATOR in raw["stdout"]
     store = ReceiptStore(tmp_path / "receipts")
-    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, data=raw["stdout"])
+    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data=raw["stdout"])
     assert returned_value(store, "analyst_worker_0:r1") == {"bins": BINS}
 
 
@@ -175,9 +176,9 @@ def test_a_bad_pointer_names_the_keys_that_are_there(tmp_path):
 
 def test_a_failed_or_changed_result_is_refused(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
-    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT,
+    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT,
                data=json.dumps({"bins": BINS}), failed=True)
-    good = store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT,
+    good = store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT,
                       data=json.dumps({"bins": BINS, "v": 2}))
     tools = _provider(tmp_path, store)
     out = asyncio.run(tools.execute(FIT, {"bins": {"$ref": "analyst_worker_0:r1#/bins"}}))
@@ -192,7 +193,7 @@ def test_a_failed_or_changed_result_is_refused(tmp_path):
 
 def test_a_synthetic_flag_travels_through_a_reference(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
-    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, data=json.dumps({"bins": BINS}),
+    store.mint(source="analyst_worker_0", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data=json.dumps({"bins": BINS}),
                flags=["synthetic"])
     tools = _provider(tmp_path, store)
     asyncio.run(tools.execute(FIT, {"bins": {"$ref": "analyst_worker_0:r1#/bins"}}))
@@ -323,7 +324,7 @@ def test_the_brief_check_reads_cited_handles_and_refuses_one_not_in_the_run(tmp_
     from auto_research.schemas.review import ReviewerReport
 
     store = ReceiptStore(tmp_path / "receipts")
-    store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, data=json.dumps({"bins": BINS}))
+    store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data=json.dumps({"bins": BINS}))
     report = ReviewerReport(rationale="r", assign_to="analysts",
                             follow_up="Fit powerlaw:p1 with gauss:r2 using {{analyst_worker_1:r1}}.")
     in_run = lambda h: store.get(h) is not None  # the runtime's predicate (roles._seat_viewable)
@@ -375,7 +376,7 @@ def test_a_brief_naming_a_mistyped_handle_in_the_retired_brackets_is_refused_too
     from auto_research.provenance.refs import brief_handle_problems
 
     store = ReceiptStore(tmp_path / "receipts")
-    store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, data="{}")
+    store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data="{}")
     viewable = lambda h: store.get(h) is not None  # noqa: E731
     assert brief_handle_problems("what_to_probe", "Use [analyst_worker_1:r1] and {{analyst_worker_1:r1}}.", viewable) == []
     (problem,) = brief_handle_problems("what_to_probe", "Use [analyst_worker_1:r99].", viewable)

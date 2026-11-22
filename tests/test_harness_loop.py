@@ -555,8 +555,9 @@ def test_free_calls_spend_no_budget_and_a_loop_without_a_terminal_ends_at_its_ca
 
 def test_a_read_only_terminal_tool_runs_alone_so_a_call_after_it_is_answered():
     from auto_research.agents.loop_hooks import SameBatchRefusal
+    from auto_research.guard.turn import TurnState
 
-    ran = []
+    ran, turn = [], TurnState()
 
     async def reader(args):
         await asyncio.sleep(0.01)
@@ -564,12 +565,17 @@ def test_a_read_only_terminal_tool_runs_alone_so_a_call_after_it_is_answered():
         return ToolOutcome(text="read")
 
     async def finish(args):
+        # It yields before it accepts, as a real executor does: a reader grouped beside it would
+        # pass the refusal before the acceptance exists, run, and land in `ran` first.
+        await asyncio.sleep(0.02)
         ran.append(END)
+        # The guard records its acceptance where it accepts (guard.report.execute_turn_end does).
+        turn.accept(END, args)
         return ToolOutcome(text="filed")
 
     coro, _, _ = _loop([_calls((END, {}), ("reader", {}))],
                        [_tool("reader", reader, read_only=True), _tool(END, finish, terminal=True, read_only=True)],
-                       hooks=[SameBatchRefusal()])
+                       hooks=[SameBatchRefusal(turn)])
     result = asyncio.run(coro)
     after = _results(result.messages)[1]
     assert ran == [END] and after.is_error and "reader was not run" in after.content

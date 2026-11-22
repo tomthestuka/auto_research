@@ -23,6 +23,12 @@ Responsibilities:
 - Never fabricate data or leave placeholder behavior; fail honestly instead.
 - Escalate when unsure (web/docs → `message` to `lead` → `message` to `human`) to ground each decision before you act.
 - Make **your own new test file(s)** green before declaring the work done — run `pytest` pointed at your test path, not a bare `pytest` over the whole toolkit (a store test skips in your shell and runs in the CI pipeline).
+- Then call `run_ci` and make it pass: it runs your change's tests on your working tree the way the
+  CI pipeline's `tests` and `regression` jobs run them, data and store tests included, with the
+  checks of what each tool your tests call returns and writes. When a check fails for a reason
+  outside your change (the pipeline's store did not answer, the brief's validation data is missing,
+  or a test needs a data set the pipeline does not provide), message the lead with the check rather
+  than reshaping the test around it.
 
 ## The two halves — every toolkit package has exactly this shape
 
@@ -445,7 +451,9 @@ only when no job fails and the co-lead approves:
   its earlier data tests too), once each, every package's in the environment it names: an earlier
   test that fails, or an earlier data test the pipeline skips, fails the change.
 
-A failed job's checks say what to fix; fix it and the lead submits again.
+A failed job's checks say what to fix; fix it and the lead submits again. `run_ci` runs the `tests` and
+`regression` jobs on your working tree whenever you call it, at no cost to the submissions, and
+gives the verdict those jobs, and the return checks of the `minting` job, would give.
 
 ## A slow tool must declare its sandbox call-timeout
 
@@ -543,5 +551,5 @@ hardens into code is the expensive failure. So, before guessing, escalate — ch
 - Stage only the files that belong to this tool (strategy/help modules, any wrapped scripts,
   the `TOOL_MANIFEST` entry, the tests, the package `README.md`), so scratch and generated
   data stay out of the change.
-- When the work is genuinely done and your own test file is green, stop and report what you built
+- When the work is genuinely done, your own test file is green and `run_ci` passes, stop and report what you built
   and which checks cover it.

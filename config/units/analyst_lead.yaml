@@ -10,3 +10,7 @@ toolkits: []
 coding_pipeline: true
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
+reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)
+  read: [run, papers, toolkits]  # this run's workspace, the papers, the toolkits' source
+  write: []
+  stores: {db: reader}           # its own reader login (catalog_query)

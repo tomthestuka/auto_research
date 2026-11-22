@@ -530,7 +530,7 @@ def test_every_vendor_ceiling_lives_on_the_roster_row():
     from benchmarks.author_bench.legs import ROSTER
 
     for leg in ROSTER:
-        if leg.harness == "claude_sdk":
+        if leg.harness == "claude-agent-sdk":
             assert leg.max_concurrency is not None and leg.max_concurrency <= 2, leg.slug
         elif leg.provider == "zai":
             assert leg.max_concurrency == 2, leg.slug
@@ -569,7 +569,7 @@ def test_a_leg_supplies_the_author_member_and_its_correlation_setting(tmp_path, 
     member = lead.seen["coder"]
     assert member.model == "deepseek-v4-flash"
     assert member.provider == "deepseek"
-    assert member.harness == "codex"
+    assert member.harness == "openai-codex"
     assert lead.seen["allow_correlated_review"] is False
     assert lead.seen["colead"] is None, "a tier row takes the configured decorrelated routing"
     # The record names its own author, or a merged multi-leg report cannot group it.

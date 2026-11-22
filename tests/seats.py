@@ -315,7 +315,29 @@ def seated(
             shutil.rmtree(target, ignore_errors=True)
 
 
+class NoCallModel:
+    """A seat's model that is never called: for a test whose seat is wired but takes no turn (the
+    network lies outside the code under test). A call fails the test."""
+
+    provider = "anthropic"
+    model = "no-call"
+
+    async def call(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("no model call is expected of this seat")
+
+
+def no_call_lead() -> Any:
+    """A real analyst lead (``AnalystLeadAgent``, its definition loaded from the configuration as the
+    run path loads it) on a :class:`NoCallModel`: what a test passes to ``run_research(lead=...)`` when
+    the lead is wired and never reached."""
+    from auto_research.agents.roles import AnalystLeadAgent
+
+    return AnalystLeadAgent(model=NoCallModel())
+
+
 __all__ = [
+    "NoCallModel",
+    "no_call_lead",
     "SEATS_ENV",
     "SeatOverride",
     "configured_seat",

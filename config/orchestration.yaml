@@ -94,7 +94,6 @@ stores:
     buckets: [ixpe, nicer, nustar]         # opaque names the toolkit chooses (its README says what each holds)
     synthetic_buckets: []                  # buckets (listed above too) holding synthetic data: a result that read an object there is marked synthetic
     catalog: {database: db, admin_user: ar_admin}
-    roles: {producer: [analyst_worker_*]}   # unit name patterns holding the producer role (writes); every other unit reads, the lead included (until unit definitions name it, Phase 3 step 3)
     admin_env: {s3_access_key: AR_DB_S3_KEY_ID, s3_secret_key: AR_DB_S3_KEY_SECRET, catalog_password: AR_DB_S3_CATALOG_SECRET}  # .env variable NAMES
 
 # ── Tool discovery ──

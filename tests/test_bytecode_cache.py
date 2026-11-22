@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from tests.fixtures.toolkit import commit_root
 
 PKG = "probe_utils"
 # The same length, so a bytecode file compiled from one passes Python's size check for the other.
@@ -146,7 +147,7 @@ def test_toolkit_code_never_loads_in_tree_bytecode_and_never_enters_the_cache(ho
     assert shell["exit_code"] == 0 and shell["stdout"].strip() == "src", shell
 
     async def repl() -> tuple[dict, dict]:
-        box = PersistentSandbox(toolkit, tmp_path / "worker", environment=host)
+        box = PersistentSandbox(commit_root(toolkit), tmp_path / "worker", environment=host)
         try:
             return await box.call_tool(PKG, "origin", {}), await box.call_tool(f"{PKG}.where", "prefix", {})
         finally:

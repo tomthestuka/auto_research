@@ -174,3 +174,7 @@ Compacted 2026-10-19 (every entry); detail in git history.
 - 2026-11-09 — Phase 3 step 0a W2: a toolkit result is told by `toolkit_contract.is_toolkit_producer` (the declared toolkit name), not a `research_toolkit.` prefix: `render.check_table`, the HTML tool name and environment label, and `reproduce_code`, whose package is the producer's second segment (B4).
 - 2026-11-10 — Phase 3 step 0b S9 follow-up (main ruling 4): `reproduce_code`'s in-process branch (import through the package's `TOOL_MANIFEST`) is deleted with the lead's in-process catalog read, its only source; a call with no recorded module and function gets a comment saying so. Test: `tests/test_report_html.py::test_a_call_whose_ledger_names_no_module_gets_no_reproduce_code` (replaces the in-process pin).
 - 2026-11-10 — Step 0b S5 (harness env): `compile_report` runs the LaTeX compiler without the store admin secrets (`store.config.without_admin_secrets`), since it typesets model-written text.
+- 2026-11-22 — Phase 3 step 2 (S2): the HTML tool name marks a toolkit tool by the toolkit its receipt
+  recorded (`Receipt.toolkit`), so a page rendered under another contract keeps the mark; an
+  unrecorded (older) receipt by `is_toolkit_producer` as before.
+- 2026-11-22 — Phase 3 step 2 (S2 review): `render.check_table` asks `toolkit_contract.is_toolkit_receipt` (toolkit result at a recorded commit), so the table rule and the evidence rule's toolkit half are one predicate; a commit-less (pre-step-2) receipt backs no table.

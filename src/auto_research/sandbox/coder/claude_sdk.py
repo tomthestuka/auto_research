@@ -11,7 +11,8 @@ over the working tree, not over this process.
 Three wires are worth naming because they are the ones a second harness has to reproduce:
 
 * **Jail** — the SDK's CLI runs inside the OS jail (:func:`_jail_launcher`, ``jail.coder_policy``):
-  the allow-list is all it sees, its working tree and its own home all it writes, and ``.git`` is
+  the allow-list is all it sees, its working tree and its own home all it writes, the member's
+  pass-list of variables all it keeps (``agent_env.agent_env_names``), and ``.git`` is
   read-only, so the git ban is the kernel's (§9.9).
 * **Escalation** — an in-process SDK MCP server, so the coder's ``message`` tool runs against
   the live lead object and the real HITL connector rather than a copy.
@@ -30,11 +31,11 @@ from auto_research.sandbox.coder.events import cap_text, emit
 
 def _make_escalation_server(
     ask_lead: Callable[..., Awaitable[str]], ask_human: Callable[..., Awaitable[str]],
-    env_tools: Any | None = None,
+    env_tools: Any | None = None, *, ci_run: Callable[[], Awaitable[str]] | None = None,
 ):
     """Build the in-process MCP server exposing the coder's ``message`` tool (§9.7, E12) and, with
     ``env_tools`` (a :class:`~auto_research.sandbox.coder.env_tools.CandidateEnvs`), its environment
-    tools (env plan B3c-3)."""
+    tools (env plan B3c-3); with ``ci_run``, its ``run_ci`` tool."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     from auto_research.sandbox.coder.escalation_server import MESSAGE_DESCRIPTION, route_message
@@ -87,6 +88,14 @@ def _make_escalation_server(
             return {"content": [{"type": "text", "text": text}]}
 
         tools += [_env_solve, _env_pin, _env_activate]
+    if ci_run is not None:
+        from auto_research.sandbox.coder.escalation_server import CI_RUN_DESCRIPTION
+
+        @tool("run_ci", CI_RUN_DESCRIPTION, {"type": "object", "properties": {}})
+        async def _run_ci(_args: dict[str, Any]) -> dict[str, Any]:
+            return {"content": [{"type": "text", "text": await ci_run()}]}
+
+        tools.append(_run_ci)
     return create_sdk_mcp_server("escalation", tools=tools)
 
 
@@ -101,17 +110,20 @@ def jail_label(worktree_base: Path) -> str:
     return f"claude_sdk-{hashlib.sha1(str(Path(worktree_base).resolve()).encode()).hexdigest()[:10]}"
 
 
-def _jail_launcher(worktree_base: Path, worktree: Path | None = None, readonly: tuple[str, ...] = ()) -> str:
-    """A wrapper that runs the SDK's own CLI inside the OS jail.
+def _jail_launcher(worktree_base: Path, worktree: Path | None = None, readonly: tuple[str, ...] = (), *,
+                  pass_env: tuple[str, ...]) -> str:
+    """A wrapper that runs the SDK's own CLI inside the OS jail, keeping only the variables named in
+    ``pass_env`` (``agent_env.agent_env_names``): every other ``.env`` key is unset before ``bwrap``.
 
     The SDK accepts a path to the binary (``cli_path``) and builds its own arguments after that, so
     wrapping the *binary* keeps us out of its command line: whatever it decides to pass next
     release still lands inside the jail. The real CLI is resolved by asking the SDK, since recent
     versions ship a bundled one that ``PATH`` cannot see.
     """
-    from auto_research.sandbox.jail import coder_policy, harness_binary, write_launcher
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.jail import coder_policy, harness_binary
 
-    real = harness_binary("claude_sdk")
+    real = harness_binary("claude-agent-sdk")
     if real is None:
         raise RuntimeError("the Claude Agent SDK's CLI cannot be found, so its author cannot start in the jail")
     # BOTH the artifacts directory and the **working tree**. The worktree is where the author
@@ -128,15 +140,15 @@ def _jail_launcher(worktree_base: Path, worktree: Path | None = None, readonly: 
     policy = coder_policy(label=jail_label(worktree_base), extra_rw=tuple(writable), readonly=readonly)
     launcher = Path(worktree_base)
     launcher.mkdir(parents=True, exist_ok=True)
-    return str(write_launcher(launcher / "claude-jailed", str(real), policy))
+    return str(jail.launcher(launcher / "claude-jailed", str(real), policy, pass_env=pass_env))
 
 
-def _build_options(*, worktree: Path, coder_model: str, system_prompt: str, escalation_server, max_turns: int, worktree_base: Path, env: dict[str, str] | None = None, jail_readonly: tuple[str, ...] = ()):
+def _build_options(*, worktree: Path, member: Any, system_prompt: str, escalation_server, max_turns: int, worktree_base: Path, env: dict[str, str] | None = None, jail_readonly: tuple[str, ...] = ()):
     from claude_agent_sdk import ClaudeAgentOptions
 
     kwargs: dict[str, Any] = dict(
         cwd=str(worktree),
-        model=coder_model,
+        model=member.model,
         system_prompt=system_prompt,
         setting_sources=[],  # SDK-only: ignore any filesystem .claude/settings
         permission_mode="acceptEdits",
@@ -146,37 +158,33 @@ def _build_options(*, worktree: Path, coder_model: str, system_prompt: str, esca
             "WebSearch", "WebFetch",
             "mcp__escalation__message",
             "mcp__escalation__env_solve", "mcp__escalation__env_pin_wheels",
-            "mcp__escalation__cand_env_activate",
+            "mcp__escalation__cand_env_activate", "mcp__escalation__run_ci",
         ],
         # The coder never commits (§9.9): staging/commit is the runtime's job (``approve_edit`` only,
         # after gate-pass ∧ review-pass). The jail binds ``.git`` read-only (``jail.coder_policy``),
         # so the kernel refuses every write spelling; reads (`git diff`, `git status`) keep working.
         max_turns=max_turns,
     )
-    env = _without_store_secrets(_with_live_anthropic_key(env))
-    if env:  # full sourced env (analyst conda + HEASoft) and the blanked store secrets
+    env = _with_live_anthropic_key(env, member.key_env)
+    if env:  # the sourced activation (analyst conda + HEASoft), the rotated key
         kwargs["env"] = env
-    # The OS jail (unconditional, D25): the kernel confines every read and write of the author.
-    kwargs["cli_path"] = _jail_launcher(worktree_base, worktree, jail_readonly)
+    # The OS jail (unconditional, D25): the kernel confines every read and write of the author. The
+    # SDK starts its CLI from this process's whole environment overlaid with ``env``; the launcher
+    # keeps the member's pass-list and the variables set here, nothing else (store secrets included).
+    from auto_research.sandbox.agent_env import agent_env_names
+
+    kwargs["cli_path"] = _jail_launcher(worktree_base, worktree, jail_readonly,
+                                        pass_env=agent_env_names(member, env or ()))
     return ClaudeAgentOptions(**kwargs)
 
 
-def _without_store_secrets(env: dict[str, str] | None) -> dict[str, str] | None:
-    """The author's env with every store admin secret blank (``store.config.admin_env_names``), held
-    now or loaded later. The SDK starts its CLI from this process's ``os.environ`` overlaid with
-    ``options.env``, so a secret is only kept out by naming it here with an empty value (the jail
-    launcher also unsets each, ``jail.write_launcher``); ``None`` stays ``None`` with no store."""
+def _with_live_anthropic_key(env: dict[str, str] | None, key_env: str | None = None) -> dict[str, str] | None:
+    """Stamp the member's live Anthropic key onto the coder's env as ``ANTHROPIC_API_KEY``, the one
+    variable the CLI reads, when it differs from the parent's.
 
-    from auto_research.store.config import admin_env_names
-
-    names = admin_env_names()
-    if not names:
-        return env
-    return {**(dict(env) if env else {}), **{name: "" for name in names}}
-
-
-def _with_live_anthropic_key(env: dict[str, str] | None) -> dict[str, str] | None:
-    """Stamp the currently-live Anthropic key onto the coder's env, when it has rotated.
+    ``key_env`` is the member's own variable (``RoleModelConfig.key_env``); absent, the standard
+    ``ANTHROPIC_API_KEY``, read through the key pool (``models.keys.resolve_key``), so a rotated or
+    fallback key is the one stamped. A member's own variable is read as it is and copied over.
 
     The coder is the Claude Agent SDK — a **separate process** that authenticates from its
     own environment, so a key rotation inside this process (see
@@ -184,20 +192,22 @@ def _with_live_anthropic_key(env: dict[str, str] | None) -> dict[str, str] | Non
     would otherwise launch on the throttled or exhausted key.
 
     Untouched in the common case: while the live key still equals ``ANTHROPIC_API_KEY``
-    there is nothing to override, so ``None`` stays ``None`` and the SDK keeps inheriting
-    the parent environment exactly as before. Only a rotated key materializes a dict.
-    A session already in flight keeps the key it launched with — the SDK owns that
+    there is nothing to override, so ``None`` stays ``None`` and the CLI reads the parent's
+    ``ANTHROPIC_API_KEY`` (kept by name, ``agent_env.agent_env_names``). Otherwise the live key,
+    a fallback included, is copied into ``ANTHROPIC_API_KEY`` of a dict holding ``env`` and that
+    key only, never a copy of this process's environment: the dict's names join the launcher's
+    pass-list. A session already in flight keeps the key it launched with — the SDK owns that
     subprocess's environment for its lifetime.
     """
 
     import os
 
-    from auto_research.models.keys import ANTHROPIC, active_key
+    from auto_research.models.keys import ANTHROPIC, env_var_names, resolve_key
 
-    live = active_key(ANTHROPIC)
+    live, _ = resolve_key(ANTHROPIC, key_env or env_var_names(ANTHROPIC)[0])
     if not live or live == os.environ.get("ANTHROPIC_API_KEY"):
         return env
-    merged = dict(env) if env else dict(os.environ)
+    merged = dict(env) if env else {}
     merged["ANTHROPIC_API_KEY"] = live
     return merged
 

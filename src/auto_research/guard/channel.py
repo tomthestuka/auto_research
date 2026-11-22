@@ -35,6 +35,7 @@ from auto_research.harness.loop import (
     ToolRun,
     safe_str,
 )
+from auto_research.guard.turn import TurnState
 from auto_research.harness.tools import ToolOutcome, ToolSet
 
 MESSAGE = "message"
@@ -114,6 +115,9 @@ class Channel:
         self.resumed = resumed
         self.declared = declared
         self.hook = ChannelGuard(self)
+        #: The guard's record of the loop's turn (``guard.turn.TurnState``), given with the tool set:
+        #: a resumed turn's ``turn_end`` is accepted here (:class:`ChannelGuard`).
+        self.turn: TurnState | None = None
         self._fallback: Call | None = None
         self._composed: ToolSet | None = None
 
@@ -121,7 +125,7 @@ class Channel:
 
     def tool_set(
         self, base: ToolSet, *, provider: Any, free: frozenset[str] = frozenset(),
-        terminal: frozenset[str] = frozenset(),
+        terminal: frozenset[str] = frozenset(), turn: TurnState | None = None,
     ) -> ToolSet:
         """The seat's tool set with the channel beside ``base`` (the seat's own tools).
 
@@ -130,7 +134,10 @@ class Channel:
         turn: exactly :attr:`declared`, in its order, the channel's names run by the channel and
         every other name by ``base``'s tool of that name, else by ``provider.execute`` (a tool the
         provider no longer declares is still answered, as the finished turn declared it);
-        ``free`` and ``terminal`` name the flagged tools there."""
+        ``free`` and ``terminal`` name the flagged tools there. ``turn`` (``guard.turn.TurnState``)
+        is the loop's turn, where :class:`ChannelGuard` records a resumed turn's accepted
+        ``turn_end``."""
+        self.turn = turn
         self._fallback = provider.execute
         if self.declared is None:
             own = ToolSet.live(lambda: self._definitions(base), self._run, free=FREE_NAMES)
@@ -295,6 +302,10 @@ class ChannelGuard(Hook):
                     is_error=True,
                 )
             if channel.resumed:
+                # Accepted here, the report filed earlier standing: recorded in the turn's state,
+                # which the exit rules read (guard.exit).
+                if channel.turn is not None:
+                    channel.turn.accept(name, run.arguments)
                 return ToolOutcome(text="Turn ended. Your filed report stands as filed.")
         if channel.resumed and name in RESUME_CLOSED:
             return ToolOutcome(

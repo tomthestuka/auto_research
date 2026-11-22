@@ -23,6 +23,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from tests.seats import no_call_lead
 
 REPO = Path(__file__).resolve().parents[1]
 RUNTIME = REPO / "src" / "auto_research" / "graph" / "runtime.py"
@@ -113,7 +114,7 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
     monkeypatch.setattr("auto_research.sandbox.persistent.PersistentSandbox.start", no_start)
     with pytest.raises(_Ended):
         asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), lead=object(),
+            ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), lead=no_call_lead(),
             workers=[AnalystWorkerAgent(model=_Model(), prompt="w")], consensus=Never(),
             max_iterations=1, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         ), timeout=60))

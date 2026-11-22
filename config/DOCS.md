@@ -49,7 +49,7 @@ uninstalled configuration rather than silently falling back here.
   analyst-tier members **must** be models whose capability entry takes images so figure references
   can be passed at the multimodal boundary (see
   [§7](../CLAUDE.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
-  that drives it** (`harness: claude_sdk | codex`, plus `base_url`/`key_env` when the vendor is
+  that drives it** (`harness: claude-agent-sdk | openai-codex`, runtimes by package name; a chat member names none = `auto_research`, plus `base_url`/`key_env` when the vendor is
   not that harness's native one; legal pairings and their documented endpoints are in
   `sandbox/coder/harness.py`, checked at launch by `coder_harness_supported` /
   `coder_harness_available`). Exactly one member: one harness drives one model.
@@ -64,7 +64,8 @@ uninstalled configuration rather than silently falling back here.
 - `units/<name>.yaml` — one unit definition per file (CLAUDE.md §9.11 q1, ruled 2026-11-18; Phase 3
   step 1): `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each names its model role,
   prompt file, report type, validators, tool sets, execution, toolkits, coding pipeline and the
-  `orchestration.yaml` key of its cap; the unit runs on its `model`, `prompt` and `report` (C3).
+  `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
+  and its store role); the unit runs on its `model`, `prompt` and `report` (C3).
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
   refuse a definition that does not load. An `AUTO_RESEARCH_CONFIG_DIR` override needs its own
@@ -267,7 +268,6 @@ uninstalled configuration rather than silently falling back here.
     `db`, `admin_user` default `ar_admin`). `root` and `state_dir` must take `user.` xattrs; none of
     the three may meet a folder a jail may bind (`agent_fs_allow`, `agent_fs_readonly`, `test_data`,
     toolkit roots, `human_envs`, `env_externals` roots, the runtime dir; preflight `store_config`). A run's launch step starts the servers before its preflight (`graph.runtime.start_run_stores`; `store_servers` only checks) and leaves them running; `python -m auto_research.store status|stop` shows and stops them.
-  - `roles` (optional; `{producer: [patterns]}`, default `[analyst_worker_*]`): units whose name matches a pattern hold the store's producer role (write any key of its buckets, create-only by the toolkit helper), every other unit the reader role (pinned reads); each unit is its own S3 user and Postgres login for the run (`store.keys`). Until unit definitions name the role (Phase 3 step 3).
   - `remote`: `endpoint` (http(s) URL), `region` (default `us-east-1`), `catalog_dsn` (libpq conninfo
     naming host, dbname and user, no password).
   Live: `db`, local, root `/xray02/fzhou_db`, state `/xray02/fzhou_db.d` (both made at migration, S11,
@@ -417,3 +417,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   heasoft stamp is `BUILD_DIR/config.status`, the conda build ships no `build.txt`/`config.txt`); CALDB
   `~/astro-software/CALDB`; the allow-lists follow; `stores[0]` is local under `ar_runtime/store{,.d,.run}`. relxill
   and `test_data` still name the old host's `/data/fzhou` (absent here).
+- 2026-11-22 — Step 3 row CF: `coder.harness` values renamed `claude-agent-sdk` / `openai-codex`; a unit role naming one is refused at launch.
+- 2026-11-22 — Phase 3 step 3 (L1a): `stores[].roles` removed (a unit's store role is its definition's
+  `reach.stores`); every `units/<name>.yaml` gains `reach` (`read`, `write`, `stores`; field meanings in
+  `src/auto_research/units/DOCS.md`).

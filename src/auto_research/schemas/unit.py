@@ -8,14 +8,18 @@ configuration, so this module stays importable by every other one (it imports on
 
 A field exists only where two of today's four roles (reviewer, librarian, analyst worker, analyst
 lead) hold different values, plus identity (CLAUDE.md §1). Every field is required except
-``source`` (user ruling 2026-11-19: absent, the receipt source is the instance's name). Reach, spawn grants for child units and
-environments per unit belong to Phase 3 steps 3 and 5; a definition naming one is refused
-(``extra="forbid"``).
+``source`` (user ruling 2026-11-19: absent, the receipt source is the instance's name). ``reach``
+(Phase 3 step 3) names the places a unit's processes may read and write and the store roles it holds;
+its network and environments, and spawn grants for child units, belong to step 5; a definition naming
+one is refused (``extra="forbid"``).
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from collections.abc import Mapping
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_serializer, field_validator, model_validator
 
 #: A definition's name: a plain identifier, the same as its file's stem.
 NAME_PATTERN = r"^[a-z][a-z0-9_]*$"
@@ -34,6 +38,43 @@ class UnitCaps(BaseModel):
             "tool costing budget, per turn."
         ),
     )
+
+
+class ReachSpec(BaseModel):
+    """Where a unit's processes may reach, by place NAME (``units.reach.PLACES``), resolved to folders per
+    instance (``units.reach.resolve_reach``); and which store role it holds in which store. A unit also
+    reads its own toolkits' checkouts and holds a private ``/tmp`` and home, without naming them."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    read: tuple[str, ...] = Field(
+        description="The places the unit reads (bound read-only): run, runs, papers, toolkits, software.",
+    )
+    write: tuple[str, ...] = Field(
+        description="The places the unit writes (bound writable): own, its instance's folder, or none.",
+    )
+    stores: Annotated[
+        tuple[tuple[str, Literal["reader", "producer"]], ...],
+        # Written and shown as a mapping (store name -> role); held as pairs so the frozen definition
+        # stays hashable.
+        WithJsonSchema({"type": "object", "maxProperties": 1,
+                        "additionalProperties": {"enum": ["reader", "producer"]}}),
+    ] = Field(
+        max_length=1,
+        description=(
+            "The store the unit holds keys to, by its stores: name, with the role it holds there "
+            "(reader: pinned reads; producer: also writes); at most one store, or none."
+        ),
+    )
+
+    @field_validator("stores", mode="before")
+    @classmethod
+    def _pairs(cls, value: object) -> object:
+        return tuple(value.items()) if isinstance(value, Mapping) else value
+
+    @field_serializer("stores")
+    def _as_mapping(self, value: tuple[tuple[str, str], ...]) -> dict[str, str]:
+        return dict(value)
 
 
 class UnitDefinition(BaseModel):
@@ -79,6 +120,7 @@ class UnitDefinition(BaseModel):
         description="Whether the unit may brief the coding pipeline to author a tool.",
     )
     caps: UnitCaps = Field(description="The unit's caps, each by its orchestration.yaml key.")
+    reach: ReachSpec = Field(description="The places the unit reads and writes and the store role it holds.")
 
     @model_validator(mode="after")
     def _a_toolkit_runs_in_a_backend(self) -> "UnitDefinition":
@@ -88,4 +130,4 @@ class UnitDefinition(BaseModel):
         return self
 
 
-__all__ = ["NAME_PATTERN", "SOURCE_PATTERN", "UnitCaps", "UnitDefinition"]
+__all__ = ["NAME_PATTERN", "SOURCE_PATTERN", "ReachSpec", "UnitCaps", "UnitDefinition"]

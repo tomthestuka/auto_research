@@ -25,6 +25,7 @@ from auto_research.agents.react import SandboxToolProvider
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.refs import refs_in
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 TOOL = "research_toolkit.tk.call"
 MAKE = "research_toolkit.tk.make"
@@ -128,7 +129,7 @@ def run(tmp_path):
 
     def provider(source):
         registry = _Registry(known={TOOL, MAKE, WRITE, READ}, mcp=set())
-        return SandboxToolProvider(registry, _FakeSandbox(tool_fn=tool), cwd=tmp_path / source,
+        return SandboxToolProvider(registry, _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), cwd=tmp_path / source,
                                    receipts=store, receipt_source=source, record_versions=_current)
 
     mine = provider(ME)
@@ -140,10 +141,10 @@ def run(tmp_path):
     store.mint_input("Reproduce PD = 0.0215 for ObsID 01002901.", kind="human", produced_by="research_request")  # input:h1
     store.mint(source=ME, kind="result", produced_by="read_file", data="E,pa\n2.5,12.3456789\n")  # r3
     store.mint(source=ME, kind="result", produced_by="mcp.builtin.bash_exec", data='{"b": 2482606.1575153912}')  # r4
-    store.mint(source=ME, kind="result", produced_by=MAKE, data=json.dumps(RESULT), failed=True)  # r5
+    store.mint(source=ME, kind="result", produced_by=MAKE, toolkit_commit=RECORDED_COMMIT, data=json.dumps(RESULT), failed=True)  # r5
     png = tmp_path / "fig.png"
     png.write_bytes(b"\x89PNG\r\n")
-    store.mint(source=ME, kind="figure", produced_by=MAKE, path=png, caption="PD", mime_type="image/png")  # f1
+    store.mint(source=ME, kind="figure", produced_by=MAKE, toolkit_commit=RECORDED_COMMIT, path=png, caption="PD", mime_type="image/png")  # f1
     calls_before = len(mine.sandbox.tool_calls)
 
     def call(args, tool=TOOL):
@@ -464,7 +465,7 @@ def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
     monkeypatch.setattr(guard_inputs, "STORE_TIMEOUT_S", 0.2)
     release = threading.Event()
     registry = _Registry(known={READ}, mcp=set())
-    sandbox = _FakeSandbox()
+    sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
                                 receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME,
                                 record_versions=lambda store, bucket, key: release.wait(5) and "v1")
@@ -484,7 +485,7 @@ def test_a_record_without_its_version_is_never_run_where_no_store_is_reached(tmp
     """A provider the store seam gave no ``record_versions`` cannot pin: the call is refused with
     what to write, and nothing runs."""
     registry = _Registry(known={READ}, mcp=set())
-    sandbox = _FakeSandbox()
+    sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
                                 receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME)
     out = asyncio.run(tools.execute(READ, {"obs": {"store": "db", "bucket": "ixpe", "key": "01/evt.fits"}}))

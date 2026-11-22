@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from auto_research.provenance.store import ReceiptStore
-from auto_research.toolkit_contract import is_toolkit_producer
+from auto_research.toolkit_contract import owner
 from auto_research.schemas.artifacts import InputFile, Receipt, StoreObject
 from auto_research.schemas.figures import FigureRef
 
@@ -159,7 +159,8 @@ def inputs_before(
 
 
 def toolkit_commit(root: Path | None) -> str | None:
-    """The toolkit commit a call ran against (read-only ``rev-parse``; ``None`` when unknown)."""
+    """The toolkit commit a call ran against (read-only ``rev-parse``; ``None`` when unknown): a full
+    object name, SHA-1 (40 hex) or SHA-256 (64 hex), as the repository's object format writes it."""
     if root is None:
         return None
     try:
@@ -170,7 +171,7 @@ def toolkit_commit(root: Path | None) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     sha = done.stdout.strip()
-    return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha) else None
 
 
 def receipt_call(
@@ -233,7 +234,9 @@ def receipt_call(
 
     ``commit``: the toolkit commit the process that ran the call imported (a REPL's boot commit,
     ``PersistentSandbox.call_commit``, the value its keyed tools were handed); omitted, the toolkit's
-    HEAD now (:func:`toolkit_commit`).
+    HEAD now (:func:`toolkit_commit`). A toolkit tool's receipts record its toolkit
+    (``Receipt.toolkit``, ``toolkit_contract.owner``); one whose commit is unknown on a call that did
+    not fail is marked ``unverified``, so neither it nor a descendant grounds a number.
     """
     reachable = reachable or _allow_listed
     state = state or CallInputs(started_ns=call_started_ns())
@@ -242,13 +245,22 @@ def receipt_call(
     linked, link_notes = _linked_reads(store, reads)
     if link_notes:
         own.add("unverified")
-    marks = own | set(carried)
     commit = toolkit_commit(toolkit_root) if commit is ... else commit
+    # The toolkit whose tool this is, recorded so the receipt names it whatever contract reads it.
+    toolkit = owner(produced_by)
+    if toolkit is not None and commit is None and not failed:
+        # A toolkit result that cannot name the code it ran grounds nothing; marked, so its
+        # descendants carry the mark too.
+        own.add("unverified")
+        link_notes.append("the toolkit commit this call ran at could not be read, so its receipts are "
+                          "marked unverified; rerun the call once the toolkit's commit reads")
+    marks = own | set(carried)
     common = dict(
         source=source, produced_by=produced_by, call_id=call_id, toolkit_commit=commit,
+        **({"toolkit": toolkit} if toolkit is not None else {}),
         # The root names where a toolkit tool lives; a harness call (the shell, a read) has none.
         toolkit_root=(Path(toolkit_root).resolve()
-                      if commit is not None and is_toolkit_producer(produced_by) else None),
+                      if commit is not None and toolkit is not None and toolkit_root is not None else None),
         args=dict(args), inputs=[*state.inputs, *linked], failed=failed, env=env, env_default=env_default,
         parents=list(parents), flags=sorted(marks),
         **({"env_untested": True} if env_untested else {}),

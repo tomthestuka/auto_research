@@ -111,7 +111,7 @@ def probe_leg_vendor(leg: Leg) -> str | None:
     key that answered rather than discovering the dead one inside an author subprocess, one trial at
     a time, after each trial's lead spend is already gone.
     """
-    if leg.harness != "codex":
+    if leg.harness != "openai-codex":
         return None
 
     from openai import OpenAI

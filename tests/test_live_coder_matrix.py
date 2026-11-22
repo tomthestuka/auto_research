@@ -84,7 +84,7 @@ class Leg:
         )
 
     def missing_credential(self) -> str | None:
-        if self.harness == "claude_sdk":
+        if self.harness == "claude-agent-sdk":
             # The Claude author authenticates from stored subscription credentials when no key is
             # in its environment, so either is enough to run the leg.
             has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
@@ -487,37 +487,39 @@ def _make_backend(leg: Leg, root: Path, monitor: _Monitor, ask_lead, ask_human):
         _default_sdk_client_factory,
         _make_escalation_server,
     )
-    from auto_research.sandbox.merge_flow import _author_env
+    from auto_research.sandbox.jail import coder_home
+    from auto_research.sandbox.merge_flow import _author_env, _author_private_at
 
     # Both harnesses run in the jail (`jail.coder_policy`): the configured allow-list read-only, the
     # throwaway toolkit writable, so the boundary being tested is the real one.
-    if leg.harness == "codex":
-        from auto_research.sandbox.coder.codex_sdk import CodexBackend
+    if leg.harness == "openai-codex":
+        from auto_research.sandbox.coder.codex_sdk import CodexBackend, jail_label
         from auto_research.sandbox.coder.escalation_server import EscalationServer
 
-        env = dict(os.environ)
-        fallback = env.get("OPENAI_API_KEY_FALLBACK")
-        if leg.provider == "openai" and fallback:
-            # Whichever slot has credit is the right one to test with; the key pool performs the
-            # same substitution at runtime when the primary is exhausted.
-            env["OPENAI_API_KEY"] = fallback
+        # The author's environment as the flow builds it (`merge_flow._build_backend`): the activation
+        # read for the author's own jail home, never this process's (the jail keeps the member's
+        # pass-list, ``agent_env.agent_env_names``); the key pool hands the backend the live key, the
+        # primary while it is live, else the fallback.
         return CodexBackend(
             member=leg.member(),
             worktree=root,
             system_prompt=_coder_prompt(),
             escalation=EscalationServer(ask_lead, ask_human),
-            env=env,
+            env=_author_env(root, home=coder_home(jail_label(root)).resolve()),
             monitor=monitor,
         )
 
+    from auto_research.sandbox.coder.claude_sdk import jail_label as claude_label
+
+    base = root.parent / "authoring"
     options = _build_options(
         worktree=root,
-        coder_model=leg.model,
+        member=leg.member(),
         system_prompt=_coder_prompt(),
         escalation_server=_make_escalation_server(ask_lead, ask_human),
         max_turns=12,
-        env=_author_env(root),
-        worktree_base=root.parent / "authoring",
+        env=_author_env(root, _author_private_at(base, root), home=coder_home(claude_label(base)).resolve()),
+        worktree_base=base,
     )
     return ClaudeSdkBackend(
         _default_sdk_client_factory(options), monitor=monitor, coder_model=leg.model

@@ -171,7 +171,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="claude_sonnet_5",
         provider="anthropic",
-        harness="claude_sdk",
+        harness="claude-agent-sdk",
         model="claude-sonnet-5",
         purpose="tier",
         max_concurrency=2,
@@ -184,7 +184,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="deepseek_v4_flash",
         provider="deepseek",
-        harness="codex",
+        harness="openai-codex",
         model="deepseek-v4-flash",
         purpose="tier",
         key_env="DEEPSEEK_API_KEY",
@@ -194,7 +194,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="glm_5_3",
         provider="zai",
-        harness="codex",
+        harness="openai-codex",
         model="glm-5.3",
         purpose="tier",
         max_concurrency=2,
@@ -205,7 +205,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="glm_5_2",
         provider="zai",
-        harness="codex",
+        harness="openai-codex",
         model="glm-5.2",
         purpose="tier",
         max_concurrency=2,
@@ -221,7 +221,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="claude_sonnet_5_correlated",
         provider="anthropic",
-        harness="claude_sdk",
+        harness="claude-agent-sdk",
         model="claude-sonnet-5",
         purpose="decorrelation",
         colead_provider="anthropic",
@@ -243,7 +243,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="claude_sonnet_5_gptlead",
         provider="anthropic",
-        harness="claude_sdk",
+        harness="claude-agent-sdk",
         model="claude-sonnet-5",
         purpose="lead",
         lead_provider="openai",
@@ -254,7 +254,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="claude_sonnet_5_gptlead_anthropic_review",
         provider="anthropic",
-        harness="claude_sdk",
+        harness="claude-agent-sdk",
         model="claude-sonnet-5",
         purpose="lead",
         lead_provider="openai",
@@ -270,7 +270,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="deepseek_v4_flash_gptlead",
         provider="deepseek",
-        harness="codex",
+        harness="openai-codex",
         model="deepseek-v4-flash",
         purpose="lead",
         key_env="DEEPSEEK_API_KEY",
@@ -283,7 +283,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="glm_5_3_gptlead",
         provider="zai",
-        harness="codex",
+        harness="openai-codex",
         model="glm-5.3",
         purpose="lead",
         key_env="ZAI_API_KEY",
@@ -299,7 +299,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="gpt_5_6_terra_gptlead",
         provider="openai",
-        harness="codex",
+        harness="openai-codex",
         model="gpt-5.6-terra",
         purpose="lead",
         key_env="OPENAI_API_KEY",
@@ -312,7 +312,7 @@ CURATED: tuple[Leg, ...] = (
     Leg(
         slug="gpt_5_6_terra_correlated",
         provider="openai",
-        harness="codex",
+        harness="openai-codex",
         model="gpt-5.6-terra",
         purpose="decorrelation",
         key_env="OPENAI_API_KEY",
@@ -360,7 +360,7 @@ CURATED: tuple[Leg, ...] = (
 #: is under a dollar), which is what makes a 100-trial factorial affordable at all.
 GRID_AUTHOR = {
     "provider": "deepseek",
-    "harness": "codex",
+    "harness": "openai-codex",
     "model": "deepseek-v4-flash",
     "key_env": "DEEPSEEK_API_KEY",
     "base_url": "https://api.deepseek.com/",

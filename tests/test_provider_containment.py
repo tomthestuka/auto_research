@@ -34,6 +34,7 @@ from auto_research.monitor import RunMonitor
 from auto_research.run_control import RunControl
 from auto_research.schemas import AnalysisTask, AnalystReport, ResearchRequest
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.seats import no_call_lead
 
 _REQUEST = httpx.Request("POST", "https://api.anthropic.test/v1/messages")
 
@@ -774,7 +775,7 @@ def test_the_reviewers_failed_model_call_ends_the_run_recorded(tmp_path, monkeyp
     with pytest.raises(ModelCallFailed) as caught:
         asyncio.run(asyncio.wait_for(run_research(
             ResearchRequest(question="q"), reviewer=reviewer, io_agent=_Never(),
-            retrieval=None, workers=[], lead=object(), consensus=_Never(),
+            retrieval=None, workers=[], lead=no_call_lead(), consensus=_Never(),
             max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
             report_formats=[],
         ), timeout=20))

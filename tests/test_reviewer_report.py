@@ -24,6 +24,7 @@ from auto_research.report.render import (
     render_report,
 )
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 
 def _png(path: Path, rgb: bytes = b"\xff\x00\x00") -> Path:
@@ -43,16 +44,16 @@ def _png(path: Path, rgb: bytes = b"\xff\x00\x00") -> Path:
 @pytest.fixture
 def store(tmp_path: Path) -> ReceiptStore:
     s = ReceiptStore(tmp_path / "receipts")
-    s.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.xspec_utils.fit",
+    s.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.xspec_utils.fit", toolkit_commit=RECORDED_COMMIT,
            data="PD = 4.02 ± 0.21 %\nPA = −20.7 ± 1.4 deg\nchi2/dof = 1.8")
-    s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter",
+    s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter", toolkit_commit=RECORDED_COMMIT,
            path=_png(tmp_path / "a" / "plot.png"), caption="PD vs energy", mime_type="image/png")
-    s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter",
+    s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter", toolkit_commit=RECORDED_COMMIT,
            path=_png(tmp_path / "b" / "plot.png", b"\x00\x00\xff"), caption="PA vs energy",
            mime_type="image/png")
     csv_path = tmp_path / "cmp.csv"
     csv_path.write_text("# produced by compare_to_benchmark\nquantity,this_work,paper\nPD,4.02,4.0\nPA,-20.7,-20.7\n")
-    s.mint(source="analyst_lead", kind="data", produced_by="research_toolkit.xspec_utils.compare_to_benchmark", path=csv_path)
+    s.mint(source="analyst_lead", kind="data", produced_by="research_toolkit.xspec_utils.compare_to_benchmark", toolkit_commit=RECORDED_COMMIT, path=csv_path)
     s.mint(source="lib", kind="paper", produced_by="read_paper",
            data="We measure PD = 4.0 ± 0.2 % in the 2-8 keV band.",
            title="Polarized X-rays from Cyg X-1", ids={"arxiv": "2206.09972", "bibcode": "2020A&A...1K"})
@@ -301,7 +302,7 @@ def test_a_readable_receipt_suggests_the_citation_but_grounds_no_typed_number(st
 
 
 def test_a_broken_receipt_the_report_never_cites_is_not_the_models_problem(store):
-    store.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.t.x", data="unrelated 99.9")
+    store.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.t.x", toolkit_commit=RECORDED_COMMIT, data="unrelated 99.9")
     Path(store.get("analyst_lead:r2").path).write_text("tampered")
     assert _problems(_final(), store) == []
 

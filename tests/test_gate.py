@@ -1302,10 +1302,11 @@ def test_the_gate_hides_the_real_worktree_from_its_tests(tmp_path, monkeypatch):
     seen = {}
     real = gate._jailed_pytest
 
-    def capturing(argv, *, junit_path, worktree=None, masked=None, extra_ro=()):
+    def capturing(argv, *, env, junit_path, worktree=None, masked=None, extra_ro=()):
         seen["masked"] = masked
-        seen["argv"] = real(argv, junit_path=junit_path, worktree=worktree, masked=masked, extra_ro=extra_ro)
-        return seen["argv"]
+        seen["argv"], env = real(argv, env=env, junit_path=junit_path, worktree=worktree, masked=masked,
+                                 extra_ro=extra_ro)
+        return seen["argv"], env
 
     monkeypatch.setattr(gate, "_jailed_pytest", capturing)
 
@@ -1775,8 +1776,8 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(gate_module, "_orchestration_config", lambda: {"test_data": {"old": str(old_tree),
                                                                                     "gone": str(tmp_path / "absent")}})
-    monkeypatch.setattr(jail, "wrap", lambda argv, policy: seen.append(policy) or argv)
-    gate_module._jailed_pytest(["python"], junit_path=str(tmp_path / "j" / "junit.xml"), worktree=tmp_path)
+    monkeypatch.setattr(jail, "command", lambda policy, argv, *, env: (seen.append(policy) or argv, env))
+    gate_module._jailed_pytest(["python"], env={}, junit_path=str(tmp_path / "j" / "junit.xml"), worktree=tmp_path)
     assert str(old_tree) in seen[0].ro and str(old_tree) not in seen[0].rw
     assert str(tmp_path / "absent") not in seen[0].ro
     # The workers' side reads the same orchestration.yaml, naming the root: none of it is bound or allowed.
@@ -1795,10 +1796,10 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
     from auto_research.graph.runtime import load_orchestration_config
 
     assert load_orchestration_config().get("test_data") == {"old": str(old_tree)}  # the config is read
-    worker = jail.analysis_policy(label="w", toolkit_root=tmp_path / "tk", writable=(str(tmp_path / "w"),),
-                                  tmp=tmp_path / "t", home=tmp_path / "h")
-    base = jail.policy_from_config()
-    assert str(old_tree) not in (*worker.ro, *worker.rw, *base.ro, *base.rw)
+    read, write = jail.configured_roots(own=(str(tmp_path / "w"),), toolkit=tmp_path / "tk")
+    worker = jail.unit_policy(kind="repl", read=read, write=(*write, str(tmp_path / "w")),
+                              toolkits=(str(tmp_path / "tk"),), tmp=tmp_path / "t", home=tmp_path / "h")
+    assert str(old_tree) not in (*worker.ro, *worker.rw, *read, *write)
     assert old_tree.resolve() not in fs_guard.load_fs_allowlist()
 
 

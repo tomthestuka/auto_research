@@ -6,9 +6,11 @@ onto, how its fast tests are selected) is a field of :class:`ToolkitContract`. T
 from the ``toolkits:`` block of ``orchestration.yaml``, a list holding one toolkit until Phase 3
 step 2 gives units their own (CLAUDE.md §9.5). Code reads these facts through this module only.
 
-The declared name is the trust boundary's input: a receipt is a toolkit result, and so evidence,
-when its producer starts ``<name>.`` of a declared toolkit (``is_toolkit_producer``; the registry
-serves only manifest keys ``<name>.<package>.<tool>``).
+The declared name is the trust boundary's input: a receipt records, when minted, the toolkit whose
+tool produced it (``owner``; the registry serves only manifest keys ``<name>.<package>.<tool>``),
+and it is a toolkit result, and so evidence, when that toolkit is declared in this run's contract
+and the receipt stamps the toolkit commit it ran at (``is_toolkit_receipt``). A resume whose stored
+receipts recorded a toolkit the contract no longer declares is refused (``check_resumed_toolkits``).
 A name that equals or prefixes a producer the harness mints would widen evidence to what a role
 only read (CLAUDE.md §2b), so such a name is refused when the contract is built.
 """
@@ -196,8 +198,81 @@ def reset() -> None:
 
 
 def is_toolkit_producer(produced_by: str) -> bool:
-    """Whether a producer is a tool of a declared toolkit (``provenance.store.is_evidence``)."""
-    return any(contract.owns(produced_by) for contract in toolkits())
+    """Whether a producer is a tool of a declared toolkit."""
+    return owner(produced_by) is not None
+
+
+def owner(produced_by: str) -> str | None:
+    """The name of the declared toolkit whose tool ``produced_by`` is, or None: the name a receipt
+    records at mint time (``Receipt.toolkit``)."""
+    return next((contract.name for contract in toolkits() if contract.owns(produced_by)), None)
+
+
+def is_toolkit_receipt(receipt) -> bool:
+    """Whether a receipt is a toolkit result that grounds (``provenance.store.is_evidence``,
+    CLAUDE.md §9.3.3): produced by a toolkit declared in this run's contract, at a recorded commit.
+    The toolkit is the one the receipt recorded when it was minted (``Receipt.toolkit``); a receipt
+    minted before the field existed is read by its producer's first segment."""
+    if not receipt.toolkit_commit:
+        return False
+    if receipt.toolkit is None:
+        return is_toolkit_producer(receipt.produced_by)
+    return (receipt.produced_by.startswith(f"{receipt.toolkit}.")
+            and any(contract.name == receipt.toolkit for contract in toolkits()))
+
+
+def check_resumed_toolkits(receipts) -> None:
+    """A resume's check, before its preflight: every toolkit the run's stored receipts recorded is
+    declared in the contract the resume runs on. A renamed toolkit would change which stored receipts
+    ground, so such a resume is refused, naming the recorded and the declared names. A contract that
+    does not read is left to the preflight's ``toolkit_contract`` refusal, which records it."""
+    try:
+        declared = sorted(contract.name for contract in toolkits())
+    except ValueError:
+        return
+    recorded = sorted({r.toolkit for r in receipts if r.toolkit is not None} - set(declared))
+    if recorded:
+        raise RuntimeError(
+            f"this run's receipts were minted by toolkit(s) {', '.join(recorded)}, and the configuration "
+            f"declares {', '.join(declared)}; resume it on the configuration it ran on, or start a new run")
+
+
+def check_toolkit_grants() -> None:
+    """Launch-time preflight (no LLM): each toolkit a unit definition names is a toolkit. Its root is
+    a git checkout (a ``.git`` there) whose HEAD commit reads (``provenance.capture.toolkit_commit``,
+    the commit every receipt of its tools stamps), with at least one package holding a non-empty
+    ``TOOL_MANIFEST`` dict literal (read as data). The authoring branch and a clean tree are
+    ``check_toolkit_branch_clean``'s (preflight ``toolkit_branch_clean``), which runs on a checkout."""
+    from auto_research.provenance.capture import toolkit_commit
+    from auto_research.sandbox.registry import manifest_literal
+    from auto_research.units.definitions import load_definitions
+
+    contracts = {contract.name: contract for contract in toolkits()}
+    problems: list[str] = []
+    for definition in load_definitions().values():
+        for name in definition.toolkits:
+            contract = contracts[name]  # a name outside the contract fails the definition's load
+            where = f"unit {definition.name}: toolkit {name} ({contract.root})"
+            if not (contract.root / ".git").exists():
+                problems.append(f"{where} is not a git checkout; point toolkits[].root at the toolkit's "
+                                "repository")
+                continue
+            if toolkit_commit(contract.root) is None:
+                problems.append(f"{where}: its HEAD commit does not read (git rev-parse HEAD); commit "
+                                "the toolkit so its receipts stamp a commit")
+            tools = 0
+            for package in contract.packages():
+                manifest = contract.root / package / "skills" / "__init__.py"
+                try:
+                    literal = manifest_literal(manifest.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    literal = None
+                tools += len(literal or {})
+            if not tools:
+                problems.append(f"{where}: no package matching {contract.package_glob!r} holds a "
+                                "TOOL_MANIFEST with a tool (<package>/skills/__init__.py)")
+    if problems:
+        raise RuntimeError("; ".join(problems))
 
 
 def data_variable(name: str) -> str:

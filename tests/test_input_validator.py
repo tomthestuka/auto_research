@@ -21,6 +21,7 @@ from auto_research.provenance import ReceiptStore
 from auto_research.provenance.refs import argument_source, argument_value, call_arguments
 from auto_research.sandbox.registry import ToolkitRegistry, check_toolkit_manifests, provider_schema
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.toolkit import RECORDED_COMMIT
 
 FIT = "research_toolkit.tk.fit"
 REDUCE = "research_toolkit.tk.reduce"
@@ -59,7 +60,7 @@ def _tool(tmp_path):
 
 def _provider(tmp_path, store, *, source="analyst_worker_0", schema=SCHEMA):
     registry = _FakeRegistry(known={FIT, REDUCE}, mcp=set(), schema=schema)
-    return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path)), cwd=tmp_path / source,
+    return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT), cwd=tmp_path / source,
                                receipts=store, receipt_source=source)
 
 
@@ -180,7 +181,7 @@ def test_a_declared_output_wins_over_the_legacy_figure_name(tmp_path):
         ({"kind": "path"}, lambda r: tmp_path / "w" / "products" / "fn" / r.call_id / "pd.png"),
     ):
         registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"save_path": kind}})
-        tools = SandboxToolProvider(registry, _FakeSandbox(), cwd=tmp_path / "w", receipts=store,
+        tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=tmp_path / "w", receipts=store,
                                     receipt_source="analyst_worker_0")
         out = _run(tools, FIT, {"save_path": "/tmp/pd.pdf"})
         assert not out.is_error, out.text
@@ -202,7 +203,7 @@ def test_a_products_folder_that_cannot_be_made_is_an_error_result_and_makes_noth
     else:
         (work / "products").symlink_to(work / "products")
     registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
-    tools = SandboxToolProvider(registry, _FakeSandbox(), cwd=work)
+    tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=work)
     out = _run(tools, FIT, {})
     assert out.is_error and "products folder could not be made" in out.text, out.text
     assert tools.sandbox.tool_calls == [] and list(outside.iterdir()) == []
@@ -210,7 +211,7 @@ def test_a_products_folder_that_cannot_be_made_is_an_error_result_and_makes_noth
 
 def test_an_output_with_no_working_folder_to_place_it_in_is_never_run(tmp_path):
     registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"o": {"kind": "output", "shape": "folder"}}})
-    tools = SandboxToolProvider(registry, _FakeSandbox(), cwd=None)
+    tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=None)
     out = _run(tools, FIT, {})
     assert out.is_error and "folder the runtime places" in out.text and tools.sandbox.tool_calls == []
 

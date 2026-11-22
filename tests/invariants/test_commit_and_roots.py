@@ -186,7 +186,7 @@ def test_a_co_lead_sharing_the_authors_provider_is_refused_by_the_launchs_prefli
             return {"name": f"{vendor}_m", "provider": vendor, "model": "fake", **extra}
 
         roles = {r: {"members": [member("anthropic")]} for r in sorted(registry.REQUIRED_ROLES)}
-        roles["coder"] = {"members": [member("anthropic", harness="claude_sdk")]}
+        roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
         roles["analyst_colead"] = {"members": [member(colead)]}
         (tmp_path / "models.yaml").write_text(yaml.safe_dump({"roles": roles}), encoding="utf-8")
 

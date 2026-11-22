@@ -31,6 +31,17 @@ MESSAGE_DESCRIPTION = (
     "your next turn if you have stopped."
 )
 
+#: The coder's CI run ([F33], [H13]), identical on both harnesses.
+CI_RUN_DESCRIPTION = (
+    "Run your change's tests on your working tree the way the CI pipeline runs them: twice, in the "
+    "environment your package names, with the data sets and the throwaway store the pipeline "
+    "provides and no network, then the toolkit's earlier fast tests (the regression job), with the "
+    "checks of what each tool your tests call returns and writes. Returns each job's status and "
+    "every failed check. It takes minutes and costs no submission: run it and make it pass before "
+    "you report the work done, and message the lead when a check fails for a reason outside your "
+    "change."
+)
+
 
 async def route_message(
     ask_lead: Callable[..., Awaitable[str]],
@@ -47,7 +58,8 @@ async def route_message(
 
 
 class EscalationServer:
-    """A running Streamable-HTTP MCP endpoint exposing the coder's ``message`` tool.
+    """A running Streamable-HTTP MCP endpoint exposing the coder's ``message`` tool (plus the
+    environment tools with ``env_tools``, and ``run_ci`` with ``ci_run``).
 
     ``url`` and ``token_env`` are what a harness needs: the endpoint to connect to, and the name
     of the environment variable its process will read the bearer token from.
@@ -61,8 +73,10 @@ class EscalationServer:
         host: str = "127.0.0.1",
         token_env: str = "AR_ESCALATION_TOKEN",
         env_tools: Any | None = None,
+        ci_run: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
         self._env_tools = env_tools
+        self._ci_run = ci_run
         self._ask_lead = ask_lead
         self._ask_human = ask_human
         self._host = host
@@ -113,6 +127,13 @@ class EscalationServer:
             @mcp.tool(description=ENV_ACTIVATE_DESCRIPTION)
             async def cand_env_activate(env_id: str = "") -> str:
                 return await tools.activate(env_id or None)
+
+        if self._ci_run is not None:
+            ci_run = self._ci_run
+
+            @mcp.tool(description=CI_RUN_DESCRIPTION)
+            async def run_ci() -> str:
+                return await ci_run()
 
         app = mcp.streamable_http_app()
         return _with_bearer_auth(app, self.token)

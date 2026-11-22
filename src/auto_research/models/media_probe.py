@@ -69,7 +69,7 @@ def _probe_members() -> list[tuple[object, list[str]]]:
     for role in sorted(registry.config.roles):
         for handle in registry.resolve(role).handles:
             config = handle.config
-            if config.harness is not None:
+            if config.runtime != "auto_research":
                 continue
             key = (config.provider, config.model, config.base_url, config.key_env)
             seen.setdefault(key, (handle, []))[1].append(f"{config.name} (role {role})")

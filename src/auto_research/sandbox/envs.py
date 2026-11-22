@@ -546,7 +546,7 @@ def bytecode_cache(environment: Environment, root: Path) -> Path | None:
     import tempfile
     from importlib.util import find_spec
 
-    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, private_tmp, wrap
+    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, command, private_tmp
 
     log = logging.getLogger(__name__)
     try:
@@ -563,10 +563,9 @@ def bytecode_cache(environment: Environment, root: Path) -> Path | None:
         server = Path(find_spec("auto_research.sandbox.builtin_server").origin).read_text(encoding="utf-8")
         policy = JailPolicy(ro=(str(environment.prefix),), rw=(str(staging),), network=False, label="pycache",
                             tmp=str(tmp), home=str(home), home_at=JAIL_HOME_AT)
-        argv = wrap([str(environment.python), "-I", "-X", f"pycache_prefix={staging}", "-c", _SEED_PROGRAM,
-                     server], policy)
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=300,
-                              env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        argv, env = command(policy, [str(environment.python), "-I", "-X", f"pycache_prefix={staging}", "-c",
+                                     _SEED_PROGRAM, server], env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=300, env=env)
         if done.returncode != 0:
             log.warning("no bytecode cache for %s: the seed exited %s: %s", environment.name,
                         done.returncode, done.stderr[-2000:])

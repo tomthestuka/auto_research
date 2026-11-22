@@ -428,8 +428,10 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     names it declares, and a run that bound it anyway issues no unit a key silently."""
     from auto_research.graph import runtime
     from auto_research.store.keys import RunKeys
+    from auto_research.units.definitions import DefinitionError, definition_of
 
     make_store()
+    lead = definition_of("analyst_lead")  # names the default store (reach.stores), loaded before the rename
     path = tmp_path / "config" / "orchestration.yaml"
     config = yaml.safe_load(path.read_text())
     config["stores"][0]["name"] = "other"
@@ -439,8 +441,11 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     assert "(declared: other)" in _check("store_config")
     runtime.bind_run_stores(config, "run-nodefault")
     try:
-        with pytest.raises(RuntimeError, match="include no default store 'db'"):
-            asyncio.run(runtime.issue_unit_keys(RunKeys("run-nodefault"), ["analyst_lead"], None))
+        with pytest.raises(RuntimeError, match="include no store 'db', which analyst_lead's definition"):
+            asyncio.run(runtime.issue_unit_keys(RunKeys("run-nodefault"), {"analyst_lead": lead}, None))
+        # The launch refuses the same configuration earlier, at the definitions (unit_definitions).
+        with pytest.raises(DefinitionError, match=r"reach\.stores: unknown name 'db' \(known: other\)"):
+            definition_of("analyst_lead")
     finally:
         runtime.release_run_stores("run-nodefault")
 

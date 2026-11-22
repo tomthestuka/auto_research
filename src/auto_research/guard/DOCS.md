@@ -14,13 +14,41 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - **No eager imports.** `guard/__init__.py` imports nothing, so each submodule loads only what it
   needs. `guard.report` reads `agents.react`, and `agents` imports the guard back. The cycle stays
   safe because `agents.react` re-exports the moved executors lazily (module `__getattr__`).
-- **The exit guard (`exit.py`, B1).** Three hooks, run by every unit's loop (`loop_hooks.role_hooks`):
-  - `SameBatchRefusal` (`wrap_tool`): a call after an accepted terminal call in its batch is
-    answered and never run.
-  - `TerminalRequired` (`on_stop`): a loop that must file is told how to whenever it stops calling
-    tools. A refusal or a transient still ends the loop.
-  - `Filing` (`on_end`): the filed form goes on the unit and on its turn's outcome; an unfiled end
-    records whether a draft was written.
+- **The turn's exit state (`turn.py`, step 3 T1).** One `TurnState` per unit turn, owned and
+  written by the guard, never by the harness: which terminal call the guard accepted (`accepted`)
+  and how many guarded non-terminal calls are running (`in_flight`; a terminal call is never counted,
+  so a `turn_end` that waits for the others never waits on itself). The guard records an acceptance where it
+  accepts: `execute_turn_end` (a fresh turn) and `ChannelGuard` (a resumed turn's `turn_end`, the
+  filed report standing). `accept` runs the turn's lock first, so the lock and the acceptance are
+  one step; a second acceptance in one turn raises (`RuntimeError`, a wiring fault: the exit rules
+  refuse every call after the first). `AgentRole._react_loop` makes one per loop (a loop nested in a
+  turn, the lead's authoring loop, has its own) and passes it to `loop_hooks.tool_set` (the report
+  tool set and the channel record into it) and `loop_hooks.role_hooks` (the exit hooks read it).
+  This is what lets the exit rules hold behind the tool server's door with no loop object
+  (`tmp_step23.md` rows TS, DR). The harness still keeps its own `ctx.terminal_call` to end its
+  loop; `ParentNotice` and the harness's fault record read that one. It is set only once the whole
+  wrap chain has returned, so a fault raised on the way out of an accepted call records
+  `accepted_then_faulted: false`; the same record then carries the guard's view, `guard_accepted:
+  true` (from `Filing`), so it says the turn's reports were accepted and locked.
+- **The exit guard (`exit.py`, B1; T1).** Two rules over a `TurnState`, callable without a loop:
+  - `refusal(turn, name)`: once `turn` holds an accepted terminal call, a call is answered and never
+    run (the door calls it before dispatch; `NOT_RUN` text unchanged).
+  - `stop_answer(turn, stop)`: a unit that stops calling tools while nothing is accepted is told how
+    to file (`TERMINAL_REQUIRED_NUDGE`); a `refusal` or `transient` stop gets nothing (the driver's
+    "file your report").
+  Three hooks adapt them to the `auto_research` loop (`loop_hooks.role_hooks`), each holding the
+  loop's `TurnState`:
+  - `SameBatchRefusal` (`wrap_tool`): `refusal`, then a non-terminal call counted in `in_flight`
+    while it runs.
+  - `TerminalRequired` (`on_stop`): `stop_answer`.
+  - `Filing` (`on_end`): the filed form (`turn.accepted`) goes on the unit and on its turn's outcome;
+    a filed end with nothing accepted in its state raises (`RuntimeError`, a wiring fault); an
+    unfiled end records whether a draft was written; a failed end after the guard accepted records
+    `guard_accepted: true` (absent otherwise, so every other failure record is unchanged).
+  Importing `guard.exit` still loads `harness.loop` (the hook base classes) and
+  `auto_research.models`; `turn.py` loads nothing of ours, and the two rules need only it and
+  `harness.tools`. `stop_answer`'s `stop` is our `ModelResponse.stop` vocabulary; an SDK's stop event
+  is mapped onto it by the driver.
   The role's own end state (the kept turn dropped after a failure, E12) stays in
   `loop_hooks.RoleEnd`, which subclasses `Filing`.
 - **The report tool set (`report.py`, B1).** No provider declares `write_report`, `edit_report` or
@@ -144,7 +172,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - **Residual for step 3 (B23 review, ruled deferred).** A call's context and call id reach the
   ledger only through the `wrap_tool` hook `agents.loop_hooks.ReceiptLedger`; an MCP tool handler
   running `guard_toolkit_call` needs its own ledger sink for them.
-- `compose(provider, *, free, terminal, validator=None) -> ToolSet` is live: every view re-reads the
+- `compose(provider, *, free, terminal, validator=None, turn=None) -> ToolSet` is live: every view re-reads the
   provider and the surface. `validator` given, `turn_end` runs it in place of the provider kind's,
   and a read-only provider's surface is built with it before any workspace exists. For a provider with no surface (the co-lead, the status monitor, the lead's
   authoring loop, a test double) its definitions equal `provider.tool_definitions()`.
@@ -163,9 +191,17 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   "`<tool>` is not available for this role."
 - `execute_turn_end` validates and warns, then locks and accepts. A refusal names every problem and
   keeps the model in the loop. The lock runs only on acceptance and locks every report of the turn:
-  the result report, and each brief, minted once (`lock_turn_reports`).
-- An accepted `turn_end` is final for its batch (`SameBatchRefusal`). A locked report refuses
-  edits. A resumed turn's report tools are answered by the channel guard.
+  the result report, and each brief, minted once (`lock_turn_reports`). Given the turn's
+  `TurnState`, the acceptance is recorded there and the lock runs inside `TurnState.accept`.
+- An accepted `turn_end` is final for its batch (`exit.refusal` over the turn's `TurnState`, in the
+  loop `SameBatchRefusal`). A locked report refuses edits. A resumed turn's report tools are
+  answered by the channel guard, which records its accepted `turn_end` in the turn's `TurnState`.
+- **The exit rules read only the guard's `TurnState`** (T1): the report tool set and the channel
+  guard write it, the hooks read it; the harness's `LoopContext.terminal_call` is the loop's own.
+  `turn` is optional on `compose`, `execute_turn_end`, `Channel.tool_set` and `loop_hooks.tool_set`
+  only for test helpers that hold a bare provider: left out, nothing is recorded and the lock still
+  runs on acceptance. The production loop always passes one (`_react_loop`); the tool server's door
+  and the driver (rows TS, DR) must pass one, and make it required on their own paths.
 - **Residuals (B1; still open after step 1, they go when the providers dissolve).**
   - `guard.report` depends on private helpers of `agents.react` (`_edit_brief`, `_blocks`,
     `_report_values`, `_figure_problems`, `_draft_outline`, `_shape_notes_for`,
@@ -186,7 +222,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `inputs`, `store`), `toolkit_contract` (`is_toolkit_producer`); inside functions `store.records`
   (`StoreRecordError`, `store_location_problem`), `sandbox.runner` (the tool return's protocol),
   `sources.receipts` (`mint_web_receipt`). No `harness.loop`, `models` or `agents` import.
-- Depended on by: `agents/loop_hooks.py` (`tool_set`, `role_hooks`, `RoleEnd`); `agents/react.py`
+- Depended on by: `agents/loop_hooks.py` (`tool_set`, `role_hooks`, `RoleEnd`); `agents/roles.py`
+  (`TurnState`, one per `_react_loop`); `agents/react.py`
   (lazy re-exports; the providers route calls through `receipts`); `agents/paper_tools.py`,
   `agents/librarian_tools.py` (`paper_receipt`, `mint_page`), `agents/roles.py` and `guard/report.py`
   (`mint_brief`, through `agents.react`'s re-export); tests.
@@ -223,22 +260,38 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - `async hash_inputs(scope, args, outputs=())`, `async bracket(scope, call, declared=(), given=())`,
   `async guard_toolkit_call(backend, name, arguments, scope)`.
 
+`guard/turn.py` (T1):
+- `TurnState(accepted=None, in_flight=0)` — a mutable dataclass, one per unit turn.
+  - `accepted: tuple[str, dict] | None` — `(name, arguments)` of the terminal call the guard
+    accepted.
+  - `in_flight: int` — guarded non-terminal calls running now (counted by their caller with
+    `running()`; a terminal call is never counted).
+  - `accept(name, arguments, lock=None)` — runs `lock`, then records `(name, dict(arguments))`;
+    raises `RuntimeError` when the turn already holds an acceptance.
+  - `running()` — a context manager counting one non-terminal call in `in_flight`.
+
 `guard/exit.py`:
 - `TERMINAL_REQUIRED_NUDGE` — the text a loop that must file reads when it stops calling tools.
-- `SameBatchRefusal()` — `wrap_tool`: after `ctx.terminal_call` is set, answers
-  "`<name>` was not run: your turn already ended with an accepted `<terminal>`, and the report it
-  accepted stands." (`is_error`); the fixed phrase is the constant `NOT_RUN`.
-- `TerminalRequired()` — `on_stop(ctx, response)`: `None` for a `refusal`/`transient` stop, else
-  the nudge.
-- `Filing(role, provider, outcome)` — `on_end`: `filed` sets `role.last_filed_form` and
-  `outcome.filed_form` to the accepted terminal call. `unfiled` returns
-  `{"unfiled_draft": bool}`, read from `provider.report_workspace.written_report`, or else
-  `provider.written_report`.
+- `NOT_RUN` — the refusal's fixed phrase (read by the live red cells and the oracle).
+- `refusal(turn, name) -> ToolOutcome | None` — with `turn.accepted` set, "`<name>` was not run:
+  your turn already ended with an accepted `<terminal>`, and the report it accepted stands."
+  (`is_error`); `None` while nothing is accepted.
+- `stop_answer(turn, stop) -> str | None` — the nudge while nothing is accepted and `stop` is not
+  `refusal`/`transient`; else `None`.
+- `SameBatchRefusal(turn)` — `wrap_tool`: `refusal(turn, name)`, else the call run inside
+  `turn.running()` (a call whose tool is flagged `terminal` runs uncounted).
+- `TerminalRequired(turn)` — `on_stop(ctx, response)`: `stop_answer(turn, response.stop)`.
+- `Filing(role, provider, outcome, turn)` — `on_end`: `filed` sets `role.last_filed_form` and
+  `outcome.filed_form` to `turn.accepted` (raises `RuntimeError` when it is `None`). `unfiled`
+  returns `{"unfiled_draft": bool}`, read from `provider.report_workspace.written_report`, or else
+  `provider.written_report`. `failed` returns `{"guard_accepted": True}` when `turn.accepted` is set,
+  else nothing.
 
 `guard/report.py`:
 - `REPORT_TOOLS` — `{"edit_report", "write_report", "turn_end"}`.
-- `execute_turn_end(validator, arguments, warnings=None, lock=None) -> ToolOutcome` — moved from
-  `agents/react.py` unchanged.
+- `execute_turn_end(validator, arguments, warnings=None, lock=None, turn=None) -> ToolOutcome` —
+  moved from `agents/react.py`; `turn` given, an acceptance is `turn.accept("turn_end", arguments,
+  lock)` (T1), else `lock()`.
 - `execute_edit_report(workspace, arguments, tool="edit_report") -> ToolOutcome`,
   `execute_write_report(workspace, arguments)` — the shared editor over a `ReportWorkspace`, moved
   unchanged; a `report` other than `result` edits that brief (`react._edit_brief`).
@@ -260,9 +313,9 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   with `validator`, else with `turn_end_validator` plus `turn_brief_problems`; lock with its
   receipts and source), the librarian's (`LibrarianToolProvider`'s own editor and lock, `validator`
   or its `turn_problems`); `None` otherwise.
-- `compose(provider, *, free=frozenset(), terminal=frozenset(), validator=None) -> ToolSet` — see
-  Interfaces; `free` and `terminal` name the flagged tools, report tools included, as the caller
-  passes them.
+- `compose(provider, *, free=frozenset(), terminal=frozenset(), validator=None, turn=None) -> ToolSet`
+  — see Interfaces; `free` and `terminal` name the flagged tools, report tools included, as the
+  caller passes them; `turn` is the loop's `TurnState`, where `turn_end` records its acceptance.
 - `COPY_AFTER`; `write_report_copies(provider) -> Path | None` — the report text copies
   (Architecture).
 
@@ -276,12 +329,14 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   seat: `pending()` the seats it resumed still in their turn, `note_human(direction, text)` its
   exchange with the human (C4), `receipt_source()` / `reply_dir()` / `model()` read at each send.
 - `CoderLink(session, declared, no_session_text)` — frozen; the lead's coder as callables.
-- `Channel(seat, *, coder=None, resumed=False, declared=None)` — `tool_set(...)` (see
-  Architecture), `definitions()` (the composed set's definitions now; kept with a filed turn),
+- `Channel(seat, *, coder=None, resumed=False, declared=None)` — `tool_set(base, *, provider,
+  free, terminal, turn=None)` (see Architecture; `turn`, the loop's `TurnState`, kept as
+  `Channel.turn`), `definitions()` (the composed set's definitions now; kept with a filed turn),
   `hook`, and the tools' executors `message` (`to="coder"`: the lead's send to its coder, refused
   in a resumed turn or without the coder declared), `list_peers` (names the coder only in the
   lead's own authoring turn, never in a resumed one), `view_receipt`, `wait_for_reply`.
-- `ChannelGuard(channel)` — the `wrap_tool` hook (see Architecture).
+- `ChannelGuard(channel)` — the `wrap_tool` hook (see Architecture); a resumed turn's `turn_end` it
+  answers is recorded with `channel.turn.accept("turn_end", arguments)` (T1).
 - `LINK_CALLS` (`author_chain`, `submit_for_review`, `respond_to_review`); `link_tags(provider) ->
   dict` (Architecture).
 - `Inbox(role, outcome)`, `CoderEvent(provider)`, `coder_event(provider)`, `ParentNotice(role)` —
@@ -309,3 +364,13 @@ Compacted 2026-11-21 (D1); detail in git history.
   its definition; no role installs state on a configured provider; each seat's declared set pinned by
   sha256. `exit.NOT_RUN`: the same-batch refusal's fixed phrase as a constant (wording unchanged), read
   by the live red cells' verdict (`tests/live_red.py`).
+- 2026-11-22 — Phase 3 step 3, T1: `guard/turn.py` `TurnState`, the guard's own record of a unit turn
+  (the accepted terminal call, calls in flight), written where `turn_end` is accepted
+  (`execute_turn_end`, `ChannelGuard` for a resumed turn) with the lock inside `accept`; `exit.refusal`
+  and `exit.stop_answer` read it with no loop object (the door's and the driver's rules); the hooks
+  `SameBatchRefusal(turn)`, `TerminalRequired(turn)`, `Filing(..., turn)` are thin adapters; one state
+  per `_react_loop`, passed through `loop_hooks.tool_set`/`role_hooks`. Refusal texts, definitions and
+  the B23 parity unchanged.
+- 2026-11-22 — T1 review fixes: `in_flight` excludes terminal calls; a failed end after the guard
+  accepted carries `guard_accepted: true` in the fault record (`Filing`, also through `RoleEnd`); `turn`
+  optional only for test helpers (TS/DR pass one); import footprint of `guard.exit` stated.

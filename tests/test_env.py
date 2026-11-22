@@ -99,7 +99,7 @@ roles:
     members:
       - name: deepseek_v4_pro
         provider: deepseek
-        harness: codex
+        harness: openai-codex
         model: deepseek-v4-pro
         base_url: https://api.deepseek.com/
         key_env: DEEPSEEK_API_KEY
@@ -120,7 +120,7 @@ roles:
     members:
       - name: deepseek_v4_pro
         provider: deepseek
-        harness: codex
+        harness: openai-codex
         model: deepseek-v4-pro
         key_env: DEEPSEEK_API_KEY
 """
@@ -183,7 +183,7 @@ roles:
     members:
       - name: qwen_token_plan
         provider: dashscope
-        harness: codex
+        harness: openai-codex
         model: qwen3.7-plus
         key_env: DASHSCOPE_TOKEN_PLAN_KEY
 """
@@ -242,7 +242,7 @@ def test_the_coder_harness_derives_the_same_variable_as_the_launch_check():
 
     member = RoleModelConfig(
         name="m", provider="deepseek", model="deepseek-v4-flash",
-        harness="codex", base_url="https://api.deepseek.com/",
+        harness="openai-codex", base_url="https://api.deepseek.com/",
     )
     backend = CodexBackend(
         member=member, worktree=Path("/tmp/wt"), system_prompt="p",

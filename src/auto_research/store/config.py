@@ -65,23 +65,6 @@ class AdminEnv(BaseModel):
         return {field: os.environ[name] for field, name in self.model_dump().items()}
 
 
-class StoreRoles(BaseModel):
-    """Which store role each unit holds, until unit definitions name it (Phase 3 step 3): a unit whose
-    name matches a ``producer`` pattern (``fnmatch``) is a producer, every other unit a reader."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    producer: tuple[str, ...] = Field(("analyst_worker_*",),
-                                      description="Unit name patterns holding the producer role.")
-
-    @field_validator("producer")
-    @classmethod
-    def _patterns(cls, patterns: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not p.strip() for p in patterns):
-            raise ValueError("a producer pattern is empty")
-        return patterns
-
-
 class _Store(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -91,14 +74,6 @@ class _Store(BaseModel):
         (), description="Buckets holding synthetic data (a subset of `buckets`): a result that read an "
                         "object there is marked synthetic (`store.records`).")
     admin_env: AdminEnv
-    roles: StoreRoles = Field(default_factory=StoreRoles, description="Which units are producers.")
-
-    def role_of(self, unit: str) -> str:
-        """The store role ``unit`` holds: ``producer`` when a ``roles.producer`` pattern matches it,
-        else ``reader``."""
-        from fnmatch import fnmatchcase
-
-        return "producer" if any(fnmatchcase(unit, p) for p in self.roles.producer) else "reader"
 
     @field_validator("name")
     @classmethod

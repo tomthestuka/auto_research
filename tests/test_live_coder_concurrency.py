@@ -117,7 +117,7 @@ async def _one_session(index: int) -> dict[str, Any]:
     from tests.test_live_coder_matrix import _make_backend
 
     class _Leg:
-        harness = "codex"
+        harness = "openai-codex"
         provider = "deepseek"
         model = _coder_member().model
 

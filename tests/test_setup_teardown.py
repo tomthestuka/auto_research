@@ -16,6 +16,7 @@ import contextlib
 import pytest
 
 from tests.test_react_ceiling import _hermetic_run, _ledger
+from tests.seats import no_call_lead
 
 
 class _Connector:
@@ -88,7 +89,8 @@ def _worker():
 
 def _assert_each_unit_ends_last(events: list[dict], units: set[str]) -> None:
     """Each of ``units`` opened once on the ledger (``unit.spawn``) and ended once (``unit.end``), and
-    its end is its last event: nothing it did follows it (CLAUDE.md §9.7)."""
+    its end is its last event: nothing it did follows it (CLAUDE.md §9.7). ``units`` names every real
+    unit the run was given (the lead is one: ``tests.seats.no_call_lead``)."""
     opened = {e["actor"] for e in events if e["event"] == "unit.spawn"}
     assert opened == units, opened
     for unit in units:
@@ -116,7 +118,7 @@ def _run(tmp_path, order, worker=None, **options):
     worker = worker or _worker()
     return asyncio.run(asyncio.wait_for(run_research(
         ResearchRequest(question="q"), reviewer=Never(), io_agent=Never(), retrieval=None,
-        workers=[worker], lead=object(), consensus=Never(), max_iterations=1, chatter=10,
+        workers=[worker], lead=no_call_lead(), consensus=Never(), max_iterations=1, chatter=10,
         monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
         human_handler=_Connector(order), install_signal_handlers=True, **options,
     ), timeout=60))
@@ -145,7 +147,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     assert "run.start" in names and names[-2:] == ["run.error", "run.summary"]
     (error,) = [e for e in _ledger(tmp_path) if e["event"] == "run.error"]
     assert "the graph did not build" in error["data"]["error"]
-    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0"})
+    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead"})
     assert names.index("unit.end") < names.index("run.error")
 
 
@@ -204,7 +206,7 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     assert order == ["sandbox.start", "signals", "sandbox", "mcp", "connector", "checkpointer"]
     # The run's error path: the unit ends once, before the run's closing record.
     events = _ledger(tmp_path)
-    _assert_each_unit_ends_last(events, {"analyst_worker_0"})
+    _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead"})
     names = [e["event"] for e in events]
     assert names.index("unit.end") < names.index("run.error") and names[-1] == "run.summary"
 
@@ -273,10 +275,10 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.interrupted" in names and "run.summary" in names and "run.error" not in names
     # The stop's cleanup ends the unit after its seats are interrupted, before the run's record.
-    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0"})
-    assert names.index("unit.end") < names.index("run.interrupted")
-    (end,) = [e for e in _ledger(tmp_path) if e["event"] == "unit.end"]
-    assert end["data"]["reason"] == "the run was stopped"
+    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead"})
+    assert max(i for i, n in enumerate(names) if n == "unit.end") < names.index("run.interrupted")
+    ends = [e for e in _ledger(tmp_path) if e["event"] == "unit.end"]
+    assert len(ends) == 2 and {end["data"]["reason"] for end in ends} == {"the run was stopped"}
 
 
 def test_a_close_that_raises_is_recorded_and_the_setups_error_stands(tmp_path, monkeypatch):

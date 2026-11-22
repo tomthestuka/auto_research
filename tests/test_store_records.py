@@ -28,6 +28,7 @@ from auto_research.store.config import RemoteStore
 from auto_research.store.records import StoreRecords, parse_access_line, writable_area
 from tests.test_sandbox import _FakeSandbox
 from tests.test_store_servers import _no_dotenv, make_store  # noqa: F401 — fixtures
+from tests.fixtures.toolkit import RECORDED_COMMIT, commit_root
 
 pytestmark = pytest.mark.skipif(
     not all(__import__("shutil").which(b) for b in ("versitygw", "initdb", "pg_ctl")),
@@ -68,7 +69,7 @@ def _toolkit(root):
     (pkg / "skills").mkdir(parents=True)
     (pkg / "skills" / "__init__.py").write_text(f"TOOL_MANIFEST = {MANIFEST!r}\n")
     (pkg / "__init__.py").write_text("from demo_utils.skills import TOOL_MANIFEST\n")
-    return root
+    return commit_root(root)  # a checkout: each call's receipts stamp its commit
 
 
 def _client(store, key, secret):
@@ -322,11 +323,11 @@ def test_a_read_whose_bytes_differ_from_what_its_writer_recorded_is_not_linked(t
     assert store.object_writer("db", "data", "k/a.dat", "V1").handle == writer.handle
     same = written.model_copy()
     linked = receipt_call(store, source=UNIT, produced_by=READ, args={}, text="read", failed=False,
-                          reads=[InputFile(object=same, sha256=same.sha256, basis="object")]).result
+                          reads=[InputFile(object=same, sha256=same.sha256, basis="object")], commit=RECORDED_COMMIT).result
     assert linked.parents == [writer.handle] and linked.flags == []
     changed = written.model_copy(update={"sha256": "b" * 64})
     out = receipt_call(store, source=UNIT, produced_by=READ, args={}, text="read", failed=False,
-                       reads=[InputFile(object=changed, sha256=changed.sha256, basis="object")])
+                       reads=[InputFile(object=changed, sha256=changed.sha256, basis="object")], commit=RECORDED_COMMIT)
     assert out.result.parents == [] and out.result.flags == ["unverified"]
     assert any("differs from what" in note and writer.handle in note for note in out.notes)
 

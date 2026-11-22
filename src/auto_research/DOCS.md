@@ -106,6 +106,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   the analysts as missing tools and nothing else),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
+  `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: each toolkit a definition names
+  is a git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`; the
+  failure names the unit, the toolkit and what is wrong; branch and clean tree are
+  `toolkit_branch_clean`'s),
   `env.check_human_envs` (each `human_envs` prefix has a Python; every toolkit definition's `base`
   is declared), `check_private_variables` (each declared private variable is set, with its
   separator, by the default environment's activation, read back by `runner.analysis_activation_env`),
@@ -118,8 +122,12 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (a list of exactly one
   until Phase 3 step 2). Code reads the toolkit root, package glob, template package, authoring
   branch, fast-test selection and the declared name through it only. The declared name decides
-  evidence (`is_toolkit_producer`, used by `provenance.store.is_evidence`): a producer
-  `<name>.<package>.<tool>` of a declared toolkit is a toolkit result. A name that is no identifier,
+  evidence (`is_toolkit_receipt`, used by `provenance.store.is_evidence`, Phase 3 step 2): a receipt
+  records the toolkit whose tool minted it (`owner`, `Receipt.toolkit`), and it is a toolkit result
+  when that toolkit is declared in this run's contract and the receipt stamps a toolkit commit (a
+  receipt minted before the field is read by its producer's first segment). The check is run-wide; a
+  resume whose stored receipts recorded a toolkit the contract no longer declares is refused
+  (`check_resumed_toolkits`, called by `run_research` before the preflight). A name that is no identifier,
   or equals or prefixes a harness producer (`provenance.store.HARNESS_PRODUCERS`), is refused when
   the contract is built, so no configuration widens evidence to what a role only read (§2b).
 
@@ -263,7 +271,16 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   Raises `ValueError` when the block is absent or holds other than one entry, a `ValidationError` on
   a bad field. `toolkit(config=None)` — the one entry. `bind(config)` — bind a configuration held as
   data; `reset()` — unbind (tests: `tests/conftest.py` resets around every test).
-  `is_toolkit_producer(produced_by) -> bool`. `RESERVED_FOLDER = "envs"`: `package_glob` may not
+  `is_toolkit_producer(produced_by) -> bool`; `owner(produced_by) -> str | None` (the declared
+  toolkit whose tool it is: what `capture.receipt_call` records as `Receipt.toolkit`);
+  `is_toolkit_receipt(receipt) -> bool` (a recorded toolkit commit, and the recorded toolkit declared
+  with the producer inside it, or, unrecorded, `is_toolkit_producer`; since `owner` is the producer's
+  first segment, the recorded name never changes the outcome); `check_resumed_toolkits(receipts)`
+  (raises `RuntimeError` naming the recorded and the declared names when a stored receipt recorded a
+  toolkit this contract does not declare; a contract that does not read is left to preflight
+  `toolkit_contract`; `run_research` records a refusal as `run.resume.refused` and raises it as the
+  launch's `PreflightError`); `check_toolkit_grants()` (launch check `toolkit_grants`).
+  `RESERVED_FOLDER = "envs"`: `package_glob` may not
   match it, nor be `*`, contain `**` or `/`; package and toolkit names are ASCII identifiers.
   `harness_names() -> frozenset[str]` — the names a toolkit may not take.
   `check_toolkit_contract()` — the launch check (registered as `toolkit_contract`).
@@ -285,3 +302,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   notice (main's ruling 1).
 - 2026-11-21 — Phase 3 step 1: preflight `unit_definitions` (C2); the module table gains `harness`,
   `guard`, `units`, `provenance`, `report`, `toolkit_contract`, `run_control` (D1).
+- 2026-11-22 — Phase 3 step 2 (S2): preflight `toolkit_grants` (`check_toolkit_grants`); the
+  evidence predicate reads the receipt's recorded toolkit and requires a recorded toolkit commit
+  (`owner`, `is_toolkit_receipt`); `check_resumed_toolkits` refuses a resume under a renamed toolkit
+  (main's rulings: run-wide check, single-toolkit limit kept, multi-toolkit wiring moved to step 3).

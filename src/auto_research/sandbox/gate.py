@@ -65,7 +65,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import yaml
 
@@ -1396,6 +1396,7 @@ async def _default_test_runner(
     worktree: Path, test_paths: list[str], *, timeout_s: int = 900,
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
+    runner: Any | None = None,
 ) -> dict:
     """Run the worktree's tests twice and compare **per-test outcomes** for determinism.
 
@@ -1521,18 +1522,20 @@ async def _default_test_runner(
         # real local input. Verified against all 30 existing Layer-B suites before being turned on.
         # A run with a store sees its socket folder, read-only, and nothing else of it.
         run_env = {**run_env, "PYTHONNOUSERSITE": "1"}
-        argv = _jailed_pytest(argv, junit_path=junit_path, worktree=worktree, masked=masked,
-                              extra_ro=(*extra_ro, *((str(ci_store.socket_dir),) if ci_store is not None else ())))
         # Its own folder for each declared private variable (F23), shared by both runs like the
         # private /tmp. In an environment, the launcher puts the kept part back after the activation
         # (an activation may point the variable at the real home's folder, F23).
         private = _gate_private_tmp(junit_path)
         run_env, _ = private_folders(run_env, private_variables(cfg), at="/tmp", create=private, alone=True)
+        argv, run_env = _jailed_pytest(
+            argv, env=run_env, junit_path=junit_path, worktree=worktree, masked=masked,
+            extra_ro=(*extra_ro, *((str(ci_store.socket_dir),) if ci_store is not None else ())))
         # One pytest scratch folder for both runs, which pytest wipes when each run starts: run 1's
         # scratch is gone before run 2, whatever TMPDIR says.
         argv = [*argv, "--basetemp=/tmp/pytest-gate"]
         try:
-            proc = subprocess.run(
+            # ``runner``: a ``StoppableRunner`` whose stop kills the run (the coder's run_ci), else as is.
+            proc = (runner or subprocess.run)(
                 argv,
                 cwd=str(worktree), capture_output=True, text=True, env=run_env, timeout=timeout_s,
             )
@@ -1689,11 +1692,12 @@ def _gate_private_tmp(junit_path: str) -> Path:
 
 
 def _jailed_pytest(
-    argv: list[str], *, junit_path: str, worktree: Path | None = None, masked: Path | None = None,
-    extra_ro: tuple[str, ...] = (),
-) -> list[str]:
-    """Wrap the Layer-B pytest invocation in the OS jail, network denied. ``extra_ro``: the
-    environment's prefix and activation, and a run's throwaway store's socket folder.
+    argv: list[str], *, env: dict[str, str], junit_path: str, worktree: Path | None = None,
+    masked: Path | None = None, extra_ro: tuple[str, ...] = (),
+) -> tuple[list[str], dict[str, str]]:
+    """The Layer-B pytest invocation in the OS jail, network denied, and ``env`` as its whole
+    environment (``jail.command``). ``extra_ro``: the environment's prefix and activation, and a
+    run's throwaway store's socket folder.
 
     The JUnit report is written to a throwaway directory outside the worktree, so that directory
     has to be writable inside the jail too — otherwise the run succeeds and its outcome map comes
@@ -1701,9 +1705,10 @@ def _jailed_pytest(
     is bound writable explicitly: a benchmark trial's tree lives under the host ``/tmp``, which the
     private ``/tmp`` below no longer exposes.
     """
-    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, policy_from_config, wrap
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy
 
-    base = policy_from_config(network=False, label="gate")
+    software, _ = jail.configured_roots()
     # Its own home, inside the JUnit temporary folder and removed with it: a shared one let a
     # coder-written test leave a `.pth` or an `Xspec.init` for every later gate (F22 review).
     home = Path(junit_path).parent / "home"
@@ -1718,7 +1723,7 @@ def _jailed_pytest(
     # use: a human base, the externals), never a writable one (the runs' folders, the toolkit
     # checkout); data reaches the tests only as a declared data set or the run's throwaway store.
     others = tuple(
-        e for e in base.ro
+        e for e in software
         if Path(e).resolve() != host_tmp and (tree is None or Path(e).resolve() != tree)
     )
     # The data sets the toolkit's `data` tests read, for this run only (never the workers' allow-list):
@@ -1736,7 +1741,7 @@ def _jailed_pytest(
         # import an unjudged file from it by absolute path (B3c-1 review 5).
         masked=(str(masked),) if masked is not None else (),
     )
-    return wrap(argv, policy)
+    return jail.command(policy, argv, env=env)
 
 
 def _junit_failures(junit_path: Path) -> dict[str, str]:
@@ -1972,14 +1977,7 @@ async def run_gate(
 
     watched = None
     if test_runner is None:
-        # Bind the per-package timeout into the default runner only; an injected runner keeps
-        # its (worktree, test_paths) signature untouched. Derived from the touched changeset
-        # (like every other check), so it no longer depends on the brief's advisory field.
-        watched = returns.watched_tools(worktree, targets, partial(_head_file, worktree))
-        test_runner = partial(
-            _default_test_runner, timeout_s=_gate_test_timeout(worktree, targets), masked=worktree,
-            returns_tools=watched, validation=list(tool_spec.validation_data),
-        )
+        test_runner, watched = _default_runner(worktree, targets, tool_spec)
 
     layer_a: list[CheckResult] = []
     findings: list[CheckResult] = []
@@ -2057,21 +2055,7 @@ async def run_gate(
     skipped: dict[str, str] = {}  # job -> why it did not run
     structural_ok = all(c.passed for c in structural)
     if structural_ok:
-        test_paths = sorted(str(p.relative_to(worktree)) for p in targets if _TEST_RE.search(str(p)))
-        export_root = Path(tempfile.mkdtemp(prefix="gate-export-"))
-        try:
-            export = export_root / worktree.name
-            try:
-                _export_judged(worktree, manifest, export, base=base)
-            except (ValueError, OSError, UnicodeError, subprocess.SubprocessError) as exc:
-                outcome = {"results": [CheckResult(
-                    name="layer_b.export", layer="B", passed=False,
-                    detail=f"the judged files could not be exported for the tests: {exc}",
-                )], "deterministic": True}
-            else:
-                outcome = await _run_layer_b(test_runner, export, test_paths, watched=watched)
-        finally:
-            shutil.rmtree(export_root, ignore_errors=True)
+        outcome = await _judged_tests(worktree, targets, manifest, base, test_runner, watched)
         # What is judged is what was scanned: a test that writes into the worktree would change
         # the changeset after the scans ([G3]).
         after = changeset_manifest(worktree)
@@ -2117,6 +2101,121 @@ async def run_gate(
         reason=reason, report_hash=_report_hash(layer_a, layer_b), manifest=manifest, base=base,
         infrastructure="" if not infra else "recurring" if INFRA_REAL_STORE in infra else "passing",
     )
+
+
+def _default_runner(worktree: Path, targets: dict[Path, set[int] | None],
+                    tool_spec: ToolSpec, runner: Any | None = None) -> tuple[TestRunner, dict]:
+    """The gate's own test runner for this changeset, and the tools its return recorder watches.
+    The per-package timeout is bound into the default runner only; an injected runner keeps its
+    (worktree, test_paths) signature untouched. Derived from the touched changeset (like every other
+    check), so it does not depend on the brief's advisory field. ``runner``: a ``StoppableRunner`` the
+    pytest runs go through (the coder's run_ci), so a stop kills them."""
+    watched = returns.watched_tools(worktree, targets, partial(_head_file, worktree))
+    return partial(
+        _default_test_runner, timeout_s=_gate_test_timeout(worktree, targets), masked=worktree,
+        returns_tools=watched, validation=list(tool_spec.validation_data),
+        **({"runner": runner} if runner is not None else {}),
+    ), watched
+
+
+async def _judged_tests(worktree: Path, targets: dict[Path, set[int] | None], manifest: dict[str, str],
+                        base: str, test_runner: TestRunner, watched: dict | None) -> dict:
+    """Layer B on an export of the judged files (``manifest`` at ``base``), the worktree hidden: the
+    change's tests, per environment, and with the default runner the earlier fast tests."""
+    test_paths = sorted(str(p.relative_to(worktree)) for p in targets if _TEST_RE.search(str(p)))
+    export_root = Path(tempfile.mkdtemp(prefix="gate-export-"))
+    try:
+        export = export_root / worktree.name
+        try:
+            _export_judged(worktree, manifest, export, base=base)
+        except (ValueError, OSError, UnicodeError, subprocess.SubprocessError) as exc:
+            return {"results": [CheckResult(
+                name="layer_b.export", layer="B", passed=False,
+                detail=f"the judged files could not be exported for the tests: {exc}",
+            )], "deterministic": True}
+        return await _run_layer_b(test_runner, export, test_paths, watched=watched)
+    finally:
+        shutil.rmtree(export_root, ignore_errors=True)
+
+
+class CiTestRun(NamedTuple):
+    """What :func:`run_tests_job` reports: ``passed``, the ``tests`` and ``regression`` jobs, and the
+    checks those test runs computed (theirs, the return checks, and an environment that did not
+    build for them)."""
+
+    passed: bool
+    jobs: list[GateJob]
+    checks: list[CheckResult]
+
+
+class CiStopped(Exception):
+    """A :func:`run_tests_job` run its runner's stop ended before it finished."""
+
+
+#: The jobs :func:`run_tests_job` runs.
+TEST_JOBS = ("tests", "regression")
+
+
+def _computed_by_the_test_runs(name: str) -> bool:
+    """A check the test runs themselves compute: the tests and regression jobs', the return checks
+    (``layer_b.returns*``: what each tool the tests call returned and wrote, the minting job's runtime
+    half) and an environment built for the runs (``layer_b.env.*``). Never a scan or a structural check."""
+    return _job_of(name) in TEST_JOBS or name.startswith(("layer_b.returns", "layer_b.env."))
+
+
+async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | None = None) -> CiTestRun:
+    """The CI pipeline's ``tests`` and ``regression`` jobs on ``worktree``, run by the code
+    :func:`run_gate` runs (:func:`_default_runner`, :func:`_judged_tests`): the change's tests twice,
+    each package's in the environment it names, the data sets and the throwaway store, no network,
+    then the toolkit's earlier fast tests; reported with every check those runs compute
+    (:func:`_computed_by_the_test_runs`). The coder's ``run_ci`` ([F33], [H13]); no scan, no
+    structural and no change-scope check runs here. ``passed``: the tests job passed, the regression
+    job did not fail and every reported check passed.
+
+    ``runner`` (an ``env_build.StoppableRunner``): its stop kills the pytest runs it starts, and a
+    watch cancels this run so an environment build ends through the gate's own cancel handler
+    (:func:`_gate_environment`); the run then raises :class:`CiStopped`."""
+    worktree = Path(worktree)
+    task = asyncio.current_task()
+
+    async def watch() -> None:
+        while not (runner is not None and runner.stopped):
+            await asyncio.sleep(0.2)
+        task.cancel()
+
+    watcher = asyncio.ensure_future(watch()) if runner is not None else None
+    try:
+        targets = collect_targets(worktree)
+        test_runner, watched = _default_runner(worktree, targets, tool_spec, runner)
+        outcome = await _judged_tests(worktree, targets, changeset_manifest(worktree),
+                                      _git(worktree, "rev-parse", "HEAD").strip(), test_runner, watched)
+    except (asyncio.CancelledError, Exception):
+        if runner is not None and runner.stopped:
+            raise CiStopped("the run was stopped") from None
+        raise
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+    determinism = CheckResult(name="determinism", layer="A", passed=bool(outcome.get("deterministic", True)),
+                              detail=outcome.get("determinism_detail", ""))
+    checks = [c for c in (determinism, *outcome.get("results", [])) if _computed_by_the_test_runs(c.name)]
+    jobs = [j for j in _pipeline([], checks, {}) if j.name in TEST_JOBS]
+    passed = (all(j.status != "fail" for j in jobs) and any(j.name == "tests" and j.status == "pass" for j in jobs)
+              and all(c.passed for c in checks))
+    return CiTestRun(passed, jobs, checks)
+
+
+def ci_run_limit_s(worktree: Path) -> int:
+    """The longest :func:`run_tests_job` the configuration allows, in seconds, for a harness's tool-call
+    limit: an environment build (``env_build.build``'s limit) and three pytest runs of the configured
+    per-run limit (:func:`_gate_test_timeout` before any package is touched: the change's two runs,
+    and the regression run as the margin)."""
+    import inspect
+
+    from auto_research.sandbox.env_build import build
+
+    return (int(inspect.signature(build).parameters["timeout_s"].default)
+            + 3 * _gate_test_timeout(Path(worktree), {}))
 
 
 async def _run_layer_b(

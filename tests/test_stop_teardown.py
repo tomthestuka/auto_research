@@ -16,6 +16,7 @@ import pytest
 from auto_research.run_control import UserInterruptionError
 from tests.test_hitl import _FakeTGApp, _tg_update
 from tests.test_react_ceiling import _hermetic_run
+from tests.seats import no_call_lead
 
 
 def _children() -> set[int]:
@@ -90,7 +91,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
         try:
             await run_research(
                 ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-                retrieval=None, workers=[], lead=object(), consensus=Consensus(),
+                retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
                 max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
                 report_formats=[], human_handler=handler,
             )
@@ -370,7 +371,7 @@ def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, mo
     with pytest.raises(UserInterruptionError):
         asyncio.run(asyncio.wait_for(run_research(
             ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-            retrieval=None, workers=[], lead=object(), consensus=Consensus(),
+            retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
             max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
             report_formats=[], human_handler=handler,
         ), timeout=30))
@@ -422,7 +423,7 @@ def test_a_finished_run_closes_the_sessions_left_open(tmp_path, monkeypatch):
 
     asyncio.run(asyncio.wait_for(run_research(
         ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-        retrieval=None, workers=[], lead=object(), consensus=Consensus(), max_iterations=1,
+        retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(), max_iterations=1,
         chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
     ), timeout=30))
     assert closed == ["published", "left", "stuck"]
@@ -533,7 +534,7 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
     def run():
         return run_research(
             ResearchRequest(question="q"), reviewer=reviewer, io_agent=_Librarian(),
-            retrieval=None, workers=[], lead=object(), consensus=Consensus(),
+            retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
             max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
             report_formats=[], human_handler=connector,
         )
@@ -575,11 +576,11 @@ def test_an_outer_cancel_mid_turn_runs_the_whole_teardown_then_ends_cancelled(tm
         task.result()
     assert seen["cancelling"] == 0  # spent, as a stop's is; the one CancelledError carries it
     assert seen.get("cleanup_awaited") is True
-    # The reviewer unit opened once and ended once, its end its last event (§9.7).
+    # The reviewer and the lead units each opened once and ended once, the end its last event (§9.7).
     from tests.test_setup_teardown import _assert_each_unit_ends_last
 
     events = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
-    _assert_each_unit_ends_last(events, {"reviewer"})
+    _assert_each_unit_ends_last(events, {"reviewer", "analyst_lead"})
 
 
 def test_a_callers_timeout_around_the_run_still_raises_timeout_error(tmp_path, monkeypatch):

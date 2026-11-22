@@ -492,8 +492,8 @@ def test_the_gate_jail_binds_no_writable_allow_list_root(tmp_path, monkeypatch):
                                                   "agent_fs_readonly": [str(readonly)]})
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {})
     seen = []
-    monkeypatch.setattr(jail, "wrap", lambda argv, policy: seen.append(policy) or argv)
-    gate._jailed_pytest(["python"], junit_path=str(tmp_path / "j" / "junit.xml"), worktree=tmp_path / "wt")
+    monkeypatch.setattr(jail, "command", lambda policy, argv, *, env: (seen.append(policy) or argv, env))
+    gate._jailed_pytest(["python"], env={}, junit_path=str(tmp_path / "j" / "junit.xml"), worktree=tmp_path / "wt")
     assert str(readonly) in seen[0].ro
     assert str(writable) not in (*seen[0].ro, *seen[0].rw)
 

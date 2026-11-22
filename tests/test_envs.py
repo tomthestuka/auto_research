@@ -15,6 +15,8 @@ import pytest
 
 from auto_research.env import analysis_environment
 from auto_research.sandbox.envs import Environment, External, fingerprint, fingerprint_and_lock, lock
+from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.toolkit import commit_root
 
 
 def _prefix(root: Path) -> Path:
@@ -459,7 +461,7 @@ def test_a_repl_restarts_before_a_call_when_its_environment_changed(tmp_path, mo
     ini = tmp_path / "activate.sh"
     ini.write_text("export AR_STATE=1\n")
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=ini)
-    sandbox = PersistentSandbox(tmp_path / "tk", tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
 
     async def go():
         try:
@@ -498,7 +500,7 @@ def test_a_restart_that_fails_is_the_calls_error_not_a_crash(tmp_path, monkeypat
     ini = tmp_path / "activate.sh"
     ini.write_text("export AR_STATE=1\n")
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=ini)
-    sandbox = PersistentSandbox(tmp_path / "tk", tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
 
     async def go():
         try:
@@ -525,7 +527,7 @@ def test_an_errored_activation_never_triggers_a_restart(tmp_path, monkeypatch):
     from auto_research.sandbox.persistent import PersistentSandbox
 
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=tmp_path / "missing.sh")
-    sandbox = PersistentSandbox(tmp_path / "tk", tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
     monkeypatch.setattr(envs, "_CACHE", {})
     assert sandbox._current_fingerprint() is None
 
@@ -534,7 +536,7 @@ def test_restating_a_fingerprint_is_not_an_ungrounded_number(tmp_path):
     from auto_research.provenance import ReceiptStore, check_bindings
 
     store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", data="PD 4.0")
+    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, data="PD 4.0")
     assert check_bindings(f'{{{{{r.handle} "PD 4.0"}}}} (ran in astropy @ 98f519c9189d)', store).problems == []
 
 
@@ -575,7 +577,7 @@ def test_an_exponent_written_in_digits_is_not_a_hex_identifier(tmp_path):
     from auto_research.provenance import ReceiptStore, check_bindings
 
     store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", data="PD 4.0")
+    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, data="PD 4.0")
     problems = check_bindings(f"N is 602214076000e12 {{{{{r.handle}}}}}", store).problems
     assert problems, "an all-digit exponent number was waved through as an identifier"
 
@@ -584,7 +586,7 @@ def test_a_restated_fingerprint_is_exempt_whatever_its_digits(tmp_path):
     from auto_research.provenance import ReceiptStore, check_bindings
 
     store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", data="PD 4.0")
+    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, data="PD 4.0")
     assert check_bindings(f'{{{{{r.handle} "PD 4.0"}}}} (env:1234e5678901)', store).problems == []
 
 
