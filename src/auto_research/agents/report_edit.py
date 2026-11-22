@@ -552,12 +552,16 @@ def layout(blocks: Sequence[Block], status_values: Sequence[str] = ()) -> str:
 
 _EDIT_TEXT = (
     "Edit your report draft, which is one text document (a refused call shows it whole): "
-    "old_string is replaced by new_string. old_string is copied exactly from the draft — line "
-    "breaks and spaces included — and occurs once in it, or set replace_all to change every "
-    "occurrence. Every block header is always present, so to fill an empty block, replace its "
-    "header line with the header plus the new lines. The reply shows the changed lines with their "
-    "context, each after its line number and a tab; old_string is the text after them. Free: costs "
-    "no tool budget."
+    "old_string is replaced by new_string. Every block header is always present, so to fill an "
+    "empty block, replace its header line with the header plus the new lines. Free: costs no tool "
+    "budget."
+)
+#: How ``old_string`` is written: in its argument's description, so the tool's own description stays
+#: within the 2048 characters an MCP client shows of it (the Claude CLI cuts the rest).
+_OLD_STRING_TEXT = (
+    "The exact text to replace, copied from the draft — line breaks and spaces included — and "
+    "occurring once in it, or set replace_all to change every occurrence. A reply shows the changed "
+    "lines with their context, each after its line number and a tab; old_string is the text after them."
 )
 _WRITE_TEXT = (
     "Write your whole report draft as one text document, replacing the draft on file; use "
@@ -584,7 +588,7 @@ def edit_tool_def(name: str, blocks: Sequence[Block], status_values: Sequence[st
             "properties": {
                 "old_string": {
                     "type": "string",
-                    "description": "The exact text to replace, copied from the draft.",
+                    "description": _OLD_STRING_TEXT,
                 },
                 "new_string": {
                     "type": "string",

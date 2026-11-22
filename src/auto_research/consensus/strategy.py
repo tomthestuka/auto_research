@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.monitor import RunMonitor
+from auto_research.sandbox.registry import with_catalogue
 from auto_research.schemas import (
     AnalysisTask,
     AnalystReport,
@@ -305,6 +306,7 @@ class DebateToConverge:
         refilled, N11)."""
         if notify:
             await self._notify_lead(lead, workers, reports, failures)
+        task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
         budget = self.author_budget()
         sources, filed = _filed(workers, reports)
         try:
@@ -316,7 +318,9 @@ class DebateToConverge:
                 # against, so the lead's turn_end validator refuses rework with the cap named.
                 rounds_left=max(0, self.max_rounds - debate_round - 1),
                 author_budget=budget,
-                toolkit_root=self.toolkit_root,
+                # The pipeline is offered when a worker on its target toolkit asks for a tool: a
+                # tool it commits serves only the workers on that toolkit.
+                toolkit_root=self.toolkit_root if self._requested_on_target(workers, reports) else None,
                 worktree_base=self.worktree_base or self.toolkit_root,
                 direct_branch=self.direct_branch,
                 colead=self.colead,
@@ -361,9 +365,10 @@ class DebateToConverge:
         a chain that committed nothing still reruns so the workers see the failure note.
         """
         specs = list(outcome.decision.tool_specs) if outcome.decision is not None else []
+        notes: list[tuple[Any, Any]] = []
         for spec, result in zip(specs, outcome.authored):
             if result.status == "committed":
-                task = _augment_with_authored_tool(task, spec, result)
+                notes.append((spec, result))  # for the workers on the target toolkit only, below
             else:
                 task = _augment_with_failed_tool(task, spec, result)
         # The two outcomes are separate branches on two budgets, but one report can carry both —
@@ -398,44 +403,72 @@ class DebateToConverge:
             # honest terminal in the next cycle (§9.6). The same list, so the caller knows no
             # worker round ran and tells the lead nothing twice.
             return reports_unchanged, task
-        reports = await self._initial_reports(workers, task, phase="rerun", failures=failures)
+        reports = await self._initial_reports(workers, task, phase="rerun", failures=failures,
+                                              authored=notes)
         return reports, task
 
     async def _reload_toolkit(self, workers: Sequence[WorkerLike]) -> None:
         """Make what the chain committed callable: reload discovery, restart each worker backend.
 
-        Load problems after the reload are said loudly (``analyst.toolkit.load_error``).
+        The workers whose registry serves the toolkit the chain committed into (``toolkit_root``)
+        have their registry reloaded and their backend restarted, each registry once (workers on one
+        toolkit share one); a worker on another toolkit keeps its session. The run's registry
+        (``registry``, the analysis task's catalogue) is reloaded too. With no ``toolkit_root``, or a
+        registry that names no toolkits, every worker counts as touched. Load problems after the
+        reload are said loudly (``analyst.toolkit.load_error``).
         """
-        if self.registry is not None and hasattr(self.registry, "reload"):
-            self.registry.reload()
-            broken = dict(getattr(self.registry, "import_errors", None) or {})
-            if broken:  # the commit's package (or another) now exposes no tools: say so loudly
-                await _record(
-                    self.monitor, "analyst.toolkit.load_error", level=2,
-                    summary="toolkit packages expose no tools after the reload: "
-                    + "; ".join(f"{pkg} ({why})" for pkg, why in sorted(broken.items())),
-                    data={"import_errors": broken},
-                )
-            misnamed = list(getattr(self.registry, "key_errors", None) or [])
-            if misnamed:  # a key outside the toolkit contract is not served: say so loudly
-                await _record(
-                    self.monitor, "analyst.toolkit.load_error", level=2,
-                    summary="manifest keys outside the toolkit's naming, not served after the reload: "
-                    + "; ".join(misnamed),
-                    data={"key_errors": misnamed},
-                )
-            unchecked = list(getattr(self.registry, "manifest_errors", None) or [])
-            if unchecked:  # a tool whose arguments declare no kind refuses every call: say so
-                await _record(
-                    self.monitor, "analyst.toolkit.load_error", level=2,
-                    summary="toolkit arguments the input validator cannot check after the reload: "
-                    + "; ".join(unchecked),
-                    data={"manifest_errors": unchecked},
-                )
-        for worker in workers:
+        touched = [worker for worker in workers if self._serves_target(getattr(worker, "registry", None))]
+        registries = list({id(r): r for r in (self.registry, *(getattr(w, "registry", None) for w in touched))
+                           if r is not None and hasattr(r, "reload")}.values())
+        broken: dict[str, str] = {}
+        misnamed: list[str] = []
+        unchecked: list[str] = []
+        for registry in registries:
+            registry.reload()
+            broken.update(getattr(registry, "import_errors", None) or {})
+            misnamed += [e for e in getattr(registry, "key_errors", None) or [] if e not in misnamed]
+            unchecked += [e for e in getattr(registry, "manifest_errors", None) or [] if e not in unchecked]
+        if broken:  # the commit's package (or another) now exposes no tools: say so loudly
+            await _record(
+                self.monitor, "analyst.toolkit.load_error", level=2,
+                summary="toolkit packages expose no tools after the reload: "
+                + "; ".join(f"{pkg} ({why})" for pkg, why in sorted(broken.items())),
+                data={"import_errors": broken},
+            )
+        if misnamed:  # a key outside the toolkit contract is not served: say so loudly
+            await _record(
+                self.monitor, "analyst.toolkit.load_error", level=2,
+                summary="manifest keys outside the toolkit's naming, not served after the reload: "
+                + "; ".join(misnamed),
+                data={"key_errors": misnamed},
+            )
+        if unchecked:  # a tool whose arguments declare no kind refuses every call: say so
+            await _record(
+                self.monitor, "analyst.toolkit.load_error", level=2,
+                summary="toolkit arguments the input validator cannot check after the reload: "
+                + "; ".join(unchecked),
+                data={"manifest_errors": unchecked},
+            )
+        for worker in touched:
             sandbox = getattr(worker, "sandbox", None)
             if sandbox is not None and hasattr(sandbox, "restart"):
                 await sandbox.restart()
+
+    def _requested_on_target(self, workers: Sequence[WorkerLike], reports: Sequence[Any]) -> bool:
+        """Whether a worker whose registry serves the pipeline's target filed a tool request
+        (``reports`` aligned with ``workers``)."""
+        return any(getattr(report, "tool_request", None) is not None
+                   and self._serves_target(getattr(worker, "registry", None))
+                   for worker, report in zip(workers, reports))
+
+    def _serves_target(self, registry: Any) -> bool:
+        """Whether ``registry`` serves the toolkit the chain commits into (``toolkit_root``); True
+        when either is unknown."""
+        contracts = getattr(registry, "contracts", None)
+        if self.toolkit_root is None or not callable(contracts):
+            return True
+        target = Path(self.toolkit_root).resolve()
+        return any(Path(contract.root).resolve() == target for contract in contracts())
 
     async def _revision_round(
         self,
@@ -478,11 +511,14 @@ class DebateToConverge:
     async def _initial_reports(
         self, workers: Sequence[WorkerLike], task: AnalysisTask, *, phase: str = "initial",
         failures: dict[str, UnitTurnFailed] | None = None,
+        authored: Sequence[tuple[Any, Any]] = (),
     ) -> list[AnalystReport | None]:
         """Each worker produces an initial report via its own tool loop.
 
         Aligned with ``workers`` by index; ``None`` marks a worker whose turn a failed model
-        call ended (D1, A4), so the others still report.
+        call ended (D1, A4), so the others still report. ``authored``: the (brief, result) of each
+        tool the chain committed, noted on the task of each worker on the pipeline's target toolkit
+        (:meth:`_serves_target`), the only workers that can call it.
         """
         reports: list[AnalystReport | None] = []
         if failures is not None:
@@ -495,6 +531,9 @@ class DebateToConverge:
                 self._with_peer_tools(workers, task, index, last_round)
                 if phase == "rerun" else task
             )
+            if authored and self._serves_target(getattr(worker, "registry", None)):
+                for spec, result in authored:
+                    worker_task = _augment_with_authored_tool(worker_task, spec, result)
             report = await self._run_worker(worker, index, worker_task, 0, phase=phase,
                                             failures=failures)
             reports.append(report)

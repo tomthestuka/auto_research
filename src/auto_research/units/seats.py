@@ -1,0 +1,253 @@
+"""One config file per seat (CLAUDE.md §9.4, ruling 2026-11-22).
+
+A definition in ``config/units/`` is a frozen template. Each seat of a run (a unit instance:
+``reviewer``, ``librarian_io``, ``analyst_lead``, ``analyst_worker_<n>``) runs from its own file,
+``<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml``: its definition with the launch's per-seat edits
+(the topology a launch is given: ``run_research(seats=...)``, later the agent map's), validated by
+``schemas.unit.UnitDefinition`` and resolved like a definition (``units.definitions.resolve_problems``).
+
+:func:`seat_definitions` applies the edits and refuses, naming the seat and the field, what the
+launch's checks of the templates would refuse (an unknown seat or field, a value that does not validate
+or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
+toolkit, a model role on a runtime the seat cannot run on, a coding pipeline on a seat that cannot
+drive one); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
+checkpoint, out of every unit's reach); :func:`read_seats` reads them back on a resume, refusing a seat
+whose file is missing from the record or whose bytes differ from it; :func:`read_seat` reads one (at
+each fresh turn too, against the hash its unit holds). Only the runtime writes a seat's file; the
+writes during a run (a parent's grant, the human's command) are step 5's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import ValidationError
+
+from auto_research.schemas.unit import UnitDefinition
+from auto_research.units.definitions import DefinitionError, resolve_problems
+
+#: The ledger event mirroring a seat file's hash (the run's seat record holds it: :func:`record_path`).
+SEAT_EVENT = "unit.seat"
+
+
+class SeatError(DefinitionError):
+    """A seat's configuration the launch refuses; the message names the seat and the field."""
+
+
+@dataclass(frozen=True)
+class Seat:
+    """One seat's file: its instance, path, definition and the SHA-256 of its bytes."""
+
+    instance: str
+    path: Path
+    definition: UnitDefinition
+    sha256: str
+
+
+def seats_dir(run_id: str) -> Path:
+    """The run's seat files: ``<DATA_DIR>/runs/<run_id>/seats/``."""
+    from auto_research.sandbox.workspace import run_dir
+
+    return run_dir(run_id) / "seats"
+
+
+def seat_definitions(
+    templates: Mapping[str, UnitDefinition],
+    edits: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    holders: frozenset[str] = frozenset(),
+    classes: Mapping[str, Any] | None = None,
+) -> dict[str, UnitDefinition]:
+    """Each seat's definition: its template (``templates``, instance -> definition) with its edits
+    (``edits``, instance -> field -> value) applied and the whole validated again. Raises
+    :class:`SeatError` naming the seat and the field for an unknown seat or field, an edited ``name``
+    (a seat instantiates its definition) or a value that does not validate or resolve, and for what
+    the launch checks of the templates refuse (:func:`_launch_problems`); ``holders``: the seats whose
+    role drives a coding pipeline (today the analyst lead's), the only ones a grant may name;
+    ``classes``: each seat's role class, whose ``report_problem`` refuses a report it cannot file."""
+    edits = edits or {}
+    unknown = sorted(set(edits) - set(templates))
+    if unknown:
+        raise SeatError(f"seats: unknown seat(s) {', '.join(map(repr, unknown))} (this run's seats: "
+                        f"{', '.join(templates)})")
+    fields = UnitDefinition.model_fields
+    seats: dict[str, UnitDefinition] = {}
+    for instance, template in templates.items():
+        edit = dict(edits.get(instance) or {})
+        problems = [f"{field}: unknown field (fields: {', '.join(fields)})" for field in edit if field not in fields]
+        if "name" in edit:
+            problems.append("name: a seat instantiates its definition; its name stays the definition's")
+        if problems:
+            raise SeatError(f"seat {instance}: " + "; ".join(problems))
+        if not edit:
+            seats[instance] = template
+            continue
+        try:
+            definition = UnitDefinition.model_validate({**template.model_dump(mode="json"), **edit})
+        except ValidationError as exc:
+            lines = [f"{'.'.join(str(p) for p in e['loc']) or '(seat)'}: {e['msg']}" for e in exc.errors()]
+            raise SeatError(f"seat {instance}: " + "; ".join(lines)) from exc
+        problems = resolve_problems(definition)
+        if problems:
+            raise SeatError(f"seat {instance}: " + "; ".join(problems))
+        seats[instance] = definition
+    _launch_problems(seats, holders, classes or {})
+    return seats
+
+
+def _launch_problems(seats: Mapping[str, UnitDefinition], holders: frozenset[str],
+                     classes: Mapping[str, Any]) -> None:
+    """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
+    template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
+    ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
+    checks (``units.reach``), the runtimes the seats' model roles name
+    (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
+    (``report_problem``), a coding pipeline only on a seat in ``holders``, and, when the run has
+    executing seats, a pipeline target one of them runs (a tool it commits serves the workers on its
+    toolkit). Raises :class:`SeatError`."""
+    from auto_research.sandbox.coder.harness import check_unit_runtimes
+    from auto_research.toolkit_contract import unit_toolkit
+    from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
+
+    problems: list[str] = []
+    for instance, definition in seats.items():
+        cls = classes.get(instance)
+        if cls is not None and (problem := cls.report_problem(definition)):
+            problems.append(f"seat {instance}: report: {problem}")
+        if definition.coding_pipeline is not None and instance not in holders:
+            problems.append(f"seat {instance}: coding_pipeline: only {', '.join(sorted(holders)) or 'no seat'} "
+                            "drives a coding pipeline (until Phase 3 step 6 makes it a grant any unit may hold)")
+        if definition.execution:
+            try:
+                unit_toolkit(definition)
+            except ValueError as exc:
+                problems.append(f"seat {instance}: {exc}")
+    target = pipeline_target(seats, holders)
+    executing = [d for d in seats.values() if d.execution]
+    # With no executing seat (no worker unit: none, or duck-typed stand-ins with no seat file) no
+    # worker can ask for a tool, so the pipeline is never offered (``DebateToConverge``); with some,
+    # one of them runs the target.
+    if target is not None and executing and not any(target in d.toolkits for d in executing):
+        problems.append(f"seats: coding_pipeline names {target}, which no executing seat runs (its tools serve "
+                        "only the workers on its toolkit); name a toolkit a worker seat runs")
+    for check in (check_reach_excludes_repo, check_reach_excludes_other_toolkits, check_unit_runtimes):
+        try:
+            check(seats)
+        except (ValueError, RuntimeError) as exc:
+            problems.append(f"seats: {exc}")
+    if problems:
+        raise SeatError("; ".join(problems))
+
+
+def _text(definition: UnitDefinition) -> str:
+    return yaml.safe_dump(definition.model_dump(mode="json", exclude_none=False), sort_keys=False)
+
+
+def record_path(run_id: str) -> Path:
+    """The run's seat record: each seat file's SHA-256 by instance (``seats.json``), in the run's
+    record folder beside its checkpoint (``sandbox.workspace.ledger_dir``): where a resume reads its
+    own state, out of every unit's reach, kept whether or not the run writes a ledger (the
+    ``unit.seat`` lines mirror it)."""
+    from auto_research.sandbox.workspace import ledger_dir
+
+    return ledger_dir(run_id) / "seats.json"
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    partial = path.with_name(path.name + ".part")
+    partial.write_bytes(data)
+    os.replace(partial, path)
+
+
+def seed(run_id: str, definitions: Mapping[str, UnitDefinition]) -> dict[str, Seat]:
+    """Write each seat's file (``<instance>.yaml`` in :func:`seats_dir`, replaced whole), then the
+    run's seat record (:func:`record_path`), and return the seats."""
+    folder = seats_dir(run_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    seats: dict[str, Seat] = {}
+    for instance, definition in definitions.items():
+        data = _text(definition).encode("utf-8")
+        path = folder / f"{instance}.yaml"
+        _write_atomic(path, data)
+        seats[instance] = Seat(instance, path, definition, hashlib.sha256(data).hexdigest())
+    record = record_path(run_id)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(record, json.dumps({i: seat.sha256 for i, seat in seats.items()}, indent=1).encode("utf-8"))
+    return seats
+
+
+def read_seats(run_id: str, instances: Any) -> dict[str, Seat]:
+    """Read back the seats ``instances`` of a run (a resume): each file against the hash the run's
+    seat record holds for it. Raises :class:`SeatError` when the record is missing or unreadable, holds
+    no hash for a seat, or a file differs from its hash."""
+    record = record_path(run_id)
+    try:
+        hashes = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SeatError(f"{record}: the run's seat record cannot be read ({exc}); its seat files cannot be "
+                        "trusted, so start a new run") from exc
+    missing = sorted(i for i in instances if not isinstance(hashes.get(i), str))
+    if missing:
+        raise SeatError(f"{record}: no recorded hash for seat(s) {', '.join(missing)}; a resume runs only "
+                        "the seats its launch wrote, so start a new run")
+    return {i: read_seat(seats_dir(run_id) / f"{i}.yaml", sha256=hashes[i]) for i in instances}
+
+
+def read_seat(path: Path, *, sha256: str | None = None) -> Seat:
+    """Read one seat's file. ``sha256``: the hash the runtime recorded for it; a file whose bytes
+    differ was changed outside the runtime and is refused. Raises :class:`SeatError` naming the file
+    for a missing or unreadable file, a field that does not validate or a name that does not resolve."""
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise SeatError(f"{path}: the seat's file cannot be read ({exc})") from exc
+    digest = hashlib.sha256(data).hexdigest()
+    if sha256 is not None and digest != sha256:
+        raise SeatError(f"{path}: the seat's file changed outside the runtime (sha256 {digest[:12]}, "
+                        f"recorded {sha256[:12]}); a seat's file changes only through the runtime")
+    try:
+        loaded = yaml.safe_load(data.decode("utf-8"))
+        definition = UnitDefinition.model_validate(loaded)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise SeatError(f"{path}: the seat's file cannot be read ({exc})") from exc
+    except ValidationError as exc:
+        lines = [f"{'.'.join(str(p) for p in e['loc']) or '(seat)'}: {e['msg']}" for e in exc.errors()]
+        raise SeatError(f"{path}: " + "; ".join(lines)) from exc
+    problems = resolve_problems(definition)
+    if problems:
+        raise SeatError(f"{path}: " + "; ".join(problems))
+    return Seat(path.stem, path, definition, digest)
+
+
+def pipeline_target(definitions: Mapping[str, UnitDefinition], holders: frozenset[str]) -> str | None:
+    """The toolkit the run's coding pipeline works on: the one the grant of a seat in ``holders`` (the
+    seats whose role drives a pipeline, today the analyst lead's) names, or None when none holds one.
+    One pipeline serves a run until step 6, so holders naming two toolkits are refused (:class:`SeatError`)."""
+    granted = {i: d.coding_pipeline for i, d in definitions.items() if i in holders and d.coding_pipeline}
+    if len(set(granted.values())) > 1:
+        raise SeatError("seats: coding_pipeline names several toolkits ("
+                        + ", ".join(f"{i} -> {t}" for i, t in granted.items()) + "); one coding pipeline "
+                        "serves a run, so the seats holding one name the same toolkit")
+    return next(iter(granted.values()), None)
+
+
+__all__ = [
+    "SEAT_EVENT",
+    "Seat",
+    "SeatError",
+    "pipeline_target",
+    "read_seat",
+    "read_seats",
+    "record_path",
+    "seat_definitions",
+    "seats_dir",
+    "seed",
+]

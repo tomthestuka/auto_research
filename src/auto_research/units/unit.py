@@ -93,6 +93,9 @@ class Unit(AgentRole):
     #: The report classes this role's task adapter files (its report workspace or editor reads
     #: them back); its definition's ``report`` must name one (:meth:`report_problem`).
     report_models: tuple[type, ...] = ()
+    #: The seat's own file (``units.seats.Seat``, CLAUDE.md §9.4), set by the run's wiring
+    #: (``graph.runtime.wire_seats``): the unit runs from it, and reads it again at each fresh turn.
+    seat: Any | None = None
     #: The run's receipt store and the unit's work folder; the runtime sets both.
     receipts: Any | None = None
     report_dir: Any | None = None
@@ -116,8 +119,9 @@ class Unit(AgentRole):
 
     @property
     def definition(self) -> Any:
-        """The unit's definition (``UnitDefinition``), loaded from the configuration directory at
-        first use (``units.definitions.load_definition``)."""
+        """The unit's definition (``UnitDefinition``): its seat's file once the run wired it
+        (:attr:`seat`), else loaded from the configuration directory at first use
+        (``units.definitions.load_definition``)."""
         loaded = self.__dict__.get("_definition")
         if loaded is None:
             from auto_research.units.definitions import definition_of
@@ -149,11 +153,17 @@ class Unit(AgentRole):
 
     def _default_prompt(self) -> str:
         """The system prompt when none is given: the definition's ``prompt`` file, after the shared
-        conventions (``agents.prompts.load_prompt`` of its prompt role)."""
+        conventions and, on an agent SDK, its runtime's tool-name note (``agents.prompts.load_prompt``
+        of its prompt role and its member's runtime)."""
         from auto_research.agents import roles
         from auto_research.units.definitions import UNIT_PROMPTS
+        from auto_research.units.runtime import runtime_name
+        from auto_research.units.runtimes import note_tools
 
-        return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt])
+        # Its member's runtime: a unit on an agent SDK reads that runtime's tool-name note too,
+        # rendered for the tools it holds.
+        return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
+                                 tools=note_tools(self.definition))
 
     def _model_role(self) -> str:
         """The ``models.yaml`` role backing the unit when no model is given: the definition's ``model``."""
@@ -561,7 +571,7 @@ class Unit(AgentRole):
     def granted_tools(self, source: Any) -> frozenset[str]:
         """Every tool name the definition grants this unit: the report and channel tools, its sets'
         tools, its backend's, the coding pipeline's, and with toolkits the tools ``source``'s
-        registry declares."""
+        registry declares, but another declared toolkit's."""
         from auto_research.agents.react import CHANNEL_TOOLS, WAIT_FOR_REPLY_TOOL
         from auto_research.guard.report import REPORT_TOOLS
         from auto_research.units.definitions import CODING_PIPELINE_TOOLS, EXECUTION_TOOLS, TOOL_SETS
@@ -576,9 +586,15 @@ class Unit(AgentRole):
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
         registry = getattr(source, "registry", None)
         if definition.toolkits and registry is not None:
-            # One toolkit serves a run today (its contract is bound once, step 0a), so every tool
-            # the registry declares is a declared toolkit's; a grant per toolkit is Phase 3 step 2.
-            granted |= {d.get("name") for d in registry.tool_definitions()}
+            # Every tool but another declared toolkit's (`toolkit_contract.owner`: the declared
+            # toolkit a tool's key names): the toolkits the definition names, the backend's MCP
+            # tools, and a name no declared toolkit owns (which grounds nothing, §9.3.3).
+            from auto_research.toolkit_contract import owner
+
+            for name in (d.get("name") for d in registry.tool_definitions()):
+                kind = registry.kind_for_function(name)
+                if registry.is_mcp(kind) or owner(kind) in (None, *definition.toolkits):
+                    granted.add(name)
         return frozenset(granted)
 
     def check_granted(self, source: Any) -> None:
@@ -600,6 +616,13 @@ class Unit(AgentRole):
         from auto_research.agents.react import TURN_END_TOOL
         from auto_research.units.definitions import CAP_KEYS
 
+        if self.seat is not None:
+            # A seat reads its file at each fresh turn (§9.4): a change the runtime wrote takes effect
+            # here; a file changed outside the runtime is refused (its hash is the recorded one).
+            from auto_research.units.seats import read_seat
+
+            self.seat = read_seat(self.seat.path, sha256=self.seat.sha256)
+            self.definition = self.seat.definition
         definition = self.definition
         self.check_granted(task.source)
         outcome = TurnOutcome()

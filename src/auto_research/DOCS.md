@@ -90,11 +90,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `sandbox.jail.check_os_jail_available` (this host runs the bwrap jail; every runtime process runs
   inside it, so a host that cannot is refused with the reason, D25) and
   `sandbox.jail.check_os_jail_harness` (the author harness's CLI is reachable inside it),
-  `toolkit_contract.check_toolkit_contract` (the `toolkits:` block validates, its root is a
+  `toolkit_contract.check_toolkit_contract` (the `toolkits:` block validates, each root is a
   directory holding the template package and a `README.md` at its root and in every package, the
-  domain briefing the roles read — every runtime path hint derives from the contract),
-  `sandbox.merge_flow.check_toolkit_git_identity` (the toolkit checkout has a git
-  commit identity, so a runtime tool commit can't fail mid-flow),
+  domain briefing the roles read — every runtime path hint derives from the contract — and no two
+  declared toolkits hold one top-level package or one `envs/<name>`),
+  `toolkit_contract.check_toolkits_git_identity` (`toolkit_git_identity`: every declared toolkit
+  checkout has a git commit identity, `merge_flow.check_toolkit_git_identity` per toolkit, so a
+  runtime tool commit can't fail mid-flow whichever toolkit a grant targets),
   `store.health` (`store_config`, `store_servers`, `store_admin`, `store_buckets`, `store_catalog`,
   registered after `toolkit_manifests`: the `stores:` block, a local store's servers started and
   answering, the admin key, every bucket versioned, the catalog's schema; `store/DOCS.md`), then
@@ -102,26 +104,29 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   verified product missing or changed on disk; checks only), `store.ci.check_ci_leftovers`
   (`store_ci_leftovers`: a notice, never a failure, naming the CI pipeline's leftover throwaway folders,
   their size and `python -m auto_research.store ci-sweep`),
-  `sandbox.registry.check_toolkit_manifests` (every package of the contract's `package_glob` imports,
-  exposes a `TOOL_MANIFEST` and keys each tool `<name>.<package>.<tool>`; a failing one would reach
-  the analysts as missing tools and nothing else),
+  `sandbox.registry.check_toolkit_manifests` (every package of every declared toolkit's `package_glob`
+  exposes a `TOOL_MANIFEST` and keys each tool `<name>.<package>.<tool>`, and no two tools reach a
+  model under one function name; a failing one would reach the analysts as missing tools and nothing
+  else), `toolkit_contract.check_toolkits_clean` (`toolkit_branch_clean`: every declared toolkit on
+  its authoring branch with a clean tree, `merge_flow.check_toolkit_branch_clean` per toolkit),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
-  `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: each toolkit a definition names
-  is a git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`; the
-  failure names the unit, the toolkit and what is wrong; branch and clean tree are
-  `toolkit_branch_clean`'s),
+  `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
+  git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
+  executing definition names exactly one toolkit; the failure names the units naming the toolkit, the
+  toolkit and what is wrong; branch and clean tree are `toolkit_branch_clean`'s),
   `env.check_human_envs` (each `human_envs` prefix has a Python; every toolkit definition's `base`
   is declared), `check_private_variables` (each declared private variable is set, with its
-  separator, by the default environment's activation, read back by `runner.analysis_activation_env`),
-  `sandbox.runner.check_analysis_probe` (runs the default environment's `env.yaml` `probe` as a
-  unit's REPL starts, inside the jail; no probe, nothing runs), and — when a channel is
+  separator, by each declared toolkit's default environment's activation, read back by
+  `runner.analysis_activation_env`),
+  `sandbox.runner.check_analysis_probe` (runs each declared toolkit's default environment's `env.yaml`
+  `probe` as a unit's REPL on it starts, inside the jail; no probe, nothing runs), and — when a channel is
   resolved — `hitl.make_human_channel_check` (pings the channel, green only on a reply). `run_research()`
   resolves the handler then awaits this before any LLM; aggregates every failure into one
   `PreflightError`.
 - `auto_research.toolkit_contract` — the toolkit contract: every fact the orchestration relies on
-  about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (a list of exactly one
-  until Phase 3 step 2). Code reads the toolkit root, package glob, template package, authoring
+  about a toolkit, read from the `toolkits:` block of `orchestration.yaml` (one or more toolkits, side
+  by side: each unit runs the ones its definition names, an executing unit exactly one). Code reads the toolkit root, package glob, template package, authoring
   branch, fast-test selection and the declared name through it only. The declared name decides
   evidence (`is_toolkit_receipt`, used by `provenance.store.is_evidence`, Phase 3 step 2): a receipt
   records the toolkit whose tool minted it (`owner`, `Receipt.toolkit`), and it is a toolkit result
@@ -274,8 +279,14 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `orchestration.yaml` (the launch preflight, in a run) and kept for the process's life, so the
   evidence predicate, the run (`graph.runtime`) and every reader see one contract; with `config`,
   that configuration parsed and never bound (a benchmark's trial config, a probe given a path).
-  Raises `ValueError` when the block is absent or holds other than one entry, a `ValidationError` on
-  a bad field. `toolkit(config=None)` — the one entry. `bind(config)` — bind a configuration held as
+  Raises `ValueError` when the block is absent or empty, declares a name twice, or two roots that are
+  one folder or nest; a `ValidationError` on a bad field. `toolkit(config=None)` — the first entry
+  (what a reader needing one toolkit and no unit takes: the run's default analysis environment, a
+  `ToolkitRegistry(Path)`); `toolkit_named(name, config=None)` — the declared toolkit `name` (raises
+  `ValueError` naming the declared ones); `unit_toolkit(definition)` — the one toolkit an executing
+  unit's REPL and shell run on (raises `ValueError` unless its definition names exactly one: a
+  process's receipts and store writes stamp one toolkit commit); `environment_names(contract)` — its
+  `envs/<name>/` folders holding an `env.yaml`. `bind(config)` — bind a configuration held as
   data; `reset()` — unbind (tests: `tests/conftest.py` resets around every test).
   `is_toolkit_producer(produced_by) -> bool`; `owner(produced_by) -> str | None` (the declared
   toolkit whose tool it is: what `capture.receipt_call` records as `Receipt.toolkit`);
@@ -285,11 +296,21 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (raises `RuntimeError` naming the recorded and the declared names when a stored receipt recorded a
   toolkit this contract does not declare; a contract that does not read is left to preflight
   `toolkit_contract`; `run_research` records a refusal as `run.resume.refused` and raises it as the
-  launch's `PreflightError`); `check_toolkit_grants()` (launch check `toolkit_grants`).
+  launch's `PreflightError`); `check_toolkit_grants()` (launch check `toolkit_grants`);
+  `check_toolkits_clean()` (launch check `toolkit_branch_clean`); `check_toolkits_git_identity()`
+  (launch check `toolkit_git_identity`).
   `RESERVED_FOLDER = "envs"`: `package_glob` may not
   match it, nor be `*`, contain `**` or `/`; package and toolkit names are ASCII identifiers.
   `harness_names() -> frozenset[str]` — the names a toolkit may not take.
   `check_toolkit_contract()` — the launch check (registered as `toolkit_contract`).
+- The coding pipeline's target (kind B, ruling 2026-11-22; L1g-b): `bind_pipeline(name | None, *,
+  shared=False)` (after `check_pipeline(name, *, shared=False)`, which raises without binding) — the run binds the toolkit its lead seat's grant names (`coding_pipeline`,
+  `graph.runtime.wire_seat_files`; None: no seat holds one; `shared`: another run of the process holds
+  the contract, so a different target is refused); `unbind_pipeline()` (the last run's release, and `reset()`);
+  `pipeline_toolkit() -> ToolkitContract` — what every pipeline-side reader takes (`sandbox.gate`,
+  `sandbox.merge_flow`, `store.ci`, `store.__main__ produce`): the bound target through
+  `toolkit_named`; unbound (outside a run), the contract's one toolkit; raises `ValueError` when the
+  run's seats hold no grant, or nothing is bound and several toolkits are declared.
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -315,3 +336,15 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 3 DR3: `InboxEntry.in_conversation` / `noted` and `add_steer(in_conversation=,
   noted=)` (E13: a text an agent runtime holds unanswered comes back as a pointer to it).
 - 2026-11-22 — Step 3 L1d: `check_config_keys` no longer checks `agent_fs_allow` (retired); the runs folder follows `runtime_dir`.
+- 2026-11-22 — Step 3 L1g-b: `toolkit_contract.bind_pipeline` / `unbind_pipeline` / `pipeline_toolkit`
+  (the coding pipeline's target, named by a seat's `coding_pipeline` grant; `reset()` unbinds it).
+- 2026-11-22 — Step 3 L1g-a: several toolkits per run, per unit: `toolkits:` holds one or more
+  (refused: a name twice, shared or nested roots; at launch a top-level package or `envs/<name>` in two
+  toolkits, a model-facing tool-name clash); `toolkit_named`, `unit_toolkit`, `environment_names`,
+  `check_toolkits_clean`, `check_toolkits_git_identity`; `toolkit_grants` covers every declared
+  toolkit and an executing unit names exactly one; `env.default_definition`/`analysis_environment`/
+  `env_catalogue` take a toolkit (the catalogue leaves out another declared toolkit's environments);
+  `check_human_envs` and the probe loop over the toolkits.
+- 2026-11-22 — Step 3 L1g-a (review): `check_private_variables` loops over the toolkits;
+  `toolkit_contract.shared_folders` public (the gate's `structural.toolkits_apart` reads it).
+- 2026-11-22 — L1g-b review: `bind_pipeline(shared=)` refuses another target while another run holds the contract.

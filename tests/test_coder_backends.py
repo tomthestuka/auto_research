@@ -136,11 +136,26 @@ def test_the_old_harness_spellings_are_refused_by_the_config_model(old):
 
 
 @pytest.mark.parametrize("runtime", ["claude-agent-sdk", "openai-codex"])
-def test_check_refuses_an_sdk_runtime_on_a_unit_role(runtime):
+def test_check_refuses_an_sdk_runtime_on_a_unit_role(runtime, monkeypatch):
+    """A unit member naming a runtime no adapter serves is refused (rows AC and AO register theirs)."""
+    from auto_research.units import runtime as units_runtime
     from tests.seats import seat, seated
 
+    monkeypatch.delitem(units_runtime.RUNTIMES, runtime, raising=False)
     with seated(reviewer=seat("anthropic", "claude-sonnet-5", harness=runtime)):
         with pytest.raises(ValueError, match=r"role 'reviewer' names the runtime"):
+            check_coder_harness_supported()
+
+
+@pytest.mark.parametrize("provider,model,match", [("anthropic", "claude-sonnet-5", "does not exist"),
+                                                  ("deepseek", "deepseek-flash", "needs an explicit endpoint")])
+def test_check_refuses_a_unit_members_pairing_codex_cannot_drive(provider, model, match):
+    """A unit member on openai-codex names a vendor with a Responses endpoint, and its documented
+    endpoint when Codex does not reach the vendor natively (row AO)."""
+    from tests.seats import seat, seated
+
+    with seated(reviewer=seat(provider, model, harness="openai-codex")):
+        with pytest.raises(ValueError, match=rf"role 'reviewer' pairs {provider} with openai-codex, which {match}"):
             check_coder_harness_supported()
 
 
@@ -1376,3 +1391,20 @@ def test_a_codex_close_that_raised_keeps_its_client_for_the_retry():
     asyncio.run(backend.disconnect())
     assert Client.closes == 2 and backend._client is None
 
+
+
+def test_check_refuses_a_unit_member_whose_named_key_is_unset_and_warns_on_an_unverified_pairing(monkeypatch):
+    """Row AO review: a unit member on an SDK runtime is checked as the coder is: its named key
+    variable must be set, and a pairing never exercised live is a launch caution."""
+    from auto_research.preflight import PreflightWarning
+    from tests.seats import seat, seated
+
+    monkeypatch.delenv("UNIT_KEY_FOR_TEST", raising=False)
+    with seated(reviewer=seat("openai", "gpt-5.6-terra", harness="openai-codex", key_env="UNIT_KEY_FOR_TEST")):
+        with pytest.raises(ValueError, match=r"role 'reviewer' authenticates from \$UNIT_KEY_FOR_TEST"):
+            check_coder_harness_supported()
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "dummy-not-a-key")
+    with seated(reviewer=seat("dashscope", "qwen-max", harness="openai-codex",
+                              base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1")):
+        with pytest.raises(PreflightWarning, match=r"role 'reviewer' pairs dashscope\+openai-codex"):
+            check_coder_harness_supported()

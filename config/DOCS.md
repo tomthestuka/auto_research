@@ -69,7 +69,10 @@ uninstalled configuration rather than silently falling back here.
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
   refuse a definition that does not load. An `AUTO_RESEARCH_CONFIG_DIR` override needs its own
-  `units/`.
+  `units/`. These are templates, frozen at runtime (ruling 2026-11-22): each seat of a run runs from
+  its own file, `<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml`, seeded at launch from its template and
+  the launch's per-seat edits (`run_research(seats=)`). `coding_pipeline` names the toolkit the unit's
+  coding pipeline authors into (the lead: `research_toolkit`), or null.
 - `model_capabilities.yaml` — `provider → model → {images, documents}`, the one source of what a
   model takes (CLAUDE.md §6, Z1d); citations in this file's changelog and the YAML's comments.
 - `code_gate.yaml` — the no-fabrication scan lists for the Phase-2 deterministic gate
@@ -428,3 +431,8 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Phase 3 step 3 (L1d): `agent_fs_allow` retired (read by nothing; the frozen installer
   still writes it); `agent_fs_readonly` is the `software` place; the store's placement check reads the
   places (runs folder, papers, software).
+- 2026-11-22 — Step 3 L1g-b: `units/*.yaml` `coding_pipeline` is a `toolkits:` name or null (the lead's
+  `research_toolkit`: the toolkit its coding pipeline authors into); a run's live per-seat files are
+  written under `<DATA_DIR>/runs/<run_id>/seats/` from these templates (`units/seats.py`).
+- 2026-11-22 — Step 3 L1g-a: `orchestration.yaml{,.example}` `toolkits:` comment: one or more toolkits,
+  each unit runs the ones its definition names.

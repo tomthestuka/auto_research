@@ -34,6 +34,67 @@ def test_a_minimal_valid_report_is_filed(role, tmp_path):
     assert outcome.filed and not outcome.failed and outcome.recorded == () and outcome.handed == result.report
 
 
+@pytest.mark.parametrize("role", ROLES)
+def test_each_seat_runs_on_its_legs_runtime(role, leg, tmp_path):
+    """The leg is what it says (``conftest.leg``): on the session leg a seat off our own loop runs
+    its turn on production's ``SessionDriver`` (chosen by ``driver_for`` from the member's runtime)
+    over the scripted runtime, every model call being that runtime's request and every tool call
+    passing the door; on our own leg, and for the lead on either, its turn is our own loop."""
+    from auto_research.harness.runtime import RUNTIME_TOOL_CALL_EVENT
+    from auto_research.units.runtime import LoopDriver, SessionDriver, runtime_name
+    from tests.runtimes import ScriptedRuntime
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            driver, sessions = run.seats[role].driver, []
+            if isinstance(driver, SessionDriver):
+                factory = driver.factory
+                driver.factory = lambda unit: sessions.append(factory(unit)) or sessions[-1]
+            return driver, sessions, await run.turn(role, run.file_script(role)), runtime_name(run.seats[role])
+
+    driver, sessions, result, runtime = asyncio.run(go())
+
+    assert result.filed, result.error
+    if leg == d.SESSION_LEG and not d.on_own_loop(role):
+        assert runtime == d.SESSION_LEG and isinstance(driver, SessionDriver)
+        (session,) = sessions
+        assert isinstance(session, ScriptedRuntime) and session.requests == len(result.sent) > 0
+        assert session.interrupts == 1  # the accepted turn_end interrupts it (ruling C6)
+        calls = [e for e in result.events if e.get("actor") == result.unit and e["event"].endswith(".tool_call")]
+        assert [e["data"]["tool"] for e in calls] == [r.name for r in result.tool_results]
+        assert not result.unit_events(RUNTIME_TOOL_CALL_EVENT)  # every call went to the door
+    else:
+        assert runtime == d.OWN_LEG and isinstance(driver, LoopDriver) and not sessions
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_an_undeclared_name_on_a_session_runs_nothing_and_mints_nothing(role, leg, tmp_path):
+    """What the leg-specific undeclared-name clause still holds on a session (``conftest.LEG_SPECIFIC``):
+    the runtime answers the name in its own words as an error, logged as its own tool's result
+    (``runtime_tool_result``, R3), never reaching the door (no ``tool_call`` line for it); it mints
+    nothing, and the declared counterpart minted exactly its own receipt."""
+    from auto_research.harness.runtime import RUNTIME_TOOL_RESULT_EVENT
+    from tests.invariants.test_containment_inputs import _ABSENT, _call_undeclared
+    from tests.runtimes import NO_SUCH_NATIVE
+
+    if leg != d.SESSION_LEG:
+        pytest.skip("on our own loop the clause test itself holds this (test_containment_inputs)")
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            return await _call_undeclared(run, role)
+
+    result, minted, fetch = asyncio.run(go())
+
+    (absent,) = result.results_named(_ABSENT)
+    assert absent.is_error and absent.text == NO_SUCH_NATIVE.format(name=_ABSENT), absent.text
+    assert [e["data"]["tool"] for e in result.unit_events(f".{RUNTIME_TOOL_RESULT_EVENT}")] == [_ABSENT]
+    assert _ABSENT not in [e["data"]["tool"] for e in result.unit_events(".tool_call")]
+    (seen,) = result.results_named(fetch.tool)
+    assert not seen.is_error
+    assert [r.produced_by for r in minted] == [fetch.producer], [(r.handle, r.produced_by) for r in minted]
+
+
 #: What each role's entry point does today when its model answers only in prose and then stops
 #: (recorded here; the one-exit clause tests judge it): the reviewer and the librarian raise, the
 #: worker returns a failed report composed by the runtime, the lead returns no report.

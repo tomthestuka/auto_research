@@ -1995,10 +1995,33 @@ def trigger(host: ContextHost, messages: Sequence[Any], session: Mapping[str, An
     return None, estimate
 
 
+def compaction_due(
+    host: ContextHost, messages: Sequence[Any], session: dict[str, Any], *,
+    definitions: Sequence[Mapping[str, Any]], busy: Callable[[], bool] | None = None,
+) -> tuple[str | None, int]:
+    """``(reason, estimated prompt tokens)`` when a trigger fires on the live conversation, else
+    ``(None, estimate)``: compaction on, a model member, a round since the last compaction, then
+    :func:`trigger`. ``busy()`` (the lead's open coding link) holds only a cold-cache compaction.
+    A runtime's driver asks this first, so it stops the runtime before :func:`compact_turn` runs."""
+    from auto_research.env import compaction_config
+
+    member = host.member()
+    if not compaction_config().enabled or not isinstance(member, RoleModelConfig):
+        return None, 0
+    if "since" not in session:
+        open_session(messages, session)
+    if not _rounds_since_compaction(messages, session.get("task_index")):
+        return None, 0
+    reason, estimate = trigger(host, messages, session, member, definitions)
+    if reason == "cold" and busy is not None and busy():
+        return None, estimate  # a cold cache waits for the link; the window and the media limits do not
+    return reason, estimate
+
+
 async def compact_turn(
     host: ContextHost, action: str, turn_id: str, messages: list, session: dict[str, Any], *,
     definitions: Sequence[Mapping[str, Any]], busy: Callable[[], bool] | None = None,
-    rebase: Callable[[int], None] | None = None,
+    rebase: Callable[[int], None] | None = None, due: tuple[str | None, int] | None = None,
 ) -> bool:
     """Compact the live conversation when a trigger fires (see the module docstring); ``True`` if it
     did. The conversation becomes the system prompt, the turn's task and the compaction message,
@@ -2008,23 +2031,13 @@ async def compact_turn(
     media-pressure one runs (user ruling 2026-11-20: no round outgrows the window, an open link is
     written by a fork of its own conversation). ``rebase(index)`` is told where the compaction
     record now sits, so whatever held a position in the old conversation (the chain driver's mark)
-    re-anchors on it."""
-    from auto_research.env import compaction_config
-
-    cfg = compaction_config()
-    member = host.member()
-    if not cfg.enabled or not isinstance(member, RoleModelConfig):
-        return False
-    if "since" not in session:
-        open_session(messages, session)
-    task_index = session.get("task_index")
-    if not _rounds_since_compaction(messages, task_index):
-        return False
-    reason, estimate = trigger(host, messages, session, member, definitions)
+    re-anchors on it. ``due``: :func:`compaction_due`'s answer when the caller already asked it."""
+    reason, estimate = due if due is not None else compaction_due(
+        host, messages, session, definitions=definitions, busy=busy)
     if reason is None:
         return False
-    if reason == "cold" and busy is not None and busy():
-        return False  # a cold cache waits for the link; the window and the media limits do not
+    member = host.member()
+    task_index = session.get("task_index")
     if reason == "forced":
         # The thrash breaker: a forced compaction soon after the previous one is a refill.
         recent = session.get("since", 0) <= REFILL_CALLS and session.get("compactions", 0) > 0
@@ -2260,6 +2273,7 @@ __all__ = [
     "Seams",
     "compact",
     "compact_turn",
+    "compaction_due",
     "document_tokens",
     "drop_thinking",
     "fork_view",

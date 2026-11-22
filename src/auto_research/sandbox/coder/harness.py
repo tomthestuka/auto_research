@@ -103,46 +103,84 @@ def coder_member() -> RoleModelConfig:
     return handles[0].config
 
 
-def check_coder_harness_supported() -> None:
-    """Launch-time preflight: the coder's (provider, harness) pair exists and is configured.
-
-    A pure config check, so a run authoring with an impossible pairing (or with an endpoint or
-    API-key variable missing) fails at launch instead of when the author process is spawned.
-    """
+def check_unit_runtimes(definitions: Any = None) -> list[str]:
+    """Each unit's members may name only a registered unit runtime it can run on (`units.runtime.RUNTIMES`,
+    rows AC, AO; step 3 DR3), paired with a provider that runtime speaks: a unit granted the coding
+    pipeline, and every role that is not a unit (the co-lead, the status monitor), runs on our own
+    loop. ``definitions``: by name or instance (a run's seats, ``units.seats.seat_definitions``: their
+    own ``model`` roles), default every definition in the configuration (then a role no definition
+    uses is checked as no unit). Raises ``ValueError`` naming the member and the role. Returns the
+    cautions on pairings never exercised live (:data:`UNVERIFIED_PAIRINGS`), for the launch to warn."""
     from auto_research.models import load_registry
-
-    # A unit's member may name a registered unit runtime (`units.runtime.RUNTIMES`, rows AC, AO;
-    # step 3 DR3); a unit granted the coding pipeline, and every role that is not a unit (the
-    # co-lead, the status monitor), runs on our own loop.
     from auto_research.units.runtime import OWN_RUNTIME, RUNTIMES
 
-    units: dict[str, Any] | None = None
-    for role, group in load_registry().config.roles.items():
+    roles = load_registry().config.roles
+    templates = definitions is None
+    cautions: list[str] = []
+    users: dict[str, list[Any]] | None = None
+    for role, group in roles.items():
         if role == "coder":
             continue
         for other in group.members:
             if other.runtime == OWN_RUNTIME:
                 continue
-            if units is None:
-                from auto_research.units.definitions import load_definitions
+            if users is None:  # read only when a member names another runtime
+                if templates:
+                    from auto_research.units.definitions import load_definitions
 
-                units = {d.model: d for d in load_definitions().values()}
-            definition = units.get(role)
+                    definitions = load_definitions()
+                users = {}
+                for definition in definitions.values():
+                    users.setdefault(definition.model, []).append(definition)
             fix = "Remove `harness:` from it in `config/models.yaml`."
-            if definition is None:
+            if not users.get(role):
+                if not templates:
+                    continue  # no seat runs on this role
                 raise ValueError(
                     f"the member {other.name!r} of role {role!r} names the runtime "
                     f"{other.runtime!r}; {role} is no unit and runs on `{OWN_RUNTIME}`. {fix}")
-            if definition.coding_pipeline:
-                raise ValueError(
-                    f"the member {other.name!r} of role {role!r} names the runtime "
-                    f"{other.runtime!r}; a unit granted the coding pipeline ({definition.name}) "
-                    f"runs on `{OWN_RUNTIME}` until Phase 3 step 6. {fix}")
+            for definition in users[role]:
+                if definition.coding_pipeline:
+                    raise ValueError(
+                        f"the member {other.name!r} of role {role!r} names the runtime "
+                        f"{other.runtime!r}; a unit granted the coding pipeline ({definition.name}) "
+                        f"runs on `{OWN_RUNTIME}` until Phase 3 step 6. {fix}")
             if other.runtime not in RUNTIMES:
                 raise ValueError(
                     f"the member {other.name!r} of role {role!r} names the runtime "
                     f"{other.runtime!r}, which no unit runtime serves yet (registered: "
                     f"{', '.join(sorted(RUNTIMES)) or 'none'}). {fix}")
+            if (other.provider, other.runtime) not in HARNESS_ENDPOINTS:
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} pairs {other.provider} with "
+                    f"{other.runtime}, which does not exist: {other.runtime} speaks "
+                    f"{HARNESS_DIALECT.get(other.runtime, 'one wire dialect')}. {fix}")
+            documented = HARNESS_ENDPOINTS[(other.provider, other.runtime)]
+            if documented is not None and not other.base_url:
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} pairs {other.provider} with "
+                    f"{other.runtime}, which needs an explicit endpoint. Add `base_url: {documented}` "
+                    f"(the endpoint {other.provider} documents for {other.runtime}) to it in "
+                    "`config/models.yaml`.")
+            if other.key_env and not os.environ.get(other.key_env):
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} authenticates from ${other.key_env}, "
+                    f"which is unset. Add {other.key_env} to `.env` (and to `.env.example`).")
+            unverified = UNVERIFIED_PAIRINGS.get((other.provider, other.runtime))
+            if unverified:
+                cautions.append(f"the member {other.name!r} of role {role!r} pairs "
+                                f"{other.provider}+{other.runtime}, which is {unverified}")
+    return cautions
+
+
+def check_coder_harness_supported() -> None:
+    """Launch-time preflight: the coder's (provider, harness) pair exists and is configured, and every
+    unit's members name a runtime it can run on (:func:`check_unit_runtimes`).
+
+    A pure config check, so a run authoring with an impossible pairing (or with an endpoint or
+    API-key variable missing) fails at launch instead of when the author process is spawned.
+    """
+    cautions = check_unit_runtimes()
 
     member = coder_member()
     harness = member.runtime
@@ -185,12 +223,12 @@ def check_coder_harness_supported() -> None:
     # in the authoring flow.
     unverified = UNVERIFIED_PAIRINGS.get(key)
     if unverified:
+        cautions.append(f"the coder pairing {member.provider}+{harness} is {unverified}. Authoring "
+                        "on it is a first run, not a repeat of a tested path")
+    if cautions:
         from auto_research.preflight import PreflightWarning
 
-        raise PreflightWarning(
-            f"the coder pairing {member.provider}+{harness} is {unverified}. Authoring on it is "
-            "a first run, not a repeat of a tested path."
-        )
+        raise PreflightWarning("; ".join(cautions) + ".")
 
 
 def check_coder_harness_available() -> None:

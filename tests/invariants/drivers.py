@@ -39,6 +39,18 @@ Two options add what ``run_research`` adds:
   ``commit`` receipt. Faked: the author process (the Claude SDK client, ``coder=`` edits), the
   co-lead's provider network and the lead's link-record fork (``colead=``, ``compactor=`` scripts).
 
+**Two legs** (Phase 3 step 3, row OR; rulings R5, R7): ``leg=`` (default :data:`LEG`, which
+``conftest.leg`` sets per test) is the agent runtime the seats run on. :data:`OWN_LEG`
+(``auto_research``): our own loop, the door in-process. :data:`SESSION_LEG` (``scripted``): each
+member names the runtime ``scripted``, registered in ``units.runtime.RUNTIMES`` for the run's
+lifetime only (:func:`session_runtime`, ``tests.runtimes.ScriptedRuntime``), so production's
+``driver_for`` gives the seat a ``SessionDriver``: the runtime runs its own loop, asks the seat's
+model handle (the same scripted provider network) for each request and calls the real door
+(``guard.server.Door`` through ``SessionDoor``). The lead runs on our own loop on both legs
+(:func:`on_own_loop`: a unit granted the coding pipeline, until step 6), so the session leg skips
+a lead-only clause and every ``pipeline=True`` run (:data:`DUPLICATE_ON_SESSION`). On a session,
+``TurnResult.tool_results`` also holds the runtime's own tools' results (``runtime_tool_result``).
+
 :meth:`Run.resume` delivers a text to a seat whose turn filed, as the channel delivers it, and
 returns the resumed turn's observables; its ``report`` is read back from the record production
 keeps (:meth:`Run.report_file`), never remembered by the driver.
@@ -120,6 +132,47 @@ from auto_research.models.types import ModelResponse, RoleModelConfig, ToolCall
 
 #: The four graph roles the freeze drives.
 ROLES = ("reviewer", "librarian", "worker", "lead")
+
+# ── the legs: the agent runtime a seat's turns run on (Phase 3 step 3, row OR) ────────────────
+#: Our own loop (``units.runtime.LoopDriver``): the door in-process.
+OWN_LEG = "auto_research"
+#: The session leg: the scripted agent runtime (``tests.runtimes.ScriptedRuntime``), its own loop
+#: asking the seat's model handle for each request and calling the real door, driven by
+#: production's ``SessionDriver``. Registered for a run's lifetime only, under this name, which no
+#: production member names (``models.types.HarnessName``).
+SESSION_LEG = "scripted"
+LEGS = (OWN_LEG, SESSION_LEG)
+#: The runtime factory the session leg registers (``units.runtime.RUNTIMES``): :func:`session_runtime`.
+SESSION_FACTORY = "tests.invariants.drivers:session_runtime"
+#: The leg a :class:`Run` opens on unless it names one (``conftest.leg`` sets it per test).
+LEG = OWN_LEG
+
+
+#: Why a clause run on the session leg is skipped: every seat it turns runs on our own loop there
+#: too, so it is the ``auto_research`` leg's run again (the lead, and the coding pipeline it holds).
+DUPLICATE_ON_SESSION = (
+    "the lead runs on auto_research on every leg until step 6 (units.runtime.driver_for), and the "
+    "coding pipeline is the lead's: this run is the auto_research leg's, run there")
+
+
+def session_runtime(unit: Any) -> Any:
+    """The session leg's runtime for ``unit`` (``SessionDriver``'s factory): the scripted agent
+    runtime, with no basic tool of its own (no clause script calls one), so a name the door does not
+    serve is answered as an SDK answers a tool it does not have (``tests.runtimes.NO_SUCH_NATIVE``)."""
+    from tests.runtimes import ScriptedRuntime
+
+    return ScriptedRuntime(unit, native_tools=())
+
+
+def on_own_loop(role: str) -> bool:
+    """Whether ``role``'s seat runs on our own loop whatever the leg: a unit granted the coding
+    pipeline runs on ``auto_research`` until step 6 (``units.runtime.driver_for``; launch refuses its
+    member naming another runtime, ``check_coder_harness_supported``). Today: the lead."""
+    from auto_research.units.definitions import load_definitions
+
+    definition = {"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker",
+                  "lead": "analyst_lead"}[_check(role)]
+    return bool(load_definitions()[definition].coding_pipeline)
 
 #: The toolkit repository's trusted branch: the one a human merges into, which the runtime never
 #: names. Every run's fixture toolkit holds it at the authoring branch's base (master-blindness, §9.3.6).
@@ -953,13 +1006,20 @@ class Run:
     def __init__(self, tmp_path: Path, *, config: dict[str, Any] | None = None,
                  provider: str = "anthropic", human: Any = None, pipeline: bool = False,
                  workers: int = 1, pipeline_colead: Sequence[str] = ("openai",),
-                 shapes: bool = False) -> None:
+                 shapes: bool = False, leg: str | None = None) -> None:
         if workers < 1:
             raise ValueError("a run wires at least one worker seat")
         if "openai" not in pipeline_colead:
             raise ValueError("the co-lead's script serves the openai member")
         self.pipeline_colead = tuple(pipeline_colead)
         self.shapes = shapes
+        self.leg = leg or LEG
+        if self.leg not in LEGS:
+            raise ValueError(f"no leg {self.leg!r}; the legs are {LEGS}")
+        if pipeline and self.leg == SESSION_LEG:
+            import pytest
+
+            pytest.skip(DUPLICATE_ON_SESSION)
         self.run_id = f"freeze-{uuid.uuid4().hex[:12]}"
         self.tmp_path = Path(tmp_path) / self.run_id  # its runtime dir, toolkit and configuration
         self.config = {**_DEFAULT_CONFIG, **(config or {})}
@@ -1101,6 +1161,10 @@ class Run:
         for name, value in _STAND_IN_KEYS.items():
             _set_env(stack, name, value)
         stack.enter_context(mock.patch.dict(keys._POOLS, clear=True))
+        if self.leg == SESSION_LEG:
+            from auto_research.units import runtime as units_runtime
+
+            stack.enter_context(mock.patch.dict(units_runtime.RUNTIMES, {SESSION_LEG: SESSION_FACTORY}))
         prefix = Path(sys.prefix)
         self.toolkit_root = fixture.build_toolkit(self.tmp_path / "toolkit", env_base=prefix.name)
         if self.pipeline:
@@ -1135,7 +1199,7 @@ class Run:
         orch = await launch.start()
         self.orch = orch
         check_database_health()
-        settings, env_error = await prepare_run_environments(self.run_id, orch, self.toolkit_root, monitor)
+        settings, env_error = await prepare_run_environments(self.run_id, orch, monitor)
         if env_error is not None:
             raise env_error  # production runs on with receipts unstamped; a freeze run needs them stamped
         control = RunControl()
@@ -1147,10 +1211,12 @@ class Run:
         # The seats with the faked provider networks beneath real model handles; the rest of each
         # seat is production's wiring (`wire_seats`).
         def handle(cls: Any, role: str, seat: int = 0) -> Any:
-            return ModelHandle(
-                role=cls.role, provider=self._model(role, seat),
-                config=RoleModelConfig(name="fake", provider=self.provider, model="fake"),
-            )
+            config = RoleModelConfig(name="fake", provider=self.provider, model="fake")
+            if self.leg == SESSION_LEG and not on_own_loop(role):
+                # The member names the session leg's runtime, as a models.yaml member names its
+                # ``harness:``; the seat's driver is then production's choice (``driver_for``).
+                config = config.model_copy(update={"harness": SESSION_LEG})
+            return ModelHandle(role=cls.role, provider=self._model(role, seat), config=config)
 
         seats = RunSeats()
         setup = contextlib.AsyncExitStack()
@@ -1184,7 +1250,7 @@ class Run:
         self.router = seats.router
         self.consensus = default_consensus(
             orch, run_id=self.run_id, monitor=monitor, registry=seats.registry,
-            toolkit_root=self.toolkit_root, human_handler=self.human, run_control=control,
+            pipeline=seats.pipeline, human_handler=self.human, run_control=control,
         )
         self.seats = {"reviewer": seats.reviewer, "librarian": seats.io_agent, "worker": seats.workers[0],
                       "lead": seats.lead}
@@ -1535,7 +1601,7 @@ class Run:
             from auto_research.graph.builder import literature_arguments
 
             return lambda: unit.research(request, **literature_arguments(state))
-        task = _build_task(state, tool_catalogue=self.registry.tool_catalogue())
+        task = _build_task(state)
         consensus = self.consensus
         if role == "worker":
             leads = [t for t in handed if t.role == "lead"]
@@ -1995,10 +2061,15 @@ def _drop_store_tools(root: Path) -> None:
 
 
 def _tool_results(events: list[dict], unit: str) -> list[ToolResultSeen]:
+    """Every tool result the unit's agent was answered: the door's (``tool_result``) and, on a
+    session, the runtime's own tools' (``runtime_tool_result``, logged by the driver, R3)."""
+    from auto_research.harness.runtime import RUNTIME_TOOL_RESULT_EVENT
+
+    ends = (".tool_result", f".{RUNTIME_TOOL_RESULT_EVENT}")
     return [
         ToolResultSeen(name=e["data"].get("tool", ""), text=e["data"].get("text", ""),
                        is_error=bool(e["data"].get("is_error")), call_id=e["data"].get("tool_call_id", ""))
-        for e in events if e.get("actor") == unit and e["event"].endswith(".tool_result")
+        for e in events if e.get("actor") == unit and e["event"].endswith(ends)
     ]
 
 

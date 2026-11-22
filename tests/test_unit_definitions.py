@@ -284,7 +284,7 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     # The drivers wire no store, so the lead's catalog query is checked below.
     assert own == declared - set(TOOL_SETS["catalog"])
     with_pipeline = set(offered.get(f"{seat}_pipeline", {}).get("names", ())) - set(offered[seat]["names"])
-    assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == definition.coding_pipeline
+    assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == (definition.coding_pipeline is not None)
     assert not set(CODING_PIPELINE_TOOLS) & set(names)
 
 

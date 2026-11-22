@@ -26,7 +26,7 @@ the store from serving a run (``health.ready_problems``).
 ``ingest --store NAME --mapping FILE`` stores files already on disk as products of the human's ingest
 recipe (``store.ingest``), as the human's login; ``--check`` resolves and hashes the files and prints
 the plan, writing nothing.
-``produce --store NAME --unit UNIT --env ENV [--readonly DIR ...] -- COMMAND ...`` runs one command as a
+``produce --store NAME --unit UNIT --env ENV [--toolkit NAME] [--readonly DIR ...] -- COMMAND ...`` runs one command as a
 producer unit, the way a run runs a toolkit tool: a one-shot jailed process in the toolkit environment
 ``ENV`` (``runner.run_in_environment``), holding keys issued to ``UNIT`` for this job alone
 (``keys.issue``, role ``producer``) with the toolkit's commit and the environment's fingerprint beside
@@ -300,19 +300,39 @@ def _ingest(store, mapping: str, password_file: str | None, check: bool) -> str:
     return "\n".join(lines)
 
 
-def _environment(name: str):
-    """The built toolkit environment ``name`` (``envs/<name>/``, built as ``ar-<name>``)."""
+def _toolkit(name: str | None):
+    """The declared toolkit ``--toolkit`` names; without one, the contract's only toolkit. Several
+    declared and none named, or an undeclared name, exits naming the declared ones."""
+    from auto_research.toolkit_contract import toolkit_named, toolkits
+
+    declared = toolkits()
+    if name is None:
+        if len(declared) == 1:
+            return declared[0]
+        raise SystemExit("the toolkit contract declares several toolkits; name one with --toolkit "
+                         f"({', '.join(c.name for c in declared)})")
+    try:
+        return toolkit_named(name)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
+
+def _environment(name: str, contract):
+    """The built environment ``name`` of ``contract``'s toolkit (``envs/<name>/``, built as
+    ``ar-<name>``)."""
     from auto_research.env import env_catalogue
 
-    found = [e for e in env_catalogue() if e.name in (name, f"ar-{name}")]
+    listed = env_catalogue(contract=contract)
+    found = [e for e in listed if e.name in (name, f"ar-{name}")]
     if not found:
-        raise SystemExit(f"no built environment {name!r}; built: {', '.join(e.name for e in env_catalogue())}")
+        raise SystemExit(f"no built environment {name!r}; built: {', '.join(e.name for e in listed)}")
     if getattr(found[0], "superseded", False):
         raise SystemExit(f"environment {found[0].name} is a build of an earlier definition; rebuild it first")
     return found[0]
 
 
-def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int, command: list[str]) -> int:
+def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int, command: list[str],
+             toolkit_name: str | None = None) -> int:
     """Run ``command`` as producer ``unit`` of ``store`` (see the module text); its exit code. The keys
     are revoked on every way out: the job's end, its timeout, an exception, and SIGTERM or SIGHUP to
     this process (turned into an exit, so the revoke runs)."""
@@ -325,18 +345,18 @@ def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int,
     from auto_research.sandbox.merge_flow import ToolkitBranchUnclean, check_toolkit_branch_clean
     from auto_research.sandbox.runner import run_in_environment
     from auto_research.store import keys
-    from auto_research.toolkit_contract import toolkit
 
     if not command:
         raise SystemExit("produce needs a command after --")
-    root = toolkit().root
+    contract = _toolkit(toolkit_name)
+    root = contract.root
     try:
-        check_toolkit_branch_clean(root, toolkit().authoring_branch)
+        check_toolkit_branch_clean(root, contract.authoring_branch)
     except ToolkitBranchUnclean as exc:
         raise SystemExit(f"{exc}\nCommit the toolkit first: a product stamps the toolkit's commit.") from None
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from None
-    environment = _environment(env_name)
+    environment = _environment(env_name, contract)
     folders = [Path(d).resolve() for d in readonly]
     missing = [str(d) for d in folders if not d.is_dir()]
     if missing:
@@ -403,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="ingest: resolve and hash the files, write nothing")
     parser.add_argument("--unit", help="produce: the unit name the job's keys are issued to")
     parser.add_argument("--env", help="produce: the toolkit environment to run in (envs/<name>/)")
+    parser.add_argument("--toolkit", help="produce: the toolkit (`toolkits:` name) whose environment and commit "
+                                          "the job runs on (default: the only declared toolkit)")
     parser.add_argument("--readonly", action="append", default=[],
                         help="produce: a folder the job reads, bound read-only (repeatable)")
     parser.add_argument("--timeout", type=int, default=6 * 3600, help="produce: seconds before the job is ended")
@@ -444,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "ingest":
             print(_ingest(store, args.mapping, args.password_file, args.check))
         elif args.action == "produce":
-            return _produce(store, args.unit, args.env, args.readonly, args.timeout, command)
+            return _produce(store, args.unit, args.env, args.readonly, args.timeout, command, args.toolkit)
         elif args.action == "human-password":
             print(_set_human_password(store, args.password_file))
         elif args.action == "clear-flag":

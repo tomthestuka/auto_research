@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import json
 import textwrap
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -164,16 +163,20 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
     from tests.dev_logs import dev_log_path
-    from tests.seats import env_seat, seated
+    from tests.live_harness import harnessed
+    from tests.seats import env_seat
 
-    root = _toolkit(tmp_path / "toolkit")
+    from tests.fixtures.toolkit import commit_root
+
+    root = commit_root(_toolkit(tmp_path / "toolkit"))  # a checkout: a REPL boots on its commit (step 2)
     check_toolkit_manifests(root)  # the launch check the run path runs
-    # The configured worker seat; `AUTO_RESEARCH_VALIDATOR_WORKER_SEAT=provider:model` seats another member.
+    # The configured worker seat; `AUTO_RESEARCH_VALIDATOR_WORKER_SEAT=provider:model` seats another member,
+    # `AUTO_RESEARCH_HARNESS=<package>` runs it on another agent runtime (`tests.live_harness`).
     override = env_seat("AUTO_RESEARCH_VALIDATOR_WORKER_SEAT")
     # The ledger lives under logs/dev, not tmp_path: pytest prunes its numbered tmpdirs.
     monitor = RunMonitor(chatter=3, jsonl_path=dev_log_path("input-validator", "worker_monitor", ".jsonl"))
     ledger = monitor.jsonl_path
-    with (seated(analyst_worker=override) if override else nullcontext()):
+    with harnessed("analyst_worker", override):
         worker = AnalystWorkerAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl()
@@ -189,6 +192,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
                     question="Make 4 energy bins, then compute the upper limit on their mean "
                              "polarization fraction at a 99% confidence level. Report the limit."))
             finally:
+                await worker.driver.close()  # its runtime session, on an SDK runtime
                 for sandbox in sandboxes:
                     await sandbox.shutdown()
                 await processes.shutdown()
@@ -202,6 +206,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
                 if '"tool_result"' in line and "This call was not run" in line]
     record = {
         "seat": f"{worker.model.config.provider}:{worker.model.config.model}",
+        "runtime": worker.model.config.runtime,
         "status": getattr(report, "status", None),
         "findings": getattr(report, "findings", None), "refusals": refusals,
         "limit_calls": [{"handle": r.handle, "parents": r.parents, "args": call_arguments(store, r.handle)}

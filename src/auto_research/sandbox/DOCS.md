@@ -132,14 +132,16 @@ on a tool's dependency footprint. Pinned by
 
 ```python
 class ToolkitRegistry:
-    def __init__(self, toolkit_root: Path) -> None: ...
+    def __init__(self, toolkits, *, disabled_tools=None) -> None: ...  # contracts, or a checkout Path
+    def contracts(self) -> list[ToolkitContract]     # the toolkits it serves
+    def root_of(self, tool_name) -> Path | None      # the serving toolkit's checkout (the shell: the first's)
     def load(self) -> None                           # idempotent
     def is_known(self, tool_name: str) -> bool
     def list_tools(self) -> list[str]
     def describe_tool(self, tool_name: str) -> str
     def spec(self, tool_name: str) -> ToolSpec       # raises KeyError if unknown
     def call_timeout_ceiling(self, tool_name) -> int # sandbox per-call timeout (tool_config.yaml override, else orchestration.yaml default; no clamp)
-    def tool_catalogue(self) -> str                  # multi-line text listing
+    def tool_catalogue(self) -> str                  # multi-line text listing, one block per toolkit
     def tool_definitions(self) -> list[dict]         # provider-neutral function defs
     def kind_for_function(self, function_name) -> str  # reverse the name sanitization
 ```
@@ -151,6 +153,13 @@ Because provider function names must match `^[A-Za-z0-9_-]{1,64}$`, the dotted
 `kind` is sanitized (dots → `_`) for `name`; `kind_for_function()` maps a
 returned tool-call name back to the canonical `kind` the sandbox routes on.
 
+A registry serves the toolkits it is given (Phase 3 step 3, L1g-a): a unit's own
+(`ToolkitContract`s; a worker holds its toolkit's, `graph.runtime.attach_worker_runtime`), or the run's
+every declared toolkit (`graph.runtime.wire_seats`: the analysis task's catalogue). A `Path` stands a
+checkout in for the first declared toolkit (`toolkit_contract.toolkit`), a caller's fixture. Each tool
+is owned by the toolkit whose manifest declares it (`root_of`: its receipts' `toolkit_root`, its
+`tool_config.yaml`).
+
 Invariants:
 - `load()` and `reload()` run no toolkit code: each manifest is the literal read from
   `<package>/skills/__init__.py`; toolkit code runs only inside the jail.
@@ -159,8 +168,10 @@ Invariants:
 - A package whose `skills/__init__.py` holds no `TOOL_MANIFEST` dict literal contributes no tools
   and is recorded in `import_errors` (`{package: reason}`, logged); a manifest key not of the form
   `<toolkit name>.<package>.<tool>` (the declaring package) is not served and is recorded in
-  `key_errors`; `check_toolkit_manifests(root=None)` (root: the contract's) is the launch-time
-  preflight that refuses a toolkit with any (2026-10-27; it was skipped silently before).
+  `key_errors`; `check_toolkit_manifests(root=None)` (default every declared toolkit; `root`, one
+  checkout read as the first declared toolkit) is the launch-time preflight that refuses a toolkit
+  with any (2026-10-27; it was skipped silently before), and two tools of the run whose provider
+  function names (dots → `_`) coincide.
 - Every `args_schema` property declares a `kind` (`data`, `parameter`, `path`, `setting`,
   `output` with its `shape`, 2026-11-04, `record`, 2026-11-10) and an optional parameter a `default` (2026-11-03; the input validator, `provenance.inputs`);
   a tool that creates products in a store lists them under `writes` with its `algorithm_version`,
@@ -202,8 +213,9 @@ bytecode_cache(env, root) -> Path | None # root/<fingerprint>: the env's own mod
                                          # jailed start's read-only PYTHONPYCACHEPREFIX (4a-2, below)
 ```
 
-The application builds them: `auto_research.env.analysis_environment(config)` (the toolkit's
-default environment, `default_env` of the bound contract, resolved through `env_build.build`; bases
+The application builds them: `auto_research.env.analysis_environment(config, contract=None)` (a
+toolkit's default environment, `default_env` of `contract`, a unit's toolkit, default the first
+declared, resolved through `env_build.build`; bases
 from `human_envs`, externals from `env_externals`), `host_environment()` (the orchestrator's own),
 `env_lock_dir()` (`<runtime>/conda/locks`). The REPL (`PersistentSandbox(environment=)`), the shell
 server (`SandboxSettings.environment` → `_builtin_server_config`), the gate's Layer-B run of a
@@ -319,7 +331,8 @@ verify(defn, prefix)                               # stages the definition, then
    back), logged as one `env.restored` line, "restored kept build `<kept>` as `ar-<id>`"
    (`on_restore`, `merge_flow.restored_summary`; D3c). A rebuild that fails puts the build it
    replaced and its record back as they were (D1c). Whether a build is **superseded** is derived,
-   never stamped (D3c ruling): `env.env_catalogue` passes the toolkit's `envs/`, and a record
+   never stamped (D3c ruling): `env.env_catalogue(config, contract=None)` passes the unit's toolkit's
+   `envs/` (leaving out an environment another declared toolkit defines), and a record
    whose digest is not its definition's there is listed with `Environment.superseded` (shown by
    `list_env`); every toolkit call routed into it is flagged `env_untested`, and the commit note
    and the launch event say "The previous build stays in use; its results are flagged untested
@@ -526,7 +539,8 @@ Codex is told `tool_timeout_sec = gate.ci_run_limit_s(worktree)` for the escalat
 default is 60 s; a build takes minutes, and `run_ci` a build and three test runs). A session whose artifacts dir lies in the toolkit gets no environment tools. `cand_dir` is `<worktree_base>/envs_cand/<tool>`, read-only in the coder's jail
 (`coder_policy(readonly=)`), `active/bin` first on its `PATH` (`_author_env(active_bin=)`), and
 removed by `AuthoringSession.aclose` (`cleanup`). The seed lists each package's `env:`, the
-definitions under `envs/`, the human base and declared externals (`merge_flow._environment_context`).
+definitions under `envs/`, the human base, declared externals and the environment names other
+declared toolkits hold (`merge_flow._environment_context`).
 Live-verified 2026-10-06: solve `python=3.12` → build → plain `python` runs in the candidate
 (`tests/test_env_tools.py`, opt-in `--live`).
 
@@ -1117,6 +1131,8 @@ skip, an XFAIL or an XPASS in the first run fails `layer_b.skipped`, naming the 
 condition, since JUnit reads an XPASS as a pass); a data test's skip is `layer_b.data`'s. The change's
 `live` tests (a live test reaches the network) are deselected; a collect-only run lists them as the
 passing `layer_b.live` check, which the co-lead's payload carries as `live_tests_not_run`.
+`structural.toolkits_apart`: no package or `envs/<name>` of the target toolkit (its worktree) takes a
+name another declared toolkit holds (`toolkit_contract.shared_folders`, the launch's refusal too).
 `structural.manifest_literal` (`_manifest_rebinding`, static): a changed source outside the
 package's `tests/` names
 `TOOL_MANIFEST` only as its one top-level dict literal in `<package>/skills/__init__.py` or its
@@ -1373,7 +1389,9 @@ the hook mapping a fake-model verdict — no live LLM).
 ## Dictionary-level reference
 
 - `ToolSpec` — TypedDict with `module`, `fn`, `description`, `args_schema`.
-- `ToolkitRegistry(toolkit_root)` — registry instance.
+- `ToolkitRegistry(toolkits, *, disabled_tools=None)` — registry over `toolkits` (a `ToolkitContract`,
+  a sequence of them, or a checkout `Path` read as the first declared toolkit). `.contracts()`,
+  `.root_of(name)` (the serving toolkit's checkout; for an MCP tool, the first toolkit's).
   - `.load()` — read `TOOL_MANIFEST` from each known package, statically. Idempotent.
 - `manifest_literal(source)` → `dict | None` — the one top-level `TOOL_MANIFEST` dict literal of a
   `skills/__init__.py` evaluated as data (no code runs); `None` when anything else binds, assigns,
@@ -1483,8 +1501,8 @@ the hook mapping a fake-model verdict — no live LLM).
   `merge_flow._author_env` (the one host-side consumer: the author harness's parent process builds
   the environment its CLI starts with, so it passes the author's own jail home,
   `jail.coder_home(<harness>.jail_label(...))`).
-- `runner.check_analysis_probe()` — launch **failure** when the default environment's `env.yaml`
-  `probe` exits non-zero, run through `run_in_environment` (so inside the jail; the
+- `runner.check_analysis_probe()` — launch **failure** when a declared toolkit's default environment's
+  `env.yaml` `probe` exits non-zero (each toolkit's, on its checkout), run through `run_in_environment` (so inside the jail; the
   message then names the allow-list as the usual fix). No probe: nothing runs. Registered in
   `auto_research.preflight` as `analysis_probe`.
 - `MCPToolClient(servers)` — manages stdio MCP server sessions.
@@ -1812,7 +1830,7 @@ the hook mapping a fake-model verdict — no live LLM).
   harness is native to it. A pair absent from the table does not exist.
   - `coder.harness.coder_member()` → `RoleModelConfig` — the single configured `coder` member;
     raises when the role carries more than one (one harness drives one model).
-  - `coder.harness.check_coder_harness_supported()` — launch preflight: a member naming an SDK runtime is refused on a role that is no unit (the co-lead, the status monitor), on a unit granted the coding pipeline (until step 6) and for a runtime `units.runtime.RUNTIMES` does not register (rows AC, AO); the coder names an SDK; the pair exists, a
+  - `coder.harness.check_coder_harness_supported()` — launch preflight: a member naming an SDK runtime is refused on a role that is no unit (the co-lead, the status monitor), on a unit granted the coding pipeline (until step 6) and for a runtime `units.runtime.RUNTIMES` does not register (rows AC, AO), or with a provider the runtime has no endpoint for (`HARNESS_ENDPOINTS`, row AC), or without the `base_url` a non-native pair documents (row AO); the coder names an SDK; the pair exists, a
     non-native pair names its endpoint, and the member's `key_env` is set. Registered in
     `auto_research.preflight`.
   - `coder.harness.check_coder_harness_available()` — launch preflight: the configured harness's
@@ -2041,3 +2059,24 @@ says otherwise.
 - 2026-11-22 — L1d review fixes: openers spawned from one long-lived thread (`_SPAWNER`; bwrap's
   `--die-with-parent` follows the spawning thread, F2, docstring corrected); the worker's `list_dir`
   pre-check runs off the loop; residuals recorded.
+- 2026-11-22 — Step 3 L1g-b: the pipeline side (`gate`, `merge_flow`: package glob, template package,
+  default environment, test classes, key rules, the authoring root and branch) reads
+  `toolkit_contract.pipeline_toolkit()`, the toolkit the run's seats' grant names (kind B's target),
+  in place of `toolkit()`.
+- 2026-11-22 — Step 3 L1g-a: `ToolkitRegistry` serves a set of toolkits (`contracts`, `root_of`;
+  a `Path` is the first declared toolkit at that checkout); the catalogue groups tools per toolkit;
+  `check_toolkit_manifests` covers every declared toolkit and refuses a provider function-name clash;
+  `runner.check_analysis_probe` probes each toolkit's default environment.
+- 2026-11-22 — Step 3 row AC: `check_coder_harness_supported` refuses a unit member pairing a provider
+  with a runtime that has no endpoint for it (`HARNESS_ENDPOINTS`), as the coder's pairing is refused.
+- 2026-11-22 — Step 3 row AO: `check_coder_harness_supported` refuses a unit member on a pairing with a
+  documented endpoint (e.g. `deepseek` + `openai-codex`) that names no `base_url`, as for the coder.
+- 2026-11-22 — Step 3 L1g-a (review): `registry.with_catalogue(task, registry)` (a reader's tool
+  catalogue as its task's last part: a worker's own toolkit's at its turn, the lead's every toolkit's);
+  gate `structural.toolkits_apart`; the coder's environment context names other toolkits' environments.
+- 2026-11-22 — L1g-b review: `coder.harness.check_unit_runtimes(definitions=None)` (the unit half of
+  `check_coder_harness_supported`, extracted; run over a run's seats by `units.seats.seat_definitions`);
+  `runner.analysis_activation_env(contract=)`; `merge_flow._author_env` on the pipeline's target.
+- 2026-11-22 — Row AO review (minor): `check_unit_runtimes` refuses a unit member whose named key
+  variable is unset and returns the cautions on pairings never exercised live (`UNVERIFIED_PAIRINGS`);
+  `check_coder_harness_supported` raises them with the coder's as one `PreflightWarning`.

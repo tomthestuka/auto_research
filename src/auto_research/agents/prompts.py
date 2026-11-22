@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
@@ -58,18 +60,71 @@ def prompts_dir(root: Path | None = None) -> Path:
     return Path(__file__).resolve().parents[3] / "prompts"
 
 
-def load_prompt(role: PromptRole, *, root: Path | None = None) -> str:
+#: Our own loop's runtime (``units.runtime.OWN_RUNTIME``): its units read no runtime note.
+OWN_RUNTIME = "auto_research"
+
+
+def runtime_filename(runtime: str) -> str:
+    """The note of an agent runtime's own tool names a unit on it reads (``runtime_<package>.md``)."""
+    return f"runtime_{runtime}.md"
+
+
+#: A note line kept only for a unit holding the tool it names: ``- [<tool>] <text>`` (``<tool>``: our
+#: name of a tool the runtime's own replaces, or ``any``: kept when any tool line is).
+_TOOL_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\] (.*)$")
+
+
+def render_note(text: str, tools: Iterable[str]) -> str:
+    """A runtime note for a unit holding ``tools`` (``units.runtimes.note_tools``): each untagged line
+    as it is; each ``- [<tool>] ...`` line, as ``- ...``, when the unit holds ``<tool>`` (identical
+    lines once); ``- [any] ...`` lines when any tool line was kept."""
+    held = set(tools)
+    tagged = [m for m in map(_TOOL_LINE.match, text.splitlines()) if m and m.group(1) != "any"]
+    kept_any = any(m.group(1) in held for m in tagged)
+    lines: list[str] = []
+    for line in text.splitlines():
+        match = _TOOL_LINE.match(line)
+        if match is None:
+            lines.append(line)
+        elif match.group(1) in held or (match.group(1) == "any" and kept_any):
+            lines.append(f"- {match.group(2)}")
+    return "\n".join(_once(lines)).strip()
+
+
+def _once(lines: list[str]) -> list[str]:
+    """``lines`` with a repeated list item dropped (two of our tools mapped to one of the runtime's)."""
+    seen: set[str] = set()
+    out = []
+    for line in lines:
+        if line.startswith("- ") and line in seen:
+            continue
+        seen.add(line)
+        out.append(line)
+    return out
+
+
+def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | None = None,
+                tools: Iterable[str] = ()) -> str:
     """Load one runtime prompt and reject build-time governance references.
 
     A unit role's prompt is ``conventions.md`` followed by the role's own file: what every unit
-    follows, then its job and the scope it owns in the graph.
+    follows, then its job and the scope it owns in the graph. A unit on another agent runtime than
+    our own (``runtime``, its member's package) reads that runtime's tool-name note between the two
+    (``runtime_<package>.md``: the runtime's own tools for the tool names the prompts use), when the
+    runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`).
     """
 
-    names = ([CONVENTIONS_FILENAME] if role in UNIT_ROLES else []) + [PROMPT_FILENAMES[role]]
+    note = [runtime_filename(runtime)] if role in UNIT_ROLES and runtime not in (None, OWN_RUNTIME) else []
+    # A runtime with no note (a test's scripted one) reads none; every registered SDK runtime has
+    # one (``tests/test_unit_runtime_claude.py`` requires it).
+    note = [name for name in note if (prompts_dir(root) / name).is_file()]
+    names = ([CONVENTIONS_FILENAME] if role in UNIT_ROLES else []) + note + [PROMPT_FILENAMES[role]]
     parts = []
     for name in names:
         prompt_path = prompts_dir(root) / name
         content = prompt_path.read_text(encoding="utf-8").strip()
+        if name in note:
+            content = render_note(content, tools)
         forbidden = [ref for ref in FORBIDDEN_RUNTIME_REFERENCES if ref in content]
         if forbidden:
             raise ValueError(f"Runtime prompt {prompt_path} references forbidden file(s): {', '.join(forbidden)}")

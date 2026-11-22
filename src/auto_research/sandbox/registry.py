@@ -209,24 +209,35 @@ def _manifest_rebinding_in(rel: str, tree: ast.AST, source: str) -> list[str]:
     return out
 
 
-def _discover_manifest_packages(root: Path) -> list[str]:
+def _discover_manifest_packages(root: Path, contract: Any = None) -> list[str]:
     """Find every package under ``root`` that could expose TOOL_MANIFEST.
 
     A package is a top-level folder matching the toolkit contract's ``package_glob``
-    (``toolkit_contract.ToolkitContract.packages``) with an ``__init__.py``. Discovered dynamically
-    so a newly authored package is picked up on :meth:`ToolkitRegistry.reload` with no code change.
+    (``toolkit_contract.ToolkitContract.packages``; ``contract``, default the first declared
+    toolkit) with an ``__init__.py``. Discovered dynamically so a newly authored package is picked up
+    on :meth:`ToolkitRegistry.reload` with no code change.
     """
     from auto_research.toolkit_contract import toolkit
 
-    return [name for name in toolkit().packages(root) if (root / name / "__init__.py").exists()]
+    contract = contract or toolkit()
+    return [name for name in contract.packages(root) if (root / name / "__init__.py").exists()]
 
 
 class ToolkitRegistry:
-    """Discovers and describes tools available in research_toolkit and via MCP."""
+    """Discovers and describes the tools of a unit's toolkits (and its MCP servers' tools).
 
-    def __init__(self, toolkit_root: Path, *, disabled_tools: list[str] | None = None) -> None:
-        self._root = Path(toolkit_root)
+    ``toolkits``: the toolkit contracts it serves (``toolkit_contract.ToolkitContract``, one or a
+    sequence: a unit's own, ``UnitDefinition.toolkits``), each tool keyed ``<toolkit>.<package>.<tool>``;
+    or a checkout ``Path``, read as the first declared toolkit (``toolkit_contract.toolkit``) at that
+    root, for a caller standing a fixture checkout in for it.
+    """
+
+    def __init__(self, toolkits: Any, *, disabled_tools: list[str] | None = None) -> None:
+        self._source = toolkits
         self._tools: dict[str, ToolSpec] = {}
+        #: The contracts read on the last load, and tool name → the one serving it.
+        self._contracts: list[Any] = []
+        self._owner: dict[str, Any] = {}
         self._mcp_tools: dict[str, str] = {}  # kind -> description
         self._mcp_schemas: dict[str, dict] = {}  # kind -> input JSON schema
         self._disabled: set[str] = set(disabled_tools or [])
@@ -237,8 +248,6 @@ class ToolkitRegistry:
         #: Per-tool tested environment (``tool_config.yaml`` ``env:``), env plan B3b.
         self._tool_env: dict[str, str] = {}
         self._default_call_timeout_s: int = _CALL_TIMEOUT_FALLBACK_S
-        # The manifest packages imported on the last load() — reused by reload().
-        self._manifest_packages: list[str] = []
         #: package → why it exposed no tools on the last load (an import error, no TOOL_MANIFEST).
         self.import_errors: dict[str, str] = {}
         #: why a loaded tool's entry cannot be validated (``provenance.inputs.spec_problems``).
@@ -247,6 +256,25 @@ class ToolkitRegistry:
         #: their tools are not served.
         self.key_errors: list[str] = []
         self._loaded = False
+
+    def contracts(self) -> list[Any]:
+        """The toolkits this registry serves, as contracts (a ``Path`` source read now, as the coding
+        pipeline's toolkit at that root)."""
+        from auto_research.toolkit_contract import ToolkitContract, toolkit
+
+        source = self._source
+        if isinstance(source, ToolkitContract):
+            return [source]
+        if isinstance(source, (str, Path)):
+            return [toolkit().model_copy(update={"root": Path(source)})]
+        return list(source)
+
+    def root_of(self, tool_name: str) -> Path | None:
+        """The checkout of the toolkit serving ``tool_name``; for an MCP tool (the unit's shell) or a
+        name it does not serve, its first toolkit's (the one its processes run on); ``None`` with none."""
+        self.load()
+        contract = self._owner.get(tool_name) or next(iter(self._contracts), None)
+        return contract.root if contract is not None else None
 
     # ------------------------------------------------------------------
     # Public interface
@@ -259,25 +287,36 @@ class ToolkitRegistry:
         self._call_timeout_ceiling = {}
         self.import_errors = {}
         self.key_errors = []
-        from auto_research.toolkit_contract import toolkit
-
-        contract = toolkit()
+        self._owner = {}
         try:
             from auto_research.env import sandbox_call_timeout_default
 
             self._default_call_timeout_s = sandbox_call_timeout_default()
         except Exception:  # noqa: BLE001 — fall back to the module constant if config is unreadable
             self._default_call_timeout_s = _CALL_TIMEOUT_FALLBACK_S
-        self._manifest_packages = _discover_manifest_packages(self._root)
-        for pkg in self._manifest_packages:
+        self._contracts = self.contracts()
+        for contract in self._contracts:
+            self._load_toolkit(contract)
+        for name in self._disabled:
+            self._tools.pop(name, None)
+        from auto_research.provenance.inputs import spec_problems
+
+        self.manifest_errors = [problem for name, spec in self._tools.items()
+                                for problem in spec_problems(name, spec)]
+        self._loaded = True
+
+    def _load_toolkit(self, contract: Any) -> None:
+        """Read the manifests of one toolkit's packages into the index, each tool owned by ``contract``."""
+        root = contract.root
+        for pkg in _discover_manifest_packages(root, contract):
             # The manifest entry IS the agent-facing interface (§9.2 two halves): the
             # ``skills/__init__.py`` literal is the ai-half, ``lib/`` docstrings are the human-half.
-            source = self._root / pkg / "skills" / "__init__.py"
+            source = root / pkg / "skills" / "__init__.py"
             try:
                 manifest = manifest_literal(source.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError) as exc:
                 manifest = None
-                self.import_errors[pkg] = f"{source.relative_to(self._root)} cannot be read: {exc}"
+                self.import_errors[pkg] = f"{source.relative_to(root)} cannot be read: {exc}"
             if not manifest:
                 self.import_errors.setdefault(
                     pkg, f"{pkg}/skills/__init__.py holds no TOOL_MANIFEST = {{...}} dict literal")
@@ -293,14 +332,8 @@ class ToolkitRegistry:
                 _log.warning("toolkit manifest key not served: %s", why)
             manifest = {key: spec for key, spec in manifest.items() if key not in wrong}
             self._tools.update(manifest)
-            self._load_tool_config(pkg, list(manifest.keys()))
-        for name in self._disabled:
-            self._tools.pop(name, None)
-        from auto_research.provenance.inputs import spec_problems
-
-        self.manifest_errors = [problem for name, spec in self._tools.items()
-                                for problem in spec_problems(name, spec)]
-        self._loaded = True
+            self._owner.update(dict.fromkeys(manifest, contract))
+            self._load_tool_config(root, pkg, list(manifest.keys()))
 
     def reload(self) -> None:
         """Re-read toolkit manifests to pick up newly committed/authored tools (§9.10 step 7).
@@ -358,8 +391,8 @@ class ToolkitRegistry:
         version = self.spec(tool_name).get("algorithm_version")
         return version if isinstance(version, str) else None
 
-    def _load_tool_config(self, pkg: str, tool_names: list[str]) -> None:
-        """Read ``<pkg>/tool_config.yaml`` (optional) for per-tool sandbox call-timeout ceilings.
+    def _load_tool_config(self, root: Path, pkg: str, tool_names: list[str]) -> None:
+        """Read ``<root>/<pkg>/tool_config.yaml`` (optional) for per-tool sandbox call-timeout ceilings.
 
         Pure data, modular (lives with the package — adding a toolkit never touches
         orchestration config). Shape::
@@ -372,7 +405,7 @@ class ToolkitRegistry:
         trusted human/coder-set infra (never LLM input). Precedence: per-tool ``call_timeout_s``
         > per-package ``default_call_timeout_s`` > the global ``orchestration.yaml`` default.
         """
-        cfg_path = self._root / pkg / "tool_config.yaml"
+        cfg_path = root / pkg / "tool_config.yaml"
         if not cfg_path.is_file():
             return
         try:
@@ -474,11 +507,13 @@ class ToolkitRegistry:
             return "(no tools registered)"
         lines = []
         if has_toolkit:
-            from auto_research.toolkit_contract import toolkit
-
-            lines.append(f"Available tools in {toolkit().name}:")
-            for name, spec in self._tools.items():
-                lines.append(f"  {name}: {spec['description']}")
+            kits = self._contracts or self.contracts()
+            owner = {name: (self._owner.get(name) or kits[0]).name for name in self._tools}
+            for kit in kits:
+                served = [(name, spec) for name, spec in self._tools.items() if owner[name] == kit.name]
+                if served:
+                    lines.append(f"Available tools in {kit.name}:")
+                    lines += [f"  {name}: {spec['description']}" for name, spec in served]
         if has_mcp:
             lines.append("Available MCP tools:")
             for kind, desc in self._mcp_tools.items():
@@ -486,36 +521,63 @@ class ToolkitRegistry:
         return "\n".join(lines)
 
 
+def with_catalogue(task: Any, registry: Any) -> Any:
+    """``task`` (an ``AnalysisTask``) with ``registry``'s tool catalogue as the last part of its
+    instructions (``Available sandbox tools:``): what its reader may call. A worker adds its own
+    registry's (its toolkit's tools, read at its turn, so a reload shows); the lead the run's (every
+    toolkit's). A registry with no catalogue (none, or a stand-in without one): ``task`` unchanged."""
+    catalogue = getattr(registry, "tool_catalogue", None)
+    if catalogue is None:
+        return task
+    part = f"Available sandbox tools:\n{catalogue()}"
+    return task.model_copy(update={"instructions": "\n\n".join(filter(None, [task.instructions, part]))})
+
+
 def check_toolkit_manifests(root: Path | None = None) -> None:
-    """Launch-time preflight (no LLM): every package of the toolkit holds a ``TOOL_MANIFEST`` dict
-    literal in ``skills/__init__.py`` (read statically, no import) and keys each tool ``<toolkit name>.<package>.<tool>``
-    (the toolkit contract). A package that does not would reach the analysts as missing tools and
-    nothing else (found 2026-10-27: the loader skipped such a package silently). Registered in
-    ``auto_research.preflight``.
+    """Launch-time preflight (no LLM): every package of every declared toolkit holds a
+    ``TOOL_MANIFEST`` dict literal in ``skills/__init__.py`` (read statically, no import) and keys
+    each tool ``<toolkit name>.<package>.<tool>`` (the toolkit contract), and no two tools of the
+    run's toolkits reach a model under one function name. A package that does not would reach the
+    analysts as missing tools and nothing else (found 2026-10-27: the loader skipped such a package
+    silently). ``root``: one checkout instead, read as the first declared toolkit there. Registered
+    in ``auto_research.preflight``.
     """
     disabled: list[str] = []
     if root is None:
         from auto_research.graph.runtime import load_orchestration_config
-        from auto_research.toolkit_contract import toolkit
+        from auto_research.toolkit_contract import toolkits
 
-        root = toolkit().root
+        source: Any = toolkits()
         disabled = list(load_orchestration_config().get("disabled_tools") or [])
-    registry = ToolkitRegistry(root, disabled_tools=disabled)  # the tools the run will load
+    else:
+        source = root
+    registry = ToolkitRegistry(source, disabled_tools=disabled)  # the tools the run will load
     registry.load()
+    where = ", ".join(str(contract.root) for contract in registry.contracts())
     if registry.import_errors:
         raise RuntimeError(
             "toolkit packages expose no tools: "
             + "; ".join(f"{pkg} ({why})" for pkg, why in sorted(registry.import_errors.items()))
-            + f". Fix them in {root} before launching."
+            + f". Fix them in {where} before launching."
         )
     if registry.key_errors:
         raise RuntimeError(
             "manifest keys outside the toolkit contract's <name>.<package>.<tool>: "
-            + "; ".join(registry.key_errors) + f". Rename them in {root}, or declare the toolkit's name."
+            + "; ".join(registry.key_errors) + f". Rename them in {where}, or declare the toolkit's name."
         )
     if registry.manifest_errors:
         raise RuntimeError(
             "toolkit manifest entries the input validator cannot check: " + "; ".join(registry.manifest_errors)
             + f". Declare each argument's kind (and each optional parameter's default), and each "
-            f"writing tool's writes and algorithm_version, in {root}."
+            f"writing tool's writes and algorithm_version, in {where}."
+        )
+    names: dict[str, list[str]] = {}
+    for tool in registry.list_tools():
+        names.setdefault(ToolkitRegistry._function_name(tool), []).append(tool)
+    clashes = {name: tools for name, tools in names.items() if len(tools) > 1}
+    if clashes:
+        raise RuntimeError(
+            "tools whose names reach a model as one function name: "
+            + "; ".join(f"{name} ({', '.join(tools)})" for name, tools in sorted(clashes.items()))
+            + f". Rename a package or tool in {where}."
         )

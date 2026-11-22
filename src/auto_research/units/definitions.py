@@ -154,7 +154,7 @@ EXECUTION_TOOLS: tuple[str, ...] = (
     USE_ENV_TOOL,
 )
 
-#: The tools ``coding_pipeline: true`` brings (``wait_for_reply`` is the channel's).
+#: The tools a ``coding_pipeline: <toolkit>`` grant brings (``wait_for_reply`` is the channel's).
 CODING_PIPELINE_TOOLS: tuple[str, ...] = (AUTHOR_CHAIN_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL)
 
 def _cap_reader(name: str) -> Callable[[], int]:
@@ -226,14 +226,24 @@ def _store_names() -> frozenset[str] | None:
 
 
 def _name_problems(definition: UnitDefinition, path: Path, toolkit_names: Callable[[], frozenset[str]]) -> list[str]:
-    """Every name in ``definition`` that does not resolve, each as ``field: why``."""
+    """Every name in a definition file that does not resolve, each as ``field: why``: its ``name``
+    is the file's stem, then :func:`resolve_problems`."""
+    problems: list[str] = []
+    if definition.name != path.stem:
+        problems.append(f"name: {definition.name!r} differs from the file's stem {path.stem!r}")
+    return problems + resolve_problems(definition, toolkit_names)
+
+
+def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], frozenset[str]] | None = None) -> list[str]:
+    """Every name in ``definition`` that does not resolve, each as ``field: why`` (a seat's file,
+    ``units.seats``, is checked by this alone: its stem is the instance's name). ``toolkit_names``
+    defaults to the bound contract's (:func:`_toolkit_names`)."""
+    toolkit_names = toolkit_names or _toolkit_names
     problems: list[str] = []
 
     def unknown(field: str, name: str, known: Any) -> None:
         problems.append(f"{field}: unknown name {name!r} (known: {', '.join(sorted(known))})")
 
-    if definition.name != path.stem:
-        problems.append(f"name: {definition.name!r} differs from the file's stem {path.stem!r}")
     roles = _model_roles()
     if definition.model not in roles:
         unknown("model", definition.model, roles)
@@ -256,6 +266,9 @@ def _name_problems(definition: UnitDefinition, path: Path, toolkit_names: Callab
         for name in definition.toolkits:
             if name not in declared:
                 unknown("toolkits", name, declared)
+    if definition.coding_pipeline is not None and definition.coding_pipeline not in toolkit_names():
+        # Kind B's target (ruling 2026-11-22): the toolkit its pipeline authors into, a declared one.
+        unknown("coding_pipeline", definition.coding_pipeline, toolkit_names())
     problems += reach_problems(definition.reach)
     if definition.reach.stores:
         declared_stores = _store_names()
@@ -370,5 +383,6 @@ __all__ = [
     "definition_of",
     "load_definition",
     "load_definitions",
+    "resolve_problems",
     "units_dir",
 ]

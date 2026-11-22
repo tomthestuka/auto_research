@@ -236,8 +236,9 @@ def execute_use_env(sandbox: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
         return ToolOutcome(text=f"No environment named {wanted!r}; available: {names}.", is_error=True)
     sandbox.shell_environment = match.name
     return ToolOutcome(text=(
-        f"Your shell (bash_exec) now runs in {match.name}; your toolkit tools still run in "
-        f"{environment.name}. Call use_env with no name to return."
+        f"Your shell (bash_exec) now runs in {match.name}; each toolkit tool still runs in its "
+        f"package's tested environment, named in its description. Call use_env with no name to "
+        f"return to {environment.name}."
     ))
 
 
@@ -1316,12 +1317,15 @@ def _with_briefs(definition: dict, briefs: bool) -> dict:
     """Add the ``report`` target and the brief document's layout to a report tool (C3)."""
     if not briefs:
         return definition
-    definition["description"] += "\n\n" + _BRIEF_TEXT + layout(TOOLSPEC_BLOCKS)
+    # The brief's layout rides the ``report`` argument, so the tool's own description stays within the
+    # 2048 characters an MCP client shows of it (the Claude CLI cuts the rest).
+    definition["description"] += "\n\nA tool brief is a report too: the report argument says how to write one."
     definition["input_schema"]["properties"]["report"] = {
         "type": "string",
         "description": (
             f"The report to change: {RESULT_REPORT} (the default) for your report, or a brief's "
-            "id (spec1, spec2, ... as author_chain lists them) for that tool brief."
+            "id (spec1, spec2, ... as author_chain lists them) for that tool brief.\n\n"
+            + _BRIEF_TEXT + layout(TOOLSPEC_BLOCKS)
         ),
     }
     return definition
@@ -2755,12 +2759,12 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
 # Analyst science tools — the existing ToolkitRegistry + PersistentSandbox.
 # ----------------------------------------------------------------------------
 
-def _toolkit_root_text() -> str:
-    """The bound toolkit contract's root, resolved, as model-facing text: where a role's tool
-    descriptions say the toolkit (and its README briefings) lives."""
-    from auto_research.toolkit_contract import toolkit
+def _toolkit_roots_text(contracts: Any = None) -> list[str]:
+    """The roots of ``contracts`` (default every toolkit the bound contract declares), resolved, as
+    model-facing text: where a role's tool descriptions say a toolkit (and its README briefings) lives."""
+    from auto_research.toolkit_contract import toolkits
 
-    return str(Path(toolkit().root).resolve())
+    return [str(Path(contract.root).resolve()) for contract in (contracts if contracts is not None else toolkits())]
 
 
 class SandboxToolProvider:
@@ -2852,8 +2856,11 @@ class SandboxToolProvider:
             for d in self.registry.tool_definitions()
         ]
         # The one paged read every role has (the builtin server's 64 KB read is gone, 2026-10-17).
+        contracts = getattr(self.registry, "contracts", None)
+        roots = _toolkit_roots_text(contracts() if callable(contracts) else None)
         defs.append(read_file_tool_def(
-            f"Give a path inside the allow-list (your folder, the toolkit at {_toolkit_root_text()}, "
+            f"Give a path inside the allow-list (your folder, the toolkit{'s' if len(roots) > 1 else ''} "
+            f"at {', '.join(roots)}, "
             "the analysis software); a relative path is read from your folder. The toolkit's "
             "README.md files (its root and each package) brief its domain. Files your shell wrote "
             "to /tmp are its own: read those with bash_exec.",
@@ -3002,7 +3009,7 @@ class SandboxToolProvider:
             if entry.shell and call.shell_env is not None:
                 sent = {key: value for key, value in call.args.items() if key != "shell_env"}
                 sent["command"] = _in_environment(
-                    call.shell_env, str(call.args.get("command", "")), getattr(self.registry, "_root", None),
+                    call.shell_env, str(call.args.get("command", "")), self._root_of(entry.producer),
                 )
             return await self.sandbox.call_mcp_tool(entry.producer, sent, timeout_s=timeout)
         return await self.sandbox.call_tool(
@@ -3025,8 +3032,14 @@ class SandboxToolProvider:
             # The commit the REPL that ran it imported (S4: the value its keyed tools hold).
             commit=(self.sandbox.call_commit
                     if ran and not own_server and hasattr(self.sandbox, "call_commit") else ...),
-            toolkit_root=getattr(self.registry, "_root", None),
+            toolkit_root=self._root_of(entry.producer),
         )
+
+    def _root_of(self, kind: str) -> Path | None:
+        """The checkout of the toolkit serving ``kind`` (``ToolkitRegistry.root_of``; for the shell,
+        the worker's toolkit's), ``None`` when the registry names none."""
+        root_of = getattr(self.registry, "root_of", None)
+        return root_of(kind) if root_of is not None else None
 
     def finish(self, call: Call, raw: Mapping[str, Any], figures: list, exit_code: int,
                elapsed: float) -> Finish:
@@ -3825,9 +3838,9 @@ class ReadOnlyToolProvider:
         return provider
 
     def _roots_text(self) -> str:
-        toolkit_root = _toolkit_root_text()
+        toolkit_roots = _toolkit_roots_text()
         return ", ".join(f"{r} (the toolkit; its README.md files brief its domain)"
-                         if str(r) == toolkit_root else str(r) for r in self.roots)
+                         if str(r) in toolkit_roots else str(r) for r in self.roots)
 
     def tool_definitions(self) -> list[dict]:
         roots_text = self._roots_text()

@@ -8,7 +8,7 @@ validators: [librarian_turn_problems]
 tool_sets: [literature]
 execution: false
 toolkits: []
-coding_pipeline: false
+coding_pipeline: null
 caps:
   react_loop: librarian_react_loop_cap   # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)

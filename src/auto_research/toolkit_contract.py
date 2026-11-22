@@ -3,8 +3,13 @@
 Every fact the orchestration relies on about a toolkit (its declared name, where it lives, which
 top-level folders are its packages, the package an author mirrors, the branch the runtime commits
 onto, how its fast tests are selected) is a field of :class:`ToolkitContract`. The contracts come
-from the ``toolkits:`` block of ``orchestration.yaml``, a list holding one toolkit until Phase 3
-step 2 gives units their own (CLAUDE.md §9.5). Code reads these facts through this module only.
+from the ``toolkits:`` block of ``orchestration.yaml``, a list of one or more toolkits (CLAUDE.md
+§9.5). Code reads these facts through this module only. Each unit runs the toolkits its definition
+names (``UnitDefinition.toolkits``; an executing unit exactly one, :func:`unit_toolkit`); the first
+declared toolkit is :func:`toolkit` (the coding pipeline's target is :func:`pipeline_toolkit`).
+Toolkits side by side share no name,
+root, top-level package or environment definition (refused when the contract is built and at
+launch, ``check_toolkit_contract``).
 
 The declared name is the trust boundary's input: a receipt records, when minted, the toolkit whose
 tool produced it (``owner``; the registry serves only manifest keys ``<name>.<package>.<tool>``),
@@ -146,10 +151,30 @@ def harness_names() -> frozenset[str]:
 
 def _parse(config: dict, where: str) -> list[ToolkitContract]:
     block = config.get("toolkits")
-    if not isinstance(block, list) or len(block) != 1:
-        raise ValueError(f"{where}: `toolkits:` is a list of exactly one toolkit "
-                         f"(found {type(block).__name__ if not isinstance(block, list) else len(block)})")
-    return [ToolkitContract.model_validate(entry) for entry in block]
+    if not isinstance(block, list) or not block:
+        raise ValueError(f"{where}: `toolkits:` is a list of one or more toolkits "
+                         f"(found {type(block).__name__ if not isinstance(block, list) else 'an empty list'})")
+    contracts = [ToolkitContract.model_validate(entry) for entry in block]
+    problems = _overlaps(contracts)
+    if problems:
+        raise ValueError(f"{where}: `toolkits:` " + "; ".join(problems))
+    return contracts
+
+
+def _overlaps(contracts: list[ToolkitContract]) -> list[str]:
+    """Why the declared toolkits cannot run side by side, read from the configuration alone: a name
+    declared twice (a receipt names its toolkit by name), or two roots that are one folder or nest
+    (a checkout would hold another's packages, and its commit would stamp the other's tools)."""
+    problems = [f"declares the name {name!r} more than once"
+                for name in sorted({c.name for c in contracts if [d.name for d in contracts].count(c.name) > 1})]
+    roots = [(c.name, c.root.resolve()) for c in contracts]
+    for i, (name, root) in enumerate(roots):
+        for other, folder in roots[i + 1:]:
+            if root == folder:
+                problems.append(f"{name} and {other} share the root {root}")
+            elif root.is_relative_to(folder) or folder.is_relative_to(root):
+                problems.append(f"the roots of {name} ({root}) and {other} ({folder}) nest")
+    return problems
 
 
 #: The contract this process runs on: bound by the first successful load from the configured
@@ -178,8 +203,31 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
 
 
 def toolkit(config: dict | None = None) -> ToolkitContract:
-    """The one declared toolkit (``toolkits`` holds exactly one until Phase 3 step 2)."""
+    """The first declared toolkit: what a reader needing one toolkit and no unit takes (a unit's own
+    is its definition's, :func:`unit_toolkit`; the coding pipeline's target, :func:`pipeline_toolkit`)."""
     return toolkits(config)[0]
+
+
+def unit_toolkit(definition) -> ToolkitContract:
+    """The toolkit an executing unit's REPL and shell run on: the one its definition names
+    (``UnitDefinition.toolkits``). An executing unit names exactly one: its receipts and its store
+    writes stamp one toolkit commit per process. Raises ``ValueError`` otherwise (the launch's
+    ``toolkit_grants`` item refuses such a definition first)."""
+    if len(definition.toolkits) != 1:
+        raise ValueError(f"unit {definition.name} runs its tools in one toolkit's processes; name exactly "
+                         f"one toolkit under toolkits (found {len(definition.toolkits)})")
+    return toolkit_named(definition.toolkits[0])
+
+
+def toolkit_named(name: str, config: dict | None = None) -> ToolkitContract:
+    """The declared toolkit called ``name`` (``toolkits`` read as above). Raises ``ValueError`` naming
+    the declared toolkits when the contract declares none by that name."""
+    contracts = toolkits(config)
+    for contract in contracts:
+        if contract.name == name:
+            return contract
+    raise ValueError(f"toolkit {name!r} is not declared in the toolkit contract (declared: "
+                     f"{', '.join(c.name for c in contracts)})")
 
 
 def bind(config: dict) -> list[ToolkitContract]:
@@ -192,9 +240,11 @@ def bind(config: dict) -> list[ToolkitContract]:
 
 def reset() -> None:
     """Unbind the process's contract; the next read binds the configured one again. For a process
-    whose configuration changed (a test pointing ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere)."""
+    whose configuration changed (a test pointing ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere). The coding
+    pipeline's target goes with it (:func:`unbind_pipeline`)."""
     global _BOUND
     _BOUND = None
+    unbind_pipeline()
 
 
 def is_toolkit_producer(produced_by: str) -> bool:
@@ -238,41 +288,70 @@ def check_resumed_toolkits(receipts) -> None:
 
 
 def check_toolkit_grants() -> None:
-    """Launch-time preflight (no LLM): each toolkit a unit definition names is a toolkit. Its root is
-    a git checkout (a ``.git`` there) whose HEAD commit reads (``provenance.capture.toolkit_commit``,
-    the commit every receipt of its tools stamps), with at least one package holding a non-empty
-    ``TOOL_MANIFEST`` dict literal (read as data). The authoring branch and a clean tree are
+    """Launch-time preflight (no LLM): every declared toolkit, each a unit definition names and each
+    a seat's edit may name, is a toolkit. Its root is a git checkout (a ``.git`` there) whose HEAD
+    commit reads (``provenance.capture.toolkit_commit``, the commit every receipt of its tools
+    stamps), with at least one package holding a non-empty ``TOOL_MANIFEST`` dict literal (read as
+    data); a refusal names the units that name it. An executing unit names exactly one toolkit
+    (:func:`unit_toolkit`). The authoring branch and a clean tree are
     ``check_toolkit_branch_clean``'s (preflight ``toolkit_branch_clean``), which runs on a checkout."""
     from auto_research.provenance.capture import toolkit_commit
     from auto_research.sandbox.registry import manifest_literal
     from auto_research.units.definitions import load_definitions
 
-    contracts = {contract.name: contract for contract in toolkits()}
+    named: dict[str, list[str]] = {}
     problems: list[str] = []
-    for definition in load_definitions().values():
+    for definition in load_definitions().values():  # a name outside the contract fails the load
+        if definition.execution:
+            try:
+                unit_toolkit(definition)
+            except ValueError as exc:
+                problems.append(str(exc))
         for name in definition.toolkits:
-            contract = contracts[name]  # a name outside the contract fails the definition's load
-            where = f"unit {definition.name}: toolkit {name} ({contract.root})"
-            if not (contract.root / ".git").exists():
-                problems.append(f"{where} is not a git checkout; point toolkits[].root at the toolkit's "
-                                "repository")
-                continue
-            if toolkit_commit(contract.root) is None:
-                problems.append(f"{where}: its HEAD commit does not read (git rev-parse HEAD); commit "
-                                "the toolkit so its receipts stamp a commit")
-            tools = 0
-            for package in contract.packages():
-                manifest = contract.root / package / "skills" / "__init__.py"
-                try:
-                    literal = manifest_literal(manifest.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError):
-                    literal = None
-                tools += len(literal or {})
-            if not tools:
-                problems.append(f"{where}: no package matching {contract.package_glob!r} holds a "
-                                "TOOL_MANIFEST with a tool (<package>/skills/__init__.py)")
+            named.setdefault(name, []).append(definition.name)
+    for contract in toolkits():
+        units = named.get(contract.name)
+        where = (f"unit {', '.join(units)}: " if units else "") + f"toolkit {contract.name} ({contract.root})"
+        if not (contract.root / ".git").exists():
+            problems.append(f"{where} is not a git checkout; point toolkits[].root at the toolkit's "
+                            "repository")
+            continue
+        if toolkit_commit(contract.root) is None:
+            problems.append(f"{where}: its HEAD commit does not read (git rev-parse HEAD); commit "
+                            "the toolkit so its receipts stamp a commit")
+        tools = 0
+        for package in contract.packages():
+            manifest = contract.root / package / "skills" / "__init__.py"
+            try:
+                literal = manifest_literal(manifest.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                literal = None
+            tools += len(literal or {})
+        if not tools:
+            problems.append(f"{where}: no package matching {contract.package_glob!r} holds a "
+                            "TOOL_MANIFEST with a tool (<package>/skills/__init__.py)")
     if problems:
         raise RuntimeError("; ".join(problems))
+
+
+def check_toolkits_clean() -> None:
+    """Launch-time preflight ``toolkit_branch_clean`` (no LLM): every declared toolkit is on its
+    authoring branch with a clean tree (``merge_flow.check_toolkit_branch_clean``, one toolkit), since
+    a receipt stamps its toolkit's commit and an uncommitted change would run under it."""
+    from auto_research.sandbox.merge_flow import check_toolkit_branch_clean
+
+    for contract in toolkits():
+        check_toolkit_branch_clean(contract.root, contract.authoring_branch)
+
+
+def check_toolkits_git_identity() -> None:
+    """Launch-time preflight ``toolkit_git_identity`` (no LLM): every declared toolkit has a git
+    commit identity (``merge_flow.check_toolkit_git_identity``, one toolkit), since a seat's grant
+    may name any of them as the coding pipeline's target."""
+    from auto_research.sandbox.merge_flow import check_toolkit_git_identity
+
+    for contract in toolkits():
+        check_toolkit_git_identity(contract.root)
 
 
 def data_variable(name: str) -> str:
@@ -365,6 +444,24 @@ def check_toolkit_test_data() -> None:
         raise RuntimeError("; ".join(problems))
 
 
+def environment_names(contract: ToolkitContract) -> list[str]:
+    """The environments ``contract`` defines: each folder ``envs/<name>/`` holding an ``env.yaml``."""
+    folder = contract.root / RESERVED_FOLDER
+    return sorted(p.name for p in folder.iterdir() if (p / "env.yaml").is_file()) if folder.is_dir() else []
+
+
+def shared_folders(contracts: list[ToolkitContract]) -> list[str]:
+    """What two declared toolkits both hold, read from their checkouts: a top-level package (both
+    would be one import name on a unit's ``PYTHONPATH``) or an environment definition (a built
+    environment is ``ar-<name>`` for every toolkit)."""
+    owners: dict[str, list[str]] = {}
+    for contract in contracts:
+        for folder in (*contract.packages(), *(f"{RESERVED_FOLDER}/{n}" for n in environment_names(contract))):
+            owners.setdefault(folder, []).append(contract.name)
+    return [f"{folder} is in {' and '.join(kits)}; rename it in one of them"
+            for folder, kits in sorted(owners.items()) if len(kits) > 1]
+
+
 def check_toolkit_contract() -> None:
     """Launch-time preflight (no LLM): the ``toolkits:`` block validates, each root is a directory and
     holds its template package, its default environment's definition and a ``README.md`` at its root and
@@ -381,6 +478,10 @@ def check_toolkit_contract() -> None:
         if not contract.root.is_dir():
             raise RuntimeError(f"toolkit {contract.name}: root {str(contract.root)!r} is not a directory; "
                                "set it to the toolkit checkout")
+    shared = shared_folders(toolkits())
+    if shared:
+        raise RuntimeError("the declared toolkits cannot run side by side: " + "; ".join(shared))
+    for contract in toolkits():
         if not (contract.root / contract.template_package / "__init__.py").is_file():
             raise RuntimeError(f"toolkit {contract.name}: template_package {contract.template_package!r} "
                                f"is not a package of {contract.root} (a folder with an __init__.py)")
@@ -395,3 +496,54 @@ def check_toolkit_contract() -> None:
         if missing:
             raise RuntimeError(f"toolkit {contract.name}: the roles read each package's README.md as its "
                                f"briefing, and these are missing: {', '.join(missing)}")
+
+
+
+#: The toolkit the run's coding pipeline authors into (kind B's target, ruling 2026-11-22): the name a
+#: seat's grant gives (``coding_pipeline: <toolkit>``), bound as the run's seats are wired
+#: (``graph.runtime.wire_seat_files``); None when no seat holds a grant; :data:`_UNBOUND` outside a
+#: run. One pipeline per toolkit at a time, and one unit holds the grant until step 6 makes it a grant
+#: any unit may hold (then the target travels with the session, not the process).
+_UNBOUND = object()
+_PIPELINE: object = _UNBOUND
+
+
+def check_pipeline(name: str | None, *, shared: bool = False) -> None:
+    """Whether :func:`bind_pipeline` would bind ``name``: a declared toolkit (or None), and, when
+    ``shared`` (another run of this process holds the contract, ``graph.runtime``), the target that run
+    bound, as a run declaring another contract is refused. Raises ``ValueError``."""
+    if name is not None:
+        toolkit_named(name)
+    if shared and _PIPELINE is not _UNBOUND and _PIPELINE != name:
+        raise ValueError(f"a run of this process authors into {_PIPELINE or 'no toolkit'} and this one into "
+                         f"{name or 'no toolkit'}; start it when that run ends, or in a process of its own")
+
+
+def bind_pipeline(name: str | None, *, shared: bool = False) -> None:
+    """Bind the coding pipeline's target to the declared toolkit ``name`` (None: no seat holds a grant),
+    after :func:`check_pipeline`."""
+    global _PIPELINE
+    check_pipeline(name, shared=shared)
+    _PIPELINE = name
+
+
+def unbind_pipeline() -> None:
+    """Forget the bound target (the run that bound it ended)."""
+    global _PIPELINE
+    _PIPELINE = _UNBOUND
+
+
+def pipeline_toolkit() -> ToolkitContract:
+    """The toolkit the coding pipeline works on: the bound target (:func:`bind_pipeline`), read through
+    :func:`toolkit_named`. Unbound (outside a run, e.g. a gate run by hand): the contract's toolkit when
+    it declares one. Raises ``ValueError`` when the run's seats hold no grant, or when nothing is bound
+    and several toolkits are declared (which one is the grant's to name)."""
+    if isinstance(_PIPELINE, str):
+        return toolkit_named(_PIPELINE)
+    if _PIPELINE is None:
+        raise ValueError("no seat of this run holds a coding pipeline (coding_pipeline: <toolkit>)")
+    contracts = toolkits()
+    if len(contracts) != 1:
+        raise ValueError("the toolkit contract declares several toolkits and no seat's coding_pipeline "
+                         f"names the pipeline's ({', '.join(c.name for c in contracts)})")
+    return contracts[0]

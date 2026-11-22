@@ -159,18 +159,19 @@ def standing_roots(places: tuple[str, ...] = STANDING_PLACES) -> list[tuple[str,
     return [(name, path) for name in places for path in PLACES[name](context)]
 
 
-def check_reach_excludes_repo() -> None:
+def check_reach_excludes_repo(definitions: Mapping[str, Any] | None = None) -> None:
     """Launch preflight ``reach_excludes_repo``: no folder a unit's processes may be given equals,
     contains or lies inside this repository, so its code and governance files (CLAUDE.md §2, §4) are
     absent from every unit's jail by construction. Checked: every definition's reach, resolved for a
     stand-in run (``preflight``; a run's folders all lie in the runs folder, which the check covers
     whenever a definition names it), and every folder a place may resolve to (:func:`standing_roots`,
-    which a jail outside any unit binds)."""
+    which a jail outside any unit binds). ``definitions``: by name or instance (a run's seats,
+    ``units.seats.seat_definitions``), default every definition in the configuration."""
     from auto_research.units.definitions import load_definitions
 
     repo = repo_root()
     named: list[tuple[str, Path]] = []
-    for name, definition in sorted(load_definitions().items()):
+    for name, definition in sorted((load_definitions() if definitions is None else definitions).items()):
         reach = resolve_reach(definition, run_id="preflight", instance=name)
         named += [(name, path) for path in dict.fromkeys((*reach.read, *reach.write))]
     named += [(f"place {name}", path) for name, path in standing_roots()]
@@ -189,6 +190,33 @@ def check_reach_excludes_repo() -> None:
                          "entry outside it.")
 
 
+def check_reach_excludes_other_toolkits(definitions: Mapping[str, Any] | None = None) -> None:
+    """Launch preflight ``reach_excludes_other_toolkits``: no folder an executing unit reads equals or
+    holds a declared toolkit's checkout the unit does not name (a ``software`` entry over a toolkit's
+    parent would hand a worker another toolkit's code and its own tools' sources). Checked on every
+    definition's reach, resolved for a stand-in run as :func:`check_reach_excludes_repo` does. The
+    ``runs`` place holds the coding pipeline's authoring worktrees (``<run>/authoring``), a residual.
+    ``definitions``: as :func:`check_reach_excludes_repo`'s."""
+    from auto_research.toolkit_contract import toolkits
+    from auto_research.units.definitions import load_definitions
+
+    problems: list[str] = []
+    for name, definition in sorted((load_definitions() if definitions is None else definitions).items()):
+        if not definition.execution:
+            continue
+        reach = resolve_reach(definition, run_id="preflight", instance=name)
+        for contract in toolkits():
+            if contract.name in definition.toolkits:
+                continue
+            checkout = contract.root.resolve()
+            problems += [f"{name}: {path} {'is' if path.resolve() == checkout else 'holds'} toolkit "
+                         f"{contract.name}'s checkout ({checkout})" for path in reach.read
+                         if checkout.is_relative_to(path.resolve())]
+    if problems:
+        raise ValueError("an executing unit's reach would include a toolkit it does not name: " + "; ".join(problems)
+                         + ". Move that toolkit, or the agent_fs_readonly entry, so neither holds the other.")
+
+
 __all__ = [
     "PLACES",
     "RUNTIME_PLACES",
@@ -196,6 +224,7 @@ __all__ = [
     "WRITE_PLACES",
     "Reach",
     "ReachContext",
+    "check_reach_excludes_other_toolkits",
     "check_reach_excludes_repo",
     "make_runtime_roots",
     "reach_problems",

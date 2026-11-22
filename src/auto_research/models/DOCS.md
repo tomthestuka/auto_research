@@ -404,7 +404,7 @@ turns on one distinction:
   a check can hold a property across all of them instead of per adapter.
 - `HarnessName` — the agent runtime driving a member, named by package: `auto_research` (our harness; the
   meaning of a member naming none), `claude-agent-sdk`, `openai-codex`. The `coder` must name an SDK; a unit
-  role naming one is refused at launch until step 3 rows AC/AO. Legal `(provider, runtime)` pairs live in
+  member's (provider, runtime) pairing is checked at launch (`sandbox.coder.harness.check_unit_runtimes`); a unit granted the coding pipeline runs on `auto_research` until step 6. Legal `(provider, runtime)` pairs live in
   `sandbox/coder/harness.py`, checked at launch. `RoleModelConfig.runtime` is `harness or "auto_research"`;
   the media probe and the document-parse census skip a member whose runtime is not `auto_research`.
 - `MessageRole` — one of `"system"`, `"user"`, or `"assistant"`.
@@ -639,3 +639,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   2026-11-21): compaction is a fork on each seat's own model.
 - 2026-11-22 — Step 3 row CF: `HarnessName` = `auto_research | claude-agent-sdk | openai-codex` (ruling: runtimes by
   package name); `RoleModelConfig.runtime`; `media_probe` and `_doc_parse` test the runtime, not `harness is None`.
+- 2026-11-22 — docs review fixes (step 3): unit runtime pairing wording.

@@ -327,7 +327,7 @@ carried by **reference** (`FigureRef`), never embedded
 - `attributed_values` uses the shared `artifacts.PaperAttribution(handle, value, locator)` (0f's), the
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
 - `UnitDefinition(name, source: str | None = None, model, prompt, report, validators: tuple[str, ...] (≥1), tool_sets:
-  tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: bool (strict),
+  tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: str | None (a `toolkits:` name, `NAME_PATTERN`),
   caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
   `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
   part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits` requires `execution`. Field meanings
@@ -361,3 +361,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   recorded at mint time); `unverified` also marks a toolkit call whose commit could not be read.
 - 2026-11-22 — Phase 3 step 3 (L1a): `ReachSpec` and `UnitDefinition.reach` (required), exported from
   the package.
+- 2026-11-22 — Step 3 L1g-b: `UnitDefinition.coding_pipeline` is the toolkit the unit's coding pipeline
+  authors into (`str | None`, kind B's target, ruling 2026-11-22), replacing the bool.

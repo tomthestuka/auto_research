@@ -121,9 +121,9 @@ def _build_task(
     state: ResearchState,
     *,
     extra_instructions: Sequence[str] = (),
-    tool_catalogue: str | None = None,
 ) -> AnalysisTask:
-    """Reconstruct the current AnalysisTask from graph state."""
+    """Reconstruct the current AnalysisTask from graph state. It names no tools: each worker adds
+    its own toolkit's catalogue at its turn, the lead the run's (``sandbox.registry.with_catalogue``)."""
     request = state["request"]
     instructions_parts: list[str] = []
     if request.context:
@@ -132,8 +132,6 @@ def _build_task(
     if prior and prior.follow_up:
         label = "Reviewer feedback for revision" if state.get("report") else "Reviewer dispatch"
         instructions_parts.append(f"{label}: {prior.follow_up}")
-    if tool_catalogue:
-        instructions_parts.append(f"Available sandbox tools:\n{tool_catalogue}")
     instructions_parts.extend(extra_instructions)
     return AnalysisTask(
         question=request.question,
@@ -178,10 +176,10 @@ def build_graph(
     if registry is not None:
         _registry = registry
     else:
-        # Standalone/Studio path (real runs always inject a registry): the toolkit contract's root.
-        from auto_research.toolkit_contract import toolkit
+        # Standalone/Studio path (real runs always inject a registry): every declared toolkit.
+        from auto_research.toolkit_contract import toolkits
 
-        _registry = ToolkitRegistry(toolkit().root)
+        _registry = ToolkitRegistry(toolkits())
     consensus_strategy = consensus or DebateToConverge(
         max_rounds=max_iterations, monitor=monitor, registry=_registry
     )
@@ -300,10 +298,7 @@ def build_graph(
         }
 
     async def analysis_node(state: ResearchState) -> dict[str, Any]:
-        task = _build_task(
-            state,
-            tool_catalogue=_registry.tool_catalogue(),
-        )
+        task = _build_task(state)
         await _record(
             monitor,
             "analyst.analysis.start",

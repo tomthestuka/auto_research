@@ -730,8 +730,8 @@ ingest --mapping FILE      ingest.plan: each product's files (paths or globs bel
                               → recipe.json last (reconcile.RecipeFile) → catalog.commit; any failure → catalog.fail
          --check           the plan only (no password, nothing written)
 
-produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
-  the toolkit on its authoring branch and clean (merge_flow.check_toolkit_branch_clean), else refused
+produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- COMMAND ...
+  the toolkit (`--toolkit`, default the only declared one) on its authoring branch and clean (merge_flow.check_toolkit_branch_clean), else refused
   keys.issue(store, U, "producer", run cli-produce-<time>-<pid>)
   runner.run_in_environment(env E, COMMAND, store_env=its keys, readonly=DIRs): jailed one-shot, the
      toolkit commit (AR_TOOLKIT_COMMIT) and the environment fingerprint (AR_ENV_FINGERPRINT) beside the keys
@@ -901,3 +901,13 @@ current behaviour; this list keeps each one-line.
 - 2026-11-22 — Step 3 L1d: `health._jail_mounts` reads the place resolver (`units.reach.standing_roots`:
   runs, papers, software) in place of `agent_fs_allow`; the papers folder is now among them (the
   reviewer's and the lead's openers bind it).
+- 2026-11-22 — Step 3 L1g-b: `ci.store_tools` and `produce` read `toolkit_contract.pipeline_toolkit()`
+  (the coding pipeline's target; outside a run the contract's one toolkit, refused when several are
+  declared) in place of `toolkit()`.
+- 2026-11-22 — Step 3 L1g-a: `reconcile._registered_tools` builds each toolkit's registry from its
+  contract (`ToolkitRegistry(contract)`), so a second toolkit's keys read under its own name and glob.
+- 2026-11-22 — Step 3 L1g-a (review): `python -m auto_research.store produce` reads the environments of
+  the coding pipeline's toolkit (`env_catalogue(contract=pipeline_toolkit())`).
+- 2026-11-22 — L1g-b review: `produce --toolkit NAME` (default the only declared toolkit; several and
+  none named exits naming them); `produce` no longer reads the pipeline's target.
+- 2026-11-22 — docs review fixes (step 3): `produce` synopsis gains `--toolkit`.

@@ -1,0 +1,813 @@
+"""The claude-agent-sdk unit runtime (Phase 3 step 3, row AC; CLAUDE.md §9.1, §9.2).
+
+A unit whose model member names ``harness: claude-agent-sdk`` runs each session on the Claude Agent
+SDK: the SDK's CLI is the agent (its own loop and model calls, Claude Code's basic tools), jailed over
+the unit's reach (``units.runtimes.agent_jail``, through ``sandbox.jail.launcher``, keeping only the
+member's pass-list of variables, ``sandbox.agent_env.agent_env_names``). Its prompt is the unit's
+(``SessionSpec.system`` replaces the SDK's; the CLI puts one fixed line of its own before it). The
+driver (``units.runtime.SessionDriver``, ``harness.driven.DrivenTurn``) reads it through the
+``harness.runtime.Runtime`` contract:
+
+- **our tools** reach the agent only through the unit's door, as the SDK's in-process MCP server
+  (``guard.server.sdk_mcp_server`` over ``SessionSpec.door``; the model sees ``mcp__guard__<tool>``,
+  mapped back to the door's names in each ``Request``). The CLI's ``PreToolUse`` hook, which it awaits
+  before every call, holds the call until the ``Request`` that issued it has been read by the driver
+  (the contract: a request's ``Request`` comes before any of its calls reaches the door), then hands
+  the door the call's own id (:meth:`ClaudeAgentRuntime.call_ids`);
+- **its own tools** (ruling R6) are Claude Code's, mapped from the unit's basic tools
+  (:data:`NATIVE`; the door omits those, ``units.runtimes.BASIC_TOOLS``): ``Read``/``Grep`` for
+  ``read_file``, ``Glob`` for ``list_dir``, ``WebSearch``/``WebFetch`` for the web tools, ``Bash`` for
+  the shell. ``tools=[...]`` is the only list that limits them ([F12]); their calls and results are
+  logs (``runtime_tool_call``/``runtime_tool_result``), minting nothing (R3);
+- **requests**: the CLI streams each content block as its own message; with the partial stream
+  events on, ``message_stop`` closes a request, which becomes one ``Request`` (text, calls, the stop
+  read from ``message_delta``, usage);
+- **texts**: the first message of an SDK turn is ``send``; a text during the turn is ``steer``, a
+  user message the CLI attaches at its next tool-result boundary. With ``--replay-user-messages`` the
+  CLI echoes each user message as it takes it into the conversation: a steer's echo is its
+  ``TextSampled``. A steer the CLI had not taken when the SDK turn ended starts a CLI turn of its own
+  after the result (measured, scratch AC/probe): such a **stray** turn is interrupted at once and its
+  events are dropped (the text stays in the CLI's history, so ``keeps_unsampled``);
+- **stops**: the CLI's ``Stop`` hook asks the driver's stop policy (``SessionSpec.on_stop``) once the
+  last request has been read: a nudge blocks the stop and the same SDK turn goes on; the SDK turn's
+  ``ResultMessage`` is ``Stopped`` (``interrupted`` after our own interrupt), a failed one ``Failed``
+  (the provider's when the API answered with a status, else the runtime's own);
+- **compaction** of the CLI is off (``DISABLE_COMPACT``; ruling R2); ours (row CX) forks the
+  session for its sections (:meth:`ClaudeAgentRuntime.fork`: ``resume`` + ``fork_session``, the
+  CLI's structured output) and restarts it on the record (:meth:`ClaudeAgentRuntime.reseed`: a new
+  CLI process whose first message carries the history, as a new session's does);
+- **cost**: each ``ResultMessage`` carries the CLI process's cumulative dollar figure, fed to the
+  run's cost meter as a delta (``CostMeter.record_session_total``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import itertools
+import json
+import shutil
+import uuid
+from collections import defaultdict, deque
+from collections.abc import Callable, Mapping, Sequence
+from types import SimpleNamespace
+from typing import Any
+
+from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
+from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
+from auto_research.models.types import (
+    ModelMessage,
+    ModelResponse,
+    ModelUsage,
+    ToolCall,
+    ToolResultMessage,
+    stop_from_anthropic,
+)
+
+#: The door's MCP server name; the model sees each of its tools as ``mcp__guard__<tool>``.
+SERVER = "guard"
+PREFIX = f"mcp__{SERVER}__"
+
+#: Claude Code's own tools for each of our basic tools a unit holds (ruling R6): the agent gets these
+#: for the ones its door omits (``units.runtimes.BASIC_TOOLS``), and no other built-in tool.
+NATIVE: Mapping[str, tuple[str, ...]] = {
+    "read_file": ("Read", "Grep"),
+    "list_dir": ("Glob",),
+    "mcp_builtin_list_dir": ("Glob",),
+    "web_search": ("WebSearch",),
+    "web_fetch": ("WebFetch",),
+    "mcp_builtin_bash_exec": ("Bash",),
+}
+
+#: The CLI's switches every session gets: its own compaction off (R2); its non-essential traffic
+#: (telemetry, update checks) off; its non-streaming fallback off (a request is framed by its stream
+#: events); its cap on an MCP result's size lifted (the door's own media and volume limits bound it).
+SWITCHES = {"DISABLE_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1", "MAX_MCP_OUTPUT_TOKENS": "1000000"}
+
+#: How long the CLI waits for one of our hooks (seconds): a hook waits for the driver to read the
+#: request it belongs to, and the stop hook for the driver's stop policy.
+HOOK_TIMEOUT_S = 600
+
+#: What a call is answered with once its turn is ending or over (our interrupt, an accepted
+#: ``turn_end``, a stray turn): denied before it runs, never handed to the door.
+TURN_OVER = "This turn has ended; the next message starts the next one."
+
+#: What the CLI is told when a turn ends after a door call returned (our interrupt, deferred).
+STOP_REASON = "The turn has ended."
+
+#: How long our interrupt waits for the door call in flight to return before it interrupts the CLI
+#: itself (seconds): the call's result is then recorded as rejected in the CLI's history. Half the
+#: driver's own wait for the interrupt's ``Stopped`` (``harness.driven.INTERRUPT_TIMEOUT_S``), both
+#: counted from our ``interrupt``, so a stop during a long door call ends with the CLI interrupted.
+INTERRUPT_FALLBACK_S = INTERRUPT_TIMEOUT_S / 2
+
+
+class ClaudeTurnError(RuntimeError):
+    """An SDK turn the CLI ended as an error. ``status_code`` is the API's status when the provider
+    answered with the error (``ResultMessage.api_error_status``), else ``None``."""
+
+    def __init__(self, text: str, status_code: int | None = None) -> None:
+        super().__init__(text)
+        self.status_code = status_code
+
+
+class ClaudeAgentRuntime:
+    """One unit session on the Claude Agent SDK (module docstring). ``transport``: the SDK client's
+    transport in place of the CLI process (``ClaudeSDKClient(transport=...)``), for a test that fakes
+    the CLI's side of its stream protocol, or a factory ``(options) -> transport`` called for each
+    CLI process (the session's, a reseed's, a fork's); ``None`` in production."""
+
+    name = "claude-agent-sdk"
+    stop_hook = True
+    #: A steer the CLI echoed is sampled (``TextSampled``); one it never echoed by our turn's result
+    #: is handed back in full (it may never reach the CLI's history, or only in a stray turn).
+    keeps_unsampled = False
+
+    def __init__(self, unit: Any, *, transport: Any = None) -> None:
+        from auto_research.units.runtimes import BASIC_TOOLS, basic_tools
+
+        self.unit = unit
+        self.transport = transport
+        #: Our tools the door does not serve: the runtime's own replace them (R6), by the unit's tool
+        #: sets (``units.runtimes.basic_tools``).
+        definition = getattr(unit, "definition", None)
+        self.omit = basic_tools(definition) if definition is not None else BASIC_TOOLS
+        self.requests = 0
+        self.spec: Any = None
+        #: The CLI's session id (its ``init`` message), naming its transcript.
+        self.session_id: str | None = None
+        self._client: Any = None
+        self._reader: asyncio.Task | None = None
+        self._events: asyncio.Queue = asyncio.Queue()
+        self._getters = 0
+        self._tick = asyncio.Event()
+        self._closing = False
+        #: User messages sent and not yet echoed, in order: ``(steer token or None for a send, the
+        #: text its echo carries, what was sent)``.
+        self._sent: deque[tuple[str | None, str, Any]] = deque()
+        #: Openings a stray turn took in (sent again once it ended, so each opens a turn of ours).
+        self._resend: list[tuple[str, Any]] = []
+        self._tokens = itertools.count(1)
+        self._turns = 0  # SDK turns sent
+        #: An SDK turn of ours is running (sent, its result not yet read); our interrupt was issued.
+        self._in_turn = False
+        self._interrupted = False
+        #: The CLI turn running: "ours", "stray", or None before its first echo decides.
+        self._owner: str | None = None
+        self._stray_stop: asyncio.Future | None = None
+        self._open: dict[str, Any] | None = None  # the request being gathered
+        self._streaming = False  # between a request's message_start and message_stop
+        #: Steers our turn's result found never echoed: a stray turn's echo of one says it is a stray.
+        self._unechoed: list[str] = []
+        #: Door calls the PreToolUse hook let through and whose PostToolUse has not come.
+        self._flight: set[str] = set()
+        self._door_ids: set[str] = set()  # every call id handed to the door
+        self._answered: set[str] = set()  # the CLI's own calls whose result the driver was given
+        self._ours: dict[str, str] = {}  # call id → the door's name, for our tools' calls
+        self._fallback: asyncio.TimerHandle | None = None
+        #: The runtime's own tools as the model is offered them (``harness.driven`` records them).
+        self.definitions: list[dict] = []
+        self._emitted: set[str] = set()  # call ids of the requests emitted
+        self._native: dict[str, str] = {}  # call id → name, for the runtime's own calls
+        self._last: ModelResponse | None = None
+        self._ids: defaultdict[tuple[str, str], deque[str]] = defaultdict(deque)
+        self._waiters: defaultdict[tuple[str, str], deque[asyncio.Future]] = defaultdict(deque)
+        self._home: Any = None
+        self._launch: Any = None  # the launcher's folder, outside the jail
+        self._cost_key = f"{getattr(unit, 'agent_key', None) or unit.role}/{uuid.uuid4().hex[:8]}"
+
+    # -- the contract --
+
+    async def start(self, spec: Any) -> None:
+        from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+
+        from auto_research.agents.roles import _image_viewers
+        from auto_research.guard.server import sdk_mcp_server
+        from auto_research.models.providers import media_capability, media_limits
+        from auto_research.sandbox import jail
+        from auto_research.sandbox.coder.claude_sdk import _with_live_anthropic_key
+        from auto_research.sandbox.workspace import agent_dir
+        from auto_research.units.runtimes import agent_jail, agent_launcher
+
+        self.spec = spec
+        unit = self.unit
+        member = unit.model.config
+        parameters = dict(member.parameters)
+        thinking = parameters.pop("thinking", None)
+        max_tokens = parameters.pop("max_tokens", None)
+        if parameters:
+            raise ValueError(f"{member.name}: {self.name} passes only `thinking` and `max_tokens` to "
+                             f"its CLI; the member also sets {sorted(parameters)}")
+        place = agent_jail(unit, label="claude")
+        self._home = place.home
+        # The CLI process starts in a host folder: the unit's own when it writes one (bound at its
+        # own path), else its home on the host (outside the jail, which then starts it in `/`).
+        cwd = place.cwd if place.cwd != place.policy.home_at else str(place.home)
+        launch = self._launch = jail.private_tmp(
+            "agent-launch", agent_dir(unit.monitor.run_id, unit.agent_key or unit.role))
+        env = dict(SWITCHES)
+        if max_tokens is not None:
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_tokens)
+        if member.base_url:
+            env["ANTHROPIC_BASE_URL"] = member.base_url
+        env = _with_live_anthropic_key(env, member.key_env) or env
+        binary = jail.harness_binary(self.name)
+        if binary is None:
+            raise RuntimeError(f"the {self.name} CLI cannot be found, so the unit's session cannot start")
+        # The CLI's shell commands start without the model key (parity with Codex, re-review item 7):
+        # through a prefix that unsets it (the CLI's own scrub switch needs socat and turns
+        # bypassPermissions off: measured, logs/dev/ac/probe_scrub.log, probe_shell_prefix.log).
+        env["CLAUDE_CODE_SHELL_PREFIX"] = str(_shell_prefix(launch, member))
+        policy = dataclasses.replace(place.policy, ro=(*place.policy.ro, str(launch)))
+        launcher, env = agent_launcher(unit, member, binary, policy, launch, env, name="claude-jailed")
+        names = spec.door.tools.names()
+        tools = list(dict.fromkeys(t for name in names if name in self.omit for t in NATIVE.get(name, ())))
+        self.definitions = [{"name": tool, "description": f"Claude Code's own {tool} tool.",
+                             "input_schema": {"type": "object"}} for tool in tools]
+        hook = dict(timeout=HOOK_TIMEOUT_S)
+        options = ClaudeAgentOptions(
+            cwd=cwd, model=member.model, system_prompt=spec.system, setting_sources=[],
+            tools=tools, permission_mode="bypassPermissions",
+            mcp_servers={SERVER: sdk_mcp_server(
+                spec.door.current, capability=media_capability(member), limits=media_limits(member),
+                viewers=_image_viewers(unit).get("viewers", ()), name=SERVER)},
+            hooks={"PreToolUse": [HookMatcher(hooks=[self._pre_tool], **hook)],
+                   "PostToolUse": [HookMatcher(hooks=[self._post_tool], **hook)],
+                   "PostToolUseFailure": [HookMatcher(hooks=[self._post_tool], **hook)],
+                   "Stop": [HookMatcher(hooks=[self._stop], **hook)]},
+            include_partial_messages=True, extra_args={"replay-user-messages": None},
+            thinking=thinking, env=env, cli_path=str(launcher),
+        )
+        self._options = options
+        await self._connect()
+
+    async def send(self, message: ModelMessage) -> None:
+        history = self.spec.history if self._turns == 0 else ()
+        text = "\n\n".join(filter(None, [_history_text(history), message.content]))
+        figures = [*(f for m in history if isinstance(m, ModelMessage) for f in m.figures), *message.figures]
+        documents = [*(d for m in history if isinstance(m, ModelMessage) for d in m.documents),
+                     *message.documents]
+        self._turns += 1
+        self._ids.clear()  # ids a call of an earlier SDK turn never took
+        self._in_turn, self._interrupted = True, False
+        if figures or documents:
+            blocks = await self._blocks(text, figures, documents)
+            await self._query(None, blocks[0]["text"], blocks)
+        else:
+            await self._query(None, text, text)
+
+    async def _query(self, token: str | None, text: str, content: str | list[dict]) -> None:
+        """Send one user message (``text`` is what its echo carries), queued for its echo first."""
+        self._sent.append((token, text, content))
+        if isinstance(content, str):
+            await self._client.query(content)
+            return
+
+        async def one():
+            yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+
+        await self._client.query(one())
+
+    async def steer(self, text: str) -> str | None:
+        if self._client is None or not self._in_turn or self._interrupted:
+            return None
+        token = f"steer{next(self._tokens)}"
+        await self._query(token, text, text)
+        return token
+
+    async def interrupt(self) -> None:
+        """Stop our SDK turn. With a door call in flight (the accepted ``turn_end`` among them), the
+        stop waits for that call to return: its ``PostToolUse`` hook ends the turn there, so the CLI
+        records the call's result (an interrupt would record it as rejected, measured:
+        ``logs/dev/ac/probe_fix2_{a,b}.log``); past :data:`INTERRUPT_FALLBACK_S` the CLI is
+        interrupted. From now on every hook answers at once and every call is denied."""
+        if self._client is None or not self._in_turn or self._interrupted:
+            return
+        self._interrupted = True
+        self._poke()
+        if self._flight:
+            turn = self._turns
+            self._fallback = asyncio.get_running_loop().call_later(
+                INTERRUPT_FALLBACK_S, lambda: _observe(asyncio.ensure_future(self._interrupt_cli(turn))))
+            return
+        await self._interrupt_cli(self._turns)
+
+    async def _interrupt_cli(self, turn: int) -> None:
+        if self._client is None or not self._in_turn or self._turns != turn:
+            return
+        try:
+            await self._client.interrupt()
+        except Exception:  # noqa: BLE001 — a turn that already ended: its result still arrives
+            pass
+
+    async def next_event(self) -> Any:
+        self._getters += 1
+        self._poke()
+        try:
+            return await self._events.get()
+        finally:
+            self._getters -= 1
+
+    async def fork(self, instruction: str, schema: type) -> dict | None:
+        """A CLI process of its own resuming a copy of this session (``resume`` + ``fork_session``:
+        the session itself is untouched), with no tool but the CLI's structured-output one
+        (``tools=[]``, no MCP server, no hook) and ``schema`` as its ``output_format``; the answer
+        is the result's ``structured_output`` (spike P1, item 6), ``None`` when the result holds
+        none (so it is asked once more). The provider's error, a broken stream or no result within
+        ``FORK_TIMEOUT_S`` raises. Its cost is its own process's."""
+        from claude_agent_sdk import ClaudeSDKClient, ResultMessage
+
+        from auto_research.harness.runtime import FORK_TIMEOUT_S
+
+        if self.session_id is None:
+            raise RuntimeError(f"the {self.name} session holds no conversation to fork")
+        options = dataclasses.replace(
+            self._options, resume=self.session_id, fork_session=True, tools=[], mcp_servers={},
+            hooks=None, include_partial_messages=False, extra_args={},
+            output_format={"type": "json_schema", "schema": schema.model_json_schema()})
+        client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
+        try:
+            async with asyncio.timeout(FORK_TIMEOUT_S):
+                await client.connect()
+                await client.query(instruction)
+                async for message in client.receive_response():
+                    if not isinstance(message, ResultMessage):
+                        continue
+                    await self._cost(message, key=f"{self._cost_key}/fork-{uuid.uuid4().hex[:8]}")
+                    status = getattr(message, "api_error_status", None)
+                    if status:  # the provider's answer: a failure, not a missing answer
+                        raise ClaudeTurnError(f"the {self.name} fork failed ({message.subtype})", status)
+                    answer = getattr(message, "structured_output", None)
+                    return answer if isinstance(answer, dict) else None
+                raise RuntimeError(f"the {self.name} fork's stream ended before its result")
+        finally:
+            await client.disconnect()
+
+    async def reseed(self, history: list) -> None:
+        """A new CLI process on the session's options (a fresh conversation, the old process
+        ended); ``history`` goes before the next ``send`` as a new session's history does. Its cost
+        is a new process's (a cumulative figure of its own)."""
+        self._closing = True
+        self._poke()
+        reader, self._reader = self._reader, None
+        client, self._client = self._client, None
+        try:
+            if client is not None:
+                await client.disconnect()
+        finally:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+        while not self._events.empty():  # the ended process's, never read by a turn
+            self._events.get_nowait()
+        self.spec = dataclasses.replace(self.spec, history=tuple(history))
+        self.session_id, self._turns, self._closing = None, 0, False
+        self._in_turn = self._interrupted = False
+        self._owner, self._open, self._last, self._resend = None, None, None, []
+        self._sent.clear()
+        if self._fallback is not None:  # AC review fixes' turn state (row AC)
+            self._fallback.cancel()
+        self._fallback, self._streaming, self._unechoed, self._flight = None, False, [], set()
+        self._cost_key = f"{getattr(self.unit, 'agent_key', None) or self.unit.role}/{uuid.uuid4().hex[:8]}"
+        await self._connect()
+
+    async def _connect(self) -> None:
+        """A CLI process on the session's options, its stream read from then on."""
+        from claude_agent_sdk import ClaudeSDKClient
+
+        self._client = ClaudeSDKClient(options=self._options, transport=self._transport_for(self._options))
+        await self._client.connect()
+        self._reader = asyncio.ensure_future(self._read())
+
+    def _transport_for(self, options: Any) -> Any:
+        """The transport of a CLI process on ``options``: ``None`` (the CLI itself) in production;
+        a test's transport, or a test's factory of one per process."""
+        return self.transport(options) if callable(self.transport) else self.transport
+
+    async def close(self) -> None:
+        self._closing = True
+        self._poke()
+        reader, self._reader = self._reader, None
+        client, self._client = self._client, None
+        try:
+            if client is not None:
+                await client.disconnect()
+        finally:
+            if reader is not None:
+                reader.cancel()
+            for folder in (self._home, self._launch):
+                if folder is not None:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+    # -- the door's call ids (``guard.server.Door.call_ids``) --
+
+    def call_ids(self, name: str, arguments: Mapping[str, Any]) -> Any:
+        """The CLI's own id of a door call, fed by its ``PreToolUse`` hook before the call (identical
+        calls in the order of their hooks); an awaitable while the hook has not fed it yet."""
+        key = (name, _canonical(arguments))
+        if self._ids[key]:
+            return self._ids[key].popleft(), None
+        future = asyncio.get_running_loop().create_future()
+        self._waiters[key].append(future)
+        return future
+
+    def _feed(self, name: str, arguments: Mapping[str, Any], call_id: str) -> None:
+        key = (name, _canonical(arguments))
+        waiters = self._waiters[key]
+        while waiters:
+            future = waiters.popleft()
+            if not future.done():
+                future.set_result((call_id, None))
+                return
+        self._ids[key].append(call_id)
+
+    # -- the CLI's hooks --
+
+    async def _pre_tool(self, data: dict, tool_use_id: str | None, _context: Any) -> dict:
+        """Every call waits until the driver has read the request that issued it; a call of a turn
+        that is ending or over (or a stray's) is denied, our own and the CLI's alike, and no door
+        sees it. A door call's id then goes to the door's resolver."""
+        self._decide_owner()
+        if self._owner != "stray":
+            await self._until(lambda: self._released() or (tool_use_id in self._emitted and self._settled()))
+        if self._owner == "stray" or self._released():
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": TURN_OVER}}
+        name = str(data.get("tool_name") or "")
+        if tool_use_id and name.startswith(PREFIX):
+            self._flight.add(tool_use_id)
+            self._door_ids.add(tool_use_id)
+            self._feed(name[len(PREFIX):], data.get("tool_input") or {}, tool_use_id)
+        return {}
+
+    async def _post_tool(self, data: dict, tool_use_id: str | None, _context: Any) -> dict:
+        """A call returned (its result recorded by the CLI, which streams it only once this hook
+        answered: measured, ``logs/dev/ac/probe_fix2_b.log``). A result of the CLI's own tool goes to
+        the driver from here, and the hook holds it until the driver has read it and run its caps
+        check (``SessionSpec.checked``), so no request follows a spent window. After our interrupt the
+        turn ends here, with no further request (``continue: false``)."""
+        call_id = tool_use_id or ""
+        self._flight.discard(call_id)
+        name = self._native.get(call_id)
+        if name is not None and self._owner == "ours" and call_id not in self._answered:
+            self._answered.add(call_id)
+            failed = data.get("hook_event_name") == "PostToolUseFailure"
+            self._emit(ToolResult(call_id=call_id, name=name, is_error=failed,
+                                  text=str(data.get("error") or "") if failed else _response_text(
+                                      data.get("tool_response"))))
+            checked = getattr(self.spec, "checked", None)
+            if checked is not None and not self._released():
+                await checked(call_id)
+        if self._interrupted and self._owner == "ours":
+            return {"continue_": False, "stopReason": STOP_REASON}
+        return {}
+
+    async def _stop(self, data: dict, _tool_use_id: str | None, _context: Any) -> dict:
+        self._decide_owner()
+        if self._owner == "stray":
+            return {}
+        await self._until(lambda: self._released() or (self._open is None and self._settled()))
+        if self._released():
+            return {}
+        last = self._last
+        nudge = await self.spec.on_stop(last.stop if last else "end_turn", last.content if last else "")
+        return {"decision": "block", "reason": nudge} if nudge else {}
+
+    def _released(self) -> bool:
+        """The SDK turn is ending or over: a hook waits for nothing more."""
+        return self._closing or not self._in_turn or self._interrupted
+
+    def _settled(self) -> bool:
+        """The driver has read every event and waits for the next."""
+        return self._events.empty() and self._getters > 0
+
+    def _poke(self) -> None:
+        tick, self._tick = self._tick, asyncio.Event()
+        tick.set()
+
+    async def _until(self, ready: Callable[[], bool]) -> None:
+        while True:
+            tick = self._tick
+            if ready():
+                return
+            await tick.wait()
+
+    def _emit(self, event: Any) -> None:
+        if isinstance(event, Request):
+            self.requests += 1
+            self._emitted.update(call.id for call in event.response.tool_calls)
+        self._events.put_nowait(event)
+        self._poke()
+
+    # -- the CLI's stream --
+
+    async def _read(self) -> None:
+        try:
+            async for message in self._client.receive_messages():
+                await self._on(message)
+            cause: Exception = RuntimeError(f"the {self.name} CLI's message stream ended")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the runtime's own failure, told to the driver
+            cause = exc
+        if not self._closing:
+            self._emit(Failed(cause))
+
+    async def _on(self, message: Any) -> None:
+        from claude_agent_sdk import (
+            AssistantMessage,
+            ResultMessage,
+            StreamEvent,
+            SystemMessage,
+            TextBlock,
+            ToolResultBlock,
+            UserMessage,
+        )
+
+        if isinstance(message, SystemMessage):
+            if message.subtype == "init":
+                self.session_id = message.data.get("session_id") or self.session_id
+                self._open = None  # a CLI turn starts; its first echo says whose (never reset here:
+                # the CLI may echo its opening before its init)
+        elif isinstance(message, StreamEvent):
+            if message.parent_tool_use_id is None:
+                self._stream(message.event)
+        elif isinstance(message, AssistantMessage):
+            if message.parent_tool_use_id is None:
+                self._block(message)
+        elif isinstance(message, UserMessage):
+            if isinstance(message.content, str):
+                self._echo(message.content)
+                return
+            results = [b for b in message.content if isinstance(b, ToolResultBlock)]
+            if not results:
+                self._echo("\n\n".join(b.text for b in message.content if isinstance(b, TextBlock)))
+            for block in results:
+                # The CLI's own tools' results, and the CLI's answer to a call of ours no door saw
+                # (an unknown name, a denied call): each answers its call in the driver's transcript.
+                if block.tool_use_id in self._answered:
+                    continue  # given to the driver by its PostToolUse hook
+                name = self._native.get(block.tool_use_id)
+                if name is None and block.tool_use_id not in self._door_ids:
+                    name = self._ours.get(block.tool_use_id)
+                if name is not None and self._owner == "ours":
+                    self._emit(ToolResult(call_id=block.tool_use_id, name=name, text=_text(block.content),
+                                          is_error=bool(block.is_error)))
+        elif isinstance(message, ResultMessage):
+            await self._result(message)
+
+    def _echo(self, text: str) -> None:
+        """A user message the CLI took into its conversation: the oldest sent text it equals (and
+        any sent before it, which it never echoed) leaves the queue. The first text a CLI turn takes
+        says whose it is: an opening we sent, ours (its steers are then sampled); a steer, a stray
+        (a steer the CLI took after our turn's result). An opening a stray took in is sent again."""
+        if text in self._unechoed:  # a steer handed back at our result, taken only now
+            self._unechoed.remove(text)
+            if self._owner is None:
+                self._stray()
+            return
+        for index, (_, sent, _) in enumerate(self._sent):
+            if sent == text:
+                break
+        else:
+            return  # the CLI's own text (a stop hook's feedback, an interrupt's note)
+        for _ in range(index + 1):
+            token, sent, content = self._sent.popleft()
+            if token is None and self._owner == "stray":
+                self._resend.append((sent, content))
+            elif token is None:
+                self._owner = "ours"
+            elif self._owner == "ours":
+                self._emit(TextSampled(token))
+            elif self._owner is None:
+                self._stray()
+
+    def _decide_owner(self) -> None:
+        """Whose CLI turn this is, at its first steer, request, hook or result when no echo said:
+        ours when our opening is the oldest text the CLI has not taken (the CLI takes its inputs in
+        order); else a stray, interrupted at once, its events dropped."""
+        if self._owner is not None or self._client is None:
+            return
+        if self._in_turn and self._sent and self._sent[0][0] is None:
+            self._sent.popleft()
+            self._owner = "ours"
+            return
+        self._stray()
+
+    def _stray(self) -> None:
+        self._owner = "stray"
+        if self._client is not None:
+            self._stray_stop = _observe(asyncio.ensure_future(self._client.interrupt()))
+
+    def _stream(self, event: Mapping[str, Any]) -> None:
+        kind = event.get("type")
+        if kind == "message_start":
+            message = event.get("message") or {}
+            self._open = _request(message.get("id"), message.get("usage"))
+            self._streaming = True
+        elif kind == "message_delta" and self._open is not None:
+            self._open["stop"] = (event.get("delta") or {}).get("stop_reason") or self._open["stop"]
+            self._open["usage"] = {**(self._open["usage"] or {}), **(event.get("usage") or {})}
+        elif kind == "message_stop":
+            self._streaming = False
+            self._finish()
+
+    def _finish(self) -> None:
+        """The request gathered is complete: one ``Request`` when the turn is ours."""
+        if self._open is None:
+            return
+        self._decide_owner()
+        opened, self._open = self._open, None
+        if self._owner == "ours":
+            self._emit(Request(self._response(opened)))
+
+    def _block(self, message: Any) -> None:
+        from claude_agent_sdk import TextBlock, ThinkingBlock, ToolUseBlock
+
+        if self._open is None or (message.message_id and self._open["id"] not in (None, message.message_id)):
+            self._open = _request(message.message_id, message.usage)
+        for block in message.content:
+            if isinstance(block, TextBlock):
+                self._open["text"].append(block.text)
+            elif isinstance(block, ThinkingBlock):
+                self._open["parts"].append({"type": "thinking", "thinking": block.thinking,
+                                            "signature": block.signature})
+            elif isinstance(block, ToolUseBlock):
+                self._open["calls"].append(block)
+        if message.stop_reason and not self._streaming:  # a whole response with no stream events
+            self._open["stop"] = message.stop_reason
+            self._finish()
+
+    def _response(self, opened: Mapping[str, Any]) -> ModelResponse:
+        calls = []
+        for block in opened["calls"]:
+            ours = block.name.startswith(PREFIX)
+            name = block.name[len(PREFIX):] if ours else block.name
+            (self._ours if ours else self._native)[block.id] = name
+            calls.append(ToolCall(id=block.id, name=name, arguments=dict(block.input or {})))
+        usage = opened["usage"] or {}
+        response = ModelResponse(
+            content="".join(opened["text"]), tool_calls=calls, provider_parts=opened["parts"],
+            stop=stop_from_anthropic(SimpleNamespace(stop_reason=opened["stop"])),
+            usage=ModelUsage(input_tokens=int(usage.get("input_tokens") or 0),
+                             output_tokens=int(usage.get("output_tokens") or 0),
+                             cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
+                             cache_write_tokens=int(usage.get("cache_creation_input_tokens") or 0)),
+        )
+        self._last = response
+        return response
+
+    async def _result(self, message: Any) -> None:
+        await self._cost(message)
+        self._decide_owner()
+        owner, self._owner, self._open, self._streaming = self._owner, None, None, False
+        if owner == "stray":
+            resend, self._resend = self._resend, []
+            if resend and (self._interrupted or self._closing):
+                # Our turn the stray took in was stopped meanwhile: it ends here, never sent again.
+                self._end_turn()
+                self._emit(Stopped(stop="unknown", interrupted=True))
+                return
+            for text, content in resend:
+                await self._query(None, text, content)
+            return
+        interrupted = self._interrupted
+        self._end_turn()
+        last = self._last
+        if interrupted and (message.subtype == "error_during_execution" or not message.is_error):
+            # Interrupted, or ended by our PostToolUse hook after the door call returned.
+            self._emit(Stopped(stop=last.stop if last else "unknown", interrupted=True))
+        elif message.is_error:
+            status = getattr(message, "api_error_status", None)
+            text = "; ".join(getattr(message, "errors", None) or []) or str(message.result or message.subtype)
+            self._emit(Failed(ClaudeTurnError(f"the {self.name} turn failed: {text}", status),
+                              provider=self.unit.model.config.provider if status else None))
+        else:
+            self._emit(Stopped(stop=last.stop if last else "unknown", content=last.content if last else ""))
+
+    def _end_turn(self) -> None:
+        """Our SDK turn is over: its deferred interrupt dropped, its never-echoed steers moved out of
+        the queue (handed back in full: ``keeps_unsampled`` is false)."""
+        self._in_turn = self._interrupted = False
+        if self._fallback is not None:
+            self._fallback.cancel()
+            self._fallback = None
+        self._flight.clear()
+        self._unechoed += [text for token, text, _ in self._sent if token is not None]
+        self._sent = deque(item for item in self._sent if item[0] is None)
+        self._poke()
+
+    async def _cost(self, message: Any, key: str | None = None) -> None:
+        """The SDK turn's spend into the run's meter: the CLI reports its process's cumulative cost
+        (``key``: the process it counts, the session's by default)."""
+        from auto_research.observability import current_cost_meter
+
+        meter, total = current_cost_meter(), getattr(message, "total_cost_usd", None)
+        if meter is None or total is None:
+            return
+        member = self.unit.model.config
+        try:
+            await meter.record_session_total(
+                role=getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
+                member=member.name, provider=member.provider, model=member.model,
+                session_id=key or self._cost_key, cumulative_usd=float(total))
+        except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
+            pass
+
+    async def _blocks(self, text: str, figures: Sequence[Any], documents: Sequence[Any]) -> list[dict]:
+        """A user message with media as the API's content blocks, each medium through the model-input
+        sanitiser and the adapters' media checks (``guard.server.mcp_content``)."""
+        from auto_research.agents.roles import _image_viewers
+        from auto_research.guard.server import mcp_content
+        from auto_research.harness.tools import ToolOutcome
+        from auto_research.models.providers import media_capability, media_limits
+
+        member = self.unit.model.config
+        content = await mcp_content(ToolOutcome(text=text, figures=list(figures), documents=list(documents)),
+                                    media_capability(member), media_limits(member),
+                                    _image_viewers(self.unit).get("viewers", ()))
+        blocks: list[dict] = []
+        for part in content:
+            if part.type == "text":
+                blocks.append({"type": "text", "text": part.text})
+            else:
+                blocks.append({"type": "image", "source": {"type": "base64", "media_type": part.mimeType,
+                                                           "data": part.data}})
+        return blocks
+
+
+#: The key variables a shell command of the CLI never sees (with the member's own ``key_env``).
+KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+
+def _shell_prefix(folder: Any, member: Any) -> Any:
+    """The CLI's ``CLAUDE_CODE_SHELL_PREFIX`` (it runs ``<prefix> '<command line>'`` for each shell
+    command): a script in the runtime-owned ``folder`` (bound read-only in the jail) that unsets the
+    model's key variables, then runs the command line in ``bash``."""
+    import os
+    import shlex
+
+    names = sorted({*KEY_VARIABLES, *([member.key_env] if member.key_env else [])})
+    path = folder / "shell-prefix"
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(f'#!/bin/sh\nunset {" ".join(shlex.quote(n) for n in names)}\nexec /bin/bash -c "$1"\n')
+        os.fchmod(handle.fileno(), 0o755)
+    os.replace(tmp, path)
+    return path
+
+
+def _observe(task: asyncio.Future) -> asyncio.Future:
+    """``task`` with its outcome read when it ends (an interrupt nobody awaits)."""
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    return task
+
+
+def _request(message_id: str | None, usage: Mapping[str, Any] | None) -> dict[str, Any]:
+    return {"id": message_id, "text": [], "parts": [], "calls": [], "stop": None, "usage": dict(usage or {})}
+
+
+def _response_text(response: Any) -> str:
+    """A tool's response as its PostToolUse hook carries it, as text: a string as it is; a shell's
+    ``stdout`` and ``stderr``; content blocks' text; anything else as JSON."""
+    if isinstance(response, str) or response is None or isinstance(response, list):
+        return _text(response)
+    if isinstance(response, Mapping) and ("stdout" in response or "stderr" in response):
+        return "\n".join(filter(None, [str(response.get("stdout") or ""), str(response.get("stderr") or "")]))
+    return json.dumps(response, default=str)
+
+
+def _canonical(arguments: Mapping[str, Any]) -> str:
+    return json.dumps(dict(arguments), sort_keys=True, default=str)
+
+
+def _text(content: Any) -> str:
+    """A tool result's content as text (the CLI gives a string or a list of content blocks)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(part.get("text", "")) if isinstance(part, Mapping) else str(part)
+                     for part in content if not isinstance(part, Mapping) or part.get("type") == "text")
+
+
+def _history_text(messages: Sequence[Any]) -> str:
+    """The conversation a new session starts after, as text before its first message: the earlier
+    turn's record and the task's preamble (a fresh CLI session holds no conversation of ours)."""
+    lines: list[str] = []
+    for message in messages:
+        if isinstance(message, ModelMessage):
+            lines.append(message.content)
+        elif isinstance(message, ModelResponse):
+            if message.content:
+                lines.append(f"[your earlier answer] {message.content}")
+            lines += [f"[your earlier call] {call.name} {_canonical(call.arguments)}"
+                      for call in message.tool_calls]
+        elif isinstance(message, ToolResultMessage):
+            lines += [f"[its result: {part.name}] {part.content}" for part in message.results]
+    return "\n\n".join(lines)
+
+
+__all__ = ["ClaudeAgentRuntime", "ClaudeTurnError", "NATIVE", "PREFIX", "SERVER"]

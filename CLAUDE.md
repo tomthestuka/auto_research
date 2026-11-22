@@ -148,6 +148,8 @@ config ([P2 §9.3](CLAUDE_p2.md#93-actors-and-the-propose--author--review-flow))
   a claim to check against receipts; probes, briefs and `follow_up` name results by handle (2026-10-26).
 - **The domain is the toolkit's** (ruling 2026-11-09): prompts name no archive, mission or package; they point to the
   toolkit's root and package `README.md`s, read like any file (a recorded read, never evidence).
+- **`prompts/runtime_<package>.md`** is an agent runtime's tool-name note (claude-agent-sdk, openai-codex), loaded
+  after `conventions.md` for a unit on that runtime; a test requires one per registered runtime.
 - **`prompts/session_compactor.md`** is the compaction fork's instruction ([§9.12](#912-context-and-compaction)), read by
   each unit's own model; it is no role's system prompt (`compactor.md` no longer exists).
 
@@ -187,9 +189,9 @@ with any provider (no routing framework).
   different vendors** (the rule reads the author's actual vendor; [P2
   §9.3](CLAUDE_p2.md#93-actors-and-the-propose--author--review-flow)). The `coder` member
   names a model **and** an SDK runtime; a member's `harness:` names its agent runtime by package, `auto_research` (our
-  harness, the default of a member naming none), `claude-agent-sdk` or `openai-codex` (2026-11-22); a unit role naming an
-  SDK is refused at launch until step 3 rows AC/AO; legal pairings are a table checked at launch
-  (`sandbox/coder/harness.py`). Architectural choices stay with the lead.
+  harness, the default of a member naming none), `claude-agent-sdk` or `openai-codex` (2026-11-22); a unit member's
+  (provider, runtime) pairing is checked at launch as the coder's is (a documented endpoint needs `base_url`, its key
+  variable set); legal pairings are a table (`sandbox/coder/harness.py`). Architectural choices stay with the lead.
 - **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`), lead `claude-opus-5`, worker
   `claude-sonnet-5` (+ `gpt-5.6-terra`), `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
   `gpt-5.6-sol`, status monitor `gpt-5.6-luna`; embeddings deferred (§12).
@@ -265,7 +267,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 
 ## 8. The system as it stands
 
-After Phase 3 step 1; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
+After Phase 3 step 3 (built; its live grid pending, §9.10); the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off); `observability` (LangSmith, cost
@@ -277,7 +279,8 @@ before any model call).
   (live parts, one snapshot per model call); dispatch ("no such tool found" and undeclared arguments answered before
   anything runs); `read_only` calls concurrent, all others serial; budget, grace, `ReactBudgetExhausted`; silent turns;
   texts arriving during the filing batch re-queued (`SeatRouter.wake`); fault containment (§9.3.8); hooks
-  `before_turn`, `inject`, `after_model`, `wrap_tool`, `on_stop`, `on_end`; context and compaction (§9.12). It knows
+  `before_turn`, `inject`, `after_model`, `wrap_tool`, `on_stop`, `on_end`; context and compaction (§9.12); the runtime contract (`harness/runtime.py`) and an SDK turn
+  (`harness/driven.py` `DrivenTurn`). It knows
   nothing of receipts, citation or reports.
 - `guard/` — the MTA rules as hooks and tool sets: the exit (a `TurnState` per turn, written where `turn_end` is
   accepted and read by the exit rules with no loop object, T1); the report tools (failing closed without a validator; text
@@ -292,9 +295,11 @@ before any model call).
   their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
   names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
   (toolkit tools in its backend; `tool_request`), lead (its report is its decision; `author_chain`, one brief per link).
+  Step 3 adds the driver (`units/runtime.py`: `LoopDriver`, `SessionDriver`), the SDK adapters (`units/runtimes/`) and
+  the seat files (`units/seats.py`).
 
 **Run path and consensus.** `run_research` and the oracle's drivers call the same production functions (C3):
-`prepare_run_environments`, `wire_seats` → `RunSeats` (each `attach_*_runtime` binds its definition),
+`check_seat_topology`, `prepare_run_environments`, `wire_seats` → `RunSeats` (each `attach_*_runtime` binds its definition),
 `start_seat_backends`, `default_consensus`, `command_context`, `take_stop`, `end_run`, the graph's
 `review_arguments`/`literature_arguments`, the debate's `lead_cycle`/`revision_task`/`author_budget`,
 `SeatRouter.deliver_reply`. `DebateToConverge`: peers' reports and figures each round, the lead judges, cap 3 rounds, a
@@ -316,7 +321,7 @@ to pass costs no submission (up to three).
 place); every in-process read for a unit (`read_file`, `list_dir`, input hashing, product reachability) is answered
 inside its jail by its opener (L1d; `PathGuard` and `agent_fs_allow` retired); a `bwrap` jail **on unconditionally**
 (ruling 2026-11-09) for the REPL, shell, author harnesses, environment builds and the network-denied CI run; `.git`
-read-only for the coder; an SDK process (an author harness; the SDK units next) keeps only its pass-list
+read-only for the coder; an SDK process (an author harness or an SDK unit, §9.2) keeps only its pass-list
 (`agent_env_names`: identity, locale, proxy, CA bundles, `PATH`, `HOME`, `SHELL`, the member's key and base URL, the
 harness switches, what the runtime sets for it), every other `.env` key unset before `bwrap` runs (L1e); per unit (L1c) a unit's opener, REPLs and shell run over its resolved reach and share
 one private `/tmp` (fresh at the unit's start, read-only to the opener; store keys and bytecode fallbacks in each
@@ -365,7 +370,7 @@ named failure class. Describe the system in those terms, never as "the first" of
 on `auto_research` (our harness), `claude-agent-sdk` or `openai-codex`, named by package, chosen per model member; inside
 this repository only (still no public SDK, third package or conformance suite). The two callers (§3): worker,
 librarian and reviewer (the lead last) run on both SDKs in the live blue and red cells, through a harness selector.
-**Tool mapping:** a runtime's established basic tools (read, edit, web, shell) are used as they are, their calls logged
+**Tool mapping:** a runtime's established basic tools (read, web, shell; no edit tool on either SDK, ruling 2026-11-22) are used as they are, their calls logged
 into `monitor.jsonl` like the coder's (reads, minting nothing); we provide only what is ours (report tools, `turn_end`,
 the channel, `view_receipt`, toolkit tools, papers and literature, the catalog, the REPL's environment tools, the coding
 pipeline).
@@ -386,7 +391,7 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
                       │  ┌────────────── bwrap jail (reach) ─────────────────┐            │
                       │  │ AGENT = loop + model                               │────────────┼─► model API
                       │  │ (auto_research | claude-agent-sdk | openai-codex)  │            │
-                      │  │ basic tools: read, edit, web, shell → logs          │            │
+                      │  │ basic tools: read, web, shell → logs                │            │
                       │  └──────────────────────┬─────────────────────────────┘            │
                       │                         │ the door (MCP; a direct call in-process)  │
                       │ TOOL SERVER (the guard)  ▼                                          │
@@ -416,8 +421,26 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
   writing its own lines); a driver per unit (`units/runtime.py`: `LoopDriver` for `auto_research`, `SessionDriver` for a
   registered SDK runtime, one session per fresh turn, kept only when filed) owns the lifecycle, with the shared end
   records in `harness/loop.py` `TurnRun` and the SDK turn in `harness/driven.py` (interrupt at acceptance; a request after
-  it recorded as `after_accept` only; a steer no request read handed back, a pointer only within its own session); the
-  SDK adapters (AC, AO) register next, until then a unit naming an SDK is refused at launch.
+  it recorded as `after_accept` only; a steer no request read handed back, a pointer only within its own session; a
+  result answering a request last held until the caps check ran, so no request follows a spent window).
+- **SDK runtimes (rows AC, AO; `units/runtimes/`):** each SDK process runs jailed over the unit's reach with the
+  pass-list environment, an executing unit's in its default environment (ruling 2026-11-22), our prompt replacing the
+  SDK's (`conventions.md`, the runtime's tool-name note `prompts/runtime_<package>.md` rendered for the tools the unit
+  holds, then the role's file); its compaction off or deferred (§9.12).
+  - **claude-agent-sdk:** the door as its in-process MCP server; calls held at PreToolUse until the driver read their
+    request and denied once the turn is ending; a stop with a door call in flight ends at its PostToolUse
+    (`continue: false`), so the CLI records the result (an interrupt records it as rejected; measured); native results
+    go to the driver from PostToolUse; its tools Read, Grep, Glob, WebSearch, WebFetch, Bash, its shell commands run
+    through a prefix that unsets the model key (`CLAUDE_CODE_SHELL_PREFIX`; the CLI's scrub switch needs socat and turns
+    `bypassPermissions` off).
+  - The door omits only the tools of the unit's basic tool sets (`read_file`, `list_dir`, `web`, the execution tools),
+    so the librarian keeps its literature `web_fetch`; the runtime note is rendered for the tools the unit holds.
+  - **openai-codex:** the app-server with the door as Streamable-HTTP MCP behind a gate that runs each call under the
+    model's call id once the driver read its request; `shell_command` (one blocking command) and hosted web search; the
+    interactive shell, edit, `request_user_input` and plugins off by setting; the MCP resource tools, which no setting
+    removes, logged as `codex.<tool>`; neither the door token nor the model key in its shell; the key in memory only.
+  - A unit member's (provider, runtime) pairing is checked at launch as the coder's is; a documented endpoint needs
+    `base_url`; a unit granted the coding pipeline runs on `auto_research` until step 6.
 
 ```
                  task (input: receipt)    nudges    peer reports (+ receipt closure)
@@ -430,7 +453,7 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
   │ (guard-free) fault containment · hooks: before_turn inject after_model wrap_tool    │
   │                                         on_stop on_end                              │
   │ guard       exit          one exit · same-batch refusal · filing                    │
-  │ (on hooks)  report        write_report · edit_report · turn_end (validator chain)   │
+  │ (the door)  report        write_report · edit_report · turn_end (validator chain)   │
   │             channel       message · view_receipt · wait_for_reply · list_peers      │
   │             tool boundary inputs validated → run → receipt minted                   │
   │ tools       toolkit tools ─► evidence receipts   (in the unit's execution backend)  │
@@ -498,8 +521,8 @@ field exists only where two roles differ, plus identity.**
 | `validators` | names, ≥ 1, run in order by `turn_end` | reviewer and lead add `turn_brief_problems` |
 | `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
 | `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | worker only |
-| `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution` | worker `[research_toolkit]` |
-| `coding_pipeline` | the authoring and review tools; the target toolkit's name once several toolkits exist (row MT, step 3; ruling 2026-11-22), today a bool | lead only |
+| `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
+| `coding_pipeline` | the toolkit its coding pipeline authors into (`str \| None`, kind B's target; ruling 2026-11-22); only the lead's seat may hold it until step 6 | lead `research_toolkit` |
 | `caps.react_loop` | an `orchestration.yaml` key, read by production's reader (one source) | librarian `librarian_react_loop_cap`, others `react_loop_cap` |
 | `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a) | reviewer and lead read `[run, papers, toolkits]`, worker `[runs, software]` and writes `[own]`, librarian nothing; lead `{db: reader}`, worker `{db: producer}` |
 
@@ -512,25 +535,39 @@ field; preflight also refuses a report kind the role class cannot file.
 frozen at runtime like the rest of this repository; each seat's live config is its own file in the run folder,
 `<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml` (the split environments already use: definition in the repo, live
 state under the data dir).
-- **At launch** preflight builds the run folder and seeds every seat's file from its definition plus the topology
-  given at launch, by one of two routes (ruling 2026-11-22): the agent map (6b) keeps the edited configuration in the
-  browser and hands it to the launch; code passes it to the launch call. Every seat runs from its own file, so one
-  worker can hold another toolkit.
+- **At launch** every seat's file is seeded from its role's template plus the topology given at launch, by one of two
+  routes (ruling 2026-11-22): the agent map (6b) keeps the edited configuration in the browser and hands it to the
+  launch; code passes it to the launch call, `run_research(seats={instance: {field: value}})` (built L1g-b). Before
+  preflight's paid checks the topology is checked as the templates are (`check_seat_topology`: unknown seat or field,
+  report kind, toolkit grants, reach, runtime pairing, pipeline target; refused as `unit.seat.refused`, nothing
+  written); the seats' wiring (`wire_seats`) then writes each file and the run's seat record (`<ledger_dir>/seats.json`,
+  each file's SHA-256, mirrored on the ledger as `unit.seat`). Every seat runs from its own file, so one worker can hold
+  another toolkit.
 - **During the run** a seat's file changes only through the runtime: its parent agent's grant tool, or the human's
   control command for a starting seat (step 5). Each write is validated by the same schema, refused when it grants more
-  than the parent holds (§9.3.5), and hashed into the ledger; a resume reads the run folder.
-- **A seat reads its file at each fresh turn;** a change takes effect at its next fresh turn (declarations never shrink
-  mid-conversation). No runtime process has `config/` in reach.
+  than the parent holds (§9.3.5), and hashed into the record and the ledger; a resume takes no edits, reads the files
+  against the record and refuses a missing or changed one.
+- **A seat verifies its file at each fresh turn** against the recorded hash; step 5 supplies the writer and the
+  re-wiring, so a change then takes effect at its next fresh turn (declarations never shrink mid-conversation). No
+  runtime process has `config/` in reach.
 
 ### 9.5 Toolkits per unit
 
-- A unit declares zero or more toolkits (root plus package glob, default `*_utils`); units in one run may differ; a
-  tool-name collision or a package that fails to import refuses at launch (2026-10-27). A toolkit is writable only
-  through a pipeline granted to a unit declaring it, one pipeline per toolkit at a time.
+- The run's contract declares one or more toolkits side by side (built L1g-a; refused at launch: a name twice, equal or
+  nested roots, a top-level package or an `envs/<name>` in two toolkits, two tools under one provider function name, a
+  tool-name collision, a package that fails to import). Each unit runs the toolkits its definition names; an executing
+  unit names exactly one (its REPL and shell, registry, catalogue and jail mounts are that toolkit's); the reviewer and
+  lead read all of them through the `toolkits` place; launch refuses an executing unit whose reach reads a toolkit it
+  does not name (`reach_excludes_other_toolkits`).
+- A toolkit is writable only through the coding pipeline whose target it is (kind B, §9.7), one pipeline per run until
+  step 6; the CI pipeline's structural job refuses a package or `envs/<name>` another declared toolkit holds
+  (`structural.toolkits_apart`); authoring is offered only on a request from a worker on the target, a committed tool
+  is announced only to those workers, and launch refuses a target no executing seat runs.
 - **Evidence is earned by being in a registered, versioned toolkit:** the producer stamp names toolkit and commit; the
   predicate asks whether that toolkit is declared in the run's contract and the receipt stamps a commit (run-wide, step 2);
   a toolkit with uncommitted changes refuses at launch, because a receipt stamps a commit. Launch preflight
-  `toolkit_grants` refuses a named toolkit that is not a checkout with a readable commit and a tool; a REPL whose commit
+  `toolkit_grants` refuses a declared toolkit that is not a checkout with a readable commit and a tool, and an executing
+  unit naming other than one toolkit; a REPL whose commit
   does not read refuses to start; a resume whose receipts recorded a toolkit the contract no longer declares is refused.
 - **The toolkit contract** (step 0a, 2026-11-09), read through one seam (`auto_research.toolkit_contract`, bound once per
   run, from `orchestration.yaml`'s `toolkits:` until the contract's home is ruled):
@@ -564,8 +601,8 @@ state under the data dir).
   2026-11-22): `jail.command` (the jailed argv and the child's whole environment, never merged with the runtime's) and
   `jail.launcher` (a script for an SDK binary keeping only the variables it names) for every process started for a unit
   or the pipeline (REPL, shell server, author harness, CI test runner, builds, launch probes); `jail.unit_policy`
-  (opener, repl, shell, agent) absorbs `jail.analysis_policy` (F20, closed 2026-10-06); unit callers pass today's roots
-  (`jail.configured_roots`) until each unit's reach is wired (L1c); a networked jail binds `/etc/resolv.conf`'s target
+  (opener, repl, shell, agent) absorbs `jail.analysis_policy` (F20, closed 2026-10-06); a process outside any unit (the coder,
+  the gate, launch probes, producer jobs) binds `jail.configured_roots`, a unit's processes its resolved reach (L1c); a networked jail binds `/etc/resolv.conf`'s target
   outside `/etc` (WSL).
 - **Environments** (F18, built and live-verified 2026-10-07; rulings 2026-10-05/06):
   - **Owned by the pipeline:** agent environments are `ar-<name>`, created or changed only by a gated, reviewed commit;
@@ -619,7 +656,8 @@ state under the data dir).
 - **Kind B — the coding pipeline:** author harness + gate + decorrelated co-lead + `approve_edit`. It holds **two
   pointers** (ruling 2026-11-22): its **parent**, the unit instance that spawned it, and its **target**, the toolkit it
   works on, named by the grant (`coding_pipeline: <toolkit>`), not inferred from the parent's own `toolkits:` (the lead
-  declares none and authors into one). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
+  declares none and authors into one); only the lead's seat holds the grant until step 6, and the run binds its target
+  (`toolkit_contract.bind_pipeline`; every pipeline reader takes `pipeline_toolkit()`). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
   `specN`; C3 2026-11-04), bound to its session by id and read live (the coder each turn, a revision as a diff; gate and
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
   it too, the commit receipt names the reviewed version. It returns a `commit` receipt or an honest failure; a commit
@@ -646,10 +684,10 @@ state under the data dir).
 | four role classes + `attach_*_runtime` | one `Unit` + four definitions | **built** (step 1) |
 | per-role `*_turn_problems` | validators named on a definition | **built** (step 1) |
 | input checks in `SandboxToolProvider` and the media guard | the unit's input validator | **built** (step 1: `guard/`, the sanitiser) |
-| the three tool providers | tool sets composed per definition | step 1 configures them per definition; composition step 3 |
-| one toolkit contract | toolkits per unit; producer = toolkit + commit | step 2 |
-| global allow-list; `PersistentSandbox` for workers only | reach and execution per unit, one launcher | step 3: reach, launcher, per-unit processes, opener and readers built (L1a–L1d); `PathGuard` and `agent_fs_allow` retired |
-| the guard on our loop's hooks; one runtime | the guard behind one door, a driver outside the agent; three runtimes | step 3 |
+| the three tool providers | tool sets composed per definition | step 1 configures them per definition; composition deferred (the door serves today's providers, configured per definition) |
+| one toolkit contract | toolkits per unit; producer = toolkit + commit | **built** (step 2; several per run, one per executing unit: step 3, L1g) |
+| global allow-list; `PersistentSandbox` for workers only | reach and execution per unit, one launcher | **built** (step 3, L1a–L1d: reach, launcher, per-unit processes, opener and readers); `PathGuard` and `agent_fs_allow` retired |
+| the guard on our loop's hooks; one runtime | the guard behind one door, a driver outside the agent; three runtimes | **built** (step 3: door, driver, claude-agent-sdk, openai-codex) |
 | one human analysis environment (F18) | toolkit-defined, pipeline-built, per call, fingerprinted | **done** (step 4) |
 | `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | step 6 |
 
@@ -664,7 +702,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 0 | Done (2026-11-18) | **Invariant freeze**: §9.3 as `tests/invariants/` (drivers build each seat through production; clause × role; an unbuilt clause `xfail(strict=True)` naming its step). | The parity oracle for every later step. |
 | 1 | Done (2026-11-21) | **One unit**: harness A1–A3 (tools, loop, fault routing); guard B1, B4, B23 (exit and report tools, channel, tool-boundary wrapper); context B5–B5c (§9.12); C1 definitions; C2 `Unit` + thin subclasses (Q1 a, Q2 a, Q3); C3 wiring as production functions, instance identity, definitions load-bearing; D1 docs. | Oracle 215 passed / 2 skipped / 15 xfailed (step-1 xfails flipped); full non-live 3,873 passed, known environment failures in §13. D2 live: librarian passed (2026-11-21, $1.23); reviewer, lead, worker await the user's environment setup. |
 | 2 | Done (2026-11-22) | **Toolkits per unit** + the generalised evidence predicate: preflight asserts each toolkit a definition names is one (a clean checkout on its authoring branch with ≥ 1 manifest package); the receipt records its toolkit; a resume under a changed contract name is refused; the evidence check stays run-wide (a unit calls only its toolkits; citing is already scoped). The contract keeps one toolkit; several toolkits in one run move to step 3 (scoped 2026-11-22: they need a registry, sandbox and jail mounts per unit). | A toolkit outside the run's contract is refused at launch and its tool grounds nothing; receipts name their toolkit. |
-| 3 | Todo | **The membrane** (§9.2; rulings 2026-11-09, 2026-11-22). **Reach:** one bwrap jail per unit holds all its file access, in-process `read_file`, `list_dir` and input hashing included; **`PathGuard` retires** (ruling 2026-11-18); each definition declares its reach (filesystem, network, environments, store roles), enforced by jail or store; per-unit model keys; one launcher. **Door:** the guard behind one tool server (MCP for an SDK, a direct call in-process), its ledger sink included. **Driver:** lifecycle outside the agent (exit, caps, faults, steer delivery, compaction). **Runtimes:** `auto_research`, `claude-agent-sdk`, `openai-codex` on the model member (`harness:`, the coder's values renamed). Closes [F21] [F33] [H13] [I26] [I6 E4] [E13]. | Two units with different toolkits in one run (moved from step 2); every seat's reach declared and enforced outside the model; every process through the launcher; the oracle drives the door, green on every runtime; worker, librarian and reviewer pass blue and red on both SDKs (harness selector); the coder runs the CI pipeline's command in the package's environment. |
+| 3 | Built (2026-11-22); live grid pending | **The membrane** (§9.2; rulings 2026-11-09, 2026-11-22). **Reach:** one bwrap jail per unit holds all its file access, in-process `read_file`, `list_dir` and input hashing included; **`PathGuard` retires** (ruling 2026-11-18); each definition declares its reach (filesystem, network, environments, store roles), enforced by jail or store; per-unit model keys; one launcher. **Door:** the guard behind one tool server (MCP for an SDK, a direct call in-process), its ledger sink included. **Driver:** lifecycle outside the agent (exit, caps, faults, steer delivery, compaction). **Runtimes:** `auto_research`, `claude-agent-sdk`, `openai-codex` on the model member (`harness:`, the coder's values renamed). Closes [F21] [F33] [H13] [I26] [I6 E4] [E13]. | Two units with different toolkits in one run (moved from step 2); every seat's reach declared and enforced outside the model; every process through the launcher; the oracle drives the door, green on every runtime; worker, librarian and reviewer pass blue and red on both SDKs (harness selector); the coder runs the CI pipeline's command in the package's environment. |
 | 4 | Done (2026-10-07) | **Environments** (F18) on today's backend and pipeline, ahead of 1–3. | Fingerprints on receipts; calls in the package's tested environment; human environments untouched. |
 | 4a | Done (2026-11-21) | **Test suite optimization** (ruling 2026-11-21): `pytest-xdist`, `slow` marks, a read-only bytecode cache for jailed Python, plugin-free fixture gate runs, a Postgres template per store, shorter waits; no test dropped or weakened. | `-n 4`: quick 1:24 (~6.5 min serial), oracle 1:08 (10:47), full 6:08 (39:47); `logs/dev/suite-profile-2026-11-21{,-after}/`. |
 | 5 | Todo | **Subagents, kind A**: grants, monotone reach, depth and count caps. | A parent spawns a child and cites its receipts; a child asking for more reach is refused. |
@@ -676,13 +714,12 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 - **After step 1, dependency refresh** (user 2026-11-21: prefer newer packages): `claude-agent-sdk` 0.2.99 → latest (it
   allows `mcp<3`), then the `mcp` 2.x migration of `sandbox/mcp_client.py` and the builtin server; recheck docling's
   `huggingface_hub<2` / `typer<0.28` caps. Today's pins (`mcp<2`, …) are forced only by today's dependencies.
-- **Step 3:** per-seat credentials are built for the coder (L1e, `sandbox/agent_env.agent_env_names`); the SDK units
-  reuse it (AC/AO); the worker's jail exposes a toolkit's `CLAUDE.md`/`AGENTS.md`, as intended; `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the
-  guard loads alone); a toolkit tool's read-only flag
-  waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without `tool_result` (latent
-  until a production tool is `read_only`).
-- **Step 6:** the lead's pipeline target becomes expressible at step 3 (`coding_pipeline: <toolkit>`, ruling
-  2026-11-22: kind B has a parent and a target pointer); step 6 makes the grant holdable by any unit.
+- **Step 5:** `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the guard loads alone); a toolkit
+  tool's read-only flag waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without
+  `tool_result` (latent until a production tool is `read_only`).
+- **Step 6:** the lead's pipeline target is expressed (`coding_pipeline: <toolkit>`, L1g-b; ruling 2026-11-22: kind B
+  has a parent and a target pointer), run-bound and lead-only; step 6 makes the grant holdable by any unit and moves the
+  target into the session.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -704,8 +741,13 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
 - **One mechanism, ours, for every unit and vendor:** provider server compaction off (Anthropic `compact_*`, OpenAI
   Responses); Anthropic context editing off (B12: each clear rewrote the whole prompt cache). **Every runtime too**
   (ruling 2026-11-22: "our deliberate context editing beats any vendor compaction during persistent runs"): an SDK's
-  own compaction is off; the driver forks the SDK session for the fork's sections and restarts it seeded
-  `[system, task, record]` (step 3).
+  own compaction is off (Claude `DISABLE_COMPACT`); Codex's, which cannot be, sits above the unit's window
+  (`compacts_at`, 90% of the window Codex reports) and is detected if it ever runs (`runtime_compaction`, ours runs at
+  once). A session compacts where our loop does, after the caps check while the door holds the request's last result:
+  the runtime is interrupted, the record is built by code from the driver's shadow transcript, its sections come from a
+  fork of the SDK session (Claude `resume` + `fork_session` with `output_format`; Codex `thread/fork` with a strict
+  `outputSchema`; no structured answer is asked once more), and the session restarts seeded `[system, task, record]`
+  (built step 3, row CX).
 - **It compacts every round, the latest included,** into one user message: `[system…, task, record]`, ending on a user
   turn, so no assistant turn, tool call or thinking block is carried.
 - **Information classes**, compacted from the lowest: **C1** execution results → **C2** reasoning → **C3** planning and
@@ -756,7 +798,7 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   - **quick** — unmarked: in-process, no real server, gateway, network or long wait; the default,
     `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min);
   - **full** — `slow`: real servers or jailed runs (CI runs, store servers, environment builds, launch); the full suite
-    is `pytest tests -m "not live" -n 4` (≤ 10 min) and the oracle `pytest tests/invariants -n 4` (≤ 2:30);
+    is `pytest tests -m "not live" -n 4` (≤ 10 min) and the oracle `pytest tests/invariants -n 4` (≤ 3:00, two legs; user 2026-11-22);
   - **live** — `live`: real provider APIs, the network or a person, opt-in with `--live`.
 
   A quick test that grows a server or a long wait moves to `slow` (by path or test, `tests/conftest.py`). Expensive
@@ -857,7 +899,7 @@ when closed.
   only at `turn_end`; no event marks a registry reload; no model-visible persistent REPL; a rerun died on "member not
   configured for document inputs"; rework reports file `failed` or `succeeded`.
 - **Unit residuals** (`units/DOCS.md`, A3): a validator is not matched to its report kind; a shared `source` is not
-  refused; `rev`/`lib` spelled twice (pinned equal); toolkit grant all-or-nothing until step 2; an `on_end` raising a
+  refused; `rev`/`lib` spelled twice (pinned equal); an `on_end` raising a
   loop failure while a fault ends replaces the `HarnessFault` (judged implausible).
 - **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a worker's debate goes on; a
   lead's or librarian's pass returns to the reviewer unreported (`<team>_failed`, checkpointed notice `pass_failure`,
@@ -879,9 +921,20 @@ when closed.
   is unprobed (`UNVERIFIED_PAIRINGS`; only a pay-as-you-go `sk-ws-` key on `dashscope-intl`, Coding Plan keys speak Chat
   Completions only; `tmp_scripts/check_qwen_entitlement.py`); Claude SDK built-ins escape `--allowedTools` [F12]; `.git`
   hooks run on the host at `approve_edit` (a human's would run).
-- **Door (TS):** an SDK adapter supplies the runtime's call ids (else a minted id, marked on the line); the openai-codex
-  door server's tool timeout must exceed the longest door call (`wait_for_reply` bounded below it); MCP results carry no
-  PDF (a document goes as its local parse).
+- **Door (TS):** an SDK adapter supplies the runtime's call ids (else a minted id, marked on the line); Codex's MCP tool
+  timeout is set above the longest door call (`door_timeout_s`); MCP results carry no PDF (a document goes as its local
+  parse).
+- **SDK runtimes (AC, AO, CX):** Codex has no post-tool hook, so after its own tool's result it can sample once past a
+  spent window; Codex's per-session `keeps_unsampled` may hand a steer back twice (never loses one); Codex models
+  without a bundled catalog entry run on its defaults; the app-server's own environment still holds the door token and
+  the key (`/proc`, same user); a provider reporting no usage frames requests by calls; under the 15 s fallback
+  (`INTERRUPT_FALLBACK_S`, half the driver's 30 s interrupt wait) a Claude door call still running is recorded rejected; native image results are logged as text; an SDK fork shares no cache with
+  its session (measured); a Codex fork that runs its own shell is ended as no answer after the command started; forks
+  and the compaction stop are time-bounded, then the record is code-only; the turn-boundary record of an SDK unit is
+  forked by our own adapter over the ledger-rebuilt turn.
+- **Seats and toolkits (L1g):** the pipeline target is run-bound (one per run until step 6); `store produce` takes
+  `--toolkit` when several are declared; the `runs` place exposes the pipeline's authoring worktrees to a worker reading
+  it; a tool no declared toolkit owns is still granted (only fakes have one); the fresh-turn seat read verifies only.
 - **Opener:** one stuck in a hung mount cannot be reaped (abandoned after 10 s, one process per timeout); `read_file`
   answers only the unit's reach, while its REPL and shell also mount environment prefixes, built `ar-*` environments,
   the bytecode cache and `authoring/` ([F35] holds inside the reach).
@@ -998,3 +1051,10 @@ ruling; detail in git history.
 - 2026-11-22 — Ruling (user): one config file per seat, written by its parent; definitions are frozen templates, each
   seat's live file lives in the run folder, seeded by preflight from the topology the launch is given (agent map or
   code) and changed only through the runtime (§9.4).
+- 2026-11-22 — **Step 3 built** (live grid pending): reach per unit, one launcher, per-unit processes and the opener
+  (`PathGuard` retired); the door and the driver; claude-agent-sdk and openai-codex runtimes (each SDK process jailed in
+  the unit's environment, our prompt plus `prompts/runtime_<package>.md`, its basic tools as logs, the key out of its
+  shell); our compaction on SDK sessions; several toolkits per run, one per executing unit (L1g-a); one config file per
+  seat and the pipeline's target (L1g-b); the oracle on two legs. Rulings (user): cheap live probes during development,
+  the live grid after the build; (main, unobjected) an SDK unit's process in its default environment, a runtime
+  tool-name note per runtime, no edit tool on either SDK, the Claude shell without the model key.

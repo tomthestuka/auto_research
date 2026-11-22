@@ -221,10 +221,15 @@ class _RestartableFakeSandbox(_FakeSandbox):
 
 
 class _FakeRegistry:
+    #: The toolkit checkout every tool's receipt names (``ToolkitRegistry.root_of``); a test sets it.
+    _root = None
+
     def __init__(self, known: set[str], mcp: set[str], schema: dict | None = None) -> None:
         self._known = set(known)
         self._mcp = set(mcp)
         self._schema = schema or {}
+
+    def root_of(self, k): return self._root
 
     def is_known(self, k): return k in self._known
     def is_mcp(self, k): return k in self._mcp

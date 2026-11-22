@@ -25,7 +25,7 @@ from auto_research.units.runtime import (
     runtime_name,
 )
 from tests.invariants.drivers import open_run, report_tools
-from tests.runtimes import scripted
+from tests.runtimes import ScriptedRuntime, scripted
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +60,7 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
             for unit in (worker, lead):
                 member = unit.model.config.model_copy(update={"harness": "claude-agent-sdk"})
                 monkeypatch.setattr(unit, "model", dataclasses.replace(unit.model, config=member))
+            monkeypatch.delitem(units_runtime.RUNTIMES, "claude-agent-sdk")  # an unregistered runtime
             with pytest.raises(ValueError, match="no unit runtime is registered"):
                 driver_for(worker)
             monkeypatch.setitem(units_runtime.RUNTIMES, "claude-agent-sdk", "tests.runtimes:ScriptedRuntime")
@@ -73,10 +74,12 @@ def test_a_seat_runs_on_its_members_runtime(tmp_path, monkeypatch):
 @pytest.mark.parametrize("role,match", [("reviewer", "no unit runtime serves"),
                                         ("analyst_lead", "coding pipeline"),
                                         ("analyst_colead", "is no unit")])
-def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match):
+def test_launch_refuses_a_runtime_a_role_cannot_run_on(role, match, monkeypatch):
     from auto_research.sandbox.coder.harness import check_coder_harness_supported
+    from auto_research.units import runtime as units_runtime
     from tests.seats import seat, seated
 
+    monkeypatch.delitem(units_runtime.RUNTIMES, "claude-agent-sdk")  # an unregistered runtime
     with seated(**{role: seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")}):
         with pytest.raises(ValueError, match=match):
             check_coder_harness_supported()
@@ -219,6 +222,105 @@ def test_a_text_taken_but_never_read_before_the_acceptance_points_to_itself_next
     assert session.steers == ["[Notice] the late note"]
     (entry,) = inbox
     assert entry.in_conversation and "above in this conversation" in entry.render()
+
+
+_SPENT = {"react_loop_cap": 2, "react_loop_absolute_cap": 20, "react_grace_rounds": 2}
+
+
+class _Prompt(ScriptedRuntime):
+    """A runtime that asks for its next request the moment a door result is back (it yields to the
+    driver only while an event of its own is unread), counting each request as it starts it."""
+
+    asked = 0
+
+    async def _settled(self) -> None:
+        while not self._events.empty():
+            await asyncio.sleep(0)
+
+    async def _model(self, conversation, definitions):
+        self.asked += 1
+        return await super()._model(conversation, definitions)
+
+    async def steer(self, text: str) -> str | None:
+        await asyncio.sleep(0.01)  # a steer is a request to the runtime: the driver waits on it
+        return await super().steer(text)
+
+
+class _SlowInterrupt(_Prompt):
+    """A runtime that acknowledges its interrupt only once its door call in flight returned (an RPC
+    answered when the turn has aborted, its tool call included)."""
+
+    in_door = 0
+    waited: float | None = None
+
+    async def start(self, spec) -> None:
+        await super().start(spec)
+        door, call = spec.door, spec.door.call
+
+        async def counted(*args, **kwargs):
+            self.in_door += 1
+            try:
+                return await call(*args, **kwargs)
+            finally:
+                self.in_door -= 1
+
+        door.call = counted
+
+    async def interrupt(self) -> None:
+        import time
+
+        issued = time.monotonic()
+        await super().interrupt()
+        while self.in_door:
+            await asyncio.sleep(0.01)
+        self.waited = time.monotonic() - issued
+
+
+@pytest.mark.parametrize("batch,runtime", [
+    ("door", _Prompt),
+    ("door+door", _Prompt),  # the request's last door result is the one held
+    # The runtime's own tool's result answers last: held by the runtime (a post-tool hook awaiting
+    # ``SessionSpec.checked``) until the driver read it and ran the check.
+    ("door+native", _Prompt),
+    ("native+door", _Prompt),
+    # The interrupt is acknowledged only once the held door call returned: the result goes back
+    # once the interrupt is issued, never after its acknowledgement (no circular wait).
+    ("door", _SlowInterrupt),
+], ids=["door", "batch", "door-then-native", "native-then-door", "slow-interrupt"])
+def test_no_request_after_a_spent_window(batch, runtime, tmp_path, monkeypatch):
+    """The caps check our loop makes before its next model call runs as soon as the request's last
+    result is in, the door holding that result back: a spent window ends the turn
+    (``ReactBudgetExhausted``, recorded) with the runtime interrupted before it samples again, so the
+    session makes exactly the requests the budget and the grace window allow, as our loop does,
+    whether the request's last result is a door result (held) or the runtime's own tool's."""
+    from auto_research.harness import driven
+    from auto_research.harness.loop import ReactBudgetExhausted
+
+    monkeypatch.setattr(driven, "INTERRUPT_TIMEOUT_S", 10.0)  # a circular wait would end at it
+
+    async def go():
+        async with open_run(tmp_path, config=_SPENT) as run:
+            factory = _on_session(run, "worker", runtime=runtime)
+            step = run.harness_call("worker", "list_dir").step()
+            item = {"door": step, "door+door": [step, step], "door+native": [step, ("Read", {})],
+                    "native+door": [("Read", {}), step]}[batch]
+            turn = await run.turn("worker", [item] * (_SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]))
+            return turn, factory.sessions
+
+    turn, (session,) = asyncio.run(go())
+    allowed = _SPENT["react_loop_cap"] + _SPENT["react_grace_rounds"]
+    assert isinstance(turn.error, ReactBudgetExhausted), turn.error
+    assert session.requests == len(turn.sent) == allowed and session.interrupts == 1
+    assert session.asked == allowed  # none started after the window, either
+    # The grace window's notice reached the runtime before the held result: the request right
+    # after the window opened read it, as our loop's next model call does.
+    (notice,) = [e["data"]["message"] for e in turn.events if e["event"].endswith(".grace")]
+    assert notice in turn.sent[_SPENT["react_loop_cap"]].user_text()
+    assert notice not in turn.sent[_SPENT["react_loop_cap"] - 1].user_text()
+    # The interrupt was answered at once, never after a wait the held result caused.
+    assert getattr(session, "waited", 0.0) < driven.INTERRUPT_TIMEOUT_S / 2
+    assert "grace_exhausted" in _kinds(turn) and "after_accept" not in _kinds(turn)
+    assert not turn.filed
 
 
 def test_a_provider_error_on_a_session_is_the_units_model_call_failed(tmp_path):

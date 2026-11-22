@@ -7,7 +7,7 @@ validators: [lead_turn_problems, turn_brief_problems]
 tool_sets: [read_file, list_dir, web, catalog]
 execution: false
 toolkits: []
-coding_pipeline: true
+coding_pipeline: research_toolkit   # the toolkit its coding pipeline authors into (orchestration.yaml `toolkits:` name)
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)

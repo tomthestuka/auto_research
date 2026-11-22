@@ -97,12 +97,12 @@ def _cap(key: str, default: int) -> int:
 
 def _resolve_toolkit_root() -> Path:
     """The toolkit checkout the runtime commits authored tools into (§9.9; the toolkit contract)."""
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import pipeline_toolkit
 
-    return toolkit().root
+    return pipeline_toolkit().root
 
 
-def check_toolkit_git_identity() -> None:
+def check_toolkit_git_identity(root: Path | None = None) -> None:
     """Launch-time preflight (no LLM): assert ``research_toolkit`` has a git commit identity.
 
     ``approve_edit`` relies on the **ambient** git identity (CLAUDE.md §9.9). If ``user.name``
@@ -110,7 +110,7 @@ def check_toolkit_git_identity() -> None:
     fail loudly at launch with a precise remediation instead. Registered in
     ``auto_research.preflight``.
     """
-    root = _resolve_toolkit_root()
+    root = Path(root) if root is not None else _resolve_toolkit_root()
     if not (root / ".git").exists() and not root.is_dir():
         raise RuntimeError(
             f"toolkit root {root!r} (config/orchestration.yaml `toolkits:`) is not a git checkout; "
@@ -136,9 +136,9 @@ def check_toolkit_git_identity() -> None:
 def _resolve_tool_author_branch() -> str:
     """The branch the runtime authors tools on directly (CLAUDE.md §9.9; the toolkit contract's
     ``authoring_branch``)."""
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import pipeline_toolkit
 
-    return toolkit().authoring_branch
+    return pipeline_toolkit().authoring_branch
 
 
 def _current_branch(root: Path) -> str:
@@ -258,10 +258,10 @@ def _build_structure_context(workdir: Path) -> str:
     reaches stored data through ``record`` arguments, never a store's location, so no store path
     is listed.
     """
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import pipeline_toolkit
 
     workdir = Path(workdir)
-    contract = toolkit()
+    contract = pipeline_toolkit()
     parts: list[str] = [
         f"# Working directory (your cwd): {workdir}\n"
         f"This absolute path is the {contract.name} checkout you edit; every tool package "
@@ -312,24 +312,27 @@ def _data_set_context() -> str:
 def _environment_context(workdir: Path) -> str:
     """The environments a coder can name or layer on (env plan B3c-3): each package's ``env:``, the
     definitions under ``envs/``, the default one (where a package naming none runs), the human
-    environments a definition may name as ``base`` and the declared externals. Names only, from
-    the tree, the toolkit contract and config."""
+    environments a definition may name as ``base``, the declared externals and the environment
+    names other declared toolkits hold. Names only, from the tree, the toolkit contract and config."""
     from auto_research.sandbox.gate import _package_env
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import pipeline_toolkit
 
     named = {
-        package: env for package in toolkit().packages(workdir) if (env := _package_env(workdir / package))
+        package: env for package in pipeline_toolkit().packages(workdir) if (env := _package_env(workdir / package))
     }
     definitions = sorted(p.name for p in (workdir / "envs").glob("*") if p.is_dir()) \
         if (workdir / "envs").is_dir() else []
     try:
         from auto_research.env import declared_externals, human_environments
+        from auto_research.toolkit_contract import environment_names, toolkits
 
         humans = sorted(human_environments())
         externals = sorted(declared_externals())
-        default = toolkit().default_env
+        default = pipeline_toolkit().default_env
+        # Names another declared toolkit holds: `ar-<name>` is one prefix for every toolkit.
+        taken = sorted({name for c in toolkits() if c.name != pipeline_toolkit().name for name in environment_names(c)})
     except Exception:  # noqa: BLE001 — names for the seed only; a config gap leaves them out
-        humans, externals, default = [], [], None
+        humans, externals, default, taken = [], [], None, []
     lines = [f"- package {pkg}: env `{env}`" for pkg, env in named.items()]
     lines.append(f"- definitions under envs/: {', '.join(definitions) or 'none yet'}")
     if default:
@@ -338,6 +341,8 @@ def _environment_context(workdir: Path) -> str:
         lines.append(f"- human environments a definition may use as `base`: {', '.join(humans)}")
     if externals:
         lines.append(f"- declared externals: {', '.join(externals)}")
+    if taken:
+        lines.append(f"- names other toolkits' environments hold (give a new one another name): {', '.join(taken)}")
     return "# Software environments (see your system prompt's environment section):\n" + "\n".join(lines)
 
 
@@ -1437,9 +1442,11 @@ def _author_env(
     try:
         from auto_research.env import analysis_environment
         from auto_research.sandbox.runner import analysis_activation_env
+        from auto_research.toolkit_contract import pipeline_toolkit
 
-        environment = analysis_environment(cfg)
-        env = analysis_activation_env(cfg, home=str(home) if home is not None else None)
+        target = pipeline_toolkit()  # the coding pipeline's toolkit: its default environment
+        environment = analysis_environment(cfg, target)
+        env = analysis_activation_env(cfg, home=str(home) if home is not None else None, contract=target)
     except Exception:  # noqa: BLE001 — the parent's PATH rather than fail the whole options build
         if active_bin is None:
             return None

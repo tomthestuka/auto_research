@@ -24,8 +24,11 @@ decision.
   inside its cycle the lead may brief a coding chain (`author_chain`), drive each link through the
   CI pipeline and the co-lead review (`agents/DOCS.md`), and go on. A cycle with ≥1 commit (or one
   that authored a chain) is followed by `_resume_after_authoring`: per-link notes on the task
-  (`_augment_with_authored_tool`, `_augment_with_failed_tool`), `registry.reload()` and every worker
-  backend restarted when ≥1 tool committed, then the workers rerun **once**; with nothing committed
+  (`_augment_with_authored_tool`, `_augment_with_failed_tool`), the run's `registry` and the
+  registry of every worker on the toolkit the chain committed into (`toolkit_root`) reloaded, each
+  once, and those workers' backends restarted when ≥1 tool committed (a worker on another toolkit
+  keeps its registry and session; with no `toolkit_root`, or a registry naming no toolkits, every
+  worker counts; `_serves_target`), then the workers rerun **once**; with nothing committed
   but credits left they rerun on the failure note; with credits spent and nothing committed the
   rerun is skipped (A11) and the next cycle judges the existing reports. Every commit spends a
   credit, so `tool_author_cap` bounds the reruns; it counts tools per analysis, never refilled across
@@ -80,7 +83,7 @@ ruling (b)). `ReactBudgetExhausted` and any other exception propagate.
     `index`'s revision turn;
   - internals: `_initial_reports`, `_revision_round`, `_run_worker` (`None` on a
     `UnitTurnFailed`, recorded `analyst.worker.failed`), `_notify_lead`, `_resume_after_authoring`,
-    `_reload_toolkit`, `_with_peer_tools`.
+    `_reload_toolkit`, `_serves_target`, `_with_peer_tools`.
 - Module functions: `_augment_with_authored_tool`, `_augment_with_failed_tool`,
   `_augment_with_probe` (the lead's `what_to_probe`, or a reviewer's `follow_up`, handed to every
   worker verbatim), `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
@@ -101,3 +104,11 @@ Compacted 2026-11-21 (D1); detail in git history.
   lead of a worker round's missing workers once (A3); C3: `author_budget`, `lead_cycle`,
   `revision_task` as methods the run and the invariant drivers share; worker events name the worker
   by its `agent_key`. Body rewritten for the forms retired in 2026-09 (D1).
+- 2026-11-22 — Phase 3 step 3 (L1g-a): `_reload_toolkit` reloads the run's registry and each
+  registry serving the committed toolkit once (load errors gathered across them), restarting only the
+  workers on that toolkit (`_serves_target`).
+- 2026-11-22 — Step 3 L1g-a (review): `lead_cycle` hands the lead its task with the run's tool
+  catalogue (`sandbox.registry.with_catalogue`).
+- 2026-11-22 — L1g joint re-review: the lead is offered the coding pipeline (`toolkit_root`) only when a
+  worker on the target toolkit files a tool request (`_requested_on_target`); a committed tool is noted
+  only on the rerun tasks of the workers on the target (`_initial_reports(authored=)`).

@@ -27,6 +27,11 @@ routing. What it does at each event:
 - ``Failed``: the provider's error is the unit's ``ModelCallFailed``, the runtime's own its
   ``HarnessFault``.
 
+Context (row CX, ruling R2): our compaction (§9.12) runs where our loop runs it, after the caps
+check while the door holds the request's last result (:meth:`DrivenTurn._compact`): the runtime is
+interrupted, the shadow transcript compacted (the fork the runtime's own, through the ``context``
+host), the session restarted on it (``Runtime.reseed``) and the record sent as the next SDK turn.
+
 Texts reach the runtime as steers, drained from the hooks at every event and never after the
 acceptance; a steer is recorded shown once the runtime took it (``delivered``); one no SDK turn takes
 stays queued, recorded nowhere. At the
@@ -44,10 +49,12 @@ end is decided (the door refuses every call from then on; ``False`` when an acce
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
+from auto_research.harness.context import compact_turn, compaction_due
 from auto_research.harness.loop import (
     SILENT_TURN_CAP,
     SILENT_TURN_EVENT,
@@ -70,6 +77,7 @@ from auto_research.harness.runtime import (
     Stopped,
     TextSampled,
     ToolResult,
+    Usage,
 )
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.models.types import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
@@ -105,7 +113,8 @@ class DrivenTurn(TurnRun):
                  notices: Notices = Notices(),
                  accepted: Callable[[], tuple[str, dict] | None],
                  close: Callable[[str], bool],
-                 prepare: Callable[[], Awaitable[None]] | None = None) -> None:
+                 prepare: Callable[[], Awaitable[None]] | None = None,
+                 context: Any = None) -> None:
         super().__init__(messages=messages, tools=tools, host=host, action=action,
                          turn_id=turn_id, cap=cap, absolute_cap=absolute_cap,
                          grace_rounds=grace_rounds, hooks=list(hooks),
@@ -115,6 +124,17 @@ class DrivenTurn(TurnRun):
         #: Run first, inside the turn's fault routing (the driver brings its session up there:
         #: a session that fails to start is the unit's recorded ``HarnessFault``).
         self.prepare = prepare
+        #: The unit's ``harness.context.ContextHost`` for this session (its fork the runtime's):
+        #: our compaction (§9.12, ruling R2); ``None``: the turn never compacts.
+        self.context = context
+        #: A compaction is under way (:meth:`_compact`): the door runs nothing meanwhile.
+        self._compacting = False
+        #: The conversation's length at the latest request, and the last prompt size the runtime
+        #: reported with the length it described (``Usage``, row CX).
+        self._request_sent: int | None = None
+        self._reported: tuple[int, int] | None = None
+        #: The runtime's own compactions seen (``own_compactions``), each followed by ours.
+        self._own_compactions = int(getattr(runtime, "own_compactions", 0) or 0)
         self.opening = opening
         self.accepted = accepted
         self._close = close
@@ -134,6 +154,14 @@ class DrivenTurn(TurnRun):
         self._last_response: ModelResponse | None = None
         #: The caps check our loop makes before its next model call, owed since the last request.
         self._caps_due = False
+        #: The door result that answered the counted request's last open call, held back from the
+        #: runtime until the owed caps check ran (:meth:`result_held`).
+        self._held: asyncio.Future | None = None
+        #: Each result of the runtime's own tools by call id: resolved once the turn read it and,
+        #: when it answered the counted request's last call, ran the caps check
+        #: (:meth:`native_checked`); the ones waiting for that check.
+        self._checks: dict[str, asyncio.Future] = {}
+        self._holds: list[asyncio.Future] = []
         #: The request that held the accepted terminal call, fixed once (when first seen).
         self._accept_request: int | None = None
         #: The countdown the door adds to the current request's results.
@@ -147,6 +175,8 @@ class DrivenTurn(TurnRun):
         self._users: list[ModelMessage] = []
         #: Calls of requests made after the acceptance: no place in the shadow transcript.
         self._dropped: set[str] = set()
+        #: Every call id the counted requests of this turn issued.
+        self._issued: set[str] = set()
 
     # -- what the unit's side calls --
 
@@ -163,12 +193,14 @@ class DrivenTurn(TurnRun):
             self._accept_request = (int(emitted) - self._base) if emitted is not None else self._requests
         self._wake.set()
 
-    def door_result(self, call_id: str, name: str, outcome: ToolOutcome) -> None:
+    def door_result(self, call_id: str, name: str, outcome: ToolOutcome,
+                    receipt: str | None = None) -> None:
         """A door call's result (the door writes its lines), under the call id the door used: it
         answers the counted request's call of that id in the shadow transcript, so parallel calls
         of one tool keep their own results whatever order they return in. An id the door minted
         (the runtime named none) answers the first open call of that name. A call of a request made
-        after the acceptance has no place there."""
+        after the acceptance has no place there. ``receipt``: the output's text receipt, carried
+        on the shadow result as our loop carries it (a compaction's stub names it)."""
         open_calls = [call for call in self._calls if call.id not in self._results]
         call = next((c for c in open_calls if c.id == call_id), None) or next(
             (c for c in open_calls if c.name == name and call_id not in self._known_ids()), None)
@@ -176,12 +208,59 @@ class DrivenTurn(TurnRun):
             return
         self._results[call.id] = ToolResultPart(
             tool_call_id=call.id, name=name, content=outcome.text, is_error=outcome.is_error,
-            figures=list(outcome.figures), documents=list(outcome.documents))
+            figures=list(outcome.figures), documents=list(outcome.documents), receipt=receipt)
         self._attachments(outcome.figures, outcome.documents)
+        if self._caps_due and self._answered() and self._held is None:
+            self._held = asyncio.get_running_loop().create_future()
+
+    async def result_held(self) -> None:
+        """Wait, before a door result goes back to the runtime, until the caps check it made due
+        has run: the result that answered the counted request's last call is held until the turn
+        ran the check our loop makes before its next model call, so a spent window ends the turn
+        (the runtime interrupted first) before the runtime can sample again. Any other result
+        passes at once."""
+        held = self._held
+        if held is not None:
+            await asyncio.shield(held)
+
+    async def native_checked(self, call_id: str) -> None:
+        """For a runtime that can hold its own tool's result (a post-tool hook): wait, before that
+        result goes back to the runtime's model, until the turn read its ``ToolResult`` and, when it
+        answered the counted request's last call, ran the caps check (as :meth:`result_held` for a
+        door result). Released as well when the turn interrupts the runtime or ends."""
+        await asyncio.shield(self._check_for(call_id))
+
+    def _check_for(self, call_id: str) -> asyncio.Future:
+        future = self._checks.get(call_id)
+        if future is None:
+            future = self._checks[call_id] = asyncio.get_running_loop().create_future()
+            if self._closed or self._interrupted:
+                future.set_result(None)
+        return future
+
+    def _answered(self) -> bool:
+        """Every call of the counted request has its result (the door's or the runtime's own)."""
+        return bool(self._calls) and all(call.id in self._results for call in self._calls)
+
+    def _release(self) -> None:
+        """Let every held result go back to the runtime (the caps check ran, or the turn
+        interrupted the runtime or ended)."""
+        held, self._held = self._held, None
+        holds, self._holds = [held, *self._holds], []
+        for future in holds:
+            if future is not None and not future.done():
+                future.set_result(None)
+
+    def _release_all(self) -> None:
+        self._release()
+        for future in self._checks.values():
+            if not future.done():
+                future.set_result(None)
 
     def _known_ids(self) -> set[str]:
-        """Every call id a request of this turn issued (the counted ones and the dropped ones)."""
-        return {call.id for call in self._calls} | self._dropped
+        """Every call id a request of this turn issued (the counted ones, earlier requests' included,
+        and the dropped ones): only an id outside it is one the door minted."""
+        return {call.id for call in self._calls} | self._issued | self._dropped
 
     def fault(self, cause: BaseException, tool: str = "", call_id: str = "") -> None:
         """A fault the door caught on its transport (ruling C8): the turn ends as the unit's
@@ -202,8 +281,10 @@ class DrivenTurn(TurnRun):
         driven turn asks it at ``Stopped`` otherwise. Recorded as the loop records it
         (``silent_turn``, ``nudge``)."""
         ctx, label = self.ctx, self.host.label
-        if self.accepted() is not None or self._closed:
-            return None
+        if self.accepted() is not None or self._closed or self._compacting:
+            return None  # a turn stopped for our compaction goes on from the record (row CX)
+        if self._due()[1][0] is not None:
+            return None  # it stops, compacts at its Stopped and goes on from the record (row CX)
         response = ModelResponse(stop=stop, content=content)  # type: ignore[arg-type]
         nudge = continuation_for(response, self.terminal)
         blocked = False
@@ -263,6 +344,7 @@ class DrivenTurn(TurnRun):
                 _note_ledger_error(exc, late)
             raise
         finally:
+            self._release_all()
             if self._pending is not None:
                 self._pending.cancel()
 
@@ -273,7 +355,7 @@ class DrivenTurn(TurnRun):
             return
         await self._interrupt()
         while self._in_flight:
-            if isinstance(await self._read(), Stopped):
+            if isinstance(await self._read(), (Stopped, Failed)):  # a runtime that failed has stopped
                 self._in_flight = False
 
     async def _read(self) -> Any:
@@ -333,6 +415,16 @@ class DrivenTurn(TurnRun):
             await self._door_check()
             if self._observe_acceptance():
                 await self._interrupt()
+            if self._held is not None or self._holds or (self._caps_due and self._answered()):
+                # The request's last result is in: the caps check our loop makes before its next
+                # model call runs now, while the result is still held from the runtime (the door's,
+                # ``result_held``; its own tool's, ``native_checked``).
+                if await self._due_caps():
+                    break  # a cap ended a turn with no terminal tool: interrupted below
+                if await self._compact():
+                    continue  # the session restarted on the record (row CX)
+                await self._steer()  # a grace window's notice reaches the runtime first
+                self._release()
             await self._steer()
             event = await self._next()
             if event is None:
@@ -345,6 +437,8 @@ class DrivenTurn(TurnRun):
             elif isinstance(event, TextSampled):
                 if event.token in self._steered and self._steered[event.token][1] is None:
                     self._steered[event.token][1] = self._requests + 1
+            elif isinstance(event, Usage):
+                await self._late_usage(event.usage)
             elif isinstance(event, Stopped):
                 self._in_flight = False
                 await self._door_check()
@@ -353,7 +447,11 @@ class DrivenTurn(TurnRun):
                     self._handback()
                     await self._filed()
                     break
-                if await self._due_caps() or event.interrupted or self.runtime.stop_hook:
+                if await self._due_caps():
+                    break
+                if not event.interrupted and await self._compact():
+                    continue  # a turn that stopped calling tools goes on from the record (row CX)
+                if event.interrupted or self.runtime.stop_hook:
                     break  # the stop hook decided inside the runtime's turn; ours ends it
                 nudge = await self.stop_decision(event.stop, event.content)
                 if nudge is None:
@@ -369,7 +467,7 @@ class DrivenTurn(TurnRun):
             # A turn with no terminal tool that reached a cap (a legitimate end) stops the runtime.
             await self._interrupt()
             while self._in_flight:
-                if isinstance(await self._read(), Stopped):
+                if isinstance(await self._read(), (Stopped, Failed)):  # a failed runtime has stopped
                     self._in_flight = False
         await self._door_check()
         self._flush()
@@ -389,23 +487,9 @@ class DrivenTurn(TurnRun):
         if self._past_acceptance():
             await self._after_accept(response)
             return False
-        if await self._due_caps():
-            return True
-        if self._past_acceptance():  # accepted while the caps check awaited a record
-            await self._after_accept(response)
-            return False
-        # The loop's countdown for this request: computed before it spends (``Budget.remaining``).
-        self._suffix = self._grace_suffix()
-        self._flush()
-        snapshot = ctx.tools = self.tools.snapshot()
-        definitions = snapshot.definitions()
-        ctx.messages.append(response)
-        self._calls = list(response.tool_calls)
-        self._last_response = response
-        await self.host.model_turn(response, ctx.iteration, in_history=True,
-                                   definitions=definitions)
-        for hook in self.hooks:
-            await hook.after_model(ctx, response)
+        # The runtime's own calls are logged first: they are already running, so a caps check that
+        # ends the turn here must not leave them out of the ledger.
+        snapshot = self.tools.snapshot()
         names = set(snapshot.names())
         for call in response.tool_calls:
             if call.name not in names:
@@ -414,6 +498,35 @@ class DrivenTurn(TurnRun):
                     {"iteration": ctx.iteration + 1, "tool": call.name, "tool_call_id": call.id,
                      "args": json.dumps(dict(call.arguments), default=str, sort_keys=True)},
                 )
+        if await self._due_caps():
+            return True
+        if self._past_acceptance():  # accepted while the caps check awaited a record
+            await self._after_accept(response)
+            return False
+        # The loop's countdown for this request: computed before it spends (``Budget.remaining``).
+        self._suffix = self._grace_suffix()
+        self._flush()
+        ctx.tools = snapshot
+        # The tools the agent held for this request: the door's (less what the runtime omits) and
+        # the runtime's own (its ``definitions``, for the record).
+        omitted = getattr(self.runtime, "omit", ())
+        definitions = [d for d in snapshot.definitions() if d["name"] not in omitted] + list(
+            getattr(self.runtime, "definitions", ()))
+        ctx.messages.append(response)
+        self._calls = list(response.tool_calls)
+        self._issued.update(call.id for call in self._calls)
+        self._last_response = response
+        await self.host.model_turn(response, ctx.iteration, in_history=True,
+                                   definitions=definitions)
+        for hook in self.hooks:
+            await hook.after_model(ctx, response)
+        self._request_sent = ctx.session.get("sent_len")
+        usage = response.usage
+        if self._reported is not None and not (
+                usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens):
+            # A request whose usage comes later (``Usage``): the trigger reads the last prompt the
+            # runtime reported and estimates what was added since it (row CX).
+            ctx.session["prompt_tokens"], ctx.session["sent_len"] = self._reported
         if response.tool_calls:
             self._silent = 0
             free = snapshot.free_names()
@@ -436,8 +549,8 @@ class DrivenTurn(TurnRun):
             f"{self.host.label} made a model request after its turn_end was accepted; its calls "
             "were refused and it counts for nothing",
             {"request": self._requests, "stop": response.stop,
-             "tools": [call.name for call in response.tool_calls],
-             "content_chars": len(response.content or "")},
+             "tools": [call.name for call in response.tool_calls], "calls": _calls_of(response),
+             "content_chars": len(response.content or ""), "content": response.content or ""},
         )
         await self._interrupt()
 
@@ -450,12 +563,21 @@ class DrivenTurn(TurnRun):
             {"iteration": self.ctx.iteration, "tool": event.name, "tool_call_id": event.call_id,
              "is_error": event.is_error, "chars": len(event.text), "text": event.text},
         )
+        check = self._check_for(event.call_id)
         if event.call_id in self._dropped:
+            if not check.done():
+                check.set_result(None)
             return
         self._results[event.call_id] = ToolResultPart(
             tool_call_id=event.call_id, name=event.name, content=event.text,
             is_error=event.is_error, figures=list(event.figures), documents=list(event.documents))
         self._attachments(event.figures, event.documents)
+        if check.done():
+            return
+        if self._caps_due and self._answered() and not self._interrupted:
+            self._holds.append(check)  # released once the caps check ran
+        else:
+            check.set_result(None)
 
     async def _due_caps(self) -> bool:
         """The caps check owed since the last request, unless the turn's terminal call is accepted
@@ -469,6 +591,150 @@ class DrivenTurn(TurnRun):
         except _AcceptedFirst:
             self._observe_acceptance()
             return False
+
+    # -- context: our compaction on the runtime's session (row CX) --
+
+    @property
+    def compacting(self) -> bool:
+        """A compaction is under way: the door runs no call (``units.runtime.SessionDoor``)."""
+        return self._compacting
+
+    async def _compact(self) -> bool:
+        """Our compaction (§9.12) on the runtime (ruling R2), where our loop compacts: the top of an
+        iteration, after the caps check, while the door still holds the request's last result. The
+        round's results and the texts shown since are placed first, so the trigger
+        (``harness.context.compaction_due``) reads what the next request would carry, media
+        included, with the tools the agent is offered (the door's less those the runtime omits,
+        plus the runtime's own). A compaction the runtime made on its own (``own_compactions``
+        grew, recorded) is followed by ours at once, so C4 is restated word for word. When one is
+        due, the runtime's turn is interrupted and read to its ``Stopped`` (:meth:`_to_stop`), the
+        shadow transcript is compacted as our loop's conversation is (``compact_turn``; the fork is
+        the runtime's own, none when the runtime did not stop in time), the session restarts on the
+        messages before the record (``Runtime.reseed``) and the record opens its next SDK turn.
+        ``True`` when it compacted."""
+        from auto_research.env import compaction_config
+
+        host, ctx = self.context, self.ctx
+        if host is None or self._observe_acceptance():
+            return False
+        self._flush()
+        definitions, due = self._due()
+        own = int(getattr(self.runtime, "own_compactions", 0) or 0)
+        if own > self._own_compactions:
+            self._own_compactions = own
+            await self._record(
+                RUNTIME_COMPACTION_EVENT, 2,
+                f"{self.host.label}: the runtime compacted the conversation on its own; ours follows",
+                {"count": own, "iteration": ctx.iteration})
+            if compaction_config().enabled:
+                due = (RUNTIME_COMPACTION_EVENT, due[1])
+        if due[0] is None:
+            return False
+        self._compacting = True
+        try:
+            await self._interrupt()
+            stopped = await self._to_stop()
+            self._flush()
+            await compact_turn(host if stopped else dataclasses.replace(host, fork=None),
+                               self.action, ctx.turn_id, ctx.messages, ctx.session,
+                               definitions=definitions, due=due)
+            self._reported = self._request_sent = None  # sizes of the conversation the record replaced
+            *history, record = [m for m in ctx.messages
+                                if not (isinstance(m, ModelMessage) and m.role == "system")]
+            await self.runtime.reseed(history)
+            # The runtime's count goes on across the reseed, requests the driver never read (an old
+            # turn ended by the reseed) included: the base follows, so acceptances stay aligned.
+            self._base = int(getattr(self.runtime, "requests", 0) or 0) - self._requests
+            await self.runtime.send(record)
+        finally:
+            self._compacting = False
+        self._in_flight, self._interrupted = True, False
+        # A text shown and not read yet is in the record, which the next request reads.
+        for entry in self._steered.values():
+            if entry[1] is None:
+                entry[1] = self._requests + 1
+        return True
+
+    async def _late_usage(self, usage: Any) -> None:
+        """The usage of the latest request, reported after it: recorded (its ``model_turn`` line
+        went out with none), and it is the prompt size the compaction trigger reads from then on,
+        with the conversation as it stood at that request."""
+        tokens = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+        if self._request_sent is not None and tokens:
+            self._reported = (tokens, self._request_sent)
+            self.ctx.session["prompt_tokens"], self.ctx.session["sent_len"] = self._reported
+        await self._record(
+            REQUEST_USAGE_EVENT, 7, f"{self.host.label} request {self._requests} used {tokens:,} prompt tokens",
+            {"request": self._requests, "iteration": self.ctx.iteration,
+             "usage": usage.model_dump() if hasattr(usage, "model_dump") else dict(vars(usage))})
+
+    def _due(self) -> tuple[list[dict], tuple[str | None, int]]:
+        """The tools the agent is offered (the door's less those the runtime omits, plus the
+        runtime's own) and :func:`compaction_due` over the shadow transcript as it stands
+        (``(None, 0)`` with no context)."""
+        omitted = getattr(self.runtime, "omit", ())
+        definitions = [d for d in self.ctx.tools.definitions() if d["name"] not in omitted] + list(
+            getattr(self.runtime, "definitions", ()))
+        if self.context is None or self.accepted() is not None:
+            return definitions, (None, 0)
+        return definitions, compaction_due(self.context, self.ctx.messages, self.ctx.session,
+                                           definitions=definitions)
+
+    async def _to_stop(self) -> bool:
+        """Read the runtime's events up to its turn's ``Stopped`` after our interrupt, within
+        :data:`INTERRUPT_TIMEOUT_S`: a request it made meanwhile counts for nothing (recorded with
+        its text and calls; the door ran none of them), its own tools' calls and results are
+        logged, a failure ends the turn as anywhere else. ``False`` (recorded) when the runtime did
+        not stop in time: the record is then written by code alone and the reseed ends that turn."""
+        try:
+            async with asyncio.timeout(INTERRUPT_TIMEOUT_S):
+                while self._in_flight:
+                    event = await self._read()
+                    if isinstance(event, Stopped):
+                        self._in_flight = False
+                    elif isinstance(event, Request):
+                        self._requests += 1
+                        await self._dropped_request(event.response)
+                    elif isinstance(event, ToolResult):
+                        await self._native_result(event)
+                    elif isinstance(event, Usage):
+                        await self._late_usage(event.usage)
+                    elif isinstance(event, TextSampled):
+                        if event.token in self._steered and self._steered[event.token][1] is None:
+                            self._steered[event.token][1] = self._requests + 1
+                    elif isinstance(event, Failed):
+                        self._in_flight = False
+                        if event.provider is not None:
+                            await self._model_call_failed(event.cause, event.provider)  # type: ignore[arg-type]
+                        await self._fault(event.cause)
+        except TimeoutError:
+            self._in_flight = False
+            await self._record(
+                STOP_TIMEOUT_EVENT, 2,
+                f"{self.host.label}: the runtime did not stop within {INTERRUPT_TIMEOUT_S:.0f} s for "
+                "the compaction; the record is written by code alone and the session restarted",
+                {"iteration": self.ctx.iteration})
+            return False
+        return True
+
+    async def _dropped_request(self, response: ModelResponse) -> None:
+        """A request the runtime made while stopping for a compaction: no budget, no iteration, no
+        place in the shadow transcript; one line records its text and calls, and its own tools'
+        calls are logged as anywhere."""
+        self._dropped.update(call.id for call in response.tool_calls)
+        await self._record(
+            COMPACTION_DROPPED_EVENT, 4,
+            f"{self.host.label} made a model request while stopping for a compaction; it counts "
+            "for nothing and its calls were not run",
+            {"request": self._requests, "stop": response.stop, "content": response.content or "",
+             "calls": _calls_of(response)})
+        served = set(self.ctx.tools.names())
+        for call in response.tool_calls:
+            if call.name not in served:
+                await self._record(
+                    RUNTIME_TOOL_CALL_EVENT, 7, f"{self.host.label} calling {call.name} (runtime tool)",
+                    {"iteration": self.ctx.iteration, "tool": call.name, "tool_call_id": call.id,
+                     "args": json.dumps(dict(call.arguments), default=str, sort_keys=True)})
 
     # -- helpers --
 
@@ -490,9 +756,18 @@ class DrivenTurn(TurnRun):
         return True
 
     async def _interrupt(self) -> None:
-        if self._in_flight and not self._interrupted:
-            self._interrupted = True
-            await self.runtime.interrupt()
+        """Interrupt the runtime's turn in flight: issued first, then every held result goes back
+        (a runtime may acknowledge its interrupt only once its call in flight returned), then the
+        acknowledgement is awaited, bounded by :data:`INTERRUPT_TIMEOUT_S`."""
+        try:
+            if self._in_flight and not self._interrupted:
+                self._interrupted = True
+                issued = asyncio.ensure_future(self.runtime.interrupt())
+                await asyncio.sleep(0)  # the interrupt's first step runs: it is issued
+                self._release_all()
+                await asyncio.wait_for(issued, INTERRUPT_TIMEOUT_S)
+        finally:
+            self._release_all()
 
     async def _door_check(self) -> None:
         if self._door_fault is None:
@@ -561,9 +836,27 @@ class DrivenTurn(TurnRun):
         self.ctx._queue[:0] = unanswered
 
 
+def _calls_of(response: ModelResponse) -> list[dict[str, Any]]:
+    """A request's calls as a ledger line carries them: tool, id, arguments (JSON)."""
+    return [{"tool": c.name, "tool_call_id": c.id,
+             "args": json.dumps(dict(c.arguments), default=str, sort_keys=True)}
+            for c in response.tool_calls]
+
+
+#: Ledger kinds of the compaction on a runtime (row CX): a compaction the runtime made on its own
+#: (also the trigger of ours that follows), a request the runtime made while stopping for ours, a
+#: runtime that did not stop in time.
+RUNTIME_COMPACTION_EVENT = "runtime_compaction"
+#: The ledger kind of a request's usage reported after the request (``Usage``).
+REQUEST_USAGE_EVENT = "request_usage"
+COMPACTION_DROPPED_EVENT = "compaction_dropped"
+STOP_TIMEOUT_EVENT = "compaction_stop_timeout"
+
 #: The reason a spent window closes the guard's turn with.
 GRACE_REASON = "exhausted"
 
 
-__all__ = ["AFTER_ACCEPT_EVENT", "DrivenTurn", "INTERRUPT_TIMEOUT_S", "NOT_RETURNED",
+__all__ = ["AFTER_ACCEPT_EVENT", "COMPACTION_DROPPED_EVENT", "DrivenTurn", "REQUEST_USAGE_EVENT",
+           "RUNTIME_COMPACTION_EVENT",
+           "STOP_TIMEOUT_EVENT", "INTERRUPT_TIMEOUT_S", "NOT_RETURNED",
            "RuntimeStreamEnded"]

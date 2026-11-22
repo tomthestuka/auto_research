@@ -449,8 +449,9 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     assert run.monitor.jsonl_path == tmp_path / "monitor.jsonl"
     events = [event.event for event in run.monitor.events]
     # The launch's environment reconcile records before the run starts: here, deriving the default one.
-    # (A starting unit's `unit.spawn`, the real lead's here, still precedes `run.start`: CLAUDE.md §13.)
-    assert [e for e in events if e != "unit.spawn"][:2] == ["env.build", "run.start"], events[:4]
+    # (A starting unit's `unit.spawn`, the real lead's here, still precedes `run.start`: CLAUDE.md §13;
+    # so does its seat file's hash, `unit.seat`, written as the seats are wired.)
+    assert [e for e in events if e not in ("unit.spawn", "unit.seat")][:2] == ["env.build", "run.start"], events[:4]
     # Every receipt names its environment (env plan B1): in-process calls take the run's default.
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import run_dir

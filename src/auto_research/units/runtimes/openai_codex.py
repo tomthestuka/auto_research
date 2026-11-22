@@ -1,0 +1,956 @@
+"""The openai-codex unit runtime (Phase 3 step 3, row AO; CLAUDE.md §9.1, §9.2).
+
+A unit whose model member names ``harness: openai-codex`` runs its turns on the Codex app-server
+(``openai_codex.CodexClient``, JSON-RPC over stdio), through the driver (``units.runtime.
+SessionDriver``, ``harness.driven.DrivenTurn``): :class:`CodexRuntime` is one session, one Codex
+thread, mapped onto ``harness.runtime.Runtime``.
+
+- **The process** runs inside the unit's jail (``units.runtimes.agent_jail``: its reach, its
+  ``/tmp``, a home of its own), started by ``units.runtimes.agent_launcher`` keeping only the
+  member's pass-list (``sandbox.agent_env.agent_env_names``) and, for an executing unit, in the unit's
+  default environment (ruling (a): its shell runs where the unit's REPL does); Codex's own sandbox stands down
+  (``danger-full-access``, approvals ``never``), as for the coder: the jail is the wall.
+- **The prompt** (``SessionSpec.system``: ``conventions.md`` + the role's) replaces Codex's
+  (``baseInstructions``); the conversation before the opening message is injected as Responses
+  items (``thread/inject_items``).
+- **Tools** (ruling R6): Codex keeps its shell (``shell_command``: one blocking command per call,
+  no background session) and the hosted web search; their items are logs (``Request`` calls named
+  by item type, ``ToolResult``). Its edit (``apply_patch``; no unit holds an edit tool), the
+  interactive shell (``exec_command``/``write_stdin``), ``request_user_input`` and the rest are off
+  (:data:`CONFIG`, :data:`CATALOG_FIELDS`); the three MCP resource tools (``list_mcp_resources``,
+  ``list_mcp_resource_templates``, ``read_mcp_resource``) no setting removes, so their calls are logs
+  as well (``codex.<tool>``). The model catalog entry of the member's model is rewritten
+  (:func:`catalog`) for direct tools, no tool-search hop and one call per request. Our tools are
+  the door (``guard.server.DoorHttpServer``, Streamable-HTTP MCP behind a bearer token), minus
+  :data:`units.runtimes.BASIC_TOOLS`. The agent's shell sees neither the door's token nor the model
+  key (``shell_environment_policy``), and the key is held in memory only, never in a file there.
+- **One request, one ``Request``**: a request's items arrive between two ``thread/tokenUsage/updated``
+  notifications (the second comes after its calls ran). With one call per request, the ``Request``
+  is emitted when that call starts (a call runs while its request still streams), else at the usage
+  update. A door call is held until the driver has read the ``Request`` holding it
+  (:class:`_Gate`), then runs under the call's own id (the item id is the model's call id).
+- **Steers**: Codex records a steer as a ``userMessage`` item just before the request that reads it;
+  one recorded with no request after it (the turn ended first) is never sampled but stays in the
+  thread (E13, spike P3); one taken but not yet recorded when the turn is interrupted is dropped
+  (``keeps_unsampled`` tells the driver which). A ``TextSampled`` is emitted at the first sign of
+  the request after the steer's item.
+- **Stops**: Codex has no client stop hook (its hooks are trusted command hooks), so the driver's
+  stop policy continues a turn by a new Codex turn on the same thread (``stop_hook=False``). An
+  interrupt ends the turn ``interrupted``; the shell commands it leaves running are cleaned
+  (``thread/backgroundTerminals/clean``).
+- **Context**: Codex's own compaction is deferred as late as it goes (:data:`CONFIG`, about 90% of
+  the window, :attr:`CodexRuntime.compacts_at`); ours (§9.12, row CX) fires below it, forks the
+  thread for its sections (:meth:`CodexRuntime.fork`) and restarts the session on a new thread
+  (:meth:`CodexRuntime.reseed`, the same seeding path as a new session's history).
+- **Cost**: each request's token counts are priced through the run's cost meter, as a chat call is.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult, Usage
+from auto_research.harness.tools import ToolOutcome
+from auto_research.models.types import ModelMessage, ModelResponse, ModelUsage, ToolCall
+
+#: The door's MCP server name (the model sees the namespace ``mcp__guard`` with each tool's bare name).
+SERVER = "guard"
+
+#: Codex settings every unit session runs under (process ``--config`` overrides; an unknown key is
+#: ignored silently, so ``tests/test_unit_runtime_codex.py`` reads each one's effect off the request
+#: body, the shell's environment and the session's home). Off: goals, sub-agents, image generation,
+#: image viewing (an image reaches the model only through the door's sanitiser), the interactive
+#: shell (``unified_exec``: ``write_stdin`` and background sessions), the shell snapshot (it replays
+#: the process's environment past ``shell_environment_policy``), plugins and apps (a marketplace
+#: synced over the network at start), the plan tool, ``request_user_input``, bundled skills, the
+#: environment-context message; the API key kept in memory (``cli_auth_credentials_store``), no
+#: ``auth.json``. On: the hosted web search (the unit's web). Codex's own compaction waits for its
+#: window-derived threshold (spike P2.5: it cannot be switched off).
+CONFIG: dict[str, Any] = {
+    "preferred_auth_method": "apikey",
+    "forced_login_method": "api",
+    "cli_auth_credentials_store": "ephemeral",
+    "features": {"goals": False, "multi_agent": False, "image_generation": False, "view_image": False,
+                 "unified_exec": False, "shell_snapshot": False, "plugins": False, "apps": False},
+    "tools": {"update_plan": {"enabled": False}, "experimental_request_user_input": {"enabled": False}},
+    "skills": {"bundled": {"enabled": False}},
+    "include_environment_context": False,
+    "web_search": "live",
+    "model_auto_compact_token_limit": 10**12,
+}
+
+#: The catalog fields rewritten for a unit (spike P2.2): direct tools instead of code mode, the MCP
+#: tools in the request instead of behind a tool-search hop, one call per request (so a request's
+#: calls are known when its call starts, :class:`CodexRuntime`).
+CATALOG_FIELDS: dict[str, Any] = {
+    "tool_mode": None, "use_responses_lite": False, "multi_agent_version": None,
+    "supports_search_tool": False, "supports_parallel_tool_calls": False, "apply_patch_tool_type": None,
+}
+
+#: How long the app-server may take to start, sign in and open a thread before the session's start
+#: fails (a hung start is the unit's recorded fault, never a hung turn).
+START_TIMEOUT_S = 120.0
+
+#: Codex item types of calls its process runs itself (a request with one is emitted when it
+#: starts; an ``mcpToolCall`` of the server ``codex`` is one of its MCP resource tools); a hosted
+#: ``webSearch`` runs at the provider, inside the streaming request.
+_CLIENT_CALLS = frozenset({"mcpToolCall", "commandExecution", "fileChange", "dynamicToolCall"})
+_CALLS = _CLIENT_CALLS | {"webSearch"}
+
+#: The answer to Codex's ``request_user_input`` (off by :data:`CONFIG`; answered should a model's
+#: defaults bring it back): this unit reaches people through its channel.
+USER_INPUT_ANSWER = "Send this question with the message tool, to=\"human\"; its reply comes to you there."
+
+#: Codex's own tools a unit keeps (R6; :data:`CONFIG`), under the names their calls are logged by.
+NATIVE_DEFINITIONS: tuple[dict, ...] = tuple(
+    {"name": name, "description": description, "input_schema": {"type": "object", "properties": {}}}
+    for name, description in (
+        ("commandExecution", "Codex's shell (shell_command): runs one command in the unit's jail."),
+        ("webSearch", "Codex's hosted web search."),
+        ("codex.list_mcp_resources", "Codex's MCP resource listing."),
+        ("codex.list_mcp_resource_templates", "Codex's MCP resource template listing."),
+        ("codex.read_mcp_resource", "Codex's MCP resource reader."),
+    ))
+
+#: The ledger kind (``<role>.session.<kind>``) of an interrupt's shells that were not ended.
+UNCLEAN_EVENT = "terminals_not_cleaned"
+
+#: A held door call whose request the driver never read (the Codex turn ended first).
+NOT_RUN = "{name} was not run: the turn ended before it."
+
+#: A call the compaction fork makes (it writes the record and calls nothing).
+NOT_RUN_IN_FORK = "{name} was not run: answer with the record alone."
+
+#: Codex compacts on its own at about this share of the window it reports (spike P2.5: a 16,000-token
+#: catalog window, reported as 15,200, compacted after a request of 17,775 tokens and not after one of
+#: 13,673); our forced line sits below it (``units.runtime.session_context``).
+OWN_COMPACTION_SHARE = 0.9
+
+#: Codex error kinds → the HTTP status they stand for (``CodexErrorInfo``); a variant carrying
+#: ``httpStatusCode`` gives its own.
+_STATUS = {"unauthorized": 401, "usageLimitExceeded": 429, "badRequest": 400,
+           "contextWindowExceeded": 400, "serverOverloaded": 503, "internalServerError": 500}
+
+
+class CodexTurnFailed(RuntimeError):
+    """A Codex turn that ended ``failed``: its error message, and the HTTP status it stands for
+    (``status_code``, read by ``harness.loop.provider_status``), when one is known."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def turn_failure(error: Any) -> tuple[CodexTurnFailed, bool]:
+    """A failed turn's ``TurnError`` as an exception, and whether the model provider answered with
+    it: a status known (from the error kind, its ``httpStatusCode``, or an ``unexpected status NNN``
+    in its message; Codex forwards none for a 400) or the provider's own error body as the message
+    (``{"error": ...}``). Anything else is a failure of the runtime itself."""
+    message = str(getattr(error, "message", None) or error or "the Codex turn failed")
+    info = getattr(getattr(error, "codex_error_info", None), "root", None)
+    kind = getattr(info, "value", None)
+    status = _STATUS.get(kind) if isinstance(kind, str) else None
+    if status is None and info is not None and not isinstance(kind, str):
+        dumped = info.model_dump(mode="json", by_alias=True) if hasattr(info, "model_dump") else {}
+        for value in (dumped.values() if isinstance(dumped, dict) else ()):
+            if isinstance(value, dict) and isinstance(value.get("httpStatusCode"), int):
+                status = value["httpStatusCode"]
+    if status is None:
+        found = re.search(r"\bstatus (\d{3})\b", message)
+        status = int(found.group(1)) if found else None
+    try:
+        body = json.loads(message)
+    except ValueError:
+        body = None
+    provider = status is not None or (isinstance(body, dict) and isinstance(body.get("error"), dict))
+    return CodexTurnFailed(message, status), provider
+
+
+def catalog(launcher: Path, env: dict[str, str], model: str, out: Path) -> Path | None:
+    """A model catalog holding ``model``'s bundled entry with :data:`CATALOG_FIELDS`, written to
+    ``out`` (``model_catalog_json``); ``None`` when Codex bundles no entry for ``model`` (a model of
+    another vendor's endpoint, which Codex serves direct tools already). Read through ``launcher``
+    (the session's jail): ``codex debug models --bundled``."""
+    listing = subprocess.run([str(launcher), "debug", "models", "--bundled"], env=env,
+                             capture_output=True, text=True, timeout=60, check=True)
+    entry = next((m for m in json.loads(listing.stdout)["models"] if m.get("slug") == model), None)
+    if entry is None:
+        return None
+    out.write_text(json.dumps({"models": [{**entry, **CATALOG_FIELDS}]}), encoding="utf-8")
+    return out
+
+
+def door_timeout_s(unit: Any) -> int:
+    """Codex's MCP tool timeout for the door (``tool_timeout_sec``): above the longest door call the
+    configuration allows (guard/DOCS.md): the unit's longest toolkit call ceiling, the sandbox's
+    default, the longest ``wait_for_reply``; plus :data:`MEDIA_MARGIN_S` for the result's media step
+    (a first Docling parse)."""
+    from auto_research.env import coder_wait_limits_s, sandbox_call_timeout_default
+
+    longest = max(sandbox_call_timeout_default(), coder_wait_limits_s()[2])
+    registry = getattr(unit, "registry", None) or getattr(getattr(unit, "tools", None), "registry", None)
+    if registry is not None:
+        for definition in registry.tool_definitions():
+            kind = registry.kind_for_function(definition["name"])
+            longest = max(longest, registry.call_timeout_ceiling(kind))
+    return longest + MEDIA_MARGIN_S
+
+
+#: The door's result step beyond the call (``guard.server.mcp_content``: a paper's first parse,
+#: about 40 s, and the wait behind the process-wide parse lock).
+MEDIA_MARGIN_S = 600
+
+
+def _overrides(config: dict[str, Any]) -> list[str]:
+    from auto_research.sandbox.coder.codex_sdk import _flatten_overrides
+
+    return _flatten_overrides(config)
+
+
+def _canonical(arguments: Any) -> str:
+    return json.dumps(arguments or {}, sort_keys=True, default=str)
+
+
+def history_items(messages: list) -> list[dict[str, Any]]:
+    """The conversation before a session's opening message as Responses items: user and assistant
+    texts (a tool round, which a session's seed holds only as a record, as the text it shows). Its
+    figures and documents go with the opening message (:func:`_media`)."""
+    items: list[dict[str, Any]] = []
+    for message in messages:
+        role = getattr(message, "role", "user")
+        if isinstance(message, (ModelMessage, ModelResponse)):
+            text = message.content
+        else:  # a ToolResultMessage
+            text = "\n\n".join(f"[{p.name}] {p.content}" for p in getattr(message, "results", ()))
+            role = "user"
+        if not text:
+            continue
+        kind = "output_text" if role == "assistant" else "input_text"
+        items.append({"type": "message", "role": "assistant" if role == "assistant" else "user",
+                      "content": [{"type": kind, "text": text}]})
+    return items
+
+
+def _media(messages: Any) -> tuple[list[Any], list[Any]]:
+    """The figures and documents the earlier conversation carries (user messages and tool results),
+    each document once: they go with the opening message (:meth:`CodexRuntime.send`)."""
+    figures: list[Any] = []
+    documents: list[Any] = []
+    for message in messages or ():
+        parts = getattr(message, "results", None) or [message]
+        for part in parts:
+            figures.extend(getattr(part, "figures", None) or ())
+            for doc in getattr(part, "documents", None) or ():
+                if all(d.sha256 != doc.sha256 for d in documents):
+                    documents.append(doc)
+    return figures, documents
+
+
+@dataclass
+class _Draft:
+    """The model request in progress: its texts and calls, whether its ``Request`` was emitted (its
+    event index), and the results of its runtime calls waiting for it."""
+
+    texts: list[str] = field(default_factory=list)
+    calls: list[ToolCall] = field(default_factory=list)
+    index: int | None = None
+    results: list[ToolResult] = field(default_factory=list)
+
+    def empty(self) -> bool:
+        return not (self.texts or self.calls)
+
+
+class _Gate:
+    """The door as the session's MCP server sees it (what ``guard.server.mcp_server`` reads at each
+    request): the open turn's tools minus the runtime's own, and a call that waits for its
+    ``item/started`` and for the driver to have read its ``Request``, then runs through the
+    session's door under the call's id."""
+
+    def __init__(self, runtime: CodexRuntime) -> None:
+        self.runtime = runtime
+
+    @property
+    def tools(self) -> Any:
+        return self.runtime.spec.door.tools
+
+    @property
+    def omit(self) -> frozenset[str]:
+        # The turn's door already omits the unit's basic tools (``SessionDriver``: the runtime's
+        # ``omit`` intersected with ``units.runtimes.basic_tools``), so the librarian keeps its own
+        # literature ``web_fetch``.
+        return frozenset(self.runtime.spec.door.omit)
+
+    async def call(self, name: str, arguments: dict[str, Any], call_id: str | None = None) -> tuple[str, ToolOutcome]:
+        if self.runtime._forking:  # a compaction fork's call: it runs nothing (row CX)
+            return call_id or "", ToolOutcome(text=NOT_RUN_IN_FORK.format(name=name), is_error=True)
+        held = await self.runtime._claim(name, arguments)
+        if held is None:
+            return call_id or "", ToolOutcome(text=NOT_RUN.format(name=name), is_error=True)
+        return await self.runtime.spec.door.call(name, arguments, held)
+
+
+class CodexRuntime:
+    """One Codex session of ``unit`` (module docstring)."""
+
+    name = "openai-codex"
+    stop_hook = False
+
+    def __init__(self, unit: Any) -> None:
+        from auto_research.units.runtimes import BASIC_TOOLS, basic_tools
+
+        self.unit = unit
+        self.member = unit.model.config
+        definition = getattr(unit, "definition", None)
+        self.omit: frozenset[str] = basic_tools(definition) if definition is not None else BASIC_TOOLS
+        #: Codex's own tools, as its calls are logged (the ledger's record of what the agent held).
+        self.definitions: tuple[dict, ...] = NATIVE_DEFINITIONS
+        self.requests = 0
+        self.spec: Any = None
+        self._client: Any = None
+        self._server: Any = None
+        self._thread: str | None = None
+        self._turn: str | None = None  # the Codex turn in flight
+        self._events: asyncio.Queue = asyncio.Queue()
+        self._put = 0  # events put on the stream
+        self._returned = 0  # events the driver has read
+        self._reading = 0  # driver reads in progress
+        self._cond: asyncio.Condition | None = None
+        self._draft = _Draft()
+        self._text = ""  # the turn's last agent text
+        self._steers: list[list[Any]] = []  # [token, text, answered] sent, not yet recorded by Codex
+        self._unanswered: list[list[Any]] = []  # steers still unanswered when their turn ended
+        self._recorded: list[str] = []  # tokens recorded, awaiting a request
+        self._tokens = 0
+        #: The door's MCP calls Codex started: [name, arguments, item id, claimed, Request index, turn].
+        self._started: list[list[Any]] = []
+        self._serial = 0  # the Codex turn in flight, counted per session
+        self._media: tuple[Any, Any] = ((), ())  # the earlier conversation's figures and documents
+        self._ended = False  # the Codex turn in flight is over (or none ran)
+        self._dropped = False  # a Codex turn of this session ended with a steer it never recorded
+        self._closed = False
+        self._forking = False  # a compaction fork's turn is running (row CX)
+        #: Compactions Codex made on its own (``contextCompaction`` items); ours follows each.
+        self.own_compactions = 0
+        self._window: int | None = None  # the context window Codex last reported
+        self._pump: asyncio.Task | None = None
+        self._home: Path | None = None  # the session's home (its CODEX_HOME inside), removed at close
+        self._launch: Path | None = None  # the launcher's folder, outside the jail
+
+    @property
+    def keeps_unsampled(self) -> bool:
+        """Whether the steers no request read stay in the thread (read by the driver once the turn
+        ended). One Codex recorded (its ``userMessage`` item) stays: the E13 case, spike P3. One it
+        took but never recorded when its turn was interrupted is dropped (measured 2026-11-22), so once
+        a turn of this session dropped one, none is claimed kept: the driver hands each back in full
+        (a text already in the thread may then reach the model twice, never not at all)."""
+        return not self._dropped
+
+    # -- the contract --
+
+    async def start(self, spec: Any) -> None:
+        from auto_research.guard.server import DoorHttpServer
+        from auto_research.sandbox import jail
+        from auto_research.units.runtimes import agent_jail, agent_launcher
+
+        self.spec = spec
+        self._cond = asyncio.Condition()
+        member, unit = self.member, self.unit
+        self._gate = _Gate(self)
+        self._server = DoorHttpServer(lambda: self._gate, capability=_capability(member),
+                                      limits=_limits(member), viewers=_viewers(unit), name=SERVER)
+        await self._server.start()
+        cell = agent_jail(unit, label="codex")
+        inside = cell.policy.home_at or str(cell.home)
+        env = {"CODEX_HOME": f"{inside}/.codex", **self._server.env(), **_key(member)}
+        (cell.home / ".codex").mkdir(parents=True, exist_ok=True)
+        from auto_research.sandbox.coder.codex_bin import resolve_codex_bin
+
+        # The launcher sits outside the jail (the home is the agent's to write); both folders go at
+        # close, so no session starts on what an earlier one left in its home.
+        from auto_research.sandbox.workspace import agent_dir
+
+        self._home = cell.home
+        self._launch = jail.private_tmp("agent-launch", agent_dir(unit.monitor.run_id, unit.agent_key or unit.role))
+        # Ruling (a): an executing unit's app-server, and so its shell, runs in the unit's default
+        # environment (its REPL's and shell's), as the claude-agent-sdk runtime's CLI does.
+        launcher, env = agent_launcher(unit, member, resolve_codex_bin(), cell.policy, self._launch, env,
+                                       name="codex-jailed")
+        config = _config(member, url=self._server.url, token_env=self._server.token_env,
+                         timeout_s=door_timeout_s(unit))
+        found = await asyncio.to_thread(catalog, launcher, env, member.model, cell.home / "catalog.json")
+        if found is not None:
+            config["model_catalog_json"] = f"{inside}/catalog.json"
+        # Bounded: a start that hangs fails the session's start (the unit's recorded fault); the
+        # client is already ours to close (``_connect`` sets it first), which ends the waiting thread.
+        await asyncio.wait_for(asyncio.to_thread(self._connect, launcher, env, cell, config), START_TIMEOUT_S)
+        params: dict[str, Any] = {
+            "cwd": cell.cwd, "model": member.model, "approvalPolicy": "never",
+            "sandbox": "danger-full-access", "baseInstructions": spec.system or None,
+            # Non-ephemeral: a fork and a thread read (row CX) need the thread's rollout.
+            "ephemeral": False,
+        }
+        if member.provider != "openai":
+            params["modelProvider"] = member.provider
+        self._params = params
+        await asyncio.wait_for(self._seed_thread(spec.history), START_TIMEOUT_S)
+
+    async def _seed_thread(self, history: Any) -> None:
+        """A new thread of the session's process on the unit's prompt (:meth:`start`'s parameters),
+        ``history`` injected before the next ``send`` as Responses items (``thread/inject_items``):
+        a new session's history, or a reseed's."""
+        self._thread = (await asyncio.to_thread(self._client.thread_start, self._params)).thread.id
+        # Its media go with the next opening message, through the sanitiser (§9.3.9; row AO).
+        self._media = _media(history)
+        items = history_items(list(history))
+        if items:
+            await asyncio.to_thread(self._client._request_raw, "thread/inject_items",
+                                    {"threadId": self._thread, "items": items})
+
+    def _connect(self, launcher: Path, env: dict[str, str], cell: Any, config: dict[str, Any]) -> Any:
+        from openai_codex.client import CodexClient, CodexConfig
+
+        client = CodexClient(config=CodexConfig(codex_bin=str(launcher), env=env, cwd=str(cell.home),
+                                                config_overrides=tuple(_overrides(config))),
+                             approval_handler=_approve)
+        self._client = client  # closable from here on (a start that times out is closed by close())
+        try:
+            client.start()
+            client.initialize()
+            key = env.get(_key_env(self.member))
+            if key:
+                from openai_codex.generated.v2_all import ApiKeyLoginAccountParams, LoginAccountParams
+
+                client.account_login_start(
+                    LoginAccountParams(root=ApiKeyLoginAccountParams(api_key=key, type="apiKey")))
+        except BaseException:
+            client.close()
+            self._client = None
+            raise
+        return client
+
+    async def send(self, message: ModelMessage) -> None:
+        from auto_research.guard.server import mcp_content
+
+        figures, documents = self._media
+        self._media = ((), ())
+        content = await mcp_content(
+            ToolOutcome(text=message.content, figures=[*figures, *message.figures],
+                        documents=[*documents, *(getattr(message, "documents", ()) or ())]),
+            _capability(self.member), _limits(self.member), _viewers(self.unit))
+        items = [{"type": "text", "text": c.text} if c.type == "text"
+                 else {"type": "image", "url": f"data:{c.mimeType};base64,{c.data}"} for c in content]
+        started = await asyncio.to_thread(self._client.turn_start, self._thread, items)
+        self._serial += 1
+        self._turn, self._ended, self._text = started.turn.id, False, ""
+        self._draft, self._recorded = _Draft(), []
+        self._pump = asyncio.ensure_future(self._run_pump(started.turn.id))
+
+    async def steer(self, text: str) -> str | None:
+        turn = self._turn
+        if turn is None or self._ended:
+            return None
+        self._tokens += 1
+        token = f"steer{self._tokens}"
+        # Listed before it is sent: Codex may record it before the answer to the steer reaches us.
+        entry = [token, text, False]  # token, text, answered
+        self._steers.append(entry)
+        try:
+            await asyncio.to_thread(self._client.turn_steer, self._thread, turn, text)
+        except Exception:  # noqa: BLE001 — "no active turn to steer": the turn ended first
+            for pending in (self._steers, self._unanswered):
+                if entry in pending:
+                    pending.remove(entry)
+            return None
+        entry[2] = True
+        if entry in self._unanswered:  # taken, and the turn's end was mapped before the answer
+            self._unanswered.remove(entry)
+            self._dropped = True
+        return token
+
+    async def interrupt(self) -> None:
+        turn = self._turn
+        if turn is None or self._ended:
+            return
+        try:
+            await asyncio.to_thread(self._client.turn_interrupt, self._thread, turn)
+        except Exception:  # noqa: BLE001 — the turn ended first; its completion is on the stream
+            pass
+
+    async def next_event(self) -> Any:
+        cond = self._cond
+        self._reading += 1
+        if cond is not None:
+            async with cond:
+                cond.notify_all()
+        try:
+            event = await self._events.get()
+        finally:
+            self._reading -= 1
+        self._returned += 1
+        return event
+
+    @property
+    def compacts_at(self) -> int | None:
+        """Where Codex compacts on its own (spike P2.5: it cannot be switched off, only deferred to
+        about 90% of its window): :data:`OWN_COMPACTION_SHARE` of the window it last reported
+        (``modelContextWindow``), ``None`` before its first report."""
+        return int(self._window * OWN_COMPACTION_SHARE) if self._window else None
+
+    async def fork(self, instruction: str, schema: type) -> dict | None:
+        """An ephemeral fork of the idle thread (``thread/fork``: the thread itself is untouched) and
+        one turn on it carrying ``instruction`` with ``schema`` as its strict ``outputSchema``; the
+        answer is its last agent message, parsed (spike P2.6). The fork runs no tool of ours: the door
+        answers its calls "not run" (``_Gate``, :data:`NOT_RUN_IN_FORK`) and the turn goes on. A
+        call of Codex's own (its shell) ends the fork turn at once (its commands cleaned) as no
+        answer, as does an answer that does not parse: ``None``, so it is asked once more. A failed
+        turn, or none ending within ``FORK_TIMEOUT_S``, raises."""
+        from auto_research.harness.runtime import FORK_TIMEOUT_S
+        from auto_research.models.providers._responses import _strict_json_schema_format
+
+        forked = await asyncio.to_thread(self._client.thread_fork, self._thread, {"ephemeral": True})
+        thread = forked.thread.id
+        self._forking = True
+        started = None
+        text, native, ended = "", None, None
+        try:
+            async with asyncio.timeout(FORK_TIMEOUT_S):
+                started = await asyncio.to_thread(
+                    self._client.turn_start, thread, [{"type": "text", "text": instruction}],
+                    {"outputSchema": _strict_json_schema_format(schema)["schema"]})
+                async for note in _notes(self._client, started.turn.id):
+                    method, payload = getattr(note, "method", ""), getattr(note, "payload", None)
+                    root = getattr(getattr(payload, "item", None), "root", getattr(payload, "item", None))
+                    kind = getattr(root, "type", "")
+                    kind = getattr(kind, "value", kind)
+                    if method == "item/started" and kind in _CLIENT_CALLS and kind != "mcpToolCall" \
+                            and native is None:
+                        native = kind
+                        await asyncio.to_thread(self._client.turn_interrupt, thread, started.turn.id)
+                    elif method == "item/completed" and kind == "agentMessage":
+                        text = getattr(root, "text", "") or text
+                    elif method == "thread/tokenUsage/updated":
+                        await self._book(_usage(getattr(payload, "token_usage", None)))
+                    elif method == "turn/completed":
+                        ended = getattr(payload, "turn", None)
+        except TimeoutError:
+            if started is not None:
+                await asyncio.to_thread(_quietly, self._client.turn_interrupt, thread, started.turn.id)
+            raise
+        finally:
+            self._forking = False
+        if native is not None:
+            await asyncio.to_thread(_quietly, self._client._request_raw,
+                                    "thread/backgroundTerminals/clean", {"threadId": thread})
+            return None
+        status = getattr(getattr(ended, "status", None), "value", getattr(ended, "status", None))
+        if str(status or "") == "failed":
+            raise turn_failure(getattr(ended, "error", None))[0]
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            return None
+        return answer if isinstance(answer, dict) else None
+
+    async def reseed(self, history: list) -> None:
+        """A new thread of the same process (:meth:`_seed_thread`): ``history`` before the next
+        ``send``, the old thread left as it ended. A turn of the old thread still running (one that
+        did not stop for the compaction in time) is interrupted and no longer read."""
+        pump, self._pump = self._pump, None
+        if pump is not None and not pump.done():
+            pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
+            if self._turn is not None:
+                await asyncio.to_thread(_quietly, self._client.turn_interrupt, self._thread, self._turn)
+            # Its completion is never read now, so its shell commands are ended here (spike P2.7).
+            await asyncio.to_thread(_quietly, self._client._request_raw,
+                                    "thread/backgroundTerminals/clean", {"threadId": self._thread})
+            self._ended, self._turn = True, None
+        while not self._events.empty():  # the old thread's, never read by a turn
+            self._events.get_nowait()
+            self._returned += 1
+        self._started.clear()  # calls of the old thread no door call will claim
+        await self._seed_thread(history)
+
+    async def close(self) -> None:
+        self._closed = True
+        await self._changed()
+        pump, self._pump = self._pump, None
+        if pump is not None and not pump.done():
+            pump.cancel()
+        try:
+            client = self._client
+            if client is not None:
+                await asyncio.to_thread(client.close)  # the jail's pid 1 dies with its parent
+                self._client = None  # dropped once closed: a close cut short is retried
+        finally:
+            try:
+                server, self._server = self._server, None
+                if server is not None:
+                    await server.aclose()
+            finally:
+                for folder in (self._home, self._launch):
+                    if folder is not None:
+                        shutil.rmtree(folder, ignore_errors=True)
+
+    # -- the door's calls --
+
+    def _consumed(self, index: int) -> bool:
+        """The driver has read event ``index`` and come back for the next one."""
+        return self._returned > index + 1 or (self._returned == index + 1 and self._reading > 0)
+
+    async def _claim(self, name: str, arguments: dict[str, Any]) -> str | None:
+        """The id of the started MCP call this door call is (its ``item/started`` in the Codex turn
+        in flight; identical calls in order), once the driver has read the ``Request`` holding it;
+        ``None`` when that turn ended or the session closed first."""
+        assert self._cond is not None
+        key, turn = _canonical(arguments), self._serial
+
+        def over() -> bool:
+            return self._closed or self._ended or self._serial != turn
+
+        async with self._cond:
+            while True:
+                entry = next((e for e in self._started
+                              if not e[3] and e[5] == turn and e[0] == name and e[1] == key), None)
+                if entry is not None:
+                    entry[3] = True
+                    break
+                if over():
+                    return None
+                await self._cond.wait()
+            index = entry[4]
+            await self._cond.wait_for(lambda: self._consumed(index) or over())
+            return entry[2] if self._consumed(index) else None
+
+    async def _changed(self) -> None:
+        if self._cond is not None:
+            async with self._cond:
+                self._cond.notify_all()
+
+    # -- the event pump --
+
+    def _emit(self, event: Any) -> int:
+        self._events.put_nowait(event)
+        self._put += 1
+        return self._put - 1
+
+    def _sampled(self) -> None:
+        """A model request has begun: the steers Codex recorded before it are read by it."""
+        for token in self._recorded:
+            self._emit(TextSampled(token))
+        self._recorded = []
+
+    def _request(self, usage: ModelUsage | None = None) -> None:
+        """Emit the draft's ``Request`` (its new calls, once) and the results waiting for it."""
+        draft = self._draft
+        response = ModelResponse(content="\n\n".join(draft.texts), tool_calls=list(draft.calls),
+                                 stop="tool_use" if draft.calls else "end_turn",
+                                 usage=usage or ModelUsage())
+        draft.index = self._emit(Request(response))
+        self.requests += 1
+        draft.texts, draft.calls = [], []
+        for result in draft.results:
+            self._emit(result)
+        draft.results = []
+
+    async def _run_pump(self, turn: str) -> None:
+        try:
+            async for note in _notes(self._client, turn):
+                if await self._on_note(note):
+                    return
+            raise RuntimeError("the Codex turn's notifications ended before its completion")
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:  # noqa: BLE001 — the runtime's own failure, told to the driver
+            self._ended = True
+            self._emit(Failed(exc if isinstance(exc, Exception) else RuntimeError(repr(exc))))
+            await self._changed()
+
+    async def _on_note(self, note: Any) -> bool:
+        """Map one notification; ``True`` at the turn's completion."""
+        method = getattr(note, "method", "")
+        payload = getattr(note, "payload", None)
+        item = getattr(payload, "item", None)
+        root = getattr(item, "root", item)
+        kind = getattr(root, "type", "")
+        kind = getattr(kind, "value", kind)
+        if method == "item/started" and kind in _CALLS:
+            await self._call_started(root, kind)
+        elif method == "item/started" and kind in ("reasoning", "agentMessage"):
+            self._sampled()
+        elif method == "item/completed" and kind == "userMessage":
+            self._user_message(root)
+        elif method == "item/completed" and kind == "contextCompaction":
+            self.own_compactions += 1  # the driver records it and runs ours next (row CX)
+        elif method == "item/completed" and kind == "agentMessage":
+            self._sampled()
+            text = getattr(root, "text", "") or ""
+            if text.strip():
+                self._draft.texts.append(text)
+                self._text = text
+        elif method == "item/completed" and kind in _CALLS and (
+                kind != "mcpToolCall" or str(getattr(root, "server", "")) != SERVER):
+            self._runtime_result(root, kind)
+        elif method == "thread/tokenUsage/updated":
+            self._sampled()
+            self._window = getattr(getattr(payload, "token_usage", None), "model_context_window", None) or self._window
+            usage = _usage(getattr(payload, "token_usage", None))
+            await self._book(usage)
+            if self._draft.index is None:  # one Request per request: text after its call adds none
+                self._request(usage)
+            elif usage is not None:  # emitted at its call's start: its usage follows (row CX)
+                self._emit(Usage(usage))
+            self._draft = _Draft()
+        elif method == "turn/completed":
+            await self._completed(getattr(payload, "turn", None))
+            return True
+        return False
+
+    async def _call_started(self, root: Any, kind: str) -> None:
+        self._sampled()
+        call_id = str(getattr(root, "id", ""))
+        arguments: Any = {}
+        if kind == "mcpToolCall":
+            name, arguments = str(getattr(root, "tool", "")), getattr(root, "arguments", None) or {}
+            if str(getattr(root, "server", "")) != SERVER:
+                name = f"{getattr(root, 'server', '')}.{name}"
+        elif kind == "commandExecution":
+            name, arguments = kind, {"command": str(getattr(root, "command", "") or "")}
+        elif kind == "fileChange":
+            name = kind
+            arguments = {"paths": [str(getattr(c, "path", "")) for c in getattr(root, "changes", None) or ()]}
+        elif kind == "webSearch":
+            name, arguments = kind, {"query": str(getattr(root, "query", "") or "")}
+        else:
+            name = str(getattr(root, "tool", "") or kind)
+            arguments = getattr(root, "arguments", None) or {}
+        arguments = arguments if isinstance(arguments, dict) else {"arguments": arguments}
+        self._draft.calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
+        if kind in _CLIENT_CALLS:
+            self._request()
+        if kind == "mcpToolCall" and str(getattr(root, "server", "")) == SERVER:
+            self._started.append([name, _canonical(arguments), call_id, False, self._draft.index, self._serial])
+            await self._changed()
+
+    def _user_message(self, root: Any) -> None:
+        """A steer Codex recorded into the thread (matched by its text, in order)."""
+        text = "\n".join(str(getattr(getattr(c, "root", c), "text", "") or "")
+                         for c in getattr(root, "content", None) or ())
+        for position, (token, steered, _) in enumerate(self._steers):
+            if steered == text:
+                self._recorded.append(token)
+                del self._steers[position]
+                return
+
+    def _runtime_result(self, root: Any, kind: str) -> None:
+        status = getattr(root, "status", None)
+        status = str(getattr(status, "value", status) or "")
+        if kind == "commandExecution":
+            text = str(getattr(root, "aggregated_output", None) or "")
+            exit_code = getattr(root, "exit_code", None)
+            text = f"{text}\n[exit code {exit_code}]" if exit_code is not None else text
+        elif kind == "fileChange":
+            text = f"{status}: " + ", ".join(str(getattr(c, "path", "")) for c in getattr(root, "changes", None) or ())
+        elif kind == "mcpToolCall":  # Codex's own MCP resource tools
+            result, error = getattr(root, "result", None), getattr(root, "error", None)
+            text = json.dumps(result.model_dump(mode="json") if hasattr(result, "model_dump") else result,
+                              default=str) if result is not None else str(getattr(error, "message", error) or status)
+        else:
+            action = getattr(root, "action", None)
+            text = json.dumps(action.model_dump(mode="json") if hasattr(action, "model_dump") else action,
+                              default=str) if action is not None else status
+        name = f"{getattr(root, 'server', '')}.{getattr(root, 'tool', '')}" if kind == "mcpToolCall" else kind
+        result = ToolResult(call_id=str(getattr(root, "id", "")), name=name, text=text,
+                            is_error=status in ("failed", "declined"))
+        if self._draft.index is None:
+            self._draft.results.append(result)  # its request is still streaming
+        else:
+            self._emit(result)
+
+    async def _completed(self, turn: Any) -> None:
+        status = getattr(turn, "status", None)
+        status = str(getattr(status, "value", status) or "")
+        if not self._draft.empty() or self._draft.results:
+            self._request()
+        self._dropped = self._dropped or any(answered for _, _, answered in self._steers)
+        self._unanswered = [entry for entry in self._steers if not entry[2]]
+        self._recorded, self._steers = [], []
+        self._ended, self._turn = True, None
+        # The turn's started calls are no later turn's (a call never sent is no later twin's).
+        self._started.clear()
+        await self._changed()
+        if status == "interrupted":
+            # The shell commands an interrupt leaves running are this session's to end (spike P2.7);
+            # a clean that fails is recorded and the turn still stops (a filed turn stays filed).
+            try:
+                await asyncio.to_thread(self._client._request_raw, "thread/backgroundTerminals/clean",
+                                        {"threadId": self._thread})
+            except Exception as exc:  # noqa: BLE001 — recorded; the session's close ends its processes
+                await self._note_unclean(exc)
+            self._emit(Stopped(interrupted=True, content=self._text))
+        elif status == "failed":
+            cause, provider = turn_failure(getattr(turn, "error", None))
+            self._emit(Failed(cause, provider=self.member.provider if provider else None))
+        else:
+            self._emit(Stopped(stop="end_turn", content=self._text))
+
+    async def _note_unclean(self, exc: BaseException) -> None:
+        """Record that the shells an interrupt left running could not be ended now (the session's
+        close ends them with its process)."""
+        record = getattr(self.unit, "_record", None)
+        if record is None:
+            return
+        try:
+            await record(f"{self.unit.role}.session.{UNCLEAN_EVENT}", level=4,
+                         summary=f"{self.unit.agent_key or self.unit.role}: the shells its interrupted "
+                                 "turn left running were not ended now; the session's close ends them",
+                         data={"error": repr(exc)[:500]})
+        except Exception:  # noqa: BLE001 — a record that fails never fails the turn
+            pass
+
+    async def _book(self, usage: ModelUsage | None) -> None:
+        from auto_research.observability import current_cost_meter
+
+        meter = current_cost_meter()
+        if meter is None or usage is None:
+            return
+        try:
+            await meter.record_call(self.unit.model.role, self.member, usage)
+        except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
+            pass
+
+
+async def _notes(client: Any, turn: str):
+    """The turn's notifications, read on a daemon thread of its own (a cancel cannot reach a thread
+    blocked on the SDK's queue; ``sandbox/DOCS.md``, the coder's poll)."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def hand(value: Any) -> bool:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, value)
+        except RuntimeError:  # the loop is gone: the session was torn down
+            return False
+        return True
+
+    def poll() -> None:
+        while True:
+            try:
+                note = client.next_turn_notification(turn)
+            except BaseException as exc:  # noqa: BLE001 — re-raised in the pump
+                hand(exc)
+                return
+            if not hand(note) or getattr(note, "method", "") == "turn/completed":
+                return
+
+    threading.Thread(target=poll, name=f"codex-unit-{turn}", daemon=True).start()
+    while True:
+        note = await queue.get()
+        if isinstance(note, BaseException):
+            raise note
+        yield note
+        if getattr(note, "method", "") == "turn/completed":
+            client.unregister_turn_notifications(turn)
+            return
+
+
+def _quietly(call: Any, *args: Any) -> None:
+    """``call(*args)``, its failure ignored (a best-effort clean-up of a compaction fork)."""
+    try:
+        call(*args)
+    except Exception:  # noqa: BLE001 — the fork's outcome stands whatever the clean-up does
+        pass
+
+
+def _approve(method: str, params: dict[str, Any] | None) -> dict[str, Any]:
+    """Answer a request the app-server routes to the client (on its reader thread, at once): the
+    door's tool calls accepted, any other server's declined; ``request_user_input`` pointed at the
+    channel; a command or patch approval accepted (the jail is the wall)."""
+    params = params or {}
+    if method.endswith("elicitation/request"):
+        return {"action": "accept", "content": {}} if params.get("serverName") == SERVER else {"action": "decline"}
+    if method == "item/tool/requestUserInput":
+        return {"answers": {str(q.get("id")): {"answers": [USER_INPUT_ANSWER]}
+                            for q in params.get("questions") or () if isinstance(q, dict)}}
+    return {"decision": "accept"}
+
+
+def _key_env(member: Any) -> str:
+    from auto_research.models.keys import env_var_names
+
+    return member.key_env or env_var_names(member.provider)[0]
+
+
+def _key(member: Any) -> dict[str, str]:
+    """The member's key under its own variable (the pool's live key: ``models.keys.resolve_key``)."""
+    from auto_research.models.keys import resolve_key
+
+    name = _key_env(member)
+    value, _ = resolve_key(member.provider, name)
+    return {name: value} if value else {}
+
+
+def _config(member: Any, *, url: str, token_env: str, timeout_s: int) -> dict[str, Any]:
+    """:data:`CONFIG`, the door's server, the member's endpoint and reasoning effort, and the shell's
+    environment without the door's token and the model key (the app-server itself reads both)."""
+    config = json.loads(json.dumps(CONFIG))
+    config["mcp_servers"] = {SERVER: {"url": url, "bearer_token_env_var": token_env,
+                                      "tool_timeout_sec": timeout_s}}
+    config["shell_environment_policy"] = {"exclude": [token_env, _key_env(member)]}
+    if member.base_url:
+        if member.provider == "openai":  # a built-in provider: its endpoint, not a provider block
+            config["openai_base_url"] = member.base_url
+        else:
+            config["model_providers"] = {member.provider: {
+                "name": member.provider, "base_url": member.base_url, "wire_api": "responses",
+                "env_key": _key_env(member)}}
+            config["model_provider"] = member.provider
+    effort = ((member.parameters or {}).get("reasoning") or {}).get("effort")
+    if effort:
+        config["model_reasoning_effort"] = effort
+    return config
+
+
+def _usage(usage: Any) -> ModelUsage | None:
+    last = getattr(usage, "last", None)
+    if last is None:
+        return None
+    cached = int(getattr(last, "cached_input_tokens", 0) or 0)
+    return ModelUsage(
+        input_tokens=max(int(getattr(last, "input_tokens", 0) or 0) - cached, 0),
+        cache_read_tokens=cached,
+        cache_write_tokens=int(getattr(last, "cache_write_input_tokens", 0) or 0),
+        output_tokens=int(getattr(last, "output_tokens", 0) or 0),
+        reasoning_tokens=int(getattr(last, "reasoning_output_tokens", 0) or 0),
+    )
+
+
+def _capability(member: Any) -> Any:
+    from auto_research.models.providers import media_capability
+
+    return media_capability(member)
+
+
+def _limits(member: Any) -> Any:
+    from auto_research.models.providers import media_limits
+
+    return media_limits(member)
+
+
+def _viewers(unit: Any) -> tuple[str, ...]:
+    from auto_research.agents.roles import _image_viewers
+
+    return tuple(_image_viewers(unit).get("viewers", ()))
+
+
+__all__ = ["CATALOG_FIELDS", "CONFIG", "NOT_RUN_IN_FORK", "OWN_COMPACTION_SHARE", "CodexRuntime",
+           "CodexTurnFailed", "SERVER", "catalog",
+           "door_timeout_s", "history_items", "turn_failure"]

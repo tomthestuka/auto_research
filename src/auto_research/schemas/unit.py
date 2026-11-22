@@ -115,9 +115,12 @@ class UnitDefinition(BaseModel):
     toolkits: tuple[str, ...] = Field(
         description="The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
     )
-    coding_pipeline: bool = Field(
-        strict=True,
-        description="Whether the unit may brief the coding pipeline to author a tool.",
+    coding_pipeline: str | None = Field(
+        pattern=NAME_PATTERN,
+        description=(
+            "The toolkit (orchestration.yaml `toolkits:` name) the unit may brief the coding pipeline "
+            "to author a tool into, or null."
+        ),
     )
     caps: UnitCaps = Field(description="The unit's caps, each by its orchestration.yaml key.")
     reach: ReachSpec = Field(description="The places the unit reads and writes and the store role it holds.")

@@ -430,7 +430,10 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     from auto_research.store.keys import RunKeys
     from auto_research.units.definitions import DefinitionError, definition_of
 
-    make_store()
+    # The lead's definition names the toolkit its coding pipeline authors into, which resolves against
+    # the toolkit contract: a configuration declares one (the launch refuses one without it).
+    make_store({"toolkits": [{"name": "research_toolkit", "root": str(tmp_path / "toolkit"),
+                              "template_package": "x_utils", "authoring_branch": "ai", "default_env": "analysis"}]})
     lead = definition_of("analyst_lead")  # names the default store (reach.stores), loaded before the rename
     path = tmp_path / "config" / "orchestration.yaml"
     config = yaml.safe_load(path.read_text())

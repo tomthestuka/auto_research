@@ -592,7 +592,7 @@ def _registered_tools() -> dict:
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.toolkit_contract import toolkits
 
-    return {name: contract for contract in toolkits() for name in ToolkitRegistry(contract.root).list_tools()}
+    return {name: contract for contract in toolkits() for name in ToolkitRegistry(contract).list_tools()}
 
 
 async def _producer_of(conn, record: dict) -> dict | None:

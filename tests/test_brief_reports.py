@@ -248,7 +248,7 @@ def test_other_roles_report_tools_are_unchanged():
     assert set(write_report_tool_def()["input_schema"]["properties"]) == {"content"}
     lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=True)
     assert "report" in lead["input_schema"]["properties"]
-    assert "# proposed_tool_name —" in lead["description"]
+    assert "# proposed_tool_name —" in lead["input_schema"]["properties"]["report"]["description"]
     assert edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"] == (
         edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=False)["description"])
 

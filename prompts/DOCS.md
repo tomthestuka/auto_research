@@ -138,6 +138,11 @@ logic here.
 - `coder.md` — system prompt for the Phase-2 tool author (Claude Agent SDK).
 - `status_monitor.md` — system prompt for the `/status` reporter over the monitor ledger.
 - `conventions.md` — what every unit follows, loaded before each unit role's own file.
+- `runtime_claude-agent-sdk.md`, `runtime_openai-codex.md` — an agent runtime's tool-name note: the
+  runtime's own tools for the basic tool names the prompts use, and how the team's tools are named
+  there; loaded after `conventions.md` for a unit whose member names that runtime (ruling (b),
+  2026-11-22; `agents.prompts.load_prompt(runtime=)`). Every runtime in `units.runtime.RUNTIMES` has
+  one (pinned by `tests/test_unit_runtime_claude.py`).
 - `session_compactor.md` — the compaction fork's instruction (a prompt, not a model role).
 
 ## Changelog
@@ -165,3 +170,9 @@ Compacted 2026-11-21 (D1); detail in git history.
   instruction, read by each unit's own model as a fork (B5b), then describing the record code writes
   (B5c, user rulings 2026-11-20); `compactor.md` deleted with the `compactor` / `session_compactor`
   model roles (user ruling 2026-11-21); `session_compactor.md` stays, the fork's instruction.
+- 2026-11-22 — Ruling (b): `runtime_claude-agent-sdk.md` and `runtime_openai-codex.md` (the Codex note
+  drafted by row AC from row AO's mapping, for AO to correct).
+- 2026-11-22 — The runtime notes are tagged per tool: `- [<our tool name>] text` lines (`read_file`,
+  `list_dir`, `mcp_builtin_list_dir`, `mcp_builtin_bash_exec`, `web_search`, `web_fetch`, `use_env`;
+  `any`: when any is kept) are kept only for a unit holding that tool (`agents.prompts.render_note`,
+  `units.runtimes.note_tools`); untagged lines always.

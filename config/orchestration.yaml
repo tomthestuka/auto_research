@@ -4,7 +4,7 @@
 # ── Paths (outside both repos; not committed) ──
 runtime_dir: /home/tomth/AR/ar_runtime/test_runtime   # SQLite DB, figures, run logs, cost ledger, reports
 papers_dir: /home/tomth/AR/ar_runtime/papers          # downloaded paper PDFs (default: <runtime_dir>/papers)
-toolkits:                                          # the toolkit contract: a list of one toolkit (until Phase 3 step 2)
+toolkits:                                          # the toolkit contract: one or more toolkits; each unit runs the ones its definition names
   - name: research_toolkit                         # declared name: first segment of every manifest key and toolkit producer
     root: /home/tomth/AR/research_toolkit             # toolkit checkout (the coder's worktree)
     package_glob: "*_utils"                        # top-level folders that are tool packages

@@ -39,9 +39,10 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   routes the graph; librarian and analysis passes are each capped at `max_iterations` per run. The
   human's reply is guidance, never evidence; files the human sends become receipts.
 - **Every role is one unit** (the Minimal Trustable Agent): a definition in `config/units/<name>.yaml`
-  (model role, prompt, report type, validators, tools, caps) running on one agent loop (the
-  harness: tool dispatch, budgets with a grace window, fault containment, compaction) with the MTA
-  rules beside it (the guard). A unit writes one report inside its loop and leaves only through
+  (model role, prompt, report type, validators, tools, caps) running on an agent runtime (our
+  harness, or `claude-agent-sdk` / `openai-codex`, chosen by the model member's `harness:`), every
+  call into its tools passing one door that holds the MTA rules (the guard), its lifecycle (budgets
+  with a grace window, fault containment, compaction) owned by a driver outside the agent. A unit writes one report inside its loop and leaves only through
   `turn_end`, whose validator checks the schema, the role's conditions and that every number is its
   own citation of a receipt. No step composes a report on a model's behalf.
 - **Receipts.** Every tool call's output, every product and figure it declares, every paper or page
@@ -68,8 +69,8 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   of where the work stands, and a stub of every call naming its receipt).
 - **Data stores.** S3 objects plus a Postgres catalog, reached only through toolkit tools; each unit
   holds its own keys for the run, reads are pinned to a version, writes are create-once.
-- **The jail.** Every process run for a unit (REPL, shell, author harness, the CI pipeline's test
-  run, environment builds) runs inside `bwrap`; a host without a working jail is refused at launch.
+- **The jail.** Every process run for a unit (REPL, shell, an SDK unit's agent process, author
+  harness, the CI pipeline's test run, environment builds) runs inside `bwrap`; a host without a working jail is refused at launch.
 
 Two repositories, by design:
 
@@ -202,8 +203,8 @@ yours):
 
 | Tier | Marker | What it is | Command | When |
 |---|---|---|---|---|
-| quick | none | in-process; no real server, gateway, network or long wait (~3,360 tests) | `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min) | while building |
-| full | `slow` | adds real servers and jailed runs (CI pipeline runs, store servers, environment builds, launch) and the parity oracle (~3,920 tests) | `pytest tests -m "not live" -n 4` (<= 10 min); the oracle alone `pytest tests/invariants -n 4` (232 tests, <= 2:30) | after each module, before the stateless review |
+| quick | none | in-process; no real server, gateway, network or long wait (~3,670 tests) | `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min) | while building |
+| full | `slow` | adds real servers and jailed runs (CI pipeline runs, store servers, environment builds, launch) and the parity oracle (~4,520 tests) | `pytest tests -m "not live" -n 4` (<= 10 min); the oracle alone `pytest tests/invariants -n 4` (480 tests on two legs, <= 3:00) | after each module, before the stateless review |
 | live | `live` | real provider APIs, the network or a person | `pytest <file> --live` | at a step's end |
 
 - Every new test lands in one tier. `slow` files and tests are listed by path in `tests/conftest.py`
@@ -215,7 +216,10 @@ yours):
 - A test drives the module's own entry points; a control action is sent the production way (`/stop`
   through `hitl.commands.dispatch_command`, as `tests/invariants/drivers.py`'s `Run.command` does).
 - `tests/invariants/` is the Phase 3 parity oracle: the invariants of CLAUDE.md §9.3, clause by role,
-  driven through the production seat wiring.
+  driven through the production seat wiring, on two legs: our own loop, and a scripted agent runtime
+  (`tests/runtimes.py`) driven by the production session driver through the door.
+- `AUTO_RESEARCH_HARNESS=<package>` (`claude-agent-sdk`, `openai-codex`) runs a live cell's unit on that
+  agent runtime (`tests/live_harness.py`).
 - Live tests write logs under `logs/dev/`. Tests that message a person or take a destructive step
   keep their own switch beside `--live`.
 - Live role cells are blue or red: `tests/test_live_blue_<topic>.py` show production behaviour on an
@@ -242,9 +246,9 @@ pytest tests/test_live_read_file.py --live \
 | `config/models.yaml` | Role → model members (OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba). Defaults: reviewer Claude Fable 5 + GPT-5.6 Sol; analyst lead Claude Opus 5; workers Claude Sonnet 5 + GPT-5.6 Terra; librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex; co-lead GPT-5.6 Sol (another vendor than the coder's, checked at launch); status monitor GPT-5.6 Luna. No model identifier is in code. |
 | `config/model_capabilities.yaml` | What each model takes (images, PDFs), from each vendor's model page; the launch ends with one paid probe per chat member (`member_media`). |
 | `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction keys, `tool_search_enabled`, `report_formats`, the human channel, provider retry policy. |
-| `config/units/<name>.yaml` | One unit definition per graph role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`). |
+| `config/units/<name>.yaml` | One unit definition per graph role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`): templates. Each seat of a run runs from its own file, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, seeded at launch from its template plus `run_research(seats={instance: {field: value}})`, so one worker can hold another toolkit. |
 | `config/code_gate.yaml` | The CI pipeline's no-fabrication scan lists (hard-fail vs finding tier). |
-| `prompts/` | The only text a runtime model sees as its system prompt; `conventions.md` precedes every unit's own file. |
+| `prompts/` | The only text a runtime model sees as its system prompt; `conventions.md`, then (for a unit on an agent SDK) `runtime_<package>.md`, then the unit's own file. |
 | `AUTO_RESEARCH_CONFIG_DIR` | Optional: another configuration directory (all the files above and `units/`), honoured by every reader and subprocess. |
 
 Each key is documented in `config/DOCS.md`.
@@ -257,9 +261,11 @@ Phase 3 generalizes the agent unit inside this repository (CLAUDE.md §9). Done:
 through one contract (0a), the data store (0b), the invariant freeze (0), software environments (4),
 the test-suite speed-up (4a), and the harness, guard and unit with the four roles as definitions
 (step 1), and toolkits per unit (2: each receipt names its toolkit, a toolkit result grounds only at a
-recorded commit of a toolkit in the run's contract). In progress: the membrane (3: one jail per unit, one
-launcher, the guard behind one tool door, a driver outside the agent, and the unit on `auto_research`,
-`claude-agent-sdk` or `openai-codex`). Next: subagents (5),
+recorded commit of a toolkit in the run's contract). Step 3, the membrane, is built and awaits its live
+grid: one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
+the unit on `auto_research`, `claude-agent-sdk` or `openai-codex` (chosen by the model member's
+`harness:`), our compaction on every runtime, several toolkits per run (one per executing unit) and one
+config file per seat. Next: subagents (5),
 the coding pipeline as a grant (6), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 

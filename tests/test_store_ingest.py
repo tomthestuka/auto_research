@@ -265,7 +265,7 @@ def producing(make_store, tmp_path, monkeypatch):
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
     (tmp_path / "rt" / "runs").mkdir(parents=True)
     monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_readonly": [sys.prefix]})
-    monkeypatch.setattr(env, "env_catalogue", lambda config=None: [Environment(name="ar-host", prefix=Path(sys.prefix))])
+    monkeypatch.setattr(env, "env_catalogue", lambda config=None, contract=None: [Environment(name="ar-host", prefix=Path(sys.prefix))])
     source = tmp_path / "source"
     source.mkdir()
     (source / "data.txt").write_text("from the source folder")

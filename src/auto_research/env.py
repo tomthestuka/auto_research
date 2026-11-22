@@ -186,7 +186,7 @@ def papers_dir() -> Path:
 
 
 def toolkit_root() -> Path:
-    """Return the toolkit checkout: the toolkit contract's ``root`` (``toolkit_contract``)."""
+    """Return the first declared toolkit's checkout (``toolkit_contract.toolkit``)."""
     from auto_research.toolkit_contract import toolkit
 
     return toolkit().root
@@ -531,13 +531,13 @@ def human_environments(config: dict | None = None) -> "dict[str, Environment]":
     return found
 
 
-def default_definition() -> "EnvDefinition":
-    """The toolkit's default environment definition (``envs/<default_env>/`` of the process's bound
-    toolkit contract, the one every other reader uses)."""
+def default_definition(contract: "ToolkitContract | None" = None) -> "EnvDefinition":
+    """A toolkit's default environment definition (``envs/<default_env>/``): ``contract``'s (a unit's
+    toolkit), default the first declared toolkit's (``toolkit_contract.toolkit``)."""
     from auto_research.sandbox.env_build import read_definition
     from auto_research.toolkit_contract import toolkit
 
-    contract = toolkit()
+    contract = contract or toolkit()
     folder = contract.root / "envs" / contract.default_env
     try:
         return read_definition(folder)
@@ -546,8 +546,8 @@ def default_definition() -> "EnvDefinition":
                          f"{_problems_text(exc)}") from None
 
 
-def analysis_environment(config: dict | None = None) -> "Environment":
-    """The toolkit's default environment as one object: what a unit's own REPL and shell run in, the
+def analysis_environment(config: dict | None = None, contract: "ToolkitContract | None" = None) -> "Environment":
+    """A toolkit's default environment as one object: what a unit's own REPL and shell run in, the
     coder's shell starts in, and a package naming no environment runs and is tested in (toolkit
     contract ``default_env``). Resolved through :func:`env_build.build`: a derived definition (a
     human ``base``) builds nothing — its activation and boot file are copied into the runtime's own
@@ -555,11 +555,11 @@ def analysis_environment(config: dict | None = None) -> "Environment":
     reconcile would. Raises when the definition is missing or invalid. Its activation is
     pipeline-owned: sourced only by the process that runs in it (``envs.in_environment``).
     ``config`` supplies the host's facts (``human_envs``, ``env_externals``); the definition comes
-    from the bound toolkit contract (:func:`default_definition`)."""
+    from ``contract`` (a unit's toolkit), default the first declared toolkit's (:func:`default_definition`)."""
     from auto_research.sandbox.env_build import build
 
     config = config if config is not None else _orch_config()
-    definition = default_definition()
+    definition = default_definition(contract)
     return build(definition, conda_dir=agent_conda_dir(),
                  conda_exe="" if definition.base else conda_executable(),
                  base_envs=human_environments(config), externals=declared_externals(config))
@@ -573,11 +573,11 @@ def _problems_text(exc: ValueError) -> str:
 
 def check_human_envs() -> None:
     """Preflight: each declared human environment (``human_envs``) has an environment name and is a
-    conda prefix with a Python outside the runtime's conda folder, every definition in the toolkit's
-    ``envs/`` reads (a refusal names its ``env.yaml``), and every derived one names a declared one as
-    its ``base``."""
+    conda prefix with a Python outside the runtime's conda folder, every definition in each declared
+    toolkit's ``envs/`` reads (a refusal names its ``env.yaml``), and every derived one names a
+    declared one as its ``base``."""
     from auto_research.sandbox.env_build import read_definition
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import toolkits
 
     config = _orch_config()
     try:
@@ -586,8 +586,9 @@ def check_human_envs() -> None:
         raise RuntimeError(str(exc)) from None
     problems = [f"human_envs.{name}: {env.prefix} is not a conda environment (no bin/python)"
                 for name, env in humans.items() if not env.python.is_file()]
-    envs_dir = toolkit().root / "envs"
-    for folder in sorted(envs_dir.iterdir()) if envs_dir.is_dir() else ():
+    folders = [folder for contract in toolkits() if (contract.root / "envs").is_dir()
+               for folder in sorted((contract.root / "envs").iterdir())]
+    for folder in folders:
         if not (folder / "env.yaml").is_file():
             continue
         try:
@@ -655,18 +656,23 @@ def private_variables(config: dict | None = None) -> dict[str, str]:
     return found
 
 
-def env_catalogue(config: dict | None = None) -> "list[Environment]":
+def env_catalogue(config: dict | None = None, contract: "ToolkitContract | None" = None) -> "list[Environment]":
     """Every environment a unit may list and use: each the coding pipeline has built or derived
     (``agent_conda_dir()``; the default one among them once :func:`analysis_environment` resolved it),
     externals resolved from the human's ``env_externals`` and bases from ``human_envs``; a build of
-    another definition than the toolkit's ``envs/`` holds now is marked ``superseded`` (D3c)."""
+    another definition than the toolkit's ``envs/`` holds now is marked ``superseded`` (D3c). The
+    toolkit is ``contract`` (a unit's), default the first declared; an environment another
+    declared toolkit defines is that toolkit's units', so it is left out."""
     from auto_research.sandbox.env_build import built_environments
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import environment_names, toolkit, toolkits
 
     config = config if config is not None else _orch_config()
-    # Definitions from the bound toolkit contract, as every other reader takes them.
-    return built_environments(agent_conda_dir(), declared_externals(config), human_environments(config),
-                              definitions=toolkit().root / "envs")
+    contract = contract or toolkit()
+    others = {f"ar-{name}" for other in toolkits() if other.name != contract.name
+              for name in environment_names(other)} - {f"ar-{name}" for name in environment_names(contract)}
+    return [env for env in built_environments(agent_conda_dir(), declared_externals(config),
+                                              human_environments(config), definitions=contract.root / "envs")
+            if env.name not in others]
 
 
 def host_environment() -> "Environment":

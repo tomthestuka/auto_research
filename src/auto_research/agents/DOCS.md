@@ -181,6 +181,9 @@ block: one `- STORE | BUCKET | KEY | VERSION_ID` line each); the reviewer's sect
 start with `## `. Each tool's description lists the role's blocks with one line of meaning each
 (`report_edit.layout`), then the role's own text (`_ANALYST_EVIDENCE` and the figure rule for the
 analysts — `self` for a worker, worker keys for the lead — or the workspace's `edit_description`).
+Every tool description stays within 2048 characters (what an MCP client such as the Claude CLI shows
+of it; stateless review AC): how `old_string` is written rides its argument's description, and a
+lead's tool-brief text and layout ride the `report` argument's (`_with_briefs`).
 
 **The report form and its diagnostics (A1–A4).** One definition, stated in the role prompts, the
 schema field descriptions and the block hints: `summary` a 3–5-sentence briefing; `findings` the
@@ -476,10 +479,13 @@ Anthropic adapter strip thinking from the named message to the end and retry onc
 
 ## Interfaces / Contracts
 Prompt loading:
-- `load_prompt(role, root=None) -> str` loads `prompts/<role>.md` — for a unit role
-  (`UNIT_ROLES`: reviewer, librarian, worker, lead) `prompts/conventions.md` first, then the
-  role's file (`CONVENTIONS_FILENAME`) — strips each, and raises `ValueError` if either references
-  a build-time governance filename.
+- `load_prompt(role, root=None, runtime=None, tools=()) -> str` loads `prompts/<role>.md` — for a unit role
+  (`UNIT_ROLES`: reviewer, librarian, worker, lead) `prompts/conventions.md` first, then, for a unit
+  on another agent runtime than ours (`runtime`, its member's package; ruling (b) 2026-11-22), that
+  runtime's tool-name note `prompts/runtime_<package>.md` when it exists (`runtime_filename`), then
+  the role's file (`CONVENTIONS_FILENAME`) — strips each, and raises `ValueError` if any references
+  a build-time governance filename. `AgentRole.__init__` resolves the model before the prompt, so a
+  unit's default prompt reads its member's runtime (`Unit._default_prompt`).
 - `prompts_dir(root=None) -> Path` returns the prompt directory, allowing tests to
   inject a temporary prompt root.
 - `PROMPT_FILENAMES` maps runtime prompt roles to their Markdown filenames, including
@@ -708,7 +714,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime prompts must not reference.
 - `prompts_dir(root=None)` — returns an injected prompt root or the repository's
   top-level `prompts/` directory.
-- `load_prompt(role, root=None)` — loads and validates one runtime prompt.
+- `load_prompt(role, root=None, runtime=None, tools=())` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`). `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
 - `CallableModel` — protocol for injected model handles in role tests and
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
@@ -825,7 +831,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   names), `PaperDigest(handle, digest)`, `LinkSummary(analysis, summary)`, `CLOSED_LINK_ASK`,
   `OPEN_LINK_ASK`, `fork_call(role, messages, definitions, feedback, *, schema=CompactionSections,
   ask=None, guide=None)` (the seat's model, `tool_choice="none"`, `cache_prefix=True`,
-  `_image_viewers`), `check_sections(role, sections)` (unknown handles marked, numbers outside a
+  `_image_viewers`), `fork_instruction(guide=None, ask=None) -> str` (the message a fork reads after
+  the conversation: the session compactor, the tag index, the ask; `fork_call`'s, and a session
+  runtime's fork's, `units.runtime.session_context`), `check_sections(role, sections)` (unknown handles marked, numbers outside a
   citation noted), `mark_text(role, text)`, `chain_block(role)`, `peer_text(message)`,
   `speaker(message) -> (sender, words) | None`, `seat_timeline(role) -> harness.context.Timeline |
   None`, `seat_links(role) -> list[dict]`, `open_link_record(role, messages, definitions, link) ->
@@ -1041,3 +1049,22 @@ Rulings in force (detail in the body where it states current behaviour):
   own openers accepted (the co-lead reads the worktree's `CLAUDE.md`/`AGENTS.md`).
 - 2026-11-22 — L1d review fixes: a minting `SandboxToolProvider` without an opener is refused at
   construction; its `list_dir` pre-check (`refused`) runs off the loop (`guard_toolkit_call`).
+- 2026-11-22 — Step 3 L1g-a: `SandboxToolProvider` stamps each call's `toolkit_root` from its registry's
+  `root_of(tool)` (the serving toolkit; the shell's, the worker's toolkit) and names its own toolkit(s)
+  in `read_file`'s description (`_toolkit_roots_text`, from the registry's `contracts()`);
+  `ReadOnlyToolProvider` marks every declared toolkit's root among its roots.
+- 2026-11-22 — Step 3 L1g-a (review): `AnalystWorkerAgent.analyze` appends its own registry's tool
+  catalogue to its task (`sandbox.registry.with_catalogue`).
+- 2026-11-22 — L1g-b review: the lead's cycle offers authoring only when its definition (its seat's
+  file) holds the coding pipeline grant (`authoring_possible`).
+- 2026-11-22 — Row CX: `compaction.fork_instruction` (the fork's instruction, shared by `fork_call`
+  and an SDK unit's fork through `units.runtime.session_context`); `fork_call` unchanged.
+- 2026-11-22 — Row AC review: tool descriptions within 2048 characters (`report_edit._OLD_STRING_TEXT`
+  on `old_string`; the brief text and layout on `report`, `_with_briefs`); `load_prompt(..., runtime=)`
+  reads a runtime's tool-name note between the conventions and the role's file; `AgentRole.__init__`
+  sets the model before the prompt.
+- 2026-11-22 — L1g joint re-review: the lead's cycle opening carries the data line "Coding pipeline
+  target toolkit: <name>." when authoring is on; `prompts/analyst_lead.md` says every link commits into it.
+- 2026-11-22 — Row AC re-review item 5: `render_note(text, tools)` and `load_prompt(..., tools=)`: a
+  runtime note's `- [<tool>] ...` lines are kept for a unit holding that tool (`- [any]` when any is).
+- 2026-11-22 — docs review fixes (step 3): `load_prompt(tools=)` and `render_note` in the dictionary.

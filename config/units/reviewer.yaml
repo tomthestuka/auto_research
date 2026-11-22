@@ -8,7 +8,7 @@ validators: [reviewer_turn_problems, turn_brief_problems]
 tool_sets: [read_file, list_dir, web, papers]
 execution: false
 toolkits: []
-coding_pipeline: false
+coding_pipeline: null
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)

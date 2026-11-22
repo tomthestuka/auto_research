@@ -74,7 +74,7 @@ from auto_research.sandbox import returns
 from auto_research.sandbox.registry import manifest_literal, manifest_rebinding
 from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec
 from auto_research.schemas.merge import jobs_pass
-from auto_research.toolkit_contract import toolkit
+from auto_research.toolkit_contract import pipeline_toolkit, shared_folders, toolkits
 
 
 # ----------------------------------------------------------------------------
@@ -105,7 +105,7 @@ def _in_package(rel: str) -> bool:
     """Whether a toolkit-relative path is a top-level package (the toolkit contract's
     ``package_glob``) or inside one. Top-level only: `tools/evil_utils/` lies inside `tools/`, which
     is no package."""
-    return toolkit().is_package(rel.split("/", 1)[0])
+    return pipeline_toolkit().is_package(rel.split("/", 1)[0])
 
 
 #: A software-environment definition file (env plan B3c): ``envs/<name>/<one of its files>``.
@@ -252,7 +252,7 @@ def _touched_packages(worktree: Path, targets: dict[Path, set[int] | None]) -> d
     pkgs: dict[str, Path] = {}
     for path in targets:
         for part in path.relative_to(worktree).parts:
-            if toolkit().is_package(part):
+            if pipeline_toolkit().is_package(part):
                 pkgs.setdefault(part, worktree / part)
                 break
     return pkgs
@@ -844,11 +844,24 @@ def check_structural(
     out.append(CheckResult(
         name="structural.changes_allowed", layer="A", passed=not stray,
         detail="" if not stray else (
-            f"changes outside a package ({toolkit().package_glob}) or an environment definition: "
+            f"changes outside a package ({pipeline_toolkit().package_glob}) or an environment definition: "
             f"{stray}. Toolkit code lives in <package>/{{lib,skills,tests}}; an environment in "
             "envs/<name>/{env.yaml,env.lock,env.pip,activate.sh,boot.py}. Anything else — the "
             "catalog writer, repo-root files, scratch — belongs to the lead: message the lead "
             "(message to='lead') about it."
+        ),
+    ))
+    # (a') toolkits_apart — no package or environment of the change takes a name another declared
+    # toolkit holds: both would be one import name on a unit's PYTHONPATH, and `ar-<name>` is one
+    # prefix for every toolkit (the launch refuses the same, `toolkit_contract.check_toolkit_contract`).
+    target = pipeline_toolkit()
+    shared = shared_folders([target.model_copy(update={"root": worktree}),
+                             *(c for c in toolkits() if c.name != target.name)])
+    out.append(CheckResult(
+        name="structural.toolkits_apart", layer="A", passed=not shared,
+        detail="" if not shared else (
+            f"{'; '.join(shared)}. Each package and envs/<name> of {target.name} takes a name no other "
+            "declared toolkit holds: give yours a name of its own."
         ),
     ))
     out.extend(check_env_definitions(
@@ -891,7 +904,7 @@ def check_structural(
     wrong = [why for pkg_name, pkg_root in packages.items()
              if (pkg_root / "skills" / "__init__.py").is_file()
              for key in _manifest_keys((pkg_root / "skills" / "__init__.py").read_text(encoding="utf-8"))
-             if (why := toolkit().key_problem(key, pkg_name))]
+             if (why := pipeline_toolkit().key_problem(key, pkg_name))]
     out.append(CheckResult(
         name="structural.manifest_keys", layer="A", passed=not wrong,
         detail="" if not wrong else "manifest keys outside the toolkit's naming: " + "; ".join(wrong),
@@ -1089,7 +1102,7 @@ def check_env_definitions(
     # Every package this session works on that names an environment must resolve to a
     # definition: the brief's target package, and every package the changeset touches.
     naming = dict(packages)
-    if target_domain and toolkit().is_package(target_domain) and (worktree / target_domain).is_dir():
+    if target_domain and pipeline_toolkit().is_package(target_domain) and (worktree / target_domain).is_dir():
         naming.setdefault(target_domain, worktree / target_domain)
     from auto_research.sandbox.env_build import _NAME
 
@@ -1120,8 +1133,8 @@ def check_env_definitions(
             # unless a package anywhere in the toolkit still runs in it.
             # A package naming none runs in the toolkit's default environment, as a unit's REPL and
             # shell do: that definition stays.
-            default = toolkit().default_env
-            still = [p for p in toolkit().packages(worktree) if (_package_env(worktree / p) or default) == name]
+            default = pipeline_toolkit().default_env
+            still = [p for p in pipeline_toolkit().packages(worktree) if (_package_env(worktree / p) or default) == name]
             detail = "" if not still else (f"envs/{name} is deleted but {', '.join(still)} still name it "
                                            "in tool_config.yaml: point them at another env, or keep it.")
             if name == default:
@@ -1132,12 +1145,12 @@ def check_env_definitions(
             ))
             continue
         problems = validate(worktree / "envs" / name, base_envs=bases, externals=externals)
-        if name not in {env or toolkit().default_env for env in users.values()}:
+        if name not in {env or pipeline_toolkit().default_env for env in users.values()}:
             problems.append(
                 (f"envs/{name} is the toolkit's default environment, and no touched package runs in it: "
                  "change it together with a package that runs in it (one whose tool_config.yaml names "
                  "no env), so that package's tests run in the changed definition.")
-                if name == toolkit().default_env else
+                if name == pipeline_toolkit().default_env else
                 (f"no touched package names envs/{name}: add `env: {name}` to the tool_config.yaml "
                  "of the package whose tools run in it, so its tests run there.")
             )
@@ -1436,7 +1449,7 @@ async def _default_test_runner(
     from auto_research.store import ci
     from auto_research.toolkit_contract import data_variable
 
-    classes = toolkit().test_classes
+    classes = pipeline_toolkit().test_classes
     # Each data set the host provides, named to the tests (the toolkit's root conftest reads it).
     data = _gate_data()
     data_env = {data_variable(name): str(folder) for name, folder in data.items()}
@@ -2236,7 +2249,7 @@ async def _run_layer_b(
     test_paths)`` call."""
     # The default runner tests a package naming no environment in the default one, judged like any
     # other; an injected runner keeps `None` for it.
-    default = toolkit().default_env if watched is not None else None
+    default = pipeline_toolkit().default_env if watched is not None else None
 
     def runs_in(package: str) -> str | None:
         return _package_env(export / package) or default
@@ -2285,7 +2298,7 @@ def _earlier_tests(export: Path) -> list[str]:
     """The toolkit's test folders, relative to ``export``: every package's ``tests/`` (the toolkit's
     layout). The runner selects their fast tests (the toolkit contract's ``test_classes.fast``) and
     leaves out the change's own test files, which ran already."""
-    return sorted(f"{p}/tests" for p in toolkit().packages(export) if (export / p / "tests").is_dir())
+    return sorted(f"{p}/tests" for p in pipeline_toolkit().packages(export) if (export / p / "tests").is_dir())
 
 
 async def _gate_environment(export: Path, env_id: str) -> tuple[Any | None, str]:

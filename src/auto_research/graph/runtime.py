@@ -35,7 +35,7 @@ from auto_research.retrieval import RetrievalBackend, SqliteRetrievalBackend
 from auto_research.sandbox.mcp_client import MCPToolClient
 from auto_research.sandbox.persistent import PersistentSandbox
 from auto_research.sandbox.registry import ToolkitRegistry
-from auto_research.toolkit_contract import toolkit
+from auto_research.toolkit_contract import toolkit, toolkit_named, toolkits, unit_toolkit
 from auto_research.agents.react import ReadOnlyToolProvider
 from auto_research.provenance import ReceiptStore
 from auto_research.agents.roles import LEAD_KEY, _model_label
@@ -486,10 +486,10 @@ def attach_channel(
 
 @dataclass(frozen=True)
 class SandboxSettings:
-    """Where a worker's REPL and shell come from: the toolkit's default environment.
+    """Where a worker's REPL and shell come from: its toolkit's default environment.
 
-    One definition, because it is resolved from the toolkit contract rather than chosen: a caller
-    outside a full run gets the same environment, catalogue and probe the run path gets.
+    One definition per toolkit, because it is resolved from the toolkit contract rather than chosen:
+    a caller outside a full run gets the same environment, catalogue and probe the run path gets.
     """
 
     environment: Any
@@ -501,17 +501,38 @@ class SandboxSettings:
     """The default environment's ``env.yaml`` probe: the example in ``bash_exec``'s description."""
 
     @classmethod
-    def from_config(cls, orch: dict[str, Any] | None = None) -> "SandboxSettings":
+    def from_config(cls, orch: dict[str, Any] | None = None, contract: Any = None) -> "SandboxSettings":
+        """The settings of ``contract``'s units (a ``ToolkitContract``), default the first declared
+        toolkit's (what ``prepare_run_environments`` returns)."""
         from functools import partial
 
         from auto_research.env import analysis_environment, default_definition, env_catalogue
 
         settings = orch if orch is not None else load_orchestration_config()
         return cls(
-            environment=analysis_environment(settings),
-            catalogue=partial(env_catalogue, settings),
-            probe=default_definition().probe or None,
+            environment=analysis_environment(settings, contract),
+            catalogue=partial(env_catalogue, settings, contract),
+            probe=default_definition(contract).probe or None,
         )
+
+
+def _worker_toolkits(
+    workers: Sequence[WorkerLike], given: "SandboxSettings | None", orch: Mapping[str, Any] | None = None,
+) -> dict[int, tuple[Any, "SandboxSettings"]]:
+    """Each worker's toolkit and the settings its REPL and shell run in, by its index: its
+    definition's toolkit (``toolkit_contract.unit_toolkit``), with ``given`` for the first declared
+    toolkit (the run's prepared settings) and each other toolkit's from the configuration, built
+    once per toolkit."""
+    built: dict[str, SandboxSettings] = {toolkit().name: given} if given is not None else {}
+    out: dict[int, tuple[Any, SandboxSettings]] = {}
+    for index, worker in enumerate(workers):
+        if not isinstance(worker, AnalystWorkerAgent):
+            continue
+        contract = unit_toolkit(worker.definition)
+        if contract.name not in built:
+            built[contract.name] = SandboxSettings.from_config(dict(orch) if orch is not None else None, contract)
+        out[index] = (contract, built[contract.name])
+    return out
 
 
 #: The runs of this process that hold the bound toolkit contract (``bind_run_contract``), by run id.
@@ -546,8 +567,13 @@ def bind_run_contract(orch: dict[str, Any], run_id: str) -> None:
 
 
 def release_run_contract(run_id: str) -> None:
-    """``run_id`` no longer holds the bound contract (its run ended, however it ended)."""
+    """``run_id`` no longer holds the bound contract (its run ended, however it ended); the last run
+    to let go of it unbinds the coding pipeline's target (``toolkit_contract.unbind_pipeline``)."""
+    from auto_research import toolkit_contract
+
     _CONTRACT_RUNS.discard(run_id)
+    if not _CONTRACT_RUNS:
+        toolkit_contract.unbind_pipeline()
 
 
 #: The runs of this process that hold the bound stores (``bind_run_stores``), by run id.
@@ -839,8 +865,179 @@ class RunLaunch:
         await self.end()
 
 
+def _seat_classes(*, reviewer: Any = None, io_agent: Any = None, lead: Any = None,
+                  workers: Sequence[Any] | None = None) -> dict[str, type]:
+    """Each unit seat of the run by instance, as its role class: a seat passed in that is a unit, or one
+    the run builds (``None``; workers: the first ``DEFAULT_WORKER_COUNT`` members of the worker
+    definition's model role, as :func:`default_workers` builds them). A duck-typed fake is left out."""
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.unit import Unit
+
+    if workers is None:
+        count = len(resolve(definition_of(AnalystWorkerAgent.definition_name).model).handles[:DEFAULT_WORKER_COUNT])
+        workers = [None] * count
+    pairs = [("reviewer", reviewer, ReviewerAgent), ("librarian_io", io_agent, LibrarianIOAgent),
+             (LEAD_KEY, lead, AnalystLeadAgent),
+             *((f"analyst_worker_{i}", worker, AnalystWorkerAgent) for i, worker in enumerate(workers))]
+    return {name: (type(seat) if seat is not None else cls) for name, seat, cls in pairs
+            if seat is None or isinstance(seat, Unit)}
+
+
+def _templates(classes: Mapping[str, type]) -> tuple[dict[str, Any], frozenset[str]]:
+    """Each seat's template (its role's definition in ``config/units/``, never what a unit object held
+    in an earlier run) and the seats whose role drives a coding pipeline (the analyst lead's)."""
+    from auto_research.units.definitions import definition_of
+
+    return ({name: definition_of(cls.definition_name) for name, cls in classes.items()},
+            frozenset(name for name, cls in classes.items() if issubclass(cls, AnalystLeadAgent)))
+
+
+async def check_seat_topology(
+    run_id: str,
+    edits: Mapping[str, Mapping[str, Any]] | None,
+    *,
+    resume: bool,
+    monitor: Any,
+    **seats: Any,
+) -> None:
+    """The launch's topology checked before the preflight's paid checks (``run_research``): a resume
+    takes no edits; a resume whose seat files exist reads them against the run's seat record; else
+    each seat's definition with its edits passes what its template passes
+    (``units.seats.seat_definitions``). Nothing is written. ``seats``: ``reviewer``, ``io_agent``,
+    ``lead``, ``workers`` as ``run_research`` holds them. A refusal is recorded on the ledger
+    (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
+    from auto_research import toolkit_contract
+    from auto_research.units.seats import SeatError, pipeline_target, read_seats, seat_definitions, seats_dir
+
+    try:
+        if resume and edits:
+            raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch "
+                            "wrote them; start a new run to change a seat")
+        classes = _seat_classes(**seats)
+        templates, holders = _templates(classes)
+        if resume and seats_dir(run_id).is_dir():
+            definitions = {name: seat.definition for name, seat in read_seats(run_id, classes).items()}
+        else:
+            definitions = seat_definitions(templates, edits, holders=holders, classes=classes)
+        _check_target(run_id, pipeline_target(definitions, holders))
+    except Exception as exc:
+        if monitor is not None:
+            await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
+                                 data={"error": str(exc)})
+        raise
+
+
+async def wire_seat_files(
+    run_id: str,
+    units: Mapping[str, Any],
+    *,
+    edits: Mapping[str, Mapping[str, Any]] | None = None,
+    resume: bool = False,
+    monitor: Any = None,
+) -> dict[str, Any]:
+    """Each unit seat of ``units`` (instance -> seat; a duck-typed fake that is no unit is left out)
+    runs from its own file (CLAUDE.md §9.4, ``units.seats``): seeded from its role's template with its
+    ``edits`` applied and checked as the template is (``seat_definitions``), or, on a ``resume`` whose
+    seat files exist, read back against the run's seat record (a resume takes no edits; one whose
+    launch wrote no seat files seeds them from the templates). Each file's hash is mirrored on the
+    ledger (``unit.seat``); the coding pipeline's target, the lead seat's grant, is bound
+    (``toolkit_contract.bind_pipeline``; another target while another run of this process holds the
+    contract is refused); each seat then runs from its file (:func:`_run_on_seat`). Raises
+    ``units.seats.SeatError`` naming the seat and the field; returns the seats by instance."""
+    from auto_research import toolkit_contract
+    from auto_research.units.seats import (
+        SEAT_EVENT,
+        SeatError,
+        pipeline_target,
+        read_seats,
+        seat_definitions,
+        seats_dir,
+        seed,
+    )
+    from auto_research.units.unit import Unit
+
+    if resume and edits:
+        raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch wrote "
+                        "them; start a new run to change a seat")
+    units = {name: unit for name, unit in units.items() if isinstance(unit, Unit)}
+    templates, holders = _templates({name: type(unit) for name, unit in units.items()})
+    classes = {name: type(unit) for name, unit in units.items()}
+    if resume and seats_dir(run_id).is_dir():
+        seats, how = read_seats(run_id, units), "read"
+        target = pipeline_target({n: s.definition for n, s in seats.items()}, holders)
+        _check_target(run_id, target)
+    else:
+        definitions = seat_definitions(templates, edits, holders=holders, classes=classes)
+        target = pipeline_target(definitions, holders)
+        _check_target(run_id, target)  # before any file is written
+        seats, how = seed(run_id, definitions), "seeded"
+    toolkit_contract.bind_pipeline(target, shared=bool(_CONTRACT_RUNS - {run_id}))
+    for name, seat in seats.items():
+        _run_on_seat(units[name], seat)
+        if monitor is not None:
+            await monitor.record(
+                "run", SEAT_EVENT, level=3, actor=name,
+                summary=f"{name}: seat file {how} ({seat.definition.name}, sha256 {seat.sha256[:12]})",
+                data={"instance": name, "definition": seat.definition.name, "path": str(seat.path),
+                      "sha256": seat.sha256, "how": how},
+            )
+    return seats
+
+
+def _check_target(run_id: str, target: str | None) -> None:
+    """The pipeline target this run would bind, checked against the one another run of this process
+    bound (``toolkit_contract.check_pipeline``); raises ``units.seats.SeatError``."""
+    from auto_research import toolkit_contract
+    from auto_research.units.seats import SeatError
+
+    try:
+        toolkit_contract.check_pipeline(target, shared=bool(_CONTRACT_RUNS - {run_id}))
+    except ValueError as exc:
+        raise SeatError(f"seats: {exc}") from exc
+
+
+def _resumed_pipeline(run_id: str) -> str | None:
+    """The coding pipeline's target of a resumed run, for its authoring-branch heal (which runs before
+    anything is wired): the lead seat's grant as its file holds it, read against the run's seat record;
+    the lead's template when the launch wrote no seat files (the resume seeds them from it); None when
+    the run's lead was no unit (its record names no lead seat)."""
+    import json
+
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.seats import read_seats, record_path, seats_dir
+
+    if not seats_dir(run_id).is_dir():
+        return definition_of(AnalystLeadAgent.definition_name).coding_pipeline
+    try:
+        recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recorded = None  # read_seats refuses it, naming the record
+    if isinstance(recorded, dict) and LEAD_KEY not in recorded:
+        return None
+    return read_seats(run_id, [LEAD_KEY])[LEAD_KEY].definition.coding_pipeline
+
+
+def _run_on_seat(unit: Any, seat: Any) -> None:
+    """``unit`` runs from its seat's file: the seat and its definition set on it, and, when the file
+    names another model role or prompt than the definition the unit was built on, that role's first
+    member (§6) and that prompt file; its prompt is rebuilt too when its runtime or the tools its
+    runtime note names change (another member's ``harness:``, other tool sets)."""
+    from auto_research.units.runtime import runtime_name
+
+    built = unit.definition
+    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution)
+    unit.seat, unit.definition = seat, seat.definition
+    if seat.definition.model != built.model:
+        unit.model = resolve(seat.definition.model).handles[0]
+    # The prompt follows its file, and its runtime note the runtime and the tools the unit holds.
+    if (seat.definition.prompt, runtime_name(unit), seat.definition.tool_sets,
+            seat.definition.execution) != before:
+        unit.prompt = unit._default_prompt()
+
+
 def bind_definition(seat: Any) -> None:
-    """Load a graph seat's unit definition now (``units.unit.Unit.definition``), and build its
+    """Load a graph seat's unit definition now (``units.unit.Unit.definition``: its seat's file once
+    the run wired it, :func:`wire_seat_files`), and build its
     driver (``Unit.driver``, step 3 DR3: its member's runtime), so a definition that does not load
     or a runtime the unit cannot run on fails as the seat is wired, at launch, never at its first
     turn. A duck-typed fake that is no unit is left alone."""
@@ -1033,15 +1230,27 @@ def attach_worker_runtime(
     workers: Sequence[WorkerLike],
     *,
     run_id: str,
-    registry: ToolkitRegistry,
-    toolkit_root: Path,
+    registry: ToolkitRegistry | None = None,
+    toolkit_root: Path | None = None,
     sandbox_settings: SandboxSettings | None = None,
     mcp_client: "UnitProcesses",
     run_control: RunControl | None = None,
     credentials: dict[str, Any] | None = None,
     reconciler: Any | None = None,
+    toolkits_of: Mapping[int, tuple[Any, SandboxSettings]] | None = None,
 ) -> list[PersistentSandbox]:
     """Give each worker the identity, memory, sandbox and registry production gives it.
+
+    Each worker runs its own toolkit (its definition's, ``toolkit_contract.unit_toolkit``): its REPL
+    on that checkout, in that toolkit's default environment (``sandbox_settings`` for the first
+    declared toolkit, as ``prepare_run_environments`` returns them; another toolkit's from the
+    configuration), and its registry serves that toolkit's tools only (one registry per toolkit,
+    shared by the workers on it, each loaded with the workers' shell tools from ``mcp_client``).
+    ``registry`` and ``toolkit_root`` stand one registry and one checkout in for every worker's
+    (a caller driving workers over a fixture checkout), both or neither, so a receipt's root and
+    commit come from one checkout; the run path passes neither. ``toolkits_of``: each worker's
+    toolkit and settings as :func:`_worker_toolkits` gives them (``wire_seats`` computes them once
+    for the shells and the REPLs); absent, computed here.
 
     ``mcp_client`` (required): the workers' processes (:class:`UnitProcesses`, from
     :func:`worker_mcp_client`, or an empty one for workers run without a shell); each worker's REPL
@@ -1060,13 +1269,23 @@ def attach_worker_runtime(
     cannot accidentally build a worker whose REPL is configured differently from production's.
     Each worker's unit definition is loaded first (:func:`bind_definition`).
     """
+    if (registry is None) != (toolkit_root is None):
+        raise ValueError("attach_worker_runtime: pass registry and toolkit_root together (one checkout for "
+                         "a REPL and its receipts), or neither")
     for worker in workers:
         bind_definition(worker)
-    settings = sandbox_settings or SandboxSettings.from_config()
+    if toolkits_of is None:
+        toolkits_of = _worker_toolkits(workers, sandbox_settings)
+    registries: dict[str, ToolkitRegistry] = {}
     sandboxes: list[PersistentSandbox] = []
     for index, worker in enumerate(workers):
         if not isinstance(worker, AnalystWorkerAgent):
             continue
+        contract, settings = toolkits_of[index]
+        if registry is None and contract.name not in registries:
+            registries[contract.name] = ToolkitRegistry(
+                contract, disabled_tools=load_orchestration_config().get("disabled_tools") or [])
+            registries[contract.name].load_mcp(mcp_client)
         key = f"analyst_worker_{index}"
         worker.agent_key = key
         worker.report_dir = agent_dir(run_id, key)
@@ -1074,7 +1293,7 @@ def attach_worker_runtime(
         worker.receipts = ReceiptStore.for_run(run_dir(run_id))
         held = (credentials or {}).get(key)
         sandbox = PersistentSandbox(
-            toolkit_root=toolkit_root,
+            toolkit_root=toolkit_root if toolkit_root is not None else contract.root,
             workdir=worker.report_dir,
             mcp_client=mcp_client.shell(key),
             environment=settings.environment,
@@ -1088,7 +1307,7 @@ def attach_worker_runtime(
         mcp_client.adopt([worker], tmps=(unit_tmp(run_id, key),))
         worker.sandbox = sandbox
         worker.store_records = _store_records(held, reconciler) if held is not None else None
-        worker.registry = registry
+        worker.registry = registry if registry is not None else registries[contract.name]
         sandboxes.append(sandbox)
         if run_control is not None:
             run_control.register_aborter(key, sandbox.abort)
@@ -1116,31 +1335,36 @@ def worker_mcp_client(
     workers: Sequence[WorkerLike],
     *,
     run_id: str,
-    toolkit_root: Path,
+    toolkit_root: Path | None = None,
     sandbox_settings: SandboxSettings | None = None,
+    toolkits_of: Mapping[int, tuple[Any, SandboxSettings]] | None = None,
 ) -> "UnitProcesses":
     """The workers' processes (:class:`UnitProcesses`), unstarted: one shell server (``bash_exec``)
     per worker (step 3, L1c); the caller starts them, loads them into the registry
     (``registry.load_mcp``) and shuts them down. This is each worker's start: its ``/tmp`` is made
     fresh here (:func:`unit_tmp`), before any of its processes runs.
 
-    Each server is the builtin one, inside the jail: the toolkit's default environment, the run
-    folder as its working directory, the worker's reach (``units.resolve_reach``: its own folder
-    written, the rest read) and its unit's ``/tmp``. ``run_research`` builds them here, so a cell
-    driving workers outside a full run gets the same shells rather than none or a copy.
+    Each server is the builtin one, inside the jail: the worker's toolkit's default environment on
+    its toolkit's checkout (as :func:`attach_worker_runtime` gives its REPL; ``toolkit_root`` stands
+    one checkout in for every worker's), the run folder as its working directory, the worker's reach
+    (``units.resolve_reach``: its own folder written, the rest read) and its unit's ``/tmp``.
+    ``run_research`` builds them here, so a cell driving workers outside a full run gets the same
+    shells rather than none or a copy. ``toolkits_of`` as :func:`attach_worker_runtime` takes it.
     """
-    settings = sandbox_settings or SandboxSettings.from_config()
+    if toolkits_of is None:
+        toolkits_of = _worker_toolkits(workers, sandbox_settings)
     shells: dict[str, MCPToolClient] = {}
     tmps: list[Path] = []
     for index, worker in enumerate(workers):
         if not isinstance(worker, AnalystWorkerAgent):
             continue
+        contract, settings = toolkits_of[index]
         key = f"analyst_worker_{index}"
         reach = unit_reach(worker, run_id=run_id, instance=key)
         tmps.append(unit_tmp(run_id, key, fresh=True))
         server = _builtin_server_config(
-            settings.environment, toolkit_root, cwd=run_dir(run_id), probe=settings.probe,
-            reach=reach, tmp=tmps[-1],
+            settings.environment, toolkit_root if toolkit_root is not None else contract.root,
+            cwd=run_dir(run_id), probe=settings.probe, reach=reach, tmp=tmps[-1],
         )
         shells[key] = MCPToolClient(servers=[server])
     return UnitProcesses(shells, tmps)
@@ -1153,20 +1377,24 @@ def report_formats_for(orch: Mapping[str, Any], requested: str | list[str] | Non
 
 
 async def prepare_run_environments(
-    run_id: str, orch: Mapping[str, Any], toolkit_root: Path, monitor: Any,
+    run_id: str, orch: Mapping[str, Any], monitor: Any,
 ) -> tuple[SandboxSettings, Exception | None]:
     """The run's environments before any unit runs: the pipeline's environments reconciled with
-    their definitions (:func:`_reconcile_environments`), the analysis environment the REPL and the
-    shell run in (``SandboxSettings``), and the receipt store stamped with it
-    (:func:`stamp_run_environments`). Returns the settings and the stamp's error, if any, which the
-    caller records once the ledger is open (an unreadable environment leaves receipts unstamped,
-    never the run dead)."""
-    await _reconcile_environments(toolkit_root, monitor)
+    their definitions (:func:`_reconcile_environments`), in every declared toolkit; the analysis
+    environment the REPL and the shell run in (``SandboxSettings``, the first declared toolkit's);
+    and the receipt store stamped with it
+    (:func:`stamp_run_environments`), each other toolkit's analysis environment's lock written beside
+    it. Returns the settings and the stamp's error, if any, which the caller records once the ledger
+    is open (an unreadable environment leaves receipts unstamped, never the run dead)."""
+    for contract in toolkits():
+        await _reconcile_environments(contract.root, monitor)
     settings = SandboxSettings.from_config(dict(orch))
     try:
         # Every receipt names the environment it was produced in (env plan B1): the analysis
         # environment, the same object the REPL and the shell run in.
         stamp_run_environments(run_id, analysis=settings.environment)
+        for contract in toolkits()[1:]:
+            stamp_run_environments(run_id, analysis=SandboxSettings.from_config(dict(orch), contract).environment)
     except Exception as exc:  # noqa: BLE001 — receipts unstamped, never the run dead
         return settings, exc
     return settings, None
@@ -1178,12 +1406,15 @@ def default_consensus(
     run_id: str,
     monitor: Any,
     registry: ToolkitRegistry,
-    toolkit_root: Path,
+    pipeline: str | None,
     human_handler: HumanHandler | None = None,
     run_control: RunControl | None = None,
 ) -> DebateToConverge:
     """The analysis pass production runs: the workers' debate and the lead's cycles, with the lead's
-    coding pipeline on the toolkit's authoring branch (Phase-2 step 7), its caps from ``orch``."""
+    coding pipeline on its target toolkit's authoring branch (Phase-2 step 7; ``pipeline``, the
+    toolkit the seats' grants name: :attr:`RunSeats.pipeline`; None, no coding pipeline), its caps
+    from ``orch``."""
+    target = toolkit_named(pipeline) if pipeline is not None else None
     return DebateToConverge(
         max_rounds=int(orch.get("debate_max_rounds", 3)),
         monitor=monitor,
@@ -1192,9 +1423,9 @@ def default_consensus(
         # Phase-2 step-7 authoring/resume: the lead authors missing capability into
         # the toolkit on its authoring branch, then workers rerun (§9.10).
         tool_author_cap=int(orch.get("tool_author_cap", 3)),
-        toolkit_root=toolkit_root,
+        toolkit_root=target.root if target is not None else None,
         worktree_base=run_dir(run_id) / "authoring",
-        direct_branch=toolkit().authoring_branch,
+        direct_branch=target.authoring_branch if target is not None else None,
         human_handler=human_handler,
         run_control=run_control,
     )
@@ -1272,6 +1503,9 @@ class RunSeats:
     mcp_client: "UnitProcesses | None" = None
     sandboxes: list[PersistentSandbox] = field(default_factory=list)
     router: Any = None
+    #: The toolkit the run's coding pipeline authors into: the one the seats' grants name
+    #: (``coding_pipeline``), or None (``units.seats.pipeline_target``).
+    pipeline: str | None = None
 
     @property
     def all(self) -> tuple[Any, ...]:
@@ -1296,6 +1530,8 @@ async def wire_seats(
     lead: Any = None,
     workers: Sequence[Any] | None = None,
     retrieval: RetrievalBackend | None = None,
+    seat_edits: Mapping[str, Mapping[str, Any]] | None = None,
+    resume: bool = False,
 ) -> RunSeats:
     """Wire the run's graph seats as ``run_research`` runs them, into ``seats``: one function for
     the run path and for anything driving the seats outside the graph (``tests/invariants``), so
@@ -1303,7 +1539,9 @@ async def wire_seats(
 
     A seat passed in is wired as it is; one left out is built from the configuration (the workers:
     the first ``DEFAULT_WORKER_COUNT`` members of ``analyst_worker``, each with ``human_handler``).
-    In order: the run's workspace folders; the librarian, the reviewer and the lead through their
+    In order: each seat's own file, seeded from its definition and ``seat_edits`` (on a ``resume``,
+    read back), and the coding pipeline's target bound from them (:func:`wire_seat_files`); the run's
+    workspace folders; the librarian, the reviewer and the lead through their
     seams (:func:`attach_librarian_runtime`, :func:`attach_reviewer_runtime`, :func:`wire_lead`, the
     lead's store login issued into ``keys``); the monitor and the stop channel on every seat; the
     human's commands (:func:`command_context`) on a connector that takes them; the registry; the
@@ -1335,6 +1573,15 @@ async def wire_seats(
                 except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
                     pass
     seats.workers = workers = list(workers)
+
+    # Every seat runs from its own file (§9.4), before anything reads its definition below.
+    await wire_seat_files(
+        run_id,
+        {"reviewer": reviewer, "librarian_io": io_agent, LEAD_KEY: lead,
+         **{f"analyst_worker_{i}": worker for i, worker in enumerate(workers)}},
+        edits=seat_edits, resume=resume, monitor=monitor,
+    )
+    seats.pipeline = lead.definition.coding_pipeline if isinstance(lead, AnalystLeadAgent) else None
 
     # Per-agent workspace folders.
     analyst_keys = [f"analyst_worker_{i}" for i in range(len(workers))]
@@ -1384,12 +1631,14 @@ async def wire_seats(
         except Exception:  # noqa: BLE001 — commands are optional; never block the run
             pass
 
-    seats.registry = registry = ToolkitRegistry(toolkit_root, disabled_tools=orch.get("disabled_tools") or [])
-    # The workers' shell servers, one per worker over its reach, in the toolkit's default environment
-    # (so bash_exec can import the science stack), indexed into the registry.
-    seats.mcp_client = mcp_client = worker_mcp_client(
-        workers, run_id=run_id, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
-    )
+    # The run's registry over every declared toolkit (the analysis task's tool catalogue); each
+    # worker holds its own toolkit's (``attach_worker_runtime``).
+    seats.registry = registry = ToolkitRegistry(toolkits(), disabled_tools=orch.get("disabled_tools") or [])
+    # The workers' shell servers, one per worker over its reach, in its toolkit's default environment
+    # (so bash_exec can import the science stack), indexed into the registries.
+    # Each worker's toolkit and its settings, once for its shell and its REPL.
+    toolkits_of = _worker_toolkits(workers, sandbox_settings, orch)
+    seats.mcp_client = mcp_client = worker_mcp_client(workers, run_id=run_id, toolkits_of=toolkits_of)
     closing.push_async_callback(_closed, "mcp", mcp_client.shutdown, monitor)  # a half-started one too
     await mcp_client.start()
     registry.load_mcp(mcp_client)
@@ -1402,8 +1651,7 @@ async def wire_seats(
         monitor,
     )
     sandboxes = attach_worker_runtime(
-        workers, run_id=run_id, registry=registry, toolkit_root=toolkit_root,
-        sandbox_settings=sandbox_settings, mcp_client=mcp_client, run_control=run_control,
+        workers, run_id=run_id, toolkits_of=toolkits_of, mcp_client=mcp_client, run_control=run_control,
         credentials=unit_keys,
         reconciler=next((run_reconciler(keys, c.store) for c in unit_keys.values()), None),
     )
@@ -1537,7 +1785,7 @@ def _default_graph():
 
     storage = Storage()
     workers = default_workers()
-    registry = ToolkitRegistry(toolkit_root, disabled_tools=disabled_tools)
+    registry = ToolkitRegistry(toolkits(), disabled_tools=disabled_tools)
 
     return build_graph(
         reviewer=ReviewerAgent(),
@@ -1679,6 +1927,7 @@ async def run_research(
     run_id: str | None = None,
     resume: bool = False,
     install_signal_handlers: bool = False,
+    seats: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ResearchRun:
     """Run the graph and return the verdict, final state, and monitor.
 
@@ -1695,6 +1944,13 @@ async def run_research(
 
     ``max_iterations`` and ``debate_max_rounds`` are read from
     ``config/orchestration.yaml`` when not supplied explicitly.
+
+    ``seats`` is the launch's topology (CLAUDE.md §9.4): per seat (``reviewer``, ``librarian_io``,
+    ``analyst_lead``, ``analyst_worker_<n>``), the fields of its definition this run changes, e.g.
+    ``{"analyst_worker_1": {"toolkits": ["other_toolkit"]}}``; a field's value replaces it whole. Each
+    seat runs from its own file under ``runs/<run_id>/seats/`` (:func:`wire_seat_files`); an unknown
+    seat or field, or a value that does not validate or resolve, is refused at launch, before any
+    model call. A resume reads the files its launch wrote and takes no ``seats``.
 
     Missing agent dependencies are constructed from ``config/models.yaml``.
     Local retrieval uses ``SqliteRetrievalBackend`` by default (no LLM call).
@@ -1730,7 +1986,12 @@ async def run_research(
     if resume:
         from auto_research.sandbox.merge_flow import heal_toolkit_branch_if_dirty
 
-        heal_result = heal_toolkit_branch_if_dirty(run_dir(run_id))
+        # The branch the run's coding pipeline authored on: its target, as the lead's seat file names it.
+        target = _resumed_pipeline(run_id)
+        if target is not None:
+            contract = toolkit_named(target)
+            heal_result = heal_toolkit_branch_if_dirty(run_dir(run_id), root=contract.root,
+                                                       branch=contract.authoring_branch)
 
     # The monitor is built BEFORE the preflight so the launch checklist lands in the run
     # ledger ([J1]a): previously preflight ran first and printed only to stdout, so a detached
@@ -1780,6 +2041,9 @@ async def run_research(
         orch = await launch.start()
         if resume:
             await _check_resumed_toolkits(run_id, run_monitor)
+        # The topology (each seat's file, §9.4), before the preflight's paid checks: a refusal spends nothing.
+        await check_seat_topology(run_id, seats, resume=resume, monitor=run_monitor, reviewer=reviewer,
+                                  io_agent=io_agent, lead=lead, workers=workers)
         await run_preflight(human_handler=human_handler, monitor=run_monitor)
     except BaseException:
         await launch.end()
@@ -1798,7 +2062,7 @@ async def run_research(
     _restore_signals = None
     # The seats and what serves them, filled in as they are wired: a stop during the setup finds
     # the shells and the REPLs already started (D1e).
-    seats = RunSeats()
+    wired = RunSeats()
     held = contextlib.AsyncExitStack()  # the checkpointer, open until the run returns
     started = False  # `run.start` recorded: a failure from here on is the run's `run.error` (D1e)
     try:
@@ -1806,7 +2070,7 @@ async def run_research(
             max_iterations = int(orch.get("max_iterations", 3))
         tool_retry_cap = int(orch.get("tool_retry_cap", 3))
         toolkit_root = toolkit().root  # the process's bound toolkit contract, validated by the launch preflight
-        sandbox_settings, env_error = await prepare_run_environments(run_id, orch, toolkit_root, run_monitor)
+        sandbox_settings, env_error = await prepare_run_environments(run_id, orch, run_monitor)
         resolved_formats = report_formats_for(orch, report_formats)
 
         # Run-wide control (HITL /steer, /stop). Threaded onto every role + the consensus strategy;
@@ -1821,16 +2085,16 @@ async def run_research(
         # Every graph seat, wired as one function wires them for the run path and for the drivers
         # that run seats outside the graph; what it starts is closed by `setup` if a later step fails.
         await wire_seats(
-            seats, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
+            wired, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
             run_control=run_control, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
             closing=setup, human_handler=human_handler, reviewer=reviewer, io_agent=io_agent,
-            lead=lead, workers=workers, retrieval=retrieval,
+            lead=lead, workers=workers, retrieval=retrieval, seat_edits=seats, resume=resume,
         )
-        reviewer, io_agent, lead, workers = seats.reviewer, seats.io_agent, seats.lead, seats.workers
-        retrieval, registry = seats.retrieval, seats.registry
+        reviewer, io_agent, lead, workers = wired.reviewer, wired.io_agent, wired.lead, wired.workers
+        retrieval, registry = wired.retrieval, wired.registry
         if consensus is None:
             consensus = default_consensus(
-                orch, run_id=run_id, monitor=run_monitor, registry=registry, toolkit_root=toolkit_root,
+                orch, run_id=run_id, monitor=run_monitor, registry=registry, pipeline=wired.pipeline,
                 human_handler=human_handler, run_control=run_control,
             )
 
@@ -1858,7 +2122,7 @@ async def run_research(
             )
 
         # Start all sandboxes before the graph runs
-        await start_seat_backends(seats)
+        await start_seat_backends(wired)
 
         # Durable resume (§12): compile the graph with a per-run sqlite checkpointer keyed by
         # run_id (thread_id). LangGraph snapshots ResearchState after every node; durability="sync"
@@ -1916,7 +2180,7 @@ async def run_research(
             try:
                 await _closed("checkpointer", held.aclose, run_monitor)
                 await _interrupt_cleanup(
-                    run_control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client,
+                    run_control, sandboxes=wired.sandboxes, mcp_client=wired.mcp_client,
                     human_handler=human_handler, monitor=run_monitor, outer_pending=outer_pending,
                 )
             finally:
@@ -1991,8 +2255,8 @@ async def run_research(
                 cleaned = True
                 await _interrupt_cleanup(
                     run_control,
-                    sandboxes=seats.sandboxes,
-                    mcp_client=seats.mcp_client,
+                    sandboxes=wired.sandboxes,
+                    mcp_client=wired.mcp_client,
                     human_handler=human_handler,
                     monitor=run_monitor,
                     fatal=fatal,
@@ -2016,8 +2280,8 @@ async def run_research(
             cleaned = True  # first: an outer cancel the cleanup re-raises skips the `finally` teardown
             await _interrupt_cleanup(
                 run_control,
-                sandboxes=seats.sandboxes,
-                mcp_client=seats.mcp_client,
+                sandboxes=wired.sandboxes,
+                mcp_client=wired.mcp_client,
                 human_handler=human_handler,
                 monitor=run_monitor,
                 outer_pending=outer_pending,
@@ -2051,7 +2315,7 @@ async def run_research(
             if not cleaned:
                 # A stop's cleanup already did all of this, bounded and recorded, and is not repeated.
                 await end_run(
-                    run_control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client,
+                    run_control, sandboxes=wired.sandboxes, mcp_client=wired.mcp_client,
                     launch=launch, human_handler=human_handler, monitor=run_monitor,
                 )
     finally:

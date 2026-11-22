@@ -32,6 +32,7 @@ from auto_research.agents.roles import (
     StatusMonitorAgent,
 )
 from auto_research.units import Unit
+from auto_research.units.seats import seed
 from tests.invariants.drivers import open_run
 
 
@@ -64,8 +65,10 @@ def test_a_tool_the_definition_does_not_grant_is_refused_before_any_model_call(t
         async with open_run(tmp_path) as run:
             seat = run.seats[role]
             definition = seat.definition
-            seat.definition = definition.model_copy(
+            # The seat's file, as the runtime writes it (§9.4): the next fresh turn runs on it.
+            withheld_from = definition.model_copy(
                 update={"tool_sets": tuple(s for s in definition.tool_sets if s != withheld)})
+            seat.seat = seed(run.run_id, {seat.seat.instance: withheld_from})[seat.seat.instance]
             return await run.turn(role, [])
 
     result = asyncio.run(go())

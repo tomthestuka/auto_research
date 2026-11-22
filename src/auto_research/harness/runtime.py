@@ -17,8 +17,11 @@ driver (``harness.driven.DrivenTurn``), which reads the runtime through this con
   driver's ``stop_decision`` there); ``keeps_unsampled`` whether a steer no model request read stays
   in the runtime's history (Codex: yes, spike P3).
 
-Session-level calls (``start``, ``transcript``, ``fork``, ``reseed``, ``close``) are part of the
-contract for the unit's driver (``units.runtime``, DR3) and for context compaction (row CX).
+Session-level calls (``start``, ``fork``, ``reseed``, ``close``) are part of the contract for the
+unit's driver (``units.runtime``, DR3) and for context compaction (row CX: the record is built from
+the driver's shadow transcript, the sections from :meth:`Runtime.fork`). A runtime that compacts on
+its own past some prompt size names it in ``compacts_at`` (tokens; absent or ``None``: never), so
+our forced trigger fires below it.
 
 Guard-free like the rest of the harness: the unit's tool boundary (the door, ``guard.server``) is
 the runtime's to call, never this package's. The SDK's own tool calls are logs (ruling R3): the
@@ -32,13 +35,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Union
 
-from auto_research.models.types import ModelMessage, ModelResponse, StopClass
+from auto_research.models.types import ModelMessage, ModelResponse, ModelUsage, StopClass
 
 #: Ledger kinds (``<role>.<action>.<kind>``, level 7) of a call to one of the runtime's own tools
 #: (read, edit, web, shell; ruling R3) and of its result: logs, never receipts. Data:
 #: ``iteration``, ``tool``, ``tool_call_id``, ``args`` (JSON) / ``is_error``, ``chars``, ``text``.
 RUNTIME_TOOL_CALL_EVENT = "runtime_tool_call"
 RUNTIME_TOOL_RESULT_EVENT = "runtime_tool_result"
+
+
+#: How long a compaction fork (``Runtime.fork``) may take before it raises (the record is then
+#: written by code alone, row CX).
+FORK_TIMEOUT_S = 600.0
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,14 @@ class ToolResult:
     is_error: bool = False
     figures: Sequence[Any] = field(default_factory=tuple)
     documents: Sequence[Any] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class Usage:
+    """The usage of the runtime's latest :class:`Request`, reported only after it was emitted
+    (Codex emits a request at its call's start and reports its usage once the call ran)."""
+
+    usage: ModelUsage
 
 
 @dataclass(frozen=True)
@@ -90,7 +106,7 @@ class Failed:
     provider: str | None = None
 
 
-RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed]
+RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed, Usage]
 
 
 class Runtime(Protocol):
@@ -121,20 +137,23 @@ class Runtime(Protocol):
     async def next_event(self) -> RuntimeEvent:
         """The session's next event; a cancelled call loses no event."""
 
-    async def transcript(self) -> list:
-        """The session's conversation in neutral messages (row CX)."""
+    async def fork(self, instruction: str, schema: type) -> dict | None:
+        """A structured answer (``schema``, a Pydantic model) from a fork of the idle session: the
+        session's own model over its conversation as it stands plus ``instruction``, running no
+        tool; the session itself is left unchanged (row CX: the compaction's sections). ``None``
+        when the fork gave no structured answer (it is asked once more); a provider or transport
+        failure, or no answer within :data:`FORK_TIMEOUT_S`, raises."""
 
-    async def fork(self, instruction: str, schema: dict) -> dict:
-        """A structured answer from a fork of the session (row CX)."""
-
-    async def reseed(self, messages: list) -> None:
-        """Restart the session seeded with ``messages`` (row CX)."""
+    async def reseed(self, history: list) -> None:
+        """Restart the idle session on a fresh conversation: ``history`` (neutral messages, no
+        system message: the session keeps its prompt) goes before the next :meth:`send`, as a new
+        session's ``SessionSpec.history`` does. ``requests`` keeps counting (row CX)."""
 
     async def close(self) -> None:
         """Take the session down, its process tree with it; idempotent."""
 
 
 __all__ = [
-    "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
-    "RuntimeEvent", "Stopped", "TextSampled", "ToolResult",
+    "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
+    "RuntimeEvent", "Stopped", "TextSampled", "ToolResult", "Usage",
 ]

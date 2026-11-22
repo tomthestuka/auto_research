@@ -88,8 +88,9 @@ the published artifact paths and handles (`report_artifacts`).
   report_formats=None, checkpointer=None) -> CompiledStateGraph` —
   pure constructor.  `retrieval` defaults to `SqliteRetrievalBackend()`.
   `consensus` defaults to `DebateToConverge(max_rounds=max_iterations, monitor=monitor, registry=registry)`.
-  `registry` defaults to `ToolkitRegistry(toolkit().root)` (the toolkit contract) and is
-  used for tool catalogue injection into task instructions.
+  `registry` defaults to `ToolkitRegistry(toolkits())` (every declared toolkit), the default
+  consensus's (its reload and the lead's catalogue); the analysis task names no tools (each worker
+  adds its own toolkit's catalogue at its turn).
   Raises `ValueError` if `max_iterations < 1`. Reads no environment at import.
   The workers' environment, `tool_retry_cap`, and the toolkit root are no longer
   `build_graph()` parameters — they are consumed when constructing `PersistentSandbox`
@@ -99,7 +100,7 @@ the published artifact paths and handles (`report_artifacts`).
   monitor=None, monitor_jsonl=None) -> ReviewerReport` — compatibility entry.
   Runs `run_research()` and returns only the reviewer's last report.
 - `async run_research(request, *, ..., chatter=10, monitor=None, monitor_jsonl=None,
-  report_formats=None, human_handler=None, human_channel=None, run_id=None, resume=False) -> ResearchRun` — high-level
+  report_formats=None, human_handler=None, human_channel=None, run_id=None, resume=False, seats=None) -> ResearchRun` — high-level
   monitored entry. Resolves the raise-to-human channel (`hitl.resolve_handler` — explicit
   `human_handler` → `human_channel` → auto-detect TTY/library), builds the `RunMonitor`, then
   `await run_preflight(human_handler=…, monitor=…)` (the launch-time checklist: `.env` +
@@ -109,6 +110,13 @@ the published artifact paths and handles (`report_artifacts`).
   check lands in the run ledger as `preflight.<name>` — otherwise the launch state existed only
   as terminal scrollback that a detached or notebook run never sees, and a preflight failure
   produced no run artifact at all ([J1]a).
+  `seats` is the launch's topology (CLAUDE.md §9.4): `{instance: {field: value}}`, the fields of each
+  seat's definition this run changes (a value replaces the field whole), passed to `wire_seats` as
+  `seat_edits`; an unknown seat or field, or a value that does not validate or resolve (a toolkit or
+  pipeline target the contract does not declare, a report the role cannot file), is refused there,
+  before the preflight runs (`check_seat_topology`, recorded `unit.seat.refused`), so a bad topology
+  spends nothing. A resume reads the seat files its launch wrote and refuses `seats`; its
+  authoring-branch heal runs on the target the lead's seat file names (`_resumed_pipeline`).
   It also installs the run's **cost meter** (`observability.install_cost_meter`) before any model
   client exists and pins the monitor's `run_id` to the run's, so every ledger line carries the
   accumulated spend and names the run dir it belongs to; and it records a final `run.summary`
@@ -305,10 +313,14 @@ the published artifact paths and handles (`report_artifacts`).
   (`host_environment`) with its lock written (`fingerprint_and_lock` into `env_lock_dir`); with
   `analysis` (an `Environment`), its lock is written too. Returns the fingerprint; raises when an
   environment cannot be read (`run_research` records `env.fingerprint.error` and runs on).
-- `SandboxSettings(environment, catalogue=None, probe=None)`; `.from_config(orch=None)` — the
-  toolkit's default environment (`env.analysis_environment`), the environments a unit may list
-  (`env_catalogue`) and the default environment's `env.yaml` probe (the `bash_exec` description's
-  example). One definition: the REPL and the shell of every caller come from it.
+- `SandboxSettings(environment, catalogue=None, probe=None)`; `.from_config(orch=None, contract=None)`
+  — a toolkit's (`contract`, default the first declared) default environment
+  (`env.analysis_environment`), the environments a unit on it may list (`env_catalogue`) and the
+  default environment's `env.yaml` probe (the `bash_exec` description's example). One definition per
+  toolkit: the REPL and the shell of every caller on that toolkit come from it.
+  `_worker_toolkits(workers, given, orch=None)` — each worker's toolkit (`toolkit_contract.unit_toolkit`
+  of its definition) and settings by index: `given` for the first declared toolkit, another's from the
+  configuration, built once per toolkit.
 - `bind_run_stores(orch, run_id)` / `release_run_stores(run_id)` — the same for the `stores:` block
   (`store.config.bind`): bound before the preflight from the configuration the run read once, held for
   the run; a run declaring other stores (or an invalid block) while one holds them is refused; with none
@@ -343,13 +355,17 @@ the published artifact paths and handles (`report_artifacts`).
   `tests/live_store.run_stores`, `require_store`).
 - `async wire_seats(seats: RunSeats, *, run_id, orch, keys, monitor, run_control, toolkit_root,
   sandbox_settings, closing, human_handler=None, reviewer=None, io_agent=None, lead=None, workers=None,
-  retrieval=None) -> RunSeats` — every graph seat wired as `run_research` wires it (Phase 3 step 1
+  retrieval=None, seat_edits=None, resume=False) -> RunSeats` — every graph seat wired as `run_research` wires it (Phase 3 step 1
   C3), one function for the run path and for `tests/invariants/drivers.py`: a seat left out is built
-  from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members); the run's
+  from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members); each seat's own
+  file seeded with `seat_edits` (on a `resume`, read back) and the pipeline target bound
+  (`wire_seat_files`, `RunSeats.pipeline`); the run's
   workspace folders; `attach_librarian_runtime`, `attach_reviewer_runtime`, `wire_lead`; monitor and
   stop channel on every seat; the human's commands (`command_context`) on a connector with
-  `attach_commands`; the registry; the workers' shell servers, one per worker (`worker_mcp_client`,
-  started, loaded); the workers' store keys, REPLs and openers (`attach_worker_runtime`); every
+  `attach_commands`; the run's registry over every declared toolkit (`RunSeats.registry`: the
+  analysis task's catalogue); the workers' shell servers, one per worker on its own toolkit
+  (`worker_mcp_client`, started, loaded); the workers' store keys, REPLs, openers and per-toolkit
+  registries (`attach_worker_runtime`); every
   seat's opener handed to the units' processes (`UnitProcesses.adopt`); the quick channel
   (`attach_channel`); each starting unit opened on the ledger (`open_unit_instances`). `seats` is
   filled as it goes, so a stop landing part-way finds the started shells and REPLs. `closing` receives
@@ -357,7 +373,7 @@ the published artifact paths and handles (`report_artifacts`).
   drops it and ends the run with `end_run` or a stop's cleanup.
 - `RunSeats` — `reviewer`, `io_agent`, `lead`, `workers`, `retrieval`, `registry`, `mcp_client`
   (the units' processes, `UnitProcesses`; the name is the shell client's it replaced, which the
-  teardowns close), `sandboxes`, `router`; `all` = the reviewer, the librarian, the lead, then the
+  teardowns close), `sandboxes`, `router`, `pipeline` (the lead seat's grant, or None); `all` = the reviewer, the librarian, the lead, then the
   workers.
 - `UnitProcesses(shells=None, tmps=())` — the run's per-unit processes (step 3, L1c): `shells`
   (instance → its `MCPToolClient`, one per executing unit, from `worker_mcp_client`), `openers` and
@@ -385,13 +401,15 @@ the published artifact paths and handles (`report_artifacts`).
   is kept); `tmp` the unit's `/tmp` (a worker's `unit_tmp`) or `None` (the reviewer's, the lead's: an
   empty one of its own, made at its start, removed at its close). It reads only the reach. None for a
   unit that reads nothing (the librarian) or a fake.
-- `async prepare_run_environments(run_id, orch, toolkit_root, monitor) -> (SandboxSettings,
-  Exception | None)` — the environments reconciled (`_reconcile_environments`), the analysis
-  settings, the store stamped (`stamp_run_environments`); the stamp's error is returned for the caller
+- `async prepare_run_environments(run_id, orch, monitor) -> (SandboxSettings,
+  Exception | None)` — the environments reconciled (`_reconcile_environments`, in every declared
+  toolkit), the first declared toolkit's analysis settings, the store stamped
+  (`stamp_run_environments`; each other toolkit's analysis environment's lock written too); the stamp's error is returned for the caller
   to record once the ledger is open (`run_research`) or to raise (the drivers).
-- `default_consensus(orch, *, run_id, monitor, registry, toolkit_root, human_handler=None,
+- `default_consensus(orch, *, run_id, monitor, registry, pipeline, human_handler=None,
   run_control=None) -> DebateToConverge` — the analysis pass production runs (caps from `orch`, the
-  lead's pipeline on the contract's authoring branch, worktrees under `<run>/authoring`).
+  lead's pipeline on its target toolkit's root and authoring branch, `pipeline` = `RunSeats.pipeline`,
+  None for no pipeline; worktrees under `<run>/authoring`).
 - `command_context(run_control, *, reviewer, io_agent, lead, workers, monitor, run_id)` — the
   human's slash-command context (`hitl.commands.CommandContext`: roster, ledger, status model,
   stop channel); the drivers send `/stop` through `dispatch_command` with it.
@@ -410,7 +428,25 @@ the published artifact paths and handles (`report_artifacts`).
   each unit's `/tmp`: `UnitProcesses.shutdown`, the "MCP closed" step of a stop's cleanup too), the
   store keys, the human channel.
 - `report_formats_for(orch, requested=None) -> list[str]` — the run's report formats, validated.
-- `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none:
+- `async check_seat_topology(run_id, edits, *, resume, monitor, reviewer=None, io_agent=None, lead=None,
+  workers=None)` — the launch's topology checked before the preflight: a resume takes no edits, a
+  resume whose seat files exist reads them against the run's seat record, else
+  `units.seats.seat_definitions` over each seat's template and edits; writes nothing; a refusal is
+  recorded (`unit.seat.refused`, level 1) and raised (`SeatError`). `_seat_classes(...)` (each unit seat
+  as its role class; the default workers counted as `default_workers` builds them) and `_templates`
+  (each seat's role template; the holders: lead-class seats) serve it and `wire_seat_files`; both
+  check the target against another run's (`_check_target`) before anything is written.
+- `async wire_seat_files(run_id, units, *, edits=None, resume=False, monitor=None) -> {instance: Seat}`
+  — each unit seat of `units` runs from its own file (`units.seats`): seeded from its role's template
+  with its `edits` (checked by `seat_definitions`), or on a `resume` whose files exist read back against
+  the run's seat record (edits refused in every branch; a resume whose launch wrote no files seeds them
+  from the templates); each hash mirrored on the ledger (`unit.seat`); the lead seat's grant bound as
+  the pipeline target (`bind_pipeline(shared=)`: another target while another run of the process holds
+  the contract is refused); each seat set on its unit (`_run_on_seat`: `seat`, `definition`, and a model
+  role or prompt the file changes against what the unit ran on: that role's first member, §6, and that
+  prompt). `_resumed_pipeline(run_id)` — the target a resume heals: the lead seat file's grant, read
+  against the record; the lead template's for a run without seat files.
+- `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none (each then runs from its seat file, `wire_seat_files`):
   one per member of the model role the worker's definition names, the first `DEFAULT_WORKER_COUNT`,
   each holding that definition (`wire_seats`, `_default_graph`).
 - `async end_units(run_control, monitor, reason)` — the resumed seats cancelled (bounded), then every
@@ -445,7 +481,8 @@ the published artifact paths and handles (`report_artifacts`).
 - `bind_run_contract(orch, run_id)` / `release_run_contract(run_id)` — binds the process to `orch`'s
   toolkit contract (`toolkit_contract.bind`) and holds it for the run; `run_research` binds with the
   configuration it read once, before its preflight, and releases when it ends however it ends, so
-  every reader (`toolkit()`) sees the contract the run was launched with. While a run of the process
+  every reader (`toolkit()`) sees the contract the run was launched with; the last run to release it
+  unbinds the coding pipeline's target (`toolkit_contract.unbind_pipeline`). While a run of the process
   holds it, a run whose configuration declares another contract (or an invalid block) is refused; a
   run with the same contract shares it; once none holds it, a later run binds its own configuration's
   whole contract. With none holding it, an invalid block binds nothing; the preflight's contract
@@ -463,9 +500,10 @@ the published artifact paths and handles (`report_artifacts`).
   imports; else the shell's own home (logged), never the unit's shared `/tmp`. Never an in-tree
   `__pycache__`. The commands `bash_exec` runs keep a writable prefix in that home
   (`builtin_server.COMMAND_PYCACHE`).
-- `worker_mcp_client(workers, *, run_id, toolkit_root, sandbox_settings=None)
+- `worker_mcp_client(workers, *, run_id, toolkit_root=None, sandbox_settings=None)
   -> UnitProcesses` — the workers' processes, unstarted: one shell server (`bash_exec`) per
-  `AnalystWorkerAgent` (`_builtin_server_config` in the toolkit's default environment, inside the
+  `AnalystWorkerAgent` (`_builtin_server_config` on the worker's toolkit's checkout, in that toolkit's
+  default environment, `_worker_toolkits`; `toolkit_root` stands one checkout in for all, inside the
   jail, the run folder as its cwd, over the worker's reach: its own folder written, the rest read)
   with the worker's `/tmp`, made fresh here (the worker's start). Settings default to the configured
   ones. The caller starts them, loads them into the registry and shuts them down; `run_research` and
@@ -493,8 +531,13 @@ the published artifact paths and handles (`report_artifacts`).
   are not among them, they live beside the ledger); `()` for a seat that is no unit.
   `readonly_roots_for` retired (step 3 L1d). `_give_opener(unit, opener)` — sets it on `unit.tools`
   unless they hold one.
-- `attach_worker_runtime(workers, *, run_id, registry, toolkit_root, sandbox_settings=None,
+- `attach_worker_runtime(workers, *, run_id, registry=None, toolkit_root=None, sandbox_settings=None,
   mcp_client, run_control=None, credentials=None, reconciler=None) -> list[PersistentSandbox]` —
+  each worker runs its definition's one toolkit (step 3 L1g-a): its REPL on that checkout in that
+  toolkit's default environment (`_worker_toolkits`), its registry that toolkit's only (one
+  `ToolkitRegistry(contract)` per toolkit, shared by the workers on it, loaded with `mcp_client`'s
+  shell tools); `registry`/`toolkit_root` stand one registry and one checkout in for every worker's
+  (a caller's fixture), the run path passes neither;
   `mcp_client` (a `UnitProcesses`, required) receives each worker's opener and `/tmp`, so its
   `shutdown` ends them whoever made it; gives each `AnalystWorkerAgent` its stable key,
   report directory, one persistent sandbox and the registry, and registers the sandbox's aborter
@@ -507,7 +550,7 @@ the published artifact paths and handles (`report_artifacts`).
   store's buckets for a producer, none for a reader), passed to its `SandboxToolProvider`.
   **Without it a worker has no tool loop**: `analyze()` raises before any model call unless a
   sandbox and a registry are both attached (ruling Q3, 2026-11-21).
-- `bind_definition(seat)` — loads a graph seat's unit definition (`units.unit.Unit.definition`);
+- `bind_definition(seat)` — loads a graph seat's unit definition (`units.unit.Unit.definition`: its seat's file once `wire_seat_files` ran);
   each `attach_*` seam calls it first, so a definition that does not load fails as the seat is
   wired, at launch; a duck-typed fake that is no unit is left alone.
 - `build_graph(..., human_handler=None)` — constructs and compiles the six-node state graph
@@ -590,3 +633,28 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 3 L1d: `readonly_roots_for` retired; the reviewer's and the lead's read tools name
   their resolved reach (`_reach_read`) and read through their opener (`readonly_tools_for(opener=)`,
   `_give_opener`), the opener now made before the tools.
+- 2026-11-22 — Step 3 L1g-b (rulings 2026-11-22: one config file per seat; kind B's target):
+  `run_research(seats=)` (the launch topology) → `wire_seats(seat_edits=, resume=)` →
+  `wire_seat_files` (seed or read each seat's file, `unit.seat` hashes on the ledger, the pipeline
+  target bound, each seat set from its file by `_run_on_seat`); `RunSeats.pipeline`;
+  `default_consensus(pipeline=)` replaces `toolkit_root=`; a resume heals the target's authoring
+  branch; `release_run_contract` unbinds the target. `run_research`'s local `RunSeats` is `wired`.
+- 2026-11-22 — Phase 3 step 3 (L1g-a): several toolkits, per unit. `attach_worker_runtime` and
+  `worker_mcp_client` give each worker its definition's toolkit (REPL, shell, environment, registry;
+  `registry`/`toolkit_root` optional overrides); `SandboxSettings.from_config(orch, contract)`;
+  `wire_seats`'s run registry serves every declared toolkit; `prepare_run_environments` reconciles and
+  locks every toolkit's environments; `build_graph`'s default registry covers every toolkit.
+- 2026-11-22 — Step 3 L1g-a (review): `_build_task` names no tools (each worker adds its own
+  toolkit's catalogue at its turn, the lead the run's); `attach_worker_runtime` refuses `registry`
+  without `toolkit_root` or the reverse; `_worker_toolkits` computed once in `wire_seats` and handed
+  to `worker_mcp_client` and `attach_worker_runtime` (`toolkits_of=`).
+- 2026-11-22 — L1g-b review fixes: `check_seat_topology` before the preflight; `_seat_classes`,
+  `_templates` (seeds from the role's template; holders = the lead's seat); `wire_seat_files` refuses
+  resume edits in every branch, reads against the run's seat record, binds the lead's target (refused
+  when another run holds another); `_resumed_pipeline` replaces `units.seats.written_pipeline`.
+- 2026-11-22 — L1g joint re-review: `prepare_run_environments(run_id, orch, monitor)` (the unused
+  `toolkit_root` dropped; every declared toolkit reconciled); `_check_target` in the topology check and
+  before seeding; seat classes passed to `seat_definitions` (report check).
+- 2026-11-22 — Row AC re-review item 4: `_run_on_seat` rebuilds the unit's prompt when its prompt
+  file, its member's runtime, or the tool sets/execution its runtime note is rendered for change.
+- 2026-11-22 — docs review fixes (step 3): the `command_context`, `open_unit_instances`/`close_unit_instances`, `take_stop`, `end_run`, `report_formats_for` entries restored.

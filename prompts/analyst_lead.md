@@ -152,7 +152,8 @@ chain) carrying those decisions.
 ## Planning the chain
 
 Authoring decision (plan the whole chain): settle the toolkit question by briefing `author_chain`
-with the **full ordered list of tool briefs** the analysis needs. A worker
+with the **full ordered list of tool briefs** the analysis needs. Every link commits into the toolkit
+your turn names as the coding pipeline's target, so brief capabilities for that toolkit's packages. A worker
 surfaces only the **first** gap it hits (it cannot run past a missing step), but you read the
 whole analysis prescription — so plan the **entire dependency chain** up front, not just that
 first gap. Prefer **surfacing existing `lib/` capability** (expose a function that already

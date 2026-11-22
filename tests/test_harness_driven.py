@@ -618,3 +618,86 @@ def test_a_resumes_opening_text_whose_send_fails_is_handed_back():
     with pytest.raises(HarnessFault):
         _run(driven)
     assert source.back == [("wake", False)] and host.named("message") == []
+
+
+# ── row AO review: drains, the caps check, late door results ────────────────────────────────
+
+
+class _FailsOnInterrupt(_Runtime):
+    """A runtime whose interrupted turn ends ``Failed`` (its own cleanup raised), never ``Stopped``."""
+
+    async def _run(self) -> None:
+        while True:
+            await self._settle()
+            if self._stop:
+                self.events.put_nowait(Failed(RuntimeError("cleanup failed")))
+                return
+            item = self.script.pop(0)
+            self.requests += 1
+            calls = [ToolCall(id=f"c{self.requests}_{i}", name=n, arguments=a)
+                     for i, (n, a) in enumerate(item.calls)]
+            self.events.put_nowait(Request(ModelResponse(stop="tool_use", tool_calls=calls)))
+            await self._settle()
+            for call in calls:
+                await self.door(call.name, dict(call.arguments), call.id)
+                await self._settle()
+
+
+def test_a_runtime_that_fails_after_the_interrupt_ends_the_drain():
+    """A cancel interrupts the runtime and reads on to its end: a ``Failed`` ends it as a
+    ``Stopped`` does, at once (it used to wait out ``INTERRUPT_TIMEOUT_S``)."""
+    driven, runtime, _, turn, door = _driven([Calls([(WORK, {})])] * 50, cap=40)
+    failing = _FailsOnInterrupt(list(runtime.script), door)
+    driven.runtime = failing
+
+    async def go():
+        task = asyncio.ensure_future(driven.run())
+        while failing.requests < 2:
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.wait_for(asyncio.shield(task), 5)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(go())
+    assert turn.closed == "stopped" and not driven._in_flight
+
+
+class _ResultsLate(_Runtime):
+    """A runtime whose own tools' results come only after its next request (a call still running
+    when the model is sampled again): the caps check then runs on that next request."""
+
+    async def _run(self) -> None:
+        while self.script:
+            await self._settle()
+            item = self.script.pop(0)
+            self.requests += 1
+            calls = [ToolCall(id=f"c{self.requests}_{i}", name=n, arguments=a)
+                     for i, (n, a) in enumerate(item.calls)]
+            self.events.put_nowait(Request(ModelResponse(stop="tool_use", tool_calls=calls)))
+        self.events.put_nowait(Stopped(stop="end_turn"))
+
+
+def test_the_runtimes_own_call_is_logged_even_when_the_caps_check_ends_the_turn_on_its_request():
+    """The caps check owed since a request runs when the next one arrives, and ends the turn there:
+    the runtime's own call in that request (already running) is still logged."""
+    driven, runtime, host, _, door = _driven([], cap=1, grace=0)
+    driven.runtime = _ResultsLate([Calls([("Bash", {"command": "first"})]),
+                                   Calls([("Bash", {"command": "second"})])], door)
+    with pytest.raises(ReactBudgetExhausted):
+        _run(driven)
+    assert [c["args"] for c in host.named(RUNTIME_TOOL_CALL_EVENT)] == [
+        '{"command": "first"}', '{"command": "second"}']
+
+
+def test_a_late_result_of_an_earlier_call_never_answers_the_current_one():
+    """``door_result``'s fallback by name serves only an id the door minted (the runtime named
+    none); a late result under an id an earlier request issued answers nothing."""
+    from auto_research.models.types import ToolResultPart
+
+    driven, _, _, _, _ = _driven([])
+    driven._issued = {"c1_0", "c2_0"}
+    driven._calls = [ToolCall(id="c2_0", name=READ, arguments={})]
+    driven.door_result("c1_0", READ, ToolOutcome(text="late"))
+    assert driven._results == {}
+    driven.door_result("door_ab12_1", READ, ToolOutcome(text="minted"))
+    assert driven._results == {"c2_0": ToolResultPart(tool_call_id="c2_0", name=READ, content="minted")}

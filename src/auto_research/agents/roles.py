@@ -44,6 +44,7 @@ from auto_research.agents.react import (
     _written_report,
 )
 from auto_research.env import react_grace_rounds
+from auto_research.sandbox.registry import with_catalogue
 from auto_research.agents import loop_hooks
 from auto_research.guard.turn import TurnState
 # The loop's failures, rules and constants live in the harness; their old names here stay.
@@ -186,8 +187,9 @@ class AgentRole:
         monitor: RunMonitor | None = None,
         tools: Any | None = None,
     ):
-        self.prompt = prompt or self._default_prompt()
+        # The model first: a unit's default prompt reads its member's runtime (``Unit._default_prompt``).
         self.model = model or _select_model(model_group or resolve(self._model_role()), model_name)
+        self.prompt = prompt or self._default_prompt()
         self.last_response: ModelResponse | None = None
         self.monitor = monitor
         # Optional ToolProvider for an inner ReAct loop (reviewer/lead read-only,
@@ -1196,6 +1198,7 @@ class AnalystWorkerAgent(Unit):
                 "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
                 "the runtime wires both (graph.runtime.attach_worker_runtime)"
             )
+        task = with_catalogue(task, self.registry)  # its own toolkit's tools, as its registry serves them
         self.last_tool_results = []
         self._figure_catalog.setdefault("self", [])
         payload = {
@@ -1398,7 +1401,8 @@ def _receipt_scope(
     return ScopedLookup(store, own_source=own_source, admitted=cited)
 
 
-def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: int) -> str:
+def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: int,
+                       target: str | None = None) -> str:
     """The one instruction that opens the cycle: what the turn is for, and how it ends.
 
     Short on purpose — each tool's own description says what it needs, which is the channel a
@@ -1431,6 +1435,8 @@ def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: in
             "opens automatically. A link that cannot be made mergeable simply ends and the chain "
             "moves on; you decide when to stop and write your report."
         )
+        if target:
+            lines.append(f"Coding pipeline target toolkit: {target}.")
         from auto_research.sandbox.gate import ci_test_rules
 
         lines.append(ci_test_rules())
@@ -2328,7 +2334,8 @@ class AnalystLeadAgent(Unit):
         task_receipt = _mint_task_input(self.receipts, task)
         workspace = self._make_report_workspace(source_reports)
         authoring_possible = (
-            toolkit_root is not None
+            self.definition.coding_pipeline is not None  # its seat's grant (kind B, §9.7)
+            and toolkit_root is not None
             and author_budget > 0
             and any(r.tool_request is not None for r in reports)
         )
@@ -2343,7 +2350,7 @@ class AnalystLeadAgent(Unit):
             "task": _for_reader(task, self.receipts),
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
-            "your_turn": _cycle_instruction(cycle, reports, rounds_left),
+            "your_turn": _cycle_instruction(cycle, reports, rounds_left, self.definition.coding_pipeline),
         }
         history, history_base = await self._history_seed()
         all_figures, not_attached = self._task_figures(all_figures, continued=bool(history))

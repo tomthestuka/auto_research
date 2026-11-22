@@ -267,6 +267,17 @@ def check_sections(role: Any, sections: Mapping[str, Any]) -> tuple[dict[str, An
     return marked, notes
 
 
+def fork_instruction(guide: str | None = None, ask: str | None = None) -> str:
+    """The message a compaction fork reads after the conversation: ``prompts/session_compactor.md``,
+    then ``guide`` (the tag index code wrote), then ``ask`` (which record is asked for)."""
+    from auto_research.agents.prompts import load_prompt
+
+    instruction = load_prompt("session_compactor")
+    if guide:
+        instruction += "\n\n" + guide
+    return instruction + "\n\n" + (ask or "Write the compaction record now.")
+
+
 async def fork_call(role: Any, messages: Sequence[Any], definitions: Sequence[Any],
                     feedback: str | None, *, schema: type[BaseModel] = CompactionSections,
                     ask: str | None = None, guide: str | None = None) -> Any:
@@ -274,13 +285,9 @@ async def fork_call(role: Any, messages: Sequence[Any], definitions: Sequence[An
     declared and refused (``tool_choice="none"``), ``schema`` through native structured output, the
     cached prefix unchanged. ``guide`` (the tag index code wrote) follows the instruction; ``ask``
     closes it (which record is asked for)."""
-    from auto_research.agents.prompts import load_prompt
     from auto_research.agents.roles import _image_viewers
 
-    instruction = load_prompt("session_compactor")
-    if guide:
-        instruction += "\n\n" + guide
-    instruction += "\n\n" + (ask or "Write the compaction record now.")
+    instruction = fork_instruction(guide, ask)
     # The instruction is the same message on every attempt and a retry's problems follow it, so a
     # retry reads the first attempt's cached prefix whole.
     asked = [*messages, ModelMessage(role="user", content=instruction)]
@@ -922,6 +929,7 @@ __all__ = [
     "context_host",
     "earlier_turns",
     "fork_call",
+    "fork_instruction",
     "has_server_compaction",
     "human_exchange_text",
     "is_discovery_turn",

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from auto_research.schemas.figures import FigureRef
 
@@ -233,9 +234,10 @@ def write_store_env(store_env: dict[str, str] | None, private_dir: Path, *, shel
     return path
 
 
-def analysis_activation_env(orch: dict, *, home: str | None = None) -> dict[str, str]:
-    """The variables the toolkit's default environment's activation (``env.analysis_environment``)
-    sets: sourced by :func:`run_in_environment` inside the analysis jail and read back, without the
+def analysis_activation_env(orch: dict, *, home: str | None = None, contract: Any = None) -> dict[str, str]:
+    """The variables ``contract``'s (a ``ToolkitContract``; default the first declared toolkit's)
+    default environment's activation
+    (``env.analysis_environment``) sets: sourced by :func:`run_in_environment` inside the analysis jail and read back, without the
     launcher's own variables (``HOME``, ``TMPDIR``, ``AR_*``, the toolkit on ``PYTHONPATH``): a
     caller adds its own. What the activation derived from that jail's home (``/home/ar``) is
     rewritten onto ``home``, the home of the jail the caller hands these values to (an author
@@ -244,8 +246,9 @@ def analysis_activation_env(orch: dict, *, home: str | None = None) -> dict[str,
     from auto_research.env import analysis_environment
     from auto_research.toolkit_contract import toolkit
 
-    completed = run_in_environment(analysis_environment(orch), "/usr/bin/env -0",
-                                   toolkit_root=toolkit().root, label="activation", toolkit_on_path=False)
+    contract = contract or toolkit()
+    completed = run_in_environment(analysis_environment(orch, contract), "/usr/bin/env -0",
+                                   toolkit_root=contract.root, label="activation", toolkit_on_path=False)
     if completed.returncode != 0:
         detail = (completed.stderr or "").strip()[-800:]
         raise RuntimeError(f"the default environment's activation failed (exit {completed.returncode}): {detail}")
@@ -265,31 +268,32 @@ def analysis_activation_env(orch: dict, *, home: str | None = None) -> dict[str,
 
 
 def check_analysis_probe() -> None:
-    """Preflight: the toolkit's default environment runs its definition's ``probe`` (one line of
-    Python in ``env.yaml``; none, nothing runs), started as a unit's REPL is
+    """Preflight: each declared toolkit's default environment runs its definition's ``probe`` (one
+    line of Python in ``env.yaml``; none, nothing runs), started as a unit's REPL on that toolkit is
     (:func:`run_in_environment`, inside the jail). A non-zero exit fails the launch with the captured
-    error, which usually names a root the jail does not bind. The definition comes
-    from the process's bound toolkit contract, as every other reader takes it."""
+    error, which usually names a root the jail does not bind. The toolkits are the process's bound
+    contract's, as every other reader takes them."""
     import shlex
 
     from auto_research.env import analysis_environment, default_definition
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import toolkits
 
-    probe = default_definition().probe
-    if not probe:
-        return
-    environment = analysis_environment()
-    command = f"{shlex.quote(str(environment.python))} -c {shlex.quote(probe)}"
-    try:
-        completed = run_in_environment(environment, command, toolkit_root=toolkit().root, label="probe")
-    except Exception as exc:  # noqa: BLE001
-        raise RuntimeError(f"the probe of {environment.name} failed to run: {exc}") from exc
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip()[-800:]
-        hint = (" Inside the OS jail this usually means something the stack needs lies outside "
-                "the configured roots (often a folder whose contents symlink out of it): add that root to "
-                "`agent_fs_readonly`.")
-        raise RuntimeError(f"probe `{probe}` of {environment.name} exited {completed.returncode}:\n{detail}{hint}")
+    for contract in toolkits():
+        probe = default_definition(contract).probe
+        if not probe:
+            continue
+        environment = analysis_environment(contract=contract)
+        command = f"{shlex.quote(str(environment.python))} -c {shlex.quote(probe)}"
+        try:
+            completed = run_in_environment(environment, command, toolkit_root=contract.root, label="probe")
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"the probe of {environment.name} failed to run: {exc}") from exc
+        if completed.returncode != 0:
+            detail = (completed.stderr or completed.stdout or "").strip()[-800:]
+            hint = (" Inside the OS jail this usually means something the stack needs lies outside "
+                    "the configured roots (often a folder whose contents symlink out of it): add that root to "
+                    "`agent_fs_readonly`.")
+            raise RuntimeError(f"probe `{probe}` of {environment.name} exited {completed.returncode}:\n{detail}{hint}")
 
 
 PROTOCOL_KEYS: frozenset[str] = frozenset(

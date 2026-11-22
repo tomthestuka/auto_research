@@ -105,10 +105,10 @@ def store_tools(root: Path) -> StoreTools:
     (``registry.manifest_literal``)."""
     from auto_research.provenance.inputs import declared_kinds
     from auto_research.sandbox.registry import manifest_literal
-    from auto_research.toolkit_contract import toolkit
+    from auto_research.toolkit_contract import pipeline_toolkit
 
     packages, writes, entries = set(), {}, {}
-    for package in toolkit().packages(root):
+    for package in pipeline_toolkit().packages(root):
         path = Path(root) / package / "skills" / "__init__.py"
         try:
             manifest = manifest_literal(path.read_text(encoding="utf-8")) if path.is_file() else None
