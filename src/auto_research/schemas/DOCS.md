@@ -22,6 +22,8 @@ One module per logical message family:
   unreachable).
 - `merge.py` — Phase-2 tool-authoring flow results (gate report, co-lead review,
   `propose_and_pr` outcome).
+- `unit.py` — the unit definition (Phase 3 step 1, C1): the data in `config/units/<name>.yaml`.
+  Imports only pydantic; the names it holds are resolved by `auto_research.units` (its DOCS.md).
 
 **Every field a model fills carries `Field(description=...)`, and that is load-bearing rather than
 tidy.** A `#` comment never reaches the JSON Schema (or tool `input_schema`) the model is given, so
@@ -128,6 +130,10 @@ carried by **reference** (`FigureRef`), never embedded
   partial `edit_report` write is legal; completeness is the librarian's `turn_end`. There is no
   bibliography field: references derive from the cited receipts' `title` + `ids`.
 
+- `UnitDefinition` (`unit.py`, not a message: configuration) is frozen, `extra="forbid"`, every field
+  required but `source`, so a definition naming reach, a spawn grant or environments (steps 3 and 5) is refused.
+  It checks shape only; every name it holds is resolved by `units.definitions.load_definitions`.
+
 ## Dependencies
 - External: `pydantic>=2`.
 - Imported by: every other submodule (this is the protocol).
@@ -211,10 +217,8 @@ carried by **reference** (`FigureRef`), never embedded
   it cites with their ancestors, the handles of the other published files by format, and
   `paper_attributions: list[PaperAttribution(handle, value, locator)]` — every value the report
   attributes to a paper, for a human to verify against the PDF.
-- `ToolKind` — string tool request kind. Core categories include `"bash"`,
-  `"python"`, `"research_toolkit"`, `"observation_db"`, and
-  `"source_archive"`; registered tool names such as
-  `"research_toolkit.xspec_utils"` are also valid.
+- `ToolKind` — a plain string naming the tool a call runs: a harness producer (`mcp.builtin.bash_exec`,
+  …) or a toolkit tool's key `<toolkit>.<package>.<tool>`.
 - `ToolCallRequest(requested_by: str = "analyst_worker", kind: ToolKind,
   purpose: str = "", command: str | None = None, arguments: dict[str, Any] = {},
   working_dir: Path | None = None, timeout_s: int = 300,
@@ -315,50 +319,29 @@ carried by **reference** (`FigureRef`), never embedded
   tool shows the model; `attributed_values` is set by the runtime at filing, never by the model.
 - `attributed_values` uses the shared `artifacts.PaperAttribution(handle, value, locator)` (0f's), the
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
+- `UnitDefinition(name, source: str | None = None, model, prompt, report, validators: tuple[str, ...] (≥1), tool_sets:
+  tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: bool (strict),
+  caps: UnitCaps)` — one unit definition (`config/units/<name>.yaml`); `name` matches
+  `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
+  part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits` requires `execution`. Field meanings
+  and the roles each one separates: `units/DOCS.md`.
+- `UnitCaps(react_loop: str)` — the `orchestration.yaml` key holding the unit's tool budget.
 
 ## Changelog
-Compacted 2026-10-07 and 2026-10-19 (every entry); detail in git history.
-
-- 2026-05-26 -> 2026-06-16 — Pydantic v2 protocol (messages, `FigureRef`/`DocumentRef`, tool envelopes,
-  sandbox results, report + LaTeX). Phase 2: `ToolSpec`/`ValidationDataset`/`ProposedCheck`,
-  `AnalystReport.tool_request`/`status`, `CheckResult`, `GateReport`, `ToolReviewVerdict`,
-  `MergeFlowResult`, `HumanQuery`/`HumanResponse`, `AuthoringDecision`.
-- 2026-06-18 -> 2026-07-14 — `ReviewVerdict.cited_paths`; `AnalystToolRequest` split from `ToolSpec`;
-  `ProposedCheck.params` dropped; `HumanQuery.message` + `headline`; [A8] `AuthoringDecision.tool_specs`;
-  [A12] advisory `ToolSpec.target_domain`/`disposition`; [V-4] `FigureCitation`, `FiguredReport`.
-- 2026-09-02 -> 2026-09-12 — `Field(description=...)` on every model-filled field
-  (`tests/test_schema_descriptions.py`); F9 `AnalystReport.status` `succeeded|failed`, default `failed`;
-  A3 `rework`, `rationale`, `what_to_probe`, `needs_human` (conditions at `turn_end`; `LeadReport` rejected).
-- 2026-09-24 — `Receipt` (`schemas/artifacts.py`, `to_figure_ref`); `LiteratureReport`/`LiteratureFinding`;
-  `ReviewerReport`/`ReviewerSection`/`ReviewerTable`, `ResearchReport` the published envelope; deleted
-  `LatexReport`, `ReviewVerdict`, `ReportSection`, `Reference`. Ruling (papers cited, never text-checked):
-  `PaperAttribution`, `ResearchReport.paper_attributions`, `LiteratureReport.attributed_values`;
-  `AttributedValue` removed.
-- 2026-09-25 — [E11] `HumanAttachment`, `HumanQuery.attachments`/`reply_dir`, `HumanResponse.attachments`/
-  `notes`, `HumanQueryKind` `report`; [R1] `ReviewerReport.assign_to` replaces `needs_more_literature`/
-  `needs_analysis_rework`/`rework`; [R7] `Receipt.arg_numbers` legacy.
-- 2026-10-06 — Env plan B1/B3b: `Receipt.env`, `Receipt.env_untested`.
-- 2026-10-17 — `InputFile.basis` `obsdb`, `Receipt.toolkit_root` (replay step 2); literature and reviewer
-  descriptions follow the librarian's deep-research scope.
-- 2026-10-18 — [A1] report-form field descriptions (`AnalystReport`, `FigureCitation.source`,
-  `FiguredReport.cited_figures`, `LiteratureReport`); `ToolResult` entry drops `memory.md` (B2);
-  [A7] `AnalystReport.summary` defaults to "" (`turn_end` refuses an empty one).
-- 2026-10-26 — `Receipt.returned_sha256` (receipt references, `provenance.refs`): a toolkit
-  tool's returned keys, stored by the runtime beside its result text.
-- 2026-10-27 — `ReviewerSection.body`, `ReviewerTable` and `rows` descriptions: a value a tool
-  returned is written as its reference `{{handle#/key}}`; a built table's numeric cell is a value
-  reference or a paper attribution.
-- 2026-11-03 — Field descriptions (`AnalystReport.findings`, `ReviewerSection.body`) teach the one
-  citing syntax: every number its own citation inside `{{ }}`.
-- 2026-11-04 — A3: `FigureRef.receipt` (the figure's receipt handle, set by `Receipt.to_figure_ref`).
-- 2026-11-04 — `ValidationDataset` (docstring, `synthetic` description): a synthetic input is a marked `synth<YYMMDD>-<hex>` ObsID the coder's tests build in their fixture obs-db (user ruling S1).
-- 2026-11-04 — `ToolSpec.validation_data`: a synthetic ObsID is added beside the required real input; `ValidationDataset.obsid` admits the marked synthetic ObsID; lowercase hex.
-- 2026-11-04 — H2: `InputFile.basis` description: an `obsdb` path is the ObsID's folder, flat or under HEASARC's tree.
-- 2026-11-09 — Phase 3 step 0a W3: `GateJob` and `GateReport.jobs` (the gate as a CI pipeline of required jobs, `pass | fail | skip(reason)`); `layer_a`/`layer_b` kept for their readers.
-- 2026-11-09 — W3 review: `GATE_JOBS`, `jobs_pass`, and the `GateReport` validator tying `passed` to the jobs.
-- 2026-11-09 — W3 re-review: `GateJob` frozen; `GateReport.jobs` a tuple.
-- 2026-11-09 — Phase 3 step 0a W6: `ToolCall.kind` and `ToolSpec.target_domain` descriptions name no toolkit package (`<toolkit>.<package>.<tool>`; a new package named like the existing ones).
-- 2026-11-09 — W6 review: `ToolSpec.validation_data` adds that real data reaches a test through a data set the CI pipeline provides; `proposed_checks` states the grader rule positively.
-- 2026-11-10 — Phase 3 step 0b S5: `StoreObject`; `InputFile` names a file (`path`) or a store object version (`object`, basis `object`), basis `obsdb` retired (not backwards compatible); `Receipt.writes`; `ReceiptFlag` gains `undeclared_write` and `unverified`.
-- 2026-11-10 — Phase 3 step 0b S9: `ValidationDataset` is a record in a store, `{store, bucket, key, version_id}` (all required), replacing `mission`/`obsid`/`synthetic` (not backwards compatible; synthetic data is a store's synthetic bucket). `AnalystToolRequest`/`ToolSpec` field descriptions name records, not ObsIDs.
-- 2026-11-10 — S7 follow-up (ruling B): `GateReport.infrastructure` (`"" | passing | recurring`), set by the gate from its `infrastructure.*` checks; the lead's submit refunds a passing one.
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-05-26 -> 2026-09-25 — the Pydantic v2 protocol (messages, `FigureRef`/`DocumentRef`, tool
+  envelopes, sandbox results); Phase 2's `ToolSpec`, `GateReport`, `ToolReviewVerdict`,
+  `MergeFlowResult`, `HumanQuery`/`HumanResponse`; `Field(description=...)` on every model-filled
+  field; `AnalystReport.status` default `failed` (F9) and the lead's `rework`/`rationale`/
+  `what_to_probe` (A3); `Receipt`, `LiteratureReport`, `ReviewerReport`, `ResearchReport` (2026-09-24;
+  `LatexReport`, `ReviewVerdict`, `ReportSection`, `Reference` deleted; ruling: papers cited, never
+  text-checked: `PaperAttribution`); attachments [E11]; `ReviewerReport.assign_to` [R1].
+- 2026-10-06 -> 2026-11-04 — `Receipt.env`/`env_untested`; replay fields; report-form descriptions
+  (A1, A7: `summary` defaults to ""); `Receipt.returned_sha256`; descriptions teach value references
+  and the one citing syntax; `FigureRef.receipt` (A3).
+- 2026-11-09 -> 2026-11-10 — Phase 3 steps 0a/0b: `GateJob`, `GateReport.jobs` (the CI pipeline);
+  descriptions name no toolkit package; `StoreObject`; `ValidationDataset` as a store record;
+  `GateReport.infrastructure` (ruling B).
+- 2026-11-19 — Phase 3 step 1 C1: `unit.py` (`UnitDefinition`, `UnitCaps`, `NAME_PATTERN`,
+  `SOURCE_PATTERN`), exported from the package; `UnitDefinition.source` (user identity ruling,
+  option A).

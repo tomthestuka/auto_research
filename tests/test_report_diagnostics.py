@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 
+from tests.report_composition import with_report_tools
 from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
     LEAD_REPORT_FIELDS,
@@ -66,7 +67,7 @@ def _worker(tmp_path, n_figures: int = 3):
     ws = ReportWorkspace(
         report_path=tmp_path / "worker.jsonl", report_model=AnalystReport, catalog={"self": figs},
     )
-    return SandboxToolProvider(_StubRegistry(), object(), report_workspace=ws), ws
+    return with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=ws)), ws
 
 
 def _lead(tmp_path, catalog=None, rounds_left=1):
@@ -76,10 +77,10 @@ def _lead(tmp_path, catalog=None, rounds_left=1):
         prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES,
     )
     cycle = LeadCycle(rounds_left=rounds_left)
-    provider = ReadOnlyToolProvider(
+    provider = with_report_tools(ReadOnlyToolProvider(
         roots=[tmp_path], cycle=cycle, report_workspace=ws,
         turn_end_validator=lambda: lead_turn_problems(cycle, ws),
-    )
+    ))
     return provider, ws
 
 

@@ -9,7 +9,7 @@ import os
 import signal
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +131,9 @@ def _builtin_server_config(
 
     **The server runs inside the OS jail** (unconditional, D25), with the same allow-list the REPL
     gets (F20). Its source is passed
-    with ``-c``, as the REPL's is, so the jail never needs to mount this repository to run it.
+    with ``-c``, as the REPL's is, so the jail never needs to mount this repository to run it. Its
+    bytecode prefix is the environment's read-only cache (``envs.bytecode_cache``, made at the
+    first start of the environment's fingerprint), so a start compiles none of its imports.
     """
     import shlex
 
@@ -189,21 +191,30 @@ def _builtin_server_config(
     # The environment's prefix, activation and boot file, read-only (a built prefix and the
     # runtime's activation copies lie under the folders above already).
     own = tuple(str(f) for f in (environment.prefix, environment.activate, environment.boot) if f is not None)
+    # The environment's own modules, compiled once per fingerprint by the runtime
+    # (`envs.bytecode_cache`); the whole cache root read-only, so no folder of it is writable here.
+    from auto_research.env import runtime_data_dir
+    from auto_research.sandbox.envs import bytecode_cache
+
+    cache = bytecode_cache(environment, runtime_data_dir() / "pycache")
     argv = wrap(
         command,
         analysis_policy(
             label="shell", toolkit_root=toolkit_root,
             writable=tuple(str(folder) for folder in writable),
-            readonly=(str(authoring), *(str(folder) for folder in built), *own),
+            readonly=(str(authoring), *(str(folder) for folder in built), *own,
+                      *((str(cache.parent),) if cache else ())),
             tmp=tmp, home=private_tmp("shell-home", scratch),  # this run's own, outside its folder
         ),
     )
     # Its own folder for each declared private variable (F23), in the jail's private /tmp. In a
     # pipeline environment the launcher puts the kept part back after the activation.
     env, _ = private_folders(env, private_variables(), at="/tmp", create=tmp, alone=pipeline)
-    # In-tree `__pycache__` is never read (git ignores it, so nothing judges it): bytecode goes to
-    # the server's private /tmp.
-    env["PYTHONPYCACHEPREFIX"] = "/tmp/ar-pycache"
+    # In-tree `__pycache__` is never read (git ignores it, so nothing judges it): bytecode comes from
+    # the read-only cache, which holds only the environment's own files, so toolkit and worktree code
+    # compiles in memory (a write the read-only folder refuses is skipped by Python). Without a cache,
+    # the server's private /tmp, as before.
+    env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else "/tmp/ar-pycache"
 
     return {
         "name": "builtin",
@@ -245,8 +256,8 @@ def readonly_tools_for(
 
     ``role`` is ``"reviewer"`` or ``"analyst_lead"``, and the two differ deliberately. The lead
     gets the stores' catalogs (``catalog``: store name → the lead's own reader-class login,
-    :func:`issue_unit_keys`) and the budget-free design channel and is denied the paper knowledge
-    base, because it investigates toolkit source and the data rather than literature; the
+    :func:`issue_unit_keys`) and is denied the paper knowledge base (``text_search``), because it
+    investigates toolkit source and the data rather than literature; the
     reviewer is the paper surface and is given no catalog. Getting those flags wrong does not fail
     — it silently measures a role the pipeline does not have.
     """
@@ -664,6 +675,16 @@ class RunLaunch:
         await self.end()
 
 
+def bind_definition(seat: Any) -> None:
+    """Load a graph seat's unit definition now (``units.unit.Unit.definition``), so a definition that
+    does not load fails as the seat is wired, at launch, never at its first turn. A duck-typed fake
+    that is no unit is left alone."""
+    from auto_research.units.unit import Unit
+
+    if isinstance(seat, Unit):
+        seat.definition  # noqa: B018 — loading it is the point; a DefinitionError raises here
+
+
 def attach_reviewer_runtime(
     reviewer: Any,
     *,
@@ -682,8 +703,10 @@ def attach_reviewer_runtime(
     is ``reviewer`` (its address on the quick channel); ``retrieval`` defaults to the knowledge
     base (``SqliteRetrievalBackend()``) and ``web_source`` to ``WebSource()``, as ``run_research``
     passes them. Leaves a pre-wired key and ``tools`` alone and is best-effort for duck-typed fakes.
-    The human reaches the reviewer through the quick channel (:func:`attach_channel`).
+    The human reaches the reviewer through the quick channel (:func:`attach_channel`). Its unit
+    definition is loaded first (:func:`bind_definition`).
     """
+    bind_definition(reviewer)
     try:
         if getattr(reviewer, "agent_key", None) is None:
             reviewer.agent_key = "reviewer"
@@ -722,7 +745,9 @@ def attach_librarian_runtime(
     ONE receipt store, so its paper/web handles share counters with every other role's. The seam a
     live cell driving a real librarian uses, as :func:`attach_lead_runtime` is the lead's; a
     pre-wired field stays. A store that cannot open raises: a swallowed one would leave the
-    librarian minting into a store of its own."""
+    librarian minting into a store of its own. Its unit definition is loaded first
+    (:func:`bind_definition`)."""
+    bind_definition(io_agent)
     store = ReceiptStore.for_run(run_dir(run_id))
     for name, value in (("agent_key", "librarian_io"), ("report_dir", agent_dir(run_id, "librarian_io")),
                         ("receipts", store), ("run_control", run_control)):
@@ -757,8 +782,10 @@ def attach_lead_runtime(
     with no sandbox: *a test below the layer the defects live in measures the test.*
 
     Deliberately mirrors ``run_request``'s order and its best-effort posture, including leaving a
-    pre-wired ``tools`` alone, so routing the run path through this is behaviour-preserving.
+    pre-wired ``tools`` alone, so routing the run path through this is behaviour-preserving. Its
+    unit definition is loaded first (:func:`bind_definition`).
     """
+    bind_definition(lead)
     try:
         lead.agent_key = LEAD_KEY
         lead.report_dir = agent_dir(run_id, "analyst_lead")
@@ -850,7 +877,10 @@ def attach_worker_runtime(
     **Without this a worker has no tool loop at all**, which is the difference between measuring a
     seat and measuring nothing. ``sandbox_settings`` defaults to the configured ones, so a caller
     cannot accidentally build a worker whose REPL is configured differently from production's.
+    Each worker's unit definition is loaded first (:func:`bind_definition`).
     """
+    for worker in workers:
+        bind_definition(worker)
     settings = sandbox_settings or SandboxSettings.from_config()
     sandboxes: list[PersistentSandbox] = []
     for index, worker in enumerate(workers):
@@ -926,6 +956,371 @@ def worker_mcp_client(
     return MCPToolClient(servers=[server])
 
 
+def report_formats_for(orch: Mapping[str, Any], requested: str | list[str] | None = None) -> list[str]:
+    """The run's report formats: ``requested`` when given, else the configuration's
+    ``report_formats`` (default ``jsonl`` and ``tex``), validated."""
+    return _normalize_report_formats(requested, orch.get("report_formats") or ["jsonl", "tex"])
+
+
+async def prepare_run_environments(
+    run_id: str, orch: Mapping[str, Any], toolkit_root: Path, monitor: Any,
+) -> tuple[SandboxSettings, Exception | None]:
+    """The run's environments before any unit runs: the pipeline's environments reconciled with
+    their definitions (:func:`_reconcile_environments`), the analysis environment the REPL and the
+    shell run in (``SandboxSettings``), and the receipt store stamped with it
+    (:func:`stamp_run_environments`). Returns the settings and the stamp's error, if any, which the
+    caller records once the ledger is open (an unreadable environment leaves receipts unstamped,
+    never the run dead)."""
+    await _reconcile_environments(toolkit_root, monitor)
+    settings = SandboxSettings.from_config(dict(orch))
+    try:
+        # Every receipt names the environment it was produced in (env plan B1): the analysis
+        # environment, the same object the REPL and the shell run in.
+        stamp_run_environments(run_id, analysis=settings.environment)
+    except Exception as exc:  # noqa: BLE001 — receipts unstamped, never the run dead
+        return settings, exc
+    return settings, None
+
+
+def default_consensus(
+    orch: Mapping[str, Any],
+    *,
+    run_id: str,
+    monitor: Any,
+    registry: ToolkitRegistry,
+    toolkit_root: Path,
+    human_handler: HumanHandler | None = None,
+    run_control: RunControl | None = None,
+) -> DebateToConverge:
+    """The analysis pass production runs: the workers' debate and the lead's cycles, with the lead's
+    coding pipeline on the toolkit's authoring branch (Phase-2 step 7), its caps from ``orch``."""
+    return DebateToConverge(
+        max_rounds=int(orch.get("debate_max_rounds", 3)),
+        monitor=monitor,
+        registry=registry,
+        tool_retry_cap=int(orch.get("tool_retry_cap", 3)),
+        # Phase-2 step-7 authoring/resume: the lead authors missing capability into
+        # the toolkit on its authoring branch, then workers rerun (§9.10).
+        tool_author_cap=int(orch.get("tool_author_cap", 3)),
+        toolkit_root=toolkit_root,
+        worktree_base=run_dir(run_id) / "authoring",
+        direct_branch=toolkit().authoring_branch,
+        human_handler=human_handler,
+        run_control=run_control,
+    )
+
+
+def command_context(
+    run_control: RunControl,
+    *,
+    reviewer: Any,
+    io_agent: Any,
+    lead: Any,
+    workers: Sequence[Any],
+    monitor: Any,
+    run_id: str,
+) -> Any:
+    """The run-scoped context of the human's slash-commands (``hitl.commands.CommandContext``): the
+    live roster (for ``/help`` and ``/steer`` targeting), the ledger (for ``/status``), a status
+    model and the run's stop channel. ``status_monitor`` is a required role
+    (``models/registry.py``), so it resolves or the run never launched."""
+    from auto_research.hitl.commands import CommandContext, make_status_answer
+
+    def roster() -> list[tuple[str, str, str]]:
+        entries = [
+            ("reviewer", getattr(reviewer, "agent_key", None) or "reviewer",
+             _model_label(reviewer.model) or "?"),
+            ("analyst", getattr(lead, "agent_key", None) or "analyst_lead",
+             _model_label(lead.model) or "?"),
+        ]
+        for i, w in enumerate(workers):
+            entries.append(("analyst", getattr(w, "agent_key", None) or f"analyst_worker_{i}",
+                            _model_label(w.model) or "?"))
+        entries.append(("librarian", getattr(io_agent, "agent_key", None) or "librarian_io",
+                        _model_label(io_agent.model) or "?"))
+        return entries
+
+    jsonl_path = getattr(monitor, "jsonl_path", None)
+    return CommandContext(
+        run_control=run_control,
+        roster=roster,
+        monitor_jsonl_path=jsonl_path,
+        status_answer=make_status_answer(resolve("status_monitor").handles[0], jsonl_path, monitor=monitor),
+        monitor=monitor,  # commands land in the ledger, like every other actor
+        run_id=run_id,  # button payloads carry it, so another run's tap is refused
+    )
+
+
+def default_workers(*, monitor: Any = None, human_handler: HumanHandler | None = None) -> list[Any]:
+    """The run's analyst workers when the caller names none: one per member of the model role the
+    worker's unit definition names (``model``), the first ``DEFAULT_WORKER_COUNT`` of them, each
+    holding that definition and ``human_handler``."""
+    from auto_research.units.definitions import definition_of
+
+    definition = definition_of(AnalystWorkerAgent.definition_name)
+    workers = []
+    for i, handle in enumerate(resolve(definition.model).handles[:DEFAULT_WORKER_COUNT]):
+        worker = AnalystWorkerAgent(model=handle, monitor=monitor, worker_index=i, human_handler=human_handler)
+        worker.definition = definition
+        workers.append(worker)
+    return workers
+
+
+@dataclass
+class RunSeats:
+    """The run's graph seats and what serves them, filled in as :func:`wire_seats` wires them, so a
+    stop that lands part-way finds what was already started (``mcp_client``, ``sandboxes``)."""
+
+    reviewer: Any = None
+    io_agent: Any = None
+    lead: Any = None
+    workers: list[Any] = field(default_factory=list)
+    retrieval: Any = None
+    registry: ToolkitRegistry | None = None
+    mcp_client: MCPToolClient | None = None
+    sandboxes: list[PersistentSandbox] = field(default_factory=list)
+    router: Any = None
+
+    @property
+    def all(self) -> tuple[Any, ...]:
+        """Every graph seat: the reviewer, the librarian, the lead, then the workers."""
+        return (self.reviewer, self.io_agent, self.lead, *self.workers)
+
+
+async def wire_seats(
+    seats: RunSeats,
+    *,
+    run_id: str,
+    orch: Mapping[str, Any],
+    keys: Any,
+    monitor: Any,
+    run_control: RunControl,
+    toolkit_root: Path,
+    sandbox_settings: SandboxSettings,
+    closing: contextlib.AsyncExitStack,
+    human_handler: HumanHandler | None = None,
+    reviewer: Any = None,
+    io_agent: Any = None,
+    lead: Any = None,
+    workers: Sequence[Any] | None = None,
+    retrieval: RetrievalBackend | None = None,
+) -> RunSeats:
+    """Wire the run's graph seats as ``run_research`` runs them, into ``seats``: one function for
+    the run path and for anything driving the seats outside the graph (``tests/invariants``), so
+    neither restates the order.
+
+    A seat passed in is wired as it is; one left out is built from the configuration (the workers:
+    the first ``DEFAULT_WORKER_COUNT`` members of ``analyst_worker``, each with ``human_handler``).
+    In order: the run's workspace folders; the librarian, the reviewer and the lead through their
+    seams (:func:`attach_librarian_runtime`, :func:`attach_reviewer_runtime`, :func:`wire_lead`, the
+    lead's store login issued into ``keys``); the monitor and the stop channel on every seat; the
+    human's commands (:func:`command_context`) on a connector that takes them; the registry; the
+    workers' shell server (:func:`worker_mcp_client`), started and loaded into the registry; the
+    workers' store keys, REPLs and registry (:func:`attach_worker_runtime`); the quick channel
+    (:func:`attach_channel`); and each starting unit opened on the ledger
+    (:func:`open_unit_instances`, §9.7).
+
+    ``closing`` receives what the caller closes if a later setup step fails: the shell server (a
+    half-started one too), each REPL, and the units' ends. Once the run is under way the caller lets
+    go of it and ends the run with :func:`end_run` (or a stop's cleanup).
+    """
+    from auto_research.sources import WebSource
+
+    storage = Storage()
+    seats.reviewer = reviewer = reviewer or ReviewerAgent(monitor=monitor)
+    seats.io_agent = io_agent = io_agent or LibrarianIOAgent(storage=storage, monitor=monitor)
+    seats.retrieval = retrieval = retrieval or SqliteRetrievalBackend(storage)
+    seats.lead = lead = lead or AnalystLeadAgent(monitor=monitor)
+    if workers is None:
+        workers = default_workers(monitor=monitor, human_handler=human_handler)
+    else:
+        # Caller-supplied workers still get the resolved raise-to-human channel.
+        for worker in workers:
+            if getattr(worker, "human_handler", None) is None:
+                try:
+                    worker.human_handler = human_handler
+                except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
+                    pass
+    seats.workers = workers = list(workers)
+
+    # Per-agent workspace folders.
+    analyst_keys = [f"analyst_worker_{i}" for i in range(len(workers))]
+    create_run_workspace(run_id, ["reviewer", "analyst_lead", "librarian_io"] + analyst_keys)
+    attach_librarian_runtime(io_agent, run_id=run_id, run_control=run_control)
+
+    # web_search is on for the reviewer and lead (and workers, wired at the provider) so any role
+    # can confirm an authoritative-doc/science point against a primary source rather than guessing
+    # (their prompts promise it). WebSource's Tavily client is lazy; TAVILY_API_KEY is a launch
+    # preflight requirement, so construction never touches the key here.
+    web_source = WebSource()
+
+    # The reviewer and the analyst lead both browse the whole toolkit read-only: the lead to decide
+    # a tool proposal's disposition (extend a package or author a new one) from its full lib/
+    # source, the reviewer to confirm results came from correctly-parameterised tool calls.
+    # Read-only and path-confined, no shell: the runtime never writes the toolkit (§2).
+    attach_reviewer_runtime(
+        reviewer, run_id=run_id, toolkit_root=toolkit_root, run_control=run_control,
+        retrieval=retrieval, web_source=web_source,
+    )
+    # V-4: a stable key and report folder for the lead, its monitor, its stop channel and its
+    # read-only tools, through the one seam. The lead reads the default store's catalog as itself:
+    # a login of its own, of the role the store's `roles` gives it (S9).
+    await wire_lead(
+        lead, run_id=run_id, toolkit_root=toolkit_root, keys=keys, run_monitor=monitor,
+        run_control=run_control, retrieval=retrieval, web_source=web_source,
+    )
+    _attach_monitor(reviewer, monitor)
+    _attach_monitor(io_agent, monitor)
+    for worker in workers:
+        _attach_monitor(worker, monitor)
+    # HITL /steer, /stop: the workers' stop channel (the reviewer, lead and librarian got theirs
+    # from their seams above). Best-effort so duck-typed fakes are fine.
+    for worker in workers:
+        try:
+            worker.run_control = run_control
+        except Exception:  # noqa: BLE001
+            pass
+
+    # HITL slash-commands (Telegram/Slack): a command-capable connector gets the run-scoped context.
+    # No-op for connectors without attach_commands (cli/whatsapp, none).
+    if hasattr(human_handler, "attach_commands"):
+        context = command_context(run_control, reviewer=reviewer, io_agent=io_agent, lead=lead,
+                                  workers=workers, monitor=monitor, run_id=run_id)
+        try:
+            human_handler.attach_commands(context)
+        except Exception:  # noqa: BLE001 — commands are optional; never block the run
+            pass
+
+    seats.registry = registry = ToolkitRegistry(toolkit_root, disabled_tools=orch.get("disabled_tools") or [])
+    # The workers' shell server, in the toolkit's default environment (so bash_exec can import the
+    # science stack), indexed into the registry.
+    seats.mcp_client = mcp_client = worker_mcp_client(
+        workers, run_id=run_id, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
+    )
+    closing.push_async_callback(_closed, "mcp", mcp_client.shutdown, monitor)  # a half-started one too
+    await mcp_client.start()
+    registry.load_mcp(mcp_client)
+
+    # Each worker's own keys to the store, for its REPLs only (S4: one S3 user and one Postgres login
+    # per unit per run); then identity, memory, one persistent sandbox each and the registry, whose
+    # aborter a /stop fires.
+    unit_keys = await issue_unit_keys(
+        keys, [f"analyst_worker_{i}" for i, w in enumerate(workers) if isinstance(w, AnalystWorkerAgent)],
+        monitor,
+    )
+    sandboxes = attach_worker_runtime(
+        workers, run_id=run_id, registry=registry, toolkit_root=toolkit_root,
+        sandbox_settings=sandbox_settings, mcp_client=mcp_client, run_control=run_control,
+        credentials=unit_keys,
+        reconciler=next((run_reconciler(keys, c.store) for c in unit_keys.values()), None),
+    )
+    for sandbox in sandboxes:
+        seats.sandboxes.append(sandbox)
+        closing.push_async_callback(_closed, "sandbox", sandbox.shutdown, monitor)
+
+    # The quick channel (E12): every graph seat on one router (the co-lead and status monitor never).
+    seats.router = attach_channel(
+        seats.all, run_id=run_id, run_control=run_control, human_handler=human_handler, monitor=monitor,
+    )
+    await open_unit_instances(seats.all, monitor)
+    closing.push_async_callback(close_unit_instances, monitor, "the run's setup failed")
+    return seats
+
+
+async def open_unit_instances(seats: Sequence[Any], monitor: Any) -> None:
+    """Open each starting unit of the run on the ledger (``unit.spawn``, CLAUDE.md §9.7): depth 0,
+    no parent and no spawning call, its instance named by its ``agent_key`` and its definition by
+    its ``definition_name``. A seat without both (a duck-typed fake) is left out."""
+    opener = getattr(monitor, "open_instance", None)
+    if opener is None:
+        return
+    for seat in seats:
+        key, definition = getattr(seat, "agent_key", None), getattr(seat, "definition_name", None)
+        if key and isinstance(definition, str):
+            await opener(key, definition=definition)
+
+
+async def close_unit_instances(monitor: Any, reason: str) -> None:
+    """End every unit instance still open on the ledger (``unit.end`` with ``reason``); recorded,
+    never raised, and idempotent."""
+    closer = getattr(monitor, "close_instances", None)
+    if closer is None:
+        return
+    try:
+        await closer(reason=reason)
+    except Exception:  # noqa: BLE001 — the ledger's record of the ends never decides the run's
+        pass
+
+
+async def end_units(run_control: RunControl, monitor: Any, reason: str) -> None:
+    """The run's units end: the seats a text resumed are cancelled first (bounded; a timeout is
+    recorded), so nothing a unit does follows its ``unit.end``; then every instance still open ends
+    on the ledger (:func:`close_unit_instances`). A seat woken as the run ended (D5) would otherwise
+    outlive it: its resume restarts a sandbox and spends after the run's end."""
+    try:
+        await run_control.cancel_resumed(timeout=_INTERRUPT_STEP_TIMEOUT_S)
+    except TimeoutError as exc:
+        await monitor.record(
+            "run", "run.teardown.timeout", level=2,
+            summary=f"Channel tasks outlived the run's teardown: {exc}",
+            data={"error": repr(exc)},
+        )
+    await close_unit_instances(monitor, reason)
+
+
+async def start_seat_backends(seats: RunSeats) -> None:
+    """Start every worker's REPL before the graph runs (``run_research`` after ``run.start``)."""
+    for sandbox in seats.sandboxes:
+        await sandbox.start()
+
+
+def take_stop(task: asyncio.Task | None) -> bool:
+    """The run task takes the cancel that delivered a stop (or a channel failure, D6) and spends any
+    other counted with it, so its cleanup runs whole in this task (an anyio cancel scope it opened,
+    the MCP client's, re-raises a cancel still counted at its exit, anyio #1214); returns whether an
+    outer cancel came with it, which the cleanup honours at its end."""
+    if task is not None:
+        task.uncancel()
+    return _spend_cancels(task)
+
+
+async def end_run(
+    run_control: RunControl,
+    *,
+    sandboxes: Sequence[PersistentSandbox],
+    mcp_client: MCPToolClient | None,
+    launch: "RunLaunch",
+    human_handler: HumanHandler | None,
+    monitor: Any,
+) -> None:
+    """The run's own teardown when no stop's cleanup ran, leaf to root (D8): the seats a text
+    resumed (bounded), the units' ends on the ledger, each REPL, the coding sessions still open or
+    whose close raised (C2c), the shell server, the store keys, then the human channel."""
+    await end_units(run_control, monitor, "the run ended")
+    for sandbox in sandboxes:
+        await _closed("sandbox", sandbox.shutdown, monitor)
+    # The toolkit, before the tools server (leaf to root, D8): a coding session whose close raised,
+    # or one still published, is closed again here (C2c).
+    leftover = [run_control.authoring_session] if run_control.authoring_session else []
+    leftover += run_control.unclosed_sessions
+    run_control.authoring_session, run_control.unclosed_sessions = None, []
+    for session in leftover:
+        try:
+            await asyncio.wait_for(session.aclose(), timeout=_INTERRUPT_RESET_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 — recorded; the teardown goes on
+            await monitor.record(
+                "run", "run.teardown.session_error", level=2,
+                summary=f"A coding session did not close at the run's end: {exc!r}",
+                data={"error": repr(exc)},
+            )
+    if mcp_client is not None:
+        await _closed("mcp", mcp_client.shutdown, monitor)
+    # The store keys: every process holding them is gone (S4).
+    await launch.revoke()
+    # The channel last, as a stop's cleanup closes it (leaf to root, D8/D1c).
+    await _close_connector(human_handler, monitor)
+
+
 def _default_graph():
     """Build the compiled graph with all defaults from config.
 
@@ -942,8 +1337,7 @@ def _default_graph():
     disabled_tools: list[str] = orch.get("disabled_tools") or []
 
     storage = Storage()
-    worker_group = resolve("analyst_worker")
-    workers = [AnalystWorkerAgent(model=h) for h in worker_group.handles[:DEFAULT_WORKER_COUNT]]
+    workers = default_workers()
     registry = ToolkitRegistry(toolkit_root, disabled_tools=disabled_tools)
 
     return build_graph(
@@ -1201,28 +1595,18 @@ async def run_research(
     setup.push_async_callback(launch.revoke)
     run_control: RunControl | None = None
     _restore_signals = None
-    sandboxes: list[PersistentSandbox] = []
-    mcp_client: MCPToolClient | None = None
+    # The seats and what serves them, filled in as they are wired: a stop during the setup finds
+    # the shell server and the REPLs already started (D1e).
+    seats = RunSeats()
     held = contextlib.AsyncExitStack()  # the checkpointer, open until the run returns
     started = False  # `run.start` recorded: a failure from here on is the run's `run.error` (D1e)
     try:
         if max_iterations is None:
             max_iterations = int(orch.get("max_iterations", 3))
-        debate_max_rounds = int(orch.get("debate_max_rounds", 3))
         tool_retry_cap = int(orch.get("tool_retry_cap", 3))
         toolkit_root = toolkit().root  # the process's bound toolkit contract, validated by the launch preflight
-        await _reconcile_environments(toolkit_root, run_monitor)
-        sandbox_settings = SandboxSettings.from_config(orch)
-        # Every receipt names the environment it was produced in (env plan B1).
-        try:
-            # The analysis environment: the same object the REPL and the shell run in.
-            stamp_run_environments(run_id, analysis=sandbox_settings.environment)
-            env_error: Exception | None = None
-        except Exception as exc:  # noqa: BLE001 — an unreadable env leaves receipts unstamped, never the run dead
-            env_error = exc  # recorded after run.start, which opens the ledger
-        disabled_tools: list[str] = orch.get("disabled_tools") or []
-        default_formats: list[str] = orch.get("report_formats") or ["jsonl", "tex"]
-        resolved_formats = _normalize_report_formats(report_formats, default_formats)
+        sandbox_settings, env_error = await prepare_run_environments(run_id, orch, toolkit_root, run_monitor)
+        resolved_formats = report_formats_for(orch, report_formats)
 
         # Run-wide control (HITL /steer, /stop). Threaded onto every role + the consensus strategy;
         # the command channel writes to it. A steer is read cooperatively by the ReAct loops; a stop
@@ -1233,193 +1617,21 @@ async def run_research(
         cleaned = False  # set once a stop's (or a channel failure's) cleanup has torn the run down
         _restore_signals = _install_interrupt_signals(run_control) if install_signal_handlers else None
 
-        storage = Storage()
-        reviewer = reviewer or ReviewerAgent(monitor=run_monitor)
-        io_agent = io_agent or LibrarianIOAgent(storage=storage, monitor=run_monitor)
-        retrieval = retrieval or SqliteRetrievalBackend(storage)
-        lead = lead or AnalystLeadAgent(monitor=run_monitor)
-
-        # Build or validate worker list
-        if workers is None:
-            worker_group = resolve("analyst_worker")
-            worker_handles = worker_group.handles[:DEFAULT_WORKER_COUNT]
-            workers = [
-                AnalystWorkerAgent(
-                    model=handle, monitor=run_monitor, worker_index=i,
-                    human_handler=human_handler,
-                )
-                for i, handle in enumerate(worker_handles)
-            ]
-        else:
-            # Caller-supplied workers still get the resolved raise-to-human channel.
-            for worker in workers:
-                if getattr(worker, "human_handler", None) is None:
-                    try:
-                        worker.human_handler = human_handler
-                    except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
-                        pass
-
-        # Create per-agent workspace folders
-        analyst_keys = [f"analyst_worker_{i}" for i in range(len(workers))]
-        agent_keys = ["reviewer", "analyst_lead", "librarian_io"] + analyst_keys
-        create_run_workspace(run_id, agent_keys)
-        attach_librarian_runtime(io_agent, run_id=run_id, run_control=run_control)
-
-        # Give the reviewer and lead a read-only inspection loop (run artifacts +
-        # knowledge base), unless a caller pre-wired their own tools.
-        from auto_research.sources import WebSource
-
-        # web_search is on for the reviewer and lead (and workers, wired at the provider) so any
-        # role can confirm an authoritative-doc/science point against a primary source rather than
-        # guessing (their prompts promise it). WebSource's Tavily client is lazy; TAVILY_API_KEY is a
-        # launch preflight requirement, so construction never touches the key here.
-        web_source = WebSource()
-
-        # The reviewer and analyst lead both browse the whole research_toolkit read-only.
-        # The lead needs it to decide a tool proposal's disposition (extend an existing package
-        # vs author a new one) by reading the full lib/ source — not just the minimal skills/
-        # stubs the workers see (CLAUDE.md §9.3). The reviewer needs it to inspect the same
-        # tool source/manifests and confirm results came from correctly-parameterised tool
-        # calls. Read-only/path-confined, no shell: the runtime never writes the toolkit (§2)
-        # and this matches the §12 "read-only file-tree exploration" posture.
-        attach_reviewer_runtime(
-            reviewer,
-            run_id=run_id,
-            toolkit_root=toolkit_root,
-            run_control=run_control,
-            retrieval=retrieval,
-            web_source=web_source,
+        # Every graph seat, wired as one function wires them for the run path and for the drivers
+        # that run seats outside the graph; what it starts is closed by `setup` if a later step fails.
+        await wire_seats(
+            seats, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
+            run_control=run_control, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
+            closing=setup, human_handler=human_handler, reviewer=reviewer, io_agent=io_agent,
+            lead=lead, workers=workers, retrieval=retrieval,
         )
-
-        # V-4: a stable key + report folder for the lead's per-round adjudicated report JSONLs, its
-        # monitor, its stop channel and its read-only tools — all through the one seam, so a live
-        # drill driving a real lead outside the graph gets exactly this and cannot drift from it.
-        # The lead reads the default store's catalog as itself: a login of its own, of the role the
-        # store's `roles` gives it (reader by default: it runs no tool process, only catalog
-        # queries the runtime runs on its behalf; S9).
-        await wire_lead(
-            lead,
-            run_id=run_id,
-            toolkit_root=toolkit_root,
-            keys=store_keys,
-            run_monitor=run_monitor,
-            run_control=run_control,
-            retrieval=retrieval,
-            web_source=web_source,
-        )
-
-        _attach_monitor(reviewer, run_monitor)
-        _attach_monitor(io_agent, run_monitor)
-        for worker in workers:
-            _attach_monitor(worker, run_monitor)
-
-        # HITL /steer, /stop: the workers' stop channel (the reviewer, lead and librarian got theirs
-        # from their seams above). Best-effort so duck-typed fakes are fine.
-        for worker in workers:
-            try:
-                worker.run_control = run_control
-            except Exception:  # noqa: BLE001
-                pass
-
-        # HITL slash-commands (Telegram/Slack): give a command-capable connector a run-scoped context
-        # — the live roster (for /help + /steer targeting), the monitor JSONL (for /status), and a
-        # light status model (LLM /status). No-op for connectors without attach_commands (cli/whatsapp,
-        # none). The connector reads run_control from the ctx so /stop unblocks a pending ask.
-        if hasattr(human_handler, "attach_commands"):
-            def _roster() -> list[tuple[str, str, str]]:
-                entries = [
-                    ("reviewer", getattr(reviewer, "agent_key", None) or "reviewer",
-                     _model_label(reviewer.model) or "?"),
-                    ("analyst", getattr(lead, "agent_key", None) or "analyst_lead",
-                     _model_label(lead.model) or "?"),
-                ]
-                for i, w in enumerate(workers):
-                    entries.append(("analyst", getattr(w, "agent_key", None) or f"analyst_worker_{i}",
-                                    _model_label(w.model) or "?"))
-                entries.append(("librarian", getattr(io_agent, "agent_key", None) or "librarian_io",
-                                _model_label(io_agent.model) or "?"))
-                return entries
-
-            # `status_monitor` is a REQUIRED role (models/registry.py), so this resolves or the run
-            # never launched — there is no optional path and no deterministic fallback behind it.
-            from auto_research.hitl.commands import CommandContext, make_status_answer
-
-            jsonl_path = getattr(run_monitor, "jsonl_path", None)
-            status_answer = make_status_answer(
-                resolve("status_monitor").handles[0], jsonl_path, monitor=run_monitor
-            )
-            try:
-                human_handler.attach_commands(
-                    CommandContext(
-                        run_control=run_control,
-                        roster=_roster,
-                        monitor_jsonl_path=jsonl_path,
-                        status_answer=status_answer,
-                        monitor=run_monitor,  # commands land in the ledger, like every other actor
-                        run_id=run_id,  # button payloads carry it, so another run's tap is refused
-                    )
-                )
-            except Exception:  # noqa: BLE001 — commands are optional; never block the run
-                pass
-
-        registry = ToolkitRegistry(toolkit_root, disabled_tools=disabled_tools)
-
-        # Start MCP client and index its tools into the registry (the builtin server in the
-        # toolkit's default environment, so bash_exec can import the science stack).
-        mcp_client = worker_mcp_client(
-            workers, run_id=run_id, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
-        )
-        setup.push_async_callback(_closed, "mcp", mcp_client.shutdown, run_monitor)  # a half-started one too
-        await mcp_client.start()
-        registry.load_mcp(mcp_client)
-
+        reviewer, io_agent, lead, workers = seats.reviewer, seats.io_agent, seats.lead, seats.workers
+        retrieval, registry = seats.retrieval, seats.registry
         if consensus is None:
-            consensus = DebateToConverge(
-                max_rounds=debate_max_rounds,
-                monitor=run_monitor,
-                registry=registry,
-                tool_retry_cap=tool_retry_cap,
-                # Phase-2 step-7 authoring/resume: the lead authors missing capability into
-                # the toolkit on its authoring branch, then workers rerun (§9.10).
-                tool_author_cap=int(orch.get("tool_author_cap", 3)),
-                toolkit_root=toolkit_root,
-                worktree_base=run_dir(run_id) / "authoring",
-                direct_branch=toolkit().authoring_branch,
-                human_handler=human_handler,
-                run_control=run_control,
+            consensus = default_consensus(
+                orch, run_id=run_id, monitor=run_monitor, registry=registry, toolkit_root=toolkit_root,
+                human_handler=human_handler, run_control=run_control,
             )
-
-        # Identity, memory, one persistent sandbox each and the registry — the wiring without which a
-        # worker has no tool loop. `attach_worker_runtime` is the one definition of it, so anything
-        # that drives a worker outside a full run (a probe, a benchmark) gets the same worker rather
-        # than a look-alike. It also registers each sandbox's aborter, so a human /stop cancels an
-        # in-flight tool call instead of waiting for a safe point hours away.
-        # Each worker's own keys to the store, for its REPLs only (S4: one S3 user and one Postgres
-        # login per unit per run).
-        unit_keys = await issue_unit_keys(
-            store_keys,
-            [f"analyst_worker_{i}" for i, w in enumerate(workers) if isinstance(w, AnalystWorkerAgent)],
-            run_monitor,
-        )
-        sandboxes = attach_worker_runtime(
-            workers,
-            run_id=run_id,
-            registry=registry,
-            toolkit_root=toolkit_root,
-            sandbox_settings=sandbox_settings,
-            mcp_client=mcp_client,
-            run_control=run_control,
-            credentials=unit_keys,
-            reconciler=next((run_reconciler(store_keys, c.store) for c in unit_keys.values()), None),
-        )
-        for sandbox in sandboxes:
-            setup.push_async_callback(_closed, "sandbox", sandbox.shutdown, run_monitor)
-
-        # The quick channel (E12): every graph seat on one router (the co-lead and status monitor never).
-        attach_channel(
-            (reviewer, io_agent, lead, *workers), run_id=run_id, run_control=run_control,
-            human_handler=human_handler, monitor=run_monitor,
-        )
 
         await run_monitor.record(
             "run",
@@ -1445,8 +1657,7 @@ async def run_research(
             )
 
         # Start all sandboxes before the graph runs
-        for sandbox in sandboxes:
-            await sandbox.start()
+        await start_seat_backends(seats)
 
         # Durable resume (§12): compile the graph with a per-run sqlite checkpointer keyed by
         # run_id (thread_id). LangGraph snapshots ResearchState after every node; durability="sync"
@@ -1500,14 +1711,11 @@ async def run_research(
             # A stop during the setup takes a stop's path (D1e): the cleanup in this task, leaf to
             # root, recorded, its checklist sent, the connector closed last; the signal handlers
             # stay until it is done, as for a stop during the graph (a second signal is a no-op).
-            task = asyncio.current_task()
-            if task is not None:
-                task.uncancel()
-            outer_pending = _spend_cancels(task)
+            outer_pending = take_stop(asyncio.current_task())
             try:
                 await _closed("checkpointer", held.aclose, run_monitor)
                 await _interrupt_cleanup(
-                    run_control, sandboxes=sandboxes, mcp_client=mcp_client,
+                    run_control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client,
                     human_handler=human_handler, monitor=run_monitor, outer_pending=outer_pending,
                 )
             finally:
@@ -1519,7 +1727,8 @@ async def run_research(
         try:
             if started and isinstance(exc, Exception):
                 # Recorded as a failure inside the graph is (D1e), before the closes; a ledger
-                # that cannot be written leaves the setup's error standing.
+                # that cannot be written leaves the setup's error standing. The units end first (§9.7).
+                await end_units(run_control, run_monitor, "the run's setup failed")
                 try:
                     await run_monitor.record("run", "run.error", level=1, summary="Research run failed",
                                              data={"error": repr(exc)})
@@ -1573,10 +1782,7 @@ async def run_research(
                 # Ruling D6: a resumed seat's `ReactBudgetExhausted` cancelled the run task to
                 # reach it. The interrupt's kill-and-repair runs (the authoring branch included),
                 # recorded as the run's failure, and the run ends with it.
-                task = asyncio.current_task()
-                if task is not None:
-                    task.uncancel()
-                outer_pending = _spend_cancels(task)
+                outer_pending = take_stop(asyncio.current_task())
                 # Awaited in this task, not shielded into another: the cancel that delivered the
                 # failure is spent, `fail` and `interrupt` send no second one, and the MCP client
                 # (an anyio cancel scope) must be closed by the task that opened it.
@@ -1584,8 +1790,8 @@ async def run_research(
                 cleaned = True
                 await _interrupt_cleanup(
                     run_control,
-                    sandboxes=sandboxes,
-                    mcp_client=mcp_client,
+                    sandboxes=seats.sandboxes,
+                    mcp_client=seats.mcp_client,
                     human_handler=human_handler,
                     monitor=run_monitor,
                     fatal=fatal,
@@ -1593,11 +1799,15 @@ async def run_research(
                 )
                 raise fatal from None
             if not run_control.stop_requested:
-                raise  # not ours: an outer cancel (kernel shutdown, a caller's timeout)
-            task = asyncio.current_task()
-            if task is not None:
-                task.uncancel()  # the cancellation was the delivery mechanism; it ends here
-            outer_pending = _spend_cancels(task)
+                # Not ours: an outer cancel (kernel shutdown, a caller's timeout). The run ends with
+                # it, after its whole teardown: an anyio cancel scope (the MCP client's) re-raises a
+                # cancel still counted on this task at its exit (anyio #1214), so the count is spent,
+                # as a stop's is, and this one CancelledError carries it out (a caller's
+                # `asyncio.timeout` still reads it as its own).
+                _spend_cancels(asyncio.current_task())
+                raise
+            # The cancellation was the delivery mechanism; it ends here.
+            outer_pending = take_stop(asyncio.current_task())
             # A human stop (ruling D8: leaf to root). The cleanup runs in THIS task: the cancel
             # that delivered the stop is spent and `interrupt` sends no second one, and the MCP
             # client — an anyio cancel scope this task opened — can only be closed here. Shielding
@@ -1605,8 +1815,8 @@ async def run_research(
             cleaned = True  # first: an outer cancel the cleanup re-raises skips the `finally` teardown
             await _interrupt_cleanup(
                 run_control,
-                sandboxes=sandboxes,
-                mcp_client=mcp_client,
+                sandboxes=seats.sandboxes,
+                mcp_client=seats.mcp_client,
                 human_handler=human_handler,
                 monitor=run_monitor,
                 outer_pending=outer_pending,
@@ -1616,12 +1826,18 @@ async def run_research(
             # The run is ending with this error: a /stop or a channel failure now must not cancel
             # its teardown and replace the error with a bare cancel (D8).
             run_control.register_run_task(None)
+            # A harness fault no notice told anyone of (the reviewer's: its parent is the human)
+            # reaches the human before the run ends (§9.3.8).
+            human_told = await _tell_human_of_fault(exc, human_handler)
+            # The units end with the run (the resumed seats cancelled first), before its closing
+            # record (§9.7).
+            await end_units(run_control, run_monitor, "the run failed")
             await run_monitor.record(
                 "run",
                 "run.error",
                 level=1,
                 summary="Research run failed",
-                data={"error": repr(exc)},
+                data={"error": repr(exc), **({"human_told": human_told} if human_told is not None else {})},
             )
             # A crashed run gets the same digest as a finished one — what it spent, how far it got,
             # what it authored. Guarded: a summary fault must never mask the real exception.
@@ -1632,42 +1848,16 @@ async def run_research(
             if _restore_signals is not None:
                 _restore_signals()
             if not cleaned:
-                # A seat woken as the run ended (D5) would otherwise outlive it: its resume
-                # restarts a sandbox and spends after `run.finish`. A stop's cleanup already did
-                # all of this, bounded and recorded, and is not repeated.
-                try:
-                    await run_control.cancel_resumed(timeout=_INTERRUPT_STEP_TIMEOUT_S)
-                except TimeoutError as exc:
-                    await run_monitor.record(
-                        "run", "run.teardown.timeout", level=2,
-                        summary=f"Channel tasks outlived the run's teardown: {exc}",
-                        data={"error": repr(exc)},
-                    )
-                for sandbox in sandboxes:
-                    await _closed("sandbox", sandbox.shutdown, run_monitor)
-                # The toolkit, before the tools server (leaf to root, D8): a coding session whose
-                # close raised, or one still published, is closed again here (C2c).
-                leftover = [run_control.authoring_session] if run_control.authoring_session else []
-                leftover += run_control.unclosed_sessions
-                run_control.authoring_session, run_control.unclosed_sessions = None, []
-                for session in leftover:
-                    try:
-                        await asyncio.wait_for(session.aclose(), timeout=_INTERRUPT_RESET_TIMEOUT_S)
-                    except Exception as exc:  # noqa: BLE001 — recorded; the teardown goes on
-                        await run_monitor.record(
-                            "run", "run.teardown.session_error", level=2,
-                            summary=f"A coding session did not close at the run's end: {exc!r}",
-                            data={"error": repr(exc)},
-                        )
-                await _closed("mcp", mcp_client.shutdown, run_monitor)
-                # The store keys: every process holding them is gone (S4).
-                await launch.revoke()
-                # The channel last, as a stop's cleanup closes it (leaf to root, D8/D1c).
-                await _close_connector(human_handler, run_monitor)
+                # A stop's cleanup already did all of this, bounded and recorded, and is not repeated.
+                await end_run(
+                    run_control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client,
+                    launch=launch, human_handler=human_handler, monitor=run_monitor,
+                )
     finally:
         # Whatever ended the run (an outer cancel in the teardown, a stop step that timed out): no key
         # it issued outlives it. Idempotent: nothing left, nothing done.
         await launch.end()
+        await close_unit_instances(run_monitor, "the run ended")  # idempotent: what is still open
         await _closed("checkpointer", held.aclose, run_monitor)  # as the run returns
 
     verdict = final_state["verdict"]
@@ -1800,6 +1990,32 @@ def _user_interruption(run_control: RunControl, run_id: str, monitor: Any) -> Us
     )
 
 
+async def _tell_human_of_fault(exc: BaseException, human_handler: Any) -> bool | None:
+    """Tell the human of a harness fault that ends the run untold (``HarnessFault.told`` unset:
+    the reviewer's, whose parent is the human, §9.3.8). ``None`` for any other error; else whether
+    the connector's ``notify`` took the notice (a failed notice is recorded as untold)."""
+    from auto_research.harness.loop import HarnessFault, safe_str
+
+    if not isinstance(exc, HarnessFault) or exc.told is not None:
+        return None
+    notify = getattr(human_handler, "notify", None)
+    if notify is None:
+        return False
+    text = (
+        f"{exc.agent}'s turn ended on a fault in the runtime's own code "
+        f"({type(exc.cause).__name__} while running {exc.tool or 'the loop'}: "
+        f"{safe_str(exc.cause)[:300]}). The run ends here; nothing was filed for that turn."
+    )
+    try:
+        result = notify(text)
+        if hasattr(result, "__await__"):
+            await result
+    except Exception:  # noqa: BLE001 — the run's own error stands; the notice is recorded as untold
+        return False
+    exc.told = "human"
+    return True
+
+
 async def _interrupt_cleanup(
     run_control: RunControl,
     *,
@@ -1896,6 +2112,7 @@ async def _interrupt_cleanup(
     await _step("agents interrupted and closed", "cancel_resumed_seats",
                 run_control.cancel_resumed(timeout=_INTERRUPT_STEP_TIMEOUT_S),
                 timeout=_INTERRUPT_STEP_TIMEOUT_S + 1)
+    await close_unit_instances(monitor, "the run failed" if fatal is not None else "the run was stopped")
 
     # 2 — every process that can still write: each sandbox REPL and its descendants.
     if sandboxes:

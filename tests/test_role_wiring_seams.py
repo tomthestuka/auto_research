@@ -35,6 +35,96 @@ WIRING_CALLS = ("ReadOnlyToolProvider", "PersistentSandbox")
 #: The factories that own them, in `graph.runtime`.
 FACTORIES = ("readonly_tools_for", "attach_worker_runtime")
 
+#: The run path's wiring functions: `run_research` reaches each through `wire_seats` /
+#: `prepare_run_environments` (C3), and `tests/invariants/drivers.py` calls the same ones.
+RUN_PATH_CALLS = ("wire_seats", "prepare_run_environments", "wire_lead", "attach_reviewer_runtime",
+                  "attach_librarian_runtime", "worker_mcp_client", "attach_worker_runtime",
+                  "stamp_run_environments")
+
+
+class _Ended(Exception):
+    """The reviewer's turn: the run under test ends there."""
+
+
+@pytest.mark.slow
+def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, monkeypatch):
+    """Driven, not read: a hermetic `run_research` (no preflight, an empty toolkit) calls each wiring
+    function once, through spies that delegate to production, and the seats its graph runs are the
+    ones `wire_seats` filled. The lead's and the reviewer's read-only tools come from
+    `readonly_tools_for`, never built beside it."""
+    import asyncio
+
+    from auto_research import run_research
+    from auto_research.agents import AnalystWorkerAgent
+    from auto_research.graph import runtime
+    from auto_research.schemas import ResearchRequest
+    from tests.test_react_ceiling import _hermetic_run
+
+    _hermetic_run(tmp_path, monkeypatch)
+    calls: dict[str, int] = {}
+
+    def spy(name):
+        real = getattr(runtime, name)
+        if asyncio.iscoroutinefunction(real):
+            async def wrapped(*a, **k):
+                calls[name] = calls.get(name, 0) + 1
+                return await real(*a, **k)
+        else:
+            def wrapped(*a, **k):
+                calls[name] = calls.get(name, 0) + 1
+                return real(*a, **k)
+        monkeypatch.setattr(runtime, name, wrapped)
+
+    for name in (*RUN_PATH_CALLS, "readonly_tools_for"):
+        spy(name)
+    wired: dict = {}
+    real_wire, real_build = runtime.wire_seats, runtime.build_graph
+
+    async def wire(seats, **kwargs):
+        wired["seats"] = await real_wire(seats, **kwargs)
+        return wired["seats"]
+
+    def build(**kwargs):
+        wired["graph"] = kwargs
+        return real_build(**kwargs)
+
+    monkeypatch.setattr(runtime, "wire_seats", wire)
+    monkeypatch.setattr(runtime, "build_graph", build)
+
+    class _Model:
+        provider, model = "openai", "stand-in"
+
+    class Reviewer:
+        last_receipts: dict = {}
+
+        async def review(self, request, **_):
+            wired["reviewed_by"] = self
+            raise _Ended
+
+    class Never:
+        last_receipts: dict = {}
+
+        async def run(self, workers, lead, task):
+            raise AssertionError("never routed to")
+
+    async def no_start(self):  # the REPL is outside this test; its wiring is what is checked
+        return None
+
+    monkeypatch.setattr("auto_research.sandbox.persistent.PersistentSandbox.start", no_start)
+    with pytest.raises(_Ended):
+        asyncio.run(asyncio.wait_for(run_research(
+            ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), lead=object(),
+            workers=[AnalystWorkerAgent(model=_Model(), prompt="w")], consensus=Never(),
+            max_iterations=1, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+        ), timeout=60))
+
+    assert {name: calls.get(name, 0) for name in RUN_PATH_CALLS} == dict.fromkeys(RUN_PATH_CALLS, 1)
+    assert calls.get("readonly_tools_for", 0) == 2  # the reviewer's and the lead's
+    seats, graph = wired["seats"], wired["graph"]
+    assert wired["reviewed_by"] is seats.reviewer is graph["reviewer"]
+    assert (graph["io_agent"], graph["lead"], list(graph["workers"]), graph["registry"]) == (
+        seats.io_agent, seats.lead, seats.workers, seats.registry)
+
 
 def _tree(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -92,31 +182,6 @@ def test_runtime_constructs_the_wiring_only_inside_its_factory(call, factory):
         f"{call} is constructed outside {factory} in runtime.py: {outside}. Route it through the "
         f"factory so the run path and anything probing it wire the role the same way."
     )
-
-
-def test_run_research_actually_calls_both_factories():
-    """The factories must be the run path's own wiring, not a parallel API for tests.
-
-    If `run_research` stopped calling them, they would keep passing the checks above while
-    describing a role production no longer builds — the worst version of this failure, because a
-    probe would then be measuring a fiction with a factory's authority behind it.
-    """
-    tree = _tree(RUNTIME)
-    owners = _enclosing_functions(tree)
-    # The lead's and reviewer's read-only loops are built through their own seams, which
-    # `run_research` calls (the lead's through `wire_lead`, which calls `attach_lead_runtime`), so a
-    # factory counts as the run path's when one of them calls it.
-    seams = {"wire_lead", "attach_reviewer_runtime"}
-    for seam in seams:
-        callers = {owners.get(line) for _, line in _calls_to(tree, (seam,))}
-        assert "run_research" in callers, f"{seam} is not called by run_research"
-    lead_seam = {owners.get(line) for _, line in _calls_to(tree, ("attach_lead_runtime",))}
-    assert "wire_lead" in lead_seam, "wire_lead does not wire the lead through attach_lead_runtime"
-    for factory in FACTORIES:
-        callers = {owners.get(line) for _, line in _calls_to(tree, (factory,))}
-        assert callers & ({"run_research", "attach_lead_runtime"} | seams), (
-            f"{factory} is not called by run_research (callers: {callers or 'none'})"
-        )
 
 
 def test_the_seat_probe_does_not_hand_roll_a_role_loop():
@@ -177,13 +242,13 @@ def test_an_unknown_role_is_refused_rather_than_given_a_default_loop():
 # ---------------------------------------------------------------- the lead's own wiring (2026-09-12)
 
 
-def test_the_lead_has_a_wiring_seam_and_run_research_uses_it():
-    """`attach_lead_runtime` must exist and be the run path's own wiring, like the worker seam.
+def test_the_lead_has_a_wiring_seam():
+    """`attach_lead_runtime` and `wire_lead` are the lead's one wiring (that `run_research` calls
+    `wire_lead` once is driven: `test_run_research_wires_its_seats_through_the_run_path_functions`).
 
     The lead's identity, report folder, monitor, stop channel and tools were spread across ~40
     lines of `run_request` while the workers had a seam of their own, so a live drill driving a
-    real lead restated all of it by hand — the shape that made a seat probe drive a worker with
-    no sandbox and produce an unattributable failure (2026-09-08).
+    real lead restated all of it by hand (2026-09-08).
     """
     tree = _tree(RUNTIME)
     defined = {
@@ -191,16 +256,6 @@ def test_the_lead_has_a_wiring_seam_and_run_research_uses_it():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert {"attach_lead_runtime", "wire_lead"} <= defined, "the lead has no wiring seam in runtime.py"
-    owners = _enclosing_functions(tree)
-    callers = {owners.get(line) for _, line in _calls_to(tree, ("wire_lead",))}
-    assert "run_research" in callers, (
-        f"wire_lead is not called by run_research (callers: {callers or 'none'}) — a "
-        "seam the run path does not use describes a role production no longer builds"
-    )
-    attached = {owners.get(line) for _, line in _calls_to(tree, ("attach_lead_runtime",))}
-    assert "wire_lead" in attached and "run_research" not in attached, (
-        f"run_research wires the lead beside wire_lead (attach_lead_runtime callers: {attached})"
-    )
 
 
 def test_the_stop_drill_wires_its_lead_through_the_seam():
@@ -216,15 +271,6 @@ def test_the_stop_drill_wires_its_lead_through_the_seam():
         assert restated not in source, (
             f"the drill sets {restated.strip()} itself instead of letting the seam do it"
         )
-
-
-def test_the_librarian_has_a_wiring_seam_and_run_research_uses_it():
-    """`attach_librarian_runtime` is the run path's own librarian wiring (2026-10-28), so a live
-    cell driving a real librarian asks for production's rather than restating it."""
-    tree = _tree(RUNTIME)
-    owners = _enclosing_functions(tree)
-    callers = {owners.get(line) for _, line in _calls_to(tree, ("attach_librarian_runtime",))}
-    assert "run_research" in callers, f"attach_librarian_runtime is not called by run_research ({callers})"
 
 
 #: The fields the role seams own: a live cell that sets one itself restates production's wiring.
@@ -352,15 +398,13 @@ def _runs_in(tmp_path, monkeypatch):
     return runs
 
 
-def test_run_research_builds_the_workers_shell_only_through_its_seam():
+def test_the_workers_shell_is_built_only_through_its_seam():
     """The workers' shell server is built in one place, `worker_mcp_client`, and the run path uses it."""
     tree = _tree(RUNTIME)
     owners = _enclosing_functions(tree)
     outside = [(name, line, owners.get(line)) for name, line in _calls_to(tree, ("_builtin_server_config", "MCPToolClient"))
                if owners.get(line) != "worker_mcp_client"]
     assert not outside, f"the shell server is built outside worker_mcp_client: {outside}"
-    callers = {owners.get(line) for _, line in _calls_to(tree, ("worker_mcp_client",))}
-    assert "run_research" in callers, f"run_research does not call worker_mcp_client ({callers})"
 
 
 def test_the_workers_shell_seam_builds_the_builtin_server_for_the_workers_folders(tmp_path, monkeypatch):
@@ -545,7 +589,6 @@ def test_the_launch_stamps_the_runs_default_environment_through_its_seam(tmp_pat
 
     tree = _tree(RUNTIME)
     owners = _enclosing_functions(tree)
-    assert "run_research" in {owners.get(line) for _, line in _calls_to(tree, ("stamp_run_environments",))}
     outside = [line for _, line in _calls_to(tree, ("fingerprint_and_lock",))
                if owners.get(line) != "stamp_run_environments"]
     assert not outside, f"runtime.py fingerprints an environment outside its seam: {outside}"

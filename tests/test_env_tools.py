@@ -1066,6 +1066,12 @@ def test_a_routed_call_is_stamped_with_its_environment_from_the_first_call(tmp_p
     (folder / "activate.sh").write_text("export STACK_READY=1\n")
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
+    # The derived environment shares its base's prefix; its activation is often written within one
+    # tick of the kernel's coarse clock after the base's. Pin that case (it failed ~1 in 3, 4a-8).
+    import os
+
+    tick = init.stat().st_mtime_ns
+    os.utime(stack.activate, ns=(tick, tick))
     (tmp_path / "toolkit").mkdir()
     sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
 

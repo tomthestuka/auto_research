@@ -34,6 +34,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from auto_research.agents.react import NO_REPORT
 from auto_research.provenance import ReceiptLookup, check_report_fields
 from auto_research.provenance.refs import brief_handle_problems
 from auto_research.report.html import HtmlResult, render_html
@@ -165,9 +166,7 @@ def reviewer_turn_problems(
     """
     if report is None:
         return [
-            "No report has been written. Write it with write_report (or fill the empty draft "
-            "with edit_report) — those calls are the only way your report is saved, and nothing "
-            "is composed on your behalf."
+            NO_REPORT,
         ]
     problems: list[str] = []
     if not report.rationale.strip():

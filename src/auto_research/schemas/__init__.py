@@ -35,6 +35,7 @@ from auto_research.schemas.toolspec import (
     ToolSpec,
     ValidationDataset,
 )
+from auto_research.schemas.unit import UnitCaps, UnitDefinition
 
 __all__ = [
     "AnalysisTask",
@@ -75,6 +76,8 @@ __all__ = [
     "ToolReviewVerdict",
     "ToolSpec",
     "ProposedCheck",
+    "UnitCaps",
+    "UnitDefinition",
     "ValidationDataset",
     "document_from_file",
 ]

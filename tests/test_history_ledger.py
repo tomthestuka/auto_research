@@ -11,13 +11,14 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from pathlib import Path
 from datetime import UTC, datetime
 
 import pytest
 
 from auto_research.agents import history
 from auto_research.agents.react import ToolOutcome
-from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, ChannelTools
+from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall, ToolResultMessage
 from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore
@@ -83,24 +84,29 @@ def _snapshot(messages, images, documents, tools) -> dict:
     }
 
 
-class _Tools:
-    """A provider with a plotting tool, a document tool, a free tool and a terminal."""
+def _Tools(figure: FigureRef, document: DocumentRef, root=None):
+    """A production read-only provider with a plotting tool, a document tool and a free tool; its
+    turn_end is composed by the loop's report surface (B1)."""
+    from auto_research.agents.react import ReadOnlyToolProvider
 
-    def __init__(self, figure: FigureRef, document: DocumentRef):
-        self.figure, self.document = figure, document
+    def definition(name):
+        return {"name": name, "description": name,
+                "input_schema": {"type": "object", "properties": {"n": {}, "text": {}}}}
 
-    def tool_definitions(self):
-        return [{"name": n, "description": n, "input_schema": {"type": "object"}}
-                for n in ("plot", "open_doc", "note", "turn_end")]
+    async def plot(args):
+        return ToolOutcome(text="plotted 1 figure", figures=[figure])
 
-    async def execute(self, name, args):
-        if name == "plot":
-            return ToolOutcome(text="plotted 1 figure", figures=[self.figure])
-        if name == "open_doc":
-            return ToolOutcome(text="opened", documents=[self.document])
-        if name == "turn_end":
-            return ToolOutcome(text="accepted")
-        return ToolOutcome(text=f"{name} done {json.dumps(args, sort_keys=True)}")
+    async def open_doc(args):
+        return ToolOutcome(text="opened", documents=[document])
+
+    async def note(args):
+        return ToolOutcome(text=f"note done {json.dumps(args, sort_keys=True)}")
+
+    return ReadOnlyToolProvider(
+        roots=[root or Path(figure.path).parent], include_text_search=False,
+        include_open_paper=False, turn_end_validator=lambda: [],
+        extra_tools=[(definition("plot"), plot), (definition("open_doc"), open_doc),
+                     (definition("note"), note)])
 
 
 def _as_sent(call: history.ModelCall) -> dict:
@@ -263,14 +269,14 @@ def test_a_resumed_turn_continues_its_kept_turn_in_the_ledger(tmp_path, media):
 
 def _lead_turn(tmp_path, monkeypatch, script, links=1):
     """Drive the real lead loop and chain driver over a scripted model (batches of calls)."""
-    from tests.chain_stub import StubSession, stub_compactor
+    from tests.chain_stub import StubSession, stub_link_narrative
     from tests.test_lead_forms import GOOD_LINK
 
     from auto_research.agents.react import LeadCycle, LeadCycleOutcome
     from auto_research.agents.roles import _ChainDriver
     from auto_research.schemas import AuthoringDecision, ToolSpec
 
-    stub_compactor(monkeypatch)
+    stub_link_narrative(monkeypatch)
 
     async def _build(self, spec):
         return StubSession(spec, status="committed", sha="0123456789ab")
@@ -296,19 +302,24 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     }))
     messages = [ModelMessage(role="system", content="lead"), ModelMessage(role="user", content="t")]
 
-    class _Provider:
-        authoring_session = None
+    from auto_research.agents.react import ReadOnlyToolProvider
+
+    class _Provider(ReadOnlyToolProvider):
+        """The lead's provider as `run_cycle` wires it: a read-only provider carrying the turn's
+        `turn_end_validator`, so the composed report surface serves `turn_end`; the chain's calls
+        advance the real driver."""
 
         def tool_definitions(self):
             return [{"name": n, "description": n, "input_schema": {"type": "object"}}
-                    for n in ("author_chain", "message", "note", "submit_for_review", "turn_end")]
+                    for n in ("author_chain", "message", "note", "submit_for_review")]
 
         async def execute(self, name, args):
             if name in ("author_chain", "submit_for_review"):
                 return ToolOutcome(text=await driver.advance())
             return ToolOutcome(text=f"{name} ok")
 
-    provider = _Provider()
+    provider = _Provider(roots=[tmp_path], include_text_search=False, include_open_paper=False,
+                         turn_end_validator=lambda: [])
     driver = _ChainDriver(
         lead=lead, provider=provider, cycle=cycle,
         outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=messages,

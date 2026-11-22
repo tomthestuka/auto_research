@@ -81,32 +81,27 @@ def test_every_compose_site_was_found() -> None:
     assert len(COMPOSES) >= 1, f"expected the known compose sites, found {len(COMPOSES)}"
 
 
-def test_the_leads_cycle_runs_every_react_on_one_shared_provider() -> None:
-    """The lead's cycle re-enters ``_react`` several times; all of them must declare one provider.
+def test_the_leads_cycle_declares_one_tool_set_across_its_coding_link(tmp_path) -> None:
+    """The lead's turn opens a coding link, steers it to a commit and files, and every model call
+    of that turn is offered one declared tool set (one ``tools_json`` in the ledger). A second
+    provider built mid-turn would change the set between calls — a replayed trajectory could then
+    name a tool the request no longer declares, the "Tool reference 'x' not found in available
+    tools" run-killer (2026-07-29). One source per turn, swapped internally (the live
+    ``authoring_session``), keeps the declarations constant; ``ReadOnlyToolProvider.tool_definitions``
+    gates the authoring tools on ``cycle.authoring_enabled`` rather than on that session for exactly
+    this reason. Driven through the production pipeline (``tests/invariants/drivers.run_chain``)."""
+    import asyncio
 
-    With no compose left, this is where the same hazard now lives. The cycle loops back for each
-    stage and once per chain link, and a second provider built mid-cycle would change the declared
-    tool set between re-entries — a replayed trajectory could then name a tool the request no
-    longer declares, which is the "Tool reference 'x' not found in available tools" run-killer
-    (2026-07-29). One object, swapped internally (the live ``authoring_session``), keeps the
-    declarations constant; ``ReadOnlyToolProvider.tool_definitions`` gates the authoring tools on
-    ``cycle.authoring_enabled`` rather than on that session for exactly this reason.
-    """
-    tree = ast.parse(ROLES.read_text(encoding="utf-8"), str(ROLES))
-    cycle_methods = {"run_cycle", "_author_chain", "_drive_one_link"}
-    seen: dict[str, set[str]] = {}
-    for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        if fn.name not in cycle_methods:
-            continue
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "_react":
-                seen.setdefault(fn.name, set()).add(_kwarg_source(node, "tools") or "<missing>")
-    assert seen, "the lead's cycle methods were renamed — re-read roles.py"
-    declared = {expr for exprs in seen.values() for expr in exprs}
-    assert declared == {"provider"}, (
-        "every _react in the lead's cycle must run on the one shared provider; found "
-        f"{sorted(declared)} across {sorted(seen)}"
-    )
+    from tests.invariants.drivers import run_chain
+
+    chain = asyncio.run(run_chain(tmp_path))
+
+    assert chain.lead.filed and chain.lead.commits(), chain.lead.error
+    # The lead's own model calls (the co-lead's review loop records its own, under its own actor).
+    turns = chain.lead.unit_events(".model_turn")
+    offered = {part["tools_sha256"] for event in turns for part in event["data"].values()
+               if isinstance(part, dict) and part.get("tools_sha256")}
+    assert len(turns) > 2 and len(offered) == 1, (len(turns), offered)
 
 
 def test_the_leads_cycle_has_no_compose() -> None:

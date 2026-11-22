@@ -31,11 +31,11 @@ providers by editing YAML alone
   LangSmith tracing and append a per-call cost ledger row.
 
 ## Interfaces / Contracts
-- `config/models.yaml` must define all required roles: `reviewer`,
-  `analyst_lead`, `analyst_worker`, `librarian_io`, and the Phase-2 authoring roles
-  `coder` and `analyst_colead`. Each role maps to `members`, a non-empty list of model
-  configs. (All roles are currently required; non-required roles return only as the system
-  grows.)
+- `config/models.yaml` must define the required roles (`REQUIRED_ROLES`): `reviewer`,
+  `analyst_lead`, `analyst_worker`, `librarian_io`, the authoring roles `coder` and
+  `analyst_colead`, and `status_monitor`. Each role maps to `members`, a non-empty list of model
+  configs. Compaction has no role: it is a fork on each seat's own model
+  (`prompts/session_compactor.md` is the fork's instruction).
 - Model identifiers and per-role parameters live in YAML, not Python source.
 - **A member's media capability is its model's entry in `config/model_capabilities.yaml`** (Z1d,
   user ruling 2026-11-04; partly reverses A1), read by `providers.media_capability(config)`; the
@@ -102,18 +102,17 @@ providers by editing YAML alone
   `context_mgmt_clear_at_least_tokens` per pass so the unavoidable cache-prefix invalidation is
   amortized), with their arguments when `context_mgmt_clear_tool_inputs`, and never the tools in
   `exclude_tools` (the configured names this request declares, plus the tool-search tool when the
-  request defers tools, so discovery blocks survive). With `compaction_enabled` the same block
-  carries a `compact_20260112` edit (beta `compact-2026-01-12`; `_compaction_edit`): trigger at
-  `compaction_trigger_fraction` of the member's input limit (at least the documented 50,000),
-  `instructions` = `prompts/session_compactor.md` (text only, as the docs require when tools are
-  declared). The response's `compaction` block rides `provider_parts` and is replayed with the
-  turn; a call that compacted bills the sum over every `usage.iterations` entry (the top level
-  excludes the compaction step), and `_context_edits` reports each as `{"type": "compaction", ...}`.
-  **OpenAI** compacts on its side too (`_responses._compaction_threshold`): `context_management:
-  [{"type": "compaction", "compact_threshold": N}]` (sent through `extra_body`) at the same
-  fraction of the member's input limit; the encrypted `compaction` output item rides
-  `provider_parts` and is replayed (developers.openai.com/api/docs/guides/compaction; probed live
-  5/5 on tool-call-only turns, `tests/test_live_openai_compaction.py`). The applied-edits report is normalized onto `ModelResponse.context_edits` and
+  request defers tools, so discovery blocks survive). Provider server compaction is off on every vendor (B5b,
+  user ruling 2026-11-19): no request carries a `compact_*` edit or OpenAI's `context_management`
+  compaction; the runtime compacts with its own class-based mechanism (`harness/DOCS.md`). A
+  response that still carries a `compaction` block is read as before (`usage.iterations` billed,
+  `_context_edits` reports it) and recorded by the harness as an anomaly (`*.server_compaction`).
+  The compaction fork uses the same structured-output paths as every schema call, with the seat's
+  tools declared and `tool_choice="none"`: Anthropic `messages.parse(output_format=schema)` + tools
+  + `{"type": "none"}` (thinking on); OpenAI and DeepSeek strict `text.format` + tools + `"none"`;
+  Google `response_schema` + `FunctionCallingConfig(mode="NONE")`; Z.AI and Alibaba the synthetic
+  emit tool under `"auto"` (`schema_via_tool`, their real tools refused by the instruction only; the
+  harness reads `parsed` and runs no call the fork makes). The applied-edits report is normalized onto `ModelResponse.context_edits` and
   surfaced by `AgentRole` as a `<role>.<action>.context_edit` monitor event. Every other call
   (no `cache_prefix`, or disabled) stays on the non-beta namespace, byte-identical to before —
   minimal blast radius. Tool-result clearing is Anthropic-only. This is a *context-window pressure
@@ -583,11 +582,10 @@ turns on one distinction:
 - `ModelGroupHandle(role: str, handles: tuple[ModelHandle, ...])` — resolved
   model group. Method: `member(name: str) -> ModelHandle`.
 - `REQUIRED_ROLES` — required role names that must appear in config: `reviewer`,
-  `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`.
+  `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor`.
 - The default `models.yaml` comes from `auto_research.config_paths.models_yaml()`, resolved per
-  call, so a process pointed at another configuration resolves its roles from that one. The old
-  `DEFAULT_CONFIG_PATH` constant is gone: a module-level default argument is evaluated at import
-  and cannot see an override set afterwards.
+  call (never a module-level default, which would be evaluated at import and miss an override set
+  afterwards), so a process pointed at another configuration resolves its roles from that one.
 - `ModelRegistry(config: ModelsConfig)` — loaded registry. Method:
   `resolve(role: str) -> ModelGroupHandle`.
 - `load_registry(path: str | Path | None = None) -> ModelRegistry` —
@@ -611,132 +609,29 @@ turns on one distinction:
   decoding); `tools=` uses `messages.create`.
 
 ## Changelog
-Compacted 2026-09-01, again 2026-09-24, and 2026-10-19 (every entry); detail in git history.
-
-- 2026-05-26 -> 2026-06-22 — Provider abstraction, native on OpenAI/Anthropic/Google (role groups,
-  structured output, function calling, ReAct replay, prefix caching, vision/document gates, usage,
-  `priceMTk`); `REQUIRED_ROLES` gained `coder`, `analyst_colead`; Anthropic `cache_prefix`.
-- 2026-07-06 -> 2026-07-20 — [FIG-VIEW][V2] native image blocks (`images=`,
-  `ToolResultPart.figures`); [V-4]; `retry.call_with_transient_retry` wraps every
-  `ModelHandle.call`; `_json.loads_first_json_object`.
-- 2026-07-22 -> 2026-07-31 — [I5] `ModelUsage` cache/reasoning tokens; Anthropic context editing
-  (`context_mgmt_*`, `ModelResponse.context_edits`); tool search / `defer_loading`, both
-  LIVE-VERIFIED and enabled 07-28; replay seam (`_as_input_item`, `ToolCall.provider_fields`,
-  `_UNCARRIED_ITEM_TYPES`); tombstone guard deleted; `status_monitor` joined `REQUIRED_ROLES`.
-- 2026-08-05 -> 2026-08-06 — The response is the assistant turn (`AssistantToolUse` deleted,
-  `ConversationMessage`, `provider_parts`); per-provider replay, LIVE-VERIFIED on Anthropic + OpenAI
-  ([I8] Google `thought_signature` not live-verified); one request, one extraction;
-  `tool_choice` `"none"`; `include_provider_parts` deleted; [V-5] `providers/_media.py` + per-adapter
-  `_LIMITS` (deps `pillow`, `pypdf`), LIVE-VERIFIED.
-- 2026-08-10 -> 2026-08-18 — Key failover: `keys.py` pool (`…_FALLBACK`),
-  `retry.is_key_scoped_provider_error`, `rotate_key`, `provider.key_rotation`, preflight
-  `api_key_fallbacks`, `ROTATING_PROVIDERS`; Anthropic, then OpenAI (`is_exhausted_key_error`,
-  per-provider rules table); Google unwired.
-- 2026-08-19 -> 2026-08-25 — `HarnessOnlyProvider`; `RoleModelConfig` `harness`/`base_url`/`key_env`;
-  `providers/_responses.py` + `ResponsesVendor`, new `deepseek.py`, `zai.py`, `dashscope.py`;
-  `MediaLimits.images_accepted`; `keys.resolve_key`; Qwen keeps figures,
-  `x-dashscope-session-cache`; `retry.py` sole retry owner. Ruling: DeepSeek text-only is policy.
-- 2026-08-28 — `PROMPT_DUMP_ENV` (`AUTO_RESEARCH_PROMPT_DUMP`).
-- 2026-09-02 -> 2026-09-03 — Ruling: `max_output_tokens` dropped wherever optional (Anthropic
-  `max_tokens` 21000, `status_monitor` 2048); `_media.nonmedia_weight`,
-  `plan_for_call(reserved_bytes=)`; `ResponsesVendor.accepts_inline_documents` + `_doc_parse`.
-  Ruling: `documents: false` members still raise on documents.
-- 2026-09-09 -> 2026-09-14 — F7 `_TRANSIENT_BODY_OVERRIDES`/`_transient_by_body` (NOT LIVE TESTED);
-  `enforced_spend_limit_reached` and `"workspace api usage limits"` exhaust a key; N6
-  `_raise_billed`; A1 Anthropic figures inside `tool_result` (`_tool_result_block`, LIVE-VERIFIED
-  09-10) and `ModelResponse.has_unresolved_server_tool`; Alibaba output-arm `DataInspectionFailed`
-  transient; an empty emit-tool call raises (`_RAW_ARGUMENTS_CAP`). Recorded, not fixed (rulings):
-  Google parts captured twice, OpenAI `phase` not replayed.
-- 2026-09-25 — [I4] `ToolCall.arguments_error`.
-- 2026-10-06 — [F26] receipted files read through `provenance.store.read_receipted`.
-- 2026-10-18 — Context-overflow work: [D1, run 32814459] `retry.is_provider_error`; [B4]
-  `RoleModelConfig.context_tokens`, `anthropic._limits_for`, image overflow withholds the oldest;
-  [B3] `ToolResultPart.receipt`; [B5] `clear_tool_inputs`/`exclude_tools`,
-  `env.CONTEXT_EDITING_EXCLUDED_TOOLS`; [B6] Anthropic compaction (`_compaction_edit`,
-  `_compaction_iterations`, `_field`, `env.CompactionConfig`/`compaction_config`); [B11 ruling]
-  clearing excludes only `message`, `wait_for_reply`, tool search; [ruling B6]
-  `ModelMessage.figures`, strict-edge fit from first send, `_thinking_binding_refusal`/
-  `_strip_thinking` (`thinking_dropped`); [R2/R3] `ToolResultPart.documents` (`_document_blocks`,
-  `_document_items`, `_document_parts`, `_media.hoist_documents`), `providers.media_limits`,
-  `_media.media_load`; clearing ships off (B12); [R2 review] `ModelMessage.documents`.
-- 2026-11-03 — `_media.py`: the input validator's media check (user ruling). An image that does not
-  decode fully (`_decodes_as_image`) or a PDF that does not parse to a page is withheld with
-  `undecodable_note` — a provider refused such bytes with a 400 that ended the lead's turn once any
-  unit could open any receipt. Tests send real files (`tests/media_files.py`).
-- 2026-11-03 — Media check review (confirmed, fixed): verdicts and PDF page counts cached by content
-  digest (a full decode cost ~31 ms an image per call); bytes of another type than declared are sent
-  as what they are, or withheld when the provider does not take that type; HEIC/HEIF (no decoder
-  here) pass unchecked; a decompression-bomb-sized image is named as such; only decodable images
-  count toward the image limit; the unplanned fallback checks too; the note asks the producer for a
-  readable copy.
-- 2026-11-04 — A4: `retry.is_provider_error` no longer decides what a unit's loop contains (every
-  exception a model call raises is contained, `agents/DOCS.md`); docstring and entry updated.
-- 2026-11-04 — A4 cleanup: `retry.is_provider_error` deleted (no caller since a unit's loop contains
-  every exception its model call raises).
-- 2026-11-04 — A1: media capability from the adapter. `RoleModelConfig.vision`/`documents` retired
-  (`extra="forbid"` refuses them); `providers.MediaCapability`, `media_capability`,
-  `MediaLimits.documents_accepted`
-  (DeepSeek, Z.AI false); Z.AI `vision_models={"glm-5.3-flash"}` from its model pages;
-  `ModelHandle.call` refuses by capability ("takes no image/document input"); the
-  `document_parser_ready` check reads capability `"parsed"`. Tests: `tests/test_models.py`.
-- 2026-11-04 — A2: the model-input sanitiser (`models/sanitise.py`) runs inside `ModelHandle.call`
-  in place of the A1 refusal; `ModelHandle.call(viewers=)`. The docling substitution moved out of
-  `ResponsesProvider.call`; `_media.hoist_documents` and the media plan's `images_accepted`
-  withholding are deleted (the adapter keeps the volume limits). `MediaCapability.documents`
-  collapses to `native_documents`; `MediaLimits.documents_accepted` retires; DeepSeek and Z.AI
-  declare `accepts_inline_documents=False`. `document_parser_ready` needs docling for any chat
-  member without native documents. Tests: `tests/test_model_inputs.py`,
-  `tests/test_document_substitution.py`.
-- 2026-11-04 — A2 review: `_doc_parse.parse_document` remembers a failed parse for the process
-  (`_FAILED`), so a document that cannot be parsed is answered at once and identically on every
-  later call; a note names viewers only when the caller passed them (`viewers=`), else states the
-  fact alone. `tests/conftest.py` gives every test a private parse cache.
-- 2026-11-04 — A3: for a member without native documents `ModelHandle.call` runs the sanitiser in
-  a worker thread (`asyncio.to_thread`), so a first Docling parse leaves the event loop free; a
-  withheld figure's note names its receipt handle (`FigureRef.receipt`) and `view_receipt`.
-- 2026-11-04 — A3 review: `_doc_parse._PARSE_LOCK` serialises parses across threads (two seats
-  parsing one paper had raced on its cache folder); the cancelled-parse residual documented.
-- 2026-11-04 — A4b prelude: the media plan's notes name an item by `MediaItem.label` — its receipt
-  handle and file name when the ref carries one (`FigureRef.receipt`), else the file name — so a
-  figure withheld for size, count or type can be opened by a peer with `view_receipt`.
-- 2026-11-04 — Z1: Z.AI declarations re-read from each model's docs.z.ai page (`glm-5.3`, `glm-5.2`,
-  `glm-5-turbo` text-only; `glm-5.3-flash` image and file input); `vision_models` and
-  `accepts_inline_documents` unchanged. docs.z.ai has no Responses API reference, so the image route
-  on this dialect for `glm-5.3-flash` is inferred from Chat Completions and not yet live-probed.
-- 2026-11-04 — Z1b: Z.AI `_LIMITS` follow its Chat Completions image rules (jpg/png, 6000 px, "under
-  5M per image" read as 5,000,000 base64 bytes, so 3,750,000 raw; `image/webp` dropped); the structured-answer paragraph says Z.AI keeps automatic
-  choice (`forces_tool_choice=False`). Test: `tests/test_media_guards.py`.
-- 2026-11-04 — Z1c: `MediaLimits.max_image_bytes` → `max_image_encoded_bytes`, compared on the base64
-  size (Anthropic "10 MB (base64-encoded)", Z.AI 5,000,000); an image over it is downscaled in steps
-  until it fits (`_MIN_EDGE` 256 px, then withheld), and each note names the limit that applied.
-  Z.AI comments: the emit tool rides under `auto`; its docs document only `auto` for `tool_choice`.
-- 2026-11-04 — Z1d (user rulings): model capability is the config table
-  `config/model_capabilities.yaml` (new `models/capabilities.py`), the one source; the adapters keep
-  only vendor-wide wire behaviour and limits. Removed: `ResponsesVendor.vision_models` and
-  `limits_for` (callers use `vendor.limits`), `MediaLimits.images_accepted` (DeepSeek's policy now
-  its table entries). `media_capability` reads the table; preflight `member_capabilities` refuses a
-  member with no entry. Partly reverses A1. Tests: `tests/test_model_capabilities.py`; the suite's
-  stand-in ids (`fake`, `fake-model`, ...) get entries from `tests/conftest.py`.
-- 2026-11-04 — Z1d review: `claude-opus-5-5` entry (a live-test seat); the roster test reads the
-  live tests' seats; the loader refuses a missing table (naming the copy to make), duplicate keys and
-  unknown providers, and compares entry keys as a set.
-- 2026-11-04 — Z1e: `models.media_probe.check_member_media` (preflight `member_media`): one tiny image
-  and one tiny PDF per distinct configured member through `ModelHandle.call`. Test:
-  `tests/test_media_probe.py` (vendor client faked; a refusal names member, medium and error).
-- 2026-11-04 — Z1f: Alibaba `_LIMITS` enforce its vision page (250 Base64 images, 10 MB raw per image as
-  base64, 16 MiB request body on a DashScope domain); Anthropic's request ceiling is the current
-  128 MB and its quotes are re-read (many-image edge kept at 2000 px, stricter than the page's
-  3,000, because a 2677 px figure was refused); `retry.transient_errors` lets the media probe name
-  the last error a timed-out call retried. Tests in `tests/test_media_guards.py`, `tests/test_media_probe.py`.
-- 2026-11-04 — Z1f review: Anthropic's 10 MB and 128 MB read as decimal megabytes (the stricter
-  reading); `_media.media_load(documents=False)` leaves out documents a member is sent as their
-  parse; stale DashScope/Anthropic docstrings re-quoted.
-- 2026-11-04 — Z1g: `MediaLimits.min_side`, `max_aspect`, `large_box` + `large_image_mimes`
-  (Alibaba: sides over 10 px, at most 200:1, only JPEG/PNG between 4K and 8K — a smaller or longer
-  image withheld with a note, a large WebP re-encoded as PNG); `max_pdf_pages` is per request, summed
-  over the request's PDFs (`_apply_page_budget`, oldest evicted first). Tests: `tests/test_media_guards.py`.
-- 2026-11-04 — Z1h (user ruling): the DeepSeek member is V4.1-Flash (`deepseek-flash`, `config/models.yaml`
-  coder); `deepseek-flash` and the legacy `deepseek-v4-flash` take images (`deepseek-v4-pro` does not);
-  DeepSeek `_LIMITS` from its vision page (600 images, 4096/8192 px, 32 MiB per image, 48 MiB body);
-  documents stay the local parse ("File inputs are not supported"). The 2026-08-25 text-only policy
-  is retired. Tests: `tests/test_responses_vendors.py`; text-only fixtures moved to `deepseek-v4-pro`.
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-05-26 -> 2026-09-25 — the provider abstraction over six vendors (native OpenAI / Anthropic /
+  Google; DeepSeek, Z.AI, Alibaba over the Responses dialect), structured output, function calling,
+  native image blocks, usage token classes, Anthropic context editing, the response as the assistant
+  turn, key failover (`keys.py`), the harness-only coder providers, transient retries by body,
+  `ToolCall.arguments_error`. Rulings: DeepSeek text-only (2026-08-19, retired by Z1h below);
+  `max_output_tokens` dropped wherever optional, Anthropic `max_tokens` 21000 (2026-09-02);
+  `documents: false` members still raised on documents (2026-09-02, superseded by A2's sanitiser);
+  Google parts captured twice and OpenAI `phase` not replayed, recorded not fixed (2026-09-09).
+- 2026-10-06 -> 2026-10-18 — receipted files read through `read_receipted` [F26]; context-overflow
+  work: context windows per member, the media guard's limits; clearing excludes only `message`,
+  `wait_for_reply` and tool search (ruling B11); a conversation only grows at its end within a turn
+  (ruling B6).
+- 2026-11-03 -> 2026-11-04 — the input validator's media check (user ruling: an image or PDF that does
+  not decode is withheld with a note); every exception a model call raises contained by the unit
+  (A4); the model-input sanitiser in `ModelHandle.call` (A2, A3); vendor media limits re-read from
+  each vendor's docs (Z1–Z1g); model capability is configuration, `config/model_capabilities.yaml`
+  (Z1d, user rulings); the paid `member_media` preflight probe (Z1e); DeepSeek V4.1-Flash takes images
+  (Z1h, user ruling).
+- 2026-11-19 — Phase 3 step 1 B5b (user ruling 2026-11-19): provider server compaction removed on
+  every vendor (`anthropic._compaction_edit`, `_responses._compaction_threshold`); a response that
+  still carries one is recorded as an anomaly.
+- 2026-11-21 — D1: the required roles listed as the registry holds them (`status_monitor`,
+  `compactor`); the unused `compactor` / `session_compactor` roles noted.
+- 2026-11-21 — `compactor` removed from `REQUIRED_ROLES`, and the `compactor` / `session_compactor` roles
+  from `models.yaml` (user ruling 2026-11-21): compaction is a fork on each seat's own model.

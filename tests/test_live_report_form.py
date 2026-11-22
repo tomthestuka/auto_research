@@ -157,8 +157,8 @@ QUESTION = "Find the period of the variable source in the supplied light curve a
 
 
 def _record_report_calls(monkeypatch, log: list[dict]) -> None:
-    """Wrap the report tools at the module seam the providers call, recording every reply."""
-    import auto_research.agents.react as react
+    """Wrap the report tools at the module seam the report tool set calls, recording every reply."""
+    import auto_research.guard.report as react
 
     edit, end = react.execute_edit_report, react.execute_turn_end
 
@@ -169,8 +169,8 @@ def _record_report_calls(monkeypatch, log: list[dict]) -> None:
                     "arg_chars": len(json.dumps(dict(arguments), ensure_ascii=False))})
         return out
 
-    async def recording_end(validator, arguments, warnings=None):
-        out = await end(validator, arguments, warnings)
+    async def recording_end(validator, arguments, warnings=None, lock=None):
+        out = await end(validator, arguments, warnings, lock)
         log.append({"tool": "turn_end", "args": dict(arguments), "is_error": out.is_error, "text": out.text})
         return out
 

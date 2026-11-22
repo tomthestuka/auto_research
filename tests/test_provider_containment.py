@@ -511,10 +511,12 @@ def test_a_text_the_failed_call_carried_reaches_the_next_turn(tmp_path):
     report = asyncio.run(worker.analyze(AnalysisTask(question="q")))
     assert report.summary == "w0 did the fit"
     second_turn = adapter.requests[1]
-    # The next turn opens with one transcript of the earlier turn (ruling B6.2), which holds the
-    # text once; it is not re-queued as a message of its own.
+    # The next turn opens with one compaction record of the earlier turn (B5b), which restates the
+    # human's words by code — pinned, and in the conversation thread (B5c) — and it is not
+    # re-queued as a message of its own.
     joined = "\n".join(_text(m) for m in second_turn)
-    assert joined.count("[Human steer] check the background region") == 1
+    assert joined.count("check the background region") == 2
+    assert 'human → you: "check the background region' in joined
 
 
 def test_a_text_held_behind_a_server_tool_is_requeued_once(tmp_path, monkeypatch):

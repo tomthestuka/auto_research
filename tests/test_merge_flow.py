@@ -800,7 +800,10 @@ def test_build_authoring_session_forwards_monitor_to_the_review_hook(monkeypatch
         monitor=mon,
     )
 
-    assert seen["monitor"] is mon, "the review hook was built without the run monitor"
+    # The session's monitor stamps each row with the coding link (B5c, `LinkTagged`): the review
+    # hook records through it, onto the run monitor.
+    hooked = seen["monitor"]
+    assert getattr(hooked, "_monitor", hooked) is mon, "the review hook was built without the run monitor"
 
 
 def test_one_coder_member_carries_model_provider_and_harness_together(monkeypatch, tmp_path):

@@ -84,15 +84,30 @@ def _archive_python(root: Path, config: dict) -> Path:
                  externals=declared_externals(config), package_archive=agent_conda_dir() / "pkgs-archive").python
 
 
+@pytest.fixture(scope="module")
+def archive_python(tmp_path_factory) -> Path:
+    """:func:`_archive_python` of the configured toolkit, resolved once for the module: both tests only
+    run that interpreter (bytecode off, no install), so neither changes what the other reads."""
+    from auto_research import env
+
+    config = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
+    folder = tmp_path_factory.mktemp("archive-conda")  # a module-scoped fixture runs before the autouse ones
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(env.RUNTIME_DIR_ENV, str(tmp_path_factory.mktemp("archive-runtime")))
+        patch.setattr(env, "agent_conda_dir", lambda: folder)
+        patch.setattr(env, "env_lock_dir", lambda: folder / "locks")
+        return _archive_python(_toolkit_root(), config)
+
+
 @needs_store
-def test_the_toolkits_store_tests_pass_against_a_throwaway_store(tmp_path):
+def test_the_toolkits_store_tests_pass_against_a_throwaway_store(tmp_path, archive_python):
     from auto_research.store import ci
     from auto_research.store import config as store_config
 
     root = _toolkit_root()
     config = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
     mirror = ci.mirror_of(config)
-    python = _archive_python(root, config)
+    python = archive_python
     with ci.throwaway(mirror) as made:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "PG", "AR_", "TOOLKIT_STORE"))}
         env.update(made.env)
@@ -129,7 +144,7 @@ for bucket in ("ixpe", "nicer"):
 
 
 @needs_store
-def test_two_missions_sharing_a_subject_each_list_their_current_product_once(tmp_path):
+def test_two_missions_sharing_a_subject_each_list_their_current_product_once(tmp_path, archive_python):
     """The current pointer is keyed (bucket, kind, subject): two buckets' products of one subject, both
     made current by the runtime's own reconciler pass, are each listed once, marked current, under their
     bucket (the toolkit's data_catalog, run in its own environment as a tool process would)."""
@@ -139,7 +154,7 @@ def test_two_missions_sharing_a_subject_each_list_their_current_product_once(tmp
 
     root = _toolkit_root()
     config = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
-    python = _archive_python(root, config)
+    python = archive_python
     with ci.throwaway(ci.mirror_of(config)) as made:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "PG", "AR_", "TOOLKIT_STORE"))}
         env.update(made.env)

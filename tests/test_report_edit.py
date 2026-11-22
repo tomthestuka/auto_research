@@ -346,6 +346,7 @@ def test_a_tool_result_names_each_figure_with_its_citable_label(tmp_path):
     from datetime import UTC, datetime
 
     from auto_research.agents.react import ReportWorkspace, SandboxToolProvider
+    from tests.report_composition import with_report_tools
     from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 
     figs = []
@@ -357,11 +358,11 @@ def test_a_tool_result_names_each_figure_with_its_citable_label(tmp_path):
                      "sha256": hashlib.sha256(png.read_bytes()).hexdigest()})
     sink: list = []
     ws = ReportWorkspace(report_path=tmp_path / "w.jsonl", report_model=AnalystReport, catalog={"self": sink})
-    provider = SandboxToolProvider(
+    provider = with_report_tools(SandboxToolProvider(
         _FakeRegistry(known={"tk_plot"}, mcp=set()),
         _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "plotted", "figures": figs}),
         figure_sink=sink, report_workspace=ws,
-    )
+    ))
     out = _run(provider.execute("tk_plot", {}))
     assert "[self:1] fit panel" in out.text and "[self:2] residuals panel" in out.text
     again = _run(provider.execute("tk_plot", {}))  # the same figures keep their labels

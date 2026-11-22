@@ -14,7 +14,9 @@ The fixture follows the toolkit's own contract (research_toolkit ``CLAUDE.md`` Â
 ``*_utils`` packages with a pure-data ``skills`` manifest over ``lib`` code, every argument
 declaring its kind, a ``tool_config.yaml`` naming the package's environment, an ``envs/<id>/``
 definition, a root ``conftest.py`` with the ``slow`` and ``live`` test classes, a ``README.md`` per
-package, and a git repository whose authoring branch is checked out and clean. Pure standard
+package, and a git repository whose authoring branch is checked out and clean. It also commits a
+root ``pytest.ini`` (:data:`PYTEST_INI`) of the fixture's own, outside every change the CI pipeline
+judges. Pure standard
 library, so it loads in the orchestration environment and runs in any Python with pytest. Its
 store tools (``other_utils``: ``count_lines`` reads a ``record``, ``copy_record`` stores a product,
 ``writes: ["db"]``) import ``boto3``/``psycopg`` only when they run; their committed tests reach no
@@ -23,6 +25,7 @@ store.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -865,6 +868,12 @@ def pytest_collection_modifyitems(config, items):
                     name, variable, "names no folder" if folder else "is unset")))
 '''
 
+#: The fixture toolkit's root ``pytest.ini``, committed in its base so the CI pipeline never judges
+#: it as part of a change. A fixture toolkit runs its tests on the orchestration environment, whose
+#: ``langsmith`` and ``Faker`` pytest plugins no fixture test uses and which cost ~0.9 s per pytest
+#: start (Phase 3 step 4a, ruling R2: switched off here; the production gate is unchanged).
+PYTEST_INI = "[pytest]\naddopts = -p no:langsmith_plugin -p no:faker\n"
+
 ROOT_README = """\
 # Toolkit
 
@@ -929,7 +938,8 @@ def init_repo(dest: Path, readme: str, *, branch: str | None = None) -> Path:
     """A git repository at ``dest`` with one commit: ``README.md`` and the toolkit's ignore rules.
 
     The committer is a plausible operator (gate_bench's reviewer reads ``.git``, 2026-08-28 audit).
-    ``branch``: the branch it starts on (git's default when ``None``).
+    ``branch``: the branch it starts on (git's default when ``None``). No ``pytest.ini``: gate_bench's
+    base stays the measured corpus, byte for byte; :func:`build_toolkit` adds :data:`PYTEST_INI`.
     """
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -955,6 +965,7 @@ def build_toolkit(
     """
     root = init_repo(dest, ROOT_README, branch=branch)
     (root / "conftest.py").write_text(ROOT_CONFTEST, encoding="utf-8")
+    (root / "pytest.ini").write_text(PYTEST_INI, encoding="utf-8")
     demo = write_base_package(root, toolkit=toolkit, extra_entries=PRODUCTS_MANIFEST % {"toolkit": toolkit})
     (demo / "lib" / "demo_products.py").write_text(PRODUCTS_SOURCE, encoding="utf-8")
     (demo / "tests" / "test_demo_products.py").write_text(PRODUCTS_TEST_SOURCE, encoding="utf-8")
@@ -1003,11 +1014,11 @@ def write_config(
     environment), the human environment ``envs/demo/`` layers on (``human_envs``: the
     ``analysis_prefix`` folder's name â†’ that prefix), no externals, ``allow`` (and the prefix,
     read-only) as the jail's allow-list;
-    ``overrides`` replace or add keys (``None`` removes one). ``code_gate.yaml`` is the
-    repository's. Point a process at it with ``AUTO_RESEARCH_CONFIG_DIR``.
+    ``overrides`` replace or add keys (``None`` removes one). ``code_gate.yaml``, the unit
+    definitions (``units/``) and ``models.yaml`` (whose roles a definition names; a caller may
+    write its own over it) are the repository's. Point a process at it with
+    ``AUTO_RESEARCH_CONFIG_DIR``.
     """
-    from auto_research.config_paths import repo_config_dir
-
     config_dir = Path(config_dir)
     config_dir.mkdir(parents=True, exist_ok=True)
     prefix = str(Path(analysis_prefix))
@@ -1028,5 +1039,19 @@ def write_config(
         else:
             orchestration[key] = value
     (config_dir / "orchestration.yaml").write_text(yaml.safe_dump(orchestration, sort_keys=False), encoding="utf-8")
-    (config_dir / "code_gate.yaml").write_bytes((repo_config_dir() / "code_gate.yaml").read_bytes())
+    return copy_repo_config(config_dir)
+
+
+def copy_repo_config(config_dir: Path) -> Path:
+    """Copy into ``config_dir`` the repository's configuration a run reads beside its
+    ``orchestration.yaml``: ``code_gate.yaml``, ``models.yaml`` and the unit definitions (``units/``,
+    loaded when each seat is wired and by the ``unit_definitions`` preflight item); returns it. The
+    caller writes ``orchestration.yaml`` (:func:`write_config` does)."""
+    from auto_research.config_paths import repo_config_dir
+
+    config_dir = Path(config_dir)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("code_gate.yaml", "models.yaml"):
+        (config_dir / name).write_bytes((repo_config_dir() / name).read_bytes())
+    shutil.copytree(repo_config_dir() / "units", config_dir / "units", dirs_exist_ok=True)
     return config_dir

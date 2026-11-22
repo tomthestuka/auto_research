@@ -23,7 +23,7 @@ template for it. A fresh clone runs
 `bash install.sh` (writes the live copies) or copies each `*.example` by hand. The launch
 config loader (`graph.runtime.load_orchestration_config`) raises a "copy the `.example` / run install.sh" message when a live file is absent.
 
-**This directory is the default, not the only one.** Every reader resolves the four files through
+**This directory is the default, not the only one.** Every reader resolves the files (and `units/`) through
 `auto_research.config_paths`, which answers with this directory unless `AUTO_RESEARCH_CONFIG_DIR`
 names another. That exists so a process can be run against a whole different configuration — a
 different set of model seats, a different toolkit checkout, a different runtime and data
@@ -34,8 +34,8 @@ environment and are not all Python.
 
 Two things stay pinned to the repository whatever a run is configured with: the `*.example`
 templates, since the installer writes a live configuration *from* them, and `.env`, since an API
-key is a property of the machine rather than of the experiment. When overriding, supply all four
-files: a directory missing one is read as that file being absent, which the loaders report as an
+key is a property of the machine rather than of the experiment. When overriding, supply every
+file and `units/`: a directory missing one is read as that file being absent, which the loaders report as an
 uninstalled configuration rather than silently falling back here.
 
 ## Interfaces / Contracts
@@ -44,12 +44,11 @@ uninstalled configuration rather than silently falling back here.
   documents) is its model's entry in `model_capabilities.yaml` (`models.providers.media_capability`,
   Z1d), never a key here; a retired `vision`/`documents` key is refused at load.
   Loaded and validated by `auto_research.models.registry`. Required roles:
-  `reviewer`, `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`,
-  and `status_monitor` — the full `REQUIRED_ROLES` set, validated at launch. Reviewer and
+  `reviewer`, `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead` and
+  `status_monitor` — the full `REQUIRED_ROLES` set, validated at launch. Reviewer and
   analyst-tier members **must** be models whose capability entry takes images so figure references
   can be passed at the multimodal boundary (see
-  [§7](../CLAUDE.md#7-schemas--protocols)). Phase-2 tool-authoring roles (optional, not
-  in the required set): `coder` — the tool author, which names **both a model and the harness
+  [§7](../CLAUDE.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
   that drives it** (`harness: claude_sdk | codex`, plus `base_url`/`key_env` when the vendor is
   not that harness's native one; legal pairings and their documented endpoints are in
   `sandbox/coder/harness.py`, checked at launch by `coder_harness_supported` /
@@ -58,10 +57,20 @@ uninstalled configuration rather than silently falling back here.
   provider** (the §6/§9.3 invariant, non-Anthropic while the author is Claude), backed by
   GPT-5.5 reasoning xhigh.
 - `orchestration.yaml` — runtime data dir, graph iteration caps, debate round cap,
-  ReAct/structured retry caps, toolkit root, analyst sandbox environment (env script +
-  REPL-init hook + env probe), report settings, Phase-2 authoring caps, the raise-to-human
-  channel default + ping timeout, and MCP server configuration. Machine-local (gitignored;
-  tracked as `orchestration.yaml.example`).
+  ReAct/structured retry caps, the toolkit contract (`toolkits:`), `human_envs`, `env_externals`,
+  `test_data`, the stores (`stores:`), report settings, authoring caps, compaction keys, the
+  raise-to-human channel default + ping timeout. Machine-local (gitignored; tracked as
+  `orchestration.yaml.example`).
+- `units/<name>.yaml` — one unit definition per file (CLAUDE.md §9.11 q1, ruled 2026-11-18; Phase 3
+  step 1): `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each names its model role,
+  prompt file, report type, validators, tool sets, execution, toolkits, coding pipeline and the
+  `orchestration.yaml` key of its cap; the unit runs on its `model`, `prompt` and `report` (C3).
+  Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
+  `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
+  refuse a definition that does not load. An `AUTO_RESEARCH_CONFIG_DIR` override needs its own
+  `units/`.
+- `model_capabilities.yaml` — `provider → model → {images, documents}`, the one source of what a
+  model takes (CLAUDE.md §6, Z1d); citations in this file's changelog and the YAML's comments.
 - `code_gate.yaml` — the no-fabrication scan lists for the Phase-2 deterministic gate
   (`sandbox/gate.py`, §9.4/§9.5): `hard_fail_vocabulary`, `hard_fail_code_patterns` (RNG),
   `finding_vocabulary` + `finding_code_patterns` (soft flags → co-lead review, not fail).
@@ -96,14 +105,16 @@ uninstalled configuration rather than silently falling back here.
   1,050,000, Gemini 3.5 Flash 1,048,576). Set it where the usable limit is lower (a vendor that
   truncates silently). The limit sets the window-dependent media ceilings and the compaction
   trigger.
-- `models.yaml.roles.session_compactor` — the model that condenses a long turn's middle for members
-  whose provider has no server-side compaction (B7; `gpt-5.6-luna`). Optional: without it such a
-  turn is not condensed and a `*.compaction_failed` event says so.
-- `orchestration.yaml.compaction_enabled` (a boolean, code default false, configured true) and
-  `compaction_trigger_fraction` (default 0.9) — a turn is condensed once its prompt reaches that
-  fraction of its member's input limit; `compaction_server_providers` (default `[anthropic]`)
-  compact on the provider's side (`compact_20260112`), every other provider by
-  `session_compactor` (`agents/compaction.py`).
+- Compaction has no model role: the fork runs on each seat's own model, with
+  `prompts/session_compactor.md` as its instruction (`harness/DOCS.md`).
+- `orchestration.yaml.compaction_enabled` (a boolean, code default false, configured true) — the
+  runtime's class-based compaction on every vendor (`harness/DOCS.md`; provider server compaction
+  is off); `compaction_cache_ttl_s` (seconds by provider plus `default`; configured 300 for
+  `anthropic`, `openai` and the default: Anthropic's ephemeral cache lasts 5 minutes, OpenAI's
+  in-memory prompt cache 5 to 10 minutes of inactivity) — idle past it, a provider's cache counts
+  as cold; `compaction_cold_min_tokens` (default 20,000, Claude Code's microcompact floor; the user
+  has not ruled the value) — a cold cache compacts only a prompt at least this large, and a
+  turn-boundary compaction calls the fork only for an earlier turn at least this large.
 - `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
   million tokens with `input` and `output` keys, consumed by
   `auto_research.observability`.
@@ -160,7 +171,7 @@ uninstalled configuration rather than silently falling back here.
   2026-07-28 on both providers** (`tests/test_live_tool_search.py`).
 - `orchestration.yaml.context_mgmt_*` — Anthropic provider-native **context editing**, shipped
   **off** since ruling B12 (2026-10-18: the B5 probe measured every clear rewriting the whole prompt
-  cache; server-side compaction is the in-turn bound instead); the settings stay for re-enabling (the
+  cache; the runtime's own compaction is the in-turn bound instead); the settings stay for re-enabling (the
   context-window pressure valve for long ReAct loops; read via `env.context_editing_config`).
   `context_mgmt_enabled` (shipped true 2026-07-28 → 2026-10-18, **false** since; the *code*
   default is **false**, so a config lacking the key keeps the non-beta path)
@@ -378,52 +389,31 @@ native PDF input; a Responses vendor whose dialect takes no inline document (`ac
 | dashscope / qwen3.7-plus | yes | no | alibabacloud.com/help/en/model-studio/qwen3-7-plus: "Input Modality: Image, Text, Video"; not in the `input_file` list above |
 
 ## Changelog
-Compacted 2026-09-01, 2026-09-24, 2026-10-07 and 2026-10-19 (every entry); detail in git history.
-
-- 2026-05-26 -> 2026-06-24 — Config surface: model groups/pricing, vision/document flags, `runtime_dir`,
-  caps, report formats, `coder` + non-Anthropic `analyst_colead`, `code_gate.yaml`, `human_channel`,
-  `tool_author_branch`/`_cap`, `obs_db_root`, `sandbox_call_timeout_s` (300), `react_loop_absolute_cap` (60).
-- 2026-07-06 -> 2026-07-08 — [C1] `finding_vocabulary`; `claude-fable-5` reviewer member; adaptive
-  `thinking` on Anthropic chat members, `max_tokens` raised. Live-verified.
-- 2026-07-14 -> 2026-08-20 — `*.example` templates; `repl_init_py`, `analyze_probe`; `context_mgmt_*`,
-  `tool_search_enabled` (NOT LIVE TESTED, on 07-28 after live tests); `glm-*`/`qwen*` rates;
-  `agent_os_jail`, `agent_fs_readonly` (default off).
-- 2026-09-24 -> 2026-09-25 — `librarian_react_loop_cap` 40; `io_search_max_iterations` removed;
-  `coder_wait_floor_s`/`_default_s`/`_max_s` replace `check_coder_min_interval_s`; `telegram_rich_messages`.
-- 2026-10-06 -> 2026-10-07 — `env_externals` (env plan B1); `/data/fzhou/XSPEC/relxill` in
-  `agent_fs_allow`/`agent_fs_readonly`.
-- 2026-10-18 — [B4] `context_tokens`, Sonnet 5 `priceMTk` 2/10; [B5 ruling] `context_tokens` override
-  only; [B5] `context_mgmt_clear_*`, `context_mgmt_exclude_tools` ([B11 ruling] `[message,
-  wait_for_reply]`); [B6/B7] `compaction_*`, role `session_compactor`; [B12 ruling]
-  `context_mgmt_enabled: false`.
-- 2026-11-04 — A1: `vision`/`documents` member keys retired from `models.yaml`; capability is the
-  adapter's declaration (`models/DOCS.md`).
-- 2026-11-04 — `code_gate.yaml` `allowlist_obsid_tokens`: the `synth_[A-Za-z0-9_]+` entry added earlier the same day is withdrawn (user ruling S1).
-- 2026-11-04 — Z1b: the price note no longer calls Z.AI's Flash tier free; it quotes the pricing page
-  for GLM-5.3-Flash ($0.15 / $0.03 / $0.50), which litellm carries.
-- 2026-11-04 — Z1d: `model_capabilities.yaml` (what each model takes; the one source, read by
-  `models.capabilities`), with the Model capabilities section citing each entry's vendor page.
-- 2026-11-04 — H2: `obs_db_root` is a fresh, empty root (`/xray02/fzhou_obsdb`, also in `agent_fs_allow`); the old Cyg X-1 folder stays the human's archive; `.example` files unchanged.
-- 2026-11-04 — `orchestration.yaml` `gate_readonly_roots` (H1 item 3): folders bound read-only into the gate's Layer-B test run only (`sandbox.gate._jailed_pytest`), never on `agent_fs_allow`, so the toolkit's real-data tests find their inputs after the obs-db moved to `/xray02/fzhou_obsdb` while the workers never see the old tree.
-- 2026-11-04 — `models.yaml` `librarian_io`: only `claude_sonnet_5` remains; the `gpt_5_5_medium` and `gemini_3_5_flash_thinking` members were legacy fixtures (a role runs its first member unless one is named, `agents.roles._select_model`).
-- 2026-11-04 — Z1h: the coder member is `deepseek-flash` (V4.1-Flash); capability rows for `deepseek-flash` and `deepseek-v4-flash` (images yes, documents no) from DeepSeek's pages; the text-only policy is retired.
-- 2026-11-04 — `coder` member sets `model_reasoning_effort: high` (user ruling; DeepSeek's Codex integration page sets it; passed to Codex as a config key by `codex_sdk`).
-- 2026-11-05 — `model_capabilities.yaml`: `openai/gpt-6.1-sol` images true ("Input modalities: text, image", developers.openai.com/api/docs/models/gpt-6.1-sol, read 2026-11-05); documents true per the file-inputs guide, as for the GPT-5.6 rows; confirmed by the paid image+PDF probe. Used as the lead of the live figure-shape attack cells.
-- 2026-11-09 — Phase 3 step 0a W5 (D19): `env_externals.<name>.private: {VAR: separator}` declares the per-process and per-call private folders; `heasoft` declares `PFILES` with `;` (live config and the `.example` comment); the code holds no `PFILES` literal.
-- 2026-11-09 — W5 review: `.example` ships a commented `heasoft` line with `private: {PFILES: ";"}`; an undeclared variable gets no isolation; preflight checks the declaration against the analysis activation.
-- 2026-11-09 — Phase 3 step 0a W2: `toolkits:` (the toolkit contract: `name`, `root`, `package_glob`, `template_package`, `authoring_branch`, `test_classes.fast`) replaces `toolkit_root` and `tool_author_branch` in the live config and `.example`; the authoring branch has no default (the code default `ai` is gone).
-- 2026-11-09 — `toolkits[].default_env` (required): `analysis` in the live config and `.example`.
-- 2026-11-09 — Phase 3 step 0a W4: `analyze_env`, `analyze_ini_sh`, `repl_init_py` and `analyze_probe` retire (no aliases, D16); the analysis environment is the toolkit's default environment (`toolkits[].default_env`, `research_toolkit/envs/analysis/`: base, activation, probe in its definition). New `human_envs` (name → conda prefix) supplies the human bases a definition names; preflight `human_envs` checks it. `sandbox/analyst_env.sh`, `sandbox/repl_init.py` (and their `.example` templates) deleted; their `.gitignore` lines stay while the frozen installer writes them. The installer still writes the retired keys (frozen until Phase 3 ends, D16).
-- 2026-11-09 — Phase 3 step 0a W3: `test_data` (`{name: folder}`, live: `cygx1_ixpe`, `cygx1_nustar`; `.example`: `{}`) replaces `gate_readonly_roots`; the NICER folder, read by no test, is dropped. `test_classes` gains `live` and `data` (defaults; the live config keeps `fast` only).
-- 2026-11-09 — W4 review: `human_envs` names must be environment names and prefixes lie outside `agent_conda_dir()`; the `.gitignore` lines for `sandbox/analyst_env.sh` and `sandbox/repl_init.py` are restored (the frozen installer still writes them, D16).
-- 2026-11-09 — W3 review: preflight `toolkit_test_data`. An `obsdb` data set was added for the ai-xspec branch's obs-db tests and removed when the toolkit moved to `main`, whose tests read no obs-db.
-- 2026-11-09 — Phase 3 step 0a W10 (ruling D25): `agent_os_jail` retires; the jail is unconditional and a host that cannot run `bwrap` is refused at launch. `mcp_servers` retires too: a configured server ran outside the jail; the workers' shell is the jailed builtin server.
-- 2026-11-09 — W10 review: the launch refuses a retired key (`preflight.check_config_keys`: `agent_os_jail`, `mcp_servers`, `toolkit_root`, `tool_author_branch`, `analyze_env`, `analyze_ini_sh`, `repl_init_py`, `analyze_probe`, `gate_readonly_roots`, each named with its replacement) and an empty `agent_fs_allow`.
-- 2026-11-10 — Phase 3 step 0b S1: `stores:` (the data stores: `name`, `kind`, `buckets`, `admin_env`; local `root`, `state_dir`, `socket_dir`, `ports`, `catalog`; remote `endpoint`, `region`, `catalog_dsn`) in the live config (`db`, local) and `.example` (a local entry, a remote one commented).
-- 2026-11-10 — Phase 3 step 0b S4: `stores[].roles` (`producer` patterns) in both files; the obs-db root leaves `agent_fs_allow` (live and `.example`): no jail mounts a store's folders, tools reach it through S3 with their unit's own keys.
-- 2026-11-10 — Phase 3 step 0b S9: `observations.yaml` and `observations.yaml.example` are deleted with `auto_research.observations` (not backwards compatible): data lives in the `stores:` block's stores, read through a unit's own keys (S4) and, for the lead, the catalog query. The live file's last content (`obs_db_root: /xray02/fzhou_obsdb`) was kept in a scratch folder erased 2026-11-18.
-- 2026-11-10 — S9 follow-up (main ruling 5): `stores[].roles.producer` is `[analyst_worker_*]` in both files and the default; the lead holds the reader role (it only queries the catalog). The `stores:` block must declare the default store `db` (`store_config`, ruling 6).
-- 2026-11-10 — S7 follow-up: `code_gate.yaml` `allowlist_obsid_tokens` removed (the gate scans every added line since step 0b; synthetic data lives in a store's `synthetic_buckets`).
-- 2026-11-11 — (main) store `db` admin secret names renamed to the human's choice: `AR_DB_S3_KEY_ID`, `AR_DB_S3_KEY_SECRET`, `AR_DB_S3_CATALOG_SECRET` (`stores[].admin_env`; also `.env.example`, README).
-- 2026-11-11 — `stores:` live entry: the store `db` exists (migration S11 done).
-- 2026-11-18 — The 2026-11-10 S9 entry no longer names its scratch copy of `observations.yaml` (the folder was erased; CLAUDE.md is self-contained).
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-05-26 -> 2026-09-25 — the configuration surface: model groups and prices, `runtime_dir`,
+  caps, report formats, the `coder` and co-lead members, adaptive thinking on Anthropic members,
+  `*.example` templates, `context_mgmt_*`, `tool_search_enabled`, the coder wait limits.
+- 2026-10-06 -> 2026-10-18 — `env_externals` (env plan B1); `context_tokens` per member (B4; ruling B5:
+  an override only); context-editing settings (ruling B11: clearing excludes only `message` and
+  `wait_for_reply`; ruling B12: `context_mgmt_enabled: false`).
+- 2026-11-04 -> 2026-11-05 — media capability moved to `model_capabilities.yaml` (A1, Z1d; citations in
+  its section above); the librarian on one member; the coder on `deepseek-flash` with
+  `model_reasoning_effort: high` (Z1h, user ruling); price notes from vendor pages (Z1b). The
+  obs-db keys of that week (`obs_db_root`, `gate_readonly_roots`, `allowlist_obsid_tokens`; user ruling
+  S1) retired with steps 0a/0b.
+- 2026-11-09 -> 2026-11-11 — Phase 3 steps 0a/0b: `toolkits:` (the toolkit contract, `default_env`);
+  `human_envs`; `test_data`; private folders declared on externals (D19); the `analyze_*` keys,
+  `agent_os_jail` and `mcp_servers` retired and refused at launch (D16, ruling D25); `stores:` and
+  its `roles` (the lead a reader, main ruling 5); `observations.yaml` deleted; the store `db` admin
+  secret names.
+- 2026-11-19 -> 2026-11-21 — Phase 3 step 1: compaction keys (B5b: `compaction_cache_ttl_s`,
+  `compaction_cold_min_tokens`; `compaction_trigger_fraction` and `compaction_server_providers`
+  removed; the `compactor` / `session_compactor` roles unused); `units/` with one definition per file
+  (C1; identity ruling, option A: `librarian_io.yaml`, optional `source`).
+- 2026-11-21 — The `compactor` and `session_compactor` roles removed from `models.yaml` (user ruling
+  2026-11-21): compaction is a fork on each seat's own model; `compactor` left `REQUIRED_ROLES`.
+- 2026-11-21 — `orchestration.yaml` repointed to this PC (user's machine): `human_envs.astropy` and HEADAS are the conda
+  prefix `~/astro-software/heasoft` (HEASoft 6.37.1 from the HEASARC conda channel, XSPEC 13.0.1, python 3.14; the
+  heasoft stamp is `BUILD_DIR/config.status`, the conda build ships no `build.txt`/`config.txt`); CALDB
+  `~/astro-software/CALDB`; the allow-lists follow; `stores[0]` is local under `ar_runtime/store{,.d,.run}`. relxill
+  and `test_data` still name the old host's `/data/fzhou` (absent here).

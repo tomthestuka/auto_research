@@ -37,7 +37,7 @@ Two options add what ``run_research`` adds:
   link's ``AuthoringSession``, the real ``run_gate`` judges it (its tests run in the jail), the real
   review hook builds the co-lead from the registry, and ``approve_edit`` commits and mints the
   ``commit`` receipt. Faked: the author process (the Claude SDK client, ``coder=`` edits), the
-  co-lead's and the link compactor's provider networks (``colead=``, ``compactor=`` scripts).
+  co-lead's provider network and the lead's link-record fork (``colead=``, ``compactor=`` scripts).
 
 :meth:`Run.resume` delivers a text to a seat whose turn filed, as the channel delivers it, and
 returns the resumed turn's observables; its ``report`` is read back from the record production
@@ -81,7 +81,8 @@ A script is a list with one item per model call. An item is:
 - :data:`STOP`: the model stops (``stop="refusal"``), a provider's own way to end a turn with no call;
 - a ``ModelResponse``: returned as it is (a truncation, an empty turn, ...);
 - an exception instance: raised by the provider, as the network would;
-- a callable ``item(sent: Sent)``: returns one of the above, chosen from what this call was sent.
+- a callable ``item(sent: Sent)``: returns one of the above, chosen from what this call was sent, or
+  an awaitable of one (a control action sent while the model call runs, :meth:`Run.command`).
 
 A script is exact: a model call past its end, a malformed item, a callable item that raises, or an
 item left unused when the turn ends raises :class:`ScriptError`, which no containment in the code
@@ -100,6 +101,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -137,7 +139,7 @@ WEB_PAGE = "# A page\nThe page describes how band ratios are tabulated.\n"
 # One place for step 1 to update. Production states each phrase inline in an f-string (none is a
 # module constant), so each is written here once, with the site it is taken from.
 
-#: A call placed after an accepted ``turn_end`` in the same batch (``agents/roles.py``, ``_react_loop``:
+#: A call placed after an accepted ``turn_end`` in the same batch (``guard/exit.py``, ``SameBatchRefusal``:
 #: "``<tool>`` was not run: your turn already ended with an accepted ``<terminal>``").
 NOT_RUN = "was not run: your turn already ended with an accepted"
 #: A number typed outside a citation (``provenance/bindings.py``, the typed-number problem).
@@ -172,9 +174,9 @@ FIGURE_HASH_OVERRIDDEN = "the tool declared a hash that does not match the file"
 #: not minted, and the model told.
 FILE_ABSENT = "is not a file when the call returns"
 
-#: The producer of a commit receipt (``agents/react.py``, ``Session._commit_and_advance``).
+#: The producer of a commit receipt (``guard/receipts.py``, ``mint_commit``, B23).
 APPROVE_EDIT = "approve_edit"
-#: The producer of a locked tool brief's receipt (``agents/react.py``, ``TOOLSPEC_PRODUCER``).
+#: The producer of a locked tool brief's receipt (``guard/receipts.py``, ``TOOLSPEC_PRODUCER``, B23).
 TOOLSPEC = "toolspec"
 #: How a refusal names a locked tool brief and a dispatched task brief (``provenance/store.py``,
 #: ``NOT_EVIDENCE_NAMES``), after "cites <handle>, ".
@@ -332,6 +334,8 @@ class ScriptedProvider:
         self.sent: list[Sent] = []
         self.errors: list[ScriptError] = []
         self._calls = 0
+        #: Where this seat's coding-link record forks go (the ``compactor=`` script; B5b).
+        self.link_records: "ScriptedProvider | None" = None
 
     def load(self, script: Sequence[Any]) -> None:
         """The items the next calls are answered with, one per call."""
@@ -341,6 +345,12 @@ class ScriptedProvider:
 
     async def call(self, messages, config, *, schema=None, tools=None, tool_choice="auto",
                    images=(), documents=(), cache_prefix=False) -> ModelResponse:
+        if self.link_records is not None and getattr(schema, "__name__", "") == "LinkSummary":
+            # The lead's fork for a closed link's record: answered by the compactor script, its
+            # text item read as the record's summary.
+            answer = await self.link_records.call(messages, config, tools=tools,
+                                                  tool_choice=tool_choice, cache_prefix=cache_prefix)
+            return ModelResponse(stop="end_turn", parsed={"analysis": "", "summary": answer.content})
         await asyncio.sleep(0)  # a network call yields to the event loop; other seats run meanwhile
         self._calls += 1
         sent = Sent(messages=list(messages), tools=[t["name"] for t in tools or ()],
@@ -353,6 +363,8 @@ class ScriptedProvider:
             if callable(item):
                 try:
                     item = item(sent)
+                    if inspect.isawaitable(item):
+                        item = await item
                 except Exception as exc:  # noqa: BLE001 - the test's own callable
                     raise ScriptError(f"script item for model call {self._calls} raised {exc!r}") from exc
             return _answer(item, self._calls)
@@ -944,8 +956,8 @@ class Run:
                  shapes: bool = False) -> None:
         if workers < 1:
             raise ValueError("a run wires at least one worker seat")
-        if "openai" not in pipeline_colead or "google" in pipeline_colead:
-            raise ValueError("the co-lead's script serves the openai member, and google is the compactor's")
+        if "openai" not in pipeline_colead:
+            raise ValueError("the co-lead's script serves the openai member")
         self.pipeline_colead = tuple(pipeline_colead)
         self.shapes = shapes
         self.run_id = f"freeze-{uuid.uuid4().hex[:12]}"
@@ -957,9 +969,13 @@ class Run:
         self.peer_models = [ScriptedProvider() for _ in range(workers - 1)]
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
         self.pipeline = pipeline
-        #: The pipeline's faked actors: the co-lead's and the compactor's provider networks (the
-        #: vendors ``openai`` and ``google`` in the run's ``models.yaml``), and the author process.
+        #: The pipeline's faked actors: the co-lead's provider network (the vendor ``openai`` in the
+        #: run's ``models.yaml``), the lead's link-record fork, and the author process.
         self.aux = {"colead": ScriptedProvider(), "compactor": ScriptedProvider()} if pipeline else {}
+        if pipeline:
+            # B5b: a closed link's record is the lead's own fork (its model, structured output);
+            # the ``compactor=`` script answers it.
+            self.models["lead"].link_records = self.aux["compactor"]
         self.coder = _CoderScript() if pipeline else None
         self.router: Any = None
         #: Where production stored each seat's report filed last, and its type: ``(role, seat)`` ->
@@ -984,6 +1000,8 @@ class Run:
         #: of the round the lead last judged (the debate's one snapshot per round, `_tool_results`).
         self._debate_round = 0
         self._round_snapshot: list[Any] | None = None
+        #: The human's command context (:meth:`command`), built at the first command.
+        self._commands: Any = None
 
     def _seat(self, role: str, seat: int = 0) -> Any:
         if seat == 0:
@@ -1000,12 +1018,23 @@ class Run:
         return self._seat(role, seat).agent_key
 
     def source(self, role: str, seat: int = 0) -> str:
-        """The receipt source of ``role``'s seat in this run."""
-        from auto_research.agents.librarian_tools import LIBRARIAN_SOURCE
-        from auto_research.agents.reviewer_tools import REVIEWER_SOURCE
+        """The receipt source of ``role``'s seat in this run (the unit's own, ``Unit.source``)."""
+        return self._seat(role, seat).source
 
-        sources = {"reviewer": REVIEWER_SOURCE, "librarian": LIBRARIAN_SOURCE}
-        return sources.get(_check(role)) or self.unit(role, seat)
+    async def command(self, text: str) -> str:
+        """Send the human's slash-command ``text`` (``/stop``, ``/steer <id> <text>``, ``/status``)
+        through the production command (``hitl.commands.dispatch_command``) with the context
+        run_research gives a command-capable connector (``graph.runtime.command_context``); returns
+        the command's reply."""
+        from auto_research.graph.runtime import command_context
+        from auto_research.hitl.commands import dispatch_command
+
+        if self._commands is None:
+            self._commands = command_context(
+                self.control, reviewer=self.seats["reviewer"], io_agent=self.seats["librarian"],
+                lead=self.seats["lead"], workers=self.workers, monitor=self.monitor, run_id=self.run_id,
+            )
+        return await dispatch_command(text, self._commands)
 
     def report_file(self, role: str, seat: int = 0) -> Path | None:
         """Where production stores the report ``role``'s seat filed last in this run (the report
@@ -1040,19 +1069,16 @@ class Run:
         from auto_research.config_paths import CONFIG_DIR_ENV
         from auto_research.env import RUNTIME_DIR_ENV
         from auto_research.graph.runtime import (
-            RunLaunch, SandboxSettings, _reconcile_environments, attach_channel, attach_librarian_runtime,
-            attach_reviewer_runtime, attach_worker_runtime, issue_unit_keys, run_reconciler,
-            stamp_run_environments, wire_lead, worker_mcp_client,
+            RunLaunch, RunSeats, default_consensus, end_run, prepare_run_environments, start_seat_backends,
+            wire_seats,
         )
         from auto_research.models.types import ModelHandle
         from auto_research.monitor import RunMonitor
         from auto_research.observability import install_cost_meter
         from auto_research.provenance import ReceiptStore
         from auto_research.provenance.store import install_drift_alert
-        from auto_research.retrieval import SqliteRetrievalBackend
         from auto_research.run_control import RunControl
-        from auto_research.sandbox.registry import ToolkitRegistry
-        from auto_research.sandbox.workspace import create_run_workspace, ledger_dir, run_dir
+        from auto_research.sandbox.workspace import ledger_dir, run_dir
         from auto_research.sources import WebSource, downloads
         from auto_research.storage import Storage, check_database_health
         from tests.fixtures import toolkit as fixture
@@ -1061,7 +1087,14 @@ class Run:
         # A runtime dir of its own (its knowledge base, papers and runs), then the configuration as
         # a run on the fixture toolkit reads it: the toolkit and the run workspaces in the
         # allow-list, the analysis environment this interpreter.
+        shared = os.environ.get(RUNTIME_DIR_ENV)
         _set_env(stack, RUNTIME_DIR_ENV, str(self.tmp_path / "runtime"))
+        # Its bytecode cache (`envs.bytecode_cache`) is the session runtime dir's, as a configured
+        # runtime dir keeps one across runs: seeded once per environment state, not once per run.
+        if shared and Path(shared).resolve() != (self.tmp_path / "runtime").resolve():
+            (Path(shared) / "pycache").mkdir(parents=True, exist_ok=True)
+            (self.tmp_path / "runtime").mkdir(parents=True, exist_ok=True)
+            (self.tmp_path / "runtime" / "pycache").symlink_to(Path(shared) / "pycache")
         # W4: stand-in provider keys and a key pool of the run's own, the process's put back on close.
         from auto_research.models import keys
 
@@ -1103,67 +1136,59 @@ class Run:
         orch = await launch.start()
         self.orch = orch
         check_database_health()
-        await _reconcile_environments(self.toolkit_root, monitor)
-        settings = SandboxSettings.from_config(orch)
-        stamp_run_environments(self.run_id, analysis=settings.environment)
+        settings, env_error = await prepare_run_environments(self.run_id, orch, self.toolkit_root, monitor)
+        if env_error is not None:
+            raise env_error  # production runs on with receipts unstamped; a freeze run needs them stamped
         control = RunControl()
         launch.hold(control)
         control.register_run_task(asyncio.current_task())
         stack.callback(control.register_run_task, None)
         self.control = control
 
+        # The seats with the faked provider networks beneath real model handles; the rest of each
+        # seat is production's wiring (`wire_seats`).
         def handle(cls: Any, role: str, seat: int = 0) -> Any:
             return ModelHandle(
                 role=cls.role, provider=self._model(role, seat),
                 config=RoleModelConfig(name="fake", provider=self.provider, model="fake"),
             )
 
-        storage = Storage()
-        retrieval = SqliteRetrievalBackend(storage)
-        reviewer = ReviewerAgent(model=handle(ReviewerAgent, "reviewer"), monitor=monitor)
-        librarian = LibrarianIOAgent(sources=_sources(), storage=storage,
-                                     model=handle(LibrarianIOAgent, "librarian"), monitor=monitor)
-        lead = AnalystLeadAgent(model=handle(AnalystLeadAgent, "lead"), monitor=monitor)
-        workers = [AnalystWorkerAgent(model=handle(AnalystWorkerAgent, "worker", i), monitor=monitor,
-                                      worker_index=i, human_handler=self.human)
-                   for i in range(1 + len(self.peer_models))]
-        worker = workers[0]
-        self.workers = workers
-        create_run_workspace(self.run_id, ["reviewer", "analyst_lead", "librarian_io",
-                                           *(f"analyst_worker_{i}" for i in range(len(workers)))])
-        attach_librarian_runtime(librarian, run_id=self.run_id, run_control=control)
-        web_source = WebSource()
-        attach_reviewer_runtime(reviewer, run_id=self.run_id, toolkit_root=self.toolkit_root,
-                                run_control=control, retrieval=retrieval, web_source=web_source)
-        await wire_lead(lead, run_id=self.run_id, toolkit_root=self.toolkit_root, keys=launch.keys,
-                        run_monitor=monitor, run_control=control, retrieval=retrieval,
-                        web_source=web_source)
-        for each in workers:
-            each.run_control = control
-        registry = ToolkitRegistry(self.toolkit_root, disabled_tools=orch.get("disabled_tools") or [])
-        self.registry = registry
-        mcp_client = worker_mcp_client(workers, run_id=self.run_id, toolkit_root=self.toolkit_root,
-                                       sandbox_settings=settings)
-        stack.push_async_callback(mcp_client.shutdown)
-        # The coding sessions still open close after the sandboxes, before the tools server, as
-        # run_research's teardown closes them (C2c; leaf to root, D8).
-        stack.push_async_callback(_close_sessions, control)
-        await mcp_client.start()
-        registry.load_mcp(mcp_client)
-        unit_keys = await issue_unit_keys(launch.keys, [f"analyst_worker_{i}" for i in range(len(workers))],
-                                          monitor)
-        self.sandboxes = attach_worker_runtime(
-            workers, run_id=self.run_id, registry=registry, toolkit_root=self.toolkit_root,
-            sandbox_settings=settings, mcp_client=mcp_client, run_control=control, credentials=unit_keys,
-            reconciler=next((run_reconciler(launch.keys, c.store) for c in unit_keys.values()), None),
+        seats = RunSeats()
+        setup = contextlib.AsyncExitStack()
+        try:
+            await wire_seats(
+                seats, run_id=self.run_id, orch=orch, keys=launch.keys, monitor=monitor,
+                run_control=control, toolkit_root=self.toolkit_root, sandbox_settings=settings,
+                closing=setup, human_handler=self.human,
+                reviewer=ReviewerAgent(model=handle(ReviewerAgent, "reviewer"), monitor=monitor),
+                io_agent=LibrarianIOAgent(sources=_sources(), storage=Storage(),
+                                          model=handle(LibrarianIOAgent, "librarian"), monitor=monitor),
+                lead=AnalystLeadAgent(model=handle(AnalystLeadAgent, "lead"), monitor=monitor),
+                workers=[AnalystWorkerAgent(model=handle(AnalystWorkerAgent, "worker", i), monitor=monitor,
+                                            worker_index=i, human_handler=self.human)
+                         for i in range(1 + len(self.peer_models))],
+            )
+        except BaseException:
+            await setup.aclose()
+            raise
+        # The run is under way: its own teardown ends it (leaf to root), as run_research's does when
+        # no stop's cleanup ran.
+        setup.pop_all()
+        stack.push_async_callback(
+            end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
+            human_handler=self.human, monitor=monitor,
         )
-        for sandbox in self.sandboxes:
-            stack.push_async_callback(sandbox.shutdown)
-        # A seat a text resumed outlives no run: its channel tasks end before the sandboxes close.
-        stack.push_async_callback(control.cancel_resumed, timeout=30)
-        self.router = attach_channel((reviewer, librarian, lead, *workers), run_id=self.run_id,
-                                     run_control=control, human_handler=self.human, monitor=monitor)
-        self.seats = {"reviewer": reviewer, "librarian": librarian, "worker": worker, "lead": lead}
+        await start_seat_backends(seats)  # as run_research starts them before the graph runs
+        self.workers = seats.workers
+        self.sandboxes = seats.sandboxes
+        self.registry = seats.registry
+        self.router = seats.router
+        self.consensus = default_consensus(
+            orch, run_id=self.run_id, monitor=monitor, registry=seats.registry,
+            toolkit_root=self.toolkit_root, human_handler=self.human, run_control=control,
+        )
+        self.seats = {"reviewer": seats.reviewer, "librarian": seats.io_agent, "worker": seats.workers[0],
+                      "lead": seats.lead}
         self.receipts = ReceiptStore.for_run(run_dir(self.run_id))
         # The worker's data: a reduced product inside the run's workspace, which its jail reaches.
         self.product = run_dir(self.run_id) / "inputs" / "product.csv"
@@ -1173,8 +1198,8 @@ class Run:
     def _wire_pipeline(self, stack: contextlib.AsyncExitStack, config_dir: Path) -> None:
         """The coding pipeline's members and faked actors: a ``models.yaml`` naming every required
         role with stand-in members (the coder ``anthropic`` on the ``claude_sdk`` harness, the
-        co-lead ``openai``, the compactor ``google``), checked by the launch's own preflight items;
-        the registry's provider network answering the co-lead and the compactor from their scripts;
+        co-lead ``openai``), checked by the launch's own preflight items; the registry's provider
+        network answering the co-lead from its script;
         the author process answering from the coder script. The session, the gate, the review hook,
         the commit and its receipt are production's."""
         import yaml
@@ -1190,12 +1215,11 @@ class Run:
         roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
         roles["coder"] = {"members": [member("anthropic", harness="claude_sdk")]}
         roles["analyst_colead"] = {"members": [member(vendor) for vendor in self.pipeline_colead]}
-        roles["compactor"] = {"members": [member("google")]}
         (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False),
                                                 encoding="utf-8")
         check_author_reviewer_decorrelation()
         check_coder_harness_supported()
-        vendors = {"openai": self.aux["colead"], "google": self.aux["compactor"]}
+        vendors = {"openai": self.aux["colead"]}
         stack.enter_context(mock.patch.object(
             registry, "provider_for", lambda vendor: vendors.get(vendor) or _Unscripted(vendor)))
         stack.enter_context(mock.patch.object(
@@ -1230,9 +1254,15 @@ class Run:
 
         With ``pipeline``: ``coder``, the author process's edits (:func:`coder_edit`), one per turn a
         session drives; ``colead``, the co-lead's model calls (:func:`review_script`); ``compactor``,
-        the link summaries (one model call per link closed after a coding span). Each is exact.
+        the lead's link-record fork (one call per link closed after a coding span). Each is exact. A
+        lead turn given ``coder`` whose handed reports carry no ``tool_request`` is first handed a
+        worker turn filing one (:data:`NEW_TOOL`), as production makes authoring available to the lead.
         """
-        call = self._entry(_check(role), question, handed, seat=seat, nudges=nudges, human_files=human_files)
+        if _check(role) == "lead" and coder is not None and not any(
+                getattr(t.report, "tool_request", None) for t in handed):
+            worker = await self.turn("worker", self.file_script("worker", tool_request=NEW_TOOL))
+            handed = [*handed, worker]
+        call = self._entry(role, question, handed, seat=seat, nudges=nudges, human_files=human_files)
         model = self._model(role, seat)
         model.load(script)
         self._load_aux(coder=coder, colead=colead, compactor=compactor)
@@ -1244,11 +1274,16 @@ class Run:
         try:
             returned = await call()
         except asyncio.CancelledError:
+            # The run task takes the cancel that delivered a stop or a channel failure as
+            # run_research takes it (`take_stop`), so nothing counted is left for a later await.
+            if self.control.stop_requested:
+                take_stop(asyncio.current_task())
+                raise  # a stop ends the turn: the entry point did not contain the cancel
+            if self.control.fatal is None:
+                raise
             # A seat's resumed turn failed the run and cancelled the run task to end it (ruling D6):
             # run_research ends with that failure, and so does this turn.
-            if self.control.fatal is None or self.control.stop_requested:
-                raise
-            asyncio.current_task().uncancel()
+            take_stop(asyncio.current_task())
             error = self.control.fatal
         except Exception as exc:  # noqa: BLE001 - an observable of the turn
             error = exc
@@ -1311,8 +1346,8 @@ class Run:
         """Deliver ``text`` to ``role``'s seat after its turn filed, as production delivers it, and
         return the resumed turn's observables, its model answering from ``script``.
 
-        ``sender="human"``: the human's reply (``kind="reply"``), queued in the seat's inbox and the
-        seat woken as the channel wakes it (``SeatRouter.wake``); a role name: that role's seat
+        ``sender="human"``: the human's reply, delivered as the channel delivers an answer to a
+        seat's query (``SeatRouter.deliver_reply``); a role name: that role's seat
         texts it through the channel (``SeatRouter.send``), which resumes it; the notice the sender
         then gets (the resumed turn ended) is taken out of its inbox, since no turn of the sender's is
         running to read it. The resumed turn runs in the channel's own task; this returns once the
@@ -1330,8 +1365,7 @@ class Run:
         sent_mark, line_mark = len(model.sent), len(self._ledger_events())
         before = self._records(unit)
         if sender == HUMAN:
-            self.control.add_steer(unit, text, sender=HUMAN, kind="reply")
-            self.router.wake(unit, [(HUMAN, "reply")])
+            await self.router.deliver_reply(unit, text)
         else:
             reply, is_error = await self.router.send(self.unit(_check(sender)), unit, text)
             if is_error:
@@ -1355,9 +1389,12 @@ class Run:
                 error = ResumedTurnFailed(end["data"].get("error", ""))
         except asyncio.CancelledError:
             # The resumed turn exhausted its caps and failed the run (ruling D6), as in `turn`.
-            if self.control.fatal is None or self.control.stop_requested:
+            if self.control.stop_requested:
+                take_stop(asyncio.current_task())
                 raise
-            asyncio.current_task().uncancel()
+            if self.control.fatal is None:
+                raise
+            take_stop(asyncio.current_task())
             error = self.control.fatal
         except TimeoutError as exc:
             raise ScriptError(f"the {role}'s resumed turn ran past {timeout} s") from exc
@@ -1427,11 +1464,18 @@ class Run:
         if (nudges or human_files) and role != "reviewer":
             raise ValueError(f"the graph hands the human's reply to the reviewer, not the {role}")
         verdicts = [t.report for t in handed if t.role == "reviewer" and t.report is not None]
-        passes = int(orch.get("max_iterations", 3))
+        # The graph's state as the graph would hold it for this turn: what was handed, the passes
+        # each capped team has spent, the reports already published to the human, and the human's
+        # replies; each node's arguments are then production's (`graph.builder`, the debate's).
+        state: dict[str, Any] = {
+            "request": request, "verdicts": verdicts, "report": None,
+            "lit_iterations": self._passes["librarian"], "analysis_iterations": self._passes["lead"],
+            "human_rounds": sum(v.assign_to == "human" for v in verdicts),
+        }
 
         if role == "reviewer":
-            from auto_research.agents.reviewer_tools import ReviewerRender
-            from auto_research.graph.builder import _literature_cited, _version_dir
+            from auto_research.graph.builder import _failed_pass, _literature_cited, review_arguments
+            from auto_research.graph.runtime import report_formats_for
 
             arrived, literature, literature_receipts, report = "request", [], {}, None
             failed_pass: TurnResult | None = None
@@ -1457,8 +1501,7 @@ class Run:
             if failed_pass is not None:
                 if arrived != "request":
                     raise ValueError("a failed pass reaches the reviewer alone, as the graph's state carries it")
-                team = "librarian" if failed_pass.role == "librarian" else "analysts"
-                arrived = f"{team}_failed"
+                arrived = f"{'librarian' if failed_pass.role == 'librarian' else 'analysts'}_failed"
             if nudges or human_files:
                 # The graph's human node runs after a report assigned to the human, with a human
                 # attending; its reply alone brings the reviewer back.
@@ -1470,40 +1513,31 @@ class Run:
                 arrived = "human"
                 self._nudges.extend(nudges)
                 self._human_thread.extend(human_files)
-            budgets = {"librarian": passes - self._passes["librarian"],
-                       "analysts": passes - self._passes["lead"]}
-            # The graph's version: one more than the reports already published to the human.
-            version = 1 + sum(v.assign_to == "human" for v in verdicts)
-            render = ReviewerRender(
-                report_dir=_version_dir(self.run_id, version), run_id=self.run_id,
-                formats=tuple(orch.get("report_formats") or ["jsonl", "tex"]), ledger=self.ledger,
-            )
+            state.update(arrived=arrived, literature=literature, literature_receipts=literature_receipts,
+                         report=report, human_nudges=list(self._nudges), human_thread=list(self._human_thread))
 
             async def review() -> Any:
-                failure = {}
                 if failed_pass is not None:
-                    # The graph's own account of the failed pass (`_failed_pass`): its ledger event,
-                    # and the notice the reviewer reads; the pass is already counted.
-                    from auto_research.graph.builder import _failed_pass
-
+                    # The graph's own account of the failed pass (`_failed_pass`, the node's return
+                    # merged into the state): its ledger event and the notice the reviewer reads.
                     team = "librarian" if failed_pass.role == "librarian" else "analysts"
                     counter = "lit_iterations" if team == "librarian" else "analysis_iterations"
-                    state = await _failed_pass(self.monitor, failed_pass.error, team=team, counter=counter,
-                                               passes=self._passes[failed_pass.role] - 1)
-                    failure = {"failure": state["pass_failure"]}
-                return await unit.review(
-                    request, arrived=arrived, literature=literature, literature_receipts=literature_receipts,
-                    report=report, previous=verdicts, human_nudges=list(self._nudges),
-                    human_files=list(self._human_thread),
-                    budgets=budgets, human_attended=self.human is not None, render=render, **failure,
+                    state.update(await _failed_pass(
+                        self.monitor, failed_pass.error, team=team, counter=counter,
+                        passes=self._passes[failed_pass.role] - 1, recipient=unit.agent_key or "reviewer"))
+                arguments, _ = review_arguments(
+                    state, run_id=self.run_id, max_iterations=int(orch.get("max_iterations", 3)),
+                    formats=report_formats_for(orch), ledger=self.ledger, human_attended=self.human is not None,
                 )
+                return await unit.review(request, **arguments)
 
             return review
         if role == "librarian":
-            follow_up = verdicts[-1].follow_up if verdicts else None
-            return lambda: unit.research(request, follow_up=follow_up)
-        task = _build_task({"request": request, "verdicts": verdicts, "report": None},
-                           tool_catalogue=self.registry.tool_catalogue())
+            from auto_research.graph.builder import literature_arguments
+
+            return lambda: unit.research(request, **literature_arguments(state))
+        task = _build_task(state, tool_catalogue=self.registry.tool_catalogue())
+        consensus = self.consensus
         if role == "worker":
             leads = [t for t in handed if t.role == "lead"]
             peers = [t for t in handed if t.role == "worker"]
@@ -1512,40 +1546,33 @@ class Run:
                     raise ValueError("a worker is handed its peers' reports only in a rework round: hand "
                                      "the lead's turn that asked for it")
                 return lambda: unit.analyze(task)
-            # A rework round, as the debate runs it (`_revision_round`): the lead's probe added to the
-            # task, the peers' tool results of the last round, the peers' reports.
-            from auto_research.consensus.strategy import DebateToConverge, _augment_with_probe
+            # A rework round, as the debate runs it: the lead's probe added to the task, then this
+            # worker's revision turn (`revision_task`): the peers' tool results of the round the lead
+            # judged, and the peers' reports of the round.
+            from auto_research.consensus.strategy import _augment_with_probe
 
             if len(leads) > 1 or leads[0].report is None or not getattr(leads[0].report, "rework", False):
                 raise ValueError("the debate sends the workers back only on one lead turn that filed rework")
-            task = _augment_with_probe(task, leads[0].report)
-            task = DebateToConverge(monitor=self.monitor, registry=self.registry)._with_peer_tools(
-                self.workers, task, seat, self._round_snapshot)
-            peer_reports = [t.returned for t in peers if t.unit != unit.agent_key and t.returned is not None]
+            keys = [w.agent_key for w in self.workers]
+            reports: list[Any] = [None] * len(self.workers)
+            for peer in peers:
+                reports[keys.index(peer.unit)] = peer.returned
+            task, peer_reports = consensus.revision_task(
+                self.workers, _augment_with_probe(task, leads[0].report), seat, reports, self._round_snapshot)
             return lambda: unit.analyze(task, peer_reports=peer_reports)
-        # The lead, as the debate calls it in the pass's current round: the reports of the workers
-        # that filed, after the debate's notice naming each handed worker that filed nothing.
-        from auto_research.consensus.strategy import DebateToConverge
-        from auto_research.sandbox.workspace import run_dir
-        from auto_research.toolkit_contract import toolkit
+        # The lead, as the debate calls it in the pass's current round (`lead_cycle`): the reports of
+        # the handed workers that filed, after the debate's notice naming each that filed nothing.
+        from auto_research.agents.roles import UnitTurnFailed
 
         ran = [t for t in handed if t.role == "worker"]
         seats = {w.agent_key: w for w in self.workers}
-        filed = [(t.unit, t.returned) for t in ran if t.returned is not None]
-        max_rounds = int(orch.get("debate_max_rounds", 3))
+        ran_workers, ran_reports = [seats[t.unit] for t in ran], [t.returned for t in ran]
+        # What ended each handed worker that filed nothing, as the debate keeps it for the notice.
+        failures = {t.unit: t.error for t in ran if isinstance(t.error, UnitTurnFailed)}
 
-        async def cycle() -> Any:
-            await DebateToConverge(max_rounds=max_rounds, monitor=self.monitor)._notify_lead(
-                unit, [seats[t.unit] for t in ran], [t.returned for t in ran])
-            return await unit.run_cycle(
-                task, [r for _, r in filed], sources=[u for u, _ in filed],
-                rounds_left=max(0, max_rounds - self._debate_round - 1),
-                author_budget=int(orch.get("tool_author_cap", 3)), toolkit_root=self.toolkit_root,
-                worktree_base=run_dir(self.run_id) / "authoring", direct_branch=toolkit().authoring_branch,
-                colead=None, human_handler=self.human,
-            )
-
-        return cycle
+        # The analysis's author credits are the run's consensus's, charged by each cycle (N11).
+        return lambda: consensus.lead_cycle(unit, ran_workers, ran_reports, task,
+                                            debate_round=self._debate_round, failures=failures)
 
     # ── helpers a clause test reads ──
 
@@ -1750,6 +1777,14 @@ async def run_turn(role: str, script: Sequence[Any] | Callable[[Run], Sequence[A
 
 
 # ── role-neutral helpers ───────────────────────────────────────────────────────────────────
+
+
+def take_stop(task: Any) -> bool:
+    """Production's receipt of a stop's (or a channel failure's) cancel in the run task
+    (``graph.runtime.take_stop``)."""
+    from auto_research.graph.runtime import take_stop as production
+
+    return production(task)
 
 
 def _check(role: str) -> str:
@@ -1958,16 +1993,6 @@ def _drop_store_tools(root: Path) -> None:
     (package / "tests" / "test_store_tools.py").unlink()
     fixture.git(root, "add", "-A")
     fixture.git(root, "commit", "-qm", "the toolkit without store tools")
-
-
-async def _close_sessions(control: Any) -> None:
-    """Close the coding session still published and every one whose close raised, as
-    ``run_research``'s teardown does."""
-    leftover = [control.authoring_session] if control.authoring_session else []
-    leftover += control.unclosed_sessions
-    control.authoring_session, control.unclosed_sessions = None, []
-    for session in leftover:
-        await asyncio.wait_for(session.aclose(), timeout=30)
 
 
 def _tool_results(events: list[dict], unit: str) -> list[ToolResultSeen]:

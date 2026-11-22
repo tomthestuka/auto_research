@@ -7,7 +7,8 @@ from typing import Literal
 
 # Role names here MUST mirror the role keys in config/models.yaml (one name per role,
 # no divergent aliases) so the two configs stay maintainable together. Not every model
-# role needs a prompt.
+# role needs a prompt; ``session_compactor`` is a prompt with no model role (the compaction
+# fork runs on each seat's own model).
 PromptRole = Literal[
     "reviewer",
     "librarian_io",
@@ -16,7 +17,6 @@ PromptRole = Literal[
     "analyst_colead",
     "coder",
     "status_monitor",
-    "compactor",
     "session_compactor",
 ]
 
@@ -36,11 +36,8 @@ PROMPT_FILENAMES: dict[PromptRole, str] = {
     # (§4: runtime agents are configured only from `prompts/`), which also puts it under
     # `load_prompt`'s governance-reference check.
     "status_monitor": "status_monitor.md",
-    # Summarises one finished authoring link into the outcome sentence the lead reads in place
-    # of the coding transcript. A runtime LLM like any other, so its instructions live here.
-    "compactor": "compactor.md",
-    # Condenses the middle of a long turn (B6/B7): the instructions of Anthropic's server-side
-    # compaction and the system prompt of the runtime's own summariser for every other provider.
+    # Not a model role: the instruction appended to a seat's own conversation when it forks to
+    # compact its context (``agents/compaction.py``, ``harness/context.py``).
     "session_compactor": "session_compactor.md",
 }
 

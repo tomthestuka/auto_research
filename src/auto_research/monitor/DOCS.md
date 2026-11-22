@@ -69,6 +69,23 @@ turn's start (`*.turn_start`), every returned model turn whole (`*.model_turn`),
 appends, and marks each conversation-bearing event with a `data["history"]` part, so
 `agents/history.py` rebuilds every call an agent made from this file alone.
 
+**Unit instance identity** (CLAUDE.md §9.7, ruling 2026-11-18; Phase 3 step 1 C3). Every unit
+instance opens on the ledger with one `unit.spawn` line (team `run`, level 3, actor = the instance's
+name; data `{instance, definition, parent, call}`) and closes with one `unit.end` line (level 3,
+data `{instance, reason}`). Between them every event whose `actor` is that name carries
+`MonitorEvent.unit` = `UnitIdentity(instance, definition, parent, call)`. A starting unit is depth
+0: instance = its name (`agent_key`), no parent, no call. A spawned unit's instance is
+`<parent>/<call>` (`instance_id`), so the same spawn names the same instance on resume. `unit.end`
+reasons written by `graph.runtime`: "the run ended" (`end_run`, the last `finally`), "the run's
+setup failed", "the run failed", "the run was stopped" (a stop's cleanup; "the run failed" for a
+fatal one). A monitor built over an existing ledger rebuilds its instances (`_ledger_instances`), so
+a resumed run spawns no open instance twice and reopens one that ended. Unstamped: events whose
+actor is not a unit's name — `run.*`, `preflight.*`, `store.*`, `env.*`, `cost.call` (actor = the
+model role, so per-instance cost for step 6b needs the instance on it), the coding pipeline's
+`coder.*`/`gate.*`/`review.*` rows, and any graph or strategy event naming a unit by a literal
+string that is not the seat's `agent_key`. The `unit` key is written only when set, so every other
+JSONL line is unchanged.
+
 ## Interfaces / Contracts
 - `RunMonitor(chatter=10, run_id=None, jsonl_path=None, stream=None, cost_meter=None)` creates one
   monitor. `chatter` must be in `1..10`; `stream` is an optional text stream that receives
@@ -91,6 +108,13 @@ appends, and marks each conversation-bearing event with a `data["history"]` part
   dumped in JSON mode, paths become strings, and unknown objects fall back to
   `repr()`.
 
+- `await RunMonitor.open_instance(name, *, definition, parent=None, call=None) -> UnitIdentity`
+  (`unit.spawn`; opening a name already open records nothing) and `await
+  RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
+  Callers: `graph.runtime.open_unit_instances` / `close_unit_instances` / `end_units`.
+- Instance identity residuals (C3): the starting units' `unit.spawn` lines precede `run.start`;
+  the unstamped classes above.
+
 ## Dependencies
 - External: `pydantic`.
 - Internal: used by `auto_research.agents`, `auto_research.consensus`,
@@ -106,8 +130,11 @@ appends, and marks each conversation-bearing event with a `data["history"]` part
   (`runtime_dir` from `config/orchestration.yaml`).
 - `MonitorEvent` - Pydantic event row with `run_id`, `sequence`,
   `created_at`, `team`, `event`, `level`, `summary`, optional `actor`,
-  JSON-safe `data`, and `cost_usd_total` (the run's accumulated spend at that event; `None`
-  without a meter, so pre-cost logs still validate).
+  JSON-safe `data`, `cost_usd_total` (the run's accumulated spend at that event; `None`
+  without a meter, so pre-cost logs still validate) and `unit` (`UnitIdentity | None`).
+- `UnitIdentity(instance, definition, parent=None, call=None)` - frozen; `MonitorEvent.unit`.
+- `instance_id(name, *, parent=None, call=None) -> str` - `name` for a starting unit,
+  `<parent>/<call>` for a spawned one (a starting unit with a call, or a spawned one without, raises).
 - `RunMonitor` - lock-protected event collector, Markdown/JSONL renderer, and optional
   live progress-line streamer.
 - `summary.build_run_summary(events) -> dict` - derive the end-of-run digest from monitor events
@@ -119,15 +146,13 @@ appends, and marks each conversation-bearing event with a `data["history"]` part
   recorded, so consumers render what the run computed instead of recomputing it.
 
 ## Changelog
-Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in git history.
-
-- 2026-05-28 -> 2026-06-23 — `RunMonitor`: JSONL streaming, grouped Markdown, offline reconstruction,
-  progress lines, `tooling`-team stream, paired `*.tool_call`/`*.tool_result`.
-- 2026-07-29 — [J1] ledger is the single source of truth: `preflight.<name>`/`.summary` ([J2]),
-  `MonitorEvent.cost_usd_total`, `RunMonitor.cost_meter`, `cost.call`; `summary.py` (`run.summary`).
-- 2026-09-01 — Ledger caps in config; `coder.ask_human.unattended` (L3), `coder.ask_human.error` (L1).
-- 2026-09-25 — [R1] verdict line `assign_to=`; `summary.py` reads `reviewer.review.verdict`.
-- 2026-10-17 — Fields recorded whole (caps retired); `*.tool_result` carries `call_context`, `call_id`.
-- 2026-10-18 — [B1] `*.turn_start` (L8), `*.model_turn` (L9), `*.nudge` (L4), `data["history"]` parts;
-  [B6/B7] `*.compaction` (L3), `*.compaction_pin` (L4), `*.compaction_failed` (L2),
-  `*.history.unreadable` (L1), `*.history.unavailable` (L3).
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-05-28 -> 2026-09-25 — `RunMonitor` (JSONL streaming, grouped Markdown, offline
+  reconstruction, progress lines, paired `*.tool_call`/`*.tool_result`); the ledger as the single
+  source of truth for spend ([J1]: `cost.call`, `cost_usd_total`, `run.summary`); [R1] the verdict line
+  reads `assign_to`.
+- 2026-10-17 -> 2026-10-18 — every field recorded whole, `call_context` on `*.tool_result`; the ledger
+  as session history ([B1]: `*.turn_start`, `*.model_turn`, `*.nudge`, `data["history"]` parts) and
+  the context events (`*.compaction` and its kin, `*.history.unreadable` / `.unavailable`).
+- 2026-11-21 — Phase 3 step 1 C3: unit instance identity (`UnitIdentity`, `instance_id`,
+  `open_instance`, `close_instances`, `MonitorEvent.unit`), rebuilt from an existing ledger on resume.

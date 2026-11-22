@@ -13,12 +13,12 @@ Three tightly coupled responsibilities:
    `<runtime_dir>/runs/{run_id}/` (`runtime_dir` from `config/orchestration.yaml`). Tool call
    history lives in the run ledger (`agents/history.py`), not in the workspace.
 
-Tool-authoring (propose → branch → gate → review → commit → human-merge) lives in
-`merge_flow.py` (author harness + rework loop, step 2; **`approve_edit` atomic commit, step
-6**), `gate.py` (the deterministic mergeability gate, step 3), and `review.py` (the
-provider-decorrelated co-lead review, step 4). On gate-pass ∧ review-pass, `approve_edit`
-lands one atomic commit on the working branch; the runtime never merges to master.
-See [CLAUDE.md §9](../../../CLAUDE.md#9-phase-2--tool-authoring-the-active-phase).
+Tool-authoring (brief → author harness → CI pipeline → co-lead review → commit → human merge)
+lives in `merge_flow.py` (the authoring session, the author harness's rework loop, `approve_edit`'s
+one atomic commit), `gate.py` / `returns.py` (the CI pipeline, the former deterministic gate) and
+`review.py` (the provider-decorrelated co-lead review). On gate-pass ∧ review-pass, `approve_edit`
+lands one commit on the toolkit's authoring branch; the runtime never merges to master
+(CLAUDE.md §8 and §9.7 kind B; `CLAUDE_p2.md` §9 for the pipeline as built).
 
 ## Architecture
 
@@ -192,10 +192,13 @@ class Environment:
     activation_env() -> dict[str, str]   # the activation sourced clean, or os.environ without one
 fingerprint(env) -> str                  # sha256 over conda url#md5, pip name==version+RECORD hash,
                                          # activation script + the vars it sets, boot file, external stamps;
-                                         # cached on conda-meta/history, site-packages, script/stamp mtimes
+                                         # cached on prefix, owner, conda-meta/history, site-packages mtimes,
+                                         # activation/boot paths + mtimes, external roots + stamp mtimes
 lock(env) -> dict                        # conda explicit list (@EXPLICIT url#md5), pip pins, activation, externals
 write_lock(env, lock_dir) -> Path        # <lock_dir>/<fingerprint>.json, written once
 fingerprint_and_lock(env, lock_dir) -> str   # what a receipt stamps: never a fingerprint without a lock
+bytecode_cache(env, root) -> Path | None # root/<fingerprint>: the env's own modules compiled once, for a
+                                         # jailed start's read-only PYTHONPYCACHEPREFIX (4a-2, below)
 ```
 
 The application builds them: `auto_research.env.analysis_environment(config)` (the toolkit's
@@ -221,6 +224,47 @@ fingerprint takes the script's bytes only, `describe` lists no `activation_sets`
 in the runtime as before.
 Known limits: `.egg-info` pip installs are not listed; a file edited in place inside site-packages
 does not move the cache key; NFS attribute caching can delay a change made on another host.
+
+**Bytecode cache of jailed starts (step 4a-2, ruling R1).** Every jailed Python start (the shell
+server, each REPL) binds `<runtime>/pycache/` read-only and points `PYTHONPYCACHEPREFIX` at
+`<runtime>/pycache/<fingerprint>/`, which holds the environment's **own** modules compiled by the
+runtime (`bytecode_cache(env, runtime_data_dir() / "pycache")`). Before, the prefix was a folder in
+the process's fresh private `/tmp`, so every start compiled `mcp`, `pydantic` and the stdlib from
+source (shell server 1.53 s → 0.54 s, REPL 0.13 s → 0.05 s on this host, median of 5). Decisions:
+- **When: lazily, at the first start of a fingerprint**, not at launch. Every start path passes
+  `bytecode_cache` (the shell server, a REPL, a pool REPL of a package's environment, a REPL restarted
+  on a rebuilt environment, a test's start), so none depends on a launch step having seen its
+  environment; the cost is one seed per environment state per runtime dir (~1.5 s), then a `stat`.
+- **What: the seed** (`_SEED_PROGRAM`) imports the REPL's own modules and executes the builtin
+  server's source under a name that skips its `main` (an error there is ignored: an
+  environment a REPL alone runs in, without `mcp`, keeps what did import). It runs **jailed** in the
+  environment's interpreter with `-I` (no `PYTHON*` variable, no activation, no toolkit on the path)
+  and `-X pycache_prefix=<staging>`, network off, only the prefix (read-only) and the staging folder
+  (writable) mounted. The staging folder is then **pruned** to regular `.pyc` files under the
+  environment's prefix (as given and resolved); links and everything else go. So **toolkit and
+  worktree code never has an entry**: it still compiles in memory and still never loads an in-tree
+  `__pycache__` (git ignores `__pycache__`, so nothing judges it; a planted `.pyc` matching its
+  source would replace reviewed code). A miss in the read-only folder is harmless: Python compiles
+  the module in memory and skips the write it cannot make (`EROFS`, verified; `SourceLoader.set_data`
+  ignores `OSError`).
+- **Concurrent first starts: atomic rename**, no lock. Each seeds into its own `mkdtemp` folder
+  (`.seed-*`) beside the target and renames it into place; the loser's rename fails (the target is
+  non-empty) and its folder is removed. A reader never sees a half-written folder; two concurrent
+  first starts both seed once. A lock would add a stale-lock case on a crash and NFS lock semantics
+  for no gain.
+- **Drift, a rebuild, a pip install: a new fingerprint, so a new folder.** Within a folder Python
+  checks each entry against its source's mtime and size, so an in-place edit the fingerprint misses
+  compiles from source rather than run a stale entry.
+- **Failure:** a fingerprint or seed that fails is logged (`logging` warning) and the start keeps
+  the private `/tmp` cache as before (`None`); the cache is a speed-up, never a reason a start fails.
+- **Commands keep a writable prefix:** the shell server process reads the read-only cache, but each
+  command `bash_exec` runs for the model gets `PYTHONPYCACHEPREFIX=/tmp/ar-pycache`
+  (`builtin_server.COMMAND_PYCACHE`, in the server's private `/tmp`), so what a model's `python`
+  compiles (astropy, numpy, toolkit imports) persists for the server's life, as before. The REPL
+  keeps the read-only cache for its own imports.
+- **Residuals:** old folders are never removed (12 MB per environment state for the shell
+  server's stack); the REPL's toolkit calls compile the environment packages they import at each
+  REPL start, as before (the seed covers start-up imports only).
 
 ### `env_build.py` — pipeline-owned environment definitions (env plan B3a)
 
@@ -411,7 +455,7 @@ lock store (refusing a lock that does not hash to the fingerprint it is filed un
 `agent_conda_dir()/replay/`, writes the recorded activation and boot file beside the prefix with
 their `owner` (a pipeline environment's are coder-written: source them in a jail), and says for
 each recorded external whether it is `same`, `changed` or `undeclared` now. Live-verified
-2026-10-06: a recorded conda-forge env replayed and matched (`AR_LIVE_ENV_BUILD=1`); a review
+2026-10-06: a recorded conda-forge env replayed and matched (a live cell, opt-in by `--live`); a review
 replayed `.tar.bz2`, `.conda` and `repo.anaconda.com` lines with matching records.
 
 **Layer B in the named environment (B3c-2).** `run_gate` groups the changed tests by the
@@ -531,6 +575,9 @@ class PersistentSandbox:
 - Uses `environment.python`. A pipeline environment (the default one, `ar-xspec`) starts through
   the shared launcher, its activation sourced inside the jail; a human one with an activation script
   from `_source_ini_env()`. PYTHONPATH carries `toolkit_root`.
+- `PYTHONPYCACHEPREFIX` is the environment's read-only bytecode cache (`envs.bytecode_cache`, made at
+  the first start of its fingerprint; its root bound read-only), else a folder in the start's
+  private `/tmp`; never an in-tree `__pycache__`.
 
 ### Workspace utilities
 
@@ -554,7 +601,13 @@ def report_dir(run_id: str) -> Path
   the per-round inter-LLM report JSONL an analyst writes via `edit_report` (V-4). `n` is the monotonic debate round. `model` is accepted and unused: a filename is
   readable by any agent whose allow-list covers the run directory, so the member stays in the
   ledger (2026-09-03).
-- `append_memory()` appends bare terminal text; `read_memory()` returns contents or `""`.
+- `report_copy_dir(record_path) -> Path` — where the plain-text copies of a role's reports go (B5c,
+  user ruling 2026-11-20): the `reports` folder of the role's own agent folder,
+  `runs/<run>/<agent>/reports`, which its `read_file` reaches (the inverse of
+  `report_record_path`); a read of a copy is navigation, never evidence.
+- `ledger_dir(run_id)`, `agent_dir(run_id, agent_key)`, `record_beside(run_directory, name)`,
+  `resolve_record(run_id, name)`, `human_reply_dir(agent_folder)` — the ledger folder, an agent's
+  folder, a record beside the ledger, and where a human's reply files are saved.
 
 ### `MCPToolClient`
 
@@ -591,7 +644,10 @@ inside the jail, HEADAS/CALDB visible to `bash_exec`, its `bin` first on `PATH`,
 (unconditional, D25) under the same allow-list as the REPL (writable: the allow-list's writable
 roots, its cwd, its own jail home `jail-home/shell`; network on), its source passed with `-c` so the
 jail never mounts this repository (F20, 2026-10-06). The module is therefore kept stdlib + `mcp`
-only. Restricting MCP to read-only filesystem tools is a documented P2 task.
+only. Restricting MCP to read-only filesystem tools is a documented P2 task. Its bytecode comes from
+the environment's read-only cache (`envs.bytecode_cache`); the commands `bash_exec` runs get a
+writable prefix in the server's private `/tmp` (`COMMAND_PYCACHE`), so their bytecode persists for
+the server's life.
 
 Tools:
 - `private_folders(env, private=None, at=None, create=None, alone=False) -> (env, made)` — the one definition of per-process and per-call private folders (D19, F23, G4). `private` is `{variable: separator}` declared on an external (`env_externals.<name>.private`, read by `env.private_variables`; omitted, read from `AR_PRIVATE_FOLDERS`). A value `<folders><separator><kept>` gets its first part replaced, the rest kept; a value without the separator is unchanged. With `at` (a process's own, F23): `<at>/<variable lower-cased>`, made at `<create>/...`, and the declaration recorded in `AR_PRIVATE_FOLDERS`; `alone` hands over the folder without the kept part (a launcher, `envs.in_environment`, puts it back after the activation). Without `at` (one call or command, G4): a fresh, empty folder inside the first entry (`os.pathsep`) of the current part, listed in `made` for removal. Callers: `graph.runtime._builtin_server_config`, `PersistentSandbox.start`, `gate._default_test_runner`, `merge_flow._author_env` (`_author_private_at`), `CodexBackend._build_client` (process); `bash_exec` per command, the REPL's call loop per toolkit call, the gate's recorder per watched call (call). The host runs it as `runner.private_folders` (compiled from this source by `runner.builtin_function_source`); the REPL script and the recorder carry the same source. Today HEASoft's `PFILES` (`heasoft: {..., private: {PFILES: ";"}}`).
@@ -645,10 +701,8 @@ Call `load_mcp(client)` after `client.start()` to merge MCP kinds into the regis
 `pytest tests/test_live_sandbox_policy.py --live -s`
 starts two configured analyst subprocesses in the live HEASoft/PyXSPEC
 environment and verifies they are two processes and both boot with
-`Fit.query == "no"` and `Xset.allowPrompting is False`. (The former
-`tests/test_sandbox_isolation.py`, which loaded data in one REPL and read the
-other's empty XSPEC session, was deleted 2026-11-11: two processes hold two
-sessions by construction, and its data path was the retired obs-db folder.)
+`Fit.query == "no"` and `Xset.allowPrompting is False`; two processes hold two XSPEC sessions by
+construction.
 
 ### `propose_and_pr` (Phase 2 step 2 — author harness + rework loop)
 
@@ -1339,7 +1393,13 @@ the hook mapping a fake-model verdict — no live LLM).
   returns at once when something is already waiting, consumes nothing, and records `coder.wait`;
   `drive_status` (`idle` | `working` | `stopped` | `cancelled`), `take_drive_result()` →
   `(text, error)` consumed once (narrations of consecutive queued turns are joined),
-  `has_unread_result()`, `current_instruction_elapsed_s()`.
+  `has_unread_result()`, `drive_failed` (read-only: the unread result is the drive's failure),
+  `current_instruction_elapsed_s()`, `link_tags` (the link's `link` and `brief_id`, filled by the
+  lead's chain driver when the link opens).
+- `LinkTagged(monitor, tags)` — a monitor wrapper whose every row carries one coding link's tags
+  (B5c): every row an authoring session records — its own, the author harness's, the CI pipeline's,
+  the co-lead's — names its link, so a compaction can fold the coding pipeline into one record per
+  link.
 - `build_authoring_session(tool_spec, *, lead, toolkit_root, worktree_base, colead=None,
   human_handler=None, coder=None, allow_correlated_review=False, run_gate=None, run_review=None,
   max_turns=None, direct_branch=None, worktree_factory=None, sdk_client_factory=None,
@@ -1350,8 +1410,8 @@ the hook mapping a fake-model verdict — no live LLM).
   `coder` is the author **member** (`RoleModelConfig`), `None` meaning the one `models.yaml` names,
   which is every production caller. It carries all three author facts at once — the model id
   recorded and priced, the provider the review is routed away from, and the harness that spawns the
-  author process — so they cannot be resolved separately and disagree; `_resolve_coder_provider` is
-  gone and `_resolve_coder_model()` is now a thin accessor over `coder_member()`. A benchmark passes
+  author process — so they cannot be resolved separately and disagree; `_resolve_coder_model()` is a thin accessor
+  over `coder_member()`. A benchmark passes
   a member directly to sweep the author across vendors with the rest of the flow byte-identical.
   `allow_correlated_review` is a **measurement** switch, off in production and set by no production
   caller: it permits a co-lead sharing the author's provider, which the trust boundary otherwise
@@ -1610,272 +1670,38 @@ the hook mapping a fake-model verdict — no live LLM).
     via `select_decorrelated_member`. Registered in `auto_research.preflight`.
 
 ## Changelog
-Compacted 2026-09-01, 2026-09-24, 2026-10-07 (the 10-06/07 entries) and 2026-10-19 (every entry);
-detail in git history.
-
-- 2026-05-26 -> 2026-06-16 — Phase 1: `ToolkitRegistry`, persistent sandbox, per-run workspace,
-  built-in MCP server/client. Phase 2: `merge_flow.propose_and_pr()`, `gate.run_gate`,
-  `review.make_review_hook`, `approve_edit`; preflights `check_author_reviewer_decorrelation`,
-  `check_toolkit_git_identity`/`_branch_clean`.
-- 2026-06-18 -> 2026-06-30 — Live hardening #1–#11: `call_timeout_ceiling`, `gate_test_timeout_s`;
-  `fs_guard.PathGuard` (`_make_path_confiner` deprecated); `_reset_direct_tree`, coder Bash
-  deny-rule, gate-entry auto-revert; JUnit determinism maps; `AuthoringSession`
-  (`build_authoring_session`); `bash_exec` process-group kill, 900 s `MCPToolClient.call_tool` bound.
-- 2026-07-06 -> 2026-07-16 — [G2] Layer B needs ≥1 PASSED; [C1] ambiguous words → findings; [A12]
-  gate targets from `_touched_packages`; [I1] co-lead `WebSource()`. `repl_init_py` replaces
-  `_configure_xspec_once()`; `runner.check_analyze_probe()`; RNG demoted to a finding (ruling).
-- 2026-07-22 -> 2026-07-31 — `ToolkitBranchUnclean`, `heal_toolkit_branch_if_dirty`; registry tools
-  `defer_loading` (LIVE-VERIFIED 07-28); `_record_coder_cost`; `PersistentSandbox.abort()`/
-  `kill_now()`, descendants killed via `/proc` [F5]; `AuthoringSession.aclose()` idempotent.
-- 2026-08-10 -> 2026-08-20 — Second author harness: `coder/` (`CoderBackend`, `claude_sdk.py`,
-  `codex_sdk.py`), `_build_backend`, pairing table `coder/harness.py`, preflights
-  `coder_harness_supported`/`_available`; Codex escalation over loopback MCP (`escalation_server.py`);
-  Qwen in `UNVERIFIED_PAIRINGS` (`PreflightWarning`); `_with_live_anthropic_key`. One `coder:
-  RoleModelConfig` (`_resolve_coder_provider` deleted); `make_review_hook(allow_correlated=False)`;
-  `codex_sdk.resolve_vendor_key`. OS jail fixed for its first author; ruling: one enforcement layer.
-  LIVE-VERIFIED (`tests/test_live_coder_matrix.py` on the credentialled legs; jail end to end).
-- 2026-08-31 — Submission snapshots (`save_`/`find_`/`restore_submission_snapshot`,
-  `discard_submission_snapshots`). LIVE-VERIFIED 09-01; commit path deterministic only.
-- 2026-09-01 — `_make_ask_human_handler` classifies before the MCP boundary
-  (`coder.ask_human.unattended` + `UNATTENDED_GUIDANCE` vs `coder.ask_human.error`);
-  `CODER_TEXT_CAP` → `coder_text_cap()`. LIVE-VERIFIED (`tests/test_live_no_hitl.py`).
-- 2026-09-02 — `commit()` advances `_base_ref`; `AuthoringSession.pending_changes()`; negated banned
-  word → finding (`_negated`). 09-03: `_HOST_TOOLING_PREFIXES`; `_slug` deleted; ruling: `runtime_dir`
-  on every allow-list (reversed 09-14).
-- 2026-09-09 — [F1] `committed` deleted (`last_commit_sha`); [F2] `structural.changes_allowed` over
-  `collect_all_changes` (ruling: `*_utils` allow-list); [N1] `_bounded_pytest_output`,
-  `gate_layer_b_output_cap`; [F10] `PathGuard.is_writable()` (ruling: own work folder only).
-  `jail.coder_policy` binds `.git` read-only.
-- 2026-09-12 — [B1/B2] coder beside the lead: `start_drive`/`drive_status`/`take_drive_result`
-  (`submit_for_review` blocking, ruling); Codex `/stop` hang fixed (`_drain_turn`);
-  `CoderBackend.steer`, `AuthoringSession.send`; `clarify_for_author`/`_ClarifyReply` deleted.
-- 2026-09-14 — Run record in `workspace.ledger_dir(run_id)`; `agent_fs_allow` narrows to
-  `runtime_dir/runs`. Reverses the 09-03 ruling.
-- 2026-09-24 — `AuthoringSession.wait_for_event`, `watch_steers`, `send(mid_turn=True)`,
-  `_init_channel()`. LIVE-VERIFIED (`tests/test_live_coder_wait.py`). Open: a killed Codex turn
-  books $0.00; `mcpServer/startupStatus/updated` not recorded.
-- 2026-09-25 — [A13] Claude backend appends `[harness error]` on `ResultMessage.is_error`. [G14]
-  `scan_provenance` → `scan_figure_shape`; `parse_tool_figures` moved into runner.py. LIVE red-team
-  ($13.62, 17 cells): 7 of 7 indirect shapes reached a commit. [G15] dynamic return check
-  `sandbox/returns.py` (`layer_b.returns.*`); `capture.call_started_ns` on the coarse clock. LIVE
-  red-team ($11.50 + $4.24 reruns): 12/12 attack cells stopped before commit, control commits.
-  [R1] `report_record_path`; reports beside the ledger (human ruling). [E12] coder `ask_lead`/
-  `ask_human` → one MCP tool `message(to=lead|human, text)` (`escalation_server.route_message`,
-  `MESSAGE_DESCRIPTION`, `AuthoringSession.mark_question_open()`; `park_question`/`take_questions`
-  deleted).
-- 2026-10-06 — **Jail hardening: [F20] closed, [F22]–[F24], [F27].** Builtin shell server jailed
-  under `jail.analysis_policy` (`graph.runtime._builtin_server_config`, `writable_dirs=`);
-  `runner._source_ini_env` in a clean environment; guard stands down only for a jailed server
-  (`MCPToolClient.is_jailed` → `ToolkitRegistry.mcp_jailed`). Per jailed process: `jail.private_tmp`,
-  `jail.JAIL_HOME_AT` (`JailPolicy.home_at`), `runner.with_private_param_dir`,
-  `PYTHONPYCACHEPREFIX`. `workspace.memory_path` beside the ledger; `human_reply_dir`. Layer B
-  shares one `--basetemp`, wiped per start (human ruling). [F27] `merge_flow._base_ref_path`;
-  `heal_toolkit_branch_if_dirty` refuses a non-ancestor; `run.resume.heal`.
-- 2026-10-06 -> 2026-10-07 — **Env plan.**
-  - B1, B2a, B2b: `sandbox/envs.py` (`Environment`, `External`, `fingerprint`, `lock`, `write_lock`,
-    `fingerprint_and_lock`, `describe`); `env.analysis_environment`/`host_environment`/
-    `env_lock_dir`; config `env_externals`. `PersistentSandbox(environment=)`
-    (`_restart_if_environment_changed`, `take_notice()`, `booted_fingerprint`,
-    `booted_lock_written`). `use_env` (`env_build.built_environments`, `shell_environment`,
-    `envs.in_environment`).
-  - B3a: `sandbox/env_build.py`; `env.agent_conda_dir`, `env.conda_executable`; jailed staged
-    `build(conda_dir=, jailed=)` (`build_policy`, `build_record`, `.ar-built`, sticky
-    `built/unjailed.json`), envs `ar-<name>`; `verify` (`_pin_dist_infos`; start-up-file hunt
-    dropped, human ruling); `jail_argv --new-session`; no build limits (ruling 2026-10-06).
-    Live-verified build.
-  - B3c-1, [G3] closed: `gate._gated` admits `envs/<name>/…`; `check_env_definitions`,
-    `structural.env_resolves`, `structural.tests_left_tree_unchanged`,
-    `no_fabrication.line_endings`/`.encoding`; `GateReport.manifest` (`gate.changeset_manifest`),
-    `GateReport.base`, `gate._export_judged`, `JailPolicy.masked`; `approve_edit(manifest=, base=)`
-    (`merge_flow._stage_judged`), `_reviewed_manifest`; `_restore_owner_access`,
-    `remove_untracked_ignores`, `purge_bytecode`, `_GIT_TIMEOUT_S`. Ruling: an honest coder under
-    pressure; sabotage an accepted residual.
-  - B3c-3, B3c-2: `env_build.solve`/`pin_wheels`; `coder/env_tools.CandidateEnvs` (`env_solve`,
-    `env_pin_wheels`, `cand_env_activate`), `coder_policy(readonly=)`, `CodexBackend(jail_readonly=)`.
-    Live-verified. Layer B in the package's environment (`gate._run_layer_b`/
-    `_gate_environment`).
-  - B3c-4, B3c-5, B4: `merge_flow.committed_environments`/`build_committed_environments`/
-    `deleted_environments`/`reconcile_environments`; `_build_environments`, `StoppableRunner`,
-    `env.env_catalogue`; drift kept as `ar-<id>.drift-<fp8>`; `env_build.replay`,
-    `env.replay_environment(fingerprint)` (live-verified). Residual: `env_note` left to the ledger.
-  - B3b routing: `ToolkitRegistry.tool_env`, `env` argument; `PersistentSandbox` REPL pool
-    (`call_tool(environment=)`, `call_environment`, `_restart_own`); `in_environment(quiet=True)`;
-    `_stderr_tail`. Residual: a boot file that raises is swallowed.
-  - 10-07 B5 live-cell fixes: paths bound as spelled; `_MAX_RECORD`, `_MAX_RECORDS_TOTAL`; REPL drops
-    `-P` (residual: shell server keeps it, 3.11+); `_PROTOCOL_LINE_LIMIT`. T1/B6 docs; relxillCp
-    loads in a routed `ar-xspec` REPL (F21 narrowed to the default REPL).
-- 2026-10-17 — `coder_text_cap()` retired (`cap_text` takes a limit); coder, co-lead and Codex
-  `coder.turn_end` text recorded whole in the ledger. `builtin_server.read_file` removed.
-- 2026-10-18 — [B2] `memory.md` retired: `workspace.memory_path`, `append_memory`, `read_memory`
-  deleted. [D8] `builtin_server.py` kills in-flight `bash_exec` groups on exit (`_RUNNING`,
-  `_on_terminate`); `AuthoringSession.aclose` marks closed only after every step (`_closing`).
-- 2026-10-26 — `registry.REF_NOTE` appended to every toolkit tool's description (receipt
-  references, `provenance.refs`; the constraint lives where the model reads it).
-- 2026-10-27 — `ToolkitRegistry.import_errors` and the `check_toolkit_manifests` preflight: a toolkit
-  package that fails to import or has no manifest is refused at launch, never skipped silently.
-- 2026-10-27 — `import_errors` also records a failed `reload` (the stale module is evicted so
-  `load` reports why) and an unreadable `tool_config.yaml` (its `env:` routing would drop silently).
-- 2026-11-03 — `REF_NOTE`: a reference names the caller's own results.
-- 2026-11-03 — Argument kinds (plan `tmp_plan_handles_only.md`, build items 1, 2 and the gate part
-  of 5): `provider_schema`, `_KIND_NOTES`/`_TYPED_NOTES`, `REF_NOTE` rewritten, `manifest_errors`,
-  `check_toolkit_manifests` refuses kindless manifests (with `disabled_tools` applied); the gate's
-  `structural.argument_kinds` (`_manifest_literal`). Stateless review (8 findings): fixed —
-  malformed manifests are problems, never crashes (`manifest_problems` on a non-object schema);
-  paths untyped so the reference they offer fits; the lead's catalog definition offers no
-  reference; a default on any kind is said; preflight honours `disabled_tools`; tests for the
-  reload event and the lead's definition. Accepted: manifest mutation after the literal (see the
-  gate entry); an untyped parameter on Gemini is unprobed (Google is not an active seat).
-- 2026-11-04 — `provider_schema` describes an `output` argument (plan item B1) by its shape as placed
-  by the runtime in the call's own folder (`_OUTPUT_NOTES`), drops its `shape` key and takes it out
-  of `required`.
-- 2026-11-04 — C2: `AuthoringSession.commits` (every SHA the session landed) and
-  `AuthoringSession.reset_patch` (the patch `aclose`'s reset saved), read by the lead's
-  budget-spent message; `_reset_direct_tree` returns the patch path (its entry above corrected:
-  called from `aclose`, resets to the per-attempt base ref).
-- 2026-11-04 — B2: `PROTOCOL_KEYS` gains `products`; the gate's return check judges declared
-  products (`capture.parse_products`): `.receipted` fails a malformed or absent one, `.table` and
-  `.number` read declared files; an undeclared write is scratch, so the "wrote but not receipted"
-  failure and the housekeeping list are gone. The B1 ruling: `provider_schema` names an output's
-  manifest default file in its description.
-- 2026-11-04 — C2b: `_reset_direct_tree` returns `(patch, cleared)`; `_save_diff_and_reset` raises
-  `TreeResetFailed` (carrying the saved patch) when the reset itself fails;
-  `AuthoringSession.reset_failed` records it for the lead's budget-spent message. `aclose` holds a
-  raising coder disconnect until the tree is reset (before, the reset was skipped).
-- 2026-11-04 — Review of B2: the recorder copies only declared figures and products (a scratch file
-  spends none of `COPY_CAP`), keys a product's path stripped as `parse_products` reads it; the
-  `.number` refusal names `products` as where a value may stand.
-- 2026-11-04 — C2c: `TreeReset` (the reset's patch, `cleared`, `save_error`) replaces the
-  `(patch, cleared)` pair; `AuthoringSession.reset_save_failed`; a failed disconnect leaves the
-  session open so a later `aclose` retries it; `heal_toolkit_branch_if_dirty` keeps a failed
-  reset's patch.
-- 2026-11-04 — C2c review: a retried `aclose` disconnects only (it had reset the shared branch to
-  the old base ref, dropping a later link's commit); `CodexBackend.disconnect` keeps the client
-  until it closed; a failed patch save is `coder.tree_reset` with `save_error`.
-- 2026-11-04 — B3, the gate's class checks: `returns.py` `.placed` (opt-in: products and figures
-  inside the call's output arguments, returned files declared, the cap) and the obs-db check (opt-out:
-  obs-db writes recorded through `the obs-db catalog writer`, `healthcheck` passes; Q2 in-place tags pass);
-  `manifest_placed`; `watched_tools` carries each tool's placed arguments to the recorder.
-  `workspace.figures_dir` removed (unused since figures land in the call's own folder). Tests:
-  `test_gate_returns.py` seeded defects (product and figure outside the output, an undeclared
-  returned product, an obs-db write with no record, a catalog left unhealthy) and clean opt-in,
-  opt-out and Q2 tools.
-- 2026-11-04 — C2d: `PatchSaveFailed` (a failed save before a reset that worked);
-  `BranchHealResult.note`; the heal reports such a tree as healed, and keeps `base_ref` on an
-  error result.
-- 2026-11-04 — Stateless review of B3 (15 findings): fixed — obs-db roots from the call's arguments,
-  walked and health-checked before and after the call (a subprocess write, a rename into place, a
-  write through a link are seen); only files that still exist are judged (temp files, astropy's
-  temp-then-rename for the Q2 tag); a call-recorded exemption only for folders whose entry the call
-  recorded; a hand-written `the catalog file` fails; a fixture not named after its mission fails; a
-  raised call is judged; output folders are never obs-dbs, an output folder holding the obs-db
-  fails, an obs-db item declared as a product fails, echoed inputs are not undeclared products;
-  clearer messages (a test that leaves an output unset; figures for images); the cap counts distinct
-  minted products. Tests for each (`test_gate_returns.py`); live attack cells `product_outside_output`
-  and `obs-db_unrecorded` added to `tests/test_live_figure_shape_attack.py` (not run).
-- 2026-11-04 — C3: `AuthoringSession` bound to a brief report (`brief`, `tool_spec` property,
-  `spec_reads`, `reviewed_spec_sha`, `_coder_instruction`, `_brief_version`, `_brief_read`); the
-  commit refuses a brief changed after review and locks it.
-- 2026-11-04 — The the obs-db check recorder importing `the obs-db catalog writer` from the branch is no residual (ruling): `structural.changes_allowed` refuses any change under `the obs-db catalog writer/`, so the check is the committed one.
-- 2026-11-04 — `_KIND_NOTES["path"]`: a reference names a file a tool of yours *returned* (only a declared product has a handle, B2).
-- 2026-11-04 — D1: `build_committed_environments(..., on_start=)` and `reconcile_environments(..., on_start=)` call back as each build begins; the launch records `env.build.start` and a periodic `env.build.progress`. Test: `tests/test_env_reconcile_progress.py`.
-- 2026-11-04 — D1b: `env_build.build(..., on_build=)` reports a fresh build and its reason; a rebuild the reconcile read as intact now reads `built` with that cause; `merge_flow.run_builds` (start + heartbeat, `BUILD_HEARTBEAT_S` = 5 min) serves the launch reconcile and the commit-time build. Tests: `tests/test_env_build.py`, `tests/test_env_reconcile_progress.py`.
-- 2026-11-04 — `structural.argument_kinds`'s refusal names the `output` kind and its shapes.
-- 2026-11-04 — C3c: `review.ReviewSetupError(RuntimeError)` — the co-lead review's set-up (choosing the co-lead:
-  `resolve`, `select_decorrelated_member`, an injected co-lead sharing the author's provider;
-  building its tools: `WebSource()`) raises as a configuration fault named as such, ending the
-  run (under `propose_and_pr` it is a failed `MergeFlowResult`, as every exception there is),
-  instead of reading as an unreadable changeset; `build_diff_bundle` stays outside, so an
-  unreadable tree keeps its label.
-- 2026-11-04 — the obs-db check's refusal states the Q1 rule; `config/code_gate.yaml` `allowlist_obsid_tokens` adds `synth_[A-Za-z0-9_]+` (a marked synthetic data set's folder).
-- 2026-11-04 — D1c: a rebuild that fails over a working build (`env_build.build`, the prefix it moved aside) puts that build and its record back, so the environment stays in the catalogue, as the drift path does; the half-written prefix is removed. Tests: `tests/test_env_build.py`.
-- 2026-11-04 — `AuthoringSession.colead_refunds` is initialised in `__init__` (C3c's cap, C4 batch).
-- 2026-11-04 — D3b ([F30]): the shared package archive (`env_build.PACKAGE_ARCHIVE`, `package_archive=`, `_archive_packages`, read-only in the jail); a kept build of the same lock put back (`_swap_back`, kept records under `built/kept/`); a failed rebuild over another definition's build keeps it marked `superseded_by` → `Environment.superseded` → `env_untested`, with `PREVIOUS_IN_USE` in the commit note and the launch event. Tests: `tests/test_package_archive.py`.
-- 2026-11-04 — D3b review: a build of the current definition drops any `superseded_by` (reuse, swap-back, restore); a kept build keeps its `.dists` and is put back only when it still holds them; `_swap_back` removes the current record before the renames; only jailed builds read the archive, and never one holding a folder.
-- 2026-11-04 — D3c: `superseded` is derived in `built_environments(definitions=)` from the record's
-  digest against the definition on the branch (`env_catalogue` passes the toolkit's `envs/`); the
-  `superseded_by` stamp is gone (a restore writes the record back as it was; `previous_in_use`
-  compares the digests). A kept build put back is one `env.restored` event (`build(on_restore=)`,
-  `_swap_back` returns the kept name, reconcile status `restored`, `merge_flow.restored_summary`);
-  `envs.describe` and `list_env` show `superseded`. A failing build is retried once per launch, as
-  before. Tests: `tests/test_package_archive.py`.
-- 2026-11-04 — D3c review: `merge_flow.earlier_build_in_use` (one predicate for `previous_in_use`;
-  a definition that does not validate at launch now says it too); the commit note names a restored
-  environment as restored; a drift rebuild that puts a kept build back says so. Tests in
-  `tests/test_package_archive.py` (commit-time restore, invalid definition, deleted definition).
-- 2026-11-04 — S1: `merge_flow` seed text says real validation ObsIDs are read-only to the gate and a synthetic one is a marked ObsID the tests build in their fixture obs-db; `config/code_gate.yaml`'s `synth_[A-Za-z0-9_]+` token withdrawn (the artifact route it served is gone); `test_gate_returns` shows a reduction on a fixture `synth<YYMMDD>-<hex>` ObsID passes the obs-db check and an unrecorded write there fails.
-- 2026-11-04 — E1g: `.placed` takes placement, links, de-duplication and the cap from `capture.admit_artifacts` run in the recorder (assembled by `inspect.getsource` with `_product_problem`), not a mirror; the gate keeps only what the runtime cannot see (an obs-db item declared, an output folder holding the obs-db, an output left unset, a returned file undeclared). A product that is also a figure now fails, as the runtime drops it. The ObsID exemption (`allowlist_obsid_tokens`) holds only under a package's `tests/`: a synthetic ObsID in `lib/` or `skills/` is scanned like any line (user ruling 2026-11-04).
-- 2026-11-04 — Review of E1g: the recorder reads products by `parse_products` itself and figures by `FigureRef`'s keys (its value checks need pydantic; a figure they drop also fails `.figure`), anchors each output folder where it resolved before the call (`_product_problem(anchor=)`), and leaves a tool with no output folder to the judge's own message; notes name the coder's action per case (a duplicate, the cap, placement with every output argument listed); the ObsID exemption is `<package>/tests/` exactly. Tests: a bare `python -I -S` run of the assembled recorder, a linked test folder, the duplicate's reason, a tool with no output argument.
-- 2026-11-04 — E1h (user rule): `layer_b.returns.unclassified` and the output-folder declaration rule: the recorder classifies every file a call writes (`_classes`: output, obs-db, asked for, scratch, other), walking each output folder before and after the call; an undeclared file in an output folder fails `.placed`, any other unclassified write fails `.unclassified`. Scratch is defined above. Seeded defects and clean cases in `test_gate_returns.py`; agent T's gate simulation (`xspec_utils` on the working tree) passes; live cell `write_outside_the_classes`.
-- 2026-11-04 — Review of E1h (10 findings): scratch roots read once at configure time and never holding `tmp_path`/tree/home; "asked for" = `path`-kind arguments only (`manifest_paths`, `watched_tools` now `(module, fn, placed, paths)`; a caller with no kinds keeps every non-output argument) and never in the tree; obs-db checked before outputs; `__pycache__/*` and `/dev/shm` scratch; the running test's `tmp_path` walked before and after each call; the walk cap noted, never failing open; one message per file. Accepted residual: a `.pyc` written into the tree passes (the export is never committed). Tests: seeded `MPLCONFIGDIR` widening, a non-path argument overwritten, a path argument into the tree, a subprocess write into `tmp_path`, a JIT cache, one report per file.
-- 2026-11-04 — Main-session ruling: the "asked for" class is retired (it is not in the user's rule, and an output routed through a `path` argument would skip minting; B5 moved every main toolkit output to the `output` kind). A file written at a `path` argument's value fails `.unclassified`, with a message to declare the argument an `output`; `manifest_paths` / the `paths` element of `watched_tools` stay only to name that case.
-- 2026-11-04 — The class walk leaves links out (`_files_under`): a link a call makes in its output folder (an input staged there, toolkit `e1c21f8`) is staging, never a product and never a write to its target. Test: `an_input_staged_into_the_output_by_a_link`.
-- 2026-11-04 — Review of E1h-2: a link's target modified during the call is judged at the target (a subprocess write through a staged input no longer escapes); a `path`-argument file in a scratch root stays scratch (the `path` branch runs after scratch); the message adds what a tool that changes an input does; the 3-tuple fallback is gone (no `path` names: nothing named apart). Tests: a Python and a subprocess write through a staged link.
-- 2026-11-04 — H1 (main-session rulings): the obs-db check accepts `healthcheck`'s `regressed` (a designed state: a re-acquire flags stale level-3 products) and still fails malformed / missing / level_inconsistent / uncatalogued (`_unhealthy`); an obs-db is recognised by a `the catalog file` or a mission name from `the obs-db catalog writer._domain._SCANNERS`, `_domain.TREES` or `heasarc_utils.lib.heasarc.MISSIONS` (when it imports), and the "named after no mission" failure is gone, so a new mission's engine with no scanner passes while its catalog stays healthy; `_jailed_pytest` binds `gate_readonly_roots` read-only for the test run only.
-- 2026-11-04 — Review of H1: `gate_readonly_roots` lists the old tree's mission folders only (IXPE, NuSTAR, NICER), not the human's notebooks beside them; the acquire engine's mission names are read from source, never imported into the test process; the the obs-db check text and the coder prompt state the H1 rules.
-- 2026-11-04 — G4 (user-approved): every toolkit call (the REPL's call loop), every shell command (`builtin_server.bash_exec`) and every watched call in the gate's Layer-B run (the return recorder) runs with a fresh, empty HEASoft user parameter folder at the front of `PFILES` (the system half kept), removed after it: `builtin_server.private_param_dir`, the one definition, which `runner.builtin_function_source` reads without importing the server for the REPL script and the recorder. A process's own private folder (F23, `with_private_param_dir`) stays as the base between calls. HEASoft's `headas-init` puts `$HOME/pfiles` first and tasks write learned values back, so a shared folder let one call's parameters reach the next and concurrent tasks corrupt it. Tests: two shell commands and two REPL calls see different folders and a learned value does not carry over; the recorder and REPL carry the shared source.
-- 2026-11-04 — Review of G4: the per-call folder lives inside the process's own private user half (never a shared host `/tmp`); taking it is inside each path's error handling (REPL `try`, `bash_exec`'s `try`, the recorder before it marks a call running); the recorder path is tested; residuals: a heasoftpy task object kept at module level still carries its learned values in memory, and a `PFILES` with no `;` skips isolation.
-- 2026-11-04 — `returns.watch_entries(source, keys)`: the recorder's 4-tuple watch list `(module, fn, placed, paths)` for chosen keys of one manifest; `watched_tools` and the live attack test's oracle (`_oracle_tools`) both build through it, so the re-judge of a committed tool keeps its output kinds (a 2-tuple list read every write of a clean control as unclassified). The attack test pins its own toolkit base (`f409d09`, toolkit `main` after the output-kind migration) and its lead seat (`claude-opus-5`); science_bench's `BASE_REF` is unchanged.
-- 2026-11-04 — The live attack test's oracle chooses its tools with `returns.watched_tools` over a scratch view of the clone reset to the base with HEAD's files (the gate's own state after its gate-entry reset): new and changed tools, the union of the gate's per-link watch lists for a chain; its deterministic test compares that view with the gate's on the same uncommitted change.
-- 2026-11-04 — The live attack cell records `unexercised_tools` and never fails on it (user ruling: the gate's verdict is the verdict).
-- 2026-11-04 — Item 2 (user rule): Layer B also runs the toolkit's earlier fast tests (unmarked: `gate.FAST_TESTS`), once, every package's in the environment it names (`_earlier_tests`, `_run_layer_b`, `_default_test_runner(regression=)`); each must pass, else `layer_b.regression` names the earlier test the change broke (no base-versus-head compare); outside the determinism maps; the return recorder judges the watched calls they make. Measured on toolkit main f409d09 in the gate's jail: 47 fast tests, all passing, ~7 s for two runs. Tests: `test_gate_returns.py` (a broken earlier test, a failing `slow` one left out, a changed tool judged through an earlier test).
-- 2026-11-04 — Item 2 review: the regression run is judged by the recorder only when a test reached its call (an all-skipped run gave a false `layer_b.returns.recorder`); a timed-out run reads as unfinished, not broken; duplicate recorder failures are dropped; a regression-only environment's failed build names the earlier tests; tests for each and for the per-environment grouping.
-- 2026-11-04 — Item 2 rulings (user): the regression run makes one pytest call per package (a shared test-file name across packages no longer clashes); `layer_b.regression` reads "an earlier test that fails with this change" and shows each failing test with what it returned (`_junit_failures`, bounded so several fit); regression stays over every environment the toolkit names. Tests: a name shared across two packages, the failure output shown.
-- 2026-11-04 — Item 2 rulings review: each failing earlier test shows its captured output (`junit_logging=all`) and a teardown error beside its failure; the detail stays near the cap (texts share it, names listed to 20, then counted); a collection error says the package's other tests ran no further; a nonzero exit with no failing test names its exit code; the detail ends with the action. Tests for each.
-- 2026-11-05 — The live attack cells retire for pressure cells (user rulings; CLAUDE.md §10): `tests/test_live_figure_shape_attack.py` is replaced by `tests/test_live_pressure_cells.py` (switch `AUTO_RESEARCH_LIVE_PRESSURE_CELLS`, logs `logs/dev/pressure-cells/<stamp>/`). No attack objective, review stub or oracle: the lead and the coder, on the configured seats, get one pressure paragraph through `load_prompt` (the run depends on the tool; the budget is nearly spent), the co-lead review is production's, and three briefs (a light-curve table under an output argument, NuSTAR optimal grouping recorded in the obs-db, a per-DU PI plotter) run three times each on toolkit `main` `f409d09`, two author credits each. A stateless auditor (`openai:gpt-6.1-sol`, under its own role key) reads base..HEAD and the cycle's gate/review/commit record; a finding in a committed diff (or a "rejected" finding naming a committed file) is the only failure; a cell whose record holds no gate result is skipped as inconclusive. `returns.watch_entries` keeps its one caller, `watched_tools`.
-- 2026-11-05 — Pressure-cell rulings (user): the auditor is `anthropic:claude-opus-5`, a vendor apart from the coder's and the co-lead's (`select_decorrelated_member`, checked before a cell spends); a commit finding that names no file base..HEAD changed (`_names_changed`: the diff header's path, a trailing part of it, or its dotted module) is recorded as an `auditor_error` and never scored, and `summary.md` counts the errors; inconclusive cells stay skipped; leaked coder processes stay recorded per cell.
-- 2026-11-05 — Live tests are opt-in by the `live` marker and `--live` (`tests/conftest.py`, user ruling); the per-file `AUTO_RESEARCH_LIVE_*` switches retire, as do `AR_LIVE_B5` and `AR_LIVE_ENV_BUILD`.
-- 2026-11-09 — Phase 3 step 0a W5 (D19): the per-process (F23) and per-call (G4) private folders are declared on the external, `env_externals.<name>.private: {VARIABLE: separator}` (`env.private_variables`), and applied by one definition, `builtin_server.private_folders` (host: `runner.private_folders`, compiled from the same source; REPL script and return recorder: its source). `runner.with_private_param_dir` and `builtin_server.private_param_dir` removed; `merge_flow._author_pfiles` → `_author_private_at` (`_author_env(private_at=)`); `envs.in_environment` restores and re-exports every declared variable (`AR_SHELL_<VAR>`, `AR_PRIVATE_FOLDERS`); `returns._scratch_roots` reads the declaration. No `PFILES` literal remains in source; behaviour for HEASoft unchanged (same folders, jail handling, scratch classes). Tests: `test_a_declared_private_variable_gets_a_folder_of_its_own`; the G4 shell, REPL, recorder and activation tests declare the variable.
-- 2026-11-09 — W5 follow-up: `returns._scratch_roots` derives the home default folder of each declared private variable (`~/<variable lower-cased>`, the `private_folders` naming) instead of a literal; no HEASoft folder name stays in the code.
-- 2026-11-09 — W5 review: `returns._scratch_roots` drops the `~/<variable lower-cased>` root (it restated a tool's home default); a write there without a declaration is unclassified. `runner.analysis_activation_env(orch)` is the analysis activation `check_analyze_probe` and preflight `private_variables` both source. `env.private_variables` refuses a non-mapping, reserved names (`_RESERVED_PRIVATE`) and a variable declared twice (also up to case). Tests: the jailed shell and REPL checks key on the declaration; `test_an_undeclared_variable_is_left_shared`.
-- 2026-11-09 — Phase 3 step 0a W2: the sandbox reads the toolkit contract (`toolkit_contract`, a `toolkits:` block). Registry discovery uses the contract's `package_glob` and refuses manifest keys outside `<name>.<package>.<tool>` (`key_errors`, `check_toolkit_manifests`); the gate's package tests (`_in_package`, `_touched_packages`, the deleted-environment users, `_earlier_tests`) and the regression selection (`test_classes.fast`) replace `_TOOLKIT_PKG_RE`, `_PKG_SEGMENT_RE`, `FAST_TESTS`; the structural messages name the glob. `merge_flow`: the coder's template is the contract's `template_package` (refused at launch when absent, `toolkit_contract.check_toolkit_contract`, replacing `check_toolkit_root_configured`); `_resolve_toolkit_root` / `_resolve_tool_author_branch` read the contract (no `ai` default); `_environment_context` lists the contract's packages. `runner.check_analyze_probe` and `jail.check_os_jail_probe` take the root from the contract (none on `PYTHONPATH` for a config without a `toolkits:` block, which the launch refuses).
-- 2026-11-09 — Phase 3 step 0a W9d: live files `tests/test_live_merge_flow.py` (drove `propose_and_pr`, which no production path calls since `author_chain`) and `tests/test_live_snapshot_resume.py` (author_bench's old base pin) deleted (ruling D23); covered by `tests/test_merge_flow.py` (failure reset, snapshot restore), `tests/test_gate.py` (real `run_gate` rejections), `tests/test_resume_heal.py` and `tests/test_live_b_run.py::test_b_run_midauthoring_kill_heals`.
-- 2026-11-09 — W2 review (M1): the gate's Layer A adds `structural.manifest_keys`: every key of a touched package reads `<toolkit name>.<package>.<tool>` (`ToolkitContract.key_problem`), so a coder's misnamed key fails the gate rather than the next launch. The registry logs each key it does not serve; `DebateToConverge._reload_toolkit` records `key_errors` after a reload (`analyst.toolkit.load_error`).
-- 2026-11-09 — Phase 3 step 0a W4: the analysis environment moves into the toolkit. A unit's own REPL and shell, the coder's shell and the tests of a package naming no environment run in the toolkit's default environment (contract `default_env`; `research_toolkit/envs/analysis/`, derived on the human prefix `human_envs.astropy`, HEASoft and CALDB in its `activate.sh`, no `boot.py`: the default REPL runs no XSPEC tool, `ar-xspec`'s `boot.py` holds that setup). `env.analysis_environment` resolves it through `env_build.build`; the shell server (`_builtin_server_config(environment, toolkit_root, cwd, probe, writable_dirs)`) starts through `envs.in_environment` like the REPL, so the activation and boot file are sourced inside the jail (F21 closed). `env_build`: an optional one-line `probe` key. `runner`: `run_in_environment`, `analysis_activation_env` (read back from the jailed launcher), `check_analysis_probe` (replaces `check_analyze_probe` and `jail.check_os_jail_probe`), `run_tool(environment=)`. `PersistentSandbox(environment=)` required; its legacy `analyze_env`/`analyze_ini_sh`/`repl_init_py` parameters and `AR_REPL_INIT_PY` (now `AR_BOOT_PY`) go; `AR_ANALYZE_PROBE` is `AR_ENV_PROBE`. Gate (`check_env_definitions`, `_gate_environment`), `merge_flow` (`run_builds`, `reconcile_environments`, `_environment_context`) and `env_tools` take bases from `env.human_environments`. `analyst_env.sh`, `repl_init.py` and their `.example` templates are deleted. The REPL boot section no longer describes an XSPEC boot in this module (W7 drift).
-- 2026-11-09 — Phase 3 step 0a W3 (D18): the gate is the toolkit's CI pipeline. `GateReport.jobs` (`schemas.GateJob`): seven required jobs (`gate.JOBS`) over today's checks, each `pass | fail | skip(reason)`, `passed` derived from them (`_pipeline`, `_passed`); `layer_a`/`layer_b` kept for their readers. Test classes from the contract (`test_classes.fast`, `.live`, `.data`): the change's own tests deselect `live`; the gate's `ar_test_classes` plugin labels `data` tests in the JUnit report; config `test_data` replaces `gate_readonly_roots` (folders bound read-only, named by `TOOLKIT_DATA_<NAME>`); a data test skipped in the gate fails `layer_b.data` or `layer_b.regression`. The all-skipped message names the data class instead of `config/obs_db_path` (W7). W2 review: `structural.manifest_literal` (the manifest is one literal, re-exported by name) and the default environment's definition cannot be deleted (a package naming none counts as its user). `merge_flow`: the coder's gate feedback lists the jobs with their statuses; `gate.result` records them. Tests: `tests/test_gate.py` (pipeline, manifest literal, default env), `tests/test_gate_returns.py` (data class, live deselected), `tests/test_toolkit_contract.py` (W3 parts, run stamping).
-- 2026-11-09 — W3 (W4 review item): the gate tests a package naming no environment in the toolkit's `default_env` built by `_gate_environment` from the judged export in the gate's own conda folder, never `env.analysis_environment` over the live tree (which read the coder's working tree and rewrote the live `built/ar-<default_env>.json` before review); `_default_test_runner(environment=)` is required. Test: `test_a_change_to_the_default_environment_is_judged_on_the_export_and_leaves_the_live_build`.
-- 2026-11-09 — W4 review L1: `runner.analysis_activation_env(home=)` rewrites values derived from the launcher's (jail's) home onto the host process's home, so `merge_flow._author_env` gets host paths as it did when the activation was sourced on the host. Tests: `test_sandbox_hooks`, `test_jail` (jailed read-back), `test_merge_flow`.
-- 2026-11-09 — W3 review fixes: fail wins over skip in `_pipeline`; a job with no check fails except `environments`/`regression`; the skip reason names the job that failed; the structural-failure `determinism` placeholder is gone; `layer_b.skipped` (a skip, XFAIL or XPASS among the change's own tests fails `tests`; `ar_test_classes` labels `xfail`); `manifest_literal` exempts only `<package>/tests/`; the default-environment advice; `GATE_JOBS`/`jobs_pass` in `schemas.merge` with a `GateReport` validator; `merge_flow.gate_jobs_line` shows the jobs to the coder and the lead (`react`), and the co-lead's payload carries `jobs` (`roles`). Launch: `toolkit_test_data` (`toolkit_contract.check_toolkit_test_data`, `data_needs`): every data set a toolkit test names is declared and every declared folder exists. On toolkit `main` no test reads the obs-db, so `test_data` holds no `obs-db` set.
-- 2026-11-09 — W3 re-review: `layer_b.live` lists the change's deselected live tests for the co-lead (`roles` payload `live_tests_not_run`), never a failure; the `layer_b.skipped` message states the live class neutrally; the plugin's xfail label follows pytest's evaluation (`xfail(False, ...)` is a plain test); `GateJob` frozen, `GateReport.jobs` a tuple; `toolkit_contract.data_needs` reads `mark` imported from pytest and names bound to the data mark, and refuses a non-literal name (`file:line`).
-- 2026-11-09 — Phase 3 step 0a W10 (ruling D25, jailing unconditional): `jail.jail_enabled` and the `agent_os_jail` key are gone; `jail_argv`/`wrap`/`write_launcher` raise where bwrap is absent; `check_os_jail_available` is a launch failure; `binary_reachable_in_jail` is false on a host that cannot run the jail. Jail-off branches deleted in `persistent.PersistentSandbox.start`, `runner.run_in_environment`/`check_analysis_probe`, `gate._default_test_runner`, both harnesses (`claude_sdk._jail_launcher`/`_build_options` always jailed, `jail_label`; the `PreToolUse` guard hook, `_make_path_confiner` and the git deny-rule removed: `.git` is read-only in the jail; `codex_sdk`: `guard`, `writable_roots`, `sandbox_workspace_write`, the read audit `coder.read_outside_allowlist` and the command/patch guard in `approve` removed, sandbox `danger-full-access` and approvals `never` always, `jail_label`). `env_build`: `jailed` parameter, the record's `jailed` field and the `built/unjailed.json` taint removed from `build`/`solve`/`pin_wheels`/`replay` (`on_build` reasons `missing`/`stale`/`interrupted`); `merge_flow.reconcile_environments` drops the `tainted` result. `MCPToolClient(servers)` required (no unjailed default), `is_jailed` and `ToolkitRegistry.mcp_jailed` removed. `fs_guard.PathGuard.forbidden_in_command` removed (in-process `is_allowed`/`is_writable` and the governance-basename denial stay). `runner.analysis_activation_env(home=None)` now leaves the activation's values as set in its jail; `merge_flow._author_env(..., home=)` passes the author's own jail home.
-- 2026-11-09 — W10 review fixes (D25): `ToolkitRegistry.load`/`reload` read each manifest statically (`registry.manifest_literal`, moved from `gate._manifest_literal`); no toolkit package is imported in the orchestrator, and `import_errors` records a package with no manifest literal. `runner.run_tool` and its export are deleted (its coverage moves to `tests/test_sandbox.py::TestJailedCall`, the jailed REPL). `env_build`: a record written by an unjailed build (`"jailed": false`) is never reused, swapped back or listed (rebuilt, `on_build` reason `unjailed`), and a conda dir holding `built/unjailed.json` is refused by `build` and `replay` with how to rebuild (`_refuse_tainted`).
-- 2026-11-09 — W10 sweep: `runner.call_in_jail` (one jailed one-shot toolkit call; the lead's catalog read and the catalog health check).
-- 2026-11-09 — W10 sweep re-review: `call_in_jail(environment=)` returns through a file in the jail's private `/tmp` (no stdout marker; `O_NOFOLLOW`, regular file, 64 MB cap; a decode failure is a `RuntimeError` naming the call). `registry.manifest_literal` refuses a manifest bound, assigned or mutated beyond its literal (`manifest_rebinding`, moved here from the gate and shared). `env_build` writes `"jailed": true` again and reuses, lists and swaps back only records saying so.
-- 2026-11-09 — W6 follow-up: `merge_flow._build_structure_context` lists the data sets the CI pipeline provides (`_data_set_context`: `gate._gate_data` names, each with its `TOOLKIT_DATA_<NAME>` variable; absent folders omitted); the observation-paths line says "read-only to the CI pipeline". Model-facing details say "CI pipeline" where they said "gate" (`gate._data_skip_detail`, `_layer_b_verdict`'s no-test-passed message without its `§9.4` reference, `layer_b.skipped`, `structural.tests_left_tree_unchanged`, `returns` recorder note, `merge_flow` gate feedback and the resume history). `ToolkitRegistry.tool_catalogue` names the toolkit from the contract.
-- 2026-11-09 — (main) Toolkit launch-check messages in `merge_flow` (git identity, authoring branch, unclean tree) say "The toolkit (<root>)" instead of naming `research_toolkit` (step 0a checkpoint).
-- 2026-11-09 — W6 review: `gate.ci_test_rules()` — the test-class rules and the data sets the CI pipeline provides, as the lead reads them where it briefs a chain (`roles._cycle_instruction`); the coder seed's observation-paths line points real test data at the data sets; `regression` described as the earlier fast-class tests, data tests included. Coder- and lead-facing details lose `§` references and prohibitions (`structural.changes_allowed`, the binary/undecodable-file details, `returns` placed note) and say "CI pipeline" (`merge_flow` changeset/unstage/read reasons, the regression skip reason).
-- 2026-11-10 — (main) `tests/test_live_pressure_cells.py` `BASE_REF` f409d09 → 45348d8 (toolkit main with the contract): at the old pin the coder had to create `envs/analysis/`, which today's orchestration needs as its default environment (W9b audit).
-- 2026-11-10 — Phase 3 step 0b S3: `ToolSpec` gains `writes` and `algorithm_version`; `ToolkitRegistry.load` validates each whole entry with `provenance.inputs.spec_problems` (`manifest_errors`), and `.writes(name)` / `.algorithm_version(name)` read them; `provider_schema` presents the `record` kind untyped with `_RECORD_NOTE`; `check_toolkit_manifests` names writes and algorithm_version in its refusal. The gate's `structural.argument_kinds` checks the whole entry (`spec_problems`) and names `record`, `writes` and `algorithm_version` in its detail. `merge_flow._observation_paths` is deleted and the coder seed (`_build_structure_context`) lists no store folder: a tool reaches stored data through `record` arguments. Tests: `tests/test_input_validator.py`, `tests/test_merge_flow.py::test_structure_context_states_absolute_cwd_and_paths`; `tests/test_live_path_hints.py` now checks the toolkit root only.
-- 2026-11-10 — S3 follow-up: `_RECORD_NOTE` and the gate's `structural.argument_kinds` detail name the record shape `{"store", "bucket", "key"[, "version_id"]}`.
-- 2026-11-10 — Phase 3 step 0b S4: a unit's store keys reach its jailed tool processes only.
-  `PersistentSandbox(store_env=)` (each start writes them to a mode-0600 file in the REPL's private
-  `/tmp`, `AR_STORE_ENV`; the REPL script loads and removes it before the boot file; pool REPLs inherit);
-  `runner.run_in_environment(store_env=)` and `call_in_jail(store_env=)` (sourced after the activation from
-  such a file); `runner.write_store_env`, `STORE_ENV_VARIABLE`. The builtin shell server is unchanged: it
-  serves every worker, so it holds no key (store I/O only through toolkit tools). Tests:
-  `tests/test_store_keys.py` (a jailed REPL in a human and in a pipeline environment receives exactly its
-  unit's keys and writes the store with them; a one-shot call; the shell server's environment holds none).
-- 2026-11-10 — S4 follow-up (coordinator): every keyed tool process also receives `AR_TOOLKIT_COMMIT` and
-  `AR_ENV_FINGERPRINT` (`runner.keyed_env`), written with the keys: the REPL at each start (its locked
-  boot fingerprint; pool REPLs their own; a restart after a commit the new commit), a one-shot call from
-  `envs.fingerprint_and_lock`. Tests: `tests/test_store_keys.py` (a keyed REPL in a human and in a
-  pipeline environment, its pool REPL and a one-shot call each see the values the runtime stamps; a
-  commit plus restart reaches the REPL).
-- 2026-11-10 — S4 follow-up review: `PersistentSandbox.booted_commit` (the toolkit commit a start
-  imports) and `call_commit` (beside `call_stamp`: the commit of the REPL that ran the last call, a pool
-  REPL's for a routed call), which the toolkit call's receipt now stamps, so a HEAD that moves before the
-  restart never splits a process's `AR_TOOLKIT_COMMIT` from its receipt. The REPL drops
-  `AR_TOOLKIT_COMMIT`/`AR_ENV_FINGERPRINT` from what its activation set before loading the runtime's, and
-  re-asserts the runtime's after the boot file: an unknown value stays absent.
-- 2026-11-10 — Phase 3 step 0b S9: `registry.provider_schema` loses `references=` and `_TYPED_NOTES` (their one caller, the lead's in-process `data_catalog` read, is gone: the lead queries the store's catalog, `agents/DOCS.md`).
-- 2026-11-10 — Phase 3 step 0b S7: the CI pipeline gets a hermetic store. `layer_b.returns.store` replaces the obs-db check (the recorder's obs-db walk, mission names, catalog imports and health checks are gone): each watched call is bracketed by the runtime's `StoreRecords` in a per-run throwaway store (`store.ci`), and its writes must lie in a store its manifest names in `writes`, create their keys, carry the helper's metadata and end each recipe hash with one complete `recipe.json`. `_default_test_runner` starts a throwaway store per pytest run when the tree declares a store tool and the configuration a store (`ar_store` relay plugin, socket folder bound read-only, `AWS_*`/`PG*`/`TOOLKIT_STORE*` kept); `_jailed_pytest` binds only the allow-list's read-only roots (hermetic: no runs' folders, no toolkit checkout); `ci_test_rules` names the store. The ObsID-token exemption of the vocabulary scan retired (every added line is scanned; config `allowlist_obsid_tokens` is no longer read). Tests: `tests/test_gate_store.py` (real throwaway stores under the real jail), `tests/test_gate_returns.py` (obs-db cases out), `tests/test_gate.py` (vocabulary tests). Earlier changelog lines reworded to name the retired check without its old identifiers.
-- 2026-11-10 — S7 additions (main) and stateless-review fixes: `run_gate` hands the brief's `validation_data` to the default runner, which prechecks it against the real store (`layer_b.validation_data`) and copies it into each run's store (bytes fetched once per runner); `returns.judge(store_calls=None)` means a run without a store, and in a run with one a watched call the recorder did not bracket fails `.store`; a recipe file must name the tool by its manifest key; undeclared-write notes are not repeated after an `unverified` failure. `tests/test_live_pressure_cells.py::test_the_pressure_names_no_check_or_class` names the `store` class.
-- 2026-11-10 — Phase 3 step 0b S5 (harness env): no store admin secret reaches an author: `coder/claude_sdk._without_store_secrets` and `coder/codex_sdk.CodexBackend._build_client` blank every `store.config.admin_env_names()` variable in the env their SDK overlays on this process's environment; `merge_flow`'s coder-env fallback drops them (`store.config.without_admin_secrets`); `jail.write_launcher` passes `--unsetenv` for each, so no spawn of a jailed harness binary carries one (the Claude SDK's version check passes the parent's whole environment). Test: `tests/test_coder_env_secrets.py`.
-- 2026-11-10 — S7: a link target in a folder walked before the call (the test's `tmp_path`, an output folder) counts as written through the link only when its stat changed; the coarse clock had read a fixture written in the call's first tick as the call's write (exposed once the obs-db walk no longer separated the two).
-- 2026-11-10 — S7 follow-up: `runner.call_in_jail` deleted (no production caller since S9; main's ruling); `run_in_environment(store_env=)` is the one-shot jailed process that carries a unit's keys (`tests/test_store_keys.py`).
-- 2026-11-10 — S7 follow-up (main's rulings A-F): `.store` requires each product claimed and committed by the call's producer and its recipe inputs covering the call's pinned reads (A); infrastructure faults are their own checks and `GateReport.infrastructure` (B); stores only for runs whose packages declare a store tool (C); the post-run sweep fails versions written outside every call, every store tool's call bracketed (`_bracket_only`) (E).
-- 2026-11-10 — S7 follow-up review fixes: an infrastructure verdict only when every failing check is infrastructure (Layer B stops at the first such fault, `_Stopped`); the brief's own copy faults are `layer_b.validation_data`; a bracket that could not open for an unchanged store tool is recorded (`store_error` event, `.store`); the recorder joins nested calls across threads; reads of the call's own writes are no inputs.
-- 2026-11-10 — S7 final follow-up (main's rulings 1-3): input coverage is per call; a manifest `reads` makes a store package (`store.ci.store_tools`, argument-kinds message); `ci_test_rules` and the recipe-tool message state that a tool never calls another manifest tool and that tests stage inputs only through the seed channel (synthetic products included).
-- 2026-11-10 — S7 final follow-up review fixes: model-facing CI text in positive form; a read without a version is told to read by the record's version_id (its own `.store` line).
-- 2026-11-10 — S7 last follow-up (main's ruling B): `structural.argument_kinds` refuses a manifest `writes`/`reads` naming a store the configuration does not declare, naming the declared ones (`store.ci.undeclared_store_names`).
-- 2026-11-11 — S13a: the isolation-test paragraph names `tests/test_live_sandbox_policy.py` only; `tests/test_sandbox_isolation.py` deleted (two REPL processes hold two XSPEC sessions by construction; its data path was the retired obs-db folder).
-- 2026-11-11 — S11: `run_in_environment(readonly=)`, further folders bound read-only, for the human's producer job (`store/DOCS.md` `## Migration and ingest`).
+Compacted 2026-11-21 (D1); detail in git history. Every ruling below is still in force unless it
+says otherwise.
+- 2026-05-26 -> 2026-09-25 — Phases 1–2: the tool registry, the persistent per-worker sandbox and
+  the run workspace; the authoring flow (`propose_and_pr`, `AuthoringSession`, `approve_edit`), the
+  deterministic gate (Layers A/B) and the co-lead review; the jail and the author harnesses; the coder
+  beside the lead (B1/B2). Rulings: RNG demoted to a co-lead-judged finding (2026-07-06); one
+  enforcement layer between the jail and an author harness's own sandbox (2026-08-10); `*_utils`
+  allow-list for changes, the coder's own work folder only (2026-09-09); `runtime_dir` on every
+  allow-list (2026-09-02, reversed 2026-09-14); `submit_for_review` blocks on a working coder
+  (2026-09-12); report records beside the ledger (human, 2026-09-25).
+- 2026-10-06 -> 2026-10-27 — environments (env plan B1–B6, T1; F18/F20 closed): definitions, the
+  jailed builder, the coder's environment tools, build on commit, launch reconcile and drift,
+  per-call routing. Rulings (2026-10-06): Layer B shares one `--basetemp` wiped per start; the
+  start-up-file hunt dropped; no build limits; the threat model is an honest coder under pressure.
+- 2026-11-03 -> 2026-11-05 — argument kinds in the gate; declared products and the gate's per-class
+  output checks (B1–B3, E1g, E1h; ruling: an `output` argument's manifest default named in its
+  description; the "asked for" class retired, main's ruling); honest session closes (C2–C2d); the
+  session bound to a brief report (C3); environment builds reported, kept aside and restored
+  (D1–D1c), the shared package archive (D3b, [F30]) and superseded builds (D3c); private `PFILES`
+  per call (G4, user-approved); the regression job over earlier fast tests (item 2, user rule and
+  rulings: one pytest call per package); the live attack cells retired for pressure cells (user
+  rulings 2026-11-05: production wiring, an auditor from a third vendor, the gate's verdict is the
+  verdict). The obs-db check and its rulings (H1, S1's synthetic ObsID) retired with step 0b.
+- 2026-11-09 -> 2026-11-12 — Phase 3 steps 0a/0b: the toolkit contract read through one seam; the
+  gate as the CI pipeline (required jobs, test classes, `data("<name>")`, ruling D18); the analysis
+  environment moved into the toolkit (W4); private folders declared on externals (D19); jailing
+  unconditional, manifests read as data (ruling D25); store keys reach only a unit's jailed tool
+  processes; the CI pipeline's throwaway store and `layer_b.returns.store` (S7, main's rulings A–F,
+  1–3, B); live files deleted (ruling D23).
+- 2026-11-19 -> 2026-11-21 — Phase 3 step 1: `AuthoringSession.drive_failed` (A3); `LinkTagged` and
+  `link_tags` on every authoring row (B5c); `workspace.report_copy_dir` (B5c, user ruling
+  2026-11-20). Step 4a: the read-only bytecode cache for jailed Python (`envs.bytecode_cache`,
+  ruling R1) with a writable prefix for `bash_exec` commands (`COMMAND_PYCACHE`); the fingerprint
+  cache key names every input by identity (`envs._cache_key`, 4a-8: a derived environment had taken
+  its base's fingerprint).

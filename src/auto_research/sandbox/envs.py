@@ -101,16 +101,22 @@ def _mtime(path: Path | None) -> int | None:
 
 
 def _cache_key(env: Environment) -> tuple:
-    """What moves when the fingerprint's inputs change: conda's history (every conda transaction),
-    each site-packages directory (a pip install touches it, not conda's history), the activation
-    and boot files, and every external stamp."""
+    """Every input the fingerprint reads, by identity and by what moves when it changes: the prefix
+    and conda's history (every conda transaction), each site-packages directory (a pip install
+    touches it, not conda's history), the owner (it decides how the activation is read), the
+    activation and boot files by path and mtime, and every external by root and stamp mtimes.
+
+    The paths are part of the key: a derived environment shares its base's prefix, and two
+    activation files written within one tick of the kernel's coarse clock carry the same mtime, so a
+    key of mtimes alone handed one environment the other's fingerprint (step 4a-8)."""
     return (
         str(env.prefix),
+        env.owner,
         _mtime(env.prefix / "conda-meta" / "history"),
         _mtime(env.prefix / "conda-meta"),
         tuple(_mtime(sp) for sp in _site_packages(env.prefix)),
-        _mtime(env.activate), _mtime(env.boot),
-        tuple((x.name, tuple(_mtime(x.root / s) for s in x.stamps)) for x in env.externals),
+        str(env.activate), _mtime(env.activate), str(env.boot), _mtime(env.boot),
+        tuple((x.name, str(x.root), tuple(_mtime(x.root / s) for s in x.stamps)) for x in env.externals),
     )
 
 
@@ -497,3 +503,102 @@ def in_environment(
         f"echo 'activation of {label} ended the shell before your command' >&2; exit 97; fi; "
         '/usr/bin/rm -f "$AR_SHELL_MARK"; exit $ar_rc'
     )
+
+
+# ── bytecode cache for jailed starts ─────────────────────────────────────────────────────────
+
+#: What every jailed start in an environment imports before it reads any input: the REPL's own
+#: modules, then the builtin shell server's module (``argv[1]``) without its ``main``. An environment
+#: the server cannot import in (one only a REPL runs in, without ``mcp``) keeps what did import.
+_SEED_PROGRAM = (
+    "import sys, json, importlib, os, shutil, tempfile, traceback\n"
+    "try:\n"
+    "    exec(compile(sys.argv[1], 'builtin_server', 'exec'), {'__name__': 'ar_bytecode_seed'})\n"
+    "except Exception:\n"
+    "    pass\n"
+)
+
+
+def bytecode_cache(environment: Environment, root: Path) -> Path | None:
+    """The folder of compiled bytecode for ``environment``'s own modules, made on first use:
+    ``root/<fingerprint>``, for a jailed start to bind read-only as its ``PYTHONPYCACHEPREFIX``.
+
+    Without it every start compiled the server's imports from source into its fresh private
+    ``/tmp`` (1.5-2.2 s per shell-server start, F1). Made **lazily**, at the first start of a
+    fingerprint: every start path (the shell server, a REPL, a pool REPL of another environment, a
+    rebuilt environment) passes here, and none needs a launch step to have run. Seeded by one jailed
+    run of :data:`_SEED_PROGRAM` in the environment's interpreter (``-I``: no ``PYTHON*`` variable,
+    no activation, no toolkit on the path; the network off; only the prefix and a staging folder
+    mounted, the staging writable), then **pruned** to ``.pyc`` files under the environment's prefix:
+    no toolkit or worktree file can have an entry, so those still compile in memory, and a link the
+    seed left is removed. The staging folder is then **renamed** into place: a rename is atomic, so a
+    concurrent first start (another worker, another test process) either places its own or finds the
+    other's, and a reader never sees a half-written folder; two concurrent first starts both seed,
+    once. A new environment state (drift, a rebuild, a pip install) has a new fingerprint, so a new
+    folder; within a folder, Python checks each entry against its source's mtime and size, so an
+    in-place edit the fingerprint misses compiles from source rather than run a stale entry. A miss
+    in the read-only folder is harmless: Python compiles in memory and skips the write it cannot
+    make. ``None`` (logged) when the fingerprint or the seed fails: the caller keeps the private
+    ``/tmp`` cache, as before."""
+    import logging
+    import shutil
+    import subprocess
+    import tempfile
+    from importlib.util import find_spec
+
+    from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, private_tmp, wrap
+
+    log = logging.getLogger(__name__)
+    try:
+        folder = Path(root).resolve() / fingerprint(environment)
+    except Exception as exc:  # noqa: BLE001 — an unreadable environment starts without the cache
+        log.warning("no bytecode cache for %s: fingerprint failed: %s", environment.name, exc)
+        return None
+    if folder.is_dir():
+        return folder
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".seed-", dir=folder.parent))
+    tmp, home = private_tmp("pycache", staging), private_tmp("pycache-home", staging)
+    try:
+        server = Path(find_spec("auto_research.sandbox.builtin_server").origin).read_text(encoding="utf-8")
+        policy = JailPolicy(ro=(str(environment.prefix),), rw=(str(staging),), network=False, label="pycache",
+                            tmp=str(tmp), home=str(home), home_at=JAIL_HOME_AT)
+        argv = wrap([str(environment.python), "-I", "-X", f"pycache_prefix={staging}", "-c", _SEED_PROGRAM,
+                     server], policy)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=300,
+                              env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        if done.returncode != 0:
+            log.warning("no bytecode cache for %s: the seed exited %s: %s", environment.name,
+                        done.returncode, done.stderr[-2000:])
+            return None
+        _prune_seed(staging, {Path(environment.prefix).absolute(), Path(environment.prefix).resolve()})
+        try:
+            staging.rename(folder)
+        except OSError:  # a concurrent first start placed its folder first
+            pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("no bytecode cache for %s: %s", environment.name, exc)
+        return None
+    finally:
+        for path in (staging, tmp, home):
+            shutil.rmtree(path, ignore_errors=True)
+    return folder if folder.is_dir() else None
+
+
+def _prune_seed(staging: Path, prefixes: set[Path]) -> None:
+    """Keep in ``staging`` only the regular ``.pyc`` files under one of ``prefixes``' mirrors."""
+    import shutil
+
+    keep = [staging.joinpath(*prefix.parts[1:]) for prefix in prefixes]
+    for dirpath, dirnames, filenames in os.walk(staging):
+        here = Path(dirpath)
+        inside = any(here.is_relative_to(k) for k in keep)
+        for name in filenames:
+            path = here / name
+            if not (inside and name.endswith(".pyc") and not path.is_symlink()):
+                path.unlink()
+        for name in list(dirnames):
+            path = here / name
+            if path.is_symlink() or not (inside or any(k.is_relative_to(path) for k in keep)):
+                dirnames.remove(name)
+                path.unlink() if path.is_symlink() else shutil.rmtree(path)

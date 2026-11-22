@@ -66,7 +66,7 @@ def stub_chain_driver(
     *,
     status: str = "committed",
     sha: str = "0123456789ab",
-    compactor: str | None = "The coder built it and the reviewer agreed.",
+    narrative: str | None = "The coder built it and the reviewer agreed.",
 ) -> list:
     """Replace the driver's session builder; return the specs it was asked to author.
 
@@ -86,20 +86,20 @@ def stub_chain_driver(
         return StubSession(spec, status=status, sha=sha)
 
     monkeypatch.setattr(_ChainDriver, "_build_session", _fake_build)
-    # The link now closes through the real `_close_current`, which summarises the coding span.
-    # There is no span worth summarising behind a stubbed session, so the summary is canned by
-    # default rather than spending a live call on nothing. Pass ``compactor=None`` to exercise
-    # the real one.
-    if compactor is not None:
-        stub_compactor(monkeypatch, compactor)
+    # The link now closes through the real `_close_current`, whose record is the lead's own fork.
+    # There is no span worth recording behind a stubbed session, so the narrative is canned by
+    # default rather than spending a model call on nothing. Pass ``narrative=None`` to exercise
+    # the real fork.
+    if narrative is not None:
+        stub_link_narrative(monkeypatch, narrative)
     return driven
 
 
-def stub_compactor(monkeypatch, text: str = "It built the thing and the reviewer agreed.") -> None:
-    """Answer the compactor without a model call.
+def stub_link_narrative(monkeypatch, text: str = "It built the thing and the reviewer agreed.") -> None:
+    """Answer the lead's link-record fork without a model call.
 
-    Patched at the driver's own narrative method rather than at the registry, so a test that
-    wants the deterministic-fallback path can simply not call this and let the resolve fail.
+    Patched at the driver's own narrative method (``_ChainDriver._narrative_for``), so a test that
+    wants the real fork simply does not call this.
     """
     from auto_research.agents.roles import _ChainDriver
 

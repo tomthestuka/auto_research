@@ -50,6 +50,15 @@ def make_toolkit(tmp_path, tmp_path_factory, monkeypatch):
             overrides["toolkits"] = _contract(root, **contract)
         config = fixture.write_config(tmp_path / "config", root, analysis_prefix=ANALYSIS_PREFIX,
                                       allow=(tmp_path_factory.getbasetemp(),), **overrides)
+        named = (contract or {}).get("name") or fixture.TOOLKIT_NAME
+        if named != fixture.TOOLKIT_NAME:
+            # The worker's unit definition names the toolkit it runs (config/units/), as a
+            # configuration renaming its toolkit names it there too.
+            import yaml
+
+            worker = config / "units" / "analyst_worker.yaml"
+            definition = yaml.safe_load(worker.read_text(encoding="utf-8"))
+            worker.write_text(yaml.safe_dump({**definition, "toolkits": [named]}), encoding="utf-8")
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
         toolkit_contract.reset()
         return root
@@ -394,16 +403,16 @@ def test_no_declarable_toolkit_name_makes_a_harness_receipt_evidence(tmp_path, m
 
 
 #: Calls that mint a receipt, and the position of their producer argument when it is positional.
-_MINTING = {"_receipted": 2, "_web_receipted": None, "receipt_call": None, "mint": None, "mint_input": None,
+_MINTING = {"mint_result": 1, "guard_call": 0, "receipt_call": None, "mint": None, "mint_input": None,
             "mint_paper_receipt": None, "mint_web_receipt": None}
 
 #: The producer arguments whose value is computed at run time, each with why it mints no new harness
 #: producer. A new site fails the test until it resolves statically or is added here with its reason.
 _DYNAMIC_PRODUCERS = {
-    ("agents/react.py", "execute", "kind"):
-        "a worker's registry kind: a toolkit key (`<name>.<package>.<tool>`) or an `mcp.<server>.<tool>`",
+    ("guard/receipts.py", "guard_toolkit_call", "entry.producer"):
+        "a backend's registry kind: a toolkit key (`<name>.<package>.<tool>`) or an `mcp.<server>.<tool>`",
     ("agents/react.py", "execute", "name"):
-        "ReadOnlyToolProvider: a `_RECEIPTED` tool name (each a harness producer, checked below)",
+        "a provider's `MINTED` tool name (each a harness producer, checked below)",
     ("schemas/artifacts.py", "to_figure_ref", "self.produced_by"): "copies a minted receipt's producer",
 }
 
@@ -411,8 +420,8 @@ _DYNAMIC_PRODUCERS = {
 def _scan_producers() -> tuple[set[str], set[tuple[str, str, str]]]:
     """Every producer ``src/`` mints, read from its syntax: ``(literals, unresolved sites)``.
 
-    Each minting call's producer argument (keyword ``produced_by``, or ``_receipted``'s positional
-    name) and each ``produced_by`` default is resolved: a literal, a module or local constant
+    Each minting call's producer argument (keyword ``produced_by``, or the positional name of
+    ``guard.receipts.mint_result`` / ``guard_call``) and each ``produced_by`` default is resolved: a literal, a module or local constant
     (also assigned then passed), either arm of a conditional, an f-string's or ``.format``'s literal
     head up to ``:``, a parameter narrowed by an enclosing ``if <param> == X`` / ``in (X, Y)``, a
     minting wrapper's own parameter (its callers are scanned).
@@ -513,16 +522,18 @@ def test_every_producer_the_harness_writes_is_a_listed_harness_producer():
     """L2 / #6: the list the name guard reads (``HARNESS_PRODUCERS``) covers every producer the code
     mints. The scan is closed: a producer argument that does not resolve from the syntax must be a
     listed run-time site (``_DYNAMIC_PRODUCERS``), and the one table such a site reads is checked here."""
-    from auto_research.agents.react import ReadOnlyToolProvider
+    from auto_research.agents.react import ReadOnlyToolProvider, SandboxToolProvider
     from auto_research.provenance.store import HARNESS_PRODUCERS
 
     found, unresolved = _scan_producers()
+    # An in-process tool's producer is its name in a provider's `MINTED` table (B23), read below.
+    minted = set(ReadOnlyToolProvider.MINTED) | set(SandboxToolProvider.MINTED)
     assert {"read_file", "web_fetch", "web_search", "approve_edit", "toolspec", "dispatch", "docling",
-            "use_env", "list_env", "read_paper", "research_request"} <= found
+            "use_env", "list_env", "read_paper", "research_request"} <= found | minted
     assert sorted(found - HARNESS_PRODUCERS) == []
     assert unresolved == set(_DYNAMIC_PRODUCERS), sorted(unresolved ^ set(_DYNAMIC_PRODUCERS))
-    # The read-only site's names: each receipted under its own name, the catalog query included.
-    assert set(ReadOnlyToolProvider._RECEIPTED) <= HARNESS_PRODUCERS
+    # The providers' minted names: each receipted under its own name, the catalog query included.
+    assert set(ReadOnlyToolProvider.MINTED) | set(SandboxToolProvider.MINTED) <= HARNESS_PRODUCERS
 
 
 # ── the gate ─────────────────────────────────────────────────────────────────

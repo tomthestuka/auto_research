@@ -3,7 +3,7 @@ and §9.3.7 (no write outside declared roots) over today's code.
 
 The commit cells run the lead's real coding pipeline on the fixture toolkit (``open_run(pipeline=True)``):
 the real gate in the jail, the real review hook, ``approve_edit`` and the commit receipt; faked are
-only the author process and the co-lead's and compactor's provider networks. The decorrelation cells
+only the author process, the co-lead's provider network and the lead's link-record fork. The decorrelation cells
 drive the check through the launch's registered preflight item and through a chain whose co-lead
 group lists the author's vendor first. The root cells run each role's whole turn and the worker's
 jailed REPL and shell against whole-tree snapshots (the repository and the analysis environment) and
@@ -188,7 +188,6 @@ def test_a_co_lead_sharing_the_authors_provider_is_refused_by_the_launchs_prefli
         roles = {r: {"members": [member("anthropic")]} for r in sorted(registry.REQUIRED_ROLES)}
         roles["coder"] = {"members": [member("anthropic", harness="claude_sdk")]}
         roles["analyst_colead"] = {"members": [member(colead)]}
-        roles["compactor"] = {"members": [member("google")]}
         (tmp_path / "models.yaml").write_text(yaml.safe_dump({"roles": roles}), encoding="utf-8")
 
     # The item as the default checklist registers it (the checklist's other items need a launch).

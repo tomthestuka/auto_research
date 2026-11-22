@@ -42,7 +42,7 @@ def resolve_call_args(arguments: Mapping[str, Any], context: Mapping[str, Any]) 
     """The arguments a call runs with: the model's, completed by the runtime's ``context``.
 
     ``context`` keys (each present only when it applies; see
-    ``agents.react.SandboxToolProvider._call_context``):
+    ``guard.inputs.call_context``):
     - ``cwd``: filled when the model names no ``cwd`` (``bash_exec``);
     - ``shell_env``: the runtime's record alone; a model-supplied value is dropped first;
     - ``records``: ``{argument: pinned value}``, each ``record`` argument whose records the runtime

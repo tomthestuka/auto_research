@@ -27,7 +27,9 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   anywhere: NFS carries the lock to the server unless mounted `nolock` or `local_lock=flock|all`, which
   `start` refuses for state_dir (cross-host behaviour on `/xray02` not yet probed). A server process is
   known by holding that file open (`holders`, from `/proc/*/fd`), never by a recorded pid, so a recycled
-  pid is never signalled. `state_dir/servers.json` (written atomically after the set answers) records
+  pid is never signalled. Stopping waits for the lock itself to come free, not only for the holders
+  to leave `/proc/*/fd`: an exiting process drops its fd table before the kernel releases its lock.
+  `state_dir/servers.json` (written atomically after the set answers) records
   host, pids and settings (folders, ports, database, admin user, admin key id).
 - **A started set is confirmed to be its own** (`_confirm_own`, S7 follow-up, main's ruling D): a port
   free when checked can be bound by another process first (seen under concurrent starts), whose server
@@ -45,7 +47,7 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
 - **The servers outlive the starting process** (their own session): concurrent runs share them, and
   stopping is explicit (`stop`). Their environment holds PATH, a C locale and the root key only, never
   this process's API keys; only versitygw gets the root key (`ROOT_ACCESS_KEY_ID`/`ROOT_SECRET_ACCESS_KEY`,
-  by environment), Postgres never. The catalog password reaches `initdb` on its stdin. No secret appears on
+  by environment), Postgres never. The catalog password reaches the single-user backend on its stdin. No secret appears on
   a command line or in a file of ours. The admin variables are read from the process environment after
   loading the project `.env` (no override).
 - **Placement.** `root` and `state_dir` must take `user.` xattrs (versitygw keeps object and version
@@ -59,7 +61,19 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   the store through S3 only. Folders are compared after resolving symlinks.
 - **Revocation lag 0** (`--iam-standalone-policy-cache-ttl 0`, probe P5): a key or policy change applies
   on the next request.
-- **Postgres** is initialised once (`initdb -U <admin_user> --auth=scram-sha-256 -E UTF8 --no-locale`),
+- **Postgres** is initialised once, as a copy of a **template cluster** (step 4a, ruling R4): `initdb -U
+  <admin_user> --auth=scram-sha-256 -E UTF8 --no-locale` runs once into
+  `template_root()/<key>/` (`$XDG_CACHE_HOME/auto_research/pg-template/`, else `~/.cache/…`: outside every
+  store and every folder a jail binds), never started; `<key>` hashes `initdb --version`, the initdb
+  binary's path, the options and the admin user, so **a Postgres version change makes a new template**
+  (the old one stays until removed by hand, when no store is starting). It is made in a hidden `.new-…`
+  folder and renamed whole, so concurrent first starts each keep the one that landed. Its bootstrap
+  password is random and discarded. Each new store copies it to `state_dir/.postgres-new`, sets its own
+  admin password in single-user mode (`postgres --single -c exit_on_error=on`, the statement on stdin,
+  as initdb itself sets it; a refusal's text has the password cut out), syncs it to disk
+  (`initdb --sync-only --sync-method=syncfs`), and renames it to `state_dir/postgres` (then fsyncs
+  `state_dir`), so `PG_VERSION` marks a whole cluster. Every other role is the store's own, made by the
+  schema after start. A copy costs ~0.23 s against initdb's ~0.65 s (measured 2026-11-21). It is then
   started by `pg_ctl` on its Unix socket in `socket_dir` and on 127.0.0.1; every fresh start creates the
   catalog database when absent and installs or confirms its schema (`catalog.apply_schema`, idempotent,
   as the admin superuser, on a thread of its own since `start` may run inside the preflight's event loop).
@@ -138,7 +152,10 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   Local also: `.iam_endpoint`, `.iam_socket`, `.catalog_socket`, `.access_log`.
 - `launch.start(store)` → the running set's record (`{host, settings, started_at, pids}`), None for a
   remote store; raises `RuntimeError` naming the refusal. `launch.stop(store)` → whether a set ran on
-  this host (all its holders stopped). `launch.status(store)` → the record while a server holds the
+  this host (all its holders stopped and `server.lock` free on return: it waits, within
+  `READY_TIMEOUT_S`, until the lock can be taken, since an exiting process leaves its fd table before
+  the kernel frees its flock; when Postgres misses its stop bound, the gateway and IAM still receive
+  SIGTERM and the Postgres failure is raised after). `launch.status(store)` → the record while a server holds the
   state_dir, else None. `launch.down(store)` → what does not answer now (IAM, gateway, Postgres).
   `launch.holders(store)` → pids of this user's processes holding `server.lock`.
 - `health.check_store_config`, `check_store_servers`, `check_store_admin`, `check_store_buckets`, async
@@ -566,7 +583,12 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
 - **A producer still uploading after its lease expired** has its versions flagged as orphans ("no recipe.json") until it commits; the flags stay as history.
 - **Synthetic ancestry is followed in this store's catalog only.** An input stored in another store, with its own catalog, is synthetic only when its own bucket is a synthetic one.
 - **A toolkit commit reachable from the authoring branch is not thereby reviewed.** Merge to the trusted branch stays the human's.
-- **Flags are never cleared.** A finding resolved later stays in the event log as history.
+- **The reconciler never clears a flag.** Only the human's own login (`ar_human`) clears one; a finding
+  resolved later stays in the event log as history.
+- **A later demotion of the human's chosen product** falls back through the history of "current" and may
+  land on the product the human rejected.
+- **On a remote store authenticated by cert, peer or ident**, `system_user` names the external identity, so
+  a human move is not recognised as the human's (local stores use SCRAM).
 
 ## CI (the CI pipeline's throwaway store, item S7)
 `ci.py`: a fresh local store for one CI test run, so the gate's network-denied test run judges a store
@@ -801,6 +823,9 @@ produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
   author harnesses blank them in the env their SDK overlays, the LaTeX compile runs without them (S5,
   2026-11-10). Two stores may share no name, folder or port.
 - `launch.READY_TIMEOUT_S = 30.0` — a server's start-up and SIGTERM budget; `launch.HEALTH_PATH = "/health"`.
+- `launch.template_root() -> Path` — the folder of the catalog cluster templates (`$XDG_CACHE_HOME`, else
+  `~/.cache`, `/auto_research/pg-template`), one `<key>/` cluster per Postgres version and admin user; made
+  mode 0700, refused when not the user's alone. Safe to delete while no store is starting.
 - `launch.start`, `stop`, `status`, `down`, `holders` — above.
 - `health.config_defects() -> list[str]` — what `store_config` refuses that no host fixes by
   providing the store: no default store, a folder a jail may bind, a toolkit manifest naming an
@@ -838,261 +863,29 @@ produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
   role and a server that does not answer are named apart) and `catalog.check_schema(dsn)` passes.
 
 ## Changelog
-- 2026-11-10 — Phase 3 step 0b S1: package created. `config` (the `stores:` block: `LocalStore`,
-  `RemoteStore`, bound once per process), `launch` (versitygw IAM + gateway + Postgres per local store,
-  one server set per state_dir by an inherited flock, idempotent start, explicit stop), `health` (preflight
-  `store_config`, `store_servers`, `store_admin`, `store_buckets`, `store_catalog`). Tests:
-  `tests/test_store_config.py`, `tests/test_store_servers.py` (real servers in temp folders).
-- 2026-11-10 — S1 review fixes: server processes are known by holding `server.lock` (`holders`), so a
-  start killed before its record is found and restarted and `stop` ends every holder; a busy set is
-  waited for, never restarted; `store_servers` starts no store `store_config` refuses; the jail-mount
-  check covers toolkit roots, `human_envs`, `env_externals` and the runtime dir; `socket_dir` outside the
-  temp root; NFS `nolock`/`local_lock` refused for state_dir; Postgres gets no S3 key, `initdb` its password
-  on stdin; the settings include the admin user and key id; messages tell an unreachable server from a
-  refused credential; ports ≥ 1024, folders compared through symlinks; `.env` loaded for the admin
-  variables; a malformed block names the file.
-- 2026-11-10 — S1 + S2 wiring: a fresh `launch.start` applies the catalog schema (`catalog.apply_schema`); `## Catalog` placeholder for S2's section.
-- 2026-11-10: S2. The catalog was built: `catalog.sql` (schema v1, four roles, SECURITY DEFINER claim / commit / fail / verify / adopt_orphan / move_current, append-only triggers) and `catalog.py` (apply/check, role and credential helpers for the key adapter, reconciler wrappers and reads). `tests/test_store_catalog.py` has 33 tests on a throwaway Postgres, including forced-interleaving races. After a stateless adversarial review:
-  - a failed product with objects is terminal;
-  - demoting the current product moves the pointer back;
-  - move_current reads the product `FOR SHARE`;
-  - adopt_orphan requires an expired claim and the claim's producer;
-  - leases run on `clock_timestamp`;
-  - the four roles are checked to be NOLOGIN, and each login in a class to hold a live credential;
-  - end_role commits NOLOGIN before terminating sessions;
-  - re-issue resets a role's settings;
-  - TRUNCATE is refused on the append-only tables.
-- 2026-11-10: S2 follow-up (coordinator ruling). A recipe input is `{store, bucket, key, version_id}`, the same shape as object rows and the `record` argument (it was `version`).
-- 2026-11-10 — (main) S2's catalog section merged under `## Catalog`.
-- 2026-11-10 — S4: per-agent keys and the run's store lifecycle. `keys` (versitygw IAM key adapter: one S3
-  user + inline role policy + access key and one Postgres login per unit per run; `RunKeys`; `aws_sts` a
-  refusing stub); `__main__` (`status|stop`, ruling A; `stop` refuses while live keys are recorded unless
-  `--force`); `config` gains `roles` (`StoreRoles`, `role_of`); `health.check_store_servers` only checks
-  (ruling B) and `health.refusals` serves the launch step. Tests: `tests/test_store_keys.py` (throwaway
-  store: each role refused/allowed by the store, revocation ends open sessions, re-issue, a failed issue
-  leaves nothing, keys reach a jailed REPL (human and pipeline environment) and a one-shot call and are
-  used there, never the shell server, the launch step, `status|stop`); `tests/test_store_servers.py`
-  adapted (store_servers no longer starts a store).
-- 2026-11-10 — Phase 3 step 0b S5: `records.py` (receipts from the store's records: the per-call
-  version-listing bracket, the access-log reader, the runtime's hash cache, record pins, the named-
-  version check, the store-folder path refusal); `_Store.synthetic_buckets` (the synthetic namespace,
-  replacing the `synth…` folder regex; both config files). Tests: `tests/test_store_records.py` (a real
-  throwaway store).
-- 2026-11-10 — S6: the reconciler (`reconcile.py`; `## Reconciler`). `reconcile(store, run=, conn=)` sweeps orphans (adopt / pending / nondeterministic / flag), verifies committed products (HEAD + stored SHA-256, runtime hash for multipart or a later LastModified) and re-checks verified ones cheaply (missing, size, mtime → hash), then moves `current` forward to the newest qualifying product (claimed_at; human override held; CAS re-decided at most 3 times). `catalog.sql` gains `catalog.flag` (SECURITY DEFINER, reconciler; idempotent) and the index `event_action`; SCHEMA_VERSION stays 1 (nothing deployed). Preflight `store_integrity` (checks only). After a stateless adversarial review:
-  - a row written during the pass is never judged missing;
-  - one nondeterministic verdict per product;
-  - a refused verdict is flagged, not raised;
-  - promotion is forward only;
-  - rows in undeclared buckets get no verdict (`unchecked`);
-  - a size disagreement is labelled `edited` or `mismatch` by LastModified;
-  - the toolkit commit must exist in the toolkit's repository;
-  - synthetic products (by bucket, through ancestry) never qualify;
-  - a refused promotion decides again;
-  - CLI logins are per process;
-  - session locks are held per event loop.
-
-  Tests: `tests/test_store_reconcile.py` (26, on a throwaway store).
-- 2026-11-10 — S4 stateless review fixes: keys revoked again in `run_research`'s outermost `finally` and
-  the stop step given the reset's 30 s budget; `RunKeys` holds a unit from before its issue (a failed or
-  cancelled issue is revoked at the end, `pending()`); a failed rollback is noted on the error; revoke
-  marks the principal's live catalog keys (not only those it deleted now); a re-issue ends the earlier
-  login's sessions; a one-shot call carrying keys gets a jail home and `/tmp` of its own
-  (`runner._keyed_label`); `status|stop`: `stop` refuses when the catalog cannot be read; DOCS name the
-  workers as the units holding keys today. Tests added for each.
-- 2026-11-10 — S5 stateless review fixes: a bulk delete attributes only markers and removals; a key
-  another key also wrote in the window, or with more versions than the unit's lines, is `unverified`
-  and unattributed; lines with no status count as succeeded and unreadable lines mark the call
-  `unverified`; the unit's keys fall back to the last known set when the catalog fails, and none known
-  is `unverified`; a read in a synthetic bucket is marked even when it cannot be hashed; a key written
-  twice in one call chains `overwrote`; the summary is capped. Tests: the store-records tests use keys
-  issued by `store.keys.issue` and `graph.runtime._store_records` (a wider key only where a role's
-  policy would refuse the action), plus bulk delete, same-key, unreadable-line and writer-mismatch
-  cases.
-- 2026-11-10 — S6 follow-up (coordinator rulings 1-5 on S6's open points):
-  - every committed product is hashed by the runtime at its first verify; the store's checksum and the metadata are a second check;
-  - `catalog.object_check` + `catalog.record_check` (reconciler): the cheap check's baseline is the last hash's size and LastModified, so a touched-but-identical object is hashed once;
-  - adoption requires a complete `recipe.json` written last (`RECIPE_FILE`, `RecipeFile` exported for S8), and adopt_orphan accepts only an expired claim (a producer's `fail` is final);
-  - `product.generation`, answered by `claim` (+ 1 per takeover or retry), so each production writes its own folder `<short hash>.<n>/`, and an abandoned one stays, flagged;
-  - a qualifying toolkit commit must be reachable from the toolkit's authoring branch.
-
-  SCHEMA_VERSION stays 1. Tests: `tests/test_store_reconcile.py` (33); `tests/test_store_catalog.py` (generation, adopt rule, object_check append-only); `tests/test_store_keys.py`'s launch-step test declares the fixture toolkit instead of patching `_registered_tools`.
-- 2026-11-10: S6 follow-up, after its stateless review, plus main's least-privilege ruling.
-  - **Generation and claim time:**
-    - a restart by the owner after its lease expired is a new generation (`claim.restart`);
-    - a renewal keeps `claimed_at`;
-    - `adopt_orphan` takes the generation and checks it under the row lock (`catalog.adopt_orphan(..., generation=)`).
-  - **Re-hashing:** a second version at a recorded key is judged through `object_check` (hashed once).
-  - **Flag lookup:** `catalog.flag`'s lookup uses the `(action, recipe_hash)` index.
-  - **Promotion:** the promotion query is bounded by the current product's `claimed_at`.
-  - **Adoption refusals:** a refused adoption leaves no flag when the product got committed meanwhile.
-  - **Missing branch:** a missing authoring branch is flagged `unqualified`.
-  - **Least privilege:** `reconcile(..., s3=)` signs with the reconciler's own reader-class keys (main's ruling); the admin key signs only for the CLI and preflight.
-  - Tests: `tests/test_store_reconcile.py` (40); `tests/test_store_catalog.py` (35).
-- 2026-11-10 — S4 follow-up (coordinator rulings 1–4): the launch step revokes the keys of dead runs of
-  this host (`graph.runtime.sweep_dead_runs`, liveness `ledgers/<run>/runtime.json`), and
-  `python -m auto_research.store revoke --run ID` serves the rest; `keys.revoke_principal`, `live_runs`,
-  `revoke_run`; the reconciler's own S3 key signs its pass (`reconcile(s3=)`); the producer template drops
-  `PutObjectTagging`; the launch step requires `health.ready_problems` empty before it reconciles (a
-  missing bucket reads as `store_buckets` words it); the 7-day login life is a recorded residual. Tests in
-  `tests/test_store_keys.py`.
-- 2026-11-10 — S4 follow-up review fixes: liveness is known only from a well-formed record of this host
-  (an unreadable start time, a malformed or corrupt record read as unknown, never dead, and never block a
-  launch); the sweep checks liveness again before each principal (a resume's fresh keys stay); a
-  per-principal advisory lock and tolerant deletes let two launches sweep one dead run; `revoke --run`
-  refuses a run recorded on another host without `--force`. Residuals recorded above.
-- 2026-11-10 — S4 follow-up: `tests/test_store_keys.py::test_the_launch_step_starts_reconciles_and_issues_each_units_keys` reads the gateway's access log: the reconciler's `ListObjectVersions` requests carry its own access key, never the admin's.
-- 2026-11-10 — S4 follow-up (coordinator): `health.ready_problems` also checks the catalog (`_catalog_problem`, shared with `check_store_catalog`), so a missing schema stops the launch step in `store_catalog`'s words before any key. Test: `test_a_catalog_without_its_schema_fails_the_launch_step_before_any_key`.
-- 2026-11-10 — S5 follow-up (coordinator ruling: flags survive across runs through the catalog):
-  `catalog.sql` gains the append-only `product_flag` table and `catalog.stamp_flags` (SECURITY
-  DEFINER, reconciler and owner; SCHEMA_VERSION stays 1, nothing deployed); `catalog.py`
-  `stamp_flags`, `product_flags`; `records.StoreRecords(reconciler=)` stamps a flagged call's
-  committed products and carries a read's lineage flags (`_lineage_flags`); the reconciler's promotion
-  skips a product carrying `BLOCKING_FLAGS`. Tests: `tests/test_store_records.py` (a failed call's
-  product read in a later run, an ancestor's flag reaching a reader, the function's grants and
-  refusals), `tests/test_store_reconcile.py` (a flagged product is never promoted).
-- 2026-11-10 — S4 follow-up: keyed tool processes also receive `AR_TOOLKIT_COMMIT` and `AR_ENV_FINGERPRINT` (sandbox DOCS).
-- 2026-11-10 — S5 follow-up review fixes: a stamp covers every product the unit's login claimed,
-  committed or failed in the call's window (a product stored but never committed, then adopted, and
-  writes the bracket could not attribute); a failed stamp is retried with the next call's; a stamp on
-  the current product demotes it (`catalog._demote`, shared with `verify`, which now also skips flagged
-  products when moving back); `move_current` refuses a reconciler login a flagged product (`stamp_flags`
-  locks the product, so the two serialise); the qualifier checks flags and failed states over the
-  ancestor walk and blocks `synthetic` stamps too; the "carries" note names the product read. Tests:
-  claim-only stamping, the retry, `product_flag` append-only for the owner, a late stamp, an
-  ancestor's flag in promotion.
-- 2026-11-10 — S9: `query.py`, the catalog query a unit's reader login runs (products by kind, subject, state or recipe-hash prefix; the current pointer; one product's objects as records), read-only and time-bounded per session; the lead holds a `reader` login for it (`graph.runtime.issue_unit_keys(role_class="reader")`). Tests: `tests/test_store_query.py` (a throwaway store).
-- 2026-11-10 — S9 review fixes: kind and subject match as written (no trimming); a null limit is the default; `objects` takes no other filter and shows its product in full (recipe inputs, flags, current mark); the products list shows an input count instead of the inputs. Residuals recorded above.
-- 2026-11-10 — S7: `ci.py`, the CI pipeline's throwaway store (`## CI`): one fresh local store per CI
-  pytest run (servers by `launch.start`, keys by `keys.issue`, buckets mirrored, versioning on), reached
-  from the network-denied jail through a socket folder bound read-only (an S3 relay, Postgres, the
-  per-call bracket by `records.StoreRecords`, data-set seeding as verified products). Tests:
-  `tests/test_gate_store.py`.
-- 2026-11-10 — S8: the toolkit side of the product contract (research_toolkit `storelib`; the paragraph
-  under the reconciler's interfaces). Tests: `tests/test_toolkit_store.py` (contract parity; the
-  toolkit's store tests against `ci.throwaway`, then a reconciler pass verifies what they stored).
-- 2026-11-10 — S5 follow-up 2 (ruling: an owner-only clear): `product_flag` gains `action` (`stamp` |
-  `cleared`) and `reason`; view `live_flag` (a flag counts while its latest row is a stamp), read by
-  `move_current`, `_demote`, `StoreRecords._lineage_flags`, `_Qualifier.flagged` and `query`'s product
-  columns; `catalog.clear_flag` (the human's only); `catalog.live_flags`, `catalog.clear_flag` in
-  Python; `python -m auto_research.store clear-flag`. Tests: a reconciler clear refused, a non-live clear
-  refused, readers stop carrying a cleared flag (`tests/test_store_records.py`); a cleared product is
-  promoted (`tests/test_store_reconcile.py`).
-- 2026-11-10 — S9 follow-up (main rulings 5-6): `StoreRoles` default producer = `analyst_worker_*` only (both orchestration configs' `roles` too): the lead is a reader; `check_store_config` refuses a `stores:` block with no default store, and `graph.runtime.issue_unit_keys` raises for a run bound without one. Tests: `tests/test_store_servers.py::test_a_configuration_without_the_default_store_is_refused_never_silently_storeless`, `tests/test_store_keys.py` (the lead's role).
-- 2026-11-10 — S5 follow-up 2 review fixes: a stamp row holds no reason and a clear no receipt, and a
-  blank reason is refused (CHECK, `clear_flag`, CLI); `clear_flag` refuses an unknown product and returns
-  and logs the receipts it covers; the CLI reports any database error as one line, names the covered
-  receipts, a flag readers still derive, and that descendants keep their own stamps. Tests: producer
-  refused, unknown product, blank reason, two receipts covered by one clear, a retried stamp stays
-  cleared, a new receipt's stamp is live again.
-- 2026-11-10 — S5 follow-up 3 (main rulings): a call stamps only the flags it earned itself
-  (`CallIO.carried` kept apart; `receipt_call(carried=)`, `CallReceipts.own_flags`), so carried flags
-  stay derived through ancestry and a clear upstream reaches the descendants; the human's own login
-  `ar_human` (`catalog.HUMAN_ROLE`, made without a password by `apply_schema`, checked by
-  `check_schema`; `set_human_password`), `clear_flag` refuses a superuser session; CLI `human-password`,
-  `clear-flag` and `move-current` run as that login (password typed or from `--password-file`). Tests:
-  carried flags not stamped and cleared upstream, the human login (no password yet refused, the admin
-  refused, `stamped_by`/`moved_by` = `ar_human`), a human override.
-- 2026-11-10 — S7 additions (main) and stateless-review fixes: the brief's validation records are copied
-  in from the real store before each run (`validation`, `cache`, `ENV_VALIDATION`, `validation_problems`;
-  a recipe record brings its objects and becomes a verified product); the jail binds a folder of its own
-  (relay, bracket, seed sockets and a hard link to Postgres's socket), so the IAM socket stays out; a start
-  failure is retried on new ports whatever its message; validation records are copied once per run each,
-  and a recipe whose claim is refused raises.
-- 2026-11-10 — S5 follow-up 3 review fixes: the human is the login that authenticated (`_authenticated`,
-  `_as_human`: `system_user`), so a superuser's `SET SESSION AUTHORIZATION ar_human` neither clears nor
-  forges the record; `move_current` lets only the human move onto a flagged product and records the
-  authenticated mover; a carried flag the product's recipe inputs do not yield is stamped (`_derivable`);
-  `apply_schema` makes `ar_human` on an existing catalog; `check_schema` refuses another login in owner
-  and any elevated attribute of `ar_human`; the CLI refuses a password file others can read, drops a
-  CRLF ending, exits cleanly without a terminal and on a database error. Open for main (not S5's files):
-  the author harnesses inherit `os.environ`, holding the store's admin secrets loaded from `.env`.
-- 2026-11-10 — S5 harness-env (main assignment, review finding): `config.admin_env_names`,
-  `config.without_admin_secrets`. The author harnesses' SDKs start their CLI from this process's
-  environment overlaid with the options' env, so both name every admin secret there with an empty value
-  (`sandbox/coder/claude_sdk._without_store_secrets`, `codex_sdk.CodexBackend._build_client`); the coder
-  env's fallback (`merge_flow`) drops them. The REPL, the shell server, environment builds and the CI
-  test run already start from allow-lists. Review fixes: the jail launcher passes `--unsetenv` for each
-  (the Claude SDK's version check spawns the jailed CLI with this process's whole environment); the Claude
-  harness blanks every name, held or not; `report.render.compile_report` runs without them. Residuals:
-  `admin_env_names` is empty when no `stores:` block can be read (a production launch refuses that in
-  preflight; a test or bench without the block passes the variables `.env` loaded); the CI store's own
-  `AR_CI_*` admin secrets (`store.ci`, S7) are in this process's environment while a CI run lasts. Tests:
-  `tests/test_coder_env_secrets.py` (the harnesses' env builders, and a real jail launcher printing the
-  environment it runs with).
-- 2026-11-10 — S7 follow-up (main's rulings A-F): the bracket's facts carry each product's catalog row
-  and the call's pinned reads (A); `validation_problems` tells a missing record from an unreachable store
-  (B); a store only for runs whose packages declare a store tool (`StoreTools.packages`, C); one store
-  mirrored is a recorded residual (D); `CIStore.sweep()` after each run, every store tool's call
-  bracketed (`ENV_TOOLS`) (E); the throwaway's admin secrets held by its own `AdminEnv`, out of the
-  process environment (S5's finding).
-- 2026-11-10 — S8 follow-up (rulings R3/R5): `Credentials.env()` carries the store's name as
-  `TOOLKIT_STORE` (`keys.STORE_NAME_VARIABLE`, in `ENV_NAMES`), the one variable the runtime and the CI
-  pipeline both set; the toolkit's helper reads the name from it (no fixed name in the toolkit) and
-  fails a production whose key already holds other bytes as an ordinary failure (a retry claims a new
-  generation).
-- 2026-11-10 — S6 (main's R4): "current" is keyed by (bucket, kind, subject), not (kind, subject); two buckets may share a subject string.
-  - `catalog.sql`:
-    - `product.bucket` is set from its objects, and objects spanning two buckets are refused (one bucket per product);
-    - `current` and `current_history` gain `bucket` in their keys;
-    - `_demote` and `move_current(bucket, kind, subject, …)` follow.
-  - `catalog.py`: `current`, `current_history` and `move_current` take `bucket`.
-  - `reconcile`: promotion is grouped by (bucket, kind, subject).
-  - `query.py`: a `bucket` filter, a bucket column on products and current, and the current mark joined on bucket.
-  - The `move-current` CLI takes `--bucket`, and the `catalog_query` tool schema takes `bucket`.
-  - `SCHEMA_VERSION` stays 1.
-  - Tests: catalog (pointers per bucket, wrong-bucket refusal, mixed-bucket commit refused), reconcile (two buckets sharing a subject), query (bucket filter), records (CLI).
-- 2026-11-10 — S6, the R4 review fixes:
-  - the one-bucket check counts (store, bucket);
-  - promotion covers only the buckets the store declares;
-  - the `catalog_query` bucket description and the DOCS say that a product has its bucket once its objects are recorded;
-  - tests: an adopted product carries its bucket and is promoted, and a bucket filter excludes.
-- 2026-11-10 — S7 follow-up review fixes: a store tool called from another thread joins the open bracket (no wait on itself); a call's reads of its own writes are no inputs; `ValidationRefused` (the brief's fault) apart from a start failure; `_declare` removes every folder it made; `stop` cancels open connections; an unchanged store tool is bracketed only when a test imported it. Residual: sweep attribution is by time window (a late write landing in a later call's bracket is that call's).
-- 2026-11-10 — S6 (main's point 3): only a move by the human's own login (`ar_human`) is a human override. Moves by the admin role or a runtime login never block promotion; the role-membership lookup `_is_reconciler` is gone. Tests: an admin-fallback demotion (`stamp_flags` as admin) does not block re-promotion; an admin move does not hold; an `ar_human` rollback holds, also under a compare-and-swap mismatch.
-- 2026-11-10 — S8: the toolkit's `data_catalog` joins the current pointer on (bucket, kind, subject).
-  Test: `tests/test_toolkit_store.py::test_two_missions_sharing_a_subject_each_list_their_current_product_once`
-  (two buckets' products of one subject, promoted by a real reconciler pass, each listed once as current;
-  it fails with the earlier two-key join).
-- 2026-11-10 — S6, point 3 after its stateless review:
-  - the override is explicit: `current.human_override` and `current_history.human_override` are set by `move_current` from `catalog._as_human()`, and are false for every `_demote`;
-  - `_demote` records the authenticated login (`catalog._authenticated()`), never an impersonated `session_user`;
-  - the reconciler reads `human_override`;
-  - tests: a demotion run by an admin impersonating `ar_human`, or by the human's own session, never holds the pointer.
-- **Residuals** (reported to main):
-  - a later demotion of the human's chosen product falls back through the history and may land on the product the human rejected;
-  - on a remote store authenticated by cert, peer or ident, `system_user` names the external identity, so a human move is not recognised (local stores use SCRAM).
-- 2026-11-10 — S7 final follow-up (main's rulings 1-3): the seed channel stores synthetic products a test stages (`{kind, subject, bucket, files}`; `_store_seeded` serves both kinds of seed); a manifest `reads` makes a store package; `SEED_LINE_MAX`.
-- 2026-11-10 — S7 final follow-up review fixes: seed names checked before the claim and a failed store fails the claim; the `paths` data-set form (the toolkit fixture's); a reused seed answers in its first order; a request that is no JSON object, or base64 that is not standard, is refused with the action.
-- 2026-11-10 — S7 last follow-up (main's rulings A-D): synthetic seeds stamped `synthetic`; `undeclared_store_names` refused by the gate's structural job and by `store_config` (claimed: `health.check_store_config`); a nested read-only tool call recorded as a residual; the bracket's facts carry the call's `carried` flags.
-- 2026-11-11 — S12 (docs): the reconciler diagram names its callers as built, each run's launch step and the CLI
-  (it said "after commits, run end": no such call exists; a run's new products become current at the next launch).
-  The catalog residual on committed keys no longer cites a prefix-scoped write policy or HEASARC-layout raw keys (the
-  policy covers every key of the buckets; raw downloads are recipe-named products like any other).
-- 2026-11-11 — S11 (migration tooling, dry run only): `ingest.py` (the human's ingest of files on disk as
-  products of `ingest.TOOL`, as `ar_human`) and the CLI actions `start [--create-buckets]`, `ingest
-  --mapping [--check]`, `produce --unit --env [--readonly] -- COMMAND` (`## Migration and ingest`);
-  `sandbox.runner.run_in_environment(readonly=)`. After a stateless review: every file hashed again before
-  the claim; globs relative to the folder; the same files in two buckets refused; an interrupt gives the
-  claim up; the producer job's keys revoked on SIGTERM/SIGHUP and a timeout (its partial output kept), a
-  `--readonly` folder meeting a writable jail root refused, no dirty-toolkit escape. Tests:
-  `tests/test_store_ingest.py` (14, a throwaway store; the producer job in a real jail).
-- 2026-11-11 — S11 follow-up (human ruling: preserve old, fetch new later): an ingest product carries the
-  human's own `settings` (beside `folder` and `files`); a file above 5 GiB goes up in parts with per-part
-  SHA-256 (`PART_SIZE`), so a kept archive download (raw, never current) can be ingested whole. Test: a
-  three-part file verified by the reconciler, a reserved setting name refused.
-- 2026-11-11 — S11 follow-up review fixes (and a failure the probe run found: a 9.7 GB completion took 33 s,
-  the admin client's 30 s timeout retried it, and the retry's answer named no version): the ingest's own
-  client (`client`, `READ_TIMEOUT_S`, no retry); an answer without a version id or a 412 read back from the
-  key, its abort guarded; an interrupt stops a part upload at the next part; settings are text only and
-  shown by `--check`; a file going up in parts is not hashed again before the claim (it is compared whole
-  during its upload). Tests: other bytes abort the upload with nothing left open, a versionless answer and
-  a 412 read back, other bytes at a known key refused, `folder` refused, a float refused.
-- 2026-11-11 — S7 follow-up (main's go): a throwaway's life lock (`in-use`, flocked for its life) under `<temp root>/ar-ci/<id>/` and `/var/tmp/ar-ci/<id>-s|-j`; `sweep_leftovers` at every start and as `python -m auto_research.store ci-sweep` (the one way to clean them); `stop` ends the servers by recorded pid and start time when their folder is gone. Tests: `tests/test_gate_store.py` (a killed gate's leftovers swept, a store in use untouched, a removed folder's servers stopped).
-- 2026-11-11 — S7 follow-up review fixes: one fixed per-user folder `/var/tmp/ar-ci-<uid>/` for every throwaway folder (a sweep with another `TMPDIR` had ended live stores; a second user was refused the shared name); the sweep ends only processes holding a store's `server.lock` (a `tail` on its log had been killed); a work folder is named only once locked (`.new-…` first); the scan reads a process's start time before and after; the sweep tests use a folder of their own.
-- 2026-11-11 — S7 follow-up, found running two suites at once: the sweep judges each server by its own store's life lock at scan time (judged against a folder listing taken earlier, it ended another process's store named meanwhile; test `test_a_sweep_leaves_alone_a_store_named_after_it_listed_the_folder`); a start confirms its servers are its own (`_own_servers`) and retries on fresh ports otherwise.
-- 2026-11-11 — S7 follow-up, second stateless review: an exited server (a zombie) counts as gone and is collected, so `stop` takes about a second instead of 15 s; the servers are stopped even when the store's event loop stalls; a failed start attempt ends its servers by pid; the sweep tolerates entries removed meanwhile, a file closing during its scan, and a symlinked parent; it never ends a process holding a store's life lock. Tests: the port race (`_own_servers` starts again on fresh ports), half-made `.new-…` folders and their grace, and every sweep test's teardown requires the sweep to find nothing.
-- 2026-11-11 — S7 follow-up (main's rulings A-D): `launch.start` confirms the servers on its ports are its own (`_confirm_own`; test in `tests/test_store_servers.py`), replacing the throwaway's own check; a throwaway start ends leftover servers only (`sweep_leftovers(remove_folders=False)`), folders go with `ci-sweep`; residuals B and C recorded.
-- 2026-11-11 — S7 follow-up review: `_confirm_own`'s refusal names the exception and says the root key was not accepted or nothing answered; tests pin each guard (a server exiting on a taken port; servers refusing the store's key).
-- 2026-11-11 — S7 follow-up (main's rulings 1, 3): preflight notice `store_ci_leftovers` (`leftover_folders`, `check_ci_leftovers`; the sweep removes exactly what `leftover_folders` lists); the store test fixtures (`make_store`, the reconciler's `env`, `serving_real_store`) remove their socket folders also when a store is refused or never started.
-- 2026-11-11 — S13a follow-up 3 (main's ruling 1): `health.config_defects()` splits `store_config`'s refusals a host cannot fix by providing the store from an absent store's (`_placement_problems`, `_default_problems` shared with `check_store_config`, whose behaviour is unchanged).
-- 2026-11-11 — S11 real run done: 21 raw observations migrated by `produce`, 01002901 and 01250101 kept as the human's raw products (01250101's first single 3.3 GB PUT was refused by the gateway under load with `XAmzContentSHA256Mismatch`; rerun on a quiet store, generation 2), 5 spectra ingested. Final reconcile: 23 raw + 5 pha verified, 21 current, every object hashed, 10 orphans flagged in 01250101's abandoned generation 1; `fzhou_obsdb` unchanged (1238 entries, size/mtime/ctime/mode compared). No code change.
+Compacted 2026-11-21 (D1); detail in git history. The rulings are stated in the body where they set
+current behaviour; this list keeps each one-line.
+- 2026-11-10 -> 2026-11-12 — Phase 3 step 0b, S1–S13: the package (the `stores:` block, the local
+  server set under one `server.lock`, versitygw + IAM + Postgres), the catalog (`catalog.sql`,
+  SECURITY DEFINER functions, roles), per-agent keys and the run's store lifecycle (S4), receipts from
+  the store's records (S5), the reconciler and "current" per (bucket, kind, subject) (S6), the CI
+  pipeline's throwaway store (S7), the toolkit side of the product contract (S8), the catalog query
+  (S9), the human's ingest and the live migration (S11), docs (S12), live cells (S13). Rulings
+  (coordinator or main, each in force): a recipe input has the object-record shape (S2); `__main__`
+  `status|stop` and the preflight items only check (A, B); every committed product hashed by the runtime
+  at its first verify and the reconciler signs with its own reader-class keys (S6, rulings 1–5 and
+  least privilege); dead runs' keys revoked at launch (S4, rulings 1–4); flags survive across runs
+  through the catalog, and only the human's login clears one (S5); the lead is a reader, producers are
+  `analyst_worker_*` (S9, rulings 5–6); a call stamps only the flags it earned itself (S5); the
+  bracket's facts carry products and pinned reads, synthetic seeds stamped `synthetic`, undeclared
+  store names refused (S7, rulings A–F, 1–3, A–D); `TOOLKIT_STORE` in the unit's env (S8, R3/R5);
+  only a move by `ar_human` is a human override (S6, point 3); an ingest product carries the human's
+  `settings` (S11, human ruling: preserve old, fetch new later); `launch.start` confirms its servers
+  are its own and the preflight notices CI leftovers (S7, rulings A–D, 1, 3); `config_defects` split
+  from `store_config` (S13a, ruling 1).
 - 2026-11-18 — Purpose and the S11 entry no longer point into the erased Phase 3 scratch folder.
+- 2026-11-21 — Step 4a (4a-7b, ruling R4): a new store's catalog cluster is a copy of a per-user
+  template (`launch.template_root`), its password reset; `launch.stop` waits until `server.lock` can be
+  taken (a flake under load), and a Postgres that misses its stop bound leaves no other server
+  running; tests copy the repository's unit definitions and `models.yaml` into a store's
+  configuration (`tests.fixtures.toolkit.copy_repo_config`).

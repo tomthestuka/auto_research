@@ -50,6 +50,42 @@ def _last_sequence(path: Path) -> int:
     return highest
 
 
+def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str]]:
+    """The unit instances a ledger's events name, by actor, and the actors whose instance ended last
+    (a ``unit.spawn`` after a ``unit.end`` reopens it). ``rows``: ``(actor, event, unit)``."""
+    instances: dict[str, UnitIdentity] = {}
+    ended: set[str] = set()
+    for actor, event, unit in rows:
+        if not actor or unit is None:
+            continue
+        instances[actor] = unit if isinstance(unit, UnitIdentity) else UnitIdentity.model_validate(unit)
+        if event == "unit.end":
+            ended.add(actor)
+        elif event == "unit.spawn":
+            ended.discard(actor)
+    return instances, ended
+
+
+def _ledger_instances(path: Path) -> tuple[dict[str, "UnitIdentity"], set[str]]:
+    """:func:`_instances_of` over a monitor JSONL (empty for an absent or unreadable one; a torn or
+    foreign line is skipped)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}, set()
+    rows = []
+    for line in text.splitlines():
+        try:
+            data = json.loads(line)
+            rows.append((data.get("actor"), data.get("event"), data.get("unit")))
+        except (json.JSONDecodeError, AttributeError):
+            continue
+    try:
+        return _instances_of(rows)
+    except ValueError:
+        return {}, set()
+
+
 def _terminate_partial_line(path: Path) -> None:
     """End the file on a newline before appending to it.
 
@@ -87,6 +123,31 @@ def default_monitor_jsonl_path(stem: str = "run") -> Path:
     return runtime_data_dir() / "monitors" / f"{timestamp}_{stem}.jsonl"
 
 
+class UnitIdentity(BaseModel):
+    """The unit instance an event belongs to (CLAUDE.md §9.7, ruling 2026-11-18): the instance, its
+    definition, its parent instance and the call that spawned it. A starting unit is depth 0: no
+    parent and no call, its instance id its name."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    instance: str
+    definition: str
+    parent: str | None = None
+    call: str | None = None
+
+
+def instance_id(name: str, *, parent: str | None = None, call: str | None = None) -> str:
+    """A unit instance's id, derived from its parent and the call that spawned it, so the same
+    spawn names the same instance on resume. A starting unit (no parent) is named by ``name``."""
+    if parent is None:
+        if call is not None:
+            raise ValueError("a starting unit has no spawning call")
+        return name
+    if not call:
+        raise ValueError("a spawned unit names the call that spawned it")
+    return f"{parent}/{call}"
+
+
 class MonitorEvent(BaseModel):
     """One ordered monitor event from a research run."""
 
@@ -106,6 +167,19 @@ class MonitorEvent(BaseModel):
     :class:`~auto_research.observability.costs.CostMeter` wired onto the monitor. ``None`` when no
     meter is attached (a unit test, a monitor reconstructed from an older log), which also keeps
     the rendered line byte-identical to the pre-cost format."""
+    unit: UnitIdentity | None = None
+    """The unit instance whose event this is: set on every event whose ``actor`` names an instance
+    the monitor opened (:meth:`RunMonitor.open_instance`); ``None`` (and absent from the JSONL line)
+    for every other event."""
+
+
+def _ledger_line(event: MonitorEvent) -> str:
+    """One JSONL line of ``event``: ``unit`` is written only when the event has one, so a line of
+    any other event is what it was before instance identity."""
+    data = event.model_dump(mode="json")
+    if data.get("unit") is None:
+        data.pop("unit", None)
+    return json.dumps(data, sort_keys=True)
 
 
 class RunMonitor:
@@ -130,6 +204,10 @@ class RunMonitor:
         self._events: list[MonitorEvent] = []
         self._sequence = 0
         self._lock = Lock()
+        #: The unit instances opened on this ledger, by name (the ``actor`` their events carry),
+        #: and the names whose instance ended (§9.7).
+        self._instances: dict[str, UnitIdentity] = {}
+        self._ended: set[str] = set()
         if self.jsonl_path is not None:
             self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
             # APPEND to an existing ledger, continuing its numbering — never erase it. A resumed
@@ -140,6 +218,9 @@ class RunMonitor:
             # and that is `run_research_nohup(overwrite=True)`, which removes the whole run dir
             # first — so nothing here needs to clear anything.
             self._sequence = _last_sequence(self.jsonl_path)
+            # A resumed run continues the instances its ledger holds: one still open is not opened
+            # (spawned) again, one that ended is opened anew.
+            self._instances, self._ended = _ledger_instances(self.jsonl_path)
             _terminate_partial_line(self.jsonl_path)
 
     @property
@@ -180,10 +261,11 @@ class RunMonitor:
                 actor=actor,
                 data=_jsonable_dict(data or {}),
                 cost_usd_total=self._cost_total(),
+                unit=self._instances.get(actor) if actor is not None else None,
             )
             if self.jsonl_path is not None:
                 with self.jsonl_path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(monitor_event.model_dump(mode="json"), sort_keys=True))
+                    stream.write(_ledger_line(monitor_event))
                     stream.write("\n")
             if level > self.chatter:
                 return None
@@ -191,6 +273,40 @@ class RunMonitor:
             if self.stream is not None:
                 _write_stream_event(self.stream, monitor_event)
         return monitor_event
+
+    async def open_instance(
+        self, name: str, *, definition: str, parent: str | None = None, call: str | None = None
+    ) -> UnitIdentity:
+        """Open the unit instance ``name`` on the ledger (``unit.spawn``): from here on every event
+        whose ``actor`` is ``name`` carries its identity. ``parent`` and ``call``: the instance that
+        spawned it and the call that did; a starting unit has neither (depth 0). Opening a name
+        already open records nothing and returns its identity."""
+        identity = UnitIdentity(instance=instance_id(name, parent=parent, call=call),
+                                definition=definition, parent=parent, call=call)
+        with self._lock:
+            known = self._instances.get(name)
+            if known is not None and name not in self._ended:
+                return known
+            self._instances[name] = identity
+            self._ended.discard(name)
+        await self.record(
+            "run", "unit.spawn", level=3, actor=name,
+            summary=f"{name} opened ({definition})",
+            data={"instance": identity.instance, "definition": definition, "parent": parent, "call": call},
+        )
+        return identity
+
+    async def close_instances(self, *, reason: str) -> list[str]:
+        """End every open unit instance on the ledger (``unit.end``, with ``reason``) and return their
+        names; an instance already ended is not ended again."""
+        with self._lock:
+            names = [name for name in self._instances if name not in self._ended]
+            self._ended.update(names)
+        for name in names:
+            await self.record("run", "unit.end", level=3, actor=name,
+                              summary=f"{name} ended: {reason}",
+                              data={"instance": self._instances[name].instance, "reason": reason})
+        return names
 
     def _cost_total(self) -> float | None:
         """Read the attached cost meter's running total (guarded — a meter fault never blocks a
@@ -263,7 +379,7 @@ class RunMonitor:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("w", encoding="utf-8") as stream:
             for event in sorted(self.events, key=lambda item: item.sequence):
-                stream.write(json.dumps(event.model_dump(mode="json"), sort_keys=True))
+                stream.write(_ledger_line(event))
                 stream.write("\n")
         return target
 
@@ -296,6 +412,9 @@ class RunMonitor:
         # segments and a torn line is skipped, so counting rows could hand out a used number.
         monitor._sequence = max((event.sequence for event in events), default=0)
         monitor._lock = Lock()
+        monitor._instances, monitor._ended = _instances_of(
+            (e.actor, e.event, e.unit) for e in events
+        )
         monitor.cost_meter = None  # a replayed run's cost lives in the events, not a live meter
         return monitor
 

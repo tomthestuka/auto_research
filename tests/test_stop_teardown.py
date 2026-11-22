@@ -316,13 +316,24 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     session = Session()
     control.authoring_session = session
     control.request_stop("human /stop")
+    recorded: list[tuple[str, dict]] = []
+
+    class Lead:
+        run_control, _segment_cut = control, None
+
+        async def _record(self, event, *, level, summary, data=None):
+            recorded.append((event, dict(data or {})))
+
     driver = _ChainDriver.__new__(_ChainDriver)
-    driver.lead = type("Lead", (), {"run_control": control, "_segment_cut": None})()
+    driver.lead = Lead()
     driver.session, driver.spec, driver.pending_cuts, driver.brief = session, object(), [], None
+    driver.attempted = []
     driver.provider = type("Provider", (), {"authoring_session": session})()
     driver.cycle = type("Cycle", (), {"session_open": True})()
     asyncio.run(driver.close())
     assert closed == [] and control.authoring_session is session and driver.session is None
+    # The link's record says it ended with the run (B5c), so a resume never reads it as open.
+    assert [(e, d["status"]) for e, d in recorded] == [("analyst.tool.link_record", "stopped")]
     # Nothing on the lead's own tools still points at the session the cleanup will close.
     assert driver.provider.authoring_session is None and driver.cycle.session_open is False
 
@@ -482,3 +493,112 @@ def test_a_cancel_during_connect_leaves_the_session_to_the_bounded_teardown():
     asyncio.run(main())
     assert control.unclosed_sessions == [session] and Session.closes == 0
 
+def _outer_cancel_run(tmp_path, monkeypatch, caller):
+    """`run_research` with a real reviewer whose model call hangs (only the model's network is
+    faked) and the connector stand-in of `test_connector_close`. ``caller(run, calling)`` drives it:
+    ``run()`` is the coroutine, ``calling`` is set once the reviewer's turn is in its model call."""
+    from auto_research import run_research
+    from auto_research.agents.roles import ReviewerAgent
+    from auto_research.models.types import ModelHandle, RoleModelConfig
+    from auto_research.schemas import ResearchRequest
+    from tests.test_connector_close import _Connector
+    from tests.test_react_ceiling import _hermetic_run
+
+    _hermetic_run(tmp_path, monkeypatch)
+    seen: dict = {"before": _children()}
+
+    class _HangingAdapter:  # the model's network: a call that never answers
+        def __init__(self):
+            self.calling = asyncio.Event()
+
+        async def call(self, messages, config, **kwargs):
+            seen["servers"] = sorted(_children() - seen["before"])
+            self.calling.set()
+            await asyncio.sleep(60)
+            raise AssertionError("the outer cancel never landed")
+
+    adapter = _HangingAdapter()
+    reviewer = ReviewerAgent(
+        model=ModelHandle(role="reviewer", provider=adapter,
+                          config=RoleModelConfig(name="fake", provider="anthropic", model="fake-rev")),
+        prompt="p",
+    )
+
+    class Consensus:
+        async def run(self, workers, lead, task):
+            raise AssertionError("never routed to")
+
+    connector = _Connector()
+
+    def run():
+        return run_research(
+            ResearchRequest(question="q"), reviewer=reviewer, io_agent=_Librarian(),
+            retrieval=None, workers=[], lead=object(), consensus=Consensus(),
+            max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
+            report_formats=[], human_handler=connector,
+        )
+
+    outcome = asyncio.run(caller(run, adapter.calling, seen))
+    # The whole teardown ran: the connector closed, the shell server gone, no close failed.
+    assert connector.closed == 1
+    assert seen["servers"], "the run started no MCP server process to check"
+    assert not [pid for pid in seen["servers"] if _alive(pid)]
+    events = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    assert not [e for e in events if e["event"].startswith("run.teardown.")]
+    return outcome, seen
+
+
+def test_an_outer_cancel_mid_turn_runs_the_whole_teardown_then_ends_cancelled(tmp_path, monkeypatch):
+    """A cancel that is not a `/stop` (a kernel shutdown, a caller's cancel) lands while the real
+    reviewer's model call runs. The run's teardown runs whole with that cancel spent (the MCP
+    client's anyio cancel scope re-raises a pending cancel at its exit, anyio 4.16), the run ends
+    with the CancelledError, and the caller's own cleanup can still await."""
+
+    async def caller(run, calling, seen):
+        async def _run():
+            try:
+                await run()
+            except asyncio.CancelledError:
+                seen["cancelling"] = asyncio.current_task().cancelling()
+                await asyncio.sleep(0)  # the caller's own cleanup: not cancelled a second time
+                seen["cleanup_awaited"] = True
+                raise
+
+        task = asyncio.ensure_future(_run())
+        await asyncio.wait_for(calling.wait(), timeout=20)
+        task.cancel()  # not a /stop: nothing asked the run to stop
+        await asyncio.wait_for(asyncio.wait([task]), timeout=30)
+        return task
+
+    task, seen = _outer_cancel_run(tmp_path, monkeypatch, caller)
+    with pytest.raises(asyncio.CancelledError):
+        task.result()
+    assert seen["cancelling"] == 0  # spent, as a stop's is; the one CancelledError carries it
+    assert seen.get("cleanup_awaited") is True
+    # The reviewer unit opened once and ended once, its end its last event (§9.7).
+    from tests.test_setup_teardown import _assert_each_unit_ends_last
+
+    events = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    _assert_each_unit_ends_last(events, {"reviewer"})
+
+
+def test_a_callers_timeout_around_the_run_still_raises_timeout_error(tmp_path, monkeypatch):
+    """The outer cancel is a caller's `asyncio.timeout` expiring mid-turn: the teardown runs whole
+    and the caller gets its `TimeoutError`, not a bare cancel."""
+
+    async def caller(run, calling, seen):
+        async def _expire(scope):
+            await calling.wait()
+            scope.reschedule(asyncio.get_running_loop().time())
+
+        try:
+            async with asyncio.timeout(30) as scope:
+                expire = asyncio.ensure_future(_expire(scope))
+                await run()
+        except TimeoutError as exc:
+            await expire
+            return exc
+        raise AssertionError("the run returned instead of timing out")
+
+    outcome, _ = _outer_cancel_run(tmp_path, monkeypatch, caller)
+    assert isinstance(outcome, TimeoutError)

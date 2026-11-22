@@ -394,23 +394,18 @@ def tool_search_config() -> ToolSearchConfig:
 
 
 class CompactionConfig(NamedTuple):
-    """When a long turn's middle is condensed (B6, B7; ``compaction_*`` keys).
+    """When the runtime compacts a unit's conversation (B5b; ``compaction_*`` keys).
 
-    A turn is compacted once its prompt reaches ``trigger_fraction`` of its member's input limit
-    (``observability.costs.context_window_for``). Members whose provider is in
-    ``server_providers`` compact on the provider's side (Anthropic ``compact_20260112``, beta
-    ``compact-2026-01-12``: platform.claude.com/docs/en/build-with-claude/compaction-threshold); every
-    other member is condensed by the runtime's ``session_compactor`` role (``agents.compaction``).
-    The provider's trigger may not go below ``min_trigger_tokens`` ("``value`` must be at least
-    50,000 tokens").
+    One mechanism for every vendor (``harness.context``); provider server compaction is off. Beside
+    the forced trigger (window less the output reserve less a margin) and the turn boundary, a
+    compaction runs when the cache is already cold: idle longer than ``cache_ttl_s`` of the member's
+    provider (``default`` for one not listed), or a key rotation, and a prompt of at least
+    ``cold_min_tokens``.
     """
 
     enabled: bool
-    trigger_fraction: float = 0.9
-    server_providers: tuple[str, ...] = ("anthropic", "openai")
-    beta_header: str = "compact-2026-01-12"
-    strategy: str = "compact_20260112"
-    min_trigger_tokens: int = 50_000
+    cache_ttl_s: dict[str, float] = {"default": 300.0}
+    cold_min_tokens: int = 20_000
 
 
 _COMPACTION_DEFAULTS = CompactionConfig(enabled=False)
@@ -420,29 +415,27 @@ def compaction_config() -> CompactionConfig:
     """Compaction policy from config/orchestration.yaml.
 
     Keys: ``compaction_enabled`` (a boolean, default False — a config lacking it compacts nothing),
-    ``compaction_trigger_fraction`` (default 0.9, clamped to 0.1–0.99),
-    ``compaction_server_providers`` (default ``[anthropic]``). The protocol strings
-    ``compaction_beta_header`` / ``compaction_strategy`` default in code.
+    ``compaction_cache_ttl_s`` (seconds by provider, with ``default``; default 300 for every
+    provider), ``compaction_cold_min_tokens`` (default 20,000).
     """
     cfg = _orch_config()
-
-    def _read(key: str, fallback, cast):
-        try:
-            return cast(cfg.get(key, fallback))
-        except (TypeError, ValueError):
-            return fallback
-
     enabled = cfg.get("compaction_enabled")
+    ttl = dict(_COMPACTION_DEFAULTS.cache_ttl_s)
+    raw = cfg.get("compaction_cache_ttl_s")
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            try:
+                ttl[str(key)] = float(value)
+            except (TypeError, ValueError):
+                continue
+    try:
+        floor = int(cfg.get("compaction_cold_min_tokens", _COMPACTION_DEFAULTS.cold_min_tokens))
+    except (TypeError, ValueError):
+        floor = _COMPACTION_DEFAULTS.cold_min_tokens
     return CompactionConfig(
         enabled=enabled if isinstance(enabled, bool) else _COMPACTION_DEFAULTS.enabled,
-        trigger_fraction=min(0.99, max(0.1, _read(
-            "compaction_trigger_fraction", _COMPACTION_DEFAULTS.trigger_fraction, float
-        ))),
-        server_providers=_read(
-            "compaction_server_providers", _COMPACTION_DEFAULTS.server_providers, _tool_names
-        ),
-        beta_header=_read("compaction_beta_header", _COMPACTION_DEFAULTS.beta_header, str),
-        strategy=_read("compaction_strategy", _COMPACTION_DEFAULTS.strategy, str),
+        cache_ttl_s=ttl,
+        cold_min_tokens=max(0, floor),
     )
 
 

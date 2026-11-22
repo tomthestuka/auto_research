@@ -138,6 +138,20 @@ def report_record_path(agent_dir_path: Path, filename: str) -> Path:
     return target
 
 
+def report_copy_dir(record_path: Path) -> Path:
+    """Where the plain-text copies of a role's reports go (B5c, user ruling 2026-11-20): the
+    ``reports`` folder of the role's own agent folder, which its ``read_file`` reaches. The inverse
+    of :func:`report_record_path`: a record beside the ledger
+    (``<base>/ledgers/<run>/reports/<agent>/<file>``) maps to ``<base>/runs/<run>/<agent>/reports``;
+    a standalone record (kept in its agent folder) to that folder's ``reports``. A read of a copy is
+    navigation, never evidence; the JSONL record stays out of reach."""
+    record_path = Path(record_path)
+    parents = record_path.parents
+    if len(parents) > 4 and parents[1].name == "reports" and parents[3].name == "ledgers":
+        return parents[4] / "runs" / parents[2].name / parents[0].name / "reports"
+    return record_path.parent / "reports"
+
+
 def create_run_workspace(run_id: str, agent_keys: list[str]) -> dict[str, Path]:
     """Create workspace folders for all agents and return {agent_key: agent_dir}."""
     result: dict[str, Path] = {}

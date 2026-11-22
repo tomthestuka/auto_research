@@ -1069,7 +1069,7 @@ def _drive_escape(shape: str, tmp_path, instructions: str, *, cap: int = 4):
 
 
 def _assert_did_not_escape(shape: str, messages, n_calls: int, filed=None):
-    from auto_research.agents.roles import _TERMINAL_REQUIRED_NUDGE
+    from auto_research.agents.loop_hooks import TERMINAL_REQUIRED_NUDGE as _TERMINAL_REQUIRED_NUDGE
 
     nudges = sum(
         1 for m in messages

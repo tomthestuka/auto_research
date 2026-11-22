@@ -59,6 +59,7 @@ def _workspace(stamp: str) -> tuple[Path, Path]:
         subprocess.run(["git", "-C", str(toolkit), "checkout", "-q", "-b", "ai"], check=True)
     for name in ("orchestration", "models", "code_gate", "model_capabilities"):
         shutil.copy(REPO / "config" / f"{name}.yaml", config / f"{name}.yaml")
+    shutil.copytree(REPO / "config" / "units", config / "units")  # the unit definitions (C2)
     text = (config / "orchestration.yaml").read_text()
     real = {k: re.search(rf"^{k}:\s*(\S+)", text, re.M).group(1) for k in ("runtime_dir",)}
     real["toolkit_root"] = re.search(r"^    root:\s*(\S+)", text, re.M).group(1)  # the toolkits: entry

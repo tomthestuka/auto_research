@@ -52,7 +52,7 @@ from tests.seats import from_seat, seated
 
 pytestmark = pytest.mark.live
 
-PAPER_PDF = Path("/data/fzhou/ar_runtime/papers/nasa_ads_2022ApJ...934....4K.pdf")
+PAPER_PDF = Path("/home/tomth/AR/ar_runtime/papers/nasa_ads_2022ApJ...934....4K.pdf")
 PAPER_TITLE = (
     "New Constraints on the Spin of the Black Hole Cygnus X-1 and the Physical Properties of its "
     "Accretion Disk Corona"

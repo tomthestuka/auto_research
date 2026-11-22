@@ -44,11 +44,18 @@ class _Model:
     def __init__(self, extra_first=()):
         self.config = SimpleNamespace(model="fake")
         self.sent: list[list] = []
+        self.forks: list[list] = []
         self.turn_calls = 0
         self.extra_first = list(extra_first)
 
     async def call(self, messages, *, schema=None, tools=None, tool_choice="auto", images=(),
                    documents=(), cache_prefix=False):
+        if schema is not None:  # the seat's compaction fork (B5b), kept apart from its turns
+            self.forks.append(list(messages))
+            return ModelResponse(parsed={
+                "analysis": "a", "done": "Ran the fit and filed the report.", "open_items": "None",
+                "current_work": "None", "next_steps": "None", "trajectory": "None",
+                "needed": [], "paper_digests": []})
         self.sent.append(list(messages))
         if self.extra_first:
             return self.extra_first.pop(0)
@@ -93,10 +100,11 @@ def _chars(messages) -> int:
     return sum(len(json.dumps(history.encode_message(m))) for m in messages)
 
 
-def test_the_second_turn_opens_with_one_transcript_of_the_first(tmp_path):
-    """Ruling B6.2: at a turn boundary the earlier turns become ONE user message — no assistant
-    turn, so no thinking, reasoning item or tool-use block is replayed — with each earlier tool
-    output as its index line; then the new task."""
+def test_the_second_turn_opens_with_one_compaction_of_the_first(tmp_path):
+    """Ruling B6.2, B5b: at a turn boundary the earlier turn becomes ONE compaction message — no
+    assistant turn, so no thinking, reasoning item or tool-use block is replayed — with each earlier
+    tool output as its stub; then the new task. The earlier turn holds a 90k-character output, past
+    the fork's floor, so the seat's own fork wrote its progress."""
     worker, model, store, monitor = _setup(tmp_path)
     first = asyncio.run(worker.analyze(AnalysisTask(question="fit it")))
     assert first.status == "succeeded", "each scripted turn files its report"
@@ -108,11 +116,14 @@ def test_the_second_turn_opens_with_one_transcript_of_the_first(tmp_path):
     assert [type(m).__name__ for m in seed] == ["ModelMessage"] * 3
     system, transcript, task = seed
     assert system.role == "system" and transcript.role == "user" and task.role == "user"
-    assert transcript.content.startswith(history.TRANSCRIPT_MARK)
+    from auto_research.harness import context
+
+    assert transcript.content.startswith(context.COMPACTION_HEAD) and len(model.forks) == 1
+    assert "Ran the fit and filed the report." in transcript.content
     assert "fit it" in transcript.content and "fit it again" in task.content
     assert '"memory"' not in task.content, "no seed inlines memory.md"
     handle = next(r.handle for r in store.receipts(kind="result") if r.call_id)
-    index_lines = [ln for ln in transcript.content.splitlines() if "tk_fit returned" in ln]
+    index_lines = [ln for ln in transcript.content.splitlines() if "] tk_fit {" in ln]
     assert len(index_lines) == 1 and handle in index_lines[0] and "tbabs*po" in index_lines[0]
     assert "row 2499" not in transcript.content, "the 90k output is one line, not the output"
     # An order of magnitude: the verbatim first turn against its transcript.
@@ -145,9 +156,9 @@ def test_a_boundary_seed_carries_no_earlier_thinking_or_tool_blocks(tmp_path):
 
 def _read_back(worker, handle):
     """Page a receipt through the seat's own channel tool, as the model would."""
-    from auto_research.agents.roles import ChannelTools
+    from tests.channel_surface import SeatSurface
 
-    channel = ChannelTools(worker._kept_turn["tools"], role=worker)
+    channel = SeatSurface(worker._kept_turn["tools"], worker)
     pages, offset = [], 1
     for _ in range(200):
         out = asyncio.run(channel.execute("view_receipt", {"handle": handle, "offset": offset}))

@@ -1,0 +1,574 @@
+{
+ "_regenerate": "REGEN_REPORT_TOOL_DEFINITIONS=1 pytest tests/test_guard_exit.py -k regenerate",
+ "reviewer": {
+  "names": [
+   "read_file",
+   "list_dir",
+   "text_search",
+   "web_search",
+   "web_fetch",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "read_paper",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Write plain text: the harness typesets the final report from it. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; quote a value a tool printed as text, {{handle \"exact text\"}}; cite a whole result as {{handle}}; attribute a paper's value with its place, {{lib:p4 \"value\" Table 2}}. Place figures by their receipt handle, one \"- handle\" line under # figures.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# assign_to — who receives this report: librarian, analysts or human\n# accepted — true when the analysis answers the request, else false\n# rationale — the evidence the decision rests on\n# follow_up — for the librarian or the analysts: their task, verbatim\n# title — the final report's title, one line\n# abstract — the final report's abstract\n# sections — the body: '## heading' then that section's text, per section\n# key_findings — one '- ' item per finding\n# figures — one '- handle' line per figure receipt; the k-th line is 'Figure k'\n# tables — '## caption' per table, then 'receipt: handle', or 'columns: a | b' and one '| x | y |' line per row; the k-th table is 'Table k'",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Write plain text: the harness typesets the final report from it. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; quote a value a tool printed as text, {{handle \"exact text\"}}; cite a whole result as {{handle}}; attribute a paper's value with its place, {{lib:p4 \"value\" Table 2}}. Place figures by their receipt handle, one \"- handle\" line under # figures.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# assign_to — who receives this report: librarian, analysts or human\n# accepted — true when the analysis answers the request, else false\n# rationale — the evidence the decision rests on\n# follow_up — for the librarian or the analysts: their task, verbatim\n# title — the final report's title, one line\n# abstract — the final report's abstract\n# sections — the body: '## heading' then that section's text, per section\n# key_findings — one '- ' item per finding\n# figures — one '- handle' line per figure receipt; the k-th line is 'Figure k'\n# tables — '## caption' per table, then 'receipt: handle', or 'columns: a | b' and one '| x | y |' line per row; the k-th table is 'Table k'",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "e9494ad136a3baca1c98bee9da972f39c5533130aa36a0ee7cf72db00af138d1"
+ },
+ "librarian": {
+  "names": [
+   "search_literature",
+   "read_paper",
+   "web_fetch",
+   "text_search",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each finding names the documents you read that support it, by handle.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what you searched and read, and the headline of what it establishes\n# status — the outcome, one word: succeeded or failed\n# findings — one '- claim' item per claim your sources support, then an indented 'support: lib:p1, lib:w2' line naming the documents behind it\n# gaps — one '- ' item per question no document answered or source you could not read",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each finding names the documents you read that support it, by handle.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what you searched and read, and the headline of what it establishes\n# status — the outcome, one word: succeeded or failed\n# findings — one '- claim' item per claim your sources support, then an indented 'support: lib:p1, lib:w2' line naming the documents behind it\n# gaps — one '- ' item per question no document answered or source you could not read",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "9fe784a30710d454d83ecb6f588a1b68ac91b35e09e0b9239cc9b80726913dd4"
+ },
+ "worker": {
+  "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "research_toolkit_other_utils_count_lines",
+   "research_toolkit_other_utils_copy_record",
+   "mcp_builtin_bash_exec",
+   "mcp_builtin_list_dir",
+   "read_file",
+   "web_search",
+   "web_fetch",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "list_env",
+   "use_env",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each figure line is '- [self:index]', the label the tool result that produced the figure gives it. When your catalog holds figures, place at least one; turn_end checks this. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n# tool_request — only for a capability the toolkit lacks or a tool that misbehaves: 'key: value' lines (request_kind, proposed_tool_name, science_context, expected_behavior, observed_issue, notes) and one 'validation_data: STORE | BUCKET | KEY | VERSION_ID' line per record",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line is '- [self:index]', the label the tool result that produced the figure gives it. When your catalog holds figures, place at least one; turn_end checks this. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n# tool_request — only for a capability the toolkit lacks or a tool that misbehaves: 'key: value' lines (request_kind, proposed_tool_name, science_context, expected_behavior, observed_issue, notes) and one 'validation_data: STORE | BUCKET | KEY | VERSION_ID' line per record",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "2fe4a7ac0a50b52eb52110ee057239ff816503f4624f212e3a40e12500be56fd"
+ },
+ "lead": {
+  "names": [
+   "read_file",
+   "list_dir",
+   "web_search",
+   "web_fetch",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "a2ee919bbf7f6117850d44225809bba5bb560e78e6eacd5b1200928cd06c50f5"
+ },
+ "lead_pipeline": {
+  "names": [
+   "read_file",
+   "list_dir",
+   "web_search",
+   "web_fetch",
+   "wait_for_reply",
+   "submit_for_review",
+   "respond_to_review",
+   "author_chain",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "message",
+   "list_peers",
+   "view_receipt"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: signature, inputs, outputs and the procedure, at algorithm level\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — one '- STORE | BUCKET | KEY | VERSION_ID' line per record the checks run on, as the catalog query lists it\n# proposed_checks — one '- kind: description' item per must-have test; an indented 'tolerance: x' line when one applies\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      },
+      "report": {
+       "type": "string",
+       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that tool brief."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n\nEach tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its own: write or edit it the same way, with report set to its id. While its link's coding session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the co-lead read the current version at each submission; the link's commit locks its brief, and turn_end locks every report of the turn. A brief's document:\n# proposed_tool_name — the tool's name, one line\n# request_kind — new_capability or fix_existing\n# target_domain — the toolkit package the tool goes in\n# disposition — extend_existing or new_package\n# science_context — what is measured and why the toolkit cannot do it yet\n# expected_behavior — the brief itself: signature, inputs, outputs and the procedure, at algorithm level\n# observed_issue — for fix_existing: the symptom observed\n# validation_data — one '- STORE | BUCKET | KEY | VERSION_ID' line per record the checks run on, as the catalog query lists it\n# proposed_checks — one '- kind: description' item per must-have test; an indented 'tolerance: x' line when one applies\n# replication_tolerance — a number, when a numeric tolerance applies\n# notes — anything else the coder should know",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      },
+      "report": {
+       "type": "string",
+       "description": "The report to change: result (the default) for your report, or a brief's id (spec1, spec2, ... as author_chain lists them) for that tool brief."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "590dc609452554669fedcd1329eacf42979afe7e1b7af7162f4cade1bf254682"
+ },
+ "worker_no_env": {
+  "names": [
+   "research_toolkit_demo_utils_band_pa_summary",
+   "research_toolkit_demo_utils_write_band_table",
+   "research_toolkit_demo_utils_plot_band_ratio",
+   "research_toolkit_demo_utils_count_rows",
+   "research_toolkit_other_utils_merge_tables",
+   "research_toolkit_other_utils_count_lines",
+   "research_toolkit_other_utils_copy_record",
+   "mcp_builtin_bash_exec",
+   "mcp_builtin_list_dir",
+   "read_file",
+   "web_search",
+   "web_fetch",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each figure line is '- [self:index]', the label the tool result that produced the figure gives it. When your catalog holds figures, place at least one; turn_end checks this. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n# tool_request — only for a capability the toolkit lacks or a tool that misbehaves: 'key: value' lines (request_kind, proposed_tool_name, science_context, expected_behavior, observed_issue, notes) and one 'validation_data: STORE | BUCKET | KEY | VERSION_ID' line per record",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line is '- [self:index]', the label the tool result that produced the figure gives it. When your catalog holds figures, place at least one; turn_end checks this. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats\n# tool_request — only for a capability the toolkit lacks or a tool that misbehaves: 'key: value' lines (request_kind, proposed_tool_name, science_context, expected_behavior, observed_issue, notes) and one 'validation_data: STORE | BUCKET | KEY | VERSION_ID' line per record",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "7a5c32ad0c85d30731ef109d0bfaa712449e64230d26957916bee74a3f17f936"
+ },
+ "lead_catalog": {
+  "names": [
+   "read_file",
+   "list_dir",
+   "web_search",
+   "web_fetch",
+   "catalog_query",
+   "edit_report",
+   "write_report",
+   "turn_end",
+   "message",
+   "list_peers",
+   "view_receipt",
+   "wait_for_reply"
+  ],
+  "report_tools": [
+   {
+    "name": "edit_report",
+    "description": "Edit your report draft, which is one text document (a refused call shows it whole): old_string is replaced by new_string. old_string is copied exactly from the draft — line breaks and spaces included — and occurs once in it, or set replace_all to change every occurrence. Every block header is always present, so to fill an empty block, replace its header line with the header plus the new lines. The reply shows the changed lines with their context, each after its line number and a tab; old_string is the text after them. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "old_string": {
+       "type": "string",
+       "description": "The exact text to replace, copied from the draft."
+      },
+      "new_string": {
+       "type": "string",
+       "description": "The text that replaces it (empty deletes it)."
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence of old_string (default false: exactly one)."
+      }
+     },
+     "required": [
+      "old_string",
+      "new_string"
+     ]
+    }
+   },
+   {
+    "name": "write_report",
+    "description": "Write your whole report draft as one text document, replacing the draft on file; use edit_report to change part of it. Free: costs no tool budget. Each figure line names the worker whose figure it is, as your task's figure_catalog labels it: '- [analyst_worker_0:3]'. Every number in your prose comes from a receipt: each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only printed as a quote, {{handle \"exact text\"}}. A statement without a number cites what it rests on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. turn_end names each number it cannot place.\n\nThe document is a '# <block>' header line per block, in this order, each followed by its content; a list item starts with '- ' and its further lines are indented two spaces:\n# summary — a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome\n# status — the outcome, one word: succeeded or failed or needs_human\n# rework — true to send the analysts back for one more round, false when this report is the result\n# rationale — why another round is warranted (with rework true)\n# what_to_probe — what the analysts do next, handed to every worker verbatim (with rework true)\n# findings — the results: one '- ' item per result, each number its own citation ({{handle#/key}}, {{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}\n# figures — the figures placed: one '- [source:index]' line per figure, by the label it was shown with; the k-th line is 'Figure k' in your prose\n# uncertainty — the dominant caveats",
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "content": {
+       "type": "string",
+       "description": "The whole draft: every block header, each followed by its content."
+      }
+     },
+     "required": [
+      "content"
+     ]
+    }
+   },
+   {
+    "name": "turn_end",
+    "description": "End your turn: you have finished the work and your material is complete. The harness checks it before accepting — if anything required is missing or malformed you get the specific reason back and stay in the loop with your tools, so fix what is named and call this again. Write your material with the tools first; this call submits it, it does not carry it. Free: calling it costs no tool budget.",
+    "strict": true,
+    "input_schema": {
+     "type": "object",
+     "properties": {
+      "summary": {
+       "type": "string",
+       "description": "One or two sentences on what you concluded and what a reader should do with it. Recorded on the run ledger beside the accepted material."
+      }
+     },
+     "required": [
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   }
+  ],
+  "tools_sha256": "7cebf36b95306ac51547b8f9ab7edb66a9e9286c4741b7102bb8fefb3440cce7"
+ }
+}

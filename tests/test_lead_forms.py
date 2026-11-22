@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.report_composition import with_report_tools
 from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
     EDIT_REPORT_TOOL,
@@ -163,15 +164,15 @@ _CODING_CALL = "message"
 def _lead_channel(provider):
     from types import SimpleNamespace
 
-    from auto_research.agents.roles import ChannelTools
     from auto_research.hitl.router import SeatRouter
     from auto_research.run_control import RunControl
+    from tests.channel_surface import SeatSurface
 
     seat = SimpleNamespace(
         channel=SeatRouter(RunControl()), agent_key="analyst_lead", role="analyst_lead",
         run_control=None, model=None,
     )
-    return ChannelTools(provider, role=seat)
+    return SeatSurface(provider, seat)
 
 
 def _message_addresses(provider) -> list[str]:
@@ -252,23 +253,17 @@ def test_the_chain_link_schema_asks_for_every_lead_owned_field():
         assert {"type": "null"} in branches, optional
 
 
-class _FormsProvider:
-    """A cycle-backed provider over a scripted call sequence (no model, no network)."""
+def _FormsProvider(cycle, turn_end_validator=None):
+    """A cycle-backed lead provider over a scripted call sequence (no model, no network): the
+    production ``ReadOnlyToolProvider``, whose report tools the loop composes (B1).
 
-    def __init__(self, cycle, turn_end_validator=None):
-        self.cycle = cycle
-        self.inner = ReadOnlyToolProvider(roots=[], cycle=cycle)
-        if turn_end_validator is not None:
-            # `turn_end`'s refusal is what this exercises, and the validator IS that decision.
-            # Building a real report workspace needs a memory path too, and a half-built one
-            # returns None — which silently makes the validator vacuous and the test hollow.
-            self.inner.turn_end_validator = turn_end_validator
-
-    def tool_definitions(self):
-        return self.inner.tool_definitions()
-
-    async def execute(self, name, arguments):
-        return await self.inner.execute(name, arguments)
+    turn_end is declared only with a validator; an accepting one declares it for every test. A
+    given ``turn_end_validator`` is what a test of ``turn_end``'s refusal exercises, and the
+    validator IS that decision. Building a real report workspace needs a memory path too, and a
+    half-built one returns None, which silently makes the validator vacuous and the test hollow."""
+    provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
+    provider.turn_end_validator = turn_end_validator if turn_end_validator is not None else (lambda: [])
+    return provider
 
 
 class _ScriptedModel:
@@ -354,10 +349,10 @@ def _conversation_through_one_link(monkeypatch, status="committed"):
     one results turn. Getting that order right is the entire point — the defect lived in the gap
     between the call and its answer.
     """
-    from tests.chain_stub import stub_compactor
+    from tests.chain_stub import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, [status])
-    stub_compactor(monkeypatch)
+    stub_link_narrative(monkeypatch)
 
     opening = _assistant(AUTHOR_CHAIN_TOOL)
     messages.append(opening)
@@ -434,10 +429,10 @@ def test_a_failed_link_hands_the_choice_back(monkeypatch):
 def test_a_batched_turn_keeps_its_other_results(monkeypatch):
     """A lead may file the brief in the same turn as an ordinary read. Only the chain-driving
     part is rewritten; rewriting the whole turn would answer the read with the wrong thing."""
-    from tests.chain_stub import stub_compactor
+    from tests.chain_stub import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, ["committed"])
-    stub_compactor(monkeypatch)
+    stub_link_narrative(monkeypatch)
     opening = _assistant("read_file", AUTHOR_CHAIN_TOOL)
     messages.append(opening)
     aio.run(driver.advance())
@@ -650,7 +645,7 @@ def test_the_leads_report_surface_carries_its_decision_fields():
 def test_the_lead_provider_declares_its_own_surface(tmp_path):
     """The workspace carries the surface and the declaration reads it, so what the model is
     offered and what the handler copies cannot drift."""
-    provider = ReadOnlyToolProvider(roots=[tmp_path], cycle=_cycle())
+    provider = with_report_tools(ReadOnlyToolProvider(roots=[tmp_path], cycle=_cycle()))
     provider.report_workspace = _workspace(tmp_path, None)
     declared = next(
         d for d in provider.tool_definitions() if d["name"] == EDIT_REPORT_TOOL
@@ -733,10 +728,10 @@ def test_both_arms_compact_and_the_chain_still_advances(monkeypatch):
     (`test_a_failed_link_hands_the_choice_back`). Keeping the raw span was the expensive way of
     meeting it, and it is the run ledger that keeps it now.
     """
-    from tests.chain_stub import stub_compactor
+    from tests.chain_stub import stub_link_narrative
 
     driver, messages, aio = _driver_with(monkeypatch, ["committed", "failed"])
-    stub_compactor(monkeypatch)
+    stub_link_narrative(monkeypatch)
 
     for expected in ("COMMITTED", "NOT MERGEABLE"):
         opening = _assistant(AUTHOR_CHAIN_TOOL if expected == "COMMITTED" else SUBMIT_TOOL)
@@ -1022,12 +1017,14 @@ def test_a_message_to_the_coder_reports_what_the_session_did_with_it():
 def test_no_model_visible_string_tells_the_lead_to_poll():
     """The declared surface: wait_coder is free, advertises long waits, and nothing says 'check'."""
     from auto_research.agents.react import message_tool_def, wait_for_reply_tool_def
-    from auto_research.agents.roles import _CYCLE_FREE_TOOLS
+    from auto_research.agents.roles import AnalystLeadAgent
 
     desc = wait_for_reply_tool_def()["description"].lower()
     assert "prefer long waits" in desc
     assert "check again" not in desc
-    assert WAIT_FOR_REPLY_TOOL in _CYCLE_FREE_TOOLS, "the wait costs nothing, and says so"
+    # The lead's free tools come from its unit definition (C2: `Unit.free_tools`).
+    lead = AnalystLeadAgent(model=object(), prompt="lead")
+    assert WAIT_FOR_REPLY_TOOL in lead.free_tools(), "the wait costs nothing, and says so"
     coder = message_tool_def(["coder"])
     assert "check_coder" not in coder["description"]
     assert "mid_turn" in coder["input_schema"]["properties"]
@@ -1154,7 +1151,7 @@ def test_a_prose_turn_does_not_end_the_loop_when_the_terminal_is_required():
 
 def test_the_re_injected_message_reaches_the_model():
     """Not just 'the loop continued' — the lead must actually be told what to do."""
-    from auto_research.agents.roles import _TERMINAL_REQUIRED_NUDGE
+    from auto_research.agents.loop_hooks import TERMINAL_REQUIRED_NUDGE as _TERMINAL_REQUIRED_NUDGE
 
     seen = []
 
@@ -1186,7 +1183,8 @@ def test_the_silent_cap_no_longer_ends_a_required_terminal_loop():
 
 def test_a_prose_turn_no_longer_ends_the_leads_loop():
     """The exact shape that lost a completed analysis: 58 characters, no tool call."""
-    from auto_research.agents.roles import _TERMINAL_REQUIRED_NUDGE, _continuation_for
+    from auto_research.agents.loop_hooks import TERMINAL_REQUIRED_NUDGE as _TERMINAL_REQUIRED_NUDGE
+    from auto_research.agents.roles import _continuation_for
 
     response = _silent("Analysis complete. All quantities measured and written to CSV.")
     assert len(response.content) > 40
@@ -1198,7 +1196,7 @@ def test_a_prose_turn_no_longer_ends_the_leads_loop():
 
 def test_the_nudge_states_the_channel_rule_then_the_routes_out():
     """The lead must be told what 'done' actually requires, not merely that it is not done."""
-    from auto_research.agents.roles import _TERMINAL_REQUIRED_NUDGE
+    from auto_research.agents.loop_hooks import TERMINAL_REQUIRED_NUDGE as _TERMINAL_REQUIRED_NUDGE
 
     text = _TERMINAL_REQUIRED_NUDGE
     # The channel rule comes first — that is the actual mistake — then the three routes out.
@@ -1206,43 +1204,6 @@ def test_the_nudge_states_the_channel_rule_then_the_routes_out():
     for route in ("investigate", "write_report", "edit_report", "turn_end"):
         assert route in text, route
     assert "only way" in text and "nothing is written on your behalf" in text
-
-
-@pytest.mark.parametrize(
-    "method_path",
-    [("AnalystLeadAgent", "run_cycle"), ("AnalystWorkerAgent", "analyze")],
-    ids=["lead", "worker"],
-)
-def test_every_loop_that_writes_its_artifact_inside_itself_has_no_escape(method_path):
-    """Both roles whose report is written IN the loop opt in — the rule is the shape's, not the
-    lead's. All three measured losses were the WORKER's; extending it was the whole point.
-
-    Asserted at the call site because the parameter defaults to False: a loop that needs it and
-    does not pass it looks identical to one that does not need it.
-    """
-    import inspect
-
-    import auto_research.agents.roles as roles_mod
-
-    cls, method = method_path
-    source = inspect.getsource(getattr(getattr(roles_mod, cls), method))
-    assert "require_terminal=True" in source, (
-        f"{cls}.{method} writes its report inside its loop and turn_end submits it, so it must "
-        "opt in — otherwise a prose turn discards the work (CLAUDE.md §2b)"
-    )
-
-
-def test_the_lead_loop_is_wired_with_no_escape_path():
-    """Asserted at the call site, because the parameter defaults to False: a role that needs it
-    and does not pass it looks identical to one that does not need it."""
-    import inspect
-
-    from auto_research.agents.roles import AnalystLeadAgent
-
-    source = inspect.getsource(AnalystLeadAgent.run_cycle)
-    assert "require_terminal=True" in source, (
-        "run_cycle must opt in — its report is written in-loop and turn_end submits it"
-    )
 
 
 def test_a_refusal_still_ends_the_loop():
@@ -1263,16 +1224,6 @@ def test_the_colead_composes_after_its_loop_and_is_untouched():
     from auto_research.agents.roles import AnalystColeadAgent
 
     assert "require_terminal" not in inspect.getsource(AnalystColeadAgent.review_tool)
-
-
-def test_the_reviewer_has_no_escape_path():
-    """The reviewer writes its report inside its loop (2026-09-24), so `turn_end` is its only exit,
-    exactly as for the lead, the workers and the librarian."""
-    import inspect
-
-    from auto_research.agents.roles import ReviewerAgent
-
-    assert "require_terminal=True" in inspect.getsource(ReviewerAgent.review)
 
 
 def test_require_terminal_defaults_off():

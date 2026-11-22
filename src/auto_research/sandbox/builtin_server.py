@@ -18,6 +18,9 @@ from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("auto_research_builtin")
 
+#: The bytecode prefix of the commands ``bash_exec`` runs: in the server's private ``/tmp`` (the jail's).
+COMMAND_PYCACHE = "/tmp/ar-pycache"
+
 
 def _kill_process_group(proc: subprocess.Popen) -> None:
     """SIGKILL the whole session group of ``proc`` so grandchildren die with it.
@@ -120,6 +123,10 @@ def bash_exec(command: str, cwd: str | None = None, timeout_s: int = 60) -> dict
     made: list[str] = []
     try:
         env, made = private_folders(os.environ)  # this command's own, empty private folders
+        # This server reads the runtime's read-only bytecode cache; a command keeps a writable
+        # prefix in the server's private /tmp, so what it compiles serves the server's later
+        # commands (never an in-tree `__pycache__`).
+        env["PYTHONPYCACHEPREFIX"] = COMMAND_PYCACHE
         # start_new_session isolates the command (and any children it forks) into
         # its own process group, so a timeout can kill the whole group; stdin is
         # DEVNULL so a prompting tool gets EOF and cannot read this server's MCP
@@ -133,7 +140,7 @@ def bash_exec(command: str, cwd: str | None = None, timeout_s: int = 60) -> dict
             text=True,
             cwd=cwd,
             start_new_session=True,
-            env=env if made else None,
+            env=env,
         )
         _RUNNING.add(proc)
         try:

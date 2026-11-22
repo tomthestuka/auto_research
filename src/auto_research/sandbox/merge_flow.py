@@ -32,7 +32,7 @@ import os
 import subprocess
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
@@ -1960,6 +1960,12 @@ class AuthoringSession:
         return self._drive_result is not None or self._drive_error is not None
 
     @property
+    def drive_failed(self) -> bool:
+        """Whether the unread result is the background drive's failure (read-only; consumed with
+        the result by :meth:`take_drive_result`)."""
+        return self._drive_error is not None
+
+    @property
     def drive_status(self) -> str:
         """``idle`` | ``working`` | ``stopped`` | ``cancelled`` — what the coder is doing now."""
         if self._drive_task is None:
@@ -2470,6 +2476,12 @@ def build_authoring_session(
     """
     toolkit_root = Path(toolkit_root)
     worktree_base = Path(worktree_base)
+    # Every row this session records — the coder's, the CI pipeline's, the co-lead's — carries the
+    # coding link's number and brief id once the lead's chain names them (B5c): the session's
+    # `link_tags`, filled when the link opens.
+    link_tags: dict[str, Any] = {}
+    if monitor is not None:
+        monitor = LinkTagged(monitor, link_tags)
     if coder is None:
         from auto_research.sandbox.coder.harness import coder_member
 
@@ -2580,7 +2592,25 @@ def build_authoring_session(
         coder_model=coder_model, restored_submission=restored_submission, env_tools=env_tools,
     )
     session_slot[0] = session
+    session.link_tags = link_tags
     return session
+
+
+class LinkTagged:
+    """A run monitor whose every row carries one coding link's tags (B5c): ``tags`` (``link``, the
+    link's number in its lead turn; ``brief_id``) join each row's data, read when the row is
+    written, so a link numbered after the session was built is still named. Everything else is
+    the wrapped monitor's."""
+
+    def __init__(self, monitor: Any, tags: dict[str, Any]) -> None:
+        self._monitor = monitor
+        self.tags = tags
+
+    async def record(self, *args: Any, data: Mapping[str, Any] | None = None, **kwargs: Any) -> Any:
+        return await self._monitor.record(*args, data={**dict(data or {}), **self.tags}, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._monitor, name)
 
 
 async def propose_and_pr(

@@ -1,0 +1,15 @@
+"""The MTA guard: the rules that make a harness loop a Minimal Trustable Agent (CLAUDE.md §2b,
+§9.3), as hook implementations and tool sets on ``auto_research.harness`` (Phase 3 step 1).
+
+- ``guard.exit`` — the one exit: same-batch refusal, the terminal nudge, the filing record;
+- ``guard.report`` — the report tool set (``write_report``, ``edit_report``, ``turn_end``) and the
+  lock;
+- ``guard.channel`` — the quick channel and its rules.
+- ``guard.inputs`` — the input validator's tool half: a call's context, argument kinds, ``$ref``
+  resolution against the unit's own receipts, record pins (B23);
+- ``guard.receipts`` — the runtime's receipts at the tool boundary: the in-process and backend
+  wrappers, inputs hashing, the store bracket, the commit, paper and page receipts (B23).
+
+Import from the submodules: this package imports nothing itself, so a submodule loads only what it
+needs (``guard.report`` reads ``agents.react``; ``agents`` imports the guard back).
+"""

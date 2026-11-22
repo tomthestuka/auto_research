@@ -1,0 +1,429 @@
+"""The roles' additions to the harness loop, as hook implementations (Phase 3 step 1, A2).
+
+Every rule here sat in the body of ``AgentRole._react_loop`` before A2 and keeps its behaviour; the
+group-B items of step 1 move each into ``auto_research.guard`` or ``harness/context.py``:
+
+- :class:`TurnState`, :class:`Segments` — the harness's context hooks (``harness.context``, B5)
+  bound to the role: its view of each response (``last_response``) and the lead's coding-span cut
+  (B14);
+- ``Inbox``, ``CoderEvent`` — moved to ``auto_research.guard.channel`` (B4), re-exported here;
+- ``SameBatchRefusal``, ``TerminalRequired``, ``TERMINAL_REQUIRED_NUDGE`` — moved to
+  ``auto_research.guard.exit`` (B1), re-exported here;
+- :class:`Receipts` — :class:`ReceiptLedger` on the role's store: the result receipt the
+  tool-boundary guard (``guard.receipts``, B23) minted, on the call's result part and ledger line
+  with its context and call id, and the produced and paper pins (B7, R2);
+- :class:`OnResult` — the caller's ``on_result(call, outcome)``;
+- :class:`RoleEnd` — the role's own state at the end: the filing record (``guard.exit.Filing``,
+  B1), and the kept turn dropped after a failure;
+- ``ParentNotice`` — moved to ``auto_research.guard.channel`` (B4), re-exported here.
+
+:class:`RoleHost` names the loop's ledger lines ``<role>.<action>.<kind>`` and builds their
+history parts (``agents.history``). The co-lead and the status monitor run the same list: each hook
+is a no-op where its role has nothing for it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from auto_research.agents.compaction import context_host
+from auto_research.agents.history import document_entries, figure_entries, new_turn_id
+from auto_research.agents.react import ToolOutcome
+from auto_research.harness.loop import (
+    Hook,
+    LoopContext,
+    LoopEnd,
+    Notices,
+    Proceed,
+    ToolRun,
+)
+from auto_research.harness import context
+from auto_research.harness.tools import ToolSet
+# Moved to the channel guard (B4); re-exported here for `role_hooks` and earlier callers.
+from auto_research.guard.channel import (  # noqa: F401
+    CoderEvent,
+    Inbox,
+    ParentNotice,
+    coder_event,
+)
+from auto_research.models import ModelMessage, ModelResponse
+
+# Moved to the exit guard (B1); re-exported here for `role_hooks` and earlier callers.
+from auto_research.guard.exit import (  # noqa: E402, F401
+    TERMINAL_REQUIRED_NUDGE,
+    Filing,
+    SameBatchRefusal,
+    TerminalRequired,
+)
+
+#: The grace notices every role reads: said once at budget exhaustion, then appended to every
+#: tool result inside the window, so the countdown is unmissable.
+NOTICES = Notices(
+    grace_opened=(
+        "You have run out of rounds. Summarise your work within {grace} rounds, using edit_report "
+        "and then turn_end. Report what you actually have, including what is incomplete — an "
+        "honest partial is a correct outcome. Work that is not filed this way is not recorded at "
+        "all."
+    ),
+    grace_remaining="\n\n[{remaining} grace round(s) left — file with edit_report then turn_end.]",
+)
+
+#: Roles that are not units (§2b: their exits are a verdict or an answer, never a filed report):
+#: they run the bare loop with the context hooks only (:func:`role_hooks`).
+BARE_ROLES = frozenset({"analyst_colead", "status_monitor"})
+
+
+# ── the turn's opening and its host ──────────────────────────────────────────────────────────
+
+
+@dataclass
+class OpenTurn:
+    messages: list
+    turn_id: str
+    session: dict[str, Any]
+
+
+async def open_turn(
+    role: Any, *, seed_messages: Sequence[Any], share_messages: bool, images: Sequence[Any],
+    action: str, turn_id: str | None, history_base: Mapping[str, Any] | None,
+    task_receipt: str | None, session: dict[str, Any] | None,
+) -> OpenTurn:
+    """The turn as the loop starts it: its conversation, its id, its session, opened in the ledger."""
+    # Before anything this turn records, so a ledger start never counts this turn's texts (C4).
+    role._load_exchange()
+    # Normally a copy: a caller's seed is its own. `share_messages` hands the loop the caller's
+    # actual list, which lets the lead's chain driver drop a finished link's coding transcript
+    # from the LIVE trajectory (A7).
+    messages: list = seed_messages if share_messages else list(seed_messages)
+    turn_id = turn_id or new_turn_id(getattr(role, "agent_key", None) or role.role)
+    # The turn's task is its seed's last user message, fixed before a figures note can follow it
+    # (B5b: a compaction keeps the task word for word, so it must find the task, not the note).
+    seed_task = next((i for i in range(len(messages) - 1, -1, -1)
+                      if isinstance(messages[i], ModelMessage) and messages[i].role == "user"), None)
+    if session is not None and seed_task is not None:
+        session.setdefault("task_index", seed_task)
+    if images:
+        # The turn's first-call figures sit in its task message, so every call of the turn sends
+        # them at the same place: within a turn a conversation only grows at its end (B6).
+        last = messages[-1] if messages else None
+        if isinstance(last, ModelMessage) and last.role == "user":
+            messages[-1] = last.model_copy(update={"figures": [*last.figures, *images]})
+        else:
+            messages.append(ModelMessage(
+                role="user", content="The figures that come with this turn's task:",
+                figures=list(images),
+            ))
+    await role._history_turn_start(
+        action, turn_id, messages, base=history_base, task_receipt=task_receipt,
+        place=turn_place(role, action, history_base),
+    )
+    # What a long turn's compaction needs (B6/B7): where its task is, the receipts its tools
+    # produced, the last prompt size, and the calls since the last segment boundary. A resume
+    # continues its kept turn's session (its task is NOT the last text it got).
+    if session is None and seed_task is not None:
+        session = {"task_index": seed_task}
+    session = context.open_session(messages, session)  # task_index, prompt_tokens, since, sent_len
+    session.setdefault("produced", [])
+    session.setdefault("task_receipt", task_receipt)
+    if history_base and history_base.get("compaction") and "compactions" not in session:
+        # The seed is a turn-boundary compaction (B5b): this turn's first call writes its cache,
+        # recorded as that compaction's cost.
+        session["compactions"] = int(history_base["compaction"])
+        session["cache_pending"] = int(history_base["compaction"])
+    # Which terminal form this loop filed; `None` after the loop means it never filed one.
+    role.last_filed_form = None
+    return OpenTurn(messages, turn_id, session)
+
+
+def turn_place(role: Any, action: str, history_base: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Where the turn opening now sits in the run (B5c), recorded on its turn start: the pass of
+    its team and the debate round (read off the graph's rows in the ledger so far), the seat's own
+    turn number, the turn a resume continues (which keeps that turn's place), the local time zone.
+    ``None`` without a ledger to read."""
+    from auto_research.agents.history import local_zone, turn_places
+
+    monitor = getattr(role, "monitor", None)
+    if monitor is None:
+        return None
+    actor = getattr(role, "agent_key", None) or role.role
+    try:
+        places, now = turn_places(monitor, actor, run_id=getattr(monitor, "run_id", None))
+    except Exception:  # noqa: BLE001 — a ledger that does not read costs the tag, not the turn
+        return None
+    place: dict[str, Any] = dict(now)
+    if action == "resume":
+        kept = getattr(role, "_kept_turn", None) or {}
+        through = (history_base or {}).get("through") or kept.get("turn_id")
+        earlier = places.get(through) if through else None
+        place = {k: earlier.get(k) for k in ("pass", "round", "seat_turn")} if earlier else {
+            **now, "seat_turn": max(1, now["seat_turn"] - 1)}
+        place["resume_of"] = through
+    else:
+        place["resume_of"] = None
+    return {**place, **local_zone()}
+
+
+def tool_set(provider: Any, *, free: frozenset[str], terminal: frozenset[str],
+             channel: Any = None, validator: Any = None) -> ToolSet:
+    """The provider as the loop's tool set, with its unit's report tool set composed in
+    (``guard.report.compose``, B1; ``validator`` the unit's validator chain, C2) and, given a
+    ``channel`` (``guard.channel.Channel``), the seat's quick channel beside it (B4; a resumed
+    turn's set is the kept definitions). A terminal name the final set does not declare is a wiring
+    fault of our own code, raised before any model call; a free name may be absent."""
+    from auto_research.guard.report import compose
+
+    tools = compose(provider, free=free, terminal=terminal, validator=validator)
+    if channel is not None:
+        tools = channel.tool_set(tools, provider=provider, free=free, terminal=terminal)
+    missing = sorted(set(terminal) - set(tools.snapshot().names()))
+    if missing:
+        raise RuntimeError(
+            f"the loop's terminal tool(s) {', '.join(missing)} are not declared by its provider"
+        )
+    return tools
+
+
+class _Declared:
+    """The definitions a model call was offered, read as a provider's (``_history_model``)."""
+
+    def __init__(self, definitions: list[dict]) -> None:
+        self._definitions = definitions
+
+    def tool_definitions(self) -> list[dict]:
+        return self._definitions
+
+
+class RoleHost:
+    """The loop's host for a role: ledger lines through ``AgentRole._record``, history parts
+    through ``agents.history`` (figure handles from the role's receipt store)."""
+
+    def __init__(self, role: Any, action: str, turn_id: str) -> None:
+        self.role = role
+        self.action = action
+        self.turn_id = turn_id
+        self.label = role.role
+        self.agent = role.agent_key or role.role
+        self._declared_sha: list[str | None] = [None]  # the tool set last recorded in this turn
+
+    async def record(self, kind: str, *, level: int, summary: str,
+                     data: Mapping[str, Any] | None = None) -> None:
+        await self.role._record(f"{self.role.role}.{self.action}.{kind}", level=level,
+                                summary=summary, data=data)
+
+    def part(self, kind: str, **extra: Any) -> dict[str, Any]:
+        if "figures" in extra:
+            extra["figures"] = figure_entries(
+                extra["figures"], self.role._history_store(),
+                prefer=getattr(self.role, "agent_key", None),
+            )
+        if "documents" in extra:
+            extra["documents"] = document_entries(extra["documents"])
+        return self.role._history_part(kind, turn=self.turn_id, **extra)
+
+    async def model_turn(self, response: ModelResponse, iteration: int, *, in_history: bool,
+                         definitions: list[dict]) -> None:
+        await self.role._history_model(
+            self.action, self.turn_id, response, iteration, in_history=in_history,
+            tools=_Declared(definitions), declared_sha=self._declared_sha,
+        )
+
+
+# ── the hooks ───────────────────────────────────────────────────────────────────────────────
+
+
+# The context hooks are the harness's (`harness.context`, B5, B5b); these bind them to a role
+# through `compaction.context_host`, which supplies the fork over the role's own model, what it
+# restates (C4) and holds (C3), and its receipts.
+
+
+class TurnState(context.ContextBookkeeping):
+    """The role's view of each response (``last_response``), then the harness's context
+    bookkeeping: provider context edits, the thinking strip, the session counters, the cache tokens
+    of the call after a compaction."""
+
+    def __init__(self, role: Any) -> None:
+        super().__init__(context_host(role))
+        self.role = role
+
+    async def after_model(self, ctx: LoopContext, response: ModelResponse) -> None:
+        self.role.last_response = response
+        # The tools this call was offered: a fork outside the loop (the lead's link record)
+        # declares the same ones, so its prefix is the cached one.
+        self.role._last_definitions = ctx.tools.definitions()
+        await super().after_model(ctx, response)
+
+
+class Segments(context.ContextCompaction):
+    """B14 (c): a coding link closed in the last tool round is cut now that its results are in
+    (the lead's pending ``_segment_cut``, taken once). B5b: the harness's compaction, its facts read
+    through ``provider``; while the provider has a coding link open (``authoring_session``) only a
+    forced or a media-pressure compaction runs, and the chain driver re-anchors on its record."""
+
+    def __init__(self, role: Any, provider: Any) -> None:
+        super().__init__(
+            context_host(role, provider),
+            cut=lambda: _take_segment_cut(role),
+            busy=lambda: getattr(provider, "authoring_session", None) is not None,
+            rebase=lambda messages, index: _rebase_chain(role, messages, index),
+        )
+        self.role = role
+        self.provider = provider
+
+
+def _rebase_chain(role: Any, messages: list, index: int) -> None:
+    """A compaction ran while a coding link is open (user ruling 2026-11-20): the lead's chain
+    driver re-anchors its mark on the compaction record at ``index`` (the cut that closes the link
+    keeps the record and replaces what follows it), and the link's conversation now starts after
+    the record."""
+    driver = getattr(role, "_chain_driver", None)
+    if driver is not None and getattr(driver, "messages", None) is messages:
+        driver.rebase(index)
+
+
+def _take_segment_cut(role: Any) -> Any:
+    """The role's pending coding-span cut, taken (cleared on the role), or ``None``."""
+    segment_cut = getattr(role, "_segment_cut", None)
+    if segment_cut is not None:
+        role._segment_cut = None
+    return segment_cut
+
+
+def result_receipt(store: Any | None, call_id: str | None) -> str | None:
+    """The handle of the text receipt a tool call minted for its output, when it minted one.
+
+    Searched newest first: the call that just returned minted it, so the scan stops at once."""
+    if store is None or not call_id:
+        return None
+    try:
+        for receipt in reversed(store.receipts(kind="result")):
+            if receipt.call_id == call_id:
+                return receipt.handle
+    except Exception:  # noqa: BLE001 — a missing handle leaves the result unindexed, nothing else
+        return None
+    return None
+
+
+def paper_handle(store: Any | None, document: Any) -> str | None:
+    """The paper receipt whose PDF ``document`` is (by its receipted hash), if any."""
+    if store is None:
+        return None
+    try:
+        for receipt in store.receipts(kind="paper"):
+            if receipt.source_sha256 == document.sha256:
+                return receipt.handle
+    except Exception:  # noqa: BLE001 — a missing pin costs a pointer, not the turn
+        return None
+    return None
+
+
+def grounds(store: Any | None, handle: str) -> bool:
+    """Whether a receipt can back a number (``provenance.store.is_evidence``)."""
+    try:
+        from auto_research.provenance.store import is_evidence
+
+        receipt = store.get(handle) if store is not None else None
+        return bool(receipt is not None and is_evidence(receipt))
+    except Exception:  # noqa: BLE001 — unknown reads as navigation, the safe side
+        return False
+
+
+class ReceiptLedger(Hook):
+    """``wrap_tool``: the text receipt a call minted for its output (the tool-boundary guard's,
+    ``guard.receipts``, B23) rides its result part and its ledger line; it and each paper the call
+    opened are pinned for compaction (the session's ``produced``) with what each can ground. The
+    call's context and the call id on its receipts go on its ledger line (``run.ledger``): with the
+    ``tool_call`` line's arguments they rebuild the call (``provenance.calls``). ``store()`` is the
+    unit's receipt store, read at each call."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    async def wrap_tool(self, ctx: LoopContext, run: ToolRun, proceed: Proceed) -> ToolOutcome:
+        outcome = await proceed(run)
+        store, produced = self.store(), ctx.session.setdefault("produced", [])
+        handle = result_receipt(store, outcome.receipt_call_id)
+        if handle:
+            produced.append((run.call.name, handle, grounds(store, handle)))
+        for doc in outcome.documents:  # a paper's receipt is pinned like an output's
+            paper = paper_handle(store, doc)
+            if paper and all(entry[1] != paper for entry in produced):
+                produced.append((run.call.name, paper, grounds(store, paper)))
+        run.receipt = handle
+        run.history["result_receipt"] = handle
+        if outcome.call_context is not None:
+            run.ledger["call_context"] = outcome.call_context
+        if outcome.receipt_call_id is not None:
+            run.ledger["call_id"] = outcome.receipt_call_id
+        return outcome
+
+
+class Receipts(ReceiptLedger):
+    """:class:`ReceiptLedger` bound to the role's receipt store."""
+
+    def __init__(self, role: Any) -> None:
+        super().__init__(lambda: role._history_store())
+        self.role = role
+
+
+class OnResult(Hook):
+    """The caller's ``on_result(call, outcome)`` (monitor/memory), after each call."""
+
+    def __init__(self, on_result: Any) -> None:
+        self.on_result = on_result
+
+    async def wrap_tool(self, ctx: LoopContext, run: ToolRun, proceed: Proceed) -> ToolOutcome:
+        outcome = await proceed(run)
+        if self.on_result is not None:
+            await self.on_result(run.call, outcome)
+        return outcome
+
+
+class RoleEnd(Filing):
+    """The role's state at the loop's end: the filing record (``guard.exit.Filing``: the filed
+    form, and whether an unfiled end left a draft), and after a failure, a kept turn a text could
+    resume is dropped (E12)."""
+
+    async def on_end(self, ctx: LoopContext, end: LoopEnd) -> Mapping[str, Any] | None:
+        role = self.role
+        if end.kind == "failed":
+            # A text should reach the seat's next turn, never resume a stale conversation (E12).
+            # A fresh turn's failure leaves the kept turn from an earlier round stale; a resume's
+            # failure spoils the turn it resumed (the identity check keeps any other kept turn).
+            kept = getattr(role, "_kept_turn", None)
+            if ctx.action != "resume" or (kept is not None and kept.get("messages") is ctx.messages):
+                role._kept_turn = None
+            return None
+        return await super().on_end(ctx, end)
+
+
+def role_hooks(
+    role: Any, provider: Any, *, outcome: Any, require_terminal: bool, on_result: Any,
+) -> list[Hook]:
+    """The hook list a role's loop runs, in order. A role in :data:`BARE_ROLES` (the co-lead, the
+    status monitor) gets only the context hooks it uses today — its view of each response and the
+    segment boundary — and the caller's ``on_result``: no inbox (it holds no
+    seat), no coder, no receipts, no exit rules."""
+    if getattr(role, "role", None) in BARE_ROLES:
+        return [TurnState(role), Segments(role, provider), OnResult(on_result)]
+    inbox = Inbox(role, outcome)
+    hooks: list[Hook] = [
+        TurnState(role),
+        Segments(role, provider),
+        inbox,
+        CoderEvent(provider),
+        SameBatchRefusal(),
+        Receipts(role),
+        OnResult(on_result),
+    ]
+    if require_terminal:
+        hooks.append(TerminalRequired())
+    hooks += [RoleEnd(role, provider, outcome), ParentNotice(role)]
+    return hooks
+
+
+__all__ = [
+    "BARE_ROLES", "NOTICES", "TERMINAL_REQUIRED_NUDGE", "RoleHost", "coder_event", "open_turn",
+    "role_hooks", "tool_set",
+]

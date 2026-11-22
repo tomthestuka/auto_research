@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import auto_research.agents.librarian_tools as lt
+from tests.report_composition import with_report_tools
 from auto_research.agents.librarian_tools import LibrarianToolProvider
 from auto_research.agents.roles import LibrarianIOAgent
 from auto_research.models import ModelResponse, ToolCall
@@ -86,7 +87,8 @@ def _provider(tmp_path, *, sources=None, text="The lag is 12 . 5 ± 3 . 1 days.\
         if events is not None:
             events.append((event, kwargs))
 
-    return LibrarianToolProvider(
+    # The report tools are the guard's report tool set, composed beside the provider (B1).
+    return with_report_tools(LibrarianToolProvider(
         sources if sources is not None else {"arxiv": FakeSource([_hit()])},
         storage=FakeStorage(),
         store=ReceiptStore(tmp_path / "receipts"),
@@ -96,7 +98,7 @@ def _provider(tmp_path, *, sources=None, text="The lag is 12 . 5 ± 3 . 1 days.\
         record=record,
         downloader=downloader,
         paper_minter=_fake_minter(text),
-    )
+    ))
 
 
 def _run(coro):

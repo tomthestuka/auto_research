@@ -244,6 +244,7 @@ def test_a_submit_that_commits_mints_a_commit_receipt_the_lead_may_cite(tmp_path
     from types import SimpleNamespace
 
     from auto_research.agents.react import ReadOnlyToolProvider, ToolOutcome
+    from auto_research.guard.receipts import mint_commit
     from auto_research.provenance import ReceiptStore, check_bindings
     from auto_research.provenance.store import is_evidence
 
@@ -251,13 +252,14 @@ def test_a_submit_that_commits_mints_a_commit_receipt_the_lead_may_cite(tmp_path
     prov = ReadOnlyToolProvider(roots=[], receipts=store, receipt_source="analyst_lead")
     session = SimpleNamespace(last_commit_sha="da3ba8b909aa", branch="ai", submits_used=2,
                               submit_cap=5, tool_spec=SimpleNamespace(proposed_tool_name="fit_pol"))
-    out = prov._commit_receipted(session, None, ToolOutcome(text="committed"))
+    # The guard mints the commit for the provider's unit (`guard.receipts.mint_commit`, B23).
+    out = mint_commit(prov.scope(), session, None, ToolOutcome(text="committed"))
     (commit,) = store.receipts(kind="commit")
     assert is_evidence(commit) and out.text.startswith(f"[receipt {commit.handle}]")
     assert check_bindings(f"committed in {{{{{commit.handle}#/submissions_used}}}} of "
                           f"{{{{{commit.handle}#/submit_cap}}}} submissions", store).problems == []
     # A submit that did not commit (the SHA did not move) mints nothing.
-    prov._commit_receipted(session, "da3ba8b909aa", ToolOutcome(text="rejected"))
+    mint_commit(prov.scope(), session, "da3ba8b909aa", ToolOutcome(text="rejected"))
     assert len(store.receipts(kind="commit")) == 1
 
 

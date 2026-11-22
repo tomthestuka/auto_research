@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tests.report_composition import with_report_tools
 from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
     ReportWorkspace,
@@ -176,11 +177,11 @@ class _StubRegistry:
 
 def test_sandbox_provider_exposes_report_tools_only_with_workspace(tmp_path):
     ws = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={"self": []})
-    with_ws = SandboxToolProvider(_StubRegistry(), object(), report_workspace=ws)
+    with_ws = with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=ws))
     names = {d["name"] for d in with_ws.tool_definitions()}
     assert {EDIT_REPORT_TOOL, "write_report"} <= names and "review_report" not in names
 
-    without = SandboxToolProvider(_StubRegistry(), object())
+    without = with_report_tools(SandboxToolProvider(_StubRegistry(), object()))
     names2 = {d["name"] for d in without.tool_definitions()}
     assert EDIT_REPORT_TOOL not in names2 and "write_report" not in names2
 

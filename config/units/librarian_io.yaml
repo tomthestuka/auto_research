@@ -1,0 +1,13 @@
+# The librarian (librarian_io): searches and reads the literature, files a LiteratureReport. Every value is today's.
+name: librarian_io
+source: lib                      # receipt handles lib:pN, lib:wN
+model: librarian_io              # models.yaml role
+prompt: librarian_io.md          # prompts/; conventions.md is loaded before it
+report: literature_report
+validators: [librarian_turn_problems]
+tool_sets: [literature]
+execution: false
+toolkits: []
+coding_pipeline: false
+caps:
+  react_loop: librarian_react_loop_cap   # an orchestration.yaml key; the value stays there

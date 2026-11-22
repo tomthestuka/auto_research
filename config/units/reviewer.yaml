@@ -1,0 +1,13 @@
+# The reviewer: the sole I/O (CLAUDE.md §2b). Every value is today's (field meanings: src/auto_research/units/DOCS.md).
+name: reviewer
+source: rev                      # receipt handles rev:dN …; absent, the source is the instance name
+model: reviewer                  # models.yaml role
+prompt: reviewer.md              # prompts/; conventions.md is loaded before it
+report: reviewer_report
+validators: [reviewer_turn_problems, turn_brief_problems]
+tool_sets: [read_file, list_dir, web, papers]
+execution: false
+toolkits: []
+coding_pipeline: false
+caps:
+  react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there

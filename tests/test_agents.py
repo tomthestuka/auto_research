@@ -149,42 +149,51 @@ def test_a_reviewer_that_never_files_raises_rather_than_returning(tmp_path):
         asyncio.run(agent.review(ResearchRequest(question="q")))
 
 
-def test_call_fails_loudly_when_no_structured_output():
-    """No salvage: a provider that returns no structured output raises, never fabricates."""
+class _CountingModel:
+    """A model that answers ``parsed`` and counts its calls."""
 
-    class _NullModel:
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            return ModelResponse(parsed=None)
+    def __init__(self, parsed):
+        self.parsed, self.calls = parsed, 0
 
-    agent = AnalystWorkerAgent(model=_NullModel(), prompt="p")
-    with pytest.raises(ValueError):
-        asyncio.run(agent.analyze(AnalysisTask(question="q")))
-
-
-def test_call_fails_loudly_on_schema_mismatch():
-    """No salvage: an off-schema structured result raises a validation error."""
-
-    class _BadModel:
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            return ModelResponse(parsed={"unexpected": "shape"})
-
-    agent = AnalystWorkerAgent(model=_BadModel(), prompt="p")
-    with pytest.raises(Exception):
-        asyncio.run(agent.analyze(AnalysisTask(question="q")))
+    async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
+                   images=(), documents=(), cache_prefix=False):
+        self.calls += 1
+        return ModelResponse(parsed=self.parsed)
 
 
-def test_analyst_worker_agent_exposes_toolkit_as_available_context_only():
-    fake = FakeModel({"summary": "Analysis complete.", "findings": ["One finding."]})
-    agent = AnalystWorkerAgent(model=fake, prompt="worker prompt")
+@pytest.mark.parametrize("parsed", [None, {"unexpected": "shape"},
+                                    {"summary": "Analysis complete.", "findings": ["One finding."]}],
+                         ids=["no_output", "off_schema", "valid_report"])
+def test_a_worker_without_its_backend_refuses_its_turn_before_any_model_call(parsed):
+    """A worker without a sandbox and a registry is a wiring error (ruling Q3, 2026-11-21): the
+    tool-less structured call it once fell back to composed a report outside turn_end (§9.3.1).
+    Whatever the model would answer, it is never asked and no report stands in for a filed one."""
+    model = _CountingModel(parsed)
+    agent = AnalystWorkerAgent(model=model, prompt="p")
+    with pytest.raises(RuntimeError, match="needs its execution backend"):
+        asyncio.run(agent.analyze(AnalysisTask(question="Reproduce a spectral result.")))
+    assert model.calls == 0 and agent._last_report is None
 
-    report = asyncio.run(agent.analyze(AnalysisTask(question="Reproduce a spectral result.")))
 
-    assert report.summary == "Analysis complete."
-    payload = _user_payload(fake)
-    assert "available_toolkits" not in payload
-    assert "xspec_utils" not in fake.messages[0].content
+def test_analyst_worker_agent_exposes_toolkit_as_available_context_only(tmp_path):
+    """The worker's turn, as production wires it (the invariant drivers): its task payload carries
+    no ``available_toolkits`` list, and its system prompt names no toolkit package (the domain is
+    the toolkit's, read from its README files; CLAUDE.md §4)."""
+    from tests.fixtures.toolkit import OTHER_PKG, PKG_NAME
+    from tests.invariants.drivers import open_run
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            return await run.turn("worker", run.file_script("worker"))
+
+    result = asyncio.run(go())
+
+    assert result.filed, result.error
+    first = result.sent[0]
+    system = [m.content for m in first.messages if getattr(m, "role", None) == "system"]
+    task = next(m.content for m in first.messages if getattr(m, "role", None) == "user")
+    assert "available_toolkits" not in json.loads(task)
+    assert system and not any(pkg in system[0] for pkg in (PKG_NAME, OTHER_PKG, "xspec_utils"))
 
 
 def test_analyst_lead_agent_adjudicates_reports(tmp_path):

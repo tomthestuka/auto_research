@@ -9,6 +9,17 @@ module mixes both. Spend is chosen by path and ``-k``::
 
 ``-m "not live"`` drops the live tests from the report instead of skipping them.
 
+**Test tiers** (CLAUDE.md §10). *Quick* tests are unmarked: in-process, no real server, gateway, network
+or long wait. *Full* tests carry ``slow``: they start real servers or jailed runs (CI pipeline runs,
+data-store servers, environment builds, launch) or wait on purpose; the files in ``SLOW_FILES`` and the
+tests in ``SLOW_TESTS`` are marked here by path, so their own files stay untouched. *Live* tests carry ``live`` (above). Every new test lands in one tier::
+
+    pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4   # quick tier, while building
+    pytest tests -m "not live" -n 4                                         # full suite (oracle included)
+    pytest tests/invariants -n 4                                            # the oracle alone
+
+The marker only selects: a plain run collects and runs exactly the same tests as without it.
+
 **Seats.** Every live test that drives a real role resolves its model the way production does, so
 it measures whatever the machine-local configuration names. ``--seats`` (or ``AUTO_RESEARCH_SEATS``) points the
 whole session at a configuration directory whose ``models.yaml`` names different members, leaving
@@ -37,11 +48,21 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+import sys
 
 import pytest
 
-from auto_research.config_paths import CONFIG_DIR_ENV
-from tests.seats import SEATS_ENV, parse_seats, write_config_dir
+#: Tests trace to no service (step 4a): set before anything imports the runtime, so no ``.env``
+#: load (``load_dotenv(override=False)``) can switch tracing back on, and inherited by every child
+#: process. ``LANGCHAIN_TRACING_V2`` is the codebase's switch (``observability.tracing``) and the one
+#: LangSmith reads first once ``LANGSMITH_TRACING_V2`` is empty (LangSmith skips empty values); a live
+#: test that wants traces sets ``LANGCHAIN_TRACING_V2=true`` itself (``test_live_langsmith``).
+TRACING_OFF = {"LANGCHAIN_TRACING_V2": "false", "LANGSMITH_TRACING_V2": "",
+               "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING": "false"}
+os.environ.update(TRACING_OFF)
+
+from auto_research.config_paths import CONFIG_DIR_ENV  # noqa: E402 — after the tracing switch
+from tests.seats import SEATS_ENV, parse_seats, write_config_dir  # noqa: E402
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -61,12 +82,57 @@ def pytest_addoption(parser: pytest.Parser) -> None:
                      help="also run the tests marked live (real providers, network, external services)")
 
 
+#: The full tier by file (profile 2026-11-21, step 4a): their tests start real servers or jailed runs (CI
+#: pipeline runs, data-store servers, environment builds, launch), so they are marked ``slow`` by path and
+#: ``-m "not slow"`` gives the quick tier. A file here keeps running in the full suite.
+SLOW_FILES = frozenset({
+    "test_gate_returns.py", "test_gate_store.py", "test_toolkit_store.py",
+    "test_store_records.py", "test_store_keys.py", "test_store_query.py", "test_store_reconcile.py",
+    "test_store_ingest.py", "test_store_servers.py", "test_store_catalog.py",
+})
+#: The full tier by test, in files that are otherwise quick (``<file>::<function>``, every parametrization):
+#: real CI pipeline runs, a coding link through the gate to its commit, a deliberate wait, the local
+#: document parse (its first use imports docling and torch, ~8 s).
+SLOW_TESTS = frozenset({
+    "test_toolkit_contract.py::test_the_gate_report_lists_every_job_with_its_status",
+    "test_toolkit_contract.py::test_the_gate_passes_a_small_change_with_its_tests_in_the_named_environment",
+    "test_toolkit_contract.py::test_the_ci_pipeline_messages_a_failing_change_draws_state_positive_actions",
+    "test_toolkit_contract.py::test_the_gate_fails_a_change_that_breaks_an_earlier_fast_test",
+    "test_toolkit_contract.py::test_a_data_test_whose_data_the_gate_lacks_fails_the_commit",
+    "test_toolkit_contract.py::test_a_worker_turn_on_the_fixture_mints_its_toolkit_results_as_evidence",
+    "test_run_launch.py::test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_itself",
+    "test_run_launch.py::test_a_launch_binds_starts_holds_and_ends",
+    "test_gate.py::test_each_environment_group_watches_only_its_own_tools",
+    "test_gate.py::test_the_gate_hides_the_real_worktree_from_its_tests",
+    "test_gate.py::test_layer_b_runs_a_package_tests_in_the_environment_it_names",
+    "test_gate.py::test_a_change_to_the_default_environment_is_judged_on_the_export_and_leaves_the_live_build",
+    "test_guard_tool_wrapper.py::test_a_commit_mints_and_records_exactly_as_before",
+    "test_telegram_timeout.py::test_a_slow_bot_api_answer_reaches_the_connector_instead_of_timing_out",
+    "test_compaction_classes.py::test_a_paper_digest_replaces_the_paper_which_is_not_attached_again",
+})
+_TESTS_DIR = Path(__file__).resolve().parent
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "live: calls a real provider, network or external service; opt-in with --live")
+    config.addinivalue_line(
+        "markers",
+        "slow: full tier, starts real servers or jailed runs (CI pipeline runs, data-store servers, "
+        "environment builds, launch); the quick tier runs -m 'not live and not slow'",
+    )
 
 
+@pytest.hookimpl(tryfirst=True)  # before pytest's own -m deselection reads the markers
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Skip every test marked ``live`` unless ``--live`` was passed (the one rule naming a live test)."""
+    """Mark the tests of ``SLOW_FILES`` and ``SLOW_TESTS`` ``slow``; skip every test marked ``live``
+    unless ``--live`` was passed (the one rule naming a live test)."""
+    slow = pytest.mark.slow
+    for item in items:
+        if item.path.parent != _TESTS_DIR:
+            continue
+        name = getattr(item, "originalname", item.name)
+        if item.path.name in SLOW_FILES or f"{item.path.name}::{name}" in SLOW_TESTS:
+            item.add_marker(slow)
     if config.getoption("--live"):
         return
     skip = pytest.mark.skip(reason="live: run with --live")
@@ -147,6 +213,19 @@ def _agent_conda_dir_in_tmp(tmp_path_factory: pytest.TempPathFactory, monkeypatc
 
 
 @pytest.fixture(autouse=True)
+def _tracing_switch_read_fresh() -> Iterator[None]:
+    """LangSmith caches what it reads from the environment (``utils.get_env_var``): clear it around
+    each test, so ``TRACING_OFF`` holds for every test and a live test's own switch takes effect."""
+    utils = sys.modules.get("langsmith.utils")
+    if utils is not None:
+        utils.get_env_var.cache_clear()
+    yield
+    utils = sys.modules.get("langsmith.utils")
+    if utils is not None:
+        utils.get_env_var.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _toolkit_contract_unbound():
     """Each test starts and ends with the toolkit contract unbound (``toolkit_contract.reset``): the
     process binds it on first use, and a test may point the configuration elsewhere or bind one."""
@@ -214,3 +293,12 @@ def _stand_in_model_capabilities(
     as configured, and a model that is neither real nor a stand-in still has no entry."""
     monkeypatch.setattr("auto_research.models.capabilities.model_capabilities_yaml",
                         lambda: _stand_in_capability_table)
+
+
+@pytest.fixture(autouse=True)
+def _worker_ports(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CI pipeline's throwaway store picks its ports with the same per-worker ranges as the store tests."""
+    from auto_research.store import ci
+    from tests.ports import free_ports
+
+    monkeypatch.setattr(ci, "_free_ports", free_ports)

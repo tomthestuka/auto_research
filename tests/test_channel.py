@@ -3,6 +3,10 @@
 ``message`` never blocks. A text to a live seat lands in its inbox, to a finished seat it resumes
 that seat's normal loop beside the sender, to a seat that has not started it waits in the inbox,
 and to the human it is answered later through the sender's inbox as a nudge — never a receipt.
+
+The channel's rules on a seat's turn (the turn_end hold, a resumed turn's refusals, stop cancelling
+a resumed seat, list_peers' states) are driven through production seats in
+``tests/test_guard_channel.py``; this module drives the router and the channel's executors.
 """
 
 from __future__ import annotations
@@ -11,12 +15,13 @@ import asyncio
 from types import SimpleNamespace
 
 from auto_research.agents.react import ToolOutcome, execute_view_receipt
-from auto_research.agents.roles import AgentRole, ChannelTools
+from auto_research.units.unit import Unit
 from auto_research.hitl.router import HUMAN, SeatRouter
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall
 from auto_research.provenance.store import ReceiptStore, ScopedLookup
 from auto_research.run_control import RunControl
 from auto_research.schemas import HumanAttachment, HumanResponse
+from tests.channel_surface import SeatSurface
 
 
 def _run(coro):
@@ -65,8 +70,8 @@ class _SeatTools:
         return ToolOutcome(text=f"unknown {name}", is_error=True)
 
 
-def _seat(key: str, model, control: RunControl, router: SeatRouter | None) -> AgentRole:
-    inst = object.__new__(AgentRole)
+def _seat(key: str, model, control: RunControl, router: SeatRouter | None) -> Unit:
+    inst = object.__new__(Unit)
     inst.role = "analyst_worker"
     inst.model = model
     inst.monitor = None
@@ -85,7 +90,7 @@ def _seed():
     return [ModelMessage(role="system", content="sys"), ModelMessage(role="user", content="task")]
 
 
-async def _turn(seat: AgentRole, tools) -> None:
+async def _turn(seat: Unit, tools) -> None:
     await seat._react(
         seed_messages=_seed(), tools=tools, action="analyze", cap=5,
         require_terminal=True, terminal_tools=frozenset({"turn_end"}),
@@ -291,80 +296,12 @@ def test_an_unanswered_human_question_becomes_a_notice_not_an_answer():
 # ── resuming a finished seat ──────────────────────────────────────────────────
 
 
-def test_a_text_resumes_a_finished_seat_beside_the_sender_and_its_report_stays_filed():
-    """B filed; A's text resumes B's NORMAL loop concurrently. B tries to re-file (refused),
-    answers A, ends its turn; A's turn_end waits while B runs; A hears B, then a notice."""
-
-    async def scenario():
-        control = RunControl()
-        router = SeatRouter(control)
-        gate = asyncio.Event()
-        b_model = _ScriptedModel([_call("turn_end")])
-        a = _seat("analyst_lead", _ScriptedModel(), control, router)
-        b = _seat("analyst_worker_0", b_model, control, router)
-        b_tools = _SeatTools()
-        await _turn(b, b_tools)
-        assert b.has_kept_turn() and not control.is_live("analyst_worker_0")
-
-        # Resumed turn: try to re-file, answer, end — held at each model call by `gate`.
-        b_model.responses = [
-            _call("edit_report", summary="rewritten"),
-            _call("message", to="analyst_lead", text="the background was 3 arcmin"),
-            _call("turn_end"),
-        ]
-        b_model.gate = gate
-        a_tools = ChannelTools(_SeatTools(), role=a)
-        text = (await a_tools.execute("message", {"to": "analyst_worker_0", "text": "bg?"})).text
-        assert "resumed" in text
-        await asyncio.sleep(0.05)
-        assert control.is_live("analyst_worker_0"), "B runs beside A"
-        held = await a_tools.execute("turn_end", {})
-        assert held.is_error and "analyst_worker_0" in held.text
-        gate.set()
-        for _ in range(200):
-            if not control.resumed_by("analyst_lead"):
-                break
-            await asyncio.sleep(0.01)
-        assert control.resumed_by("analyst_lead") == []
-        assert b_tools.report == "filed" and b_tools.edits == 0, "a filed report is final"
-        # The injected text reached B's resumed loop.
-        assert any(
-            isinstance(m, ModelMessage) and "[Message from analyst_lead] bg?" in m.content
-            for m in b_model.calls[1]
-        )
-        texts = [e.render() for e in control.drain_inbox("analyst_lead")]
-        assert texts[0].startswith("[Message from analyst_worker_0] the background was 3 arcmin")
-        assert texts[1] == "[Notice] analyst_worker_0 ended its resumed turn."
-        assert not (await a_tools.execute("turn_end", {})).is_error
-
-    _run(scenario())
-
-
-def test_stop_cancels_a_resumed_seat():
-    async def scenario():
-        control = RunControl()
-        router = SeatRouter(control)
-        b_model = _ScriptedModel([_call("turn_end")])
-        _seat("analyst_lead", _ScriptedModel(), control, router)
-        b = _seat("analyst_worker_0", b_model, control, router)
-        await _turn(b, _SeatTools())
-        b_model.gate = asyncio.Event()  # never released: the resumed turn hangs on its model
-        await router.send("analyst_lead", "analyst_worker_0", "still there?")
-        await asyncio.sleep(0.05)
-        assert control.resumed_by("analyst_lead") == ["analyst_worker_0"]
-        assert await control.cancel_resumed() == 1
-        assert control.resumed_by("analyst_lead") == []
-        assert not control.is_live("analyst_worker_0")
-
-    _run(scenario())
-
-
 def test_wait_for_reply_wakes_on_the_inbox_and_says_when_nothing_is_outstanding():
     async def scenario():
         control = RunControl()
         router = SeatRouter(control)
         a = _seat("analyst_lead", _ScriptedModel(), control, router)
-        tools = ChannelTools(_SeatTools(), role=a)
+        tools = SeatSurface(_SeatTools(), role=a)
         idle = await tools.execute("wait_for_reply", {"timeout_s": 60})
         assert "Nothing is outstanding" in idle.text
 
@@ -379,35 +316,25 @@ def test_wait_for_reply_wakes_on_the_inbox_and_says_when_nothing_is_outstanding(
 
 
 def test_a_seat_without_a_router_runs_the_bare_loop():
-    """No channel ⇒ `_react` is exactly the loop: no channel tools declared, nothing kept."""
-    model = _ScriptedModel([_call("turn_end")])
-    control = RunControl()
-    seat = _seat("analyst_colead", model, control, None)
-    _run(_turn(seat, _SeatTools()))
-    declared = {tool["name"] for tool in _SeatTools().tool_definitions()}
-    assert declared == {"edit_report", "turn_end"}
+    """No channel: `_react` is exactly the loop (the co-lead's, on its production provider): no
+    channel tool declared, nothing kept."""
+    from auto_research.agents.react import CHANNEL_TOOLS, ReadOnlyToolProvider
+
+    seen: list[list[str]] = []
+
+    class _Model(_ScriptedModel):
+        async def call(self, messages, **kwargs):
+            seen.append([t["name"] for t in kwargs.get("tools") or []])
+            return ModelResponse(content="The diff is sound.", stop="end_turn")
+
+    seat = _seat("analyst_colead", _Model(), RunControl(), None)
+    seat.role = "analyst_colead"
+    _run(asyncio.wait_for(seat._react(
+        seed_messages=_seed(), tools=ReadOnlyToolProvider(roots=[], include_text_search=False),
+        action="review", cap=3,
+    ), 60))
+    assert seen and not CHANNEL_TOOLS & set(seen[0])
     assert not seat.has_kept_turn()
-
-
-def test_list_peers_names_each_address_with_its_role_model_and_state():
-    """Free; the directory with what each peer does and whether a text reaches it live, resumes
-    it, or waits for its turn — and the human only when one is attending."""
-    async def scenario():
-        control = RunControl()
-        router = SeatRouter(control, human_handler=lambda q: "ok")
-        lead = _seat("analyst_lead", _ScriptedModel(), control, router)
-        lead.role = "analyst_lead"
-        worker = _seat("analyst_worker_0", _ScriptedModel([_call("turn_end")]), control, router)
-        _seat("analyst_worker_1", _ScriptedModel(), control, router)
-        await _turn(worker, _SeatTools())
-        out = await ChannelTools(_SeatTools(), role=lead).execute("list_peers", {})
-        text = out.text
-        assert not out.is_error
-        assert "analyst_worker_0 — runs the analysis" in text and "a text resumes it" in text
-        assert "analyst_worker_1" in text and "not started" in text
-        assert "- human" in text and "analyst_lead —" not in text, "a seat does not list itself"
-
-    _run(scenario())
 
 
 def test_a_lead_built_without_a_channel_can_still_reach_its_coder():
@@ -415,8 +342,12 @@ def test_a_lead_built_without_a_channel_can_still_reach_its_coder():
     from `_react` itself when nothing put it on the team's (a lead built by attach_lead_runtime)."""
     seen: dict = {}
 
-    class _AuthoringTools(_SeatTools):
-        authoring_session = object()
+    from auto_research.agents.react import ReadOnlyToolProvider
+
+    # The lead's production provider with a live session; its turn_end runs through the report
+    # surface (`guard.report`).
+    provider = ReadOnlyToolProvider(roots=[], include_text_search=False, authoring_session=object(),
+                                    turn_end_validator=lambda: [])
 
     class _Model(_ScriptedModel):
         async def call(self, messages, **kwargs):
@@ -427,7 +358,7 @@ def test_a_lead_built_without_a_channel_can_still_reach_its_coder():
 
     control = RunControl()
     lead = _seat("analyst_lead", _Model(), control, None)
-    _run(_turn(lead, _AuthoringTools()))
+    _run(asyncio.wait_for(_turn(lead, provider), 60))
     assert lead.channel is not None and "message" in seen["tools"]
     assert lead.channel.monitor is lead.monitor, "the one-seat channel ledgers to the role's monitor"
     assert seen["to"] == ["coder"], "no human and no peers on a one-seat channel"
@@ -502,7 +433,7 @@ def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):
                              config=RoleModelConfig(name="m", provider=provider, model=model),
                              provider=_ScriptedModel())
         seat = _seat("analyst_worker_1", handle, control, router)
-        return _run(ChannelTools(_SeatTools(), role=seat).execute(
+        return _run(SeatSurface(_SeatTools(), role=seat).execute(
             "view_receipt", {"handle": minted.handle}))
 
     for provider, model in (("deepseek", "deepseek-v4-pro"), ("zai", "glm-5.3"),

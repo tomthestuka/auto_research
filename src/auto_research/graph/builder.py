@@ -9,9 +9,10 @@ from typing import Any, Protocol
 
 from langgraph.graph import END, START, StateGraph
 
-from auto_research.agents.roles import ModelCallFailed
+from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.consensus import ConsensusStrategy, DebateToConverge, LeadLike, WorkerLike
 from auto_research.graph.state import ResearchState
+from auto_research.harness.loop import safe_repr, safe_str
 from auto_research.monitor import RunMonitor
 from auto_research.provenance import ReceiptStore
 from auto_research.provenance.store import INPUT_SOURCE
@@ -66,6 +67,54 @@ class ReviewerLike(Protocol):
         """Run one reviewer turn and return the report it filed through ``turn_end``.
 
         ``failure`` is passed only on a ``*_failed`` arrival (A4b): the runtime's notice."""
+
+
+def review_arguments(
+    state: Mapping[str, Any],
+    *,
+    run_id: str,
+    max_iterations: int,
+    formats: Sequence[str],
+    ledger: Path | None,
+    human_attended: bool,
+) -> tuple[dict[str, Any], Any]:
+    """The review node's arguments to ``reviewer.review(state["request"], **arguments)`` from the
+    graph's state, and the turn's ``ReviewerRender`` (a report to the human is rendered into the
+    ``v<k>`` folder of the next report, ``human_rounds + 1``). The passes left per capped team are
+    ``max_iterations`` minus those spent; a pass that filed no report reaches the reviewer as the
+    runtime's notice (``pass_failure``, A4b) on a ``*_failed`` arrival."""
+    from auto_research.agents.reviewer_tools import ReviewerRender
+
+    arrived = state.get("arrived", "request")
+    render = ReviewerRender(
+        report_dir=_version_dir(run_id, state.get("human_rounds", 0) + 1),
+        run_id=run_id, formats=tuple(formats), ledger=ledger,
+    )
+    arguments: dict[str, Any] = {
+        "arrived": arrived,
+        "literature": state.get("literature") or [],
+        "literature_receipts": state.get("literature_receipts") or {},
+        "report": state.get("report"),
+        "previous": state.get("verdicts") or [],
+        "human_nudges": state.get("human_nudges") or [],
+        "human_files": state.get("human_thread") or [],
+        "budgets": {
+            "librarian": max_iterations - state.get("lit_iterations", 0),
+            "analysts": max_iterations - state.get("analysis_iterations", 0),
+        },
+        "human_attended": human_attended,
+        "render": render,
+    }
+    if arrived.endswith("_failed"):
+        arguments["failure"] = state.get("pass_failure")
+    return arguments, render
+
+
+def literature_arguments(state: Mapping[str, Any]) -> dict[str, Any]:
+    """The literature node's arguments to ``io_agent.research(state["request"], **arguments)``: the
+    reviewer's latest ``follow_up`` (its questions for this pass)."""
+    prior = _latest_verdict(state)
+    return {"follow_up": prior.follow_up if prior else None}
 
 
 def _build_task(
@@ -146,13 +195,11 @@ def build_graph(
         only records where they are, and any compile failure that was the renderer's rather than
         the model's, loudly (it never holds the reviewer in a loop it cannot leave).
         """
-        from auto_research.agents.reviewer_tools import ReviewerRender
-
-        arrived = state.get("arrived", "request")
-        budgets = {
-            "librarian": max_iterations - state.get("lit_iterations", 0),
-            "analysts": max_iterations - state.get("analysis_iterations", 0),
-        }
+        arguments, render = review_arguments(
+            state, run_id=_run_id, max_iterations=max_iterations, formats=_report_formats,
+            ledger=getattr(monitor, "jsonl_path", None), human_attended=human_handler is not None,
+        )
+        arrived, budgets = arguments["arrived"], arguments["budgets"]
         await _record(
             monitor,
             "reviewer.review.start",
@@ -161,26 +208,7 @@ def build_graph(
             actor="reviewer",
             data={"arrived": arrived, "budgets": budgets},
         )
-        render = ReviewerRender(
-            report_dir=_version_dir(_run_id, state.get("human_rounds", 0) + 1),
-            run_id=_run_id, formats=tuple(_report_formats),
-            ledger=getattr(monitor, "jsonl_path", None),
-        )
-        verdict = await reviewer.review(
-            state["request"],
-            arrived=arrived,
-            literature=state.get("literature") or [],
-            literature_receipts=state.get("literature_receipts") or {},
-            report=state.get("report"),
-            previous=state.get("verdicts") or [],
-            human_nudges=state.get("human_nudges") or [],
-            human_files=state.get("human_thread") or [],
-            budgets=budgets,
-            human_attended=human_handler is not None,
-            render=render,
-            # A pass that filed no report reaches the reviewer as the runtime's notice (A4b).
-            **({"failure": state.get("pass_failure")} if arrived.endswith("_failed") else {}),
-        )
+        verdict = await reviewer.review(state["request"], **arguments)
         await _record(
             monitor,
             "reviewer.review.verdict",
@@ -243,15 +271,13 @@ def build_graph(
                 "question": state["request"].question,
             },
         )
-        prior = _latest_verdict(state)
         try:
-            report = await io_agent.research(
-                state["request"], follow_up=prior.follow_up if prior else None
-            )
-        except ModelCallFailed as exc:
+            report = await io_agent.research(state["request"], **literature_arguments(state))
+        except UnitTurnFailed as exc:
             return await _failed_pass(
                 monitor, exc, team="librarian",
                 counter="lit_iterations", passes=state.get("lit_iterations", 0),
+                recipient=getattr(reviewer, "agent_key", None) or "reviewer",
             )
         await _record(
             monitor,
@@ -290,12 +316,13 @@ def build_graph(
         )
         try:
             report = await consensus_strategy.run(workers, lead, task)
-        except ModelCallFailed as exc:
+        except UnitTurnFailed as exc:
             # A worker's failure is contained inside the debate (D1); what reaches here is the
             # lead's, the one unit that files the analysis.
             return await _failed_pass(
                 monitor, exc, team="analysts",
                 counter="analysis_iterations", passes=state.get("analysis_iterations", 0),
+                recipient=getattr(reviewer, "agent_key", None) or "reviewer",
             )
         await _record(
             monitor,
@@ -604,10 +631,13 @@ _FAILURE_MESSAGE_CHARS = 300
 
 
 async def _failed_pass(
-    monitor: RunMonitor | None, exc: ModelCallFailed, *, team: str, counter: str, passes: int,
+    monitor: RunMonitor | None, exc: UnitTurnFailed, *, team: str, counter: str, passes: int,
+    recipient: str = "reviewer",
 ) -> dict[str, Any]:
-    """The state a pass whose unit's model call failed returns: no report (§2b), the pass counted
-    against the team's cap, and the runtime's notice for the reviewer (A4b, ruled option 1).
+    """The state a pass whose unit's recorded failure (a failed model call or a fault in the
+    runtime's own code) returns: no report (§2b), the pass counted against the team's cap, and the
+    runtime's notice for the reviewer (A4b, ruled option 1). A harness fault the unit already told
+    ``recipient`` of (``HarnessFault.told``) gets no second notice.
 
     An account-wide provider error (401/403, every key spent) is re-raised and ends the run, as it
     did before A4b (ruling (c); its own ruling is pending, CLAUDE.md §13).
@@ -615,23 +645,29 @@ async def _failed_pass(
     if _account_wide(exc):
         raise exc
     cause = exc.cause
-    message = str(cause)[:_FAILURE_MESSAGE_CHARS]
+    message = safe_str(cause)[:_FAILURE_MESSAGE_CHARS]
     kind, reading = _failure_kind(exc)
-    notice = (f"{exc.agent}'s model call raised {type(cause).__name__} ({message}), so its pass "
+    raised = (f"{exc.agent}'s model call raised" if isinstance(exc, ModelCallFailed)
+              else f"{exc.agent}'s turn hit a fault in the runtime's own code "
+              f"(running {getattr(exc, 'tool', '') or 'a tool'}), which raised")
+    notice = (f"{raised} {type(cause).__name__} ({message}), so its pass "
               f"filed no report. {reading}")
+    if isinstance(exc, HarnessFault) and exc.told == recipient:
+        notice = None  # the unit's own notice already waits in the reviewer's inbox
+    what = "model call failed" if isinstance(exc, ModelCallFailed) else "turn hit a fault in the runtime's own code"
     await _record(
         monitor, f"{'analyst' if team == 'analysts' else team}.failed", level=1,
-        summary=f"A {team} pass ended without a report: {exc.agent}'s model call failed",
+        summary=f"A {team} pass ended without a report: {exc.agent}'s {what}",
         actor=exc.agent,
         data={"unit": exc.agent, "action": exc.action, "error_type": type(cause).__name__,
-              "error": repr(cause), "status_code": exc.status_code, "kind": kind,
+              "error": safe_repr(cause), "status_code": exc.status_code, "kind": kind,
               "passes_used": passes + 1},
     )
     return {counter: passes + 1, "arrived": f"{team}_failed", "pass_failure": notice}
 
 
-def _failure_kind(exc: ModelCallFailed) -> tuple[str, str]:
-    """``(kind, what the reviewer reads)`` for a failed model call (A4c).
+def _failure_kind(exc: UnitTurnFailed) -> tuple[str, str]:
+    """``(kind, what the reviewer reads)`` for a unit's recorded failure (A4c).
 
     ``vendor``: the provider answered with an error status. ``network``: the provider could not be
     reached. ``runtime``: no provider answered, so the exception came from the runtime's own code
@@ -657,7 +693,7 @@ def _failure_kind(exc: ModelCallFailed) -> tuple[str, str]:
                        "the human as a defect of the system.")
 
 
-def _account_wide(exc: ModelCallFailed) -> bool:
+def _account_wide(exc: UnitTurnFailed) -> bool:
     """A failure of the account rather than of this pass: an auth refusal, or every key spent —
     read in the vocabulary of the seat that failed (``exc.provider``), which may be the co-lead's
     inside the lead's pass (``ModelCallFailed.account_wide``, shared with the lead's

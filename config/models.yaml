@@ -90,7 +90,7 @@ roles:
             type: adaptive
           max_tokens: 21000  # required by the API; at the 21333 non-streaming ceiling
   # /status HITL command: a light monitor that summarizes the run's event log on demand.
-  # Optional — not in REQUIRED_ROLES; /status falls back to a deterministic digest if absent.
+  # Required (REQUIRED_ROLES): the `/status` reporter, the only way a human sees inside a running run.
   status_monitor:
     members:
       - name: gpt_5_6_luna
@@ -101,32 +101,5 @@ roles:
           output: 4.0
         parameters:
           max_output_tokens: 2048
-          reasoning:
-            effort: low
-  # Summarises a finished authoring link's coding transcript into the outcome the lead reads.
-  # A bounded single-shot summary against a fixed preserve-list; the verifiable facts (commit
-  # sha, gate and review verdicts) are inserted by code, never written by this model.
-  # Condenses the middle of a long turn for members whose provider has no server-side compaction
-  # (B7). Optional: without it such a turn is not condensed and is recorded as such.
-  session_compactor:
-    members:
-      - name: gpt_5_6_luna
-        provider: openai
-        model: gpt-5.6-luna
-        priceMTk:
-          input: 0.5
-          output: 4.0
-        parameters:
-          reasoning:
-            effort: low
-  compactor:
-    members:
-      - name: gpt_5_6_luna
-        provider: openai
-        model: gpt-5.6-luna
-        priceMTk:
-          input: 0.5
-          output: 4.0
-        parameters:
           reasoning:
             effort: low

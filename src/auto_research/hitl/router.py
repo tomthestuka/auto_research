@@ -46,7 +46,7 @@ class SeatRouter:
     ``seats`` are registered by the runtime (the graph roles: reviewer, librarian, lead, workers).
     The co-lead and the status monitor are never registered, so no seat can address them and they
     receive nothing; the coder is reached only by its lead, through the lead's own
-    ``message(to="coder")`` (``agents.roles.ChannelTools``).
+    ``message(to="coder")`` (``guard.channel.Channel``).
     """
 
     def __init__(
@@ -215,19 +215,7 @@ class SeatRouter:
         )
 
         async def deliver(reply: str, reply_handles: tuple[str, ...], entry_kind: str) -> None:
-            self._open_human[sender] = max(0, self._open_human.get(sender, 0) - 1)
-            self.run_control.add_steer(
-                sender, reply, sender=HUMAN, kind=entry_kind, handles=reply_handles
-            )
-            seat = self._seats.get(sender)
-            if (
-                entry_kind == "reply"
-                and seat is not None
-                and not self._busy(sender)
-                and getattr(seat, "has_kept_turn", lambda: False)()
-            ):
-                # The seat filed while the human was answering: the reply resumes it, reply-only.
-                self._start_resume(sender, seat, sender=HUMAN, waiting=[], notify=[])
+            await self.deliver_reply(sender, reply, handles=reply_handles, kind=entry_kind)
 
         self.ask_human(query, deliver=deliver, receipt_source=receipt_source)
         self._open_human[sender] = self._open_human.get(sender, 0) + 1
@@ -243,6 +231,24 @@ class SeatRouter:
             "wait_for_reply when you need it before going on."
         )
         return sent + "".join(f"\n{p}" for p in problems), False
+
+    async def deliver_reply(
+        self, key: str, text: str, *, handles: tuple[str, ...] = (), kind: str = "reply",
+    ) -> None:
+        """Hand the human's answer to ``key``'s query to its inbox (``kind="reply"``, or ``"notice"``
+        when none came): one query fewer open for ``key``, and a seat that filed while the human
+        was answering is resumed, reply-only, to read it."""
+        self._open_human[key] = max(0, self._open_human.get(key, 0) - 1)
+        self.run_control.add_steer(key, text, sender=HUMAN, kind=kind, handles=handles)
+        seat = self._seats.get(key)
+        if (
+            kind == "reply"
+            and seat is not None
+            and not self._busy(key)
+            and getattr(seat, "has_kept_turn", lambda: False)()
+        ):
+            # The seat filed while the human was answering: the reply resumes it, reply-only.
+            self._start_resume(key, seat, sender=HUMAN, waiting=[], notify=[])
 
     def ask_human(
         self,
@@ -375,6 +381,7 @@ class SeatRouter:
     async def _resume(
         self, sender: str, key: str, seat: Seat, *, notify: Iterable[str] | None = None
     ) -> None:
+        failure: BaseException | None = None
         try:
             await self._record(
                 "channel.resume", level=3, actor=key,
@@ -408,6 +415,7 @@ class SeatRouter:
                     data={"seat": key, "from": sender, "error": repr(exc)},
                 )
                 outcome = f"{key}'s resumed turn failed ({type(exc).__name__}: {exc})."
+                failure = exc
             else:
                 await self._record(
                     "channel.resume.end", level=3, actor=key,
@@ -416,9 +424,24 @@ class SeatRouter:
                 outcome = f"{key} ended its resumed turn."
         finally:
             self._resuming.discard(key)
-        for recipient in (notify if notify is not None else [sender]):
+        from auto_research.harness.loop import HarnessFault
+
+        recipients = list(notify if notify is not None else [sender])
+        if isinstance(failure, HarnessFault) and failure.told is None:
+            # A harness fault the seat's own notice told nobody of reaches its parent too (§9.3.8).
+            from auto_research.guard.channel import _parent_of
+
+            parent = _parent_of(getattr(seat, "role", "") or "")
+            if parent is not None and parent not in recipients:
+                recipients.append(parent)
+        for recipient in recipients:
+            # A harness fault the seat itself already told this recipient of gets no second notice.
+            if isinstance(failure, HarnessFault) and failure.told == recipient:
+                continue
             if recipient in self._seats:
                 self.run_control.add_steer(recipient, outcome, sender=key, kind="notice")
+            elif recipient == HUMAN and isinstance(failure, HarnessFault):
+                await self._notify_human(outcome)
         # A text that reached the seat as this resume filed, or after its loop ended, is read now.
         self._resume_waiting(key)
 
@@ -434,6 +457,23 @@ class SeatRouter:
         )
 
     # ── plumbing ─────────────────────────────────────────────────────────────
+    async def _notify_human(self, text: str) -> None:
+        """A notice to the human on the connector (``notify``); a connector without one, or one
+        that raises, is recorded (``channel.notice.error``), never the resume's failure."""
+        notify = getattr(self.human_handler, "notify", None)
+        try:
+            if notify is None:
+                raise RuntimeError("the connector cannot post a notice")
+            result = notify(text)
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as exc:  # noqa: BLE001 — the fault is the news; a failed notice is recorded
+            await self._record(
+                "channel.notice.error", level=2, actor=HUMAN,
+                summary=f"a notice to the human was not delivered: {exc!r}",
+                data={"text": text, "error": repr(exc)},
+            )
+
     async def _mirror(self, text: str) -> None:
         notify = getattr(self.human_handler, "notify", None) if self.mirror else None
         if notify is None:

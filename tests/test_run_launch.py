@@ -177,11 +177,14 @@ def test_a_store_that_cannot_serve_is_store_not_ready_and_a_reconciler_fault_is_
         with pytest.raises(RuntimeError, match="store db is not ready: store_buckets") as raised:
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         assert not isinstance(raised.value, runtime.StoreNotReady)
-        real_down = launch.down
+        real_down, real_timeout = launch.down, launch.READY_TIMEOUT_S
         monkeypatch.setattr(launch, "down", lambda store: ["gateway"])  # the S3 gateway stopped answering
+        # launch.start waits READY_TIMEOUT_S for a running set to answer: 1 s here, not the full 30 s.
+        monkeypatch.setattr(launch, "READY_TIMEOUT_S", 1.0)
         with pytest.raises(runtime.StoreNotReady, match="answer.*gateway"):  # launch.start or store_servers
             asyncio.run(runtime.start_run_stores(RUN, held, monitor))
         monkeypatch.setattr(launch, "down", real_down)
+        monkeypatch.setattr(launch, "READY_TIMEOUT_S", real_timeout)
         s3 = made.admin_client("s3")
         for bucket in made.buckets:
             s3.create_bucket(Bucket=bucket)
@@ -312,10 +315,8 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
 
 def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
     """``wire_lead`` issues the lead's own login into the run's keys and hands it to
-    ``attach_lead_runtime`` with production's web source and retrieval; ``run_research`` wires its
-    lead through ``wire_lead`` only."""
-    import ast
-    from pathlib import Path
+    ``attach_lead_runtime`` with production's web source and retrieval (that ``run_research`` wires
+    its lead through it is driven in ``tests/test_role_wiring_seams.py``)."""
 
     from auto_research.agents.react import CATALOG_QUERY_TOOL
     from auto_research.retrieval import SqliteRetrievalBackend
@@ -344,12 +345,6 @@ def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
     assert isinstance(lead.tools.web_source, WebSource)
     assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
     assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}
-
-    module = ast.parse(Path(runtime.__file__).read_text(encoding="utf-8"))
-    tree = next(n for n in module.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_research")
-    called = {c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
-              for c in ast.walk(tree) if isinstance(c, ast.Call)}
-    assert "wire_lead" in called and "attach_lead_runtime" not in called
 
 
 #: Live modules that build an `AnalystLeadAgent` for something other than a lead's turn, with why:

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from auto_research.agents.roles import ModelCallFailed
+from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.monitor import RunMonitor
 from auto_research.schemas import (
     AnalysisTask,
@@ -87,13 +87,13 @@ class _AuthorCredits:
 class DebateToConverge:
     """Bounded analyst debate with lead convergence checks.
 
-    Each worker's ``analyze()`` now runs its own inner ReAct tool loop and returns
-    a report grounded in real tool results (with the loop's figures attached), so
-    this strategy no longer executes tools itself. Between rounds it injects a
-    truncated cross-worker summary built from each worker's ``last_tool_results``
-    into the shared task instructions, so workers can reason from each other's
-    results. ``registry``/``tool_retry_cap`` are accepted for call-site
-    compatibility but unused (the worker owns its sandbox + react loop).
+    Each worker's ``analyze()`` runs its own ReAct tool loop and returns a report grounded in
+    real tool results (with the loop's figures attached), so this strategy executes no tools
+    itself. Between rounds each worker's task gains a summary of what its PEERS' tools returned
+    last round (:meth:`_with_peer_tools`), built per worker and never written back into the
+    shared task. ``registry`` is reloaded after a chain commits (:meth:`_reload_toolkit`), so
+    the reran workers can call the new tool; ``tool_retry_cap`` is accepted for call-site
+    compatibility and unused (the worker's loop self-corrects).
     """
 
     max_rounds: int = 3
@@ -130,19 +130,19 @@ class DebateToConverge:
 
         Workers gather evidence via their own tool loops inside ``analyze()``. The lead then takes
         one **cycle** — a single ReAct loop over a single conversation (``run_cycle``) in which it
-        investigates and ends by filing a form: ``author_chain``/``hold_authoring`` while a tool
-        request is open, then ``request_another_round`` or a report terminal. This method acts on
-        whichever form arrived and owns every count: the debate round cap, the authoring budget,
-        the registry reload, the sandbox restart and the worker rerun. The loop chooses *what*;
-        this chooses *how many times*.
+        investigates, may brief the coding pipeline with ``author_chain``, and ends on
+        ``turn_end``. Its filed report *is* its decision (A3): ``rework`` true with
+        ``what_to_probe`` asks for another round, ``rework`` false is the result. This method acts
+        on the outcome (``LeadCycleOutcome``) and owns every count: the debate round cap, the
+        authoring budget, the registry reload, the sandbox restart and the worker rerun. The loop
+        chooses *what*; this chooses *how many times*.
 
-        A cycle that authored a chain ends before judging, because a committed tool is evidence
+        A cycle that briefed a chain ends before judging, because a committed tool is evidence
         the current reports predate: the workers rerun **once** on whatever committed (or on the
         failure note) and the lead judges the fresh reports in the next cycle (A8/A11). Bounded by
         ``tool_author_cap``, which does not consume debate rounds. The rerun is driven by the
-        **commit count**, not by which form arrived: an honest terminal filed from inside the
-        authoring stage (§9.6) ends the chain, and its committed prefix still has to become
-        callable before any report is final.
+        **commit count** as well as by the brief: a report filed while a chain had committed tools
+        still needs those tools callable before any report is final.
         """
 
         if not workers:
@@ -159,47 +159,31 @@ class DebateToConverge:
         )
 
         # --- initial reports (each worker runs its own tool loop internally) ---
-        reports = await self._initial_reports(workers, task)
+        # What ended each worker that filed nothing in the latest worker round (its cause, for the
+        # lead's notice); refilled by every round, local to this analysis.
+        failures: dict[str, UnitTurnFailed] = {}
+        reports = await self._initial_reports(workers, task, failures=failures)
 
-        if self.toolkit_root is None:
-            author_budget = 0
-        else:
-            # Never refilled on re-entry: what is left is the cap minus what earlier cycles of
-            # this analysis already spent (N11).
-            author_budget = max(0, self.tool_author_cap - self._credits.spent)
         debate_round = 0
+        # The worker round the lead was last told about: each worker round makes a new reports
+        # list, and a cycle that reruns no worker (credits spent, nothing committed) keeps the
+        # list, so the same missing workers are told once.
+        told: list[AnalystReport | None] | None = None
         while True:
             # Only the workers that filed reach the lead (D1): a worker whose turn a provider
             # error ended filed nothing, and nothing is filed on its behalf. The lead is told who
             # is missing, so a thinner set reads as a failure and never as agreement.
-            sources, filed = _filed(workers, reports)
-            await self._notify_lead(lead, workers, reports)
             try:
-                outcome = await lead.run_cycle(
-                    task,
-                    filed,
-                    sources=sources,
-                    # Rounds the cap still allows AFTER this cycle — what request_another_round is
-                    # measured against, so the handler can refuse it with the cap named.
-                    rounds_left=max(0, self.max_rounds - debate_round - 1),
-                    author_budget=author_budget,
-                    toolkit_root=self.toolkit_root,
-                    worktree_base=self.worktree_base or self.toolkit_root,
-                    direct_branch=self.direct_branch,
-                    colead=self.colead,
-                    human_handler=self.human_handler,
+                outcome = await self.lead_cycle(
+                    lead, workers, reports, task, debate_round=debate_round, failures=failures,
+                    notify=reports is not told,
                 )
-            except ModelCallFailed as exc:
-                # The credits the failed cycle spent are charged, as a filed cycle's are (C3b):
-                # per analysis, never refilled (N11).
-                spent = getattr(exc, "cycle_outcome", None)
-                if spent is not None:
-                    self._credits.spent += max(0, author_budget - spent.author_budget)
+            except UnitTurnFailed:
                 # The lead's turn ended on a failed model call (A4b): the pass returns to the
-                # reviewer without a report. A tool its chain committed before the failure must be
-                # callable in the next pass, and the cycle's commit count went with the failure,
-                # so whenever authoring could have run the toolkit is reloaded and the workers'
-                # backends restarted (ruling (b)).
+                # reviewer without a report (its spent credits are charged by `lead_cycle`). A tool
+                # its chain committed before the failure must be callable in the next pass, and the
+                # cycle's commit count went with the failure, so whenever authoring could have run
+                # the toolkit is reloaded and the workers' backends restarted (ruling (b)).
                 if self.toolkit_root is not None:
                     try:
                         await self._reload_toolkit(workers)
@@ -213,7 +197,7 @@ class DebateToConverge:
                             data={"error": repr(reload_exc)},
                         )
                 raise
-            self._credits.spent += max(0, author_budget - outcome.author_budget)
+            told = reports
             author_budget = outcome.author_budget
             report = outcome.report
             await _record(
@@ -250,7 +234,7 @@ class DebateToConverge:
                 # Terminates: each pass here needs ≥1 commit and every commit spends an author
                 # credit, so `tool_author_cap` bounds how often this branch can be taken.
                 reports, task = await self._resume_after_authoring(
-                    workers, task, outcome, reports
+                    workers, task, outcome, reports, failures=failures
                 )
                 continue
 
@@ -268,7 +252,8 @@ class DebateToConverge:
                     },
                 )
                 task = _augment_with_probe(task, outcome.report)
-                reports = await self._revision_round(workers, task, reports, debate_round)
+                reports = await self._revision_round(workers, task, reports, debate_round,
+                                                     failures=failures)
                 continue
 
             if outcome.report is None:
@@ -293,12 +278,79 @@ class DebateToConverge:
             )
             return outcome.report
 
+    def author_budget(self) -> int:
+        """The author credits this analysis has left: none without a toolkit, else the cap minus what
+        earlier cycles of this analysis already spent (never refilled on re-entry, N11)."""
+        if self.toolkit_root is None:
+            return 0
+        return max(0, self.tool_author_cap - self._credits.spent)
+
+    async def lead_cycle(
+        self,
+        lead: LeadLike,
+        workers: Sequence[WorkerLike],
+        reports: Sequence[AnalystReport | None],
+        task: AnalysisTask,
+        *,
+        debate_round: int,
+        failures: Mapping[str, BaseException] | None = None,
+        notify: bool = True,
+    ) -> Any:
+        """One cycle of the lead on the reports of the workers that filed (D1), aligned with
+        ``workers``. With ``notify`` (once per worker round) the lead is first told which workers
+        filed nothing and what ended each (``failures``, :meth:`_notify_lead`). The cycle gets the
+        rounds the cap still allows after this one (what ``rework`` is measured against), the author
+        credits left (:meth:`author_budget`) and the coding pipeline's target; the credits it spent
+        are charged to this analysis, whether it filed or failed (C3b; per analysis, never
+        refilled, N11)."""
+        if notify:
+            await self._notify_lead(lead, workers, reports, failures)
+        budget = self.author_budget()
+        sources, filed = _filed(workers, reports)
+        try:
+            outcome = await lead.run_cycle(
+                task,
+                filed,
+                sources=sources,
+                # Rounds the cap still allows AFTER this cycle — what a rework report is measured
+                # against, so the lead's turn_end validator refuses rework with the cap named.
+                rounds_left=max(0, self.max_rounds - debate_round - 1),
+                author_budget=budget,
+                toolkit_root=self.toolkit_root,
+                worktree_base=self.worktree_base or self.toolkit_root,
+                direct_branch=self.direct_branch,
+                colead=self.colead,
+                human_handler=self.human_handler,
+            )
+        except UnitTurnFailed as exc:
+            spent = getattr(exc, "cycle_outcome", None)
+            if spent is not None:
+                self._credits.spent += max(0, budget - spent.author_budget)
+            raise
+        self._credits.spent += max(0, budget - outcome.author_budget)
+        return outcome
+
+    def revision_task(
+        self,
+        workers: Sequence[WorkerLike],
+        task: AnalysisTask,
+        index: int,
+        reports: Sequence[AnalystReport | None],
+        last_round: Sequence[list[ToolResult]] | None = None,
+    ) -> tuple[AnalysisTask, list[AnalystReport]]:
+        """Worker ``index``'s revision turn in a debate round: its task with what its peers' tools
+        returned in ``last_round`` (:meth:`_with_peer_tools`), and its peers' filed reports of the
+        round (``reports``, aligned with ``workers``)."""
+        return self._with_peer_tools(workers, task, index, last_round), _peers_for(reports, index)
+
     async def _resume_after_authoring(
         self,
         workers: Sequence[WorkerLike],
         task: AnalysisTask,
         outcome: Any,
-        reports_unchanged: Sequence[AnalystReport | None],
+        reports_unchanged: list[AnalystReport | None],
+        *,
+        failures: dict[str, UnitTurnFailed] | None = None,
     ) -> tuple[list[AnalystReport | None], AnalysisTask]:
         """Rerun the workers once on whatever the chain committed (A8/A11).
 
@@ -343,9 +395,10 @@ class DebateToConverge:
             # Credits spent with nothing ever committed: there is no capability to rerun on, and
             # rerunning would only re-surface the same gap at the cost of a full worker round. The
             # existing reports carry the failure notes, so the lead judges them and files its
-            # honest terminal in the next cycle (§9.6).
-            return list(reports_unchanged), task
-        reports = await self._initial_reports(workers, task, phase="rerun")
+            # honest terminal in the next cycle (§9.6). The same list, so the caller knows no
+            # worker round ran and tells the lead nothing twice.
+            return reports_unchanged, task
+        reports = await self._initial_reports(workers, task, phase="rerun", failures=failures)
         return reports, task
 
     async def _reload_toolkit(self, workers: Sequence[WorkerLike]) -> None:
@@ -390,19 +443,24 @@ class DebateToConverge:
         task: AnalysisTask,
         reports: list[AnalystReport | None],
         debate_round: int,
+        *,
+        failures: dict[str, UnitTurnFailed] | None = None,
     ) -> list[AnalystReport | None]:
         """One debate round: every worker revises with its peers' filed reports in view.
 
         A worker whose previous turn failed is asked again: each round is a new turn (D1).
         """
         revised: list[AnalystReport | None] = []
+        if failures is not None:
+            failures.clear()
         # Every worker sees its peers' results of the SAME round — the one their reports came
         # from — so the snapshot is taken before any worker of this round runs.
         last_round = _tool_results(workers)
         for index, worker in enumerate(workers):
+            revision, peer_reports = self.revision_task(workers, task, index, reports, last_round)
             report = await self._run_worker(
-                worker, index, self._with_peer_tools(workers, task, index, last_round),
-                debate_round, peer_reports=_peers_for(reports, index), phase="revision",
+                worker, index, revision, debate_round, peer_reports=peer_reports, phase="revision",
+                failures=failures,
             )
             revised.append(report)
             if report is None:
@@ -412,13 +470,14 @@ class DebateToConverge:
                 "analyst.worker.revision",
                 level=7,
                 summary=f"Analyst worker {index + 1} revised report",
-                actor=f"worker-{index + 1}",
+                actor=_source_keys(workers)[index],  # the unit, so the event names its instance
                 data={"round_index": debate_round, "report": report},
             )
         return revised
 
     async def _initial_reports(
-        self, workers: Sequence[WorkerLike], task: AnalysisTask, *, phase: str = "initial"
+        self, workers: Sequence[WorkerLike], task: AnalysisTask, *, phase: str = "initial",
+        failures: dict[str, UnitTurnFailed] | None = None,
     ) -> list[AnalystReport | None]:
         """Each worker produces an initial report via its own tool loop.
 
@@ -426,6 +485,8 @@ class DebateToConverge:
         call ended (D1, A4), so the others still report.
         """
         reports: list[AnalystReport | None] = []
+        if failures is not None:
+            failures.clear()
         last_round = _tool_results(workers)
         for index, worker in enumerate(workers):
             # A rerun sees what its peers' tools returned in the round before; a first round has
@@ -434,7 +495,8 @@ class DebateToConverge:
                 self._with_peer_tools(workers, task, index, last_round)
                 if phase == "rerun" else task
             )
-            report = await self._run_worker(worker, index, worker_task, 0, phase=phase)
+            report = await self._run_worker(worker, index, worker_task, 0, phase=phase,
+                                            failures=failures)
             reports.append(report)
             if report is None:
                 continue
@@ -443,7 +505,7 @@ class DebateToConverge:
                 "analyst.worker.initial_report",
                 level=7,
                 summary=f"Analyst worker {index + 1} produced initial report",
-                actor=f"worker-{index + 1}",
+                actor=_source_keys(workers)[index],  # the unit, so the event names its instance
                 data={"report": report},
             )
         return reports
@@ -457,27 +519,32 @@ class DebateToConverge:
         *,
         peer_reports: Sequence[AnalystReport] | None = None,
         phase: str = "initial",
+        failures: dict[str, UnitTurnFailed] | None = None,
     ) -> AnalystReport | None:
-        """One worker's turn, or ``None`` when a failed model call ended it unfiled (D1, A4).
+        """One worker's turn, or ``None`` when its recorded failure ended it unfiled (D1, A4, A2).
 
-        Contains :class:`ModelCallFailed` only — the worker's honest failure (any exception its
-        model call raised), already in the ledger as ``analyst_worker.<action>.model_call_failed``.
-        ``ReactBudgetExhausted`` and every other exception propagate unchanged.
+        Contains :class:`UnitTurnFailed` only — the worker's honest failure: a failed model call
+        (``analyst_worker.<action>.model_call_failed``) or a fault in the runtime's own code
+        (``analyst_worker.<action>.harness_fault``), each already in the ledger. The failure is put
+        in ``failures`` under the worker's key, for the lead's notice. ``ReactBudgetExhausted`` and
+        every other exception propagate unchanged.
         """
         try:
             if peer_reports is None:
                 return await worker.analyze(task)
             return await worker.analyze(task, peer_reports=peer_reports)
-        except ModelCallFailed as exc:
+        except UnitTurnFailed as exc:
             key = getattr(worker, "agent_key", None) or f"analyst_worker_{index}"
+            if failures is not None:  # what ended it, for the lead's notice (`_notify_lead`)
+                failures[key] = exc
             await _record(
                 self.monitor,
                 "analyst.worker.failed",
-                # The unit's own `model_call_failed` event is the level-1 line; this one records
-                # that the debate carried on.
+                # The unit's own `model_call_failed` / `harness_fault` event is the level-1 line;
+                # this one records that the debate carried on.
                 level=2,
                 summary=(
-                    f"{key} filed no report this round (its model call failed: "
+                    f"{key} filed no report this round ({_failure_cause(exc)}: "
                     f"{type(exc.cause).__name__}); the debate carries on with the workers that "
                     "filed"
                 ),
@@ -497,8 +564,11 @@ class DebateToConverge:
         lead: LeadLike,
         workers: Sequence[WorkerLike],
         reports: Sequence[AnalystReport | None],
+        failures: Mapping[str, BaseException] | None = None,
     ) -> None:
-        """Tell the lead, through its inbox, which workers filed nothing this round (D1).
+        """Tell the lead, through its inbox, which workers filed nothing this round (D1), and what
+        ended each (``failures``, by worker key). A worker whose harness fault the unit itself
+        already told the lead of (``HarnessFault.told``) is left out.
 
         A runtime notice (kind ``notice``): navigation, never a receipt. Delivered at the first
         boundary of the lead's next loop. No-op when every worker filed.
@@ -514,9 +584,22 @@ class DebateToConverge:
             return
         lead_key = getattr(lead, "agent_key", None) or "analyst_lead"
         filed = [key for key, report in zip(keys, reports) if report is not None]
+        failures = failures or {}
+        # A worker whose harness fault the unit itself already told the lead of is not told twice.
+        missing = [key for key in missing
+                   if not (isinstance(failures.get(key), HarnessFault) and failures[key].told == lead_key)]
+        if not missing:
+            return
+        causes = {_failure_cause(failures.get(key), ended=True) for key in missing}
+        if len(causes) == 1:
+            what = f"{causes.pop()} {'its' if len(missing) == 1 else 'their'} turn"
+            head = f"{', '.join(missing)} filed no report in the latest worker round: {what}."
+        else:
+            head = "These workers filed no report in the latest worker round: " + "; ".join(
+                f"{key} ({_failure_cause(failures.get(key), ended=True)} its turn)" for key in missing
+            ) + "."
         text = (
-            f"{', '.join(missing)} filed no report in the latest worker round: a failed model "
-            f"call ended {'its' if len(missing) == 1 else 'their'} turn. The reports in this "
+            f"{head} The reports in this "
             f"cycle come from: {', '.join(filed) if filed else 'no worker'}. Weigh the analysis "
             "as one with these workers missing."
         )
@@ -611,12 +694,11 @@ def _worker_safe_reason(reason: str) -> str:
 
 
 def _augment_with_probe(task: AnalysisTask, verdict: Any) -> AnalysisTask:
-    """Hand the lead's ``request_another_round`` dispatch text to every worker, verbatim.
+    """Hand the lead's ``what_to_probe`` (and its ``rationale``) to every worker, verbatim.
 
-    The form's description promises exactly that ("your dispatch text reaches every worker
-    verbatim as their next instruction"), so the promise is kept here — a constraint stated in a
-    tool description and unimplemented in code is worse than one never stated. Returns the task
-    unchanged when the verdict carries no dispatch text.
+    A rework report's probe is the next round's instruction to every worker, word for word, so
+    what the lead wrote is what the workers read. Returns the task unchanged when the report
+    carries no probe.
     """
     # Reads either shape: a ``ReviewerReport`` (``follow_up``) or the lead's own report
     # (``what_to_probe``). Both are "the dispatch text handed to every worker verbatim", and the
@@ -711,3 +793,11 @@ async def _record(
     if monitor is not None:
         team = event.split(".", 1)[0]
         await monitor.record(team, event, level=level, summary=summary, actor=actor, data=data)
+
+
+def _failure_cause(exc: BaseException | None, *, ended: bool = False) -> str:
+    """What ended a worker's turn, in words: a failed model call or a fault of the runtime's own
+    code (``ended``: the phrase that precedes "its turn")."""
+    if isinstance(exc, HarnessFault):
+        return "a fault in the runtime's own code ended" if ended else "a fault in the runtime's own code"
+    return "a failed model call ended" if ended else "its model call failed"

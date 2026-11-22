@@ -20,6 +20,7 @@ from auto_research.sandbox.gate import (
     scan_text_source,
 )
 from auto_research.schemas import CheckResult, ToolSpec, ValidationDataset
+from tests.fixtures.toolkit import PYTEST_INI
 
 
 # ── pure scanner: false-positive landmines that MUST stay clean ─────────────────
@@ -358,6 +359,8 @@ def _make_repo(tmp_path):
     _git(repo, "config", "user.email", "t@t")
     _git(repo, "config", "user.name", "t")
     (repo / "README.md").write_text("base\n")
+    # In the base, never a judged change: the gate's pytest runs skip two orchestration-env plugins.
+    (repo / "pytest.ini").write_text(PYTEST_INI)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     return repo

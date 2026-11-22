@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import json
 import os
+import secrets
 import shlex
 import shutil
 import signal
@@ -41,6 +43,8 @@ from auto_research.store.config import LocalStore, RemoteStore
 READY_TIMEOUT_S = 30.0
 #: The gateway's health path (GET returns 200 when it serves).
 HEALTH_PATH = "/health"
+#: How every catalog cluster is made (part of the template's key, :func:`_template`).
+_INITDB_OPTIONS = ("--auth=scram-sha-256", "-E", "UTF8", "--no-locale", "--no-instructions")
 
 _RECORD = "servers.json"
 _LOCK = "server.lock"
@@ -242,18 +246,92 @@ def _wait(store: LocalStore, what: str, ok, proc: subprocess.Popen | None, log: 
         time.sleep(0.05)
 
 
+def template_root() -> Path:
+    """Where the catalog cluster templates live: the user's cache (``$XDG_CACHE_HOME``, else
+    ``~/.cache``), outside every store and every folder a jail binds."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or "~/.cache").expanduser() / "auto_research" / "pg-template"
+
+
+def _template(store: LocalStore, env: dict) -> Path:
+    """A catalog cluster made by ``initdb`` once and never started: the copy source of every new
+    store's cluster. Its folder is named by a hash of ``initdb --version``, the initdb binary, the
+    options and the admin user, so a Postgres version change makes a new one (an old one stays until
+    removed by hand). Its bootstrap password is random and discarded at once; each copy gets its own
+    (:func:`_new_cluster`). Made in a hidden folder and renamed whole, so a template that exists is
+    complete, and concurrent first starts each keep the one that landed."""
+    initdb = _binary("initdb")
+    version = subprocess.run([initdb, "--version"], env=env, capture_output=True, text=True, check=True).stdout
+    key = hashlib.sha256(json.dumps([version.strip(), os.path.realpath(initdb), _INITDB_OPTIONS,
+                                     store.catalog.admin_user]).encode()).hexdigest()[:16]
+    parent = template_root()
+    made = parent / key
+    if (made / "PG_VERSION").exists():
+        return made
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = parent.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError(f"store {store.name}: the catalog template folder {parent} must be yours alone "
+                           f"(mode 0700); it is uid {info.st_uid}, mode {oct(info.st_mode & 0o777)}")
+    work = Path(tempfile.mkdtemp(prefix=".new-", dir=parent))
+    try:
+        done = subprocess.run([initdb, "-D", str(work / "data"), "-U", store.catalog.admin_user,
+                               "--pwfile=/dev/stdin", *_INITDB_OPTIONS], env=env, capture_output=True, text=True,
+                              input=secrets.token_urlsafe(24) + "\n")
+        if done.returncode:
+            raise RuntimeError(f"store {store.name}: initdb of the catalog template failed: "
+                               f"{done.stderr.strip()[-800:]}")
+        try:
+            os.rename(work / "data", made)
+        except OSError:
+            if not (made / "PG_VERSION").exists():  # not a concurrent start that landed first
+                raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return made
+
+
+def _new_cluster(store: LocalStore, data: Path, env: dict) -> None:
+    """``data``, a copy of the template (:func:`_template`) with the store's own admin password: set
+    in single-user mode (as initdb sets it), the statement on stdin, never on a command line or in a
+    file; synced to disk, then renamed into place, so ``PG_VERSION`` marks a whole cluster."""
+    from psycopg import sql
+
+    password = store.admin_env.values()["catalog_password"]
+    if "\n" in password or "\r" in password:
+        raise RuntimeError(f"store {store.name}: the catalog password holds a line break; choose one line")
+    work = data.with_name(".postgres-new")
+    shutil.rmtree(work, ignore_errors=True)  # a copy a crash left half made
+    shutil.copytree(_template(store, env), work, symlinks=True)
+    statement = sql.SQL("ALTER ROLE {} PASSWORD {};\n").format(sql.Identifier(store.catalog.admin_user),
+                                                               sql.Literal(password)).as_string(None)
+    # exit_on_error: a refused statement ends the backend with a non-zero code (else it exits 0).
+    done = subprocess.run([_binary("postgres"), "--single", "-c", "exit_on_error=on", "-D", str(work), "postgres"],
+                          env=env,
+                          capture_output=True, text=True, input=statement)
+    if done.returncode:
+        shutil.rmtree(work, ignore_errors=True)
+        detail = done.stderr
+        for secret in (sql.Literal(password).as_string(None), password):
+            detail = detail.replace(secret, "…")
+        raise RuntimeError(f"store {store.name}: setting the catalog password failed: {detail.strip()[-800:]}")
+    done = subprocess.run([_binary("initdb"), "--sync-only", "--sync-method=syncfs", "-D", str(work)], env=env,
+                          capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(f"store {store.name}: syncing {work} failed: {done.stderr.strip()[-800:]}")
+    os.rename(work, data)
+    fd = os.open(data.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)  # the rename itself
+    finally:
+        os.close(fd)
+
+
 def _start_postgres(store: LocalStore, lock) -> None:
     data = store.state_dir / "postgres"
     log = store.state_dir / "logs" / "postgres.log"
     env = _env(store, root_key=False)
     if not (data / "PG_VERSION").exists():
-        # The password reaches initdb on its stdin: never on a command line, never in a file.
-        done = subprocess.run([_binary("initdb"), "-D", str(data), "-U", store.catalog.admin_user,
-                               "--pwfile=/dev/stdin", "--auth=scram-sha-256", "-E", "UTF8", "--no-locale",
-                               "--no-instructions"], env=env, capture_output=True, text=True,
-                              input=store.admin_env.values()["catalog_password"] + "\n")
-        if done.returncode:
-            raise RuntimeError(f"store {store.name}: initdb {data} failed: {done.stderr.strip()[-800:]}")
+        _new_cluster(store, data, env)
     options = f"-p {store.ports.catalog} -h 127.0.0.1 -k {shlex.quote(str(store.socket_dir))}"
     with open(log, "ab") as out:
         done = subprocess.run([_binary("pg_ctl"), "-D", str(data), "-l", str(log), "-w", "-t",
@@ -299,19 +377,38 @@ def _stop_postgres(store: LocalStore) -> None:
         raise RuntimeError(f"store {store.name}: Postgres did not stop: {done.stderr.strip()[-500:]}")
 
 
+def _released(store: LocalStore) -> bool:
+    """Whether no process holds ``server.lock`` now (taken and let go at once)."""
+    lock = _try_server_lock(store)
+    if lock is None:
+        return False
+    lock.close()
+    return True
+
+
 def _stop_holders(store: LocalStore) -> None:
     """Stop every server process of the store on this host: Postgres through pg_ctl, the rest by
-    SIGTERM; raise when one outlives ``READY_TIMEOUT_S``."""
-    _stop_postgres(store)
+    SIGTERM; return once they are gone and ``server.lock`` is free; raise when one outlives
+    ``READY_TIMEOUT_S``. The lock is waited for itself: an exiting process leaves ``/proc/<pid>/fd``
+    (what :func:`holders` reads) before the kernel releases its lock, a window that widens under load."""
+    postgres_failure: RuntimeError | None = None
+    try:
+        _stop_postgres(store)
+    except RuntimeError as exc:  # the other servers still stop; the failure is raised after
+        postgres_failure = exc
     pids = holders(store)
     for pid in pids:
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
+    if postgres_failure is not None:
+        raise postgres_failure
     deadline = time.monotonic() + READY_TIMEOUT_S
-    while set(pids) & set(holders(store)):
+    while set(pids) & set(holders(store)) or not _released(store):
         if time.monotonic() > deadline:
-            raise RuntimeError(f"store {store.name}: server pid(s) {sorted(set(pids) & set(holders(store)))} "
-                               "did not exit on SIGTERM")
+            remaining = sorted(set(pids) & set(holders(store)))
+            raise RuntimeError(f"store {store.name}: server pid(s) {remaining} did not exit on SIGTERM" if remaining
+                               else f"store {store.name}: {store.state_dir / _LOCK} stayed held after its server "
+                                    f"pid(s) {pids} exited")
         time.sleep(0.05)
     store.iam_socket.unlink(missing_ok=True)
     (store.state_dir / _RECORD).unlink(missing_ok=True)

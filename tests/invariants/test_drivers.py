@@ -69,8 +69,7 @@ def test_a_prose_only_script_files_nothing(role, tmp_path):
     assert not seen.filed and seen.failed and seen.raised is result.error
     assert seen.failure_record == (outcome == "returns failed")
     assert (seen.handed is None) == (outcome != "returns failed")
-    assert [e["event"].rsplit(".", 1)[-1] for e in seen.recorded] == (
-        ["no_report"] if outcome == "returns failed" else [])
+    assert [e["event"].rsplit(".", 1)[-1] for e in seen.recorded] == ["no_report"]  # every unit (§2b)
 
 
 def _cite_first(source: str, letter: str, pointer: str = ""):
@@ -335,16 +334,17 @@ def test_a_resumed_turn_that_rewrites_the_filed_report_shows_the_rewrite(tmp_pat
     running) are switched off, as a regression would; the resumed rewrite then shows in ``report``."""
     from unittest import mock
 
-    from auto_research.agents import react, roles
+    from auto_research.guard import channel
+    from auto_research.guard import report as guard_report
 
     rewritten = "A second account, written after the report was filed."
 
     async def go():
         async with open_run(tmp_path) as run:
-            with mock.patch.object(react, "lock_turn_reports", lambda *args, **kwargs: None):
+            with mock.patch.object(guard_report, "lock_turn_reports", lambda *args, **kwargs: None):
                 first = await run.turn("worker", run.file_script("worker"))
             stored = run.report_file("worker")
-            with mock.patch.object(roles, "_RESUME_CLOSED", frozenset()):
+            with mock.patch.object(channel, "RESUME_CLOSED", frozenset()):
                 resumed = await run.resume("worker", [
                     ("write_report", {"content": report_content("worker", claim=rewritten)}),
                     ("turn_end", {"summary": "rewritten"}),
@@ -443,17 +443,17 @@ def test_the_reviewer_reads_the_humans_reply_as_the_graph_hands_it(tmp_path):
 
 #: Each phrase and event constant, and the production module whose own text holds it.
 _WORDS = {
-    "NOT_RUN": "agents/roles.py", "TYPED_NUMBER": "provenance/bindings.py",
+    "NOT_RUN": "guard/exit.py", "TYPED_NUMBER": "provenance/bindings.py",
     "NOT_CITABLE": "provenance/bindings.py", "NOT_EVIDENCE": "provenance/bindings.py",
     "LOCATOR_NOT_PAPER": "provenance/bindings.py", "PAPER_UNPLACED": "provenance/bindings.py",
     "CI_FAILED": "agents/react.py", "REVIEW_REJECTED": "agents/react.py", "NOT_COMMITTED": "agents/react.py",
     "FLAGGED_FAILED": "provenance/refs.py", "UNDECLARED_ARGUMENT": "provenance/inputs.py",
     "WITHHELD": "models/sanitise.py", "FIGURE_HASH_OVERRIDDEN": "provenance/capture.py",
     "FILE_ABSENT": "provenance/capture.py",
-    "APPROVE_EDIT": "agents/react.py", "TOOLSPEC": "agents/react.py", "TOOL_BRIEF": "provenance/store.py",
-    "TASK_BRIEF": "provenance/store.py", "CHANGED_AFTER": "sandbox/merge_flow.py", "GRACE_OPENED": "agents/roles.py",
-    "GRACE_EXHAUSTED": "agents/roles.py", "SILENT_TURN": "agents/roles.py", "NUDGE": "agents/roles.py",
-    "MODEL_CALL_FAILED": "agents/roles.py", "NO_REPORT": "agents/roles.py", "FILED": "agents/roles.py",
+    "APPROVE_EDIT": "guard/receipts.py", "TOOLSPEC": "guard/receipts.py", "TOOL_BRIEF": "provenance/store.py",
+    "TASK_BRIEF": "provenance/store.py", "CHANGED_AFTER": "sandbox/merge_flow.py", "GRACE_OPENED": "harness/loop.py",
+    "GRACE_EXHAUSTED": "harness/loop.py", "SILENT_TURN": "harness/loop.py", "NUDGE": "harness/loop.py",
+    "MODEL_CALL_FAILED": "harness/loop.py", "NO_REPORT": "harness/loop.py", "FILED": "harness/loop.py",
     "COMMIT_EVENT": "sandbox/merge_flow.py", "TREE_RESET_EVENT": "sandbox/merge_flow.py",
 }
 
@@ -476,6 +476,17 @@ def test_each_production_word_is_written_where_its_comment_says(name):
         recorded = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
                     and getattr(node.func, "id", getattr(node.func, "attr", "")) in ("_emit", "_record")
                     and any(isinstance(a, ast.Constant) and a.value == word for a in node.args)]
+        assert recorded, (name, word)
+    elif word.startswith("."):
+        # An event suffix (".grace_opened") is the kind the loop records, matched whole (".filed"
+        # is not "unfiled"): the constant first argument of `_record`/`record`, or the constant
+        # second argument of `_ledger(failure, kind, …)`, the call a failure end is recorded by.
+        kind = word[1:]
+        position = {"_record": 0, "record": 0, "_ledger": 1}
+        recorded = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)
+                    and (at := position.get(getattr(node.func, "id", getattr(node.func, "attr", "")))) is not None
+                    and len(node.args) > at and isinstance(node.args[at], ast.Constant)
+                    and node.args[at].value == kind]
         assert recorded, (name, word)
     else:
         assert any(word in text for text in literals), (name, word)

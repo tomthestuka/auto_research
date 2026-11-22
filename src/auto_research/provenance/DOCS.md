@@ -215,8 +215,8 @@ report prose ──► check_bindings / check_report_fields ──► problems (
 - `inputs.check_arguments(tool, arguments, schema, *, runtime=frozenset()) -> str | None` — the
   refusal for arguments, as written, that break their kinds (`runtime`: names the runtime consumes,
   `env`); `inputs.tool_values(args, schema, store, usable) -> ToolValues(sent, parents)` — the
-  completed arguments as the tool receives them, used by the worker's `SandboxToolProvider.execute`
-  (the one call path of a toolkit tool).
+  completed arguments as the tool receives them, used by the tool-boundary guard
+  (`guard.inputs.validated`, the one call path of a toolkit tool, B23).
   `ledger_calls(...).sent_args` keep the references; `report.html.reproduce_code` resolves them
   from the store for a rerun.
 - Invariant: every problem string names what is wrong and what to do, because it is returned to
@@ -278,7 +278,8 @@ report renderer.
   no reference, no other key); `inputs.declared_records(schema) -> list[str]`;
   `inputs.CurrentVersion = Callable[[str, str, str], str]` (`(store, bucket, key) -> version_id`,
   raising `inputs.NoSuchRecord` for an absent object, any other exception a store fault: the
-  interface the store seam supplies, passed as `SandboxToolProvider(record_versions=)`);
+  interface the store seam supplies, passed as `SandboxToolProvider(record_versions=)` and read by
+  `guard.inputs.call_context`);
   `inputs.record_pins(arguments, schema, current) -> {argument: pinned value}` (each record argument
   holding a record without a `version_id`, the same record or list with every `version_id` set; raises `RecordPinError` — a
   `LookupError`, its message the model's — when `current` is `None`, finds no object or fails);
@@ -289,11 +290,11 @@ report renderer.
   gate's `structural.argument_kinds`);
   `inputs.RETIRED_KINDS = ("store",)` (refused by `manifest_problems`, naming `record`);
   `inputs.OUTPUT_SHAPE_KEY = "shape"`, `inputs.OUTPUT_SHAPES = ("folder", "file", "prefix")`;
-  `inputs.declared_outputs(schema) -> {argument: shape}` (what `_call_context` records as
+  `inputs.declared_outputs(schema) -> {argument: shape}` (what `guard.inputs.call_context` records as
   `output_args`); `inputs.declared_output_names(schema) -> {argument: file name}` (a file or
   prefix output's manifest `default`, recorded as `output_names`); `inputs.output_name(value) ->
   str` (the file name an output keeps, `""` for none); `inputs.declared_kinds(schema)`,
-  `inputs.declared_defaults(schema)` (parameters with a `default`, which `_call_context` records as
+  `inputs.declared_defaults(schema)` (parameters with a `default`, which `guard.inputs.call_context` records as
   `defaults`); `inputs.manifest_problems(tool, schema) -> list[str]` (no kind, an unknown kind, an
   optional parameter without a default, an output without a known shape, a store's location: refused
   at launch, at the gate and at the call).
@@ -315,199 +316,38 @@ report renderer.
   `ReceiptStore.blob_path(sha256)`; `receipt_call(returned=)` sets `returned_sha256`.
 
 ## Changelog
-Compacted 2026-10-07 (the 2026-10-06/07 entries) and 2026-10-19 (every entry); detail in git history.
+Compacted 2026-11-21 (D1); detail in git history. Rulings in force are listed one per line.
+- 2026-09-24 -> 2026-10-07 — created: `Receipt`, the run store, grounding (normalisation, boundary
+  rule, exemptions); `is_evidence` [R7]; only allow-listed, non-link files receipted [F22][F26];
+  `Receipt.env` and environment stamps (env plan B1–B3b); input hashing never ends a call.
+- 2026-10-17 — provenance replay: `calls.resolve_call_args`, `ledger_calls`, number sources for the
+  HTML report.
+- 2026-10-26 -> 2026-10-27 — receipt references (`refs.py`, `$ref`), value references
+  `{{h#/pointer}}`, view global and citing scoped; the copy refusal `RetypeCheck` (removed
+  2026-11-03).
+- 2026-11-03 -> 2026-11-04 — the input validator's tool-input job (`inputs.py`, argument kinds; owner
+  of a `$ref` is self); one citing syntax (`{{ }}`); the `output` kind and only declared products
+  minted (B1–B3, E1g); a tool brief is "a tool brief", never evidence (C3).
+- 2026-11-09 -> 2026-11-11 — Phase 3 steps 0a/0b: the toolkit producer from the bound contract
+  (`TOOLKIT_PRODUCER_PREFIX` removed); host `/tmp` never receipted (ruling D25); the `record` kind and
+  one record shape (S3); receipts from the store's own records (S5), the commit a call's process
+  imported, carried flags; "a catalog listing" (S9); manifest `reads` (S7); `RETIRED_STORE_ARGS`
+  removed (domain-neutral ruling).
+- 2026-11-19 — Phase 3 step 1 B23: the callers of the tool-boundary functions moved from the
+  providers to the guard (`guard/inputs.py`, `guard/receipts.py`); this package unchanged.
 
-- 2026-09-24 — Created (P0/P1): `Receipt`, the run store, scoped grounding (normalisation, boundary
-  rule, exemptions); `capture.py`, `ReceiptStore.for_run`, `ScopedLookup`; `check_report_fields(scope=)`;
-  `ReceiptStore.mint_input` (source `input`, grounds only a text citing `[input:…]`); math-alphanumeric
-  folding; `Receipt.source_path`/`source_sha256`; refusal hints; `Cyg X-1`, `2-8` a range; exempt
-  names (ordinals, enumerators, DOIs/bibcodes/arXiv ids, HTTP codes, sexagesimal coordinates).
-- 2026-09-24 — Ruling: papers cited, not checked; attribution `{{h "value" <locator>}}` for
-  `ATTRIBUTION_KINDS` (supersedes `cited_only_kinds`); `paper_attributions` → `PaperAttribution` (alias
-  `Attribution`). Laundering closed: store beside the ledger (`record_beside`), shell-typed numbers
-  never ground (`Receipt.arg_numbers`, `ReceiptStore.typed_numbers`).
-- 2026-09-25 — [G15] `data_products`, `checkable_text`, `ungrounded_numbers`; `call_started_ns` on the
-  coarse realtime clock. [R7] `is_evidence` (human ruling); deleted `_Resolved.typed`, `echoes`,
-  `ReceiptStore.typed_numbers`, `capture.typed_numbers_in`; `Receipt.arg_numbers` legacy.
-- 2026-10-06 — [F22] [F26] only non-symlink, allow-listed files receipted (`receipt_call(reachable=)`,
-  `_allow_listed`; `record_beside(..., legacy_ok=False)`). Human ruling 2026-10-06 (alert, still send):
-  `store.read_receipted`, `_open_without_symlinks`, `[changed]` note, `receipt.drift`
-  (`install_drift_alert`); `turn_end` refuses changed bytes.
-- 2026-10-06 — Env plan B1–B3b: `Receipt.env` (`mint(env=)`, `receipt_call(env=)`, `default_env`),
-  `Receipt.env_untested` (still evidence); `NOT_EVIDENCE_NAMES['list_env']`; hex ids, `env:<hex>` exempt.
-- 2026-10-07 — B5 live cell: input hashing never ends a call (`hash_input` `surrogateescape`,
-  `_MAX_LISTED_FILES`; `inputs_before` skips a failure, §9.3.8).
-- 2026-10-17 — Provenance replay step 1 (+ two review rounds): `calls.py` — `resolve_call_args`,
-  `FIGURE_PATH_ARGS` (from `agents.react`), `args_digest` (stamped by `mint`), `ledger_calls`,
-  `calls_by_receipt` (joined by `call_id`, hash as proof), `LedgerCall.sent_args`. Residual:
-  `args_digest` uses `default=str`.
-- 2026-10-17 — Step 2 (+ two review rounds): obs-db inputs (`hash_obsdb_entry`,
-  `inputs_before(observation_paths=, named_folders=)`, `_listing`, `_catalog_entries`); `toolkit_root`
-  stamped on toolkit producers; `is_synthetic_path` matches `synth_<name>`; `_receipted(state=)`.
-  Closes §13 (a) for catalogued ObsIDs. Residuals: observation hashed before the call; an `obsdb`
-  input links no in-run receipt.
-- 2026-10-17 — Step 3: `number_sources`/`NumberSource`, `BindingResult.numbers` (`sources=True`),
-  `_scanned_numbers`. A non-evidence refusal ends "without a value" (was "in words").
-- 2026-10-26 — Bug fix (audit of run 32814459: no call had a parent; retyped plot inputs altered):
-  `refs.py` (`resolve_refs`, `RefError`, `passable`, `returned_value`, `handles_in_brief`,
-  `RetypeLint`); `receipt_call(parents=)`; `CallReceipts.header` names parents. User rulings
-  2026-10-26: a reference may name a receipt the caller can open but not cite; a typed number gets a
-  note, not an edge (the "typed numbers are not evidence" rule is a later ruling).
-- 2026-10-26 — Adversarial review round 1 (all confirmed, fixed): references resolve against the
-  returned keys (`returned_sha256`, `put_blob`, `blob_path`; real toolkit results are print + JSON
-  line, which the text-only resolver refused); pointer indexes match `0|[1-9][0-9]{0,8}` (a `²` or a
-  5000-digit index raised past the provider); brief handles checked against the author's reach
-  (`brief_handle_problems`); resolution and lint off the event loop, lint cache per store, floats
-  only; refusal of an inherited `failed` says so.
-- 2026-10-26 — Live B1 (claude-sonnet-5): a reference written as a JSON string into a number-typed
-  argument now resolves (`refs._ref_text`; also in the reproduce code), and `#/` means the whole
-  value. `REF_NOTE` names numbers among the values a reference can fill.
-- 2026-10-26 — User ruling (live B2: a peer's scalar typed twice, the note ignored): a typed copy is
-  refused before the call runs (`RetypeCheck`, replacing `RetypeLint`); `REF_NOTE` and the worker
-  prompt say so.
-- 2026-10-26 — Adversarial review round 2 (all confirmed, fixed): `RetypeCheck` ignores floats the
-  producing call was given (echoed parameters such as `cl`, `e_edges`; `receipt_call` stores the
-  call's arguments as the blob `args_sha256` names, `calls.canonical_args`), names only results a
-  reference resolves (no failed ones), scans 4+-digit floats only and skips returned values over
-  2 MB; the returned blob keeps the tool's key order; the brief check reads bracketed handles
-  only and accepts handles a message showed the author (`viewable=`).
-- 2026-10-27 — Batch after run faraday-refs-20261026 (user rulings 2026-10-27). Value references
-  `{{h#/pointer}}` in report prose (`VALUE_RE`, `display_value`, `render_values`,
-  `referenced_value`); text after a quote refused on a non-paper receipt; typed and quoted copies of
-  returned values refused with the reference; rounded numbers answered with it. `RunView`: view is
-  global, citing stays scoped; a `$ref` resolves any toolkit result of the run; `handles_in_brief`
-  replaced by `handles_named`. `RetypeCheck` refuses sign-flipped and rounded copies and values
-  copied from the caller's own reads and shell output.
-- 2026-10-27 — Stateless review (all confirmed, fixed): a reference to a flagged result is refused;
-  `VALUE_RE` takes full handles only (a `self:` reference would bind to whoever copies it), keys
-  with spaces, and `{{h#}}` for a whole return; leftover `{{`/`}}` markup is refused (it was read as
-  nothing); a quote overlapping a reference is no binding; the copy check skips integers, exempt
-  shapes and values the cited request states; the rounding hint names only a result the text cites,
-  and only when one value fits; returned values over 2 MB are not parsed; `render_values` leaves
-  quotes and attributions whole (they were stripped to their text). `RetypeCheck`: navigation
-  receipts are scanned run-wide (view is global), sign and rounding only over the caller's own
-  results, rounding only for 6+ typed digits (a 4-digit parameter collided with peers' values).
-- 2026-11-03 — `$ref` resolves only the caller's own results (`SandboxToolProvider._usable_handles`
-  = its own source); `resolve_one` names a peer's result as such; `RetypeCheck` refuses a typed
-  value a peer's result holds exactly, with "reproduce it". (User ruling: an input validator that
-  checks the referenced data's owner is self.)
-- 2026-11-03 — Review of the input validator (confirmed, fixed): `RetypeCheck` reads the arguments as
-  the tool receives them (`_as_received`: a JSON-container string parsed as the REPL does, a number
-  string as its float); a peer's value is refused exactly, sign-flipped or rounded (6+ digits),
-  unless the caller chose it before or the request states it; `resolve_one` names the request and
-  a place to look by what they are before the owner check; the refusal header no longer says
-  "pass" where the line says "reproduce". `render_values` shows `2.72 [h#/k]` (user ruling): a
-  number with no source after it was typed.
-- 2026-11-03 — Second review of the input validator (confirmed, fixed): a written `[handle#…]`
-  source tag is leftover markup (it would pass for a rendered reference); a peer's value is matched
-  only at 6+ significant digits, exactly or sign-flipped (a run-wide rounded match refused fresh
-  parameters, a short one refused constants); briefs and the request are task texts whose values
-  are parameters, not files read; the arguments a result's call was given are read as the tool
-  received them (`_chosen_by`, cached); `RetypeCheck.problem(typed_args, handles)` (no
-  `own_source`).
-- 2026-11-03 — A file the human sent is a file read again for the copy check (not a task text);
-  the prose check reads a result's arguments as the tool received them; a written `[handle#…]` is
-  named whole in its refusal, with `[handle]` offered for citing a whole result.
-- 2026-11-03 — **The input validator's tool-input job** (user rulings 2026-11-03; plan
-  `tmp_plan_handles_only.md`, piece A). New `inputs.py`: argument kinds, `check_arguments`,
-  `tool_values`, `manifest_problems`, declared defaults. `refs.py`: `RetypeCheck` and its helpers
-  deleted (ruling 1); a file receipt resolves to its path (hash cached), a call's
-  `#/$args/<name>` (typed parameters and references only);
-  `call_arguments`, `typed_parameter`, `argument_value`, `argument_source`. `calls.resolve_call_args`
-  fills `defaults`. Stateless review (10 findings): fixed — undeclared arguments refused (the real
-  `load_data` takes seven science arguments its schema omits), `$args` limited to typed parameters
-  and references, data refuses a call's arguments, a reason on a non-parameter
-  refused, `null` is no default, file digests cached, the lead path fills defaults, the refusal
-  names no value to wrap, `sent_args` documented. Tests: `test_input_validator.py`,
-  `test_input_cases.py` (the ledger studies' cases plus every kind × shape × target; 53 fail with the
-  check switched off).
-- 2026-11-03 — Brief parameters (a `# parameters` block resolved as `input:hN#/parameters/<name>`,
-  briefly built) purged by user ruling: a brief is an informal text, like a message, never citable
-  and never a source; in a graph of MTA units only a report filed through `turn_end` is citable.
-- 2026-11-03 — A chosen value is stated through its call's argument only (user ruling 2026-11-03):
-  `_Resolved.given(handle)` maps each number a call was given as a typed parameter or by reference
-  to its `/$args/…` pointer; a value reference into the tool's echo of one, and a typed copy of
-  one, are refused with `{{handle#/$args/<name>}}`, the form that carries who chose it and why. A
-  data argument naming a task text (`input:`) is refused as a tool's output, with where its data
-  comes from.
-- 2026-11-03 — **One citing syntax** (user ruling 2026-11-03; build item 9): `CITE_RE` reads
-  `{{handle}}`; a written `[handle]` is leftover markup (`_MARKUP_LEFT`), answered with `{{handle}}`.
-  Scoped grounding is retired: `check_bindings` refuses every number outside a binding (exempt
-  shapes stay), and the receipts a text cites, its scope and its support only suggest the binding
-  (`_copies` references and `$args` pointers, `_rounded_from`, `_quotable` quotes for up to three
-  holders). The typed-copy and ungrounded-number clauses are one clause. A commit receipt's record
-  takes value references. `refs.unviewable_handles` reads a brief's `{{handle}}` citations.
-  `ungrounded_numbers` is unchanged (the gate's return check).
-- 2026-11-03 — Review of the one citing syntax (11 findings): fixed — a paper's locator holds a
-  place only (`LOCATOR_RE`; closes §13 [R8] "numbers inside a quote's locator are not scanned"),
-  an ordinal never swallows a decimal (`trial 4.02`), any bracket holding a handle is retired
-  markup, a bare short-number quote (`{{h "3"}}`) binds nothing and is never suggested, scope and
-  support are read only when a number needs a citation and rounding hints read only the cited
-  results (8.6 s → bounded on a 300-result scope), a brief's retired `[h]` is still checked as a
-  name. New clauses `locator_not_a_place`, `bare_quote`. Accepted: a number glued to a word
-  (`PD4.02`) is not scanned; a librarian gap's numbers stay exempt (a gap states what was not found).
-
-- 2026-11-03 — Live: argument kinds and the one citing syntax pass the lead, librarian, reviewer and worker cells and a coder chain through the kind gate (`logs/dev/live-20261103d/`); only the graph cell waits on the toolkit commit.
-- 2026-11-04 — **`output` argument kind** (user rulings 2026-11-04; plan item B1). `inputs.py`:
-  fifth kind `output` with a `shape` (`folder`/`file`/`prefix`, `OUTPUT_SHAPES`), refused at launch
-  without one (`manifest_problems`), `declared_outputs`. `calls.resolve_call_args` places output
-  arguments in `products_dir` (`<workdir>/products/<fn>/<call id>`) from the context's
-  `output_args`. `capture.receipt_call(call_id=)`: the call id allocated before the call. Tests:
-  `test_input_cases.py` (`OUTPUTS`), `test_input_validator.py`, `test_call_args_ledger.py`.
-  Stateless review (12 findings): fixed — a reference on an output refused (a JSON-string one had
-  become a file name), the products folder checked for a planted link before `mkdir` and a failed
-  `mkdir` an error result (`agents.react._made_products_dir`), a tuple `required` handled, tests
-  pin that a refused call makes no folder. Open for a ruling: the default file name and extension.
-- 2026-11-04 — Ruling on B1's default name (main session): a file or prefix output's manifest
-  `default` names its default file (`declared_output_names`, context `output_names`), and a folder
-  output declaring a `default`, or a default naming no file, is refused (`manifest_problems`).
-- 2026-11-04 — **Only declared products are minted** (plan item B2, user ruling 2026-11-04).
-  `capture.parse_products`, `DeclaredProduct`, `PRODUCT_KEYS`; `receipt_call(products=,
-  products_dir=)` mints each inside the call's folder and names every one it drops;
-  `data_products`, `_PATH_IN_TEXT` and `CallInputs.before` removed. `calls.resolve_call_args`
-  places figure arguments in `products_dir` (old ledgers keep `figures_dir`). Tests migrated from
-  the removed rule to declared products (`test_provenance`, `test_provenance_wiring`,
-  `test_input_validator`, `test_input_cases`, `test_call_args_ledger`, `test_report_html`,
-  `test_report_chosen_values`, `test_gate_returns`).
-- 2026-11-04 — Stateless review of B2 (16 findings): fixed — a `..` after a planted link and a call
-  folder replaced by a link no longer mint the file they reach (`_product_problem` anchors the
-  folder below the workdir and compares the resolved path), drop notes name the worker's action
-  (`tool_request`), figure arguments keep a file name by `output_name` (`..` names none; old ledgers
-  rebuild as they ran), the no-file default says what to write; tests for each and for a relative
-  product, a product that is also a figure, a figure-only tool's folder. Open for rulings: no
-  toolkit tool declares products yet and the prompts still teach the removed rule (B4/B5); the gate
-  does not yet check a product lies inside its output argument (B3); figures are still minted from
-  anywhere in the allow-list.
-- 2026-11-04 — Figures under the products rule (ruling, item B3): `receipt_call` mints a returned
-  figure only inside the call's folder, through no link (`_product_problem`), and names any other.
-- 2026-11-04 — `receipt_call` stamps each minted figure's `FigureRef.receipt` with its receipt's
-  handle, over any handle the tool declared.
-- 2026-11-04 — C3: `NOT_EVIDENCE_NAMES["toolspec"] = "a tool brief"`: a locked tool brief (the
-  lead's `BriefReport`) is minted as a `result` receipt produced by `toolspec`, viewable and never
-  evidence; a commit receipt names its brief (`toolspec`, also its parent) and the reviewed
-  version (`toolspec_sha256`).
-- 2026-11-04 — E1g: `capture.admit_artifacts(artifacts, reachable, ask=, ask_fewer=)` is the one statement of the opt-in minting decision (figures then products: `_product_problem`, de-duplication, the cap, a note per dropped one). `receipt_call` mints by it; the gate's return recorder runs its source in the test process, so a product the runtime would drop fails the gate.
-- 2026-11-04 — `_product_problem(anchor=)` / an artifact's optional sixth element: the folder's resolved place recorded before the call (the gate's recorder); the runtime computes it from the workdir as before.
-- 2026-11-04 — H2: `hash_obsdb_entry` finds the ObsID's folder through `observations.obsid_folder` (catalog record, then HEASARC's tree rule), so an obs-db laid out as HEASARC's archive is hashed at the folder the tool reads.
-- 2026-11-04 — H2 review: `inputs_before` passes each mission folder's configured name and a lazy tree index (`functools.cache` of `observations.obsid_index`) to `hash_obsdb_entry`, which returns before any lookup for an uncatalogued name with no digit.
-- 2026-11-09 — Phase 3 step 0a W2: `TOOLKIT_PRODUCER_PREFIX` removed; `is_evidence` and the commit stamp in `capture.receipt_call` ask `toolkit_contract.is_toolkit_producer` (a producer starting with the declared toolkit name and a dot; the registry serves only `<name>.<package>.<tool>` keys). New `store.HARNESS_PRODUCERS`, the names the contract refuses (B2; invariant tests in `tests/test_toolkit_contract.py`).
-- 2026-11-09 — Phase 3 step 0a W10 (ruling D25): `capture._allow_listed` always excludes the host `/tmp` (every process has a private one in its jail); an allow-list naming only the host `/tmp` admits nothing.
-- 2026-11-10 — Phase 3 step 0b S3: the argument kind `record` (`ARG_KINDS`), a reference into a named store `{"store", "key"[, "version"]}` or a list of them; `check_arguments` refuses any other shape (a path, a reference, a reason, an extra key) with what to write. `record_pins` + `CurrentVersion` (the store seam's `(store, key) -> version id`, S5 fills it) pin a record written without its version before the call; `calls.resolve_call_args` applies the pins from the context key `records` (replacing `observation_paths`, removed with the runtime's observation-path fill), so a call's arguments and receipt hash name the version read. Manifest entries gain `writes` and `algorithm_version` (`spec_problems`, `WRITES_KEY`, `ALGORITHM_VERSION_KEY`). A store's location is refused: the retired kind `store` and the argument `obs_db_root` (`RETIRED_KINDS`, `RETIRED_STORE_ARGS`), each naming `record`. Not backwards compatible (human ruling): no shim for the removed fill. Tests: `tests/test_input_cases.py` (`RECORDS`), `tests/test_input_validator.py` (launch refusals for a store location and an unversioned writer; a record reader and versioned writer load; the gate's `structural.argument_kinds`), `tests/test_call_args_ledger.py`.
-- 2026-11-10 — S3 stateless review fixes: `inputs.NoSuchRecord(LookupError)` is what a `CurrentVersion` raises for an absent object; any other exception (a seam bug included) is a store fault whose message asks the model to state it in its report. `record_value` refuses a field holding a reference (its text would be pinned while the tool received the resolved value). `manifest_problems` refuses a `default` on a `record` argument (the runtime pins only records a call names). Tests: `tests/test_input_cases.py` (seam fault, references in fields, a refused call asks the store nothing, a silent store), `tests/test_input_validator.py`.
-- 2026-11-10 — S3 follow-up (coordinator ruling: one record shape for the catalog S2 and the toolkit helper S8): a record names its bucket and uses the S3 name for the version — `{"store", "bucket", "key"[, "version_id"]}` (`RECORD_KEYS`); `CurrentVersion` is `(store, bucket, key) -> version_id`; a record written with `version` or without `bucket` is refused with the shape to write. Refusal and pin messages name the bucket. Tests: `tests/test_input_cases.py` (RECORDS: no bucket, the old name `version`), `tests/test_call_args_ledger.py`, `tests/test_input_validator.py`.
-- 2026-11-10 — Phase 3 step 0b S5: **receipts from the store's own records.** `capture.inputs_before`
-  hashes only the files and folders the arguments name (`observation_paths`, `named_folders`,
-  `_named_strings` and the `catalog.json` input removed); `receipt_call(reads=, writes=, flags=)`
-  takes what `store.records.StoreRecords.bracket` recorded: object reads join the inputs, linked to
-  the in-run writer when the bytes match (`_linked_reads`), writes go on the result receipt.
-  `ReceiptStore.mint(flags=)`, `ReceiptStore.object_writer`; `hash_obsdb_entry`, `_catalog_entries`,
-  `is_synthetic_path` and the `synth…` regex removed (synthetic = a bucket the store declares
-  synthetic). Tests: `tests/test_store_records.py` (a real throwaway store), `tests/test_toolkit_receipts.py`
-  (the toolkit root/commit tests kept from the retired `tests/test_obsdb_inputs.py`),
-  `tests/test_provenance.py`, `tests/test_refs.py`.
-- 2026-11-10 — S4 follow-up: `capture.receipt_call(commit=)` — the commit the process that ran the call imported (a REPL's `call_commit`); omitted, HEAD now as before. `SandboxToolProvider` passes it for every toolkit call that ran in a REPL.
-- 2026-11-10 — Phase 3 step 0b S9: `NOT_EVIDENCE_NAMES['catalog_query']` ("a catalog listing"), the lead's catalog query, a harness read; the lead's in-process toolkit call (`execute_data_catalog`) is gone, so no toolkit receipt is minted outside a worker's sandbox.
-- 2026-11-10 — Step 0b S5 follow-up 3: `receipt_call(carried=)` (flags the call's reads carry from the products they descend from: on every receipt it mints) beside `flags=` (its own); `CallReceipts.own_flags` (its own plus `failed` and a writer-mismatch `unverified`), what the runtime stamps on the call's products.
-- 2026-11-10 — S7 final follow-up (main ruling 2): manifest `reads: [<store>]` (`inputs.READS_KEY`), validated by `spec_problems` like `writes`.
-- 2026-11-11 — S12 (docs): the products paragraph names a store write as the result receipt's `writes` (from the store's records); it still called an obs-db write opt-out.
-- 2026-11-11 — (main) `RETIRED_STORE_ARGS` (`obs_db_root`) removed: a domain name in `src/` (domain-neutral ruling); a store location is still refused by the retired kind `store`, and a `path` argument resolving inside a store's folders is refused at call time (`store.records.store_location_problem`). Stale comments in `calls.py` reworded.
+Rulings in force:
+- 2026-09-24 — papers are cited by attribution with a locator, never text-matched.
+- 2026-09-25 — evidence is what the analysis produced (`is_evidence`, human ruling R7).
+- 2026-10-06 — a receipted file that changed on disk is alerted and still sent (human ruling).
+- 2026-10-26 — a reference may name a receipt the caller can open but not cite.
+- 2026-10-27 — the batch after run faraday-refs-20261026: value references, view global.
+- 2026-11-03 — the input validator binds what goes in (a `$ref` resolves only the caller's own
+  results); the copy refusal removed (ruling 1); a brief is informal, never a source (brief
+  parameters purged); a chosen value is stated through its call's argument only; one citing syntax.
+- 2026-11-04 — the `output` argument kind; a file or prefix output's manifest `default` names its
+  default file (main session); only declared products are minted; a returned figure is minted only
+  inside the call's folder (B3).
+- 2026-11-10 — no shim for the removed observation-path fill (human ruling); one record shape for the
+  catalog and the toolkit helper (coordinator); manifest `reads` (main ruling 2).
+- 2026-11-11 — no domain name in `src/` (domain-neutral ruling).

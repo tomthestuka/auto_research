@@ -15,7 +15,7 @@ import asyncio
 
 import pytest
 
-from auto_research.agents.roles import AgentRole
+from auto_research.units.unit import Unit
 from auto_research.models.types import ModelMessage, ModelResponse
 from auto_research.run_control import STOP_SENTINEL, RunControl
 
@@ -65,14 +65,16 @@ class _FakeModel:
 
 class _FakeTools:
     def tool_definitions(self):
-        return [{"name": "noop", "description": "", "input_schema": {"type": "object"}}]
+        return [{"name": "noop", "description": "", "input_schema": {"type": "object"}},
+                # Declared, so a loop that names it terminal is wired as production wires it.
+                {"name": "turn_end", "description": "", "input_schema": {"type": "object"}}]
 
     async def execute(self, name, args):  # pragma: no cover — not reached in these tests
         raise AssertionError("execute should not run")
 
 
-def _bare_role(model, run_control=None, agent_key=None) -> AgentRole:
-    inst = object.__new__(AgentRole)
+def _bare_role(model, run_control=None, agent_key=None) -> Unit:
+    inst = object.__new__(Unit)
     inst.role = "analyst_worker"
     inst.model = model
     inst.monitor = None
@@ -504,8 +506,8 @@ class _StoppedCoder:
 
         self.authoring_session = SimpleNamespace(
             drive_status="stopped",
-            _drive_result=None if error else "wrote the wrapper and its tests",
-            _drive_error=error,
+            has_unread_result=lambda: True,
+            drive_failed=error is not None,
             tool_spec=SimpleNamespace(proposed_tool_name=name),
         )
 

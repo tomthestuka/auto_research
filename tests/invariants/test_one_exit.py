@@ -320,15 +320,7 @@ def test_a_turn_that_ends_unfiled_yields_no_artifact_the_model_did_not_file(role
         assert '"status": "failed"' in shown
 
 
-#: Roles whose unfiled end leaves no record on the ledger today (found by running the cell).
-_UNRECORDED_TODAY = {"reviewer", "librarian", "lead"}
-
-
-@pytest.mark.parametrize("role", [
-    pytest.param(r, marks=pytest.mark.xfail(
-        r in _UNRECORDED_TODAY, strict=True,
-        reason="built in Phase 3 step 1: every unit records its unfiled end (§2b)"))
-    for r in ROLES])
+@pytest.mark.parametrize("role", ROLES)
 def test_every_units_unfiled_end_is_recorded(role, tmp_path):
     # §2b a loop that ends unfiled records an honest failure, for every role
     async def go():

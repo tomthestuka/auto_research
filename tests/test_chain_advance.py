@@ -28,7 +28,7 @@ from auto_research.provenance.store import ReceiptStore
 from auto_research.sandbox.merge_flow import build_authoring_session
 from auto_research.schemas import AnalysisTask, AnalystReport, ToolReviewVerdict
 from auto_research.schemas.toolspec import AnalystToolRequest
-from tests.chain_stub import stub_compactor
+from tests.chain_stub import stub_link_narrative
 from tests.test_lead_forms import GOOD_LINK
 from tests.test_merge_flow import _coder_member, _git, _git_out, _pass_gate, _toolkit_repo
 
@@ -148,7 +148,7 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     """The lead, its sessions and the co-lead, wired as for one cycle (``review_hook`` replaces
     the scripted co-lead verdicts; ``human`` answers the lead's texts to the human, on the run's
     channel). Returns (lead, model, built, queries, reviews, repo, store)."""
-    stub_compactor(monkeypatch)
+    stub_link_narrative(monkeypatch)
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     built: list = []      # (spec, session) per link opened
@@ -186,9 +186,11 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
     lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    # As `runtime.readonly_tools_for` wires it: each commit becomes a receipt of the lead's.
+    # As `runtime.readonly_tools_for` and `attach_lead_runtime` wire it: each commit becomes a
+    # receipt of the lead's, minted under the unit's store (its turn's tools mint there, C2).
     lead.tools.receipts = store = ReceiptStore(tmp_path / "receipts")
     lead.tools.receipt_source = "analyst_lead"
+    lead.receipts = store
     model.store = store
     if seat:  # the lead as the runtime seats it: its key and the run's store (`attach_lead_runtime`)
         lead.agent_key, lead.receipts = "analyst_lead", store

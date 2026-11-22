@@ -643,18 +643,7 @@ class ResponsesProvider:
                     },
                 ]
 
-        # B13: OpenAI's server-side compaction for an OpenAI member, once the prompt reaches
-        # `compaction_trigger_fraction` of its input limit — "context_management with
-        # compact_threshold"; the output then carries an encrypted `compaction` item, carried on
-        # `provider_parts` and appended to the next input as is
-        # (developers.openai.com/api/docs/guides/compaction). Probed live 2026-10-18 on
-        # tool-call-only turns, 5/5 (tests/test_live_openai_compaction.py).
-        compact = _compaction_threshold(vendor, config) if cache_prefix else None
-        if compact is not None:
-            request["extra_body"] = {
-                **request.get("extra_body", {}),
-                "context_management": [{"type": "compaction", "compact_threshold": compact}],
-            }
+        # Provider server compaction is off (B5b, user ruling 2026-11-19): the runtime compacts.
         response = await client.responses.create(**request)
 
         # ONE extraction pass: the response carries what it carries, and the caller reads the
@@ -837,19 +826,6 @@ def _figure_items(figure: FigureRef, plan: MediaPlan | None = None) -> list[dict
         text,
         {"type": "input_image", "image_url": f"data:{resolved.mime};base64,{resolved.b64()}"},
     ]
-
-
-def _compaction_threshold(vendor: "ResponsesVendor", config: RoleModelConfig) -> int | None:
-    """The compaction threshold for this member, or ``None`` when the vendor does not compact on
-    its side (``compaction_config().server_providers``) or the member's input limit is unknown."""
-    from auto_research.env import compaction_config
-    from auto_research.observability.costs import context_window_for
-
-    cfg = compaction_config()
-    if not cfg.enabled or vendor.name not in cfg.server_providers:
-        return None
-    window = context_window_for(config)
-    return int(window * cfg.trigger_fraction) if window else None
 
 
 def _to_responses_input(

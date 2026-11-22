@@ -669,11 +669,14 @@ def test_earlier_tests_that_all_skip_leave_the_recorder_nothing_to_judge(tmp_pat
 
 
 def test_earlier_tests_that_run_past_the_limit_fail_as_unfinished(tmp_path, analysis_env, monkeypatch):
-    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets: 15)
+    # The limit holds every run of this gate: it covers the change's own two jailed pytest runs under
+    # a loaded host (`-n 4`), and the earlier test sleeps far past it (step 4a: 15 s -> 6 s).
+    limit = 6
+    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets: limit)
     slow = {"demo_utils/tests/test_sleeps.py": "import time\n\n\ndef test_sleeps():\n    time.sleep(60)\n"}
     report = _gate(_repo(tmp_path, *_CLEAN_TOOL, base_files=slow))
     bad = [c for c in report.layer_b if c.name == "layer_b.regression" and not c.passed]
-    assert bad and "did not finish within 15s" in bad[0].detail and "fails with this change" not in bad[0].detail, bad
+    assert bad and f"did not finish within {limit}s" in bad[0].detail and "fails with this change" not in bad[0].detail, bad
 
 
 def test_earlier_tests_run_in_the_environment_their_package_names(tmp_path, monkeypatch):

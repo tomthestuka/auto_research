@@ -45,6 +45,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+# The thinking strip (ruling B6.5) is the harness's (Phase 3 step 1, B5); the replay uses it too.
+from auto_research.harness.context import THINKING_TYPES, strip_thinking  # noqa: F401
 from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
 from auto_research.schemas import DocumentRef, FigureRef
 
@@ -190,19 +192,22 @@ def document_entries(documents: Sequence[DocumentRef]) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------------------------
 
 
-def ledger_events(source: Any, actor: str, *, run_id: str | None = None) -> list[dict[str, Any]]:
+def ledger_events(source: Any, actor: str, *, run_id: str | None = None,
+                  until: int | None = None) -> list[dict[str, Any]]:
     """The actor's history-bearing ledger events, oldest first, as plain dicts.
 
     ``source`` is a ``RunMonitor`` (its JSONL file when it writes one; otherwise its in-memory
     events, which hold everything only at ``chatter=10``), a path to a ``monitor.jsonl``, or an
     iterable of event dicts. A JSONL line is parsed only when it names the actor, so a large
-    ledger is filtered before it is decoded.
+    ledger is filtered before it is decoded. ``until`` keeps the rows up to that ``sequence`` (a
+    replay reads the ledger as it stood at a point, never a later row).
     """
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is not None:
         rows = _from_jsonl(Path(path), actor)
         # A reused ledger file holds earlier runs too, whose handles name other stores' artifacts.
-        return [r for r in rows if run_id is None or r.get("run_id") == run_id]
+        return [r for r in rows if (run_id is None or r.get("run_id") == run_id)
+                and _before(r, until)]
     if hasattr(source, "events") and not isinstance(source, list | tuple):
         if getattr(source, "chatter", 10) < 10:
             raise HistoryError(
@@ -212,7 +217,13 @@ def ledger_events(source: Any, actor: str, *, run_id: str | None = None) -> list
         rows = [e.model_dump(mode="json") for e in source.events]
     else:
         rows = [dict(e) for e in source]
-    return [r for r in rows if r.get("actor") == actor and HISTORY_KEY in (r.get("data") or {})]
+    return [r for r in rows if r.get("actor") == actor and HISTORY_KEY in (r.get("data") or {})
+            and _before(r, until)]
+
+
+def _before(row: Mapping[str, Any], until: int | None) -> bool:
+    """Whether ``row`` was recorded at or before sequence ``until`` (``None``: every row)."""
+    return until is None or int(row.get("sequence") or 0) <= until
 
 
 #: How a human's text opens when a seat is shown it (``run_control.InboxEntry.render``).
@@ -231,7 +242,8 @@ def _human_words(rendered: str) -> str:
     return body.split("\n\nReceipts this text names", 1)[0]
 
 
-def human_exchange(source: Any, actor: str, *, run_id: str | None = None) -> list[tuple[str, str]]:
+def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
+                   until: int | None = None) -> list[tuple[str, str]]:
     """The actor's exchange with the human, oldest first, read from the run's ledger (C4, C4b):
     what it sent the human (``channel.message`` to ``human``, ``("to", text)``) and every human
     text it was shown — a reply, a ``/steer``, a message (the ``<role>.<action>.<kind>`` record of
@@ -249,7 +261,7 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None) -> lis
                 row = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if run_id is not None and row.get("run_id") != run_id:
+            if (run_id is not None and row.get("run_id") != run_id) or not _before(row, until):
                 continue
             data = row.get("data") or {}
             event = str(row.get("event") or "")
@@ -262,9 +274,11 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None) -> lis
     return out
 
 
-def chain_states(source: Any, actor: str, *, run_id: str | None = None) -> list[str]:
+def chain_states(source: Any, actor: str, *, run_id: str | None = None,
+                 until: int | None = None) -> list[str]:
     """The lead's chain lines of its earlier cycles, as each cycle recorded them when it ended
-    (``analyst.lead.chain_state``), oldest first (C4b)."""
+    (``analyst.lead.chain_state``), oldest first (C4b); ``until`` bounds the rows read (a replay
+    point never sees a later cycle)."""
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is None or not Path(path).is_file():
         return []
@@ -278,6 +292,8 @@ def chain_states(source: Any, actor: str, *, run_id: str | None = None) -> list[
             except json.JSONDecodeError:
                 continue
             if row.get("actor") != actor or (run_id is not None and row.get("run_id") != run_id):
+                continue
+            if not _before(row, until):
                 continue
             lines.extend(str(x) for x in (row.get("data") or {}).get("lines") or ())
     return lines
@@ -301,6 +317,121 @@ def _from_jsonl(path: Path, actor: str) -> list[dict[str, Any]]:
             if row.get("actor") == actor and HISTORY_KEY in (row.get("data") or {}):
                 out.append(row)
     return out
+
+
+# --------------------------------------------------------------------------------------------
+# Where a turn sits in the run: its pass and round (B5c)
+# --------------------------------------------------------------------------------------------
+
+#: The graph rows that open a pass, by the team they open it for.
+PASS_EVENTS = {"reviewer.review.start": "reviewer", "librarian.literature.start": "librarian",
+               "analyst.consensus.start": "analysts"}
+#: The rows that open another round of the analysts' pass: the lead sending the analysts back
+#: (a debate round), and the analysts rerun after a commit (the chain resumed).
+ROUND_EVENTS = ("analyst.lead.convergence", "analyst.tool.chain_resume")
+
+
+def team_of(actor: str) -> str | None:
+    """The team whose passes a seat's turns follow: ``reviewer``, ``librarian`` or ``analysts``."""
+    if actor.startswith("reviewer"):
+        return "reviewer"
+    if actor.startswith("librarian"):
+        return "librarian"
+    if actor.startswith("analyst"):
+        return "analysts"
+    return None
+
+
+def place_label(place: Mapping[str, Any]) -> str:
+    """A turn's tag, ``r{pass}.{round}`` for the analysts, ``r{pass}`` for a seat whose passes
+    have no rounds, ``r{seat turn}`` where no pass was recorded; ``~`` before an inferred one."""
+    if place.get("pass"):
+        label = f"r{place['pass']}" + (f".{place['round']}" if place.get("round") else "")
+    else:
+        label = f"r{place.get('seat_turn') or '?'}"
+    return ("~" if place.get("inferred") else "") + label
+
+
+def local_zone() -> dict[str, str]:
+    """This process's local time zone, as a turn start records it (``tz`` name, ``utc_offset``)."""
+    import time as _time
+
+    return {"tz": _time.strftime("%Z"), "utc_offset": _time.strftime("%z")}
+
+
+def _all_rows(source: Any, *, run_id: str | None = None, until: int | None = None,
+              needles: Sequence[str] = ()) -> Iterable[dict[str, Any]]:
+    """Every ledger row of ``source`` (a monitor, a path, rows), oldest first; with ``needles``, only
+    the JSONL lines holding one of them are parsed."""
+    path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
+    if path is not None:
+        if not Path(path).is_file():
+            return
+        with Path(path).open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if needles and not any(n in line for n in needles):
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (run_id is None or row.get("run_id") == run_id) and _before(row, until):
+                    yield row
+        return
+    if hasattr(source, "events") and not isinstance(source, list | tuple):
+        rows = [e.model_dump(mode="json") for e in source.events]
+    else:
+        rows = [dict(e) for e in source or ()]
+    for row in rows:
+        if (run_id is None or row.get("run_id") == run_id) and _before(row, until):
+            yield row
+
+
+def turn_places(source: Any, actor: str, *, run_id: str | None = None,
+                until: int | None = None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """``(each turn of actor's place, its place now)``. A turn start that recorded its place
+    (``pass``, ``round``, ``seat_turn``, ``resume_of``, ``tz``; B5c) keeps it; an older one is
+    inferred from the graph rows before it (each pass opening row of its team, each further debate
+    round) and marked ``inferred``. A resume takes the place of the turn it continues. The place now
+    is the one a turn starting after the rows read takes (never inferred). A round of the
+    analysts' pass is a debate round, and each rerun after a commit opens one too."""
+    team = team_of(actor)
+    passes, rounds, seat_turns = 0, 0, 0
+    places: dict[str, dict[str, Any]] = {}
+    needles = [f'"{e}"' for e in (*PASS_EVENTS, *ROUND_EVENTS)] + ['"turn_start"']
+    for row in _all_rows(source, run_id=run_id, until=until, needles=needles):
+        event = str(row.get("event") or "")
+        if PASS_EVENTS.get(event) == team and team is not None:
+            passes, rounds = passes + 1, 1
+            continue
+        if event in ROUND_EVENTS and team == "analysts":
+            rounds += 1
+            continue
+        part = (row.get("data") or {}).get(HISTORY_KEY) or {}
+        if row.get("actor") != actor or part.get("part") != "turn_start":
+            continue
+        turn_id = str(part.get("turn") or "")
+        if part.get("pass") is not None or part.get("seat_turn") is not None:
+            places[turn_id] = {k: part.get(k) for k in
+                               ("pass", "round", "seat_turn", "resume_of", "tz", "utc_offset")}
+            places[turn_id]["started_at"] = row.get("created_at")
+            if part.get("resume_of") is None:
+                seat_turns = max(seat_turns, int(part.get("seat_turn") or 0))
+            continue
+        resumed = event.endswith(".resume.turn_start")
+        through = (part.get("base") or {}).get("through") if resumed else None
+        if through in places:
+            place = {**places[through], "resume_of": through}
+        else:
+            if not resumed:
+                seat_turns += 1
+            place = {"pass": passes or None, "round": rounds if team == "analysts" and passes else None,
+                     "seat_turn": seat_turns, "resume_of": through, "inferred": True}
+        place["started_at"] = row.get("created_at")
+        places[turn_id] = place
+    now = {"pass": passes or None, "round": rounds if team == "analysts" and passes else None,
+           "seat_turn": seat_turns + 1}
+    return places, now
 
 
 # --------------------------------------------------------------------------------------------
@@ -413,7 +544,7 @@ def _index_part(part: ToolResultPart, call: Any, figures: Mapping[str, str]) -> 
 TRANSCRIPT_MARK = "[Your earlier turns in this session, as a record."
 
 
-#: How a condensed transcript's first line reads (``AgentRole._condensed_transcript``).
+#: How a condensed transcript's first line reads (``harness.context.condense_transcript``).
 CONDENSED_NOTE = "The earlier turns were condensed into the summary below.]"
 
 
@@ -568,25 +699,6 @@ def rebuild(events: Iterable[Mapping[str, Any]]) -> dict[str, Turn]:
     return turns
 
 
-#: Provider part types that carry a model's thinking (Anthropic blocks).
-THINKING_TYPES = frozenset({"thinking", "redacted_thinking"})
-
-
-def strip_thinking(messages: Sequence[Any]) -> list:
-    """The conversation with every assistant turn's thinking blocks removed (ruling B6.5)."""
-    out: list = []
-    for message in messages:
-        if isinstance(message, ModelResponse) and any(
-            isinstance(p, dict) and p.get("type") in THINKING_TYPES for p in message.provider_parts
-        ):
-            message = message.model_copy(update={"provider_parts": [
-                p for p in message.provider_parts
-                if not (isinstance(p, dict) and p.get("type") in THINKING_TYPES)
-            ]})
-        out.append(message)
-    return out
-
-
 def _loads(text: Any) -> Any:
     return _unplain(json.loads(text)) if text else []
 
@@ -654,8 +766,10 @@ __all__ = [
     "latest_turn",
     "ledger_events",
     "new_turn_id",
+    "place_label",
     "rebuild",
     "transcript",
     "turn_figure_sets",
+    "turn_places",
     "turns_for",
 ]

@@ -1,0 +1,229 @@
+# `auto_research.units` — unit definitions
+
+## Purpose
+Phase 3 makes every graph role one unit, configured per instance (CLAUDE.md §9). A **definition**
+is the data that configures one: one YAML file per definition, `config/units/<name>.yaml`
+(§9.11 q1, ruled 2026-11-18). This package loads the definitions and resolves every name they hold
+against today's code and configuration, and holds the unit itself (`units/unit.py`, step 1 C2):
+the four graph role classes (`agents.roles`) are thin subclasses of `Unit`, each configured by its
+definition.
+
+## Architecture
+- **One model, data only.** `schemas.unit.UnitDefinition` (Pydantic v2, `extra="forbid"`, frozen,
+  every field required but `source`) checks the shape. Every choice is a name. The model imports only pydantic,
+  so `auto_research.schemas` stays a leaf; its JSON Schema is what the agent map's forms use (step 6b).
+- **Names resolve in the loader.** `units.definitions` holds one registry per kind of name, each
+  entry importing today's object from where it lives (validators from `agents.react`,
+  `agents.reviewer_tools`, `agents.librarian_tools`; report types and their surfaces; tool names;
+  the cap readers in `agents.roles`). The model registry role and the prompt file are checked
+  against `models.yaml` and `prompts/`, the toolkits against the bound toolkit contract
+  (`toolkit_contract.toolkits()`, C3). A name that
+  does not resolve fails the load with a `DefinitionError` naming the file and the field.
+- **Configuration directory.** Definitions are read from `units/` in the configuration directory
+  (`config_paths.config_dir()`, so `AUTO_RESEARCH_CONFIG_DIR` moves them with every other file).
+- **A field exists only where two of today's roles differ, plus identity** (CLAUDE.md §1). Each
+  field and the roles that justify it (`model`, `prompt` and `report` are load-bearing since C3:
+  the unit runs on them):
+
+| Field | Type | Today's values differ between |
+|---|---|---|
+| `name` | identifier, = file stem | identity: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead` (each matches its model role, prompt file and channel address) |
+| `source` | receipt handle prefix, optional | identity (user ruling 2026-11-19): reviewer `rev`, librarian_io `lib`; absent, the instance's name (`analyst_worker_<n>`, `analyst_lead`) |
+| `model` | `models.yaml` role | every role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`) |
+| `prompt` | file in `prompts/` (a unit role's) | every role (`conventions.md` is loaded before each) |
+| `report` | report kind name | every role; worker `worker_report` vs lead `lead_report`: one class (`AnalystReport`), different `prose_fields` and `status` values (§7) |
+| `validators` | names, ≥1, in order | every role; reviewer and lead also run `turn_brief_problems` (their read-only report surface), worker and librarian do not |
+| `tool_sets` | names | reviewer `[read_file, list_dir, web, papers]` vs librarian `[literature]` vs lead `[read_file, list_dir, web, catalog]` vs worker `[read_file, web]` |
+| `execution` | strict bool | worker `true` (REPL + the builtin shell server's `bash_exec` and `list_dir`) vs the other three `false` |
+| `toolkits` | `toolkits:` names | worker `[research_toolkit]` vs the other three `[]` |
+| `coding_pipeline` | strict bool | lead `true` vs the other three `false` |
+| `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the other three `react_loop_cap` |
+
+  Left out because no two roles differ today: the absolute cap and the grace window (same keys for
+  all four), the report and channel tools (every unit has them). Left out by scope: reach, spawn
+  grants for child units, environments per unit (steps 3 and 5); a definition naming one is refused.
+- **Caps by reference** (C1 decision; C2 keeps the reference as the definition's form). A definition
+  names the `orchestration.yaml` key; the value stays in `orchestration.yaml`, read by the same
+  function production calls (`CAP_KEYS[key]()`: `roles._react_loop_cap`,
+  `roles._librarian_react_loop_cap`, the latter keeping its fallback to `react_loop_cap`), looked up
+  on `agents.roles` at each call. A number copied into the definition beside the config key would be
+  a second source kept equal only by a check; a reference has one source.
+- **Tool sets are tool names for now.** `TOOL_SETS` maps each set to the tool names it declares; a
+  set groups in-process tools of one implementation (the librarian's `read_paper`, `web_fetch`,
+  `text_search` are its own provider's, so they form `literature`). `execution: true` brings
+  `EXECUTION_TOOLS` under the names the model is offered: the builtin shell server's `bash_exec` and
+  `list_dir` (`mcp_builtin_bash_exec`, `mcp_builtin_list_dir`, run jailed) and the REPL's `list_env`,
+  `use_env`. So the worker lists folders through its backend and names only `read_file` in-process,
+  which is why `read_file` and `list_dir` are separate sets. `coding_pipeline: true` brings
+  `CODING_PIPELINE_TOOLS`; two sources declaring one tool name fail the load. The tools behind the
+  names are today's providers, configured per turn from the definition (ruling Q2 (a), 2026-11-21);
+  a unit's granted names are checked at each fresh turn's start (`Unit.check_granted`).
+- **Validators, one call shape** (C2). Each name maps to a `Validator(function, call)`: `function`
+  is today's object (its own signature) and `call(turn)` runs it on a `UnitTurn` (the turn's report
+  workspace, the lead's cycle, the reviewer's lookup, budgets and render, `viewable`), reading the
+  function through this module's names at call time. `Unit.validate` runs the definition's list in
+  order and concatenates; `turn_end` runs it in place of the provider kind's
+  (`guard.report.compose(validator=)`).
+
+### The unit (`units/unit.py`, C2)
+
+```
+ graph node / debate / router            reviewer.review · librarian.research · worker.analyze · lead.run_cycle · seat.resume
+   ▼
+ role class (thin Unit subclass)         the turn's task (Unit.seed), report workspace, in-process source; reads the report back
+   ▼
+ Unit.run_turn(TurnTask)                 definition → caps (CAP_KEYS), free tools (Unit.free_tools), turn_end terminal,
+   │                                     validator chain (Unit.validate); granted names checked (Unit.check_granted)
+   ▼
+ Unit._react → AgentRole._react_loop     report tools (guard.report) + quick channel (guard.channel) on harness.loop
+```
+
+- **No provider mutation.** A turn's source is built for that turn, with its fields as constructor
+  arguments: `Unit.read_only_source(**turn)` (the reviewer, the lead) is the configured
+  `ReadOnlyToolProvider`'s `for_turn` with the definition's sets (`papers` → `text_search`, `web`,
+  `catalog`; never `open_paper`), minting under the unit's store and source;
+  `Unit.execution_source(**turn)` (the worker) is a `SandboxToolProvider` over the unit's registry and
+  sandbox; the librarian builds its own `LibrarianToolProvider` under `Unit.source`. A kept turn holds
+  its own source and validator, so a resume reinstalls nothing.
+- **The seat machinery** moved from `AgentRole` onto `Unit`: the quick channel (`_react`), the kept
+  turn (`has_kept_turn`, `resume`, `_resume_kept`, `_kept_turn_rebuild`), one turn at a time, the
+  wake (`_requeue_unread`), `ensure_run_control`, `_viewable_by_message`, `_history_seed`,
+  `_task_figures`. `AgentRole` stays the bare loop host of the co-lead and the status monitor.
+- **The execution backend** (`sandbox`, `registry`, `store_records`, `is_alive`) is a `Unit`
+  attribute, set by the runtime on a unit with `execution: true`; a worker without one refuses its
+  turn (ruling Q3, 2026-11-21).
+- **Import plan.** `agents.roles` imports `units.unit` after `AgentRole` and `TurnOutcome` exist
+  (`# noqa: E402`); `units.unit` reads those at the top and the rest of `agents`, `guard` and
+  `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
+  longer imports `agents.roles`. `tests/test_unit.py` imports each module of the cycle cold.
+
+## Interfaces / Contracts
+- `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
+  (default `units_dir()`), keyed by name. Raises `DefinitionError` for an empty folder or any file
+  that fails; the message starts with the file's path and names each failing field
+  (`validators: unknown name 'x' (known: …)`, `reach: Extra inputs are not permitted`,
+  `caps: Field required`). The declared toolkits are the bound toolkit contract's
+  (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit.
+- `load_definition(path) -> UnitDefinition`: one file, same checks.
+- `check_unit_definitions()`: the launch preflight item `unit_definitions` (after the toolkit
+  contract): `load_definitions()` and a definition for each graph role, else `DefinitionError`.
+  Each seat's wiring seam (`graph.runtime.bind_definition`, called by every `attach_*`) loads its
+  definition too, so a bad definition fails at launch, never at a seat's first turn.
+- `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
+  false`, every field required but `source`). Name membership is the loader's, not the schema's.
+- Invariants: a definition's `name` equals its file stem; `toolkits` non-empty requires
+  `execution: true` (§9.6: a toolkit's tools run in the unit's backend); `validators` holds at least
+  one name.
+- `Unit` (`units/unit.py`), subclassed by `agents.roles.{ReviewerAgent, LibrarianIOAgent,
+  AnalystWorkerAgent, AnalystLeadAgent}`:
+  - `definition_name` (class attribute; the file stem), `definition` (loaded at first use from
+    `units_dir()`, or set by the caller), `source` (the definition's `source`, else the instance's
+    `agent_key`, else its role);
+  - what the unit runs on comes from its definition (C3): with no `model` given, the members of the
+    definition's `model` role (`_model_role`); with no `prompt`, its `prompt` file after the
+    conventions (`_default_prompt`, `load_prompt(UNIT_PROMPTS[prompt])`); `report_kind` =
+    `REPORTS[definition.report]`, whose class, fields and statuses every report workspace takes;
+  - `run_turn(TurnTask) -> TurnEnd` — one fresh turn; raises `RuntimeError` before any model call
+    when the source declares a tool the definition does not grant; the budget's honest failure
+    (`ReactBudgetExhausted`) and contained failures (`UnitTurnFailed`) propagate as from the loop;
+  - `seed(history, payload) -> list`, `read_only_source(**turn)`, `execution_source(**turn)`,
+    `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[str]`,
+    `granted_tools(source) -> frozenset[str]`, `check_granted(source)`;
+  - the seat machinery listed under Architecture.
+- `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None)` — what the
+  validators read. `TurnTask(action, messages, base, source, checks, images=(), task_receipt=None,
+  share_messages=False, turn_id=None)` — one fresh turn. `TurnEnd(filed, messages, figures,
+  documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
+
+## Residuals (accepted)
+- A validator name listed twice in one definition is accepted and would run twice.
+- Only `*.yaml` files are read; a `*.yml` definition is ignored.
+- Configuration faults outside the definition (`models.yaml` missing a required role, an invalid
+  `toolkits:` block) raise their own errors, not `DefinitionError`.
+- `check_granted` covers only the turn's in-process source; the report and channel tools are composed
+  beside it and are granted to every unit.
+- The toolkit grant is all-or-nothing until step 2: with `toolkits` declared, every tool the
+  registry declares is granted (one toolkit serves a run today, step 0a).
+- A validator is not matched to its report kind at load (e.g. `lead_turn_problems` beside
+  `worker_report`).
+- `ReadOnlyToolProvider.for_turn` builds a new `PathGuard` (reading the allow-list) for each turn.
+- `read_only_source` mints under the unit's `receipts`, not the configured provider's; a lead wired
+  without `receipts` mints nothing in its turn (`attach_lead_runtime` sets both to the run's store).
+- Two spellings of `rev`/`lib` remain: the definition's `source`, and `REVIEWER_SOURCE` inside
+  `reviewer_turn_problems` / `LIBRARIAN_SOURCE` as `LibrarianToolProvider`'s default. The units pass
+  `Unit.source` wherever a role passed the constant; equality is pinned by
+  `tests/test_unit_definitions.py`.
+- A role files only its own report class (`Unit.report_models`: reviewer `ReviewerReport`,
+  librarian `LiteratureReport`, worker and lead `AnalystReport`); a worker may file the lead's surface
+  and back, the two kinds sharing one class.
+- Two definitions declaring the same `source` are not refused; their units would mint into one handle
+  namespace.
+- `role` (the class attribute) still names the ledger's event prefix and team; it equals the
+  definition's `model` and `name` for the four roles today.
+
+## Open items for later steps
+- The lead's pipeline target cannot be written down yet: `coding_pipeline: true` with `toolkits: []`,
+  while §9.5 says a pipeline targets a toolkit the unit declares and declaring one requires
+  `execution`. Step 6 decides.
+
+## Rulings
+- **Identity** (user, 2026-11-19, option A): the librarian's definition is `librarian_io`, matching its
+  model role, prompt file and channel address. A unit's receipt source is the optional `source`
+  field, by default the instance's name; the reviewer keeps `rev` and librarian_io `lib`. This
+  replaces CLAUDE.md §9.4's "name = receipt source" with "source, by default the instance name"
+  (carried into CLAUDE.md by its pending rewrite).
+
+## Dependencies
+- Internal: `schemas.unit`, `schemas` (report classes), `sandbox.registry` (served tool names), `agents.react`, `agents.reviewer_tools`,
+  `agents.librarian_tools`, `agents.paper_tools`, `agents.report_edit`, `agents.prompts`,
+  `agents.roles` (cap readers), `config_paths`, `models.registry`, `toolkit_contract`.
+- External: `pydantic>=2`, `PyYAML`.
+- Used by: `agents.roles` (the four graph roles subclass `Unit`), `tests/test_unit_definitions.py`,
+  `tests/test_unit.py`; the agent map (step 6b).
+
+## Dictionary-level reference
+- `UnitDefinition` / `UnitCaps` — re-exported from `schemas.unit` (see `schemas/DOCS.md`).
+- `DefinitionError(ValueError)` — a definition file that does not load.
+- `units_dir() -> Path` — `config_dir() / "units"`.
+- `load_definition(path) -> UnitDefinition`; `load_definitions(directory=None) -> dict[str, UnitDefinition]`.
+- `definition_json_schema() -> dict`.
+- `ReportKind(model, fields, status_values)` — a report a unit files: its class, the `prose_fields`
+  and `status` values the role hands its report workspace today. The edit tools build their blocks
+  from these (`react.report_blocks`): an analyst report also gets its `figures` block
+  (`cited_figures`), and the blocks follow the report document's order, not this tuple's.
+- `REPORTS` — `reviewer_report` (`ReviewerReport`, `REVIEWER_REPORT_FIELDS`, no status),
+  `literature_report` (`LiteratureReport`, the fields of `LIBRARIAN_BLOCKS`, `succeeded | failed`),
+  `worker_report` (`AnalystReport`, `WORKER_REPORT_FIELDS`, `WORKER_STATUS_VALUES`), `lead_report`
+  (`AnalystReport`, `LEAD_REPORT_FIELDS`, `LEAD_STATUS_VALUES`).
+- `Validator(function, call)` — a named validator: today's function and its `call(UnitTurn)`.
+- `VALIDATORS` — `reviewer_turn_problems`, `librarian_turn_problems`
+  (`LibrarianToolProvider.turn_problems`), `worker_report_problems`, `lead_turn_problems`,
+  `turn_brief_problems`, each a `Validator`.
+- `TOOL_SETS` — `read_file` (`read_file`), `list_dir` (`list_dir`), `web` (`web_search`, `web_fetch`), `papers`
+  (`text_search`, `read_paper`), `literature` (`search_literature`, `read_paper`, `web_fetch`,
+  `text_search`), `catalog` (`catalog_query`).
+- `EXECUTION_TOOLS` — `mcp_builtin_bash_exec`, `mcp_builtin_list_dir` (the registry's served names of
+  `mcp.builtin.bash_exec` / `mcp.builtin.list_dir`), `list_env`, `use_env`.
+- `CODING_PIPELINE_TOOLS` — `author_chain`, `submit_for_review`, `respond_to_review`.
+- `CAP_KEYS` — `react_loop_cap` → `roles._react_loop_cap`, `librarian_react_loop_cap` →
+  `roles._librarian_react_loop_cap`.
+- `UNIT_PROMPTS` — a unit prompt file to its prompt role (`agents.prompts.UNIT_ROLES`).
+- `definition_of(name) -> UnitDefinition` — one definition by name from `units_dir()` (`Unit.definition`,
+  `graph.runtime.default_workers`).
+- `check_unit_definitions()` — the preflight item (Interfaces).
+- On `Unit`: `report_models` (class attribute: the report classes the role files) and
+  `report_problem(definition) -> str | None` (a definition naming another report class; the
+  `definition` setter raises it as `DefinitionError`).
+
+## Changelog
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-11-19 — Phase 3 step 1 C1: package created; `UnitDefinition` (`schemas/unit.py`), the four
+  definitions under `config/units/`, the name registries, caps by reference to their
+  `orchestration.yaml` key, `load_definitions`, `definition_json_schema`; the worker's `list_dir`
+  comes with `execution`. Identity ruling (user, option A): `librarian_io`, optional `source`.
+- 2026-11-21 — C2: the unit (`units/unit.py`) and the four roles as thin subclasses (rulings Q1 (a),
+  Q2 (a), Q3); `Validator(function, call)`; preflight `unit_definitions` and the wiring-time load
+  (`graph.runtime.bind_definition`).
+- 2026-11-21 — C3: the definition's `model`, `prompt` and `report` are what the unit runs on;
+  toolkit names from the bound contract; each role's report class checked at load and at launch
+  (`report_models`, `report_problem`); `definition_of`.

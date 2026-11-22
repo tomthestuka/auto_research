@@ -45,16 +45,12 @@ TOOL = f"{fixture.TOOLKIT_NAME}.{fixture.PKG_NAME}.{fixture.TOOL_NAME}"
 BUCKET = "alpha"
 SYNTHETIC = "gamma"
 KIND = "table"
+#: A claim lease that runs out within the test, and the wait that outlasts it (the catalog judges a
+#: lease on the wall clock, ``clock_timestamp``; commit and fail do not check it).
+SHORT_LEASE, LEASE_WAIT_S = "200 milliseconds", 0.3
 
 
-def _free_ports(n: int) -> list[int]:
-    sockets = [socket.socket() for _ in range(n)]
-    for s in sockets:
-        s.bind(("127.0.0.1", 0))
-    ports = [s.getsockname()[1] for s in sockets]
-    for s in sockets:
-        s.close()
-    return ports
+from tests.ports import free_ports as _free_ports  # noqa: E402 — collision-free across xdist workers
 
 
 @dataclass
@@ -329,10 +325,10 @@ def test_a_second_version_with_other_bytes_at_a_recorded_key_is_nondeterministic
 def test_a_complete_orphan_of_an_expired_claim_is_adopted_then_verified(env):
     async def go():
         async with Producer(env) as w:
-            h = await w.claim(_subject(), lease="1 second")
+            h = await w.claim(_subject(), lease=SHORT_LEASE)
             obj = w.put(h, b"orphaned output")
             done = w.finish(h, [obj])
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         report = await reconcile.reconcile(env.store, run="t-sweep")
         assert h in report.adopted and h in report.verified
         assert h in [p["recipe_hash"] for p in report.promoted]  # an adopted product has its bucket
@@ -349,7 +345,7 @@ def test_a_complete_orphan_of_an_expired_claim_is_adopted_then_verified(env):
 def test_an_incomplete_or_failed_production_is_never_adopted(env, stopped):
     async def go():
         async with Producer(env) as w:
-            h = await w.claim(_subject(), lease="1 second")
+            h = await w.claim(_subject(), lease=SHORT_LEASE)
             obj = w.put(h, b"first of two outputs")
             if stopped == "with a recipe file listing more":
                 ghost = {**obj, "key": obj["key"] + ".second", "version_id": "never-stored"}
@@ -357,7 +353,7 @@ def test_an_incomplete_or_failed_production_is_never_adopted(env, stopped):
             elif stopped == "and then failed it":
                 w.finish(h, [obj])
                 await w.fail(h, "the tool crashed after its uploads")
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         report = await reconcile.reconcile(env.store, run="t-sweep")
         assert h not in report.adopted
         reasons = [f.detail["reason"] for f in _flags(report, h, "orphan")]
@@ -374,11 +370,11 @@ def test_a_takeover_writes_its_own_folder_and_the_abandoned_one_stays_flagged(en
     async def go():
         subject = _subject()
         async with Producer(env, "wa") as a, Producer(env, "wb") as b:
-            h = await a.claim(subject, lease="1 second")
+            h = await a.claim(subject, lease=SHORT_LEASE)
             first = a.put(h, b"first production")
             a.finish(h, [first])  # complete, but its lease ran out before the commit
-            await asyncio.sleep(1.2)
-            h2 = await b.claim(subject, lease="1 second" if second == "abandons complete" else "1 hour")
+            await asyncio.sleep(LEASE_WAIT_S)
+            h2 = await b.claim(subject, lease=SHORT_LEASE if second == "abandons complete" else "1 hour")
             assert h2 == h and b.claims[h]["generation"] == 2
             mine = b.put(h, b"second production")  # its own folder: no create-once key meets a's
             assert mine["key"].split("/")[-2] == f"{h[:8]}.2" and first["key"].split("/")[-2] == h[:8]
@@ -386,7 +382,7 @@ def test_a_takeover_writes_its_own_folder_and_the_abandoned_one_stays_flagged(en
             if second == "commits":
                 await b.commit(h, [mine, done])
             else:
-                await asyncio.sleep(1.2)
+                await asyncio.sleep(LEASE_WAIT_S)
         report = await reconcile.reconcile(env.store, run="t-takeover")
         assert h in report.verified and (h in report.adopted) == (second == "abandons complete")
         async with await env.admin() as conn:
@@ -411,10 +407,10 @@ def test_an_upload_under_a_live_claim_is_pending(env):
 def test_orphans_whose_metadata_does_not_match_a_claim_are_flagged_once(env):
     async def go():
         async with Producer(env) as w:
-            h = await w.claim(_subject(), lease="1 second")
+            h = await w.claim(_subject(), lease=SHORT_LEASE)
             obj = w.put(h, b"someone else's", meta={reconcile.META_PRODUCER: "another_agent"})
             w.finish(h, [obj], )
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         stray = env.s3().put_object(Bucket=BUCKET, Key=f"stray/{uuid.uuid4().hex}", Body=b"no metadata")
         first = await reconcile.reconcile(env.store, run="t-sweep")
         mine = [f for f in _flags(first, h, "orphan") if f.detail["version_id"] == obj["version_id"]]
@@ -891,13 +887,13 @@ def test_an_owner_restarting_after_expiry_is_a_new_generation_and_its_old_files_
     async def go():
         async with Producer(env) as w:
             subject = _subject()
-            h = await w.claim(subject, lease="1 second")
+            h = await w.claim(subject, lease=SHORT_LEASE)
             old = w.put(h, b"first attempt")
             w.finish(h, [old])  # complete, but not committed before the lease ran out
-            await asyncio.sleep(1.2)
-            await w.claim(subject, lease="1 second")  # the same owner starts over: generation 2
+            await asyncio.sleep(LEASE_WAIT_S)
+            await w.claim(subject, lease=SHORT_LEASE)  # the same owner starts over: generation 2
             assert w.claims[h]["generation"] == 2
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         report = await reconcile.reconcile(env.store, run="t-restart")
         assert h not in report.adopted
         reasons = [f.detail["reason"] for f in _flags(report, h, "orphan")]
@@ -910,7 +906,7 @@ def test_an_owner_restarting_after_expiry_is_a_new_generation_and_its_old_files_
 def test_a_recipe_file_that_does_not_vouch_for_its_production_adopts_nothing(env, fault):
     async def go():
         async with Producer(env) as w:
-            h = await w.claim(_subject(), lease="1 second")
+            h = await w.claim(_subject(), lease=SHORT_LEASE)
             obj = w.put(h, b"an output")
             if fault == "a listed size the version does not have":
                 w.finish(h, [obj], listed=[{**obj, "size": obj["size"] + 1}])
@@ -921,7 +917,7 @@ def test_a_recipe_file_that_does_not_vouch_for_its_production_adopts_nothing(env
                 meta = ({reconcile.META_SHA256: "3" * 64} if fault == "its own sha256 metadata wrong"
                         else {reconcile.META_TOOLKIT_COMMIT: None})
                 w.put(h, body.model_dump_json().encode(), name=reconcile.RECIPE_FILE, meta=meta)
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         report = await reconcile.reconcile(env.store, run="t-recipe")
         assert h not in report.adopted and _flags(report, h, "orphan")
         expected = {"a listed size the version does not have": "a size or sha256 the version does not carry",
@@ -934,10 +930,10 @@ def test_a_recipe_file_that_does_not_vouch_for_its_production_adopts_nothing(env
 def test_two_reconcilers_adopting_at_once_leave_no_refusal_behind(env):
     async def go():
         async with Producer(env) as w:
-            h = await w.claim(_subject(), lease="1 second")
+            h = await w.claim(_subject(), lease=SHORT_LEASE)
             obj = w.put(h, b"adopted once")
             w.finish(h, [obj])
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         first, second = await asyncio.gather(reconcile.reconcile(env.store, run="t-twin-a"),
                                               reconcile.reconcile(env.store, run="t-twin-b"))
         assert (h in first.adopted) != (h in second.adopted)
@@ -966,10 +962,10 @@ def test_the_runtime_passes_the_reconcilers_own_least_privilege_keys(env):
 
         subject = _subject()
         async with Producer(env) as w:
-            h = await w.claim(subject, lease="1 second")
+            h = await w.claim(subject, lease=SHORT_LEASE)
             obj = w.put(h, b"adopted with reader keys")
             w.finish(h, [obj])
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(LEASE_WAIT_S)
         credentials = await keys.issue(env.store, "reconciler", "reconciler", "t-keys")
         try:
             async with await psycopg.AsyncConnection.connect(credentials.dsn(), autocommit=True) as conn:

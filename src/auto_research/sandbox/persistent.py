@@ -358,6 +358,14 @@ class PersistentSandbox:
         command = [python_exec, "-c", _REPL_SCRIPT]
         readonly: tuple[str, ...] = (
             (str(self.environment.prefix), *(str(f) for f in owned)) if self.environment.owner == "pipeline" else ())
+        # The environment's own modules, compiled once per fingerprint by the runtime
+        # (`envs.bytecode_cache`); the whole cache root read-only.
+        from auto_research.env import runtime_data_dir
+        from auto_research.sandbox.envs import bytecode_cache
+
+        cache = await asyncio.to_thread(bytecode_cache, self.environment, runtime_data_dir() / "pycache")
+        if cache:
+            readonly += (str(cache.parent),)
         if pipeline:
             import shlex
 
@@ -382,10 +390,12 @@ class PersistentSandbox:
 
         # A pipeline environment's launcher puts the kept part back after the activation (alone).
         env, _ = private_folders(env, private_variables(), at="/tmp", create=self._private_tmp, alone=pipeline)
-        # Bytecode in this REPL's own private /tmp: the toolkit's `__pycache__` (git-ignored, so
-        # never judged) is never read — a planted `.pyc` matching its source cannot replace
-        # reviewed code.
-        env["PYTHONPYCACHEPREFIX"] = "/tmp/ar-pycache"
+        # Bytecode from the read-only cache, which holds only the environment's own files: the
+        # toolkit's `__pycache__` (git-ignored, so never judged) is never read — a planted `.pyc`
+        # matching its source cannot replace reviewed code — and toolkit code compiles in memory (a
+        # write the read-only folder refuses is skipped by Python). Without a cache, this REPL's
+        # private /tmp, as before.
+        env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else "/tmp/ar-pycache"
         # The environment state this REPL booted on (taken above): a call after it changes
         # restarts it first (env plan B2a); its receipts stamp it only once its lock is on disk.
         self.booted_lock_written = await asyncio.to_thread(self._lock_booted)

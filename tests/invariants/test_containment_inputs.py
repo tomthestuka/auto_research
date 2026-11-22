@@ -88,10 +88,14 @@ def test_a_transient_provider_error_is_retried_and_the_turn_files(role, tmp_path
     assert not result.outcome.recorded and not result.outcome.failed
 
 
-def _cancelled_while_calling_a_tool(sent):
-    """The run task is cancelled (``/stop``) while the model's tool call runs: the next await raises."""
-    asyncio.current_task().cancel()
-    return ("web_fetch", {"url": "https://x.test/p"})
+def _stopped_while_calling_a_tool(run):
+    """The human sends ``/stop`` through the production command while the model's tool call is being
+    made: the stop cancels the run task, and its next await raises."""
+    async def item(sent):
+        await run.command("/stop")
+        return ("web_fetch", {"url": "https://x.test/p"})
+
+    return item
 
 
 @pytest.mark.parametrize("role", ROLES)
@@ -100,7 +104,7 @@ def test_a_cancel_is_never_contained(role, tmp_path):
     async def go():
         async with open_run(tmp_path) as run:
             with pytest.raises(asyncio.CancelledError):
-                await run.turn(role, [_cancelled_while_calling_a_tool])
+                await run.turn(role, [_stopped_while_calling_a_tool(run)])
             again = await run.turn(role, run.file_script(role))  # the seat serves on
             return [e["event"] for e in run.ledger_events()], again
 
@@ -198,9 +202,6 @@ def _lock_blobs(store, mode: int) -> None:
         folder.chmod(mode)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,  # today: the OSError ends the turn raised, with no ledger record
-                   reason="built in Phase 3 step 1: a harness failure ends the unit's turn as its recorded failure "
-                   "and tells its parent (today it propagates raw: no failure record, no message to the parent)")
 @pytest.mark.skipif(os.geteuid() == 0, reason="chmod does not stop root writing: the disk fault cannot be made")
 @pytest.mark.parametrize("role", ROLES)
 def test_a_harness_fault_kills_the_agent_with_a_message_to_its_parent(role, tmp_path):
@@ -330,9 +331,6 @@ def test_a_workers_toolkit_call_is_judged_by_argument_kind_before_it_runs(tmp_pa
     assert first in result.receipts.get(third).parents
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,  # today: the call runs, no is_error result
-                   reason="built in Phase 3 step 1: one input validator for every unit's tools "
-                   "(today only the worker's toolkit calls are judged by argument kind)")
 @pytest.mark.parametrize("role", ROLES)
 def test_every_declared_tool_refuses_an_undeclared_argument_before_it_runs(role, tmp_path):
     # §9.3.9 tool inputs for every unit, harness tools included: an argument a tool's schema does not
@@ -358,9 +356,6 @@ def test_every_declared_tool_refuses_an_undeclared_argument_before_it_runs(role,
 #: The words of the rejection (ruling 2026-11-18).
 NO_SUCH_TOOL = "no such tool found"
 _ABSENT = "undeclared_tool_for_the_freeze"
-_STEP_1 = "built in Phase 3 step 1: a call to a tool name the unit does not declare is rejected with " \
-          "'no such tool found' and mints no receipt (today the reviewer, librarian and lead answer 'unknown tool: <name>'; " \
-          "the worker mints a 'Tool not registered' receipt)"
 
 
 async def _call_undeclared(run, role):
@@ -373,7 +368,6 @@ async def _call_undeclared(run, role):
     return result, minted, fetch
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_STEP_1)
 @pytest.mark.parametrize("role", ROLES)
 def test_a_call_to_a_tool_the_unit_does_not_declare_is_rejected_and_mints_no_receipt(role, tmp_path):
     # §9.3.9 tool inputs: an undeclared tool name is "no such tool found"; nothing runs, no receipt

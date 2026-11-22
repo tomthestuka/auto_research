@@ -19,7 +19,6 @@ from auto_research.agents.prompts import PromptRole, load_prompt
 from auto_research.agents.compaction import KEEP_RECENT_TURNS, has_server_compaction, pin_text
 from auto_research.agents.history import (
     HISTORY_KEY,
-    document_entries,
     dumps,
     encode_message,
     encode_response,
@@ -29,40 +28,35 @@ from auto_research.agents.history import (
 from auto_research.agents.react import (
     TURN_END_TOOL,
     AUTHOR_CHAIN_TOOL,
-    EDIT_REPORT_TOOL,
     LEAD_FORM_TOOLS,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
-    WORKER_REPORT_FIELDS,
-    WORKER_STATUS_VALUES,
     LeadCycle,
     LeadCycleOutcome,
     MonitorToolProvider,
-    WRITE_REPORT_TOOL,
     RESPOND_TO_REVIEW_TOOL,
     ReadOnlyToolProvider,
     ReportWorkspace,
-    lead_turn_problems,
     mint_brief,
     SUBMIT_TOOL,
     WAIT_FOR_REPLY_TOOL,
     SandboxToolProvider,
     ToolOutcome,
-    LIST_PEERS_TOOL,
-    MESSAGE_TOOL,
-    VIEW_RECEIPT_TOOL,
     execute_coder_message,
-    execute_list_peers,
-    execute_view_receipt,
-    list_peers_tool_def,
-    execute_wait_for_reply,
-    message_tool_def,
-    view_receipt_tool_def,
-    wait_for_reply_tool_def,
     _written_report,
 )
 from auto_research.env import react_grace_rounds
-from auto_research.run_control import WAKING_KINDS
+from auto_research.agents import loop_hooks
+# The loop's failures, rules and constants live in the harness; their old names here stay.
+from auto_research.harness.loop import (  # noqa: F401
+    SILENT_TURN_CAP as _SILENT_TURN_CAP,
+    HarnessFault,
+    ModelCallFailed,
+    ReactBudgetExhausted,
+    UnitTurnFailed,
+    continuation_for as _continuation_for,
+    last_turn_has_unresolved_server_tool as _last_turn_has_unresolved_server_tool,
+    provider_status as _provider_status,
+    run_loop,
+)
 from auto_research.monitor import RunMonitor
 from auto_research.models import (
     ModelGroupHandle,
@@ -87,6 +81,7 @@ from auto_research.schemas import (
     GateReport,
     MergeFlowResult,
     ResearchRequest,
+    ReviewerReport,
     ToolResult,
     ToolReviewVerdict,
     ToolSpec,
@@ -159,8 +154,24 @@ def _one_turn_at_a_time(method):
     return wrapper
 
 
+@dataclass
+class TurnOutcome:
+    """What one ReAct turn ended with, owned by that turn (D4/D5).
+
+    ``filed_form`` is ``(tool, arguments)`` of the terminal call the turn's handler accepted, or
+    ``None``: only an accepted ``turn_end`` advances a draft to a report (ruling D4).
+    ``requeued_from`` is ``(sender, kind)`` of each inbox entry drained but never shown when the
+    turn filed, put back in the seat's inbox (D5), so the idle seat is woken to read them.
+    """
+
+    filed_form: tuple[str, dict] | None = None
+    requeued_from: list[tuple[str, str]] = field(default_factory=list)
+
+
 class AgentRole:
-    """Base class shared by thin role wrappers."""
+    """The bare loop host: model, prompt, monitor, structured calls, the ledger record and the
+    harness loop (:meth:`_react_loop`). The co-lead and the status monitor run on it directly; the
+    four graph roles run on :class:`auto_research.units.unit.Unit`, which adds the seat."""
 
     role: PromptRole
 
@@ -174,8 +185,8 @@ class AgentRole:
         monitor: RunMonitor | None = None,
         tools: Any | None = None,
     ):
-        self.prompt = prompt or load_prompt(self.role)
-        self.model = model or _select_model(model_group or resolve(self.role), model_name)
+        self.prompt = prompt or self._default_prompt()
+        self.model = model or _select_model(model_group or resolve(self._model_role()), model_name)
         self.last_response: ModelResponse | None = None
         self.monitor = monitor
         # Optional ToolProvider for an inner ReAct loop (reviewer/lead read-only,
@@ -185,13 +196,14 @@ class AgentRole:
         # Both default off so a role built without them behaves exactly as before.
         self.run_control: Any | None = None
         self.agent_key: str | None = None
-        # The quick channel (E12): the run's SeatRouter, set by run_research on the graph seats
-        # only (never the co-lead or the status monitor), and the last finished turn kept so a
-        # message can resume it.
-        self.channel: Any | None = None
-        self._kept_turn: dict[str, Any] | None = None
-        # (sender, kind) of texts the last turn put back when it filed, woken for when it ends (D5).
-        self._pending_wake: list[tuple[str, str]] = []
+
+    def _default_prompt(self) -> str:
+        """The system prompt when none is given: this role's prompt file (``prompts/``)."""
+        return load_prompt(self.role)
+
+    def _model_role(self) -> str:
+        """The ``models.yaml`` role whose members back this role when no model is given."""
+        return self.role
 
     async def _call(
         self,
@@ -422,211 +434,14 @@ class AgentRole:
         exchange = self.human_exchange
         return human_exchange_text(exchange) if exchange else None
 
-    async def _react(
-        self,
-        *,
-        tools: Any,
-        resumed: bool = False,
-        declared: list[dict] | None = None,
-        **kwargs: Any,
-    ) -> tuple[list, list[FigureRef], list[DocumentRef]]:
-        """Run :meth:`_react_loop`, as a seat of the quick channel when one is wired (E12).
-
-        With a router the provider is wrapped in :class:`ChannelTools`, the seat is marked live
-        for the loop's duration (so a text to it lands in its inbox rather than resuming it), and
-        a turn that ends on its terminal tool is kept, so a later message can resume it. Without
-        one this is exactly the loop.
-        """
-        if getattr(self, "channel", None) is None and _has_authoring_surface(tools):
-            # The lead reaches its coder only through `message(to="coder")`, so a lead that runs
-            # authoring must be on a channel however it was built — a one-seat channel (no human,
-            # no peers) when run_research did not put it on the team's.
-            from auto_research.hitl.router import SeatRouter
-
-            self.channel = SeatRouter(self.ensure_run_control(), monitor=self.monitor)
-            self.channel.register(self.agent_key, self)
-        # The turn's id is fixed here, before the loop, so every part the loop records names THIS
-        # turn even when another loop of the same seat runs beside it (a background resume).
-        kwargs.setdefault(
-            "turn_id", new_turn_id(getattr(self, "agent_key", None) or self.role)
-        )
-        # This turn's own outcome (D4): whether ITS turn_end was accepted, and who sent the texts
-        # it put back after filing (D5). Per turn, so a background resume of the same seat cannot
-        # overwrite it the way it can the shared `last_filed_form`.
-        outcome: TurnOutcome = kwargs.setdefault("outcome", TurnOutcome())
-        session: dict[str, Any] = kwargs.setdefault("session", {})
-        if getattr(self, "channel", None) is None:
-            try:
-                return await self._react_loop(tools=tools, **kwargs)
-            except Exception:
-                self._kept_turn = None if not resumed else self._kept_turn
-                raise
-        wrapped = ChannelTools(tools, role=self, resumed=resumed, declared=declared)
-        kwargs["free_tools"] = frozenset(kwargs.get("free_tools", frozenset())) | {
-            WAIT_FOR_REPLY_TOOL, LIST_PEERS_TOOL
-        }
-        control = getattr(self, "run_control", None)
-        if control is not None:
-            control.set_live(self.agent_key, True)
-        try:
-            result = await self._react_loop(tools=wrapped, **kwargs)
-        except Exception:
-            # A fresh turn that ends unfiled leaves the kept turn from an earlier round stale: a
-            # text resuming it would continue a session that has moved past it (B2 review).
-            if not resumed:
-                self._kept_turn = None
-            raise
-        finally:
-            if control is not None:
-                control.set_live(self.agent_key, False)
-        if outcome.filed_form is not None and kwargs.get("terminal_tools"):
-            self._kept_turn = {
-                "messages": result[0],
-                # The turn that left this conversation: a resume continues it in the ledger.
-                "turn_id": kwargs["turn_id"],
-                "tools": tools,
-                "state": {
-                    name: getattr(tools, name)
-                    for name in _KEPT_PROVIDER_STATE
-                    if hasattr(tools, name)
-                },
-                "declared": wrapped.tool_definitions(),
-                "session": session,
-                "kwargs": {
-                    k: v for k, v in kwargs.items()
-                    if k in ("cap", "free_tools", "absolute_cap", "terminal_tools")
-                },
-            }
-        if outcome.requeued_from and self.has_kept_turn():
-            # D5: texts that arrived in the batch that filed were put back in the inbox. The
-            # seat is woken once the whole turn — the role method and its cleanup — is over
-            # (`_one_turn_at_a_time`), so the resume never runs beside it.
-            self.__dict__.setdefault("_pending_wake", []).extend(outcome.requeued_from)
-        return result
-
-    def has_kept_turn(self) -> bool:
-        """Whether this seat finished a turn a message can resume (E12)."""
-        return getattr(self, "_kept_turn", None) is not None
-
-    @_one_turn_at_a_time
-    async def resume(self) -> None:
-        """Resume the kept turn to read what reached the inbox: the seat's normal loop, normal
-        tools and cap, exit only by ``turn_end`` — with the filed report final (E12)."""
-        kept = getattr(self, "_kept_turn", None)
-        if kept is None:
-            return
-        control = getattr(self, "run_control", None)
-        if control is not None and not any(
-            entry.kind in WAKING_KINDS for entry in control.peek_inbox(self.agent_key)
-        ):
-            # A fresh turn that ran first (the seat's turns run one at a time) already read what
-            # this resume was started for; a notice alone waits for the seat's next turn.
-            return
-        # Live before the first await: a second text arriving while this resume reads the ledger
-        # lands in the inbox instead of starting a second resume of the same turn (B8 review).
-        if control is not None:
-            control.set_live(self.agent_key, True)
-        try:
-            await self._resume_kept(kept)
-        finally:
-            if control is not None:
-                control.set_live(self.agent_key, False)
-
-    async def _resume_kept(self, kept: dict[str, Any]) -> None:
-        tools = kept["tools"]
-        sandbox = getattr(tools, "sandbox", None)
-        if sandbox is not None and hasattr(sandbox, "is_alive") and not sandbox.is_alive:
-            await sandbox.start()
-        restore = {name: getattr(tools, name) for name in kept["state"]}
-        for name, value in kept["state"].items():
-            setattr(tools, name, value)
-        saved_form, saved_response = self.last_filed_form, self.last_response
-        turn_id = new_turn_id(getattr(self, "agent_key", None) or self.role)
-        # B8: the kept turn is resumed from its rebuild in the run ledger — the record, not the
-        # process's memory of it — whenever the ledger holds it (it always does in a run). The
-        # rebuilt list becomes the kept list, so a failure or a later resume sees what this one
-        # appended.
-        rebuilt, diverged = await self._kept_turn_rebuild(kept)
-        if rebuilt is not None:
-            kept["messages"] = rebuilt
-        try:
-            await self._react(
-                turn_id=turn_id,
-                seed_messages=kept["messages"], share_messages=True, tools=tools,
-                action="resume", resumed=True, declared=kept["declared"],
-                require_terminal=True,
-                # A diverged kept list is recorded whole rather than by a base the ledger would
-                # rebuild differently (which would poison every later rebuild of this seat).
-                history_base=(
-                    {"through": kept["turn_id"], "view": "verbatim",
-                     "count": len(kept["messages"])}
-                    if kept.get("turn_id") and not diverged else None
-                ),
-                session=kept.get("session"),
-                **kept["kwargs"],
-            )
-        finally:
-            for name, value in restore.items():
-                setattr(tools, name, value)
-            self.last_filed_form, self.last_response = saved_form, saved_response
-            # The kept list is shared, so whatever this resume appended is on it whether or not it
-            # filed; the turn that recorded those appends is the one a next resume continues.
-            if self._kept_turn is not None and self._kept_turn["messages"] is kept["messages"]:
-                self._kept_turn["turn_id"] = turn_id
-
-    async def _kept_turn_rebuild(self, kept: Mapping[str, Any]) -> tuple[list | None, bool]:
-        """``(the kept turn rebuilt from the ledger, diverged)``.
-
-        ``(None, False)`` without a ledger or turn id. A rebuild that does not match the kept list
-        in memory is ``(None, True)``, recorded as ``*.history.diverged`` at level 1 with the first
-        message that differs; the kept list is resumed then.
-        """
-        monitor, turn_id = self.monitor, kept.get("turn_id")
-        if monitor is None or not turn_id or (
-            getattr(monitor, "jsonl_path", None) is None and getattr(monitor, "chatter", 10) < 10
-        ):
-            return None, False
-        from auto_research.agents.history import conversation, encode_message
-
-        actor = getattr(self, "agent_key", None) or self.role
-        first_diff = None
-        try:
-            rebuilt = await asyncio.to_thread(
-                conversation, monitor, actor, turn_id, run_id=getattr(monitor, "run_id", None)
-            )
-            error = None
-        except Exception as exc:  # noqa: BLE001 — the kept list still holds the turn
-            rebuilt, error = None, repr(exc)
-        if rebuilt is not None:
-            mine = [encode_message(m) for m in kept["messages"]]
-            theirs = [encode_message(m) for m in rebuilt]
-            if mine == theirs:
-                return rebuilt, False
-            first_diff = next(
-                (i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), min(len(mine), len(theirs))
-            )
-            error = "the ledger's rebuild differs from the kept turn"
-        await self._record(
-            f"{self.role}.history.diverged", level=1,
-            summary=f"{actor}: resuming from the kept turn (the ledger rebuild did not serve)",
-            data={"error": error, "turn": turn_id, "first_differing_message": first_diff},
-        )
-        return None, True
-
-    def _viewable_by_message(self, handle: str) -> bool:
-        """A receipt of this run: any seat may open it, so a brief may name it (view is global)."""
-        return _seat_viewable(self, handle)
-
-    def ensure_run_control(self) -> Any:
-        """This seat's RunControl, creating one when the role runs without a run (a benchmark's
-        lead), so the coder's messages still reach its inbox."""
-        if self.run_control is None:
-            from auto_research.run_control import RunControl
-
-            self.run_control = RunControl()
-        if not self.agent_key:
-            self.agent_key = self.role
-        return self.run_control
+    async def _react(self, *, tools: Any, **kwargs: Any) -> tuple[list, list[FigureRef], list[DocumentRef]]:
+        """Run :meth:`_react_loop` for one turn of a bare actor (the co-lead, the status monitor):
+        no channel, no kept turn. A graph seat runs ``units.unit.Unit._react``, the same loop as a
+        seat of the quick channel."""
+        kwargs.setdefault("turn_id", new_turn_id(getattr(self, "agent_key", None) or self.role))
+        kwargs.setdefault("outcome", TurnOutcome())
+        kwargs.setdefault("session", {})
+        return await self._react_loop(tools=tools, **kwargs)
 
     async def _react_loop(
         self,
@@ -647,699 +462,62 @@ class AgentRole:
         turn_id: str | None = None,
         outcome: "TurnOutcome | None" = None,
         session: dict[str, Any] | None = None,
+        channel: Any = None,
+        validator: Any = None,
     ) -> tuple[list, list[FigureRef], list[DocumentRef]]:
-        """Run an inner ReAct loop: gather evidence by calling tools to completion.
+        """Run one turn on the harness loop (``auto_research.harness.loop.run_loop``), with the
+        roles' hooks (``agents.loop_hooks``).
 
-        Each iteration calls the model with ``tools.tool_definitions()`` and a
-        growing conversation. If the model emits tool calls, each is executed via
-        ``tools.execute(name, arguments)``; the assistant ``tool_use`` turn and the
-        ``tool_result`` turn are appended so the model sees its own results
-        in-context and can chain dependent calls. The loop ends when the model
-        emits no tool calls (it's done) or the budget is spent.
+        ``tools`` is read live through ``ToolSet.from_provider``: ``free_tools`` consume no budget
+        (``cap`` bounds the iterations calling any other tool; ``absolute_cap``, default ``cap``,
+        bounds every model turn), and an accepted call of a ``terminal_tools`` member (no
+        ``is_error``) ends the loop after its whole batch is appended, readable from
+        :attr:`last_filed_form` and ``outcome.filed_form`` (D4). With terminal tools neither cap
+        is an exit: each opens the grace window (``react_grace_rounds``) whose end raises
+        :class:`ReactBudgetExhausted` (§2b). ``require_terminal`` answers every tool-call-free turn
+        (bar a refusal or a transient) with a request to file. ``share_messages`` runs the loop on
+        the caller's own list (the lead's chain driver cuts a finished link's transcript from it,
+        A7); ``history_base`` names the earlier turn the seed continues (B1); ``on_result(call,
+        outcome)`` is called after each call. A failed model call raises :class:`ModelCallFailed`,
+        an exception escaping a tool :class:`HarnessFault`, each recorded (§9.3.8). ``channel``
+        (a ``guard.channel.Channel``, from :meth:`_react`) composes the seat's quick channel beside
+        ``tools`` and adds its hook as the innermost tool wrapper. ``validator`` (a unit's validator
+        chain, ``units.unit.Unit.validate``) is what ``turn_end`` runs; ``None`` keeps the one the
+        provider kind supplies (``guard.report.surface_of``).
 
-        Budget: ``cap`` bounds the **budget-consuming** iterations — those calling ≥1
-        tool NOT in ``free_tools``. ``free_tools`` (default empty) are budget-free: an
-        iteration that calls only free tools does not count toward ``cap``. This lets the
-        analyst lead debate a toolkit design with the human (``plan_and_debate``, §5.5)
-        across as many rounds as it needs to converge without starving the evidence-
-        gathering iterations the same loop is for; the human ending the debate is the
-        normal stop. With ``free_tools`` empty the loop is identical to ``range(cap)``.
-        ``absolute_cap`` (config ``react_loop_absolute_cap``) bounds TOTAL iterations — the
-        runaway-free-tool backstop; when ``None`` it defaults to ``cap``. Neither cap is an exit
-        for a loop with ``terminal_tools`` (§2b, ruling D4): each opens the grace window
-        (``react_grace_rounds``; at the ceiling counted in model turns) and its end raises
-        :class:`ReactBudgetExhausted`. ``outcome`` (a :class:`TurnOutcome`) records this turn's
-        accepted terminal and the texts put back after filing.
-
-        ``terminal_tools`` names tools whose successful call **ends the loop**: the role has
-        filed the form its turn exists to produce, and there is nothing further to gather. The
-        loop stops after appending that call's result, so the trajectory stays valid (every
-        ``tool_use`` keeps its ``tool_result``) and the filed arguments are readable from
-        :attr:`last_filed_form`.
-
-        Before this existed the convention was carried entirely by prose — ``submit_for_review``'s
-        description tells the model *"this is the ONLY way to finish"* — and enforced afterwards by
-        Python inspecting side effects (``session.last_commit_sha``, ``workspace.written_report``). A
-        model that simply kept calling tools ran to its cap, and a model that stopped without
-        filing looked identical to one that had. Naming the terminal tools makes the loop's own
-        exit condition match the contract the descriptions state.
-
-        A terminal tool whose handler returns ``is_error`` does **not** end the loop: a rejected
-        form is a correction to act on, which is what lets the phase check live in the handler.
-
-        Returns ``(messages, figures, documents)``: the full trajectory (seed + all
-        turns) for a terminal :meth:`_call_over_messages`, the figures produced by
-        tools, and the documents a tool attached (e.g. PDFs opened via ``open_paper``).
-        A document rides the tool result that opened it (R2), once: sent at its place in the
-        conversation, it falls inside the cached prefix as the loop grows, and one already in the
-        conversation is not attached again. ``cache_prefix=True`` keeps the stable prefix cached
-        so only the growing tail is re-sent.
-        ``on_result(call, outcome)`` is an optional async hook (monitor/memory).
+        Returns ``(messages, figures, documents)``: the whole trajectory, the figures tools
+        produced, and the documents a tool attached (each once).
         """
-        # Before anything this loop records, so a ledger start never counts this turn's texts (C4).
-        self._load_exchange()
-        # Normally a copy: a caller's seed is its own. `share_messages` hands the loop the
-        # caller's actual list instead, which is what lets the lead's chain driver drop a finished
-        # link's coding transcript from the LIVE trajectory (A7). The alternative was a nested
-        # per-link loop, and that is the topology whose only exits were whole-cycle terminals.
-        messages: list = seed_messages if share_messages else list(seed_messages)
-        # Session history (B1): the turn opens in the ledger with what it was seeded with, and
-        # every part the loop adds below is recorded where it is added (`agents.history`).
-        # `history_base` names the earlier turn the leading seed messages continue, so they are
-        # recorded by reference rather than again.
-        turn_id = turn_id or new_turn_id(getattr(self, "agent_key", None) or self.role)
-        if images:
-            # The turn's first-call figures sit in its task message, so every call of the turn
-            # sends them at the same place: within a turn a conversation only grows at its end
-            # (human ruling B6, 2026-10-18). They used to ride the first call only, which removed
-            # them from every later request — an edit of earlier content.
-            last = messages[-1] if messages else None
-            if isinstance(last, ModelMessage) and last.role == "user":
-                messages[-1] = last.model_copy(update={"figures": [*last.figures, *images]})
-            else:
-                messages.append(ModelMessage(
-                    role="user", content="The figures that come with this turn's task:",
-                    figures=list(images),
-                ))
-            images = ()
-        await self._history_turn_start(
-            action, turn_id, messages, base=history_base, task_receipt=task_receipt,
+        # Built first: a wiring fault (a terminal tool the provider does not declare) leaves no
+        # half-open turn in the ledger.
+        tool_set = loop_hooks.tool_set(tools, free=free_tools, terminal=terminal_tools,
+                                       channel=channel, validator=validator)
+        opened = await loop_hooks.open_turn(
+            self, seed_messages=seed_messages, share_messages=share_messages, images=images,
+            action=action, turn_id=turn_id, history_base=history_base,
+            task_receipt=task_receipt, session=session,
         )
-        declared_sha: list[str | None] = [None]  # the tool set last recorded in this turn
-        # What a long turn's compaction needs (B6/B7): where its task is, the receipts its tools
-        # produced (pinned outside any summary, with what each can ground), the last prompt size,
-        # and the calls since the last segment boundary.
-        # A resume continues its kept turn's session (its task is NOT the last text it got).
-        session = session if session is not None else {}
-        session.setdefault("task_index", next(
-            (i for i in range(len(messages) - 1, -1, -1)
-             if isinstance(messages[i], ModelMessage) and messages[i].role == "user"),
-            None,
-        ))
-        session.setdefault("produced", [])
-        session.setdefault("prompt_tokens", 0)
-        session.setdefault("since", KEEP_RECENT_TURNS)
-        session.setdefault("task_receipt", task_receipt)
-        session["sent_len"] = len(messages)
-        figures: list[FigureRef] = []
-        documents: list[DocumentRef] = []
-        seen_docs: set[str] = set()
-        # Which terminal form this loop filed, and with what. `None` after the loop means the
-        # role never filed one — the failure the caller has to treat as such.
-        self.last_filed_form: tuple[str, dict] | None = None
-        # The per-turn record (D4/D5); bound to its own name because `outcome` below is each
-        # tool call's result.
-        turn_outcome = outcome
-        filed_terminal = False
-        filed_form: tuple[str, dict] | None = None  # this loop's accepted terminal call
-        budget_cap = max(1, cap)
-        absolute_ceiling = max(budget_cap, absolute_cap) if absolute_cap is not None else budget_cap
-        budget_used = 0
-        iteration = 0
-        silent_turns = 0  # consecutive tool-call-free turns nudged through (F5b)
-        # Grace (§2b): budget exhaustion is not an exit. When the budget runs out and there IS a
-        # terminal tool to reach, the role is told so and gets a bounded window to compose and
-        # file. A loop with no terminal tool has no exit to force, so its exhaustion stays a
-        # legitimate end and this never opens.
-        grace_total = react_grace_rounds() if terminal_tools else 0
-        # The ceiling must leave room for the grace window, or the window is cut short and the
-        # loop returns unfiled with nothing recorded — which the live adversarial cell found on
-        # 2026-09-15 (grace opened, the ceiling ended the loop two rounds later, silently). Grace
-        # is a window the role is PROMISED; a bound that can retract it is not a window.
-        if grace_total:
-            absolute_ceiling = max(absolute_ceiling, budget_cap + grace_total + 1)
-        grace_used = 0
-        in_grace = False
-        # Injected turns waiting for a legal boundary (A2). Anything the harness wants to say to
-        # the model mid-loop lands here first — a human steer, and from B onward a background
-        # coder event — rather than being appended wherever the code happened to be.
-        injections: list[tuple[str, str]] = []  # (kind, text)
-        # The inbox entries drained but not yet shown to the model, in arrival order (D1, D5):
-        # what goes back to the inbox if this turn ends before showing them.
-        unshown: list[Any] = []  # InboxEntry
-        to_note: list[Any] = []  # InboxEntry: kept in the exchange once shown (C4)
-        # The absolute ceiling is a cap like the budget (ruling D4, 2026-10-18): a loop that must
-        # file gets the same grace window there, counted in model turns (iterations at the
-        # ceiling are mostly free calls, which never spend `grace_used`), and then fails loudly.
-        # Before this, a loop of free calls — a refused `turn_end` 600 times — ended here unfiled
-        # and its caller read the unfiled draft as the report.
-        ceiling_grace_end: int | None = None
-        while True:
-            if iteration >= absolute_ceiling:
-                if not terminal_tools:
-                    break  # no terminal tool to reach: the ceiling is a legitimate end
-                if ceiling_grace_end is None:
-                    ceiling_grace_end = iteration + grace_total
-                    # Inside the budget's window already: it was told, and the countdown on each
-                    # result now counts down whichever window closes first.
-                    announce = not in_grace
-                    in_grace = True
-                    await self._record(
-                        f"{self.role}.{action}.grace_opened", level=3,
-                        summary=(
-                            f"{self.role} reached its absolute ceiling; {grace_total} grace "
-                            "round(s) to file"
-                        ),
-                        data={"cap": budget_cap, "absolute_cap": absolute_ceiling,
-                              "grace": grace_total, "iteration": iteration, "at": "ceiling"},
-                    )
-                    if announce:
-                        injections.append(("grace", _GRACE_OPENED.format(grace=grace_total)))
-                if iteration >= ceiling_grace_end:
-                    await self._record(
-                        f"{self.role}.{action}.grace_exhausted", level=1,
-                        summary=f"{self.role} did not file within its grace window — fatal",
-                        data={"cap": budget_cap, "absolute_cap": absolute_ceiling,
-                              "grace": grace_total, "iteration": iteration, "at": "ceiling"},
-                    )
-                    raise ReactBudgetExhausted(
-                        f"{self.role}.{action}: reached its absolute ceiling ({absolute_ceiling} "
-                        f"model turns) and used all {grace_total} grace rounds without filing a "
-                        "terminal form. Exhausting a cap is not an exit (CLAUDE.md §2b); nothing "
-                        "is composed on a role's behalf."
-                    )
-            if budget_used >= budget_cap and not in_grace:
-                if not terminal_tools:
-                    break  # no terminal tool to reach: the budget is a legitimate end
-                if grace_total <= 0:
-                    # Grace configured to 0 on a loop that must file: the cap is still not an
-                    # exit (§2b, ruling D4), so it fails loudly here, with no window.
-                    await self._record(
-                        f"{self.role}.{action}.grace_exhausted", level=1,
-                        summary=f"{self.role} spent its budget with no grace window — fatal",
-                        data={"cap": budget_cap, "grace": 0, "iteration": iteration,
-                              "at": "budget"},
-                    )
-                    raise ReactBudgetExhausted(
-                        f"{self.role}.{action}: used its full budget ({budget_cap}) without "
-                        "filing a terminal form, and no grace rounds are configured. Exhausting "
-                        "a cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's "
-                        "behalf."
-                    )
-                in_grace = True
-                await self._record(
-                    f"{self.role}.{action}.grace_opened", level=3,
-                    summary=f"{self.role} ran out of budget; {grace_total} grace round(s) to file",
-                    data={"cap": budget_cap, "grace": grace_total, "iteration": iteration},
-                )
-                injections.append(("grace", _GRACE_OPENED.format(grace=grace_total)))
-            if in_grace and grace_used >= grace_total:
-                await self._record(
-                    f"{self.role}.{action}.grace_exhausted", level=1,
-                    summary=f"{self.role} did not file within its grace window — fatal",
-                    data={"cap": budget_cap, "grace": grace_total, "iteration": iteration},
-                )
-                raise ReactBudgetExhausted(
-                    f"{self.role}.{action}: used its full budget ({budget_cap}) and all "
-                    f"{grace_total} grace rounds without filing a terminal form. Exhausting a "
-                    "cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's behalf."
-                )
-            # Cooperative HITL steer (§12): before the next model turn, collect any human steer
-            # for this role. A no-op when run_control is unset. A /stop is NOT read here: it
-            # cancels the run task outright (see ``RunControl.interrupt``), so there is nothing
-            # for this loop to notice.
-            # B14 (c): a coding link closed in the last tool round is cut now that its results
-            # are in — its transcript removed from the end, its outcome in place of the answer.
-            segment_cut = getattr(self, "_segment_cut", None)
-            if segment_cut is not None:
-                self._segment_cut = None
-                await segment_cut(messages)
-            # B13 (b): on a provider with no server-side bound, a turn nearing its member's input
-            # limit starts a new segment — its task, a summary, the pin, its latest round word for
-            # word — sending no earlier assistant turn, so no earlier thinking (ruling B6.2).
-            # Before the inbox drain, so a text the model has not seen yet is never summarised.
-            if not _last_turn_has_unresolved_server_tool(messages):
-                await self._segment_boundary(action, turn_id, messages, tools, session)
-            # Every text this seat receives — a human steer, the human's reply, another seat's
-            # message, the coder's question, a runtime notice — arrives through its inbox (E12).
-            if self.run_control is not None:
-                for entry in self.run_control.drain_inbox(self.agent_key):
-                    injections.append((entry.kind, entry.render()))
-                    unshown.append(entry)
-                    to_note.append(entry)
-            # B4: the coder runs beside this loop, so when it stops the lead is TOLD rather than
-            # having to poll. Same queue and the same hold rule as a human steer — a pushed event
-            # is exactly what made the A2 race reachable, so it goes through the same gate.
-            coder_note = _coder_event(tools)
-            if coder_note is not None:
-                injections.append(("coder_event", coder_note))
-            # ONE drain, here, and only at a legal boundary. An injected user turn is legal after
-            # a COMPLETE assistant turn; it is not legal after one that left a provider-executed
-            # tool call unresolved, where Anthropic documents that the following message "must
-            # contain nothing except the `tool_result` blocks" and that anything after them ends
-            # the turn — the 400 that killed run 8c75990e at $42.11 with 4 tools committed.
-            #
-            # So when the turn we are answering has an unresolved server tool, everything queued
-            # is HELD for one iteration. Nothing is dropped; delivery moves to the next boundary,
-            # which the resolving turn provides. The previous code appended in two places (here,
-            # and again mid-batch right after the tool results), neither of which checked.
-            held = _last_turn_has_unresolved_server_tool(messages)
-            if injections and not held:
-                for kind, text in injections:
-                    messages.append(ModelMessage(role="user", content=text))
-                    await self._record(
-                        f"{self.role}.{action}.{kind}", level=3,
-                        summary=f"{self.role} received a human steer"
-                        if kind == "steer" else f"{self.role} was told: {text[:60]}",
-                        data={"message": text, **self._history_part("user", turn=turn_id)},
-                    )
-                injections.clear()
-                unshown.clear()
-                for entry in to_note:  # shown now, so kept; a text put back is kept when shown
-                    self._note_inbox(entry)
-                to_note.clear()
-            elif injections:
-                await self._record(
-                    f"{self.role}.{action}.injection_held", level=4,
-                    summary=(
-                        f"{self.role} held {len(injections)} injected turn(s) — the previous "
-                        "turn has an unresolved server-tool call"
-                    ),
-                    data={"held": len(injections), "kinds": sorted({k for k, _ in injections})},
-                )
-            # Built outside the containment below: a fault in our own schema code is no model call.
-            definitions = tools.tool_definitions()
-            viewers = _image_viewers(self)
-            try:
-                response = await self.model.call(
-                    messages,
-                    tools=definitions,
-                    tool_choice="auto",
-                    images=(),
-                    documents=(),
-                    cache_prefix=True,
-                    **viewers,
-                )
-            except Exception as exc:
-                # Contained failure (CLAUDE.md §9.3.8; D1, widened by ruling A4 2026-11-04): any
-                # exception the model call raises — what the provider returned that
-                # `call_with_transient_retry` would not wait out (a 400 "prompt is too long", an
-                # auth error, a retry budget spent) or what raised before the provider (the
-                # refusal of a medium that ended run polevo-20261104, now sanitised instead, A2) —
-                # ends THIS unit's turn, recorded, with nothing filed on its behalf. Raised as the
-                # unit's own failure so the caller that has peers to carry on with (the debate)
-                # can, and one that has none ends honestly. A cancel is a `BaseException` and
-                # passes; `ReactBudgetExhausted` is raised by this loop, never by the call.
-                #
-                # Texts this call carried are in this turn's ledger history (B1), which the seat's
-                # next turn carries (B2). Texts still HELD for an unresolved server tool were never
-                # recorded or sent: back into the inbox, so the sender's "delivered" holds. Inbox
-                # texts only: a grace countdown or a coder event belongs to this turn.
-                unread = self._requeue_unread(unshown)
-                # A text should reach the seat's next turn, never resume a stale conversation
-                # (E12). A fresh turn's failure leaves the kept turn from an earlier round stale;
-                # a resume's failure spoils the turn it resumed (the identity check keeps any
-                # other kept turn, should one ever be stored meanwhile).
-                kept = getattr(self, "_kept_turn", None)
-                if action != "resume" or (kept is not None and kept.get("messages") is messages):
-                    self._kept_turn = None
-                await self._record(
-                    f"{self.role}.{action}.model_call_failed", level=1,
-                    summary=(
-                        f"{self.agent_key or self.role}'s turn ended on a failed model call "
-                        f"({type(exc).__name__}), nothing filed"
-                    ),
-                    data={
-                        "error": repr(exc),
-                        "error_type": type(exc).__name__,
-                        "status_code": _provider_status(exc),
-                        "iteration": iteration,
-                        "budget_used": budget_used,
-                        "filed": False,
-                        "requeued_texts": len(unread),
-                    },
-                )
-                raise ModelCallFailed(
-                    agent=self.agent_key or self.role, action=action, cause=exc,
-                    provider=getattr(getattr(self.model, "config", None), "provider", "") or "",
-                ) from exc
-            self.last_response = response
-            await self._record_context_edit(response, action)
-            if any(e.get("type") == "thinking_dropped" for e in response.context_edits):
-                # Ruling B6.5: the provider refused replayed thinking; the adapter sent the call
-                # once more without it. The conversation drops it too, so later calls send what
-                # was accepted rather than repeating the refusal.
-                await self._strip_thinking(action, turn_id, messages)
-            session["sent_len"] = len(messages)
-            usage = getattr(response, "usage", None)
-            session["prompt_tokens"] = (
-                (usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens)
-                if usage is not None else 0
-            )
-            session["since"] += 1
-            if has_server_compaction(response):
-                # B6: the provider condensed the turn, task included ("all content blocks before
-                # it are ignored"); code, not the summary, restates the task and says where the
-                # record is (the summary is navigation, never evidence).
-                if not any(e.get("type") == "compaction" for e in response.context_edits):
-                    await self._record(
-                        f"{self.role}.{action}.compaction", level=3,
-                        summary=f"{self.role}: the provider condensed the turn",
-                        data={"server": True,
-                              "provider": getattr(getattr(self.model, "config", None),
-                                                  "provider", None)},
-                    )
-                task_index = session["task_index"]
-                task = messages[task_index].content if task_index is not None else None
-                injections.append(("compaction_pin", pin_text(
-                    session["task_receipt"], session["produced"], task=task,
-                    state=self._pin_state(),
-                )))
-            if not response.tool_calls:
-                # A turn with no tool calls is FIVE different outcomes, and breaking here
-                # collapsed them into "the model is done" (F5b). Slot 3's lead returned
-                # `output_tokens: 2` with no content after nine consecutive tool-result turns and
-                # the run died, because the loop read a documented provider quirk as a finished
-                # turn: Anthropic states *"Sometimes Claude returns an empty response (exactly 2-3
-                # tokens with no content) with `stop_reason: "end_turn"` ... particularly after
-                # tool results"*, with the prevention *"don't retry empty responses without
-                # modification — add a continuation prompt in a NEW user message"*
-                # (platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
-                #
-                # `response.stop` classifies it from that vendor's own field (F5a). The class
-                # decides what we SAY next; it never decides that the loop is over — that is the
-                # terminal tool's job, because a tool call means the same thing on all six vendors
-                # while these fields do not (Z.AI reports a dropped inference as `network_error`,
-                # which the ecosystem maps to `stop`).
-                nudge = _continuation_for(response, terminal_tools)
-                if (
-                    require_terminal
-                    and nudge is None
-                    and getattr(response, "stop", None) not in ("refusal", "transient")
-                ):
-                    # No escape path. For a role that writes its artifact inside the loop,
-                    # `turn_end` is the submission, so any other ending throws the work away —
-                    # and `_continuation_for`'s length test waved exactly that through (58
-                    # characters of text over 799 output tokens, the rest reasoning it cannot
-                    # see). A refusal or a transient still ends the loop: repeating the request
-                    # cannot fix either, and re-injecting into one would spin to the ceiling.
-                    nudge = _TERMINAL_REQUIRED_NUDGE
-                await self._record(
-                    f"{self.role}.{action}.silent_turn", level=4,
-                    summary=(
-                        f"{self.role} returned no tool calls (stop={response.stop}); "
-                        + ("continuing" if nudge else "ending the loop")
-                    ),
-                    data={
-                        "stop": response.stop,
-                        "output_tokens": response.usage.output_tokens,
-                        "content_chars": len(response.content or ""),
-                        "iteration": iteration,
-                        "continued": bool(nudge),
-                    },
-                )
-                ends_loop = nudge is None or (
-                    silent_turns >= _SILENT_TURN_CAP and not require_terminal
-                )
-                await self._history_model(
-                    action, turn_id, response, iteration, in_history=not ends_loop,
-                    tools=tools, declared_sha=declared_sha,
-                )
-                if ends_loop:
-                    break
-                silent_turns += 1
-                # The whole turn is replayed, then the nudge as its own NEW user message — never
-                # appended to a tool-result turn, which is the arrangement Anthropic names as the
-                # cause of the empty response in the first place.
-                messages.append(response)
-                if response.has_unresolved_server_tool:
-                    # The one case where the nudge itself is the hazard (A2). `paused` is the
-                    # provider's server-side tool loop hitting its iteration limit, and the turn
-                    # it returns may carry a server call with no result — the documented
-                    # continuation is "send the assistant content back to continue", as-is. A user
-                    # message appended here is "a block added after the results", which ends the
-                    # turn and strands the call. So: replay the turn and say nothing.
-                    #
-                    # Measured dead at the time of writing — 184 silent turns across 221 runs,
-                    # `stop == "end_turn"` on every one, zero `paused` ever — and guarded anyway,
-                    # because the state becomes reachable the day any hosted vendor tool is
-                    # declared, and these are the lines that would have to change.
-                    await self._record(
-                        f"{self.role}.{action}.paused_resend", level=4,
-                        summary=(
-                            f"{self.role} paused mid-server-tool; re-sending the turn as-is "
-                            "with no continuation message"
-                        ),
-                        data={"stop": response.stop, "iteration": iteration},
-                    )
-                    iteration += 1
-                    continue
-                # A silent turn IS a model call, so it advances the absolute ceiling even though
-                # it consumes no tool budget (`consumed_budget` is False with no tool calls).
-                # This is what bounds `require_terminal`: with `_SILENT_TURN_CAP` no longer
-                # ending that loop, the ceiling is the only remaining bound, and without this
-                # line there is none — the first version of the no-escape rule span forever
-                # against a model that kept answering in prose (caught by its own test, 2026-09-15).
-                iteration += 1
-                messages.append(ModelMessage(role="user", content=nudge))
-                await self._record(
-                    f"{self.role}.{action}.nudge", level=4,
-                    summary=f"{self.role} was told to continue: {nudge[:60]}",
-                    data={"message": nudge, **self._history_part("user", turn=turn_id)},
-                )
-                continue
-            silent_turns = 0
-            # The turn we replay IS the turn we received: `ModelResponse` is the neutral
-            # assistant turn, so it goes back on the conversation whole rather than being
-            # re-typed field by field. That copy used to live here, and it lost a part every
-            # time the provider part-set grew (tool-search discovery blocks until 2026-07-27,
-            # thinking blocks until 2026-08-05).
-            messages.append(response)
-            await self._history_model(
-                action, turn_id, response, iteration, in_history=True,
-                tools=tools, declared_sha=declared_sha,
-            )
-            result_parts: list[ToolResultPart] = []
-            # Steers that arrive WHILE this batch runs. A model turn can emit many tool calls, and
-            # the loop dispatches them all before it comes back round to the top-of-iteration
-            # drain — so a human's message could sit unseen behind a whole batch of long calls
-            # (observed 2026-07-29: two steers waited behind a pair of 25-minute downloads and
-            # landed only when the batch broke). Collected here, appended as a user turn right
-            # after this batch's results, so the very next model call sees them.
-            batch_steers: list[Any] = []  # InboxEntry
-            for call in response.tool_calls:
-                # Input event — written (and flushed) BEFORE the call runs, so a tool that
-                # hangs and never returns still leaves a record of exactly what was issued.
-                # Output is a separate event below, written when execute() returns; the two
-                # share `tool_call_id` so a hung call is the input with no matching output.
-                await self._record(
-                    f"{self.role}.{action}.tool_call",
-                    level=7,
-                    summary=f"{self.role} calling {call.name}",
-                    data={
-                        "iteration": iteration + 1,
-                        "tool": call.name,
-                        "tool_call_id": call.id,
-                        # The model's call args, whole, so a run is diagnosable from the JSONL
-                        # alone (terminal ignores these keys). With the `tool_result` line's
-                        # `call_context` they rebuild the call that ran (`resolve_call_args`).
-                        "args": json.dumps(dict(call.arguments), default=str, sort_keys=True),
-                    },
-                )
-                if filed_terminal:
-                    # The turn ended at an accepted terminal earlier in this batch: what follows
-                    # is answered, never run, so nothing replaces the report the validator
-                    # accepted (found 2026-09-25: an `edit_report` after `turn_end` overwrote it).
-                    outcome = ToolOutcome(
-                        text=(
-                            f"{call.name} was not run: your turn already ended with an accepted "
-                            f"{filed_form[0]}, and the report it accepted stands."
-                        ),
-                        is_error=True,
-                    )
-                elif call.arguments_error:
-                    # A garbled call is answered, never run on empty arguments ([I4]).
-                    outcome = ToolOutcome(
-                        text=(
-                            f"{call.name} was not run: its arguments were not valid JSON "
-                            f"({call.arguments_error}). Re-issue the call with valid JSON arguments."
-                        ),
-                        is_error=True,
-                    )
-                else:
-                    outcome = await tools.execute(call.name, dict(call.arguments))
-                result_receipt = self._result_receipt(outcome.receipt_call_id)
-                if result_receipt:
-                    session["produced"].append(
-                        (call.name, result_receipt, self._grounds(result_receipt))
-                    )
-                # A document nests in the result that opened it (R2), unless the conversation
-                # already carries it (a segment boundary drops the earlier ones, so a reopened
-                # paper comes back).
-                carried = {
-                    d.sha256 for m in messages if isinstance(m, ToolResultMessage)
-                    for p in m.results for d in p.documents
-                } | {d.sha256 for p in result_parts for d in p.documents}
-                nested_docs = [d for d in outcome.documents if d.sha256 not in carried]
-                for doc in outcome.documents:  # a paper's receipt is pinned like an output's
-                    handle = self._paper_handle(doc)
-                    if handle and all(entry[1] != handle for entry in session["produced"]):
-                        session["produced"].append((call.name, handle, self._grounds(handle)))
-                result_parts.append(
-                    ToolResultPart(
-                        tool_call_id=call.id,
-                        name=call.name,
-                        content=outcome.text,
-                        is_error=outcome.is_error,
-                        receipt=result_receipt,
-                        # Carry the figures on the turn so the adapter renders them inline
-                        # in history (an adjacent image turn), keeping them visible every
-                        # later round and in the terminal report call, and cache-stable.
-                        figures=outcome.figures,
-                        documents=nested_docs,
-                    )
-                )
-                # Also accumulate for the return value: worker.analyze staples these onto
-                # AnalystReport.figures (structured output can't reproduce a FigureRef).
-                figures.extend(outcome.figures)
-                for doc in outcome.documents:
-                    if doc.sha256 not in seen_docs:
-                        seen_docs.add(doc.sha256)
-                        documents.append(doc)
-                if on_result is not None:
-                    await on_result(call, outcome)
-                await self._record(
-                    f"{self.role}.{action}.tool_result",
-                    level=7,
-                    summary=(
-                        f"{self.role} tool {call.name} "
-                        f"{'failed' if outcome.is_error else 'returned'}"
-                    ),
-                    data={
-                        "iteration": iteration + 1,
-                        "tool": call.name,
-                        "tool_call_id": call.id,
-                        "is_error": outcome.is_error,
-                        "chars": len(outcome.text),
-                        "figure_count": len(outcome.figures),
-                        # Returned text, whole; args live on the paired `tool_call` input
-                        # event above.
-                        "text": outcome.text,
-                        **({"call_context": outcome.call_context}
-                           if outcome.call_context is not None else {}),
-                        **({"call_id": outcome.receipt_call_id}
-                           if outcome.receipt_call_id is not None else {}),
-                        **self._history_part(
-                            "tool_result", turn=turn_id,
-                            figures=figure_entries(
-                                outcome.figures, self._history_store(),
-                                prefer=getattr(self, "agent_key", None),
-                            ),
-                            documents=document_entries(nested_docs),
-                            result_receipt=result_receipt,
-                        ),
-                    },
-                )
-                # A terminal form, accepted by its handler, is this loop's answer. Recorded here
-                # but acted on after the whole batch is appended, so the trajectory never ends
-                # mid-batch with a `tool_use` whose `tool_result` was dropped.
-                if call.name in terminal_tools and not outcome.is_error:
-                    filed_form = (call.name, dict(call.arguments))
-                    self.last_filed_form = filed_form
-                    if turn_outcome is not None:
-                        turn_outcome.filed_form = filed_form
-                    filed_terminal = True
-                if self.run_control is not None:
-                    drained = self.run_control.drain_inbox(self.agent_key)
-                    batch_steers.extend(drained)
-                    unshown.extend(drained)
-            grace_suffix = ""
-            if in_grace:
-                # The countdown rides the tool results rather than a separate user turn: a turn
-                # appended after tool results is the one position a provider forbids when the
-                # answered turn left a server tool unresolved (A2), and a model reads what comes
-                # back from its own call.
-                # Whichever window closes first: the budget's (spent calls) or the ceiling's
-                # (model turns), when both are open.
-                left = [grace_total - grace_used - 1] if budget_used >= budget_cap else []
-                if ceiling_grace_end is not None:
-                    left.append(ceiling_grace_end - iteration - 1)
-                remaining = max(0, min(left))
-                note = _GRACE_REMAINING.format(remaining=remaining)
-                grace_suffix = note
-                result_parts = [
-                    part.model_copy(update={"content": part.content + note})
-                    for part in result_parts
-                ]
-            messages.append(ToolResultMessage(results=result_parts))
-            # Queued rather than appended here (A2). This drain used to write a user turn
-            # immediately after the tool results it had just built, which is the one position the
-            # provider forbids when the assistant turn being answered left a server tool
-            # unresolved. It now joins the single top-of-iteration drain, which runs after the
-            # hold check — and by then this batch's results are complete, so an injected turn can
-            # never split a `tool_use` from its `tool_result`.
-            injections.extend((entry.kind, entry.render()) for entry in batch_steers)
-            to_note.extend(batch_steers)
-            # Budget accounting: an iteration consumes budget unless EVERY tool it called is
-            # free (e.g. plan_and_debate). Free-only iterations advance `iteration` (so the
-            # absolute backstop still bounds them) but not `budget_used`.
-            consumed_budget = any(call.name not in free_tools for call in response.tool_calls)
-            if consumed_budget:
-                if in_grace:
-                    grace_used += 1
-                else:
-                    budget_used += 1
-            iteration += 1
-            await self._record(
-                f"{self.role}.{action}.tools",
-                level=7,
-                summary=f"{self.role} ran {len(result_parts)} tool(s) (iteration {iteration})",
-                data={
-                    "iteration": iteration,
-                    "cap": cap,
-                    "budget_used": budget_used,
-                    "budget_free": not consumed_budget,
-                    "calls": [
-                        {"name": p.name, "is_error": p.is_error, "chars": len(p.content)}
-                        for p in result_parts
-                    ],
-                    **self._history_part("results_end", turn=turn_id, suffix=grace_suffix),
-                },
-            )
-            # The form is filed and its result is on the trajectory: stop. Placed after the whole
-            # batch is appended and accounted for, so a turn that filed alongside other calls
-            # still leaves every `tool_use` paired with its `tool_result`.
-            if filed_terminal:
-                # D5: texts drained while this batch ran (and any still held) were never shown.
-                # Back into the inbox in arrival order, as they arrived (sender and kind kept, so
-                # nothing is wrapped twice); the seat is then woken to read them.
-                requeued = self._requeue_unread(unshown)
-                if turn_outcome is not None:
-                    turn_outcome.requeued_from = requeued
-                await self._record(
-                    f"{self.role}.{action}.filed",
-                    level=3,
-                    summary=(
-                        f"{self.role} filed {filed_form[0]} — "
-                        f"{action} loop complete"
-                    ),
-                    data={
-                        "form": filed_form[0],
-                        "iteration": iteration,
-                        "budget_used": budget_used,
-                        "requeued_texts": len(requeued),
-                    },
-                )
-                break
-        return messages, figures, documents
-
-    def _requeue_unread(self, entries: Sequence[Any]) -> list[tuple[str, str]]:
-        """Put inbox entries this turn drained but never showed back in the seat's inbox (D1, D5).
-
-        ``entries`` are the ``InboxEntry`` objects in arrival order, re-queued as they arrived
-        (sender, kind, handles), so a later turn renders each once. A grace countdown, coder event
-        or compaction pin is not an inbox entry and stays with its turn. Returns ``(sender,
-        kind)`` per entry, which decides whether the idle seat is woken (``SeatRouter.wake``).
-        """
-        control = self.run_control
-        if control is None or not self.agent_key:
-            return []
-        for entry in entries:
-            control.add_steer(
-                self.agent_key, entry.text, sender=entry.sender, kind=entry.kind,
-                handles=entry.handles,
-            )
-        return [(entry.sender, entry.kind) for entry in entries]
+        result = await run_loop(
+            model=self.model,
+            messages=opened.messages,
+            tools=tool_set,
+            host=loop_hooks.RoleHost(self, action, opened.turn_id),
+            action=action,
+            turn_id=opened.turn_id,
+            cap=cap,
+            absolute_cap=absolute_cap,
+            grace_rounds=react_grace_rounds() if terminal_tools else 0,
+            hooks=[*loop_hooks.role_hooks(
+                self, tools, outcome=outcome, require_terminal=require_terminal,
+                on_result=on_result,
+            ), *([channel.hook] if channel is not None else [])],
+            session=opened.session,
+            notices=loop_hooks.NOTICES,
+            # Read from this module at each call (tests replace the hold rule here).
+            held=lambda messages: _last_turn_has_unresolved_server_tool(messages),
+            call_options=lambda: _image_viewers(self),
+        )
+        return result.messages, result.figures, result.documents
 
     async def _record(
         self,
@@ -1368,179 +546,6 @@ class AgentRole:
                 data=record_data,
             )
 
-    async def _history_seed(self) -> tuple[list, dict | None]:
-        """This seat's opening messages for its next turn, and the base to record (B2).
-
-        Every graph role is one session across its turns (human ruling 2026-10-18): the worker's
-        ``analyze``, the lead's ``run_cycle``, the reviewer's ``review`` and the librarian's
-        ``research`` each open with this, then that turn's own task.
-
-        At a turn boundary the earlier turns become ONE user message (ruling B6.2, the "simple
-        compaction" pattern): ``history.transcript`` of the seat's latest turn rebuilt from the run
-        ledger (this run's rows only), each earlier tool output as its index line (B3), carrying the
-        newest figure sets within the image budget (``images.keep_newest``, B4 at the boundary).
-        No earlier assistant turn is replayed, so no earlier thinking is sent, on any provider. A
-        transcript longer than half the compaction trigger is condensed by ``session_compactor``
-        and followed by the pin of its receipts. Empty — a fresh seed — with no ledger to read, no
-        earlier turn, or a ledger that does not rebuild (recorded at level 1).
-        """
-        monitor = self.monitor
-        actor = getattr(self, "agent_key", None) or self.role
-        if monitor is None:
-            return [], None
-        if getattr(monitor, "jsonl_path", None) is None and getattr(monitor, "chatter", 10) < 10:
-            # A monitor that writes no JSONL keeps only the events up to its chatter level (a
-            # library call, a test): there is no ledger to continue from, and the seat says so.
-            await self._record(
-                f"{self.role}.history.unavailable", level=3,
-                summary=f"{actor} starts each turn fresh: this run writes no ledger file",
-            )
-            return [], None
-        from auto_research.agents import images as image_budget
-        from auto_research.agents.history import (
-            figure_entries,
-            transcript,
-            turn_figure_sets,
-            turns_for,
-        )
-
-        try:
-            turns = await asyncio.to_thread(
-                turns_for, monitor, actor, run_id=getattr(monitor, "run_id", None)
-            )
-        except Exception as exc:  # noqa: BLE001 — an unreadable history costs the context, not the turn
-            await self._record(
-                f"{self.role}.history.unreadable", level=1,
-                summary=f"{actor}'s history could not be rebuilt from the ledger; starting fresh",
-                data={"error": repr(exc)},
-            )
-            return [], None
-        turn = next(reversed(turns.values()), None) if turns else None
-        if turn is None or not any(not isinstance(m, ModelMessage) or m.role != "system"
-                                   for m in turn.messages):
-            return [], None
-        # Every figure this session has carried, by hash: a turn's task attaches only the others.
-        self._session_figures = {
-            figure.sha256 for t in turns.values()
-            for figs in turn_figure_sets(t.messages) for figure in figs
-        }
-        # A figure handed in with a task (a peer's) is named by its receipt too.
-        handed = [f for m in turn.messages if isinstance(m, ModelMessage) for f in m.figures]
-        names = dict(turn.handles.get("figures", {}))
-        for entry in figure_entries(handed, self._history_store()):
-            if entry["handle"]:
-                names.setdefault(entry["ref"]["sha256"], entry["handle"])
-        text = transcript(turn.messages, names)
-        figures = image_budget.keep_newest(turn_figure_sets(turn.messages))
-        text = await self._condensed_transcript(text, list(turns.values()))
-        state = self._pin_state()
-        from auto_research.agents.compaction import RESTATED_END, restated as restate
-
-        if state and not text.rstrip().endswith(RESTATED_END):
-            # Whether or not the transcript was condensed (C4): the index lines shorten a long
-            # answer, so what code restates follows the earlier turns whole.
-            text = f"{text}\n\n{restate(state)}"
-        opening = [
-            ModelMessage(role="system", content=self.prompt),
-            ModelMessage(role="user", content=text, figures=figures),
-        ]
-        return opening, {"through": turn.id, "view": "transcript", "count": 0}
-
-    def _task_figures(
-        self, figures: Sequence[FigureRef], *, continued: bool
-    ) -> tuple[list[FigureRef], list[dict[str, str | None]]]:
-        """``(figures to attach to this turn's task, the rest named by handle)`` (R7).
-
-        Each figure once, by hash. A continued session (``continued``: the seed came from the
-        ledger) attaches only figures it has not carried before, the earlier ones named in its
-        transcript. The set is then bounded like a boundary's (``images.keep_newest``, one set per
-        figure): all while they fit 40k image tokens, else the newest within 20k; every figure left
-        out is named by its receipt handle, which ``view_receipt`` opens.
-        """
-        from auto_research.agents import images as image_budget
-        from auto_research.agents.history import figure_entries
-
-        shown = getattr(self, "_session_figures", None) if continued else None
-        seen: set[str] = set(shown or ())
-        fresh: list[FigureRef] = []
-        for figure in figures:
-            if figure.sha256 not in seen:
-                seen.add(figure.sha256)
-                fresh.append(figure)
-        kept = image_budget.keep_newest([[f] for f in fresh])
-        kept_ids = {id(f) for f in kept}
-        left = [f for f in fresh if id(f) not in kept_ids]
-        named = [
-            {"handle": entry["handle"], "caption": entry["ref"].get("caption")}
-            for entry in figure_entries(left, self.receipts)
-        ]
-        return kept, named
-
-    async def _condensed_transcript(self, text: str, turns: Sequence[Any]) -> str:
-        """``text``, or its summary when it is longer than half the compaction trigger of this
-        seat's member (characters / 3.5 as tokens); the pin of the earlier turns' receipts follows
-        the summary. A summariser that fails leaves the transcript whole, recorded."""
-        from auto_research.agents import compaction
-        from auto_research.agents.history import CONDENSED_NOTE, TRANSCRIPT_MARK, figure_entries
-        from auto_research.env import compaction_config
-        from auto_research.observability.costs import context_window_for
-
-        cfg = compaction_config()
-        member = getattr(self.model, "config", None)
-        window = context_window_for(member) if isinstance(member, RoleModelConfig) else None
-        if not cfg.enabled or not window or len(text) / 3.5 <= cfg.trigger_fraction * window / 2:
-            return text
-        try:
-            from auto_research.agents.prompts import load_prompt
-            from auto_research.models import resolve
-
-            summariser = resolve("session_compactor").handles[0]
-            reply = await summariser.call([
-                ModelMessage(role="system", content=load_prompt("session_compactor")),
-                # What code restates is restated again after the summary, never by it (C4).
-                ModelMessage(role="user", content=compaction.for_summariser(text)),
-            ])
-            summary = compaction.summary_text(reply.content or "")
-        except Exception as exc:  # noqa: BLE001 — a long transcript beats no history
-            summary = ""
-            await self._record(
-                f"{self.role}.history.compaction_failed", level=2,
-                summary=f"{self.role}: condensing the earlier turns failed; sent whole",
-                data={"error": repr(exc), "chars": len(text)},
-            )
-        if not summary:
-            return text
-        # Every receipt of the earlier turns (R10), read from the rebuilt turns themselves: each
-        # output's, its figures', the papers its tools opened, and the figures handed in.
-        named: dict[str, str] = {}
-        for earlier in turns:
-            figure_names = earlier.handles.get("figures", {})
-            for m in earlier.messages:
-                if isinstance(m, ToolResultMessage):
-                    for p in m.results:
-                        if p.receipt:
-                            named.setdefault(p.receipt, p.name)
-                        for f in p.figures:
-                            if figure_names.get(f.sha256):
-                                named.setdefault(figure_names[f.sha256], p.name)
-                        for d in p.documents:
-                            handle = self._paper_handle(d)
-                            if handle:
-                                named.setdefault(handle, p.name)
-                elif isinstance(m, ModelMessage) and m.role == "user" and m.figures:
-                    for entry in figure_entries(m.figures, self._history_store()):
-                        if entry["handle"]:
-                            named.setdefault(entry["handle"], "handed_to_you")
-        produced = [(tool, handle, self._grounds(handle)) for handle, tool in named.items()]
-        await self._record(
-            f"{self.role}.history.condensed", level=3,
-            summary=f"{self.role}: the earlier turns were condensed ({len(text):,} characters)",
-            data={"chars": len(text), "summary_chars": len(summary)},
-        )
-        return (f"{TRANSCRIPT_MARK} {CONDENSED_NOTE}\n"
-                f"{summary}\n\n"
-                f"{compaction.pin_text(None, produced, earlier_turns=True, state=self._pin_state())}")
-
     # -- session history (B1): the parts a rebuild needs, recorded where the loop adds them --
 
     async def _history_turn_start(
@@ -1551,9 +556,11 @@ class AgentRole:
         *,
         base: Mapping[str, Any] | None = None,
         task_receipt: str | None = None,
+        place: Mapping[str, Any] | None = None,
     ) -> None:
         """Open a turn in the ledger: its id and the seed after its base (figures ride their
-        messages).
+        messages), and where it sits in the run (``place``: its pass, round, the seat's turn
+        number, the turn a resume continues, the local time zone; B5c).
 
         A seed's leading ``base["count"]`` messages are the base turn's conversation, recorded by
         that turn; only what follows them is written here. Messages travel as one JSON string
@@ -1569,6 +576,7 @@ class AgentRole:
             "base": dict(base) if base else None,
             "seed_json": dumps([encode_message(m) for m in list(messages)[skip:]]),
             "task_receipt": task_receipt,
+            **dict(place or {}),
         }
         await self._record(
             f"{self.role}.{action}.turn_start", level=8,
@@ -1622,163 +630,6 @@ class AgentRole:
             },
         )
 
-    async def _segment_boundary(
-        self, action: str, turn_id: str, messages: list, tools: Any, session: dict[str, Any]
-    ) -> bool:
-        """Start a new segment of a long turn (B13 (b)); ``True`` if it did.
-
-        Two triggers. Tokens, for a member whose provider has no server-side bound (not in
-        ``compaction_config().server_providers``): the prompt reaches ``trigger_fraction`` of its
-        input limit — the last call's prompt plus an estimate of what was appended since
-        (characters / 3.5 and each new figure's image tokens), so one large round cannot carry a
-        request past the window. Media, for every provider (R3): the conversation's image blocks
-        reach ``MEDIA_IMAGES_FRACTION`` of the provider's documented per-request limit, or its
-        media bytes (base64) ``MEDIA_BYTES_FRACTION`` of the request-size limit — before the media
-        guard would start withholding earlier images (an edit of earlier content). Then the
-        ``session_compactor`` role summarises the segment, and the
-        conversation becomes the system prompt, the turn's task (word for word), the summary, the
-        pin, and the latest round word for word (its calls and what they returned, which the model
-        has not read yet). No earlier assistant turn remains, so no earlier thinking is sent
-        (ruling B6.2). Recorded as a ``rewrite`` part (``op: "compact"``) and two ``user`` parts;
-        the ledger rebuild replays them. Never while the lead has a coding link open. A summariser
-        that fails or returns nothing leaves the turn whole, records why, and waits
-        ``KEEP_RECENT_TURNS`` calls before trying again.
-        """
-        from auto_research.agents import compaction, images as image_budget
-        from auto_research.agents.history import encode_message, transcript
-        from auto_research.env import compaction_config
-        from auto_research.observability.costs import context_window_for
-
-        cfg = compaction_config()
-        member = getattr(self.model, "config", None)
-        if not cfg.enabled or not isinstance(member, RoleModelConfig):
-            return False
-        window = context_window_for(member)
-        appended = messages[session.get("sent_len", len(messages)):]
-        estimate = session["prompt_tokens"] + sum(
-            len(json.dumps(encode_message(m), default=str)) for m in appended
-        ) / 3.5 + sum(
-            image_budget.image_tokens(f.path)
-            for m in appended if isinstance(m, ToolResultMessage)
-            for p in m.results for f in p.figures
-        ) + sum(
-            _document_tokens(d)
-            for m in appended if isinstance(m, ToolResultMessage)
-            for p in m.results for d in p.documents
-        )
-        # The latest round stays word for word, so it is what a cut keeps besides the task.
-        latest = next(
-            (i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], ModelResponse)),
-            None,
-        )
-        task_index = session.get("task_index")
-        kept = ([messages[task_index]] if task_index is not None else []) + (
-            messages[latest:] if latest is not None else []
-        )
-        trigger = None
-        if (member.provider not in cfg.server_providers and window
-                and estimate >= cfg.trigger_fraction * window
-                and session["since"] >= KEEP_RECENT_TURNS):
-            trigger = "tokens"
-        elif session["since"] >= KEEP_RECENT_TURNS or not session.get("failed"):
-            # Media pressure skips the wait (a request past a ceiling fails at once) unless the
-            # last summary failed.
-            trigger = _media_trigger(member, messages, kept)
-        if trigger is None:
-            return False
-        if getattr(tools, "authoring_session", None) is not None:
-            return False
-        # The latest round — the last assistant turn and everything after it — stays readable
-        # word for word; everything before it is the summary's.
-        plan = compaction.plan_compaction(
-            messages, session["task_index"], keep_recent=0, keep_discovery=False
-        )
-        if plan is None:
-            return False
-        middle = [i for i in plan.middle if latest is None or i < latest]
-        if not middle:
-            return False
-        summary, error = "", None
-        try:
-            from auto_research.agents.prompts import load_prompt
-            from auto_research.models import resolve
-
-            summariser = resolve("session_compactor").handles[0]
-            reply = await summariser.call([
-                ModelMessage(role="system", content=load_prompt("session_compactor")),
-                ModelMessage(role="user", content=compaction.render_middle(messages, middle)),
-            ])
-            summary = compaction.summary_text(reply.content or "")
-        except Exception as exc:  # noqa: BLE001 — a failed summary leaves the turn whole
-            error = repr(exc)
-        if not summary:
-            session["since"] = 0  # back off: the next try waits a few calls
-            session["failed"] = True
-            await self._record(
-                f"{self.role}.{action}.compaction_failed", level=2,
-                summary=f"{self.role}: condensing the turn failed; it continues whole",
-                data={"error": error or "the summariser returned no text",
-                      "prompt_tokens": round(estimate)},
-            )
-            return False
-        last_round = messages[latest:] if latest is not None else []
-        part = plan.as_part(summary)
-        messages[:] = compaction.apply_compaction(messages, part)
-        session["task_index"] = len(plan.head) if plan.task is not None else None
-        session["since"] = 0
-        session["failed"] = False
-        session["prompt_tokens"] = 0
-        await self._record(
-            f"{self.role}.{action}.compaction", level=3,
-            summary=(
-                f"{self.role} started a new segment of its turn: {len(middle)} message(s) "
-                f"condensed (prompt ~{round(estimate):,} of {window or 0:,} tokens; {trigger})"
-            ),
-            data={"prompt_tokens": round(estimate), "window": window, "trigger": trigger,
-                  **self._history_part("rewrite", turn=turn_id, **part)},
-        )
-        pin = compaction.pin_text(session["task_receipt"], session["produced"],
-                                  state=self._pin_state())
-        appended_now = [ModelMessage(role="user", content=pin)]
-        if last_round:
-            figures = [f for m in last_round if isinstance(m, ToolResultMessage)
-                       for p in m.results for f in p.figures]
-            # The documents those calls opened ride along (R2): the model has not read them yet.
-            documents = [d for m in last_round if isinstance(m, ToolResultMessage)
-                         for p in m.results for d in p.documents]
-            appended_now.append(ModelMessage(
-                role="user",
-                content="Your latest calls and what they returned, word for word:\n"
-                + _latest_round_text(last_round),
-                figures=figures,
-                documents=documents,
-            ))
-        for message in appended_now:
-            messages.append(message)
-            await self._record(
-                f"{self.role}.{action}.compaction_pin", level=4,
-                summary=f"{self.role} was told where its record is after the cut",
-                data={"message": message.content,
-                      **self._history_part("user", turn=turn_id,
-                                           figures=figure_entries(message.figures,
-                                                                  self._history_store()),
-                                           documents=document_entries(message.documents))},
-            )
-        session["sent_len"] = len(messages) - len(appended_now)
-        return True
-
-    async def _strip_thinking(self, action: str, turn_id: str, messages: list) -> None:
-        """Drop thinking blocks from the conversation after a provider refused them as bound to
-        another conversation (ruling B6.5), recorded as a ``rewrite`` (``op: "strip_thinking"``)."""
-        from auto_research.agents.history import strip_thinking
-
-        messages[:] = strip_thinking(messages)
-        await self._record(
-            f"{self.role}.{action}.thinking_stripped", level=2,
-            summary=f"{self.role}: the turn's thinking blocks were dropped after a refusal",
-            data=self._history_part("rewrite", turn=turn_id, op="strip_thinking"),
-        )
-
     def _grounds(self, handle: str) -> bool:
         """Whether a receipt can back a number (``provenance.store.is_evidence``)."""
         store = self._history_store()
@@ -1827,55 +678,18 @@ class AgentRole:
         """Record when provider-native context editing cleared stale context on the last
         model call (``ModelResponse.context_edits`` — Anthropic only, empty otherwise), so a
         run-watcher sees context pressure relieved. A no-op when nothing was cleared. NOT LIVE
-        TESTED (2026-07-22)."""
-        edits = getattr(response, "context_edits", None)
-        if not edits:
-            return
-        for edit in [e for e in edits if e.get("type") == "thinking_dropped"]:
-            # Ruling B6.5: a provider refused replayed thinking as bound to another conversation;
-            # the adapter removed it from that message on and sent the request once more.
-            await self._record(
-                f"{self.role}.{action}.thinking_dropped", level=2,
-                summary=(f"{self.role}: replayed thinking was refused as bound to another "
-                         f"conversation; removed from message {edit.get('from_message')} on"),
-                data={"edit": edit},
-            )
-        compactions = [e for e in edits if e.get("type") == "compaction"]
-        done = [e for e in compactions if e.get("summary_chars")]
-        if compactions and not done:
-            await self._record(
-                f"{self.role}.{action}.compaction_failed", level=2,
-                summary=f"{self.role}: the provider's compaction returned no summary (a no-op)",
-                data={"edits": compactions, "server": True},
-            )
-        elif done:
-            # B6: the provider condensed this call's context; its own token cost rides the call.
-            await self._record(
-                f"{self.role}.{action}.compaction", level=3,
-                summary=(
-                    f"{self.role}: the provider condensed the turn "
-                    f"({sum(e.get('input_tokens', 0) for e in compactions):,} tokens read, "
-                    f"summary {done[-1].get('summary_chars')} characters)"
-                ),
-                data={"edits": compactions, "server": True},
-            )
-        edits = [e for e in edits if e.get("type") not in ("compaction", "thinking_dropped")]
-        if not edits:
-            return
-        cleared_tokens = sum(int(e.get("cleared_input_tokens", 0) or 0) for e in edits)
-        cleared_uses = sum(int(e.get("cleared_tool_uses", 0) or 0) for e in edits)
-        await self._record(
-            f"{self.role}.{action}.context_edit",
-            level=4,
-            summary=(
-                f"{self.role} context editing cleared {cleared_uses} tool result(s) "
-                f"(~{cleared_tokens} tokens)"
-            ),
-            data={"edits": edits},
-        )
+        TESTED (2026-07-22). The harness's ``context.record_context_edits``."""
+        from auto_research.agents import compaction
+        from auto_research.harness import context
+
+        await context.record_context_edits(compaction.context_host(self), response, action)
 
 
-class ReviewerAgent(AgentRole):
+# The unit subclasses AgentRole, so it is imported once AgentRole and TurnOutcome exist.
+from auto_research.units.unit import TurnTask, Unit, UnitTurn  # noqa: E402
+
+
+class ReviewerAgent(Unit):
     """Reviewer role: the sole I/O — one loop per turn, one report, filed through ``turn_end`` (§2b).
 
     Every turn is a single ReAct loop whose only exit is ``turn_end``. The reviewer writes its
@@ -1890,9 +704,8 @@ class ReviewerAgent(AgentRole):
     """
 
     role = "reviewer"
-    #: The run's receipt store and this role's work folder; the runtime sets both.
-    receipts: Any | None = None
-    report_dir: Path | None = None
+    definition_name = "reviewer"
+    report_models = (ReviewerReport,)
     #: What the latest turn admitted to its scope (``reviewer_admitted_receipts``); set by ``review``.
     admitted_receipts: list[str] | None = None
 
@@ -1929,16 +742,11 @@ class ReviewerAgent(AgentRole):
         """
         from auto_research.agents.reviewer_tools import (
             REVIEWER_EDIT_DESCRIPTION,
-            REVIEWER_REPORT_FIELDS,
-            REVIEWER_SOURCE,
-            REVIEWER_STATUS_VALUES,
             reviewer_claims,
             reviewer_scope,
-            reviewer_turn_problems,
         )
         from auto_research.agents.paper_tools import PaperReader
         from auto_research.provenance import ScopedLookup, check_report_fields
-        from auto_research.schemas.review import ReviewerReport
 
         if self.tools is None or self.receipts is None or self.report_dir is None:
             raise RuntimeError(
@@ -1954,34 +762,26 @@ class ReviewerAgent(AgentRole):
         )
         self.admitted_receipts = admitted  # the scope this turn had, for a check outside it
         budgets = dict(budgets or {})
-        lookup = ScopedLookup(store, own_source=REVIEWER_SOURCE, admitted=admitted)
+        source = self.source
+        lookup = ScopedLookup(store, own_source=source, admitted=admitted)
         self._reviews = getattr(self, "_reviews", 0) + 1
+        kind = self.report_kind
         workspace = ReportWorkspace(
             report_path=report_record_path(Path(self.report_dir), f"review{self._reviews}.jsonl"),
-            report_model=ReviewerReport,
+            report_model=kind.model,
             catalog={},
-            own_source=REVIEWER_SOURCE,
-            prose_fields=REVIEWER_REPORT_FIELDS,
-            status_values=REVIEWER_STATUS_VALUES,
+            own_source=source,
+            prose_fields=kind.fields,
+            status_values=kind.status_values,
             receipts=lookup,
-            receipt_source=REVIEWER_SOURCE,
+            receipt_source=source,
             itemised=(),
             provenance_check=lambda r: check_report_fields(
-                reviewer_claims(r), lookup, own_source=REVIEWER_SOURCE, itemised=(),
+                reviewer_claims(r), lookup, own_source=source, itemised=(),
                 scope=reviewer_scope(lookup),
             ).problems,
             edit_description=REVIEWER_EDIT_DESCRIPTION,
         )
-        accepted: list[bool] = []
-
-        def validator() -> list[str]:
-            problems = reviewer_turn_problems(
-                workspace.written_report, lookup=lookup, scope=reviewer_scope(lookup),
-                budgets=budgets, render=render, viewable=self._viewable_by_message,
-            )
-            if not problems:
-                accepted.append(True)
-            return problems
 
         # A continuing session (B2) already holds the earlier turns, so the payload carries only
         # what arrived for this turn (human ruling, board B7: "attach only this turn's report").
@@ -2010,55 +810,32 @@ class ReviewerAgent(AgentRole):
                 {"handle": h, "caption": store.get(h).caption} for h in figure_handles
             ],
         }
-        seed = [
-            *(history or [ModelMessage(role="system", content=self.prompt)]),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        provider = self.tools
-        saved = {
-            name: getattr(provider, name, None)
-            for name in ("report_workspace", "turn_end_validator", "receipts", "receipt_source")
-        }
-        saved_extra = list(getattr(provider, "extra_tools", ()) or ())
+        configured = self.tools
         # The knowledge base the reader takes titles and identifiers from: the provider's, or the
         # default database `text_search` itself falls back to, so the two never disagree.
-        storage = getattr(getattr(provider, "retrieval", None), "storage", None) or Storage()
+        storage = getattr(getattr(configured, "retrieval", None), "storage", None) or Storage()
         from auto_research.env import papers_dir as _papers_dir
 
         papers = _papers_dir().resolve()
         reader = PaperReader(
             # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
             # a run wrote (a worker's scratch PDF had read as a paper).
-            store, lookup, source=REVIEWER_SOURCE,
-            allowed=lambda p: provider._allowed(p) and Path(p).resolve().is_relative_to(papers),
+            store, lookup, source=source,
+            allowed=lambda p: configured._allowed(p) and Path(p).resolve().is_relative_to(papers),
             storage=storage,
             unreadable_action="state it as a limitation if the review depended on it",
         )
-        provider.report_workspace = workspace
-        provider.turn_end_validator = validator
-        provider.receipts = store
-        provider.receipt_source = REVIEWER_SOURCE
-        provider.extra_tools = [*saved_extra, reader.tool()]
-        try:
-            await self._react(
-                seed_messages=seed,
-                tools=provider,
-                action="review",
-                cap=_react_loop_cap(),
-                images=report.figures if report else (),
-                free_tools=frozenset({TURN_END_TOOL, EDIT_REPORT_TOOL, WRITE_REPORT_TOOL}),
-                absolute_cap=_react_loop_absolute_cap(),
-                require_terminal=True,  # turn_end is the only exit
-                terminal_tools=frozenset({TURN_END_TOOL}),
-                task_receipt=request_handle,
-                history_base=history_base,
-            )
-        finally:
-            for name, value in saved.items():
-                setattr(provider, name, value)
-            provider.extra_tools = saved_extra
+        # The turn's own source (its `papers` set carries this turn's reader); the configured
+        # provider is never changed.
+        provider = self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
+        end = await self.run_turn(TurnTask(
+            action="review", messages=self.seed(history, payload), base=history_base,
+            source=provider, images=report.figures if report else (), task_receipt=request_handle,
+            checks=UnitTurn(report=workspace, lookup=lookup, budgets=budgets, render=render,
+                            viewable=self._viewable_by_message),
+        ))
         filed = workspace.written_report
-        if not accepted or filed is None:
+        if not end.filed or filed is None:
             # A refusal or a transient provider stop ends the loop without a filed report; the
             # budget case already raised inside `_react`. Either way nothing is composed here.
             raise RuntimeError("the reviewer's turn ended without an accepted turn_end")
@@ -2196,7 +973,7 @@ def _cited_handles(report: AnalystReport | None, own_source: str = LEAD_KEY) -> 
     ))
 
 
-class LibrarianIOAgent(AgentRole):
+class LibrarianIOAgent(Unit):
     """Librarian: research the literature for a request in one loop, and file what it found.
 
     One ReAct loop that ends only through ``turn_end`` (CLAUDE.md §2b), the same unit as every
@@ -2207,6 +984,8 @@ class LibrarianIOAgent(AgentRole):
     """
 
     role = "librarian_io"
+    definition_name = "librarian_io"
+    report_models = (LiteratureReport,)
 
     def __init__(
         self,
@@ -2257,21 +1036,21 @@ class LibrarianIOAgent(AgentRole):
         """
         import tempfile
 
-        from auto_research.agents.librarian_tools import (
-            LIBRARIAN_FREE_TOOLS,
-            LibrarianToolProvider,
-        )
+        from auto_research.agents.librarian_tools import LibrarianToolProvider
 
         self._pass += 1
         work_dir = self.report_dir or Path(tempfile.mkdtemp(prefix="librarian_"))
         if self.receipts is None:
             self.receipts = ReceiptStore.for_run(work_dir)
+        # The turn's source is its `literature` tool set and its report (its own editor, the
+        # literature report's: `report_models`), minting under the unit's source.
         provider = LibrarianToolProvider(
             self.sources,
             storage=self.storage,
             store=self.receipts,
             report_path=report_record_path(work_dir, f"literature_pass{self._pass}.jsonl"),
             papers_dir=papers_dir(),
+            source_key=self.source,
             record=self._record,
         )
         payload = {
@@ -2279,26 +1058,13 @@ class LibrarianIOAgent(AgentRole):
             "follow_up": follow_up,
         }
         history, history_base = await self._history_seed()
-        seed = [
-            *(history or [ModelMessage(role="system", content=self.prompt)]),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        turn = TurnOutcome()
-        await self._react(
-            seed_messages=seed,
-            tools=provider,
-            outcome=turn,
-            action="research",
-            cap=_librarian_react_loop_cap(),
-            free_tools=LIBRARIAN_FREE_TOOLS,
-            require_terminal=True,
-            terminal_tools=frozenset({TURN_END_TOOL}),
-            absolute_cap=_react_loop_absolute_cap(),
-            history_base=history_base,
-        )
+        end = await self.run_turn(TurnTask(
+            action="research", messages=self.seed(history, payload), base=history_base,
+            source=provider, checks=UnitTurn(report=provider),
+        ))
         # Only an accepted `turn_end` makes the draft the report (ruling D4); a loop that ended
         # otherwise (a refusal or transient stop) filed nothing.
-        report = provider.written_report if turn.filed_form is not None else None
+        report = provider.written_report if end.filed else None
         if report is None:
             raise RuntimeError("librarian loop returned without a filed report")
         # The verify-against-the-PDF list: every value the report attributes to a paper, collected by
@@ -2347,22 +1113,24 @@ class LibrarianIOAgent(AgentRole):
                 )
 
 
-class AnalystWorkerAgent(AgentRole):
+class AnalystWorkerAgent(Unit):
     """Analyst worker role: investigate with tools, then produce one report.
 
-    Each ``analyze()`` runs an inner ReAct loop (:meth:`AgentRole._react`) over a
-    ``SandboxToolProvider`` — calling toolkit/MCP tools in the attached
-    ``PersistentSandbox``, seeing each result in-context, and chaining dependent
-    calls (load → fit → run → plot) to completion — then emits an ``AnalystReport``
-    grounded in those results (:meth:`AgentRole._call_over_messages`). Its session history is
-    the run ledger: each turn after the first starts from the earlier turns rebuilt from it,
-    their tool outputs indexed to one line each (``agents.history``, B2/B3), so nothing is
-    re-read into the seed. ``last_tool_results`` exposes the loop's results for the consensus
-    peer summary. With no sandbox/registry (e.g. Studio), it falls back to a plain
-    tool-less structured call.
+    Each ``analyze()`` is one unit turn (:meth:`Unit.run_turn`) over its execution source, a
+    ``SandboxToolProvider`` (:meth:`Unit.execution_source`) — calling toolkit/MCP tools in the
+    attached ``PersistentSandbox``, seeing each result in-context, and chaining dependent calls
+    (load → fit → run → plot) to completion — and writes its ``AnalystReport`` inside that loop,
+    filed only by ``turn_end``. Its session history is the run ledger: each turn after the first
+    starts from the earlier turns rebuilt from it, their tool outputs indexed to one line each
+    (``agents.history``, B2/B3), so nothing is re-read into the seed. ``last_tool_results`` exposes
+    the loop's results for the consensus peer summary. A worker without its backend (a sandbox and
+    a registry) refuses its turn as a wiring error (ruling Q3, 2026-11-21): nothing composes a
+    report on its behalf (§9.3.1).
     """
 
     role = "analyst_worker"
+    definition_name = "analyst_worker"
+    report_models = (AnalystReport,)
 
     def __init__(
         self,
@@ -2404,22 +1172,20 @@ class AnalystWorkerAgent(AgentRole):
         self._round = 0
         self._last_report: AnalystReport | None = None
 
-    @property
-    def is_alive(self) -> bool:
-        """True while the attached sandbox is running (or when no sandbox is used)."""
-        if self.sandbox is None:
-            return True
-        return bool(self.sandbox.is_alive)
-
     @_one_turn_at_a_time
     async def analyze(self, task: AnalysisTask, *, peer_reports: Sequence[AnalystReport] = ()) -> AnalystReport:
-        """Investigate the task with tools (ReAct), then produce an AnalystReport.
+        """Investigate the task with tools (ReAct), then file an AnalystReport through ``turn_end``.
 
         Continues its session (B2): the earlier turns, rebuilt from the run ledger with their
         tool outputs indexed (:meth:`_history_seed`), then this turn's task; runs the ReAct loop
-        to gather evidence and write the report. Falls back to a plain structured call when no
-        sandbox+registry is attached.
+        to gather evidence and write the report. Raises ``RuntimeError`` before any model call when
+        no sandbox and registry are attached (the runtime wires both).
         """
+        if self.sandbox is None or self.registry is None:
+            raise RuntimeError(
+                "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
+                "the runtime wires both (graph.runtime.attach_worker_runtime)"
+            )
         self.last_tool_results = []
         self._figure_catalog.setdefault("self", [])
         payload = {
@@ -2435,27 +1201,16 @@ class AnalystWorkerAgent(AgentRole):
             payload["your_figures"] = _figure_labels("self", self._figure_catalog["self"])
         peer_figures = [figure for report in peer_reports for figure in report.figures]
 
-        # No tool surface (e.g. Studio): plain tool-less structured report.
-        if self.sandbox is None or self.registry is None:
-            return await self._call(payload, AnalystReport, images=peer_figures, action="analyze")
-
         if not self.sandbox.is_alive:
             await self.sandbox.start()
 
         self._round += 1
-        cwd = self.report_dir
         task_receipt = _mint_task_input(self.receipts, task)
         workspace = self._make_report_workspace(peer_reports)
-        provider = SandboxToolProvider(
-            self.registry, self.sandbox, cwd=cwd, web_source=WebSource(),
-            figure_sink=self._figure_catalog["self"],
-            report_workspace=workspace,
-            receipts=self.receipts,
-            receipt_source=self.agent_key if self.receipts is not None else None,
-            # The worker's view of the store's records (S5), set with its keys (S4,
-            # graph.runtime.attach_worker_runtime); None: it holds no store keys.
-            store_records=getattr(self, "store_records", None),
-        )
+        # The store's records (S5) come with the worker's keys (S4, attach_worker_runtime); None:
+        # it holds no store keys.
+        provider = self.execution_source(figure_sink=self._figure_catalog["self"],
+                                         report_workspace=workspace)
         history, history_base = await self._history_seed()
         peer_figures, not_attached = self._task_figures(peer_figures, continued=bool(history))
         if not_attached:
@@ -2463,34 +1218,15 @@ class AnalystWorkerAgent(AgentRole):
                 "note": "Past this turn's image budget; view_receipt(handle) shows each.",
                 "figures": not_attached,
             }
-        seed = [
-            *(history or [ModelMessage(role="system", content=self.prompt)]),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        # write_report/edit_report are budget-free (report authoring, not evidence gathering),
-        # so refining figure placement never starves the tool-iteration budget (absolute_cap backstops).
-        turn = TurnOutcome()
-        messages, react_figures, _ = await self._react(
-            seed_messages=seed,
-            tools=provider,
-            outcome=turn,
-            action="analyze",
-            cap=_react_loop_cap(),
-            images=peer_figures,
-            # turn_end is free too, by ruling: the editing burns budget, so the loop is bounded
-            # by the work rather than by the validation (F5c/D3).
-            free_tools=frozenset({EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, TURN_END_TOOL}),
-            # No escape path (CLAUDE.md §2b). The worker writes its report INSIDE this loop and
-            # `turn_end` submits it, so the lead's rule is this loop's rule — and all three
-            # measured losses are the worker's, not the lead's: a completed 14-quantity
-            # reproduction, a comparison CSV and two more analyses, each discarded because a
-            # 58-to-66-character turn read as a finish.
-            require_terminal=True,
-            terminal_tools=frozenset({TURN_END_TOOL}),
-            absolute_cap=_react_loop_absolute_cap(),
+        # No escape path (CLAUDE.md §2b): the worker writes its report INSIDE this loop and
+        # `turn_end` submits it. All three measured losses before were the worker's: a completed
+        # 14-quantity reproduction, a comparison CSV and two more analyses, each discarded because
+        # a 58-to-66-character turn read as a finish. The report tools are budget-free (F5c/D3).
+        end = await self.run_turn(TurnTask(
+            action="analyze", messages=self.seed(history, payload), base=history_base,
+            source=provider, checks=UnitTurn(report=workspace), images=peer_figures,
             task_receipt=task_receipt,
-            history_base=history_base,
-        )
+        ))
         self.last_tool_results = provider.results
 
         # V-4: the report is what the worker persisted via edit_report this round (figures cited by
@@ -2513,8 +1249,7 @@ class AnalystWorkerAgent(AgentRole):
         # and names why, so the model writes it with the tool that exists for that.
         # Only an accepted `turn_end` makes the draft the report (ruling D4): a validator success is
         # the only thing that advances a report. A draft the loop left unfiled is not one.
-        filed = turn.filed_form is not None
-        report = workspace.written_report if (workspace is not None and filed) else None
+        report = workspace.written_report if (workspace is not None and end.filed) else None
         if report is None:
             report = AnalystReport(
                 summary=(
@@ -2524,22 +1259,10 @@ class AnalystWorkerAgent(AgentRole):
                 ),
                 status="failed",
             )
-            await self._record(
-                "analyst_worker.analyze.no_report", level=3,
-                summary="worker ended its loop with no report filed; recorded as failed",
-                data={
-                    "iterations": len(messages),
-                    "unfiled_draft": workspace is not None and workspace.written_report is not None,
-                },
-            )
+            # The unfiled end is in the ledger already: the loop records it for every unit
+            # (`analyst_worker.analyze.no_report`, with `unfiled_draft`; harness.loop).
         self._last_report = report
         return report
-
-    #: Which report fields this role may write, and which statuses it may declare (A3). One report
-    #: class serves the worker and the lead; the SURFACE is what keeps them apart, so it is named
-    #: on the role rather than defaulted in the shared builder below.
-    report_fields: tuple[str, ...] = WORKER_REPORT_FIELDS
-    report_status_values: tuple[str, ...] = WORKER_STATUS_VALUES
 
     def _make_report_workspace(
         self, peer_reports: Sequence[AnalystReport] = ()
@@ -2549,7 +1272,9 @@ class AnalystWorkerAgent(AgentRole):
         The report dir is the agent's working folder (``report_dir``);
         the per-round JSONL path is derived from role + model + the monotonic debate round.
 
-        The surface comes from the ROLE (``report_fields`` / ``report_status_values``). It used to
+        The report's class and surface (which fields it may write, which statuses it may declare,
+        A3) come from the unit's definition (``Unit.report_kind``): one report class serves the
+        worker and the lead, and the surface keeps them apart. It used to
         default to the worker's here for every caller, which silently denied the lead the decision
         fields its whole contract rests on — found live by a lead that said so in its own report:
         *"the schema I am given has no rework field, so the decision is carried in prose."* A
@@ -2559,6 +1284,7 @@ class AnalystWorkerAgent(AgentRole):
         report_dir = self.report_dir
         if report_dir is None:
             return None
+        kind = self.report_kind
         return ReportWorkspace(
             report_path=round_report_path(
                 report_dir,
@@ -2566,12 +1292,12 @@ class AnalystWorkerAgent(AgentRole):
                 model=_model_label(self.model) or "model",
                 round_n=self._round,
             ),
-            report_model=AnalystReport,
+            report_model=kind.model,
             catalog=self._figure_catalog,
             own_source="self",
             prior_report=self._last_report,
-            prose_fields=self.report_fields,
-            status_values=self.report_status_values,
+            prose_fields=kind.fields,
+            status_values=kind.status_values,
             receipts=_receipt_scope(self.receipts, self.agent_key, peer_reports),
             receipt_source=self.agent_key,
         )
@@ -2662,28 +1388,6 @@ def _receipt_scope(
     return ScopedLookup(store, own_source=own_source, admitted=cited)
 
 
-# Budget-free in the lead's cycle loop: the human design channel (§5.5), the two report-writing
-# tools (V-4 — refining a report is not evidence-gathering), and the authoring tools that are
-# separately bounded by the session's own submit/debate caps.
-_CYCLE_FREE_TOOLS: frozenset[str] = frozenset(
-    {
-        # Free on every graph loop, so the rule is one rule (human ruling 2026-09-15). The
-        # worker and reviewer already had it; the lead did not, which made its own tool
-        # description ("Free: calling it costs no tool budget") false for one caller of four and
-        # made a REFUSED turn_end cost a grace round — charging a role for trying to file inside
-        # the window it was given to file in. The absolute ceiling still bounds the retries.
-        TURN_END_TOOL,
-        EDIT_REPORT_TOOL,
-        WRITE_REPORT_TOOL,
-        SUBMIT_TOOL,
-        RESPOND_TO_REVIEW_TOOL,
-        # Waiting is not evidence-gathering, and it cannot be spammed: a short timeout is raised
-        # to the configured floor, so the absolute ceiling bounds it at ceiling x floor seconds.
-        WAIT_FOR_REPLY_TOOL,
-    }
-)
-
-
 def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: int) -> str:
     """The one instruction that opens the cycle: what the turn is for, and how it ends.
 
@@ -2756,108 +1460,8 @@ def _unanswered_call_ids(messages: list) -> list[str]:
     ]
 
 
-def _render_span(span: list, *, per_message: int = 4000) -> str:
-    """The dropped coding span as plain text for the compactor to read.
-
-    Turns are labelled by who produced them, because the distinction is the substance: the
-    lead's steering and the coder's narration read very differently and the summary has to keep
-    them apart. Each turn is capped so one enormous tool result cannot crowd out the rest of a
-    session that the summary is supposed to cover end to end.
-    """
-    from auto_research.agents.compaction import for_summariser
-
-    out: list[str] = []
-    for message in span:
-        if isinstance(message, ToolResultMessage):
-            for part in message.results:
-                label = f"result of {part.name}" + (" (error)" if part.is_error else "")
-                out.append(f"[{label}]\n{for_summariser(part.content or '')[:per_message]}")
-            continue
-        calls = getattr(message, "tool_calls", None) or ()
-        # What code restates, and the human's own words, are not the compactor's to paraphrase
-        # (C4, C4b): it reads a placeholder where the human spoke.
-        text = for_summariser(getattr(message, "content", "") or "")[:per_message]
-        if text:
-            out.append(f"[lead]\n{text}")
-        for call in calls:
-            args = json.dumps(dict(call.arguments or {}), default=str)[:per_message]
-            out.append(f"[lead calls {call.name}]\n{args}")
-    return "\n\n".join(out)
-
-
-def _media_trigger(
-    member: RoleModelConfig, messages: Sequence[Any], kept: Sequence[Any] = ()
-) -> str | None:
-    """``"media"`` when the conversation's images or media bytes near the provider's documented
-    per-request ceilings (R3, ``compaction.MEDIA_*_FRACTION``) and a cut would bring them back
-    under: what the cut keeps (``kept``: the task and the latest round) is below the line, so a
-    boundary never fires again on media it cannot remove. Else ``None``."""
-    from auto_research.agents.compaction import MEDIA_BYTES_FRACTION, MEDIA_IMAGES_FRACTION
-    from auto_research.models.providers import media_capability, media_limits
-    from auto_research.models.providers._media import media_load
-
-    limits = media_limits(member)
-    if limits is None or not (limits.max_images or limits.max_request_bytes):
-        return None
-    # A document sent as its local parse carries none of its bytes to the provider (Z1f), and a
-    # member that takes no images is sent none (Z1h review): only what reaches the provider counts.
-    capability = media_capability(member)
-    images, size = media_load(messages, documents=capability.native_documents,
-                              images=capability.images)
-    kept_images, kept_size = media_load(kept, documents=capability.native_documents,
-                                        images=capability.images)
-    image_line = MEDIA_IMAGES_FRACTION * limits.max_images
-    byte_line = MEDIA_BYTES_FRACTION * limits.max_request_bytes
-    over_images = limits.max_images and images >= image_line
-    over_bytes = limits.max_request_bytes and size >= byte_line
-    if not (over_images or over_bytes):
-        return None
-    if (limits.max_images and kept_images >= image_line) or (
-        limits.max_request_bytes and kept_size >= byte_line
-    ):
-        return None
-    return "media"
-
-
-#: Tokens a provider reads per PDF page (text plus the page image; Anthropic's PDF guide gives
-#: 1,500-3,000 text tokens a page plus the image), for the token trigger's estimate only.
-_PDF_PAGE_TOKENS = 3_000
-
-
-def _document_tokens(document: DocumentRef) -> int:
-    """A rough token cost of a document a tool opened: pages times ``_PDF_PAGE_TOKENS`` for a
-    PDF, characters / 3.5 for text; an unreadable file counts nothing."""
-    try:
-        data = Path(document.path).read_bytes()
-    except OSError:
-        return 0
-    if document.mime_type == "application/pdf":
-        from auto_research.models.providers._media import _pdf_page_count
-
-        pages = _pdf_page_count(data)  # 0 when unparseable: then a byte-based guess
-        return pages * _PDF_PAGE_TOKENS if pages else len(data) // 4
-    return int(len(data) / 3.5)
-
-
-def _latest_round_text(round_: Sequence[Any]) -> str:
-    """The latest round as text: each call with its arguments and what it returned, whole."""
-    lines: list[str] = []
-    calls: dict[str, Any] = {}
-    for message in round_:
-        if isinstance(message, ModelResponse):
-            calls = {c.id: c for c in message.tool_calls}
-            if message.content:
-                lines.append(message.content)
-        elif isinstance(message, ToolResultMessage):
-            for part in message.results:
-                call = calls.get(part.tool_call_id)
-                args = json.dumps(dict(getattr(call, "arguments", None) or {}),
-                                  ensure_ascii=False, default=str)
-                status = " (error)" if part.is_error else ""
-                lines.append(f"→ {part.name} {args}{status}\n{part.content}")
-        elif isinstance(message, ModelMessage):
-            lines.append(message.content)
-    return "\n\n".join(lines)
+#: The media trigger of a segment boundary (R3), moved into the harness (B5); the old name stays.
+from auto_research.harness.context import media_trigger as _media_trigger  # noqa: E402
 
 
 def _compact_coding_span(messages: list, mark: int, summary: str) -> list:
@@ -2879,12 +1483,22 @@ def _compact_coding_span(messages: list, mark: int, summary: str) -> list:
     answer. The opening call keeps its answer; only chain-driving parts are rewritten, so a turn
     that batched ``author_chain`` with a file read keeps the read's result.
 
+    After a compaction that ran with the link open (user ruling 2026-11-20), ``mark`` is the
+    compaction record: the cut keeps the record and replaces everything after it with the outcome,
+    as one user message (the record already holds the link up to the compaction).
+
     Returns ``messages`` unchanged when there is nothing to cut — no answer has landed yet, or the
-    message at ``mark`` is not a chain-driving tool's result.
+    message at ``mark`` is neither a chain-driving tool's result nor a compaction record.
     """
+    from auto_research.harness.context import is_compaction_message
+
     if mark <= 0 or mark >= len(messages):
         return messages
     answer = messages[mark]
+    if is_compaction_message(answer):
+        from auto_research.agents.compaction import LINK_OUTCOME_HEAD
+
+        return messages[:mark + 1] + [ModelMessage(role="user", content=f"{LINK_OUTCOME_HEAD}\n{summary}")]
     if not isinstance(answer, ToolResultMessage):
         return messages
     if not any(part.name in _CHAIN_DRIVING_TOOLS for part in answer.results):
@@ -2989,6 +1603,9 @@ class _ChainDriver:
         self.brief: Any = None    # the live link's brief report
         self.patches: dict[str, Any] = {}  # brief id -> (its link's saved patch, reset failed)
         self.mark = 0             # where the current link's coding transcript starts
+        # The first message of the open link's own conversation (after its opening answer, or
+        # after the compaction record a mid-link compaction left; user ruling 2026-11-20).
+        self.link_from = 0
         self.turn_id: str | None = None  # the lead turn whose conversation this driver edits
         # (mark, summary, tool, status) per link closed since the last boundary, in order.
         self.pending_cuts: list[tuple] = []
@@ -3168,6 +1785,10 @@ class _ChainDriver:
 
     async def _open(self, spec: Any, brief: Any = None) -> None:
         session = await self._build_session(spec)
+        # The link's number and brief id ride every row the session records (B5c).
+        tags = getattr(session, "link_tags", None)
+        if isinstance(tags, dict):
+            tags.update(link=len(self.attempted), brief_id=getattr(brief, "id", None))
         control = self.lead.run_control
         if brief is not None:
             # Bound by id (C3): the session reads the brief's current version from here on.
@@ -3213,6 +1834,7 @@ class _ChainDriver:
         # rewrites the answer there rather than cutting from it, which is what keeps the
         # opening call paired; a cut starting here orphaned it and 400'd the next call.
         self.mark = len(self.messages)
+        self.link_from = self.mark + 1
         # The brief goes to the coder in the BACKGROUND, so filing `author_chain` returns at once
         # and the lead keeps its turn — which is what §9.3 promises and what this line used to
         # break. Measured 2026-09-12: a blocking seed held the lead still for 263 s, and because
@@ -3320,6 +1942,7 @@ class _ChainDriver:
         """
         name = spec.proposed_tool_name
         narrative = await self._narrative_for(span)
+        await self._record_link(spec, result, session, narrative)
         used, cap = self._submissions_spent(session)
         spent = f" Review submissions used: {used} of {cap}." if cap else ""
         credits = f" Author credits left: {self.outcome.author_budget}."
@@ -3345,34 +1968,76 @@ class _ChainDriver:
             int(getattr(session, "submit_cap", 0) or 0),
         )
 
+    async def _record_link(self, spec: Any, result: Any, session: Any, narrative: str) -> None:
+        """The closed link's record (B5c), written by code beside the lead's own summary: its number
+        and brief, the outcome, the commit, the submissions, the CI pipeline's last result with its
+        failing checks and the co-lead's last verdict with its issues. A compaction restates it."""
+        tags = dict(getattr(session, "link_tags", None) or {})
+        gate, review = getattr(session, "last_gate", None), getattr(session, "last_review", None)
+        used, cap = self._submissions_spent(session)
+
+        def plain(value: Any) -> Any:
+            try:
+                return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+            except Exception:  # noqa: BLE001 — a report that will not dump is named by its type
+                return repr(value)
+
+        await self.lead._record(
+            "analyst.tool.link_record", level=5,
+            summary=f"Coding link {tags.get('link', '?')} closed: {spec.proposed_tool_name} {result.status}",
+            data={"link": tags.get("link", len(self.attempted)),
+                  "brief_id": tags.get("brief_id"), "tool": spec.proposed_tool_name,
+                  "status": result.status, "reason": getattr(result, "reason", None),
+                  "commit_sha": getattr(result, "commit_sha", None),
+                  "submissions_used": used, "submission_cap": cap,
+                  "author_credits_left": self.outcome.author_budget,
+                  "gate": plain(gate), "review": plain(review), "summary": narrative},
+        )
+
     async def _narrative_for(self, span: list) -> str:
-        """One paragraph on the coding span, from the `compactor` role; "" if it cannot be had.
+        """One paragraph on the coding span, from the lead's own fork (B5b): its model over its
+        live conversation, every call of the turn that closed the link answered by a placeholder
+        (its result lands after this record), the tools its last call declared refused, the
+        summary through structured output and checked like a compaction's; "" if none can be had.
 
-        A compaction that fails leaves the facts standing alone rather than leaving the opening
-        call unanswered — an empty narrative costs the lead detail, an absent answer costs the
-        run (the malformed-request class this whole cut is shaped around).
+        A narrative that fails leaves the facts standing alone rather than leaving the opening call
+        unanswered — an empty narrative costs the lead detail, an absent answer costs the run.
         """
-        rendered = _render_span(span)
-        if not rendered.strip():
+        if not any(isinstance(m, ModelResponse) for m in span):
             return ""
-        try:
-            from auto_research.models import resolve
+        from auto_research.agents.compaction import link_narrative
+        from auto_research.models import ToolResultPart
 
-            handle = resolve("compactor").handles[0]
-            response = await handle.call(
-                [
-                    ModelMessage(role="system", content=load_prompt("compactor")),
-                    ModelMessage(role="user", content=rendered),
-                ]
-            )
-            return " ".join((response.content or "").split())
-        except Exception as exc:  # noqa: BLE001 — a thin summary beats a dead run
+        messages = list(self.messages)
+        last = messages[-1] if messages else None
+        if isinstance(last, ModelResponse) and last.tool_calls:
+            messages.append(ToolResultMessage(results=[
+                ToolResultPart(tool_call_id=call.id, name=call.name,
+                               content="[This call closed the coding link; its result follows "
+                                       "after the link's record.]")
+                for call in last.tool_calls
+            ]))
+        definitions = getattr(self.lead, "_last_definitions", None)
+        if definitions is None:
+            definitions = self.provider.tool_definitions()
+        try:
+            return await link_narrative(self.lead, messages, definitions)
+        except Exception as exc:  # noqa: BLE001 — a thin record beats a dead run
             await self.lead._record(
                 "analyst.tool.compactor_failed", level=3,
-                summary="Compacting the coding span failed; reporting the facts alone",
+                summary="The coding link's record failed; reporting the facts alone",
                 data={"error": repr(exc)},
             )
             return ""
+
+    def rebase(self, index: int) -> None:
+        """A compaction ran with a link open (user ruling 2026-11-20): the conversation is now the
+        system prompt, the task and the compaction record at ``index``, which holds the link so far
+        (where it stood, written by a fork of its own conversation). The cut that closes the link
+        keeps the record and replaces what follows it with the link's outcome; the link's own
+        conversation now starts after the record."""
+        if self.session is not None:
+            self.mark, self.link_from = index, index + 1
 
     async def apply_cut(self, messages: list) -> None:
         """Apply the pending link cut at a complete tool round (B14 (c)), and record it.
@@ -3386,10 +2051,13 @@ class _ChainDriver:
             self.lead._segment_cut = None
         if not pending:
             return
-        # Two links closed in one batch (rare): the first link's opening answer is the bound, and
-        # the outcome carries every closed link's summary in order.
+        # Two links closed in one batch (rare): the first link's opening answer is the bound. The
+        # answer every later cut rewrites carries every link closed this turn, one record each, so
+        # an earlier link's record never leaves with a later cut (B5b: the overwrite defect).
         mark = pending[0][0]
-        summary = "\n\n".join(p[1] for p in pending)
+        records = self.__dict__.setdefault("link_records", [])
+        records.extend(p[1] for p in pending)
+        summary = "\n\n".join(records)
         tool = ", ".join(p[2] for p in pending)
         status = ", ".join(p[3] for p in pending)
         closing = [
@@ -3411,6 +2079,7 @@ class _ChainDriver:
         messages[:] = _compact_coding_span(messages, mark, outcome)
         if self.session is not None:
             self.mark = mark  # the next link's opening answer is the one just rewritten
+            self.link_from = len(messages)
         await self.lead._record(
             "analyst.tool.compacted", level=6,
             summary=f"Coding span compacted: {tool}",
@@ -3437,6 +2106,20 @@ class _ChainDriver:
         order, and no model is called on the way out (the link's summary would call one).
         """
         if self.session is not None and _run_ending(self.lead.run_control):
+            # The link's record says it ended with the run (B5c), so a resume never reads it as
+            # open; no model is called on the way out.
+            tags = dict(getattr(self.session, "link_tags", None) or {})
+            await self.lead._record(
+                "analyst.tool.link_record", level=5,
+                summary=f"Coding link {tags.get('link', '?')} ended with the run: "
+                        f"{getattr(self.spec, 'proposed_tool_name', '?')}",
+                data={"link": tags.get("link", len(self.attempted)), "brief_id": tags.get("brief_id"),
+                      "tool": getattr(self.spec, "proposed_tool_name", None), "status": "stopped",
+                      "reason": "the run was stopped while the link was open; the stop's cleanup "
+                                "resets its work",
+                      "submissions_used": self._submissions_spent(self.session)[0],
+                      "submission_cap": self._submissions_spent(self.session)[1]},
+            )
             self.session = self.spec = None
             if self.brief is not None:
                 self.brief.bound, self.brief = False, None
@@ -3450,15 +2133,15 @@ class _ChainDriver:
             self.lead._segment_cut = None
 
 
-class AnalystLeadAgent(AgentRole):
+class AnalystLeadAgent(Unit):
     """Analyst lead role: adjudicate worker reports into one report."""
 
     role = "analyst_lead"
-    # A3: the lead's report carries its decision, so its surface adds `rework`/`rationale`/
-    # `what_to_probe` and the `needs_human` status, and drops `tool_request` (it authors rather
-    # than asks). Declared here because the shared workspace builder reads it off the role.
-    report_fields = LEAD_REPORT_FIELDS
-    report_status_values = LEAD_STATUS_VALUES
+    definition_name = "analyst_lead"
+    report_models = (AnalystReport,)
+    # A3: the lead's report carries its decision, so its surface (its definition's `lead_report`)
+    # adds `rework`/`rationale`/`what_to_probe` and the `needs_human` status, and drops
+    # `tool_request` (it authors rather than asks).
 
     def __init__(
         self,
@@ -3505,16 +2188,12 @@ class AnalystLeadAgent(AgentRole):
 
     def _pin_state(self) -> str | None:
         """The exchange with the human, then the chain as the runtime holds it: this turn's
-        briefs and those of earlier cycles (C4)."""
+        briefs, every closed link's record stacked one per link (B5b), and the briefs of earlier
+        cycles (``compaction.chain_block``)."""
+        from auto_research.agents.compaction import chain_block
+
         self._load_exchange()
-        parts = [part for part in [super()._pin_state()] if part]
-        driver = getattr(self, "_chain_driver", None)
-        if driver is not None:
-            parts.append(driver.state_text())
-        earlier = getattr(self, "_earlier_chain", None)
-        if earlier:
-            parts.append("Your briefs of earlier cycles, as they ended:\n"
-                         + "\n".join(f"- {line}" for line in earlier))
+        parts = [part for part in [super()._pin_state(), chain_block(self)] if part]
         return "\n\n".join(parts) or None
 
     def _make_report_workspace(
@@ -3529,6 +2208,7 @@ class AnalystLeadAgent(AgentRole):
         report_dir = self.report_dir
         if report_dir is None:
             return None
+        kind = self.report_kind
         return ReportWorkspace(
             report_path=round_report_path(
                 report_dir,
@@ -3536,7 +2216,7 @@ class AnalystLeadAgent(AgentRole):
                 model=_model_label(self.model) or "model",
                 round_n=self._round,
             ),
-            report_model=AnalystReport,
+            report_model=kind.model,
             catalog=self._figure_catalog,
             own_source="self",
             prior_report=self._last_report,
@@ -3544,9 +2224,9 @@ class AnalystLeadAgent(AgentRole):
             # base one, so setting the surface only there left the lead with the worker's fields
             # and no way to express its own decision. A live lead found it and said so in its own
             # report: "the schema I am given has no rework field, so the decision is carried in
-            # prose." Read off the role, so the two builders cannot disagree.
-            prose_fields=self.report_fields,
-            status_values=self.report_status_values,
+            # prose." Read off the unit's definition, so the two builders cannot disagree.
+            prose_fields=kind.fields,
+            status_values=kind.status_values,
             receipts=_receipt_scope(
                 self.receipts, self.agent_key or "analyst_lead", source_reports.values()
             ),
@@ -3695,17 +2375,10 @@ class AnalystLeadAgent(AgentRole):
             f.model_copy(update={"caption": label_of[f.sha256]}) if f.sha256 in label_of else f
             for f in all_figures
         ]
-        messages: list = [
-            *(history or [ModelMessage(role="system", content=self.prompt)]),
-            ModelMessage(role="user", content=_payload_text(payload)),
-        ]
-        provider = self.tools
-        previous_ws = getattr(provider, "report_workspace", None)
-        previous_cycle = getattr(provider, "cycle", None)
-        previous_validator = getattr(provider, "turn_end_validator", None)
-        provider.report_workspace = workspace
-        provider.cycle = cycle
-        provider.turn_end_validator = lambda: lead_turn_problems(cycle, workspace, viewable=self._viewable_by_message)
+        messages: list = self.seed(history, payload)
+        # The turn's own source: the cycle's tools (its coding pipeline while it authors) and its
+        # report; the configured provider is never changed.
+        provider = self.read_only_source(report_workspace=workspace, cycle=cycle)
         if workspace is not None:
             # The turn's briefs are reports of the same turn (C3): one dict, reached by id.
             workspace.briefs, workspace.viewable = cycle.briefs, self._viewable_by_message
@@ -3731,26 +2404,14 @@ class AnalystLeadAgent(AgentRole):
         self._chain_driver = driver  # its state is restated after every cut (C4)
         driver.turn_id = turn_id = new_turn_id(self.agent_key or self.role)
 
-        turn = TurnOutcome()
         try:
-            await self._react(
-                seed_messages=messages,
-                share_messages=True,
-                tools=provider,
-                outcome=turn,
-                action="run_cycle",
-                cap=_react_loop_cap(),
-                images=all_figures,
-                free_tools=_CYCLE_FREE_TOOLS,
-                absolute_cap=_react_loop_absolute_cap(),
-                require_terminal=True,  # no escape path: turn_end is the only exit
-                terminal_tools=frozenset({TURN_END_TOOL}),
-                task_receipt=task_receipt,
-                turn_id=turn_id,
-                history_base=history_base,
-            )
+            end = await self.run_turn(TurnTask(
+                action="run_cycle", messages=messages, base=history_base, source=provider,
+                checks=UnitTurn(report=workspace, cycle=cycle, viewable=self._viewable_by_message),
+                images=all_figures, task_receipt=task_receipt, share_messages=True, turn_id=turn_id,
+            ))
         except BaseException as exc:
-            if isinstance(exc, ModelCallFailed):
+            if isinstance(exc, UnitTurnFailed):
                 # The cycle's outcome leaves with the failure (C3b): the debate charges the author
                 # credits it spent (N11), and the close below records the link still open.
                 exc.cycle_outcome = outcome
@@ -3783,15 +2444,12 @@ class AnalystLeadAgent(AgentRole):
                     data={"error": repr(cleanup), "failure": repr(failure)},
                 )
             finally:
-                # Released and restored even when the close raised (C4b).
+                # Released even when the close raised (C4b).
                 self._chain_driver = None
-                provider.report_workspace = previous_ws
-                provider.cycle = previous_cycle
-                provider.turn_end_validator = previous_validator
 
         # Only an accepted `turn_end` makes the draft the report (ruling D4); an unfiled draft is
         # no decision, and the caller treats `None` as the failure it is.
-        report = _written_report(workspace) if turn.filed_form is not None else None
+        report = _written_report(workspace) if end.filed else None
         outcome.report = report
         outcome.filed = TURN_END_TOOL if report is not None else None
         outcome.decision = _chain_decision(cycle, driver.attempted)
@@ -3908,7 +2566,8 @@ class AnalystLeadAgent(AgentRole):
         # Drive the lead's ReAct loop. The loop is drive → inspect (read_file) → submit, many
         # times: use the absolute cap as the iteration ceiling so inspecting the coder's diffs
         # never starves it. submit_for_review (expensive) is separately bounded by
-        # session.submit_cap; the human design channel is budget-free; both stay out of the budget.
+        # session.submit_cap and respond_to_review by the session's debate cap; wait_for_reply only
+        # lets time pass. All three stay out of the budget.
         #
         # Authoring finalizes ONLY through submit_for_review (commit ⇔ gate ∧ review). Its tool
         # description states this as the sole finalization path — stopping without it discards the
@@ -4059,7 +2718,7 @@ class AnalystColeadAgent(AgentRole):
             return await self._call_over_messages(
                 messages, ToolReviewVerdict, action="review_tool", tools=tools,
             )
-        except (ModelCallFailed, ReactBudgetExhausted):
+        except (UnitTurnFailed, ReactBudgetExhausted):
             raise
         except Exception as exc:
             # The verdict call is contained as the loop's calls are (C3b) when the model failed: a
@@ -4092,157 +2751,22 @@ def _model_label(model: CallableModel) -> str | None:
     return None
 
 
-#: How many consecutive silent turns one loop will nudge through before giving up. Small on
-#: purpose: a continuation is for a model that stopped by accident, and a model that keeps
-#: returning nothing is not going to start. The loop's own budget still bounds everything else.
-#: What a role is told when it stops calling tools without having finished.
-#:
-#: States the channel rule first, because that is the actual mistake: a turn with no tool call
-#: reaches the harness as nothing at all, however much text it carried. Then the three routes
-#: out, so the model is told what to DO rather than only what it failed to do. Human wording,
-#: 2026-09-15, after a worker lost a completed 14-quantity reproduction to a 58-character turn:
-#: **the normal exit is the only allowed exit.**
-_TERMINAL_REQUIRED_NUDGE = (
-    "Your actions and conclusions only reach the harness as tool calls — a turn without one "
-    "arrives as nothing, whatever text it carried, and cannot end your turn. To investigate "
-    "further, call the tool you need. To record your conclusions, call write_report, and "
-    "edit_report to revise what you have written. When your report is complete, end "
-    "your turn with turn_end: composing the report and submitting it that way is the only way "
-    "your work is concluded, and nothing is written on your behalf if you stop any other way."
-)
-
-class ReactBudgetExhausted(RuntimeError):
-    """A role used its whole budget AND its grace window without filing a terminal form.
-
-    Fatal by design (CLAUDE.md §2b): exhausting a cap is not an exit. The alternative — returning
-    an unfiled result — is indistinguishable in the ledger from a role that was never asked to
-    run, and it is how a completed 14-quantity reproduction was discarded on 2026-09-15.
-    """
 
 
-def _provider_status(exc: BaseException) -> int | None:
-    """The HTTP status a provider error carries: ``status_code`` (Anthropic/OpenAI) or ``code``
-    (google-genai), else ``None``."""
-    for name in ("status_code", "code"):
-        value = getattr(exc, name, None)
-        if isinstance(value, int):
-            return value
-    return None
+def _coder_link(tools: Any) -> "CoderLink":
+    """The provider's coder as the channel reaches it: its live session, whether the ``coder``
+    address is declared, the stage text. Only the analyst lead's ``ReadOnlyToolProvider`` can
+    author (``_authoring_declared``, ``_no_session_text``); for any other provider the link has no
+    session and declares nothing. The channel gets these as callables and holds no reference into
+    the provider (Phase 3 step 1, B4; a unit definition's lead tool set owns this at step 6)."""
+    from auto_research.guard.channel import CoderLink
 
-
-@dataclass
-class TurnOutcome:
-    """What one ReAct turn ended with, owned by that turn (D4/D5).
-
-    ``filed_form`` is ``(tool, arguments)`` of the terminal call the turn's handler accepted, or
-    ``None``: only an accepted ``turn_end`` advances a draft to a report (ruling D4).
-    ``requeued_from`` is ``(sender, kind)`` of each inbox entry drained but never shown when the
-    turn filed, put back in the seat's inbox (D5), so the idle seat is woken to read them.
-    """
-
-    filed_form: tuple[str, dict] | None = None
-    requeued_from: list[tuple[str, str]] = field(default_factory=list)
-
-
-class ModelCallFailed(RuntimeError):
-    """A unit's turn ended because its model call raised (D1; every exception since A4, 2026-11-04).
-
-    Raised by :meth:`AgentRole._react_loop` when ``ModelHandle.call`` raises anything — a provider
-    error retry does not fix (a 400 such as "prompt is too long", a 401, a transient condition
-    whose retry budget is spent) or an exception raised before the provider (building the
-    request). The event ``<role>.<action>.model_call_failed`` is already
-    in the ledger when this is raised, and nothing was filed on the unit's behalf (§2b). A caller
-    with peers to carry on with contains it (the analyst debate drops that worker's report for the
-    round); a caller with none lets it end the run (CLAUDE.md §9.3.8: contained failure).
-    ``agent`` is the unit's key, ``action`` its loop, ``cause`` the exception the call raised and
-    ``status_code`` the HTTP status it carries (``None`` for a connection failure or a refusal
-    before the provider), ``provider`` the failing seat's vendor (its error vocabulary).
-    """
-
-    def __init__(
-        self, *, agent: str, action: str, cause: BaseException, provider: str = ""
-    ) -> None:
-        self.agent = agent
-        self.action = action
-        self.cause = cause
-        self.provider = provider  # the failing seat's vendor, which classifies its error (A4b)
-        self.status_code = _provider_status(cause)
-        super().__init__(f"{agent}.{action}: a failed model call ended the turn: {cause!r}")
-
-    #: The lead's cycle outcome when this left ``run_cycle`` (C3b): the author credits it spent
-    #: are charged from it, never refilled (N11).
-    cycle_outcome: Any = None
-
-    @property
-    def account_wide(self) -> bool:
-        """A failure of the account rather than of this turn: an auth refusal, or every key
-        spent — read in the vocabulary of the seat that failed (``provider``). It ends the run
-        (ruling (c), A4b), wherever it is raised."""
-        if self.status_code in (401, 403):
-            return True
-        from auto_research.models.retry import is_exhausted_key_error
-
-        return bool(self.provider) and is_exhausted_key_error(self.cause, self.provider)
-
-
-#: Said once, at budget exhaustion, before the grace window opens.
-_GRACE_OPENED = (
-    "You have run out of rounds. Summarise your work within {grace} rounds, using edit_report "
-    "and then turn_end. Report what you actually have, including what is incomplete — an honest "
-    "partial is a correct outcome. Work that is not filed this way is not recorded at all."
-)
-
-#: Appended to every tool result inside the grace window, so the countdown is unmissable.
-_GRACE_REMAINING = "\n\n[{remaining} grace round(s) left — file with edit_report then turn_end.]"
-
-_SILENT_TURN_CAP = 2
-
-
-def _coder_event(tools: Any) -> str | None:
-    """A one-line notice that the background coder stopped, or ``None`` while it works (B4).
-
-    Read from the provider's live session rather than pushed by it, because the loop is the only
-    place that knows when a turn boundary is safe. The narration itself is left for ``wait_for_reply``
-    (which returns it at once when it is unread) — a notice is a nudge to look, not the looking —
-    which also keeps a long coder transcript out of the injected turn. A lead parked in
-    ``wait_for_reply`` consumes the narration itself, so this fires only for a lead busy elsewhere.
-    """
-    session = getattr(tools, "authoring_session", None)
-    if session is None or getattr(session, "drive_status", None) != "stopped":
-        return None
-    if getattr(session, "_drive_result", None) is None and getattr(session, "_drive_error", None) is None:
-        return None  # already reported; nothing new to say
-    name = getattr(getattr(session, "tool_spec", None), "proposed_tool_name", "the tool")
-    failed = getattr(session, "_drive_error", None) is not None
-    if failed:
-        return (
-            f"[coder] the session on '{name}' FAILED and is not usable. Call wait_for_reply for the "
-            "fault, then write your report and say what happened."
-        )
-    return (
-        f"[coder] the coder working on '{name}' has stopped. Call wait_for_reply to read what it "
-        "did (it returns at once), then inspect the tree or submit_for_review."
-    )
-
-
-#: Provider fields a role installs for one loop and resets after it; a resumed turn reinstalls the
-#: values its loop ended with (the lead and reviewer restore them in a ``finally``).
-_KEPT_PROVIDER_STATE = (
-    "report_workspace", "turn_end_validator", "receipts", "receipt_source", "extra_tools", "cycle",
-)
-#: Tools a resumed turn answers without running: the report is filed and final, and the cycle a
-#: lead's authoring tools belonged to has ended.
-_RESUME_CLOSED = frozenset(
-    {EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, "file_edit", AUTHOR_CHAIN_TOOL, SUBMIT_TOOL,
-     RESPOND_TO_REVIEW_TOOL}
-)
-
-
-def _has_authoring_surface(tools: Any) -> bool:
-    """Whether this loop's provider can author: a live session, or a cycle that enables it."""
     declared = getattr(tools, "_authoring_declared", None)
-    return getattr(tools, "authoring_session", None) is not None or bool(
-        callable(declared) and declared()
+    no_session = getattr(tools, "_no_session_text", None)
+    return CoderLink(
+        session=lambda: getattr(tools, "authoring_session", None),
+        declared=declared if callable(declared) else (lambda: False),
+        **({"no_session_text": no_session} if callable(no_session) else {}),
     )
 
 
@@ -4254,202 +2778,39 @@ def _seat_scope(tools: Any) -> Any | None:
     return getattr(getattr(tools, "report_workspace", None), "receipts", None)
 
 
-class ChannelTools:
-    """A seat's tool provider with the quick channel added (E12).
+def seat_channel(
+    role: Any, tools: Any, *, resumed: bool = False, declared: list[dict] | None = None,
+) -> "Channel":
+    """The quick channel (E12) for one loop of ``role`` over its provider ``tools``: the channel
+    tool set and hook (``guard.channel``), handed the seat's own interfaces — its address, router,
+    inbox, the seats it resumed, its exchange with the human, where a message's attachments are
+    scoped and where a human's files land — and, for the lead, its coder (:func:`_coder_link`).
+    ``resumed`` and ``declared`` are a resumed turn's (``AgentRole._resume_kept``)."""
+    from auto_research.guard.channel import Channel, Seat
 
-    Wraps the provider for one loop: declares ``message``, ``view_receipt`` and (when the provider
-    does not already) ``wait_for_reply``; holds ``turn_end`` while a member this seat resumed is
-    still in its turn; and, in a **resumed** turn, declares exactly the set the finished turn ended
-    with (a declared set never shrinks mid-conversation) while answering the tools that would
-    re-file. Everything else is the provider's, read through unchanged.
-    """
+    key = getattr(role, "agent_key", None)
+    control = getattr(role, "run_control", None)
 
-    def __init__(
-        self, base: Any, *, role: "AgentRole", resumed: bool = False,
-        declared: list[dict] | None = None,
-    ) -> None:
-        self._base = base
-        self._role = role
-        self.resumed = resumed
-        self._declared = declared
+    def receipt_source() -> str | None:
+        return getattr(_seat_scope(tools), "own_source", None) or getattr(tools, "receipt_source", None)
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._base, name)
+    def reply_dir() -> Any:
+        return _reply_dir_for(getattr(tools, "cwd", None) or getattr(role, "report_dir", None))
 
-    def _coder_declared(self) -> bool:
-        """The lead's ``coder`` address: declared for the whole cycle authoring is enabled in (or
-        the whole standalone authoring loop), never with the live session — a declared set that
-        shrinks mid-conversation is the 2026-07-29 run-killer."""
-        declared = getattr(self._base, "_authoring_declared", None)
-        return getattr(self._base, "authoring_session", None) is not None or bool(
-            callable(declared) and declared()
-        )
-
-    def _directory(self) -> list[str]:
-        directory = self._role.channel.directory(self._role.agent_key)
-        return directory + (["coder"] if self._coder_declared() else [])
-
-    def tool_definitions(self) -> list[dict]:
-        if self._declared is not None:
-            return list(self._declared)
-        defs = list(self._base.tool_definitions())
-        names = {d.get("name") for d in defs}
-        router = self._role.channel
-        defs.append(message_tool_def(self._directory()))
-        defs.append(list_peers_tool_def())
-        defs.append(view_receipt_tool_def())
-        if WAIT_FOR_REPLY_TOOL not in names:
-            defs.append(wait_for_reply_tool_def())
-        return defs
-
-    async def _to_coder(self, arguments: Mapping[str, Any]) -> ToolOutcome:
-        """The lead's text to its coder: the session's one send path, labelled with the sender."""
-        session = getattr(self._base, "authoring_session", None)
-        if self.resumed or not self._coder_declared():
-            return ToolOutcome(
-                text="The coder is reachable only from your own authoring turn.", is_error=True
-            )
-        if session is None:
-            no_session = getattr(self._base, "_no_session_text", lambda: "No coding session is open.")
-            return ToolOutcome(text=no_session(), is_error=True)
-        key = self._role.agent_key or self._role.role
-        text = str(arguments.get("text") or "")
-        outcome = await execute_coder_message(
-            session, f"[Message from {key}] {text}" if text.strip() else "",
-            mid_turn=bool(arguments.get("mid_turn")),
-        )
-        await self._role.channel.record_message(
-            key, "coder", text, route="coder", is_error=outcome.is_error
-        )
-        return outcome
-
-    async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
-        role, router = self._role, self._role.channel
-        key, control = role.agent_key, role.run_control
-        if name == MESSAGE_TOOL and str(arguments.get("to") or "") == "coder":
-            return await self._to_coder(arguments)
-        if name == MESSAGE_TOOL:
-            scope = _seat_scope(self._base)
-            text, is_error = await router.send(
-                key or role.role, str(arguments.get("to") or ""), str(arguments.get("text") or ""),
-                handles=[str(h) for h in (arguments.get("attachments") or [])],
-                receipt_source=getattr(scope, "own_source", None)
-                or getattr(self._base, "receipt_source", None),
-                reply_dir=_reply_dir_for(getattr(self._base, "cwd", None) or getattr(role, "report_dir", None)),
-                kind=str(arguments.get("kind") or "clarify_science"),
-                model=_model_label(role.model) or "",
-            )
-            if not is_error and str(arguments.get("to") or "") == "human":
-                note = getattr(role, "_note_human", None)
-                if note is not None:
-                    note("to", str(arguments.get("text") or ""))
-            return ToolOutcome(text=text, is_error=is_error)
-        if name == LIST_PEERS_TOOL:
-            listed = execute_list_peers(router, key, _model_label)
-            if not self._coder_declared():
-                return listed
-            status = getattr(getattr(self._base, "authoring_session", None), "drive_status", None)
-            state = f"its session is {status}" if status else "no coding session is open yet"
-            return ToolOutcome(text=listed.text + (
-                f"\n- coder — the coding agent writing the tool you briefed; {state}."
-            ))
-        if name == VIEW_RECEIPT_TOOL:
-            store = router.store if router.store is not None else getattr(role, "receipts", None)
-            return await execute_view_receipt(store, arguments)
-        if name == WAIT_FOR_REPLY_TOOL:
-            session = getattr(self._base, "authoring_session", None)
-            if not self.resumed and session is not None and hasattr(session, "wait_for_event"):
-                return await self._base.execute(name, arguments)  # the coder is working: its wait
-            return await execute_wait_for_reply(
-                control, key, arguments, outstanding=lambda: router.outstanding(key)
-            )
-        if name == TURN_END_TOOL:
-            pending = control.resumed_by(key) if control is not None else []
-            if pending:
-                return ToolOutcome(
-                    text=(
-                        f"turn_end was not accepted yet: {', '.join(pending)} is still working on "
-                        "your message. Call wait_for_reply, then turn_end once it has ended."
-                    ),
-                    is_error=True,
-                )
-            if self.resumed:
-                return ToolOutcome(text="Turn ended. Your filed report stands as filed.")
-        if self.resumed and name in _RESUME_CLOSED:
-            return ToolOutcome(
-                text=(
-                    f"{name} is closed in this turn: your report is filed and final, and this turn "
-                    "is for reading and answering messages. Answer with message, then call "
-                    "turn_end."
-                ),
-                is_error=True,
-            )
-        return await self._base.execute(name, arguments)
-
-
-def _last_turn_has_unresolved_server_tool(messages: list) -> bool:
-    """Is the most recent provider-authored turn mid-server-tool? (A2)
-
-    Scans backwards for the last :class:`ModelResponse` — our own ``ModelMessage`` and
-    ``ToolResultMessage`` turns sit between it and here — and reads the flag its adapter
-    normalised. The provider-specific fact stays in the provider; this only asks.
-
-    ``False`` when no provider turn exists yet (the first iteration, where the conversation is
-    still the seed) and for any turn an adapter did not capture, which is the honest answer for a
-    turn nobody received.
-    """
-    for message in reversed(messages):
-        if isinstance(message, ModelResponse):
-            return bool(getattr(message, "has_unresolved_server_tool", False))
-    return False
-
-
-def _continuation_for(response, terminal_tools: frozenset[str]) -> str | None:
-    """What to say to a turn that carried no tool calls, or ``None`` to end the loop (F5b).
-
-    Keyed on the normalised stop class, so each case gets the reply its vendor documents:
-
-    - ``end_turn`` (and ``unknown``, judged identically) with (almost) nothing generated is the
-      documented empty response. It is nudged, because the model did not mean to stop; a turn
-      carrying a real answer is a genuine finish and ends the loop.
-    - ``truncated`` ran out of output budget mid-answer, so it is told to finish more compactly
-      rather than being read as done.
-    - ``paused`` is a server-tool loop at its iteration limit, which the provider documents as
-      "send the assistant content back to continue".
-    - ``malformed`` is the vendor rejecting its own tool call; re-issuing it is the fix.
-    - ``refusal`` and ``transient`` are **not** nudged: a refusal needs a different member and a
-      transient needs the retry layer, and repeating the request achieves neither.
-    """
-    # No terminal tool means there is no other way for this loop to finish, so the absence of
-    # tool calls IS its completion signal and nudging would be a change with nothing to gain.
-    # Every role F5 is about (worker, lead, reviewer) declares one.
-    if not terminal_tools:
-        return None
-    stop = getattr(response, "stop", "unknown")
-    if stop in {"refusal", "transient"}:
-        return None
-    finish = f"Call `{sorted(terminal_tools)[0]}` when your work is complete."
-    if stop == "truncated":
-        return (
-            "Your previous turn was cut off before it finished (the output budget ran out). "
-            f"Continue from where it stopped, more compactly. {finish}"
-        )
-    if stop == "malformed":
-        return (
-            "Your previous turn contained a tool call the provider could not parse. Re-issue it "
-            f"with arguments matching the tool's schema. {finish}"
-        )
-    if stop == "paused":
-        return f"Continue from where you paused. {finish}"
-    # `end_turn` and `unknown` are judged the same way, on the turn itself rather than on the
-    # label: the reason to continue is that the turn looks accidental — no tool call and nothing
-    # produced. A turn carrying a real answer answered, whether or not the vendor said so.
-    if len((response.content or "").strip()) > 40:
-        return None
-    return (
-        "Your previous turn was empty — no tool call and no answer. Proceed with the next step "
-        f"using your best judgement. {finish}"
+    seat = Seat(
+        agent_key=key,
+        name=key or role.role,
+        router=role.channel,
+        run_control=control,
+        pending=lambda: control.resumed_by(key) if control is not None else [],
+        note_human=getattr(role, "_note_human", None),
+        receipt_source=receipt_source,
+        reply_dir=reply_dir,
+        receipts=getattr(role, "receipts", None),
+        model_label=_model_label,
+        model=lambda: getattr(role, "model", None),
     )
+    return Channel(seat, coder=_coder_link(tools), resumed=resumed, declared=declared)
 
 
 @lru_cache(maxsize=1)

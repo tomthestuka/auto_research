@@ -1,10 +1,10 @@
 # `auto_research.graph` — LangGraph orchestration
 
 ## Purpose
-Assembles the agents into the process loop described in the Phase 1 system tour
-([CLAUDE.md §8](../../../CLAUDE.md#8-what-phase-1-built-the-system-as-it-stands)) and
-exposes async entry points for both monitored runs (`ResearchRun`) and verdict-only
-compatibility (`ReviewVerdict`).
+Assembles the units into the run's graph (CLAUDE.md §8) and owns the run path: launch
+(`run_research`, `run_request`), each seat's wiring as production functions (`wire_seats`, the
+`attach_*_runtime` seams), unit instance identity on the ledger, teardown and `/stop`, and
+detached runs (`detached.py`).
 
 ## Architecture
 A LangGraph `StateGraph` with six nodes. **The reviewer is the sole I/O** (human 2026-09-25):
@@ -34,9 +34,9 @@ START ─► review ─assign_to─┬─ librarian ─► literature ─► rev
   the first).
 - **`analysis`** runs `DebateToConverge` on an `AnalysisTask` carrying the reviewer's `follow_up`,
   and returns to review — an honest `failed`/`needs_human` outcome included (§9.6, no bypass).
-- **A pass whose unit's model call failed returns to review with no report** (A4b, ruled option
-  1). `literature`/`analysis` catch the librarian's or the lead's `ModelCallFailed` (a worker's
-  stays inside the debate, D1) through `_failed_pass`: `librarian.failed` / `analyst.failed`
+- **A pass whose unit failed returns to review with no report** (A4b, ruled option
+  1). `literature`/`analysis` catch the librarian's or the lead's `UnitTurnFailed` (a
+  `ModelCallFailed` or a `HarnessFault`; a worker's stays inside the debate, D1) through `_failed_pass`: `librarian.failed` / `analyst.failed`
   (level 1: unit, action, `error_type`, `error`, `status_code`, `passes_used`), the team's counter
   +1 (the pass counts against its cap, so failures can spend it and leave the reviewer the
   librarian or the human), `arrived` = `librarian_failed` / `analysts_failed`, and `pass_failure`
@@ -49,7 +49,7 @@ START ─► review ─assign_to─┬─ librarian ─► literature ─► rev
   `literature` and `report` stay as they were: nothing is composed (§2b). An account-wide error
   (`_account_wide`, which reads `ModelCallFailed.account_wide`, shared with the lead's
   `submit_for_review` (C3b): status 401/403, or `models.retry.is_exhausted_key_error` in the failing seat's
-  vendor vocabulary, `ModelCallFailed.provider` — the co-lead's inside the lead's pass) is re-raised and ends the run through `run.error` (pending ruling, CLAUDE.md §13).
+  vendor vocabulary, `ModelCallFailed.provider` — the co-lead's inside the lead's pass) is re-raised and ends the run through `run.error` (CLAUDE.md §13).
 - **`finalize_run`** records the outcome (`run.honest_failure` for a failed analysis,
   `run.report_without_analysis` when none ran) and forwards the report; **`compose_report`** runs
   no model: `report.publish_report` mints `rev:dN` receipts for the files and writes the JSONL
@@ -65,7 +65,9 @@ START ─► review ─assign_to─┬─ librarian ─► literature ─► rev
   handler error propagates. A resumed run re-enters this node, which re-sends and waits again.
 - The reviewer's report folder and every role's report JSONL live **beside the ledger**, outside
   every allow-list (`sandbox/workspace.report_dir`, `report_record_path`), so no role can read a
-  report back and mint its own typed numbers as a receipt.
+  record back and mint its own typed numbers as a receipt. A plain-text copy of each report of a
+  turn sits in the seat's own agent folder for `read_file` (`guard/DOCS.md`, user ruling
+  2026-11-20); a read of it is navigation.
 
 **Tool execution inside `analysis_node`:** `analysis_node` calls
 `consensus_strategy.run(workers, lead, task)`. Each worker's
@@ -94,8 +96,8 @@ the published artifact paths and handles (`report_artifacts`).
   and `DebateToConverge` in `runtime.py`.
 - `async run_request(request, *, reviewer=None, io_agent=None, retrieval=None,
   workers=None, lead=None, consensus=None, max_iterations=None, chatter=10,
-  monitor=None, monitor_jsonl=None) -> ReviewVerdict` — compatibility entry.
-  Runs `run_research()` and returns only the final reviewer verdict.
+  monitor=None, monitor_jsonl=None) -> ReviewerReport` — compatibility entry.
+  Runs `run_research()` and returns only the reviewer's last report.
 - `async run_research(request, *, ..., chatter=10, monitor=None, monitor_jsonl=None,
   report_formats=None, human_handler=None, human_channel=None, run_id=None, resume=False) -> ResearchRun` — high-level
   monitored entry. Resolves the raise-to-human channel (`hitl.resolve_handler` — explicit
@@ -111,7 +113,9 @@ the published artifact paths and handles (`report_artifacts`).
   client exists and pins the monitor's `run_id` to the run's, so every ledger line carries the
   accumulated spend and names the run dir it belongs to; and it records a final `run.summary`
   event (derived from the ledger by `monitor.summary`) after `run.finish` **and** after
-  `run.error`, so a crashed run ends on the same digest as a finished one.
+  `run.error`, so a crashed run ends on the same digest as a finished one. A `HarnessFault` that
+  ends the run untold (`told` unset: the reviewer's, whose parent is the human) is sent to the human
+  on the connector's `notify` first (`_tell_human_of_fault`; `run.error` carries `human_told`).
   The resolved handler reaches the seats through the quick channel: `attach_channel(seats, *,
   run_id, run_control, human_handler, monitor)` builds one `hitl.router.SeatRouter` over the
   reviewer, librarian, lead and workers (never the co-lead or status monitor), so any seat can
@@ -137,7 +141,25 @@ the published artifact paths and handles (`report_artifacts`).
   resumed seats too, on a finish or a crash (D5), then shuts the sandboxes down, then closes every
   coding session still open (`run_control.authoring_session` and `run_control.unclosed_sessions`,
   sessions whose close raised; each bounded, a failure recorded as `run.teardown.session_error`),
-  then the MCP client (C2c). The stop's cleanup closes the unclosed sessions in its toolkit step,
+  then the MCP client, the store keys and the connector (C2c). An outer cancel that is not a stop
+  (a caller's timeout, a kernel shutdown) runs this same `finally` with the task's cancel count
+  spent (anyio 4.16 re-raises a pending cancel when the MCP client's cancel scope exits, #1214),
+  as a stop's is; the count stays at 0 and the original `CancelledError` ends the run (a caller's
+  `asyncio.timeout` still turns it into `TimeoutError`; a caller's own cleanup can await).
+  Residuals of the outer-cancel teardown:
+  - a second cancel during the teardown still skips the rest of it, as before;
+  - an anyio-scope caller re-delivers its cancel and the teardown aborts (every caller in this
+    repository is plain asyncio);
+  - an outer cancel during the normal-finish teardown is not spent;
+  - with nested expired timeouts, the outer one may misreport (the count it reads is spent).
+  Residuals of instance identity (§9.7, C3):
+  - the starting units' `unit.spawn` lines precede `run.start` (they open as `wire_seats` ends);
+  - `cost.call` events carry no instance (their actor is the model role, not the unit), so a
+    per-instance cost (step 6b) needs the instance on them;
+  - graph and strategy events name units by literal actor strings (`"reviewer"`,
+    `"librarian_io"`, `"analyst_lead"` beside the seats' `agent_key`), equal today but not read
+    from the seat.
+  The stop's cleanup closes the unclosed sessions in its toolkit step,
   after the live one, each its own reported step ("unclosed coding session i closed"); a reset
   whose patch could not be saved is ✓ "reset; saving its patch failed". A live session whose
   coder disconnect raised after its reset is two lines: the reset (✓, with its patch) and
@@ -214,8 +236,6 @@ the published artifact paths and handles (`report_artifacts`).
   worker tool-result summaries (via consensus/agents), reviewer verdicts, and report
   composition events.
 - `IOAgentLike` / `ReviewerLike` — minimal protocols for dependency injection.
-  `ToolWorkerLike` protocol removed from `builder.py` (tool execution moved to
-  consensus/roles layers).
 - The graph routes on the reviewer's `assign_to` alone. Its `follow_up` becomes the librarian's
   `research(follow_up=…)` or the analysts' instructions; a report to the human is published and
   sent. `max_iterations` caps librarian and analysis passes per run; a human reply changes no
@@ -236,9 +256,12 @@ the published artifact paths and handles (`report_artifacts`).
   Entry point: `src/auto_research/graph/serve.py:graph`.
 
 ## Dependencies
-- External: `langgraph`.
-- Internal: `auto_research.agents`, `auto_research.consensus`,
-  `auto_research.models`, `auto_research.retrieval`, `auto_research.schemas`.
+- External: `langgraph`, `langgraph-checkpoint-sqlite`.
+- Internal: `auto_research.agents`, `auto_research.units`, `auto_research.consensus`,
+  `auto_research.models`, `auto_research.retrieval`, `auto_research.schemas`,
+  `auto_research.monitor`, `auto_research.hitl`, `auto_research.sandbox`, `auto_research.store`,
+  `auto_research.provenance`, `auto_research.report`, `auto_research.toolkit_contract`,
+  `auto_research.preflight`.
 
 ## Dictionary-level reference
 - `ResearchState` — TypedDict for the graph state; `verdicts` is an accumulated list of
@@ -313,6 +336,51 @@ the published artifact paths and handles (`report_artifacts`).
   cells skip on it, and on a store absent from the host (admin variables unset, its folders
   missing), and fail on everything else, configuration defects first (`store.health.config_defects`;
   `tests/live_store.run_stores`, `require_store`).
+- `async wire_seats(seats: RunSeats, *, run_id, orch, keys, monitor, run_control, toolkit_root,
+  sandbox_settings, closing, human_handler=None, reviewer=None, io_agent=None, lead=None, workers=None,
+  retrieval=None) -> RunSeats` — every graph seat wired as `run_research` wires it (Phase 3 step 1
+  C3), one function for the run path and for `tests/invariants/drivers.py`: a seat left out is built
+  from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members); the run's
+  workspace folders; `attach_librarian_runtime`, `attach_reviewer_runtime`, `wire_lead`; monitor and
+  stop channel on every seat; the human's commands (`command_context`) on a connector with
+  `attach_commands`; the registry; the workers' shell server (`worker_mcp_client`, started, loaded);
+  the workers' store keys and REPLs (`attach_worker_runtime`); the quick channel (`attach_channel`);
+  each starting unit opened on the ledger (`open_unit_instances`). `seats` is filled as it goes, so a
+  stop landing part-way finds the started shell server and REPLs. `closing` receives the closes a
+  later setup failure runs (shell server, REPLs, units' ends); once the run is under way the caller
+  drops it and ends the run with `end_run` or a stop's cleanup.
+- `RunSeats` — `reviewer`, `io_agent`, `lead`, `workers`, `retrieval`, `registry`, `mcp_client`,
+  `sandboxes`, `router`; `all` = the reviewer, the librarian, the lead, then the workers.
+- `async prepare_run_environments(run_id, orch, toolkit_root, monitor) -> (SandboxSettings,
+  Exception | None)` — the environments reconciled (`_reconcile_environments`), the analysis
+  settings, the store stamped (`stamp_run_environments`); the stamp's error is returned for the caller
+  to record once the ledger is open (`run_research`) or to raise (the drivers).
+- `default_consensus(orch, *, run_id, monitor, registry, toolkit_root, human_handler=None,
+  run_control=None) -> DebateToConverge` — the analysis pass production runs (caps from `orch`, the
+  lead's pipeline on the contract's authoring branch, worktrees under `<run>/authoring`).
+- `command_context(run_control, *, reviewer, io_agent, lead, workers, monitor, run_id)` — the
+  human's slash-command context (`hitl.commands.CommandContext`: roster, ledger, status model,
+  stop channel); the drivers send `/stop` through `dispatch_command` with it.
+- `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason)` —
+  `unit.spawn` for each starting unit (depth 0: instance = `agent_key`, definition =
+  `definition_name`, no parent, no call; CLAUDE.md §9.7) and `unit.end` for every instance still
+  open (recorded, never raised, idempotent). Ends: `end_run` ("the run ended"), a stop's cleanup
+  after its first step ("the run was stopped" / "the run failed"), a run error before `run.error`,
+  a setup failure before its `run.error`, and the run's last `finally` (whatever is still open).
+- `take_stop(task) -> bool` — the run task takes the cancel that delivered a stop or a channel
+  failure and spends any other counted with it; returns whether an outer cancel came along. The
+  three stop/D6 paths of `run_research` and the drivers' turn call it.
+- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor)` — the
+  run's own teardown when no stop's cleanup ran (D8, leaf to root): resumed seats (bounded), units'
+  ends, REPLs, coding sessions left open (C2c), the shell server, the store keys, the human channel.
+- `report_formats_for(orch, requested=None) -> list[str]` — the run's report formats, validated.
+- `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none:
+  one per member of the model role the worker's definition names, the first `DEFAULT_WORKER_COUNT`,
+  each holding that definition (`wire_seats`, `_default_graph`).
+- `async end_units(run_control, monitor, reason)` — the resumed seats cancelled (bounded), then every
+  open instance ended (`close_unit_instances`): `end_run`, the error path and the setup-error path.
+- `async start_seat_backends(seats)` — each worker's REPL started (`run_research` after
+  `run.start`; the drivers after wiring).
 - `async wire_lead(lead, *, run_id, toolkit_root, keys, run_monitor=None, run_control=None,
   retrieval=None, web_source=None)` — the analyst lead's wiring as `run_research`
   gives it, one call for the run path and for live cells driving a real lead: the lead's own login
@@ -347,7 +415,11 @@ the published artifact paths and handles (`report_artifacts`).
   builtin shell server in `environment`: a pipeline one through `envs.in_environment` (activation
   sourced inside the jail; `bash` the launched command, `-P -c <source>` passed through), a human one
   from its activation script; `AR_ENV_PROBE` carries `probe`; the jail (unconditional, D25: the argv
-  starts with bwrap) and private folders as the REPL's.
+  starts with bwrap) and private folders as the REPL's. `PYTHONPYCACHEPREFIX` is the environment's
+  bytecode cache (`envs.bytecode_cache(environment, runtime_data_dir() / "pycache")`, made at the
+  first start of its fingerprint), its root bound read-only, so a start compiles none of the server's
+  imports; else the server's private `/tmp` (logged). Never an in-tree `__pycache__`. The commands
+  `bash_exec` runs keep a writable prefix in that private `/tmp` (`builtin_server.COMMAND_PYCACHE`).
 - `worker_mcp_client(workers, *, run_id, toolkit_root, sandbox_settings=None)
   -> MCPToolClient` — the workers' shell server (`bash_exec`), unstarted: `_builtin_server_config`
   in the toolkit's default environment, inside the jail, with the run folder as its cwd and each
@@ -359,8 +431,8 @@ the published artifact paths and handles (`report_artifacts`).
   they drive the same librarian (`tests/test_live_librarian.py`).
 - `readonly_tools_for(role, *, roots, retrieval=None, web_source=None, catalog=None) -> ReadOnlyToolProvider` — the read-only inspection loop production gives the
   `reviewer` or the `analyst_lead`. The two differ on purpose: the lead gets the stores' catalogs
-  (`catalog`: store name → its own reader-class login; `catalog_query`) and, when a human is
-  reachable, the budget-free design channel, and is denied the paper knowledge base, because it
+  (`catalog`: store name → its own reader-class login; `catalog_query`) and is denied the paper
+  knowledge base (`text_search`), because it
   investigates toolkit source and the data rather than literature; the reviewer is given no catalog
   whatever `catalog` holds. Any other role raises rather than receiving a default loop.
 - `attach_lead_runtime(lead, *, run_id, toolkit_root, run_monitor=None, run_control=None,
@@ -379,12 +451,19 @@ the published artifact paths and handles (`report_artifacts`).
   (`PersistentSandbox(store_env=)`, never the shared shell) and the worker its view of the store's
   records (`worker.store_records`, `store.records.StoreRecords` with its principal and run; writable: the
   store's buckets for a producer, none for a reader), passed to its `SandboxToolProvider`.
-  **Without it a worker has no tool loop**: `analyze()` runs its inner ReAct loop only when
-  a sandbox and a registry are both attached, and otherwise falls back to a plain structured call.
+  **Without it a worker has no tool loop**: `analyze()` raises before any model call unless a
+  sandbox and a registry are both attached (ruling Q3, 2026-11-21).
+- `bind_definition(seat)` — loads a graph seat's unit definition (`units.unit.Unit.definition`);
+  each `attach_*` seam calls it first, so a definition that does not load fails as the seat is
+  wired, at launch; a duck-typed fake that is no unit is left alone.
 - `build_graph(..., human_handler=None)` — constructs and compiles the six-node state graph
   (`review`, `literature`, `analysis`, `finalize_run`, `compose_report`, `human`).
 - `run_request(request, ...)` — compatibility entry point; delegates to
-  `run_research()` and returns the final `ReviewVerdict`.
+  `run_research()` and returns the reviewer's last `ReviewerReport`.
+- `review_arguments(state, *, run_id, max_iterations, formats, ledger, human_attended) ->
+  (arguments, ReviewerRender)` / `literature_arguments(state) -> dict` (`builder.py`, C3) — the
+  review and literature nodes' arguments from the graph's state, one function for the node and for
+  `tests/invariants/drivers.py`.
 - `run_research(request, ...)` — monitored high-level entry point; returns
   `ResearchRun`. Reads `tool_retry_cap` and the toolkit contract from
   `orchestration.yaml`, starts one
@@ -405,132 +484,32 @@ the published artifact paths and handles (`report_artifacts`).
 - `DEFAULT_WORKER_COUNT` — default analyst worker count (currently 2).
 
 ## Changelog
-Compacted 2026-09-01 and again 2026-09-24 (every entry), 2026-10-07 (the 2026-10-06/07 entries),
-and 2026-10-19 (every entry); detail in git history.
-
-- 2026-05-26 -> 2026-06-26 — Six-node graph (`compose_report`, capped feedback edges, Studio,
-  per-run workspace, per-worker sandbox, MCP lifecycle); HITL, async preflight, consensus authoring.
-- 2026-07-06 -> 2026-07-31 — [E5] `run_research_nohup` (`RunDied`, `_spawn_orphaned`); durable
-  resume `graph/checkpoint.py` (`AsyncSqliteSaver`, `checkpointer_available`),
-  `heal_toolkit_branch_if_dirty`, LIVE-VERIFIED 2026-08-03; cost meter first, `cost_usd` on
-  `run.finish`, `run.summary`; interrupt: shielded `_interrupt_cleanup` → `UserInterruptionError`,
-  `build_graph(run_control=)` and stop-aware edges deleted.
-- 2026-09-08 — `readonly_tools_for`, `readonly_roots_for`, `attach_worker_runtime` extracted.
-- 2026-09-24 — Literature node runs one librarian `research()` pass; `ReceiptStore.for_run` via
-  `attach_worker_runtime`/`attach_lead_runtime`; (5c) `ReviewVerdict` → `ReviewerReport`,
-  `ReviewerRender`, `attach_reviewer_runtime`; `build_graph(storage=, report_retry_cap=)` →
-  `receipts=`.
-- 2026-09-25 — [R1] reviewer is the sole I/O (human ruling): START → `review`, one router on
-  `assign_to ∈ {librarian, analysts, human}`, `human` edge endpoint, `v<k>/` report folders,
-  `build_graph(human_handler=)`, pre-change checkpoints refused. LIVE-TESTED
-  (`tests/test_live_reviewer_paths.py` graph cell). [E12] `attach_channel`/`SeatRouter`;
-  `readonly_tools_for` dropped `human_handler`/`model`.
-- 2026-10-06 — [F20][F22][F23] `_builtin_server_config` jails the shell server
-  (`jail.analysis_policy`) and records `"jailed"`; detached-run records beside the ledger. B2b,
-  B3c-5: `SandboxSettings.catalogue`, `_reconcile_environments` →
-  `merge_flow.reconcile_environments`.
-- 2026-10-17 — `report_html` (state, `ResearchRun`, result, CLI; `publish_report(html_path=)`); the
-  human node attaches the PDF, else the HTML; `_normalize_report_formats` accepts `html`;
-  `run.human.sent` records `attachment`.
-- 2026-10-18 — [B2] no memory path in `attach_worker_runtime`. [D5 review] `finally` calls
-  `run_control.cancel_resumed()`. [D6 ruling + review] `run_research` raises `run_control.fatal`
-  (`run.error`, `from: channel`; `_interrupt_cleanup(fatal=)`). [D8 ruling + reviews] `/stop`
-  cleans leaf to root in the run task (`run.interrupt.step*`, landing checklist, connector closed
-  last). Live: `tests/test_live_stop_telegram.py` (2 cells).
-- 2026-11-03 — `attach_librarian_runtime` extracted from `run_request` (behaviour-preserving), so the
-  librarian's live shape cells wire it through the seam; the lead's shape cells now use
-  `attach_lead_runtime` + `attach_channel` with a run monitor and cost meter
-  (`tests/test_role_wiring_seams.py` guards both).
-- 2026-11-03 — `attach_librarian_runtime(io_agent, *, run_id, run_control=None)` owns the
-  librarian's key, folder, stop channel and store; a store that cannot open raises (a swallowed
-  one left the librarian on a store of its own). The lead's shape cells (refusal and escape) build
-  the lead through one `_wired_lead` (workspace, `attach_lead_runtime` with the web source,
-  `attach_channel`); the escape cells drive `run_cycle` (they drove `_react` on a provider with
-  no `turn_end`). `tests/test_role_wiring_seams.py` guards seam-owned fields by AST.
-- 2026-11-03 — The librarian → reviewer edge carries only what the filed `LiteratureReport` cites
-  (`_literature_cited`), not `io_agent.last_receipts` whole (user ruling 2026-11-03: briefs and
-  documents read are informal; in a graph of MTA units only a report filed through `turn_end` is
-  citable). `test_graph.py`'s librarian opens a page it does not cite.
-- 2026-11-03 — Review of that edge (9 findings): `_literature_cited` reads `self:` as the librarian's
-  (`librarian_tools.LIBRARIAN_SOURCE`) in claims, summary and `support`, and counts the handles a
-  gap cites; the reviewer reads the lead's `self:` citations as the lead's
-  (`roles.LEAD_KEY`, which `attach_lead_runtime` sets). Left as they are: a fake librarian without a
-  store keeps only this pass's cited documents; a checkpoint written before the change keeps every
-  document it merged. A paper the reviewer opens itself by path stays its own reading (it reuses
-  the paper's handle by hash).
-- 2026-11-04 — C2c: the run's normal teardown and the stop's cleanup close the coding sessions
-  whose close raised (`run_control.unclosed_sessions`), leaf to root (D8).
-- 2026-11-04 — C2d: the stop checklist reports a session's reset and its coder disconnect as
-  separate facts; `run.resume.heal` records the heal's note.
-- 2026-11-04 — A4b: a failed lead/librarian pass returns to the reviewer with no report
-  (`_failed_pass`, `_account_wide`; `ResearchState.pass_failure`; `arrived` gains
-  `librarian_failed` / `analysts_failed`). Tests: `tests/test_failed_pass.py`.
-- 2026-11-04 — A4c: the failed-pass notice names its kind (`_failure_kind`: vendor, network,
-  runtime), so the reviewer reports a recurring runtime defect to the human rather than reassigning.
-- 2026-11-04 — C3b: `_account_wide` reads `ModelCallFailed.account_wide`.
-- 2026-11-04 — D1: `_reconcile_environments` records `env.build.start` per build (from the
-  reconcile's thread, `run_coroutine_threadsafe`) and `env.build.progress` every
-  `_RECONCILE_HEARTBEAT_S` (60 s) while it runs (`sandbox/DOCS.md`, launch reconcile).
-- 2026-11-04 — D1b: `_reconcile_environments` runs through `merge_flow.run_builds` (heartbeat
-  every 5 min, `BUILD_HEARTBEAT_S`); `_RECONCILE_HEARTBEAT_S` is gone.
-- 2026-11-04 — D1c: `run_research` closes the human-channel connector (`_close_connector`: its
-  `aclose`/`shutdown`/`close`; a raise is `run.teardown.connector_error`) at a run's end, last in
-  the teardown after the MCP client (leaf to root, as a stop's cleanup), and when the launch
-  preflight fails. Test: `tests/test_connector_close.py`.
-- 2026-11-04 — D1d: `run_research`'s setup after the preflight runs under one
-  `contextlib.AsyncExitStack`; a failing step unregisters the run task and restores the signal
-  handlers, then closes the checkpointer, sandboxes, MCP client and connector leaf to root (each
-  registered before it starts, so a half-started one closes too); the success path is unchanged
-  (`pop_all` once the graph is built). Test: `tests/test_setup_teardown.py`.
-- 2026-11-04 — D1e (rulings): a stop mid-setup goes through `_interrupt_cleanup` (`mcp_client=None`
-  is a skipped step) and raises `UserInterruptionError` (`_user_interruption`, shared with a stop
-  during the graph); a setup failure after `run.start` records `run.error` + `run.summary`; every
-  close in the setup teardown and the run's `finally` is guarded by `_closed`
-  (`run.teardown.sandbox_error` / `mcp_error` / `checkpointer_error`); the checkpointer closes in an
-  outer `finally` (was `async with held`). Tests: `tests/test_setup_teardown.py` (8).
-- 2026-11-04 — D1e review: a stop mid-setup restores the signal handlers after its cleanup (a
-  second signal is a no-op, as during the graph); the setup failure's `run.error` record is
-  guarded and the closes run in a `finally`. Tests: a checkpointer close that raises leaves a
-  finished run finished; a ledger that cannot record `run.error` still closes everything.
-- 2026-11-04 — Z1e: the launch preflight ends with the paid `member_media` probe (models DOCS).
-- 2026-11-04 — H2: `_build_task` names an obs-db root that holds no mission yet and that `acquire` creates a mission's folder on its first observation.
-- 2026-11-05 — Live tests are opt-in by the `live` marker and `--live` (`tests/conftest.py`, user ruling); the per-file `AUTO_RESEARCH_LIVE_*` switches retire.
-- 2026-11-09 — Phase 3 step 0a W5 (D19): `_builtin_server_config` gives the shell server its own folder for each declared private variable through `runner.private_folders(env, env.private_variables(), at=...)` (was `with_private_param_dir` on `PFILES`); same folders as before for HEASoft.
-- 2026-11-09 — Phase 3 step 0a W9c: `worker_mcp_client` builds the workers' shell server (extracted from `run_research`, which calls it); `attach_reviewer_runtime(run_control=)` sets the reviewer's key and stop channel (moved from `run_research`) and defaults `retrieval`/`web_source` to production's. Behaviour unchanged. The worker and reviewer live cells (`ref_chain`, `provenance_html`, `reviewer_paths`) use the seams. Tests: `tests/test_role_wiring_seams.py`.
-- 2026-11-09 — Phase 3 step 0a W9c: `stamp_run_environments` stamps the run store's default environment and writes the analysis environment's lock (extracted from `run_research`, which calls it). Behaviour unchanged. Test: `tests/test_role_wiring_seams.py`.
-- 2026-11-09 — Phase 3 step 0a W2: `run_research` and `_default_graph` read the toolkit root and authoring branch from the toolkit contract (`toolkit_contract.toolkit(orch)`); the `"ai"` branch default is gone. `build_graph`'s standalone registry reads the contract's root.
-- 2026-11-09 — Phase 3 step 0a W9c review: `attach_reviewer_runtime` drops its unused `human_handler` parameter (the human reaches the reviewer through `attach_channel`) and builds its default retrieval and web source inside the tool-construction guard. The run path's behaviour is unchanged (`run_research` always passed both). A caller that omits the web source now gets production's: the reviewers of `test_live_agents.py`, `test_live_honest_failure.py` and `test_live_seat_probe.py` gain web tools (and the default knowledge base) in their live cells.
-- 2026-11-09 — Phase 3 step 0a W9d: `tests/test_live_graph.py` deleted (ruling D23): it built the graph by hand without the `attach_*` seams and read the removed `LeadCycleOutcome.verdict`; the `run_research` cells cover the graph end to end.
-- 2026-11-09 — W2 review (M2): the run reads the process's bound toolkit contract (`toolkit_contract.toolkit()`), the one the launch preflight bound and the evidence predicate reads.
-- 2026-11-09 — Phase 3 step 0a W4: `SandboxSettings` holds `environment` (the toolkit's default one, `env.analysis_environment`), `catalogue` and `probe`; its `analyze_env`/`analyze_ini_sh`/`repl_init_py`/`analyze_probe` fields and `_env_spelling` go. `_builtin_server_config(environment, toolkit_root, cwd, probe, writable_dirs)` starts the shell server through `envs.in_environment` for a pipeline environment (F21 closed: the activation is sourced inside the jail, the toolkit's files mounted), records `jailed` from the launched command, and passes the probe as `AR_ENV_PROBE`. `run_research` reads its configuration once before the preflight and binds the toolkit contract there (`bind_run_contract`, review finding: readers took the contract from a fresh file read); a second run binds its own. Tests: `tests/test_role_wiring_seams.py`.
-- 2026-11-09 — W4 review L3: `bind_run_contract(orch, run_id)` holds the bound contract for the run (`_CONTRACT_RUNS`, released by `release_run_contract` on every exit); a concurrent in-process run declaring another contract is refused, a finished run's binding is replaced. Test: `test_role_wiring_seams::test_a_run_started_while_another_holds_the_contract_cannot_change_it`.
-- 2026-11-09 — Phase 3 step 0a W10 (ruling D25): `_builtin_server_config` always jails the shell server (no unjailed fallback; the `"jailed"` server-config flag is gone); `worker_mcp_client` loses `orch` and the `mcp_servers` key (a configured server ran unjailed): the workers' shell is the builtin server. `_reconcile_environments` drops the `unjailed`/`tainted` build causes and the `env.tainted` event.
-- 2026-11-10 — Phase 3 step 0a W9f (human ruling: drive the real graph, record the route): the reviewer's live dispatch cell `test_adequate_literature_dispatches_the_analysts` (a hand-written one-paper literature report, route asserted) is replaced by `tests/test_live_reviewer_paths.py::test_a_real_librarian_report_reaches_the_reviewer`: `run_research` with a stub analysis, the reviewer scopes the request, a real librarian files, and the reviewer's next turn reads it; the cell stops the run at that verdict through `RunControl.interrupt` (the `/stop` path). Asserted: every turn filed through `turn_end`, the second reviewer turn admitted every receipt `_literature_cited` hands on, its report passes its own check under `review_node`'s budgets, the route is within its cap. Routes recorded, not asserted. No code change here.
-- 2026-11-10 — Phase 3 step 0b S4 (store keys and lifecycle; ruling B): `run_research` binds the stores
-  with the toolkit contract (`bind_run_stores`), runs `start_run_stores` before the preflight (start each
-  local store, reconcile as the run's reconciler login), issues each worker's keys (`issue_unit_keys`) and
-  hands them to `attach_worker_runtime(credentials=)`; the keys are revoked (`RunKeys.revoke_all`) after
-  the MCP client and before the connector in the run's teardown, in the setup's teardown, on a failed
-  launch, and in a stop's cleanup (`_interrupt_cleanup` step `revoke_store_keys`, "store keys revoked",
-  skipped with its reason when none are held), through `run_control.credentials`. Tests:
-  `tests/test_store_keys.py`; `tests/test_stop_teardown.py`'s checklist gains the step.
-- 2026-11-10 — S4 review: `run_research`'s outermost `finally` revokes the store keys once more
-  (idempotent), so a teardown cut short leaves none; the stop's `revoke_store_keys` step has the reset's
-  budget (`_INTERRUPT_RESET_TIMEOUT_S`) and runs while any issue is pending. Test:
-  `tests/test_store_keys.py::test_run_research_revokes_every_key_it_issued_however_it_ends`.
-- 2026-11-10 — S4: a setup that fails releases the run's toolkit contract and stores
-  (`release_run_contract`/`release_run_stores` were not called on that path, so a process whose setup
-  failed held the contract for good); a run reads only the stores it bound (`_bound_stores`), never a
-  block read afresh from the file when its own configuration declares none.
-- 2026-11-10 — S4 follow-up (coordinator rulings 1, 2, 4): `record_run_process`, `run_process_alive`,
-  `sweep_dead_runs`; `start_run_stores` checks the store ready (`health.ready_problems`) and sweeps dead
-  runs' keys before it reconciles with the reconciler's own S3 key (`s3=`).
-- 2026-11-10 — S4 follow-up review: `run_process_record`; `run_process_alive` returns None for a malformed
-  record; `sweep_dead_runs` re-checks liveness per principal.
-- 2026-11-10 — S5 follow-up: `attach_worker_runtime(reconciler=)` and `_store_records(credentials, reconciler=None)`: each worker's `StoreRecords` reads the catalog and stamps flags through the runtime's reconciler login, found by `run_reconciler(keys, store)` among the run's keys (`start_run_stores` issued it); the setup passes the default store's.
-- 2026-11-10 — Phase 3 step 0b S9: the obs-db leaves the graph. `_build_task` loses `obs_config` (no observation-database lines in the analysts' task; `observations.py` is deleted). The lead reads the stores' catalogs as itself: `run_research` issues it a reader-class login (`issue_unit_keys(..., role_class="reader")`, new parameter) and passes it to `attach_lead_runtime(catalog=)` → `readonly_tools_for(catalog=)` (`include_data_catalog` is gone); the reviewer gets no catalog. Test: `tests/test_store_query.py`.
-- 2026-11-10 — S9 follow-up (main rulings 5-6): `issue_unit_keys` loses `role_class` (the store's `roles` decide; their default makes the lead a reader) and raises when the run binds stores without the default one, so the lead's `catalog_query` binds the default store or the run stops, never silently storeless.
-- 2026-11-11 — S13a follow-up (main's ruling 4): `RunLaunch`, the launch step and its end as one seam; `run_research` takes its launch, key hand-over and revocations through it (two harmless changes: a failed launch revokes its keys before it releases the contract and stores, and the run's last `finally` releases even when its revoke is cancelled), and `tests/live_store.run_stores` calls it instead of restating the order. Tests: `tests/test_run_launch.py`.
-- 2026-11-11 — S13a follow-up 2 (main's rulings): `wire_lead`, the lead's wiring as `run_research` gives it (catalog login, web source, retrieval), used by `run_research` and by every live cell that drives a real lead; `StoreNotReady` (raised by `start_run_stores` for a store that cannot serve) is what the live cells skip on. Tests: `tests/test_run_launch.py`.
-- 2026-11-11 — S13a follow-up 3 (main's ruling 3): `attach_lead_runtime` loses its unused `human_handler` parameter (no caller passed one since `wire_lead`; the lead reaches the human through the quick channel and `run_cycle(human_handler=)`).
-- 2026-11-11 — S13a follow-up 3 (main's ruling 1): `StoreNotReady` narrows to servers that do not start or answer (`store.launch.start` refused, or the `store_servers` item of `ready_problems`); a running store's other readiness problems are plain `RuntimeError`s, which fail a live cell.
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-05-26 -> 2026-09-24 — Phases 1–2: the six-node graph, per-run workspace, per-worker
+  sandboxes and the MCP lifecycle; detached runs (`run_research_nohup`, `RunDied`) and durable
+  resume (`AsyncSqliteSaver`, branch heal); the read-only tools and worker wiring extracted; the
+  literature node as one librarian pass; `ReviewerReport` and `ReviewerRender`.
+- 2026-09-25 — the reviewer is the sole I/O (human ruling, R1): START → `review`, one router on
+  `assign_to`, `human` an edge endpoint, `v<k>/` report folders, earlier checkpoints refused.
+- 2026-10-06 -> 2026-10-18 — the shell server jailed (F20); `report_html`; `/stop` tears down leaf
+  to root in the run task (ruling D8); a resumed seat's `ReactBudgetExhausted` ends the run (ruling
+  D6).
+- 2026-11-03 -> 2026-11-05 — `attach_librarian_runtime`; the librarian → reviewer edge carries only
+  what the filed report cites (user ruling 2026-11-03, `_literature_cited`); a failed pass returns to
+  the reviewer with no report and its kind (A4b, A4c); unclosed coding sessions closed at teardown
+  (C2c, C2d); environment builds report progress (D1, D1b); the connector closed last, the setup
+  under one exit stack, a stop mid-setup through the stop's cleanup (D1c–D1e, rulings); the paid
+  `member_media` probe last in the preflight (Z1e).
+- 2026-11-09 -> 2026-11-12 — Phase 3 steps 0a/0b: the toolkit contract bound per run
+  (`bind_run_contract`); `SandboxSettings` from the toolkit's default environment; the shell server
+  always jailed (ruling D25); live cells drive the production seams (rulings D23, W9f); the stores'
+  launch step, keys and sweep (`start_run_stores`, `issue_unit_keys`, `RunLaunch`, `wire_lead`,
+  `StoreNotReady`; rulings B and main's 1–6); the obs-db leaves the graph (S9).
+- 2026-11-18 -> 2026-11-21 — Phase 3 step 1: the nodes contain `UnitTurnFailed` (A2); an untold
+  `HarnessFault` reaches the human before `run.error` (A3); every `attach_*` loads its seat's
+  definition (`bind_definition`, C2); per-seat wiring as production functions (`wire_seats`,
+  `prepare_run_environments`, `default_consensus`, `command_context`, `take_stop`, `end_run`,
+  `start_seat_backends`, `review_arguments`, `literature_arguments`) and unit instance identity
+  (`open_unit_instances`, `close_unit_instances`, `end_units`), C3. Outer-cancel teardown fixed
+  (user-approved: a cancel that is not a stop spends the count, then re-raises; residuals under
+  Interfaces). Step 4a-2 (ruling R1): the shell server's read-only bytecode cache.

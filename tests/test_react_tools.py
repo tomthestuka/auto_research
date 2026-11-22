@@ -140,7 +140,8 @@ def test_react_nests_a_document_in_the_result_that_opened_it_once(tmp_path):
                 {
                     "name": "open_paper",
                     "description": "d",
-                    "input_schema": {"type": "object", "properties": {}, "required": []},
+                    "input_schema": {"type": "object", "properties": {"path": {"type": "string"}},
+                                     "required": []},
                 }
             ]
 
@@ -185,8 +186,10 @@ class _LoopTools:
     """A no-op ToolProvider that always succeeds — for budget-accounting tests."""
 
     def tool_definitions(self):
-        return [{"name": "t", "description": "d",
-                 "input_schema": {"type": "object", "properties": {}, "required": []}}]
+        # `plan_and_debate` is declared, so the free-tool test calls a tool the loop offered.
+        return [{"name": name, "description": "d",
+                 "input_schema": {"type": "object", "properties": {}, "required": []}}
+                for name in ("t", "plan_and_debate")]
 
     async def execute(self, name, arguments):
         return ToolOutcome(text="ok")

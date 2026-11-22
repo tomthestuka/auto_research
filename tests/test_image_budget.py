@@ -55,6 +55,17 @@ class _Plotter:
             figures.append(figure)
         return ToolOutcome(text=f"plotted {len(figures)}", figures=figures)
 
+    def provider(self):
+        """A production read-only provider carrying ``plot`` (its turn_end composed by the loop's
+        report surface, B1)."""
+        from auto_research.agents.react import ReadOnlyToolProvider
+
+        definition = {"name": "plot", "description": "plot",
+                      "input_schema": {"type": "object", "properties": {}}}
+        return ReadOnlyToolProvider(roots=[self.tmp_path], include_text_search=False,
+                                    include_open_paper=False, turn_end_validator=lambda: [],
+                                    extra_tools=[(definition, lambda args: self.execute("plot", args))])
+
 
 class _Recorder:
     def __init__(self, calls):
@@ -75,7 +86,7 @@ def _run(tmp_path, calls, per_call=3, peer=()):
     worker = AnalystWorkerAgent(model=model, prompt="w", monitor=monitor)
     worker.agent_key = "analyst_worker_0"
     worker.receipts = store
-    tools = _Plotter(tmp_path, store, worker._figure_catalog["self"], per_call)
+    tools = _Plotter(tmp_path, store, worker._figure_catalog["self"], per_call).provider()
     asyncio.run(worker._react_loop(
         seed_messages=[ModelMessage(role="user", content="plot")], tools=tools,
         action="analyze", cap=calls + 2, terminal_tools=frozenset({"turn_end"}),
@@ -212,7 +223,7 @@ def test_the_next_turns_opening_carries_those_figures(tmp_path):
     worker = AnalystWorkerAgent(model=model, prompt="w", monitor=monitor)
     worker.agent_key = "analyst_worker_0"
     worker.receipts = store
-    tools = _Plotter(tmp_path, store, worker._figure_catalog["self"])
+    tools = _Plotter(tmp_path, store, worker._figure_catalog["self"]).provider()
     asyncio.run(worker._react_loop(
         seed_messages=[ModelMessage(role="user", content="plot")], tools=tools,
         action="analyze", cap=22, terminal_tools=frozenset({"turn_end"}),
@@ -220,7 +231,7 @@ def test_the_next_turns_opening_carries_those_figures(tmp_path):
     opening, base = asyncio.run(worker._history_seed())
     turn = list(history.turns_for(monitor.jsonl_path, "analyst_worker_0").values())[0]
     assert opening[1].figures == images.keep_newest(history.turn_figure_sets(turn.messages))
-    assert opening[1].figures and base["view"] == "transcript"
+    assert opening[1].figures and base["view"] == "compacted"
 
 
 # -- R7: a turn's task attaches each figure once per session, within the image budget ---------
@@ -264,11 +275,12 @@ def test_a_continued_worker_attaches_only_peer_figures_it_has_not_carried(tmp_pa
     assert [f.sha256 for f in task.figures] == [second[0].sha256], "only the new peer figure"
     carried = [f.sha256 for m in model.sent[start] if isinstance(m, ModelMessage)
                for f in m.figures]
-    assert carried.count(first[0].sha256) == 1, "an earlier figure rides the transcript once"
+    assert carried.count(first[0].sha256) == 1, "an earlier figure rides the record once"
     handles = {r.sha256: r.handle for r in store.receipts(kind="figure")}
-    opening = next(m.content for m in model.sent[start] if isinstance(m, ModelMessage)
-                   and m.content.startswith(history.TRANSCRIPT_MARK))
-    assert all(handles[f.sha256] in opening for f in first), "the transcript names them"
+    from auto_research.harness import context
+
+    opening = next(m.content for m in model.sent[start] if context.is_compaction_message(m))
+    assert all(handles[f.sha256] in opening for f in first), "the compaction record names them"
 
 
 def test_a_task_figure_set_past_the_budget_keeps_the_newest_and_names_the_rest(tmp_path):

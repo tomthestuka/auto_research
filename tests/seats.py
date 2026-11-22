@@ -72,6 +72,8 @@ SEATS_ENV = "AUTO_RESEARCH_SEATS"
 _CONFIG_FILES = (
     "orchestration.yaml", "models.yaml", "code_gate.yaml", "model_capabilities.yaml",
 )
+#: The configuration folders copied whole: the unit definitions (``config/units/``).
+_CONFIG_FOLDERS = ("units",)
 
 
 @dataclass(frozen=True)
@@ -262,6 +264,9 @@ def write_config_dir(
         candidate = origin / name
         if candidate.is_file():
             shutil.copyfile(candidate, destination / name)
+    for name in _CONFIG_FOLDERS:
+        if (origin / name).is_dir():
+            shutil.copytree(origin / name, destination / name, dirs_exist_ok=True)
     with (origin / "models.yaml").open("r", encoding="utf-8") as stream:
         base = yaml.safe_load(stream) or {}
     with (destination / "models.yaml").open("w", encoding="utf-8") as stream:

@@ -14,6 +14,10 @@ graph role. This provider is its whole tool surface:
 - ``write_report`` / ``edit_report`` — write and edit the ``LiteratureReport`` draft document.
 - ``turn_end`` — submit it; the validator rejects with a reason and the loop continues.
 
+The last three are the guard's report tool set (``guard.report``), composed beside this provider's
+own tools; they run this provider's editor (``_edit_report``), validator (``turn_problems``) and
+lock (``_lock``).
+
 The model never names a file it writes and never types a reference: the report cites handles,
 the handles resolve to receipts this loop minted, and ``turn_end`` runs the shared binding check
 (:func:`auto_research.provenance.check_bindings`) over every prose field.
@@ -29,16 +33,14 @@ from typing import Any
 from pydantic import ValidationError
 
 from auto_research.agents.react import (
+    EMPTY_SUMMARY,
+    NO_REPORT,
     EDIT_REPORT_TOOL,
-    TURN_END_TOOL,
     ToolOutcome,
-    execute_turn_end,
     report_shape_notes,
-    turn_end_tool_def,
 )
 from auto_research.agents.report_edit import (
     LIBRARIAN_BLOCKS,
-    WRITE_REPORT_TOOL,
     change,
     edit_tool_def,
     outline,
@@ -52,16 +54,15 @@ from auto_research.agents.paper_tools import READ_PAPER_TOOL, PaperReader, forma
 from auto_research.schemas.artifacts import PaperAttribution
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.schemas.search import SearchResult
-from auto_research.sources.receipts import mint_paper_receipt, mint_web_receipt
+from auto_research.guard.inputs import Scope
+from auto_research.guard.receipts import mint_page
+from auto_research.sources.receipts import mint_paper_receipt
 
 SEARCH_LITERATURE_TOOL = "search_literature"
 WEB_FETCH_TOOL = "web_fetch"
 TEXT_SEARCH_TOOL = "text_search"
 
 
-#: Tools that write or read back the librarian's own report, or submit it: report authoring, not
-#: evidence gathering, so they cost no tool budget (the same ruling as the analysts').
-LIBRARIAN_FREE_TOOLS = frozenset({EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, TURN_END_TOOL})
 #: The librarian's receipt source: its papers and pages are ``lib:pN`` / ``lib:wN``.
 LIBRARIAN_SOURCE = "lib"
 
@@ -212,8 +213,8 @@ class LibrarianToolProvider:
                     "required": ["query"],
                 },
             },
-            *_report_tool_defs(),
-            turn_end_tool_def(),
+            # write_report, edit_report and turn_end follow: the guard's report tool set, serving
+            # this provider's own editor, validator and lock (`guard.report.compose`), B1.
         ]
 
     # ------------------------------------------------------------------ dispatch
@@ -227,10 +228,6 @@ class LibrarianToolProvider:
             return await self._web_fetch(arguments)
         if name == TEXT_SEARCH_TOOL:
             return await self._text_search(arguments)
-        if name in (EDIT_REPORT_TOOL, WRITE_REPORT_TOOL):
-            return self._edit_report(arguments, name)
-        if name == TURN_END_TOOL:
-            return await execute_turn_end(self.turn_problems, arguments, self._warnings, self._lock)
         return ToolOutcome(text=f"unknown tool: {name}", is_error=True)
 
     # ------------------------------------------------------------------ search
@@ -361,9 +358,9 @@ class LibrarianToolProvider:
             return ToolOutcome(text=f"web_fetch failed for {url}: {exc}", is_error=True)
         if not text.strip():
             return ToolOutcome(text=f"web_fetch: {url} returned no text.", is_error=True)
-        receipt = await asyncio.to_thread(
-            mint_web_receipt, self.store, url, text, source=self.source_key
-        )
+        # The page's `web` receipt, minted by the guard (`guard.receipts.mint_page`); its stored
+        # text is what this loop pages through and quotes are checked against.
+        receipt = await mint_page(Scope(store=self.store, source=self.source_key), url, text)
         self.captures.setdefault(receipt.handle, receipt)
         return ToolOutcome(text=self._page(receipt, offset, WEB_FETCH_TOOL))
 
@@ -494,15 +491,11 @@ class LibrarianToolProvider:
         report = self.written_report
         if report is None:
             return [
-                "No report has been written. Write it with write_report (or fill the empty draft "
-                "with edit_report) — those calls are the only way your report is saved, and nothing "
-                "is composed on your behalf."
+                NO_REPORT,
             ]
         problems: list[str] = []
         if not report.summary.strip():
-            problems.append(
-                "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
-            )
+            problems.append(EMPTY_SUMMARY)
         if report.status == "succeeded" and not report.findings:
             problems.append(
                 "The report declares success but lists no findings. State what the literature "

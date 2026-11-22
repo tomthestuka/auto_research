@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from auto_research.env import compaction_config, context_editing_config, tool_search_config
+from auto_research.env import context_editing_config, tool_search_config
 from auto_research.models.keys import ANTHROPIC, active_key
 from auto_research.models.providers._tool_search import anthropic_search_tool_name
 from auto_research.models.providers._media import (
@@ -296,22 +296,8 @@ class AnthropicProvider:
                 clear_edit["exclude_tools"] = excluded
             ctx_extra["context_management"] = {"edits": [clear_edit]}
 
-        # B6: server-side compaction once the prompt reaches a fraction of the member's window.
-        # "Enable compaction by adding the `compact_20260112` strategy to
-        # `context_management.edits`"; "`value` must be at least 50,000 tokens"; custom
-        # `instructions` "completely replace the default prompt", and a request with tools needs
-        # them to say the summary is text only, or "the model occasionally calls a tool during
-        # the internal summarization step" (platform.claude.com/docs/en/build-with-claude/
-        # compaction-threshold). The response then carries a `compaction` block, which the loop
-        # replays as part of its turn ("When the API receives a `compaction` block, all content
-        # blocks before it are ignored").
-        compact_edit = _compaction_edit(config) if cache_prefix else None
-        if compact_edit is not None:
-            ctx_extra["betas"] = list(dict.fromkeys(
-                [*ctx_extra.get("betas", []), compaction_config().beta_header]
-            ))
-            edits = ctx_extra.setdefault("context_management", {"edits": []})["edits"]
-            edits.append(compact_edit)
+        # Provider server compaction is off (B5b, user ruling 2026-11-19): the runtime compacts on
+        # its own, one mechanism for every vendor (`harness.context`).
 
         # The key is read from the pool rather than left to the SDK's own environment
         # lookup, because a key-scoped failure (rate limit, spent balance) rotates the live
@@ -462,32 +448,6 @@ def _strip_thinking(provider_messages: list[dict], start: int) -> None:
                 b for b in content
                 if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))
             ]
-
-
-def _compaction_edit(config: RoleModelConfig) -> dict[str, Any] | None:
-    """The ``compact_20260112`` edit for this member, or ``None`` when it does not apply.
-
-    Applies when compaction is enabled, this provider compacts on its side, and the member's input
-    limit is known; the trigger is ``trigger_fraction`` of it (at least the documented 50,000).
-    """
-    cfg = compaction_config()
-    if not cfg.enabled or "anthropic" not in cfg.server_providers:
-        return None
-    from auto_research.observability.costs import context_window_for
-
-    window = context_window_for(config)
-    if not window:
-        return None
-    from auto_research.agents.prompts import load_prompt
-
-    return {
-        "type": cfg.strategy,
-        "trigger": {
-            "type": "input_tokens",
-            "value": max(cfg.min_trigger_tokens, int(window * cfg.trigger_fraction)),
-        },
-        "instructions": load_prompt("session_compactor"),
-    }
 
 
 def _tool_choice_block(tool_choice: str) -> dict[str, str]:

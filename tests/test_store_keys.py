@@ -28,9 +28,13 @@ RUN = "run-s4"
 def store(make_store):
     """A running store with its two buckets (versioning Enabled), one object in each, and a bucket
     the store does not declare."""
+    return _started(make_store())
+
+
+def _started(made):
+    """``made`` started, with its buckets (versioning Enabled) and a bucket it does not declare."""
     from auto_research.store import launch
 
-    made = make_store()
     launch.start(made)
     s3 = made.admin_client("s3")
     for bucket in (*made.buckets, "elsewhere"):
@@ -535,7 +539,7 @@ def test_status_and_stop(store, capsys):
 
 
 @pytest.mark.parametrize("failure", ["setup", "graph"])
-def test_run_research_revokes_every_key_it_issued_however_it_ends(store, monkeypatch, tmp_path, failure):
+def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, monkeypatch, tmp_path, failure):
     """The real ``run_research`` on the hermetic wiring (``tests.test_setup_teardown``) with a store
     declared: the launch step reconciles it, the worker is issued its keys, and the run's teardown
     revokes them after the tools server and before the channel, when the setup fails and when the
@@ -546,7 +550,10 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(store, monkeyp
     from tests.test_setup_teardown import _run, _spy_teardown
 
     _hermetic_run(tmp_path, monkeypatch)
-    runtime.load_orchestration_config()["stores"] = [store.model_dump(mode="json")]
+    orch = runtime.load_orchestration_config()
+    # The configured file declares the hermetic run's toolkit too: each seat's unit definition names it.
+    store = _started(make_store(extra_config={"toolkits": orch["toolkits"]}))
+    orch["stores"] = [store.model_dump(mode="json")]
     order: list[str] = []
     _spy_teardown(monkeypatch, order)
     real_revoke_all = keys.RunKeys.revoke_all

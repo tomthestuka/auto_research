@@ -1,0 +1,3801 @@
+{
+ "_regenerate": "REGEN_GUARD_TOOL_WRAPPER_PARITY=1 pytest tests/test_guard_tool_wrapper.py -k regenerate",
+ "roles": {
+  "receipts": [
+   {
+    "handle": "lib:p1",
+    "kind": "paper",
+    "path": "<root>/runtime/papers/arxiv_2101.00001.pdf",
+    "sha256": "<64:0>",
+    "produced_by": "read_paper",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": "Band ratios of reduced products",
+    "ids": {
+     "arxiv": "2101.00001",
+     "url": "https://arxiv.org/abs/2101.00001"
+    },
+    "source_sha256": "<64:0>",
+    "source_path": "<root>/runtime/papers/arxiv_2101.00001.pdf",
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null
+   },
+   {
+    "handle": "lib:w1",
+    "kind": "web",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:3>",
+    "sha256": "<64:3>",
+    "produced_by": "web_fetch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": "https://example.org/l",
+    "ids": {
+     "url": "https://example.org/l"
+    },
+    "source_sha256": "<64:3>",
+    "source_path": null,
+    "parser": "tavily-extract",
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "# A page\nThe page describes how band ratios are tabulated.\n"
+   },
+   {
+    "handle": "input:h1",
+    "kind": "human",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:4>",
+    "sha256": "<64:4>",
+    "produced_by": "research_request",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null
+   },
+   {
+    "handle": "rev:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:5>",
+    "sha256": "<64:5>",
+    "produced_by": "read_file",
+    "call_id": "<32:6>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:7>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
+   },
+   {
+    "handle": "rev:r2",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:8>",
+    "sha256": "<64:8>",
+    "produced_by": "list_dir",
+    "call_id": "<32:9>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:10>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "[\"product.csv\"]"
+   },
+   {
+    "handle": "rev:r3",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:11>",
+    "sha256": "<64:11>",
+    "produced_by": "text_search",
+    "call_id": "<32:12>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "<root>/runtime/papers/arxiv_2101.00001.pdf"
+   },
+   {
+    "handle": "rev:r4",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:14>",
+    "sha256": "<64:14>",
+    "produced_by": "web_search",
+    "call_id": "<32:15>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "(no results)"
+   },
+   {
+    "handle": "rev:w1",
+    "kind": "web",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:16>",
+    "sha256": "<64:16>",
+    "produced_by": "web_fetch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": "https://example.org/r",
+    "ids": {
+     "url": "https://example.org/r"
+    },
+    "source_sha256": "<64:16>",
+    "source_path": null,
+    "parser": "tavily-extract",
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
+   },
+   {
+    "handle": "input:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:17>",
+    "sha256": "<64:17>",
+    "produced_by": "dispatch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\n  research_toolkit.other_utils.count_lines: How many lines an object in the data store holds.\n  research_toolkit.other_utils.copy_record: Store a copy of an object as a product of kind copy, once per object version.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nas a `tool_request` so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
+   },
+   {
+    "handle": "analyst_worker_0:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:18>",
+    "sha256": "<64:18>",
+    "produced_by": "research_toolkit.demo_utils.band_pa_summary",
+    "call_id": "<32:19>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:22>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+      "object": null,
+      "sha256": "<64:23>",
+      "basis": "content",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": "<64:24>",
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0}",
+    "returned": "{\"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"n_rows_read\": 2, \"n_rows_used\": 2, \"low_counts\": 900.0, \"high_counts\": 1600.0, \"ratio\": 0.28, \"ratio_err\": 0.0192, \"mean_pa_deg\": 21.842547694442388}",
+    "data": "{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}"
+   },
+   {
+    "handle": "analyst_worker_0:r2",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:25>",
+    "sha256": "<64:25>",
+    "produced_by": "research_toolkit.demo_utils.write_band_table",
+    "call_id": "<32:26>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:27>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+      "object": null,
+      "sha256": "<64:23>",
+      "basis": "content",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": "<64:28>",
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>\"}",
+    "returned": "{\"ratios\": [0.38461538461538464, 0.16666666666666666]}",
+    "data": "2 rows written to <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv"
+   },
+   {
+    "handle": "analyst_worker_0:d1",
+    "kind": "data",
+    "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv",
+    "sha256": "<64:29>",
+    "produced_by": "research_toolkit.demo_utils.write_band_table",
+    "call_id": "<32:26>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:27>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+      "object": null,
+      "sha256": "<64:23>",
+      "basis": "content",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": "Per-row band ratio and its error",
+    "mime_type": "text/csv",
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>\"}",
+    "returned": null
+   },
+   {
+    "handle": "analyst_worker_0:r3",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:30>",
+    "sha256": "<64:30>",
+    "produced_by": "research_toolkit.demo_utils.plot_band_ratio",
+    "call_id": "<32:31>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:32>",
+    "inputs": [],
+    "writes": [],
+    "parents": [
+     "analyst_worker_0:r2"
+    ],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "Figure saved: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png"
+   },
+   {
+    "handle": "analyst_worker_0:f1",
+    "kind": "figure",
+    "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png",
+    "sha256": "<64:33>",
+    "produced_by": "research_toolkit.demo_utils.plot_band_ratio",
+    "call_id": "<32:31>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:32>",
+    "inputs": [],
+    "writes": [],
+    "parents": [
+     "analyst_worker_0:r2"
+    ],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": "Band ratio per row",
+    "mime_type": "image/png",
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null
+   },
+   {
+    "handle": "analyst_worker_0:r4",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:34>",
+    "sha256": "<64:34>",
+    "produced_by": "research_toolkit.demo_utils.count_rows",
+    "call_id": "<32:35>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:36>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+      "object": null,
+      "sha256": "<64:23>",
+      "basis": "content",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "rows: 2"
+   },
+   {
+    "handle": "analyst_worker_0:r5",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:18>",
+    "sha256": "<64:18>",
+    "produced_by": "research_toolkit.demo_utils.band_pa_summary",
+    "call_id": "<32:37>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": "<root>/toolkit",
+    "env": "<64:21>",
+    "env_untested": false,
+    "args_sha256": "<64:38>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+      "object": null,
+      "sha256": "<64:23>",
+      "basis": "content",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": "<64:24>",
+    "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": {\"reason\": \"keep bright rows\", \"value\": 1000}}",
+    "returned": "{\"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"n_rows_read\": 2, \"n_rows_used\": 2, \"low_counts\": 900.0, \"high_counts\": 1600.0, \"ratio\": 0.28, \"ratio_err\": 0.0192, \"mean_pa_deg\": 21.842547694442388}",
+    "data": "{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}"
+   },
+   {
+    "handle": "analyst_worker_0:r6",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:39>",
+    "sha256": "<64:39>",
+    "produced_by": "mcp.builtin.bash_exec",
+    "call_id": "<32:40>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": "<64:41>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0",
+      "object": null,
+      "sha256": "<64:42>",
+      "basis": "listing",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "figures\nproducts\n"
+   },
+   {
+    "handle": "analyst_worker_0:r7",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:43>",
+    "sha256": "<64:43>",
+    "produced_by": "mcp.builtin.list_dir",
+    "call_id": "<32:44>",
+    "toolkit_commit": "<40:20>",
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": "<64:45>",
+    "inputs": [
+     {
+      "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0",
+      "object": null,
+      "sha256": "<64:42>",
+      "basis": "listing",
+      "receipt": null
+     }
+    ],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "{\n  \"path\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0\",\n  \"entries\": [\n    \"figures\",\n    \"products\"\n  ]\n}"
+   },
+   {
+    "handle": "analyst_worker_0:r8",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:5>",
+    "sha256": "<64:5>",
+    "produced_by": "read_file",
+    "call_id": "<32:46>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:7>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
+   },
+   {
+    "handle": "analyst_worker_0:r9",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:47>",
+    "sha256": "<64:47>",
+    "produced_by": "read_file",
+    "call_id": "<32:48>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:49>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [
+     "failed"
+    ],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "FileNotFoundError: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/missing.txt does not exist"
+   },
+   {
+    "handle": "analyst_worker_0:r10",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:14>",
+    "sha256": "<64:14>",
+    "produced_by": "web_search",
+    "call_id": "<32:50>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "(no results)"
+   },
+   {
+    "handle": "analyst_worker_0:w1",
+    "kind": "web",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:16>",
+    "sha256": "<64:16>",
+    "produced_by": "web_fetch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": "https://example.org/a",
+    "ids": {
+     "url": "https://example.org/a"
+    },
+    "source_sha256": "<64:16>",
+    "source_path": null,
+    "parser": "tavily-extract",
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
+   },
+   {
+    "handle": "analyst_worker_0:r11",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:51>",
+    "sha256": "<64:51>",
+    "produced_by": "list_env",
+    "call_id": "<32:52>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:53>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.13\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
+   },
+   {
+    "handle": "analyst_worker_0:r12",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:55>",
+    "sha256": "<64:55>",
+    "produced_by": "use_env",
+    "call_id": "<32:56>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:57>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [
+     "failed"
+    ],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "No environment named 'no-such-environment'; available: ar-demo."
+   },
+   {
+    "handle": "analyst_worker_0:r13",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:58>",
+    "sha256": "<64:58>",
+    "produced_by": "use_env",
+    "call_id": "<32:59>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:53>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "Your shell runs in ar-demo, your tools' own environment."
+   },
+   {
+    "handle": "analyst_lead:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:5>",
+    "sha256": "<64:5>",
+    "produced_by": "read_file",
+    "call_id": "<32:60>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:7>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
+   },
+   {
+    "handle": "analyst_lead:r2",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:8>",
+    "sha256": "<64:8>",
+    "produced_by": "list_dir",
+    "call_id": "<32:61>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:10>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "[\"product.csv\"]"
+   },
+   {
+    "handle": "analyst_lead:r3",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:14>",
+    "sha256": "<64:14>",
+    "produced_by": "web_search",
+    "call_id": "<32:62>",
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": "<64:13>",
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "(no results)"
+   },
+   {
+    "handle": "analyst_lead:w1",
+    "kind": "web",
+    "path": "<root>/runtime/ledgers/freeze-<12:2>/receipts/blobs/<fan>/<64:16>",
+    "sha256": "<64:16>",
+    "produced_by": "web_fetch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:1>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": "https://example.org/d",
+    "ids": {
+     "url": "https://example.org/d"
+    },
+    "source_sha256": "<64:16>",
+    "source_path": null,
+    "parser": "tavily-extract",
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
+   }
+  ],
+  "ledger": [
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling search_literature",
+    "data": {
+     "args": "{\"query\": \"band ratios\", \"source\": \"arxiv\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "search_literature",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool search_literature returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "model": "fake",
+     "text": "[hit 1] Band ratios of reduced products (arxiv, n.d.; arXiv:2101.00001, url https://arxiv.org/abs/2101.00001; PDF available)\n  Band ratios are tabulated.",
+     "tool": "search_literature",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling read_paper",
+    "data": {
+     "args": "{\"hit\": 1}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool read_paper returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [
+       {
+        "mime_type": "application/pdf",
+        "path": "<root>/runtime/papers/arxiv_2101.00001.pdf",
+        "sha256": "<64:0>",
+        "title": "[lib:p1] Band ratios of reduced products"
+       }
+      ],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 2,
+     "model": "fake",
+     "text": "[lib:p1] Band ratios of reduced products — the paper follows (arXiv:2101.00001, url https://arxiv.org/abs/2101.00001). Cite it as {{lib:p1}}, and a value from it with its place, {{lib:p1 \"<value>\" Table 2}}.",
+     "tool": "read_paper",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling read_paper",
+    "data": {
+     "args": "{\"hit\": 1}",
+     "iteration": 3,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool read_paper returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 3,
+     "model": "fake",
+     "text": "[lib:p1] Band ratios of reduced products — the paper follows (arXiv:2101.00001, url https://arxiv.org/abs/2101.00001). Cite it as {{lib:p1}}, and a value from it with its place, {{lib:p1 \"<value>\" Table 2}}.",
+     "tool": "read_paper",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling read_paper",
+    "data": {
+     "args": "{\"hit\": 7}",
+     "iteration": 4,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool read_paper failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": true,
+     "iteration": 4,
+     "model": "fake",
+     "text": "read_paper: no hit 7 (hits so far: 1–1).",
+     "tool": "read_paper",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling web_fetch",
+    "data": {
+     "args": "{\"url\": \"https://example.org/l\"}",
+     "iteration": 5,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool web_fetch returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 5,
+     "model": "fake",
+     "text": "[lib:w1] https://example.org/l — characters 0–59 of 59\n\n# A page\nThe page describes how band ratios are tabulated.\n\n[end of document]",
+     "tool": "web_fetch",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling web_fetch",
+    "data": {
+     "args": "{\"handle\": \"lib:w1\", \"offset\": 5}",
+     "iteration": 6,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool web_fetch returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 6,
+     "model": "fake",
+     "text": "[lib:w1] https://example.org/l — characters 5–59 of 59\n\nage\nThe page describes how band ratios are tabulated.\n\n[end of document]",
+     "tool": "web_fetch",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling web_fetch",
+    "data": {
+     "args": "{\"handle\": \"lib:w99\"}",
+     "iteration": 7,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool web_fetch failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": true,
+     "iteration": 7,
+     "model": "fake",
+     "text": "web_fetch: no page opened as 'lib:w99'.",
+     "tool": "web_fetch",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling text_search",
+    "data": {
+     "args": "{\"query\": \"band ratios\"}",
+     "iteration": 8,
+     "model": "fake",
+     "tool": "text_search",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool text_search returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 8,
+     "model": "fake",
+     "text": "- Band ratios of reduced products — path: <root>/runtime/papers/arxiv_2101.00001.pdf",
+     "tool": "text_search",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling read_paper",
+    "data": {
+     "args": "{\"handle\": \"lib:p1\"}",
+     "iteration": 9,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool read_paper returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 9,
+     "model": "fake",
+     "text": "[lib:p1] Band ratios of reduced products — the paper follows (arXiv:2101.00001, url https://arxiv.org/abs/2101.00001). Cite it as {{lib:p1}}, and a value from it with its place, {{lib:p1 \"<value>\" Table 2}}.",
+     "tool": "read_paper",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling search_literature",
+    "data": {
+     "args": "{\"query\": \"Tabulate the band ratios of the reduced product and state what they show.\", \"source\": \"arxiv\"}",
+     "iteration": 10,
+     "model": "fake",
+     "tool": "search_literature",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool search_literature returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 10,
+     "model": "fake",
+     "text": "[hit 2] Band ratios of reduced products (arxiv, n.d.; arXiv:2101.00001, url https://arxiv.org/abs/2101.00001; PDF available)\n  Band ratios are tabulated.",
+     "tool": "search_literature",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling read_paper",
+    "data": {
+     "args": "{\"hit\": 1}",
+     "iteration": 11,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool read_paper returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 11,
+     "model": "fake",
+     "text": "[lib:p1] Band ratios of reduced products — the paper follows (arXiv:2101.00001, url https://arxiv.org/abs/2101.00001). Cite it as {{lib:p1}}, and a value from it with its place, {{lib:p1 \"<value>\" Table 2}}.",
+     "tool": "read_paper",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling write_report",
+    "data": {
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nsucceeded\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n  support: lib:p1\\n\"}",
+     "iteration": 12,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 12,
+     "model": "fake",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · findings 1 · gaps empty",
+     "tool": "write_report",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_call",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 13,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "librarian_io.research.tool_result",
+    "actor": "librarian_io",
+    "level": 7,
+    "summary": "librarian_io tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "librarian_io#<12:63>"
+     },
+     "is_error": false,
+     "iteration": 13,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling read_file",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool read_file returned",
+    "data": {
+     "call_id": "<32:6>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "rev:r1",
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "model": "fake",
+     "text": "[receipt rev:r1]\n     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0",
+     "tool": "read_file",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling read_file",
+    "data": {
+     "args": "{\"path\": \"/etc/passwd\"}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool read_file failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": true,
+     "iteration": 2,
+     "model": "fake",
+     "text": "path not permitted: /etc/passwd. Use an absolute path inside one of the permitted roots: <root>/runtime/runs/freeze-<12:2>, <root>/runtime/papers, <root>/toolkit (the toolkit; its README.md files brief its domain)",
+     "tool": "read_file",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling read_file",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/missing.txt\"}",
+     "iteration": 3,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool read_file failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": true,
+     "iteration": 3,
+     "model": "fake",
+     "text": "FileNotFoundError: <root>/runtime/runs/freeze-<12:2>/inputs/missing.txt does not exist",
+     "tool": "read_file",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling list_dir",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs\"}",
+     "iteration": 4,
+     "model": "fake",
+     "tool": "list_dir",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool list_dir returned",
+    "data": {
+     "call_id": "<32:9>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "rev:r2",
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 4,
+     "model": "fake",
+     "text": "[receipt rev:r2]\n[\"product.csv\"]",
+     "tool": "list_dir",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling list_dir",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/missing\"}",
+     "iteration": 5,
+     "model": "fake",
+     "tool": "list_dir",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool list_dir failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": true,
+     "iteration": 5,
+     "model": "fake",
+     "text": "FileNotFoundError: [Errno 2] No such file or directory: '<root>/runtime/runs/freeze-<12:2>/inputs/missing'",
+     "tool": "list_dir",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling text_search",
+    "data": {
+     "args": "{\"query\": \"band ratios\"}",
+     "iteration": 6,
+     "model": "fake",
+     "tool": "text_search",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool text_search returned",
+    "data": {
+     "call_id": "<32:12>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "rev:r3",
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 6,
+     "model": "fake",
+     "text": "[receipt rev:r3]\n<root>/runtime/papers/arxiv_2101.00001.pdf",
+     "tool": "text_search",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling web_search",
+    "data": {
+     "args": "{\"query\": \"band ratios\"}",
+     "iteration": 7,
+     "model": "fake",
+     "tool": "web_search",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool web_search returned",
+    "data": {
+     "call_id": "<32:15>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "rev:r4",
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 7,
+     "model": "fake",
+     "text": "[receipt rev:r4]\n(no results)",
+     "tool": "web_search",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling web_fetch",
+    "data": {
+     "args": "{\"url\": \"https://example.org/r\"}",
+     "iteration": 8,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool web_fetch returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 8,
+     "model": "fake",
+     "text": "[receipt rev:w1]\n     1\t# A page\n     2\tThe page describes how band ratios are tabulated.",
+     "tool": "web_fetch",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling web_fetch",
+    "data": {
+     "args": "{\"url\": \"\"}",
+     "iteration": 9,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool web_fetch failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": true,
+     "iteration": 9,
+     "model": "fake",
+     "text": "web_fetch needs a 'url'",
+     "tool": "web_fetch",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling read_paper",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/papers/arxiv_2101.00001.pdf\"}",
+     "iteration": 10,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool read_paper returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [
+       {
+        "mime_type": "application/pdf",
+        "path": "<root>/runtime/papers/arxiv_2101.00001.pdf",
+        "sha256": "<64:0>",
+        "title": "[lib:p1] Band ratios of reduced products"
+       }
+      ],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 10,
+     "model": "fake",
+     "text": "[lib:p1] Band ratios of reduced products — the paper follows (arXiv:2101.00001, url https://arxiv.org/abs/2101.00001). Cite it as {{lib:p1}}, and a value from it with its place, {{lib:p1 \"<value>\" Table 2}}.",
+     "tool": "read_paper",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling read_paper",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}",
+     "iteration": 11,
+     "model": "fake",
+     "tool": "read_paper",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool read_paper failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": true,
+     "iteration": 11,
+     "model": "fake",
+     "text": "read_paper: <root>/runtime/runs/freeze-<12:2>/inputs/product.csv is not a readable local PDF.",
+     "tool": "read_paper",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling write_report",
+    "data": {
+     "args": "{\"content\": \"# assign_to\\nanalysts\\n# rationale\\nThe band ratios are tabulated for every row of the product.\\n# follow_up\\nTabulate the band ratios.\\n\"}",
+     "iteration": 12,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 12,
+     "model": "fake",
+     "text": "Report written.\nDraft: assign_to analysts · accepted empty (reads as false) · rationale 59 chars · follow_up 25 chars · title empty · abstract empty · sections empty · key_findings empty · figures empty · tables empty",
+     "tool": "write_report",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 13,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 13,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_band_pa_summary",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_band_pa_summary returned",
+    "data": {
+     "call_context": {
+      "defaults": {
+       "min_total_counts": 0.0
+      },
+      "fn": "summarize",
+      "module": "demo_utils.lib.demo_help",
+      "runtime_only": [
+       "env"
+      ],
+      "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+     },
+     "call_id": "<32:19>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r1",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r1]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_write_band_table",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"out_dir\": \"anywhere\"}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_write_band_table",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_write_band_table returned",
+    "data": {
+     "call_context": {
+      "defaults": {
+       "min_total_counts": 0.0
+      },
+      "fn": "write_band_table",
+      "module": "demo_utils.lib.demo_products",
+      "output_args": {
+       "out_dir": "folder"
+      },
+      "products_dir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>",
+      "runtime_only": [
+       "env"
+      ],
+      "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+     },
+     "call_id": "<32:26>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r2",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 2,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r2] · [analyst_worker_0:d1] band_table.csv\n[ran in ar-demo @ env:<12:54>]\n2 rows written to <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv",
+     "tool": "research_toolkit_demo_utils_write_band_table",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_plot_band_ratio",
+    "data": {
+     "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r2#/ratios\"}, \"save_path\": \"ratios.png\", \"title\": \"Band ratio per row\"}",
+     "iteration": 3,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_plot_band_ratio returned",
+    "data": {
+     "call_context": {
+      "fn": "plot_band_ratio",
+      "module": "demo_utils.lib.demo_products",
+      "output_args": {
+       "save_path": "file"
+      },
+      "output_names": {
+       "save_path": "band_ratio.png"
+      },
+      "products_dir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>",
+      "runtime_only": [
+       "env"
+      ],
+      "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+     },
+     "call_id": "<32:31>",
+     "figure_count": 1,
+     "history": {
+      "documents": [],
+      "figures": [
+       {
+        "handle": "analyst_worker_0:f1",
+        "ref": {
+         "caption": "Band ratio per row",
+         "mime_type": "image/png",
+         "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png",
+         "produced_by": "demo_utils.lib.demo_products.plot_band_ratio",
+         "receipt": "analyst_worker_0:f1",
+         "sha256": "<64:33>",
+         "thumbnail_b64": null
+        }
+       }
+      ],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r3",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 3,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r3] ← analyst_worker_0:r2 · [analyst_worker_0:f1] Band ratio per row\n[ran in ar-demo @ env:<12:54>]\nFigure saved: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png\n[figures — place one with its label under # figures] [self:1] Band ratio per row",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_plot_band_ratio",
+    "data": {
+     "args": "{\"ratios\": {\"$ref\": \"analyst_worker_0:r999#/ratios\"}}",
+     "iteration": 4,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_plot_band_ratio failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 4,
+     "model": "fake",
+     "text": "analyst_worker_0:r999 is not a receipt of this run: copy the handle exactly as a tool result shows it, as {\"$ref\": \"<handle>#/<key>\"}.",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_plot_band_ratio",
+    "data": {
+     "args": "{\"ratios\": {\"$ref\": \"analyst_worker_1:r1#/ratios\"}}",
+     "iteration": 5,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_plot_band_ratio failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 5,
+     "model": "fake",
+     "text": "analyst_worker_1:r1 is not a receipt of this run: copy the handle exactly as a tool result shows it, as {\"$ref\": \"<handle>#/<key>\"}.",
+     "tool": "research_toolkit_demo_utils_plot_band_ratio",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_count_rows",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_counts\": {\"reason\": \"a chosen threshold\", \"value\": 900}}",
+     "iteration": 6,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_count_rows returned",
+    "data": {
+     "call_context": {
+      "fn": "count_rows",
+      "module": "demo_utils.lib.demo_products",
+      "runtime_only": [
+       "env"
+      ],
+      "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+     },
+     "call_id": "<32:35>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r4",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 6,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r4]\n[ran in ar-demo @ env:<12:54>]\nrows: 2",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_count_rows",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_counts\": 900}",
+     "iteration": 7,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_count_rows failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 7,
+     "model": "fake",
+     "text": "This call was not run. Each value needs to arrive from where it was produced or with why it was chosen, so the call records it:\n- argument min_counts is a parameter: pass {\"$ref\": \"<handle>#/<key>\"} for a value one of your results holds, or {\"value\": <the value>, \"reason\": \"<why this value>\"} for a value you choose, or leave it out for the default its description names",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_count_rows",
+    "data": {
+     "args": "{\"csv_path\": {\"reason\": \"a path\", \"value\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}, \"min_counts\": {\"reason\": \"r\", \"value\": 1}}",
+     "iteration": 8,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_count_rows failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 8,
+     "model": "fake",
+     "text": "This call was not run. Each value needs to arrive from where it was produced or with why it was chosen, so the call records it:\n- argument csv_path is a path, which takes no reason: write its value alone",
+     "tool": "research_toolkit_demo_utils_count_rows",
+     "tool_call_id": "c8_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_band_pa_summary",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"env\": \"no-such-environment\"}",
+     "iteration": 9,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_band_pa_summary failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 9,
+     "model": "fake",
+     "text": "Environment no-such-environment is not available here (list_env lists what is).",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c9_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_band_pa_summary",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"env\": 7}",
+     "iteration": 10,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_band_pa_summary failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 10,
+     "model": "fake",
+     "text": "Give env as an environment name from list_env.",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c10_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_demo_utils_band_pa_summary",
+    "data": {
+     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": {\"reason\": \"keep bright rows\", \"value\": 1000}}",
+     "iteration": 11,
+     "model": "fake",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_demo_utils_band_pa_summary returned",
+    "data": {
+     "call_context": {
+      "defaults": {
+       "min_total_counts": 0.0
+      },
+      "fn": "summarize",
+      "module": "demo_utils.lib.demo_help",
+      "runtime_only": [
+       "env"
+      ],
+      "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+     },
+     "call_id": "<32:37>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r5",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 11,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r5]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "tool": "research_toolkit_demo_utils_band_pa_summary",
+     "tool_call_id": "c11_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_other_utils_count_lines",
+    "data": {
+     "args": "{\"src\": {\"bucket\": \"demo\", \"key\": \"absent/object.txt\", \"store\": \"db\"}}",
+     "iteration": 12,
+     "model": "fake",
+     "tool": "research_toolkit_other_utils_count_lines",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_other_utils_count_lines failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 12,
+     "model": "fake",
+     "text": "This call was not run: argument src names a record without its version_id, and this call path reaches no store to pin it: give the record's version_id.",
+     "tool": "research_toolkit_other_utils_count_lines",
+     "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling research_toolkit_other_utils_merge_tables",
+    "data": {
+     "args": "{\"out_prefix\": \"m\", \"tables\": [\"a.csv\"]}",
+     "iteration": 13,
+     "model": "fake",
+     "tool": "research_toolkit_other_utils_merge_tables",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool research_toolkit_other_utils_merge_tables failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 13,
+     "model": "fake",
+     "text": "This call was not run. Each value needs to arrive from where it was produced or with why it was chosen, so the call records it:\n- argument tables is a tool's output: pass {\"$ref\": \"<your result handle>#/<key>\"}, a value your own call returned; data the task states comes from the tool that produces it",
+     "tool": "research_toolkit_other_utils_merge_tables",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling mcp_builtin_bash_exec",
+    "data": {
+     "args": "{\"command\": \"ls\"}",
+     "iteration": 14,
+     "model": "fake",
+     "tool": "mcp_builtin_bash_exec",
+     "tool_call_id": "c14_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool mcp_builtin_bash_exec returned",
+    "data": {
+     "call_context": {
+      "cwd": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0",
+      "shell_env": null
+     },
+     "call_id": "<32:40>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r6",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 14,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r6]\nfigures\nproducts\n",
+     "tool": "mcp_builtin_bash_exec",
+     "tool_call_id": "c14_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling mcp_builtin_list_dir",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0\"}",
+     "iteration": 15,
+     "model": "fake",
+     "tool": "mcp_builtin_list_dir",
+     "tool_call_id": "c15_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool mcp_builtin_list_dir returned",
+    "data": {
+     "call_context": {},
+     "call_id": "<32:44>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r7",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 15,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r7]\n{\n  \"path\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0\",\n  \"entries\": [\n    \"figures\",\n    \"products\"\n  ]\n}",
+     "tool": "mcp_builtin_list_dir",
+     "tool_call_id": "c15_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling mcp_builtin_list_dir",
+    "data": {
+     "args": "{\"path\": \"/etc\"}",
+     "iteration": 16,
+     "model": "fake",
+     "tool": "mcp_builtin_list_dir",
+     "tool_call_id": "c16_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool mcp_builtin_list_dir failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 16,
+     "model": "fake",
+     "text": "path not permitted: /etc — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "tool": "mcp_builtin_list_dir",
+     "tool_call_id": "c16_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling read_file",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}",
+     "iteration": 17,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c17_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool read_file returned",
+    "data": {
+     "call_id": "<32:46>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r8",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 17,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r8]\n     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0",
+     "tool": "read_file",
+     "tool_call_id": "c17_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling read_file",
+    "data": {
+     "args": "{\"path\": \"/etc/passwd\"}",
+     "iteration": 18,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c18_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool read_file failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 18,
+     "model": "fake",
+     "text": "path not permitted: /etc/passwd — outside the agent filesystem allow-list (your folder, the toolkit, the analysis software).",
+     "tool": "read_file",
+     "tool_call_id": "c18_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling read_file",
+    "data": {
+     "args": "{\"path\": \"missing.txt\"}",
+     "iteration": 19,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c19_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool read_file failed",
+    "data": {
+     "call_id": "<32:48>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r9",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 19,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r9]\nFileNotFoundError: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/missing.txt does not exist",
+     "tool": "read_file",
+     "tool_call_id": "c19_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling web_search",
+    "data": {
+     "args": "{\"query\": \"band ratios\"}",
+     "iteration": 20,
+     "model": "fake",
+     "tool": "web_search",
+     "tool_call_id": "c20_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool web_search returned",
+    "data": {
+     "call_id": "<32:50>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r10",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 20,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r10]\n(no results)",
+     "tool": "web_search",
+     "tool_call_id": "c20_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling web_fetch",
+    "data": {
+     "args": "{\"url\": \"https://example.org/a\"}",
+     "iteration": 21,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c21_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool web_fetch returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 21,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:w1]\n     1\t# A page\n     2\tThe page describes how band ratios are tabulated.",
+     "tool": "web_fetch",
+     "tool_call_id": "c21_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling list_env",
+    "data": {
+     "args": "{}",
+     "iteration": 22,
+     "model": "fake",
+     "tool": "list_env",
+     "tool_call_id": "c22_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool list_env returned",
+    "data": {
+     "call_id": "<32:52>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r11",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 22,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.13\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
+     "tool": "list_env",
+     "tool_call_id": "c22_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling use_env",
+    "data": {
+     "args": "{\"env\": \"no-such-environment\"}",
+     "iteration": 23,
+     "model": "fake",
+     "tool": "use_env",
+     "tool_call_id": "c23_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool use_env failed",
+    "data": {
+     "call_id": "<32:56>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r12",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": true,
+     "iteration": 23,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r12]\nNo environment named 'no-such-environment'; available: ar-demo.",
+     "tool": "use_env",
+     "tool_call_id": "c23_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling use_env",
+    "data": {
+     "args": "{}",
+     "iteration": 24,
+     "model": "fake",
+     "tool": "use_env",
+     "tool_call_id": "c24_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool use_env returned",
+    "data": {
+     "call_id": "<32:59>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_worker_0:r13",
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 24,
+     "model": "fake",
+     "text": "[receipt analyst_worker_0:r13]\nYour shell runs in ar-demo, your tools' own environment.",
+     "tool": "use_env",
+     "tool_call_id": "c24_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling write_report",
+    "data": {
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nsucceeded\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n# figures\\n- [self:1]\\n\"}",
+     "iteration": 25,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c25_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 25,
+     "model": "fake",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · findings 1 · figures 1 · uncertainty empty · tool_request empty",
+     "tool": "write_report",
+     "tool_call_id": "c25_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 26,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c26_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:65>"
+     },
+     "is_error": false,
+     "iteration": 26,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c26_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling read_file",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool read_file returned",
+    "data": {
+     "call_id": "<32:60>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_lead:r1",
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "model": "fake",
+     "text": "[receipt analyst_lead:r1]\n     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0",
+     "tool": "read_file",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling read_file",
+    "data": {
+     "args": "{\"path\": \"/etc/passwd\"}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "read_file",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool read_file failed",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": true,
+     "iteration": 2,
+     "model": "fake",
+     "text": "path not permitted: /etc/passwd. Use an absolute path inside one of the permitted roots: <root>/runtime/runs/freeze-<12:2>, <root>/runtime/papers, <root>/toolkit (the toolkit; its README.md files brief its domain)",
+     "tool": "read_file",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling list_dir",
+    "data": {
+     "args": "{\"path\": \"<root>/runtime/runs/freeze-<12:2>/inputs\"}",
+     "iteration": 3,
+     "model": "fake",
+     "tool": "list_dir",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool list_dir returned",
+    "data": {
+     "call_id": "<32:61>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_lead:r2",
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 3,
+     "model": "fake",
+     "text": "[receipt analyst_lead:r2]\n[\"product.csv\"]",
+     "tool": "list_dir",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling web_search",
+    "data": {
+     "args": "{\"query\": \"band ratios\"}",
+     "iteration": 4,
+     "model": "fake",
+     "tool": "web_search",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool web_search returned",
+    "data": {
+     "call_id": "<32:62>",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": "analyst_lead:r3",
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 4,
+     "model": "fake",
+     "text": "[receipt analyst_lead:r3]\n(no results)",
+     "tool": "web_search",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling web_fetch",
+    "data": {
+     "args": "{\"url\": \"https://example.org/d\"}",
+     "iteration": 5,
+     "model": "fake",
+     "tool": "web_fetch",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool web_fetch returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 5,
+     "model": "fake",
+     "text": "[receipt analyst_lead:w1]\n     1\t# A page\n     2\tThe page describes how band ratios are tabulated.",
+     "tool": "web_fetch",
+     "tool_call_id": "c5_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling write_report",
+    "data": {
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nsucceeded\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n\"}",
+     "iteration": 6,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 6,
+     "model": "fake",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · what_to_probe empty · findings 1 · figures empty · uncertainty empty\nCatalog figures not placed (add a '- [source:index]' line under # figures to place one): [analyst_worker_0:1] Band ratio per row",
+     "tool": "write_report",
+     "tool_call_id": "c6_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 7,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c7_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:66>"
+     },
+     "is_error": false,
+     "iteration": 7,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c7_0"
+    }
+   }
+  ],
+  "ledger_calls": [
+   {
+    "actor": "reviewer",
+    "tool": "read_file",
+    "tool_call_id": "c1_0",
+    "call_id": "<32:6>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "args_sha256": "<64:7>"
+   },
+   {
+    "actor": "reviewer",
+    "tool": "list_dir",
+    "tool_call_id": "c4_0",
+    "call_id": "<32:9>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs"
+    },
+    "args_sha256": "<64:10>"
+   },
+   {
+    "actor": "reviewer",
+    "tool": "text_search",
+    "tool_call_id": "c6_0",
+    "call_id": "<32:12>",
+    "model_args": {
+     "query": "band ratios"
+    },
+    "context": {},
+    "ran_args": {
+     "query": "band ratios"
+    },
+    "args_sha256": "<64:13>"
+   },
+   {
+    "actor": "reviewer",
+    "tool": "web_search",
+    "tool_call_id": "c7_0",
+    "call_id": "<32:15>",
+    "model_args": {
+     "query": "band ratios"
+    },
+    "context": {},
+    "ran_args": {
+     "query": "band ratios"
+    },
+    "args_sha256": "<64:13>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "research_toolkit_demo_utils_band_pa_summary",
+    "tool_call_id": "c1_0",
+    "call_id": "<32:19>",
+    "model_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "context": {
+     "defaults": {
+      "min_total_counts": 0.0
+     },
+     "fn": "summarize",
+     "module": "demo_utils.lib.demo_help",
+     "runtime_only": [
+      "env"
+     ],
+     "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "ran_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "min_total_counts": 0.0
+    },
+    "args_sha256": "<64:22>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "research_toolkit_demo_utils_write_band_table",
+    "tool_call_id": "c2_0",
+    "call_id": "<32:26>",
+    "model_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "out_dir": "anywhere"
+    },
+    "context": {
+     "defaults": {
+      "min_total_counts": 0.0
+     },
+     "fn": "write_band_table",
+     "module": "demo_utils.lib.demo_products",
+     "output_args": {
+      "out_dir": "folder"
+     },
+     "products_dir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>",
+     "runtime_only": [
+      "env"
+     ],
+     "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "ran_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "out_dir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>",
+     "min_total_counts": 0.0
+    },
+    "args_sha256": "<64:27>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "research_toolkit_demo_utils_plot_band_ratio",
+    "tool_call_id": "c3_0",
+    "call_id": "<32:31>",
+    "model_args": {
+     "ratios": {
+      "$ref": "analyst_worker_0:r2#/ratios"
+     },
+     "save_path": "ratios.png",
+     "title": "Band ratio per row"
+    },
+    "context": {
+     "fn": "plot_band_ratio",
+     "module": "demo_utils.lib.demo_products",
+     "output_args": {
+      "save_path": "file"
+     },
+     "output_names": {
+      "save_path": "band_ratio.png"
+     },
+     "products_dir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>",
+     "runtime_only": [
+      "env"
+     ],
+     "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "ran_args": {
+     "ratios": {
+      "$ref": "analyst_worker_0:r2#/ratios"
+     },
+     "save_path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png",
+     "title": "Band ratio per row"
+    },
+    "args_sha256": "<64:32>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "research_toolkit_demo_utils_count_rows",
+    "tool_call_id": "c6_0",
+    "call_id": "<32:35>",
+    "model_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "min_counts": {
+      "reason": "a chosen threshold",
+      "value": 900
+     }
+    },
+    "context": {
+     "fn": "count_rows",
+     "module": "demo_utils.lib.demo_products",
+     "runtime_only": [
+      "env"
+     ],
+     "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "ran_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "min_counts": {
+      "reason": "a chosen threshold",
+      "value": 900
+     }
+    },
+    "args_sha256": "<64:36>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "research_toolkit_demo_utils_band_pa_summary",
+    "tool_call_id": "c11_0",
+    "call_id": "<32:37>",
+    "model_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "min_total_counts": {
+      "reason": "keep bright rows",
+      "value": 1000
+     }
+    },
+    "context": {
+     "defaults": {
+      "min_total_counts": 0.0
+     },
+     "fn": "summarize",
+     "module": "demo_utils.lib.demo_help",
+     "runtime_only": [
+      "env"
+     ],
+     "workdir": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "ran_args": {
+     "csv_path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv",
+     "min_total_counts": {
+      "reason": "keep bright rows",
+      "value": 1000
+     }
+    },
+    "args_sha256": "<64:38>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "mcp_builtin_bash_exec",
+    "tool_call_id": "c14_0",
+    "call_id": "<32:40>",
+    "model_args": {
+     "command": "ls"
+    },
+    "context": {
+     "cwd": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0",
+     "shell_env": null
+    },
+    "ran_args": {
+     "command": "ls",
+     "cwd": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "args_sha256": "<64:41>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "mcp_builtin_list_dir",
+    "tool_call_id": "c15_0",
+    "call_id": "<32:44>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/analyst_worker_0"
+    },
+    "args_sha256": "<64:45>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "read_file",
+    "tool_call_id": "c17_0",
+    "call_id": "<32:46>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "args_sha256": "<64:7>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "read_file",
+    "tool_call_id": "c19_0",
+    "call_id": "<32:48>",
+    "model_args": {
+     "path": "missing.txt"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "missing.txt"
+    },
+    "args_sha256": "<64:49>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "web_search",
+    "tool_call_id": "c20_0",
+    "call_id": "<32:50>",
+    "model_args": {
+     "query": "band ratios"
+    },
+    "context": {},
+    "ran_args": {
+     "query": "band ratios"
+    },
+    "args_sha256": "<64:13>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "list_env",
+    "tool_call_id": "c22_0",
+    "call_id": "<32:52>",
+    "model_args": {},
+    "context": {},
+    "ran_args": {},
+    "args_sha256": "<64:53>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "use_env",
+    "tool_call_id": "c23_0",
+    "call_id": "<32:56>",
+    "model_args": {
+     "env": "no-such-environment"
+    },
+    "context": {},
+    "ran_args": {
+     "env": "no-such-environment"
+    },
+    "args_sha256": "<64:57>"
+   },
+   {
+    "actor": "analyst_worker_0",
+    "tool": "use_env",
+    "tool_call_id": "c24_0",
+    "call_id": "<32:59>",
+    "model_args": {},
+    "context": {},
+    "ran_args": {},
+    "args_sha256": "<64:53>"
+   },
+   {
+    "actor": "analyst_lead",
+    "tool": "read_file",
+    "tool_call_id": "c1_0",
+    "call_id": "<32:60>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs/product.csv"
+    },
+    "args_sha256": "<64:7>"
+   },
+   {
+    "actor": "analyst_lead",
+    "tool": "list_dir",
+    "tool_call_id": "c3_0",
+    "call_id": "<32:61>",
+    "model_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs"
+    },
+    "context": {},
+    "ran_args": {
+     "path": "<root>/runtime/runs/freeze-<12:2>/inputs"
+    },
+    "args_sha256": "<64:10>"
+   },
+   {
+    "actor": "analyst_lead",
+    "tool": "web_search",
+    "tool_call_id": "c4_0",
+    "call_id": "<32:62>",
+    "model_args": {
+     "query": "band ratios"
+    },
+    "context": {},
+    "ran_args": {
+     "query": "band ratios"
+    },
+    "args_sha256": "<64:13>"
+   }
+  ]
+ },
+ "chain": {
+  "receipts": [
+   {
+    "handle": "input:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:1>",
+    "sha256": "<64:1>",
+    "produced_by": "dispatch",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nas a `tool_request` so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
+   },
+   {
+    "handle": "analyst_lead:r1",
+    "kind": "result",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:2>",
+    "sha256": "<64:2>",
+    "produced_by": "toolspec",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": null,
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": "tool brief spec1 (band_totals), version e03a4472",
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "# proposed_tool_name\nband_totals\n# request_kind\nnew_capability\n# target_domain\ndemo_utils\n# disposition\nextend_existing\n# science_context\nTotal counts per band are the denominator of every band ratio.\n# expected_behavior\nband_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\n# observed_issue\n# validation_data\n- db | demo | counts/s1/1a2b3c4d/rows.csv | v1\n# proposed_checks\n# replication_tolerance\n# notes\n"
+   },
+   {
+    "handle": "analyst_lead:c1",
+    "kind": "commit",
+    "path": "<root>/runtime/ledgers/freeze-<12:0>/receipts/blobs/<fan>/<64:3>",
+    "sha256": "<64:3>",
+    "produced_by": "approve_edit",
+    "call_id": null,
+    "toolkit_commit": null,
+    "toolkit_root": null,
+    "env": "<64:4>",
+    "env_untested": false,
+    "args_sha256": null,
+    "inputs": [],
+    "writes": [],
+    "parents": [
+     "analyst_lead:r1"
+    ],
+    "flags": [],
+    "arg_numbers": [],
+    "caption": null,
+    "mime_type": null,
+    "title": null,
+    "ids": {},
+    "source_sha256": null,
+    "source_path": null,
+    "parser": null,
+    "commit_sha": null,
+    "returned_sha256": null,
+    "args": null,
+    "returned": null,
+    "data": "{\"branch\": \"ai\", \"commit_sha\": \"<40:5>\", \"gate_passed\": true, \"review_approved\": true, \"submissions_used\": 1, \"submit_cap\": 1, \"tool\": \"band_totals\", \"toolspec\": \"analyst_lead:r1\", \"toolspec_sha256\": \"<64:2>\"}"
+   }
+  ],
+  "ledger": [
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling write_report",
+    "data": {
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nfailed\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n# tool_request\\nscience_context: Total counts per band are the denominator of every band ratio, and no tool sums them.\\nexpected_behavior: Sums each band over the rows of a product CSV and writes them as a table.\\nproposed_tool_name: band_totals\\nvalidation_data: db | demo | counts/s1/1a2b3c4d/rows.csv | v1\\n\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:6>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "model": "fake",
+     "text": "Report written. The draft on file reads:\n# summary\nThe band ratios are tabulated for every row of the product.\n# status\nfailed\n# findings\n- The band ratios are tabulated for every row of the product.\n# figures\n# uncertainty\n# tool_request\nrequest_kind: new_capability\nproposed_tool_name: band_totals\nscience_context: Total counts per band are the denominator of every band ratio, and no tool sums them.\nexpected_behavior: Sums each band over the rows of a product CSV and writes them as a table.\nvalidation_data: db | demo | counts/s1/1a2b3c4d/rows.csv | v1\nDraft: summary 59 chars · status failed · findings 1 · figures empty · uncertainty empty · tool_request set",
+     "tool": "write_report",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:6>"
+     },
+     "is_error": false,
+     "iteration": 2,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling author_chain",
+    "data": {
+     "args": "{\"first_link\": {\"disposition\": \"extend_existing\", \"expected_behavior\": \"band_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\", \"proposed_tool_name\": \"band_totals\", \"science_context\": \"Total counts per band are the denominator of every band ratio.\", \"target_domain\": \"demo_utils\", \"validation_data\": [{\"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"store\": \"db\", \"version_id\": \"v1\"}]}, \"rationale\": \"The analysts need the band totals.\"}",
+     "iteration": 1,
+     "model": "fake",
+     "tool": "author_chain",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool author_chain returned",
+    "data": {
+     "brief_id": "spec1",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:7>"
+     },
+     "is_error": false,
+     "iteration": 1,
+     "link": 1,
+     "model": "fake",
+     "text": "Brief accepted — 1 link(s), filed as briefs spec1 (band_totals), in order. Revise a brief with edit_report or write_report, report set to its id. Your turn continues; when the chain is done, or you decide it is not worth continuing, write your report and call turn_end.\n\nCoding session 1 of 1 is open on 'band_totals' (brief spec1). The coder has your brief and is working on it now — you keep your turn, and it will take minutes rather than seconds. Spend them on the library it is extending, the next link, or your report, and when you have nothing else to do for this link call wait_for_reply: it returns the moment the coder stops or asks you something, and says how long it has been working. Messages you send the coder while it works are queued for its next turn. submit_for_review waits for the coder to stop before the CI pipeline runs. If it cannot be made mergeable, let its submissions run out and the next link opens automatically — an honest failure is correct.",
+     "tool": "author_chain",
+     "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling submit_for_review",
+    "data": {
+     "args": "{}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "submit_for_review",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool submit_for_review returned",
+    "data": {
+     "brief_id": "spec1",
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:7>"
+     },
+     "is_error": false,
+     "iteration": 2,
+     "link": 1,
+     "model": "fake",
+     "text": "[receipt analyst_lead:c1] (commit)\n[waited 0s for the coder to stop before running the CI pipeline]\n\nThe coder's turn ended. Its narration:\n\nEdited demo_utils/lib/demo_totals.py, demo_utils/skills/__init__.py, demo_utils/tests/test_demo_totals.py.\n\nCOMMITTED band_totals → <10:8>. The CI pipeline passed and the co-lead approved — the tool is on the authoring branch. Authoring for this tool is done. Environment built: ar-demo.\n\nThe chain is finished — every link you briefed has been attempted. Write your report with edit_report and call turn_end. You may also brief a new chain with author_chain if the analysis still needs a capability and credits remain (2 left).",
+     "tool": "submit_for_review",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling write_report",
+    "data": {
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nsucceeded\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n\"}",
+     "iteration": 3,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:7>"
+     },
+     "is_error": false,
+     "iteration": 3,
+     "model": "fake",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · what_to_probe empty · findings 1 · figures empty · uncertainty empty",
+     "tool": "write_report",
+     "tool_call_id": "c3_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_call",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead calling turn_end",
+    "data": {
+     "args": "{\"summary\": \"filed\"}",
+     "iteration": 4,
+     "model": "fake",
+     "tool": "turn_end",
+     "tool_call_id": "c4_0"
+    }
+   },
+   {
+    "event": "analyst_lead.run_cycle.tool_result",
+    "actor": "analyst_lead",
+    "level": 7,
+    "summary": "analyst_lead tool turn_end returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_lead#<12:7>"
+     },
+     "is_error": false,
+     "iteration": 4,
+     "model": "fake",
+     "text": "Turn ended. filed",
+     "tool": "turn_end",
+     "tool_call_id": "c4_0"
+    }
+   }
+  ],
+  "ledger_calls": []
+ }
+}

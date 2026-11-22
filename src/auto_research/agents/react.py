@@ -13,12 +13,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 import subprocess
 from functools import partial
 import re
 import time
-import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -44,17 +42,13 @@ from auto_research.agents.report_edit import (
     write_tool_def,
 )
 from auto_research.provenance import check_report_fields
-from auto_research.provenance.calls import FIGURE_PATH_ARGS, resolve_call_args
-from auto_research.provenance.capture import inputs_before, parse_products, receipt_call
 from auto_research.env import coder_wait_limits_s, tool_search_config
 from auto_research.sandbox.fs_guard import GOVERNANCE_BASENAMES, PathGuard
-from auto_research.sandbox.runner import PROTOCOL_KEYS, normalize_tool_raw, parse_tool_figures, tool_text
 
 
 from auto_research.schemas import (
     AuthoringDecision,
     MergeFlowResult,
-    DocumentRef,
     FigureCitation,
     FigureRef,
     FiguredReport,
@@ -65,13 +59,6 @@ from auto_research.schemas import (
     document_from_file,
 )
 
-
-# Figure-output arguments, by naming convention → the extension the toolkit expects.
-# A toolkit tool exposing one of these args has its figure written in the call's own products
-# folder (``provenance.calls.resolve_call_args``). ``""`` = base/prefix path
-# (the tool appends its own suffix, e.g. ``_DU1.png``); ``.png`` = full file path.
-# Convention-keyed (not tool-keyed) so new toolkits inherit it for free.
-_FIGURE_PATH_ARGS = FIGURE_PATH_ARGS
 
 # Cap on distinct PDFs the reviewer may open in one ReAct loop. Each opened PDF is
 # re-attached to every subsequent model call, so this bounds the re-sent token cost.
@@ -88,28 +75,8 @@ _MAX_LINE_CHARS = 2000
 _MAX_WINDOW_CHARS = 100_000
 
 
-@dataclass
-class ToolOutcome:
-    """Result of one tool execution, as fed back into the ReAct conversation.
-
-    ``text`` is what the model sees next turn; ``result`` is the full record (for
-    memory/figure propagation) when the provider produces one. ``documents`` are
-    attachments (e.g. a PDF opened via ``open_paper``) that the loop accumulates and
-    re-attaches to subsequent model calls so the model can read them multimodally.
-    """
-
-    text: str
-    is_error: bool = False
-    figures: list[FigureRef] = field(default_factory=list)
-    documents: list[DocumentRef] = field(default_factory=list)
-    result: ToolResult | None = None
-    #: What the runtime decided for the call beyond the model's arguments (``resolve_call_args``);
-    #: recorded on the ``tool_result`` ledger line. ``None`` for a tool outside the worker's
-    #: provider, ``{}`` for a worker's call the runtime completes with nothing.
-    call_context: dict[str, Any] | None = None
-    #: The runtime's ``call_id`` on the receipts this call minted; recorded on the ``tool_result``
-    #: ledger line, so a receipt joins its call by identity (``provenance.calls.calls_by_receipt``).
-    receipt_call_id: str | None = None
+# `ToolOutcome` lives in the harness (Phase 3 step 1, A1); re-exported so every import keeps working.
+from auto_research.harness.tools import ToolOutcome  # noqa: E402
 
 
 class ToolProvider(Protocol):
@@ -275,59 +242,22 @@ def execute_use_env(sandbox: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
 from auto_research.sandbox.envs import in_environment as _in_environment  # noqa: E402 — shared with the coder's candidates
 
 
-def _made_products_dir(workdir: Path, folder: Path) -> str | None:
-    """Make a call's own products folder under the unit's working folder; the refusal the model
-    reads when it cannot (``None`` when made). The unit's shell writes its working folder, so a
-    link planted there would point the runtime's ``mkdir`` outside it: every part below the working
-    folder must be a real folder, and a failed ``mkdir`` is an error result, never a dead turn
-    (§9.3.7, §9.3.8)."""
-    try:
-        if folder.resolve() != workdir.resolve() / folder.relative_to(workdir):
-            raise OSError(f"{folder} resolves outside {workdir}")
-        folder.mkdir(parents=True, exist_ok=True)
-    except (OSError, RuntimeError, ValueError) as exc:  # RuntimeError: a link loop before 3.13
-        return (f"This call was not run: its products folder could not be made ({exc}). Keep "
-                f"{workdir / 'products'} a plain folder of yours, then call again.")
-    return None
-
-
-def _receipted(
-    receipts: Any | None,
-    source: str | None,
-    name: str,
-    arguments: Mapping[str, Any],
-    outcome: ToolOutcome,
-    *,
-    kind: str = "result",
-    fields: Mapping[str, Any] | None = None,
-) -> ToolOutcome:
-    """Mint a receipt for an in-process tool's outcome and label the text the model sees with it.
-
-    The blob is the outcome text as the tool produced it, before the label, so a quote the model
-    copies from the text it read is checked against exactly that text.
-    """
-    if receipts is None or source is None:
-        return outcome
-    minted = receipt_call(
-        receipts, source=source, produced_by=name, args=arguments, text=outcome.text,
-        failed=outcome.is_error, kind=kind, fields=fields,
-    )
-    return replace(outcome, text=f"{minted.header()}\n{outcome.text}",
-                   receipt_call_id=minted.result.call_id)
-
-
-async def _web_receipted(
-    receipts: Any | None, source: str | None, arguments: Mapping[str, Any], outcome: ToolOutcome
-) -> ToolOutcome:
-    """A fetched page becomes a ``web`` receipt minted the librarian's way, for every role."""
-    if receipts is None or source is None or outcome.is_error:
-        return outcome
-    from auto_research.sources.receipts import mint_web_receipt
-
-    receipt = await asyncio.to_thread(
-        mint_web_receipt, receipts, str(arguments.get("url", "")), outcome.text, source=source
-    )
-    return replace(outcome, text=f"[receipt {receipt.handle}]\n{outcome.text}")
+# The tool-boundary guard (Phase 3 step 1, B23): every provider below routes each call through
+# `guard.receipts` (the in-process wrapper, the commit receipt, the backend wrapper for toolkit
+# calls) and keeps only execution.
+from auto_research.guard.inputs import Scope, ToolEntry  # noqa: E402
+from auto_research.guard.receipts import (  # noqa: E402
+    Call,
+    Finish,
+    Mint,
+    NotRun,
+    TOOLSPEC_PRODUCER,  # re-exported
+    Stamps,
+    guard_call,
+    guard_commit,
+    guard_toolkit_call,
+    mint_brief,  # re-exported: the brief's receipt is minted by the guard
+)
 
 
 # ----------------------------------------------------------------------------
@@ -338,7 +268,7 @@ MESSAGE_TOOL = "message"
 VIEW_RECEIPT_TOOL = "view_receipt"
 WAIT_FOR_REPLY_TOOL = "wait_for_reply"
 LIST_PEERS_TOOL = "list_peers"
-#: The tools a seat's channel layer adds to its provider (see `agents.roles.ChannelTools`).
+#: The tools a seat's quick channel declares beside its provider's (see `guard.channel.Channel`).
 CHANNEL_TOOLS: frozenset[str] = frozenset(
     {MESSAGE_TOOL, VIEW_RECEIPT_TOOL, WAIT_FOR_REPLY_TOOL, LIST_PEERS_TOOL}
 )
@@ -907,8 +837,7 @@ LEAD_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed", "needs_human")
 
 #: The id of a turn's result report; a brief's id is ``spec<n>`` (C3).
 RESULT_REPORT = "result"
-#: Who a locked brief's receipt names as its producer: a brief, never evidence.
-TOOLSPEC_PRODUCER = "toolspec"
+#: Who a locked brief's receipt names as its producer (``guard.receipts``, B23; imported above).
 _LOCKED_BY = {
     "commit": "its link committed", "turn_end": "turn_end filed the turn",
     "link_end": "its link has ended, so no session reads it",
@@ -1241,47 +1170,18 @@ def turn_end_tool_def() -> dict:
     }
 
 
-async def execute_turn_end(
-    validator: Callable[[], list[str]] | None,
-    arguments: Mapping[str, Any],
-    warnings: Callable[[], list[str]] | None = None,
-    lock: Callable[[], None] | None = None,
-) -> ToolOutcome:
-    """Accept the turn, or reject it naming exactly what is missing (F5c).
+# `execute_turn_end` moved to `auto_research.guard.report` (Phase 3 step 1, B1); re-exported
+# below by `__getattr__`.
 
-    ``validator`` returns the problems with the role's current material; empty means acceptable.
-    A rejection is an ``is_error`` outcome, which ``_react`` treats as a correction rather than a
-    finish, so the model keeps its tools and its context.
-
-    **Free by ruling** (2026-09-09): the *editing* burns tool budget, so the loop is bounded by
-    the work rather than by the validation. Residual, recorded rather than guarded: a model that
-    calls this repeatedly without editing anything spins for free, bounded only by
-    ``react_loop_absolute_cap``. The rejection always names a reason, which is what makes that
-    unlikely for a cooperating model.
-
-    ``warnings`` (ruling 2026-10-18) are shown and never refuse: beside the problems on a
-    rejection, and after "Turn ended." on an accepted turn, which files the report as it stands.
-    ``lock`` runs once the turn is accepted: it locks every report of the turn (ruling Q3, C3).
-    """
-    problems = list(validator() if validator is not None else [])
-    notes = list(warnings() if warnings is not None else [])
-    if problems:
-        return ToolOutcome(
-            text=(
-                "Your turn cannot be ended yet:\n"
-                + "\n".join(f"  - {p}" for p in problems)
-                + "\nFix these with your tools, then call turn_end again."
-                + "".join(f"\nAlso noted (a warning; turn_end files the report with it): {w}" for w in notes)
-            ),
-            is_error=True,
-        )
-    if lock is not None:
-        lock()
-    summary = str(arguments.get("summary") or "").strip()
-    text = f"Turn ended. {summary}".strip()
-    if notes:
-        text += "\nYour report is filed as it stands. Note for your next report: " + " ".join(notes)
-    return ToolOutcome(text=text)
+#: The refusal every unit's validator gives a turn that wrote no report (worker, lead, reviewer,
+#: librarian): returned alone, since nothing else can be checked yet.
+NO_REPORT = (
+    "No report has been written. Write it with write_report (or fill the empty draft "
+    "with edit_report) — those calls are the only way your report is saved, and nothing "
+    "is composed on your behalf."
+)
+#: The refusal of a report whose summary is empty (worker, librarian; the lead when it concludes).
+EMPTY_SUMMARY = "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
 
 
 def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
@@ -1299,15 +1199,11 @@ def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
     report = workspace.written_report
     if report is None:
         return [
-            "No report has been written. Write it with write_report (or fill the empty draft "
-            "with edit_report) — those calls are the only way your report is saved, and nothing "
-            "is composed on your behalf."
+            NO_REPORT,
         ]
     problems: list[str] = []
     if not str(getattr(report, "summary", "") or "").strip():
-        problems.append(
-            "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
-        )
+        problems.append(EMPTY_SUMMARY)
     if getattr(report, "status", None) == "succeeded" and not _filled(getattr(report, "findings", None)):
         # A4: the same door the lead's conclusion already has. A worker's results live in
         # findings, one per item with its receipts; run 32814459 filed a 'succeeded' worker report
@@ -1368,9 +1264,7 @@ def lead_turn_problems(
     report = getattr(workspace, "written_report", None) if workspace is not None else None
     if workspace is not None and report is None:
         return [
-            "No report has been written. Write it with write_report (or fill the empty draft "
-            "with edit_report) — those calls are the only way your report is saved, and nothing "
-            "is composed on your behalf."
+            NO_REPORT,
         ]
     if report is not None:
         if getattr(report, "rework", False):
@@ -1400,10 +1294,7 @@ def lead_turn_problems(
                 )
         else:
             if not str(getattr(report, "summary", "") or "").strip():
-                problems.append(
-                    "The report's summary is empty. Write a 3–5-sentence briefing under "
-                    "# summary."
-                )
+                problems.append(EMPTY_SUMMARY)
             if not _filled(getattr(report, "findings", None)):
                 # Offer the rework route only while a round remains: at the cap it is refused.
                 route = (
@@ -1661,118 +1552,8 @@ def _draft_outline(workspace: ReportWorkspace, report: Any | None) -> str:
     return outline(_report_values(workspace, report), _blocks(workspace), unset)
 
 
-async def execute_edit_report(
-    workspace: ReportWorkspace | None, arguments: Mapping[str, Any], tool: str = EDIT_REPORT_TOOL,
-) -> ToolOutcome:
-    """Apply one ``edit_report`` (Edit) or ``write_report`` (Write) to the draft and persist it.
-
-    The single disciplined write path: the agent never touches disk. A7 (human rulings 2026-10-18):
-    the draft is one text document (``report_edit``); a call that does not apply — old_string
-    missing or not unique, a document that does not parse, an unknown figure, a draft that does not
-    validate — is refused with the reason and nothing changes. The reply shows the changed lines
-    with their context and a one-line outline. Notes on a saved draft: findings empty where turn_end
-    requires them, the summary longer than the findings (ruling A2), provenance, unplaced catalog
-    figures and prose that refers to a figure the report does not place.
-    """
-    if workspace is None:
-        return ToolOutcome(text=f"{tool} is not available for this role.", is_error=True)
-    if str(arguments.get("report") or RESULT_REPORT) != RESULT_REPORT:
-        return _edit_brief(workspace, arguments, tool)
-    if workspace.locked:
-        return ToolOutcome(
-            text=f"{tool}: your report is filed and locked by turn_end; it stands as filed.",
-            is_error=True,
-        )
-    figured = _is_figured(workspace.report_model)
-    blocks = _blocks(workspace)
-    result = change(_report_values(workspace, workspace.written_report), blocks, tool, arguments)
-    problems = list(result.problems)
-    fields = dict(result.values)
-    if not problems and figured:
-        problems.extend(_figure_problems(workspace, fields.get("cited_figures") or []))
-        if not problems:
-            cited = [FigureCitation.model_validate(c) for c in fields.get("cited_figures") or []]
-            figures, _ = resolve_figure_citations(cited, workspace.catalog)
-            fields["figures"] = [f.model_dump(mode="json") for f in figures]
-    status = fields.get("status")
-    if not problems and status is not None and status not in workspace.status_values:
-        # The surface, not the type, is what keeps `needs_human` the lead's (A3).
-        problems.append(
-            f"# status reads {status!r}; this report's status is one of "
-            f"{', '.join(workspace.status_values)}."
-        )
-    report = None
-    if not problems:
-        try:
-            report = workspace.report_model.model_validate(fields)
-        except Exception as exc:  # noqa: BLE001 — off-schema draft → name it and keep the last one
-            problems.append(f"the draft does not validate: {exc}")
-    if problems:
-        return ToolOutcome(
-            text=(
-                f"{tool}: nothing changed.\n"
-                + "\n".join(f"  - {p}" for p in problems)
-                + "\n" + _draft_outline(workspace, workspace.written_report)
-                # The draft as stored, text only: what the next old_string is copied from (B18).
-                + "\nThe draft on file reads:\n" + report_document(workspace).rstrip("\n")
-            ),
-            is_error=True,
-        )
-    workspace.report_path.parent.mkdir(parents=True, exist_ok=True)
-    workspace.report_path.write_text(report.model_dump_json() + "\n", encoding="utf-8")
-    workspace.written_report = report
-
-    # The reply shows the draft as stored and rendered: what the next old_string is copied from.
-    lines = reply_lines(tool, result, report_document(workspace, report))
-    lines.append(_draft_outline(workspace, report))
-    if figured:
-        lines.extend(_shape_notes_for(workspace, report))
-    # The same check turn_end runs, reported here as a note while the draft is still being
-    # written, so the fix happens now rather than as a refusal at the end.
-    provenance = report_provenance_problems(workspace, report)
-    if provenance:
-        lines.append("Provenance — turn_end will refuse until these are fixed:")
-        lines.extend(f"  - {problem}" for problem in provenance)
-    if not figured:
-        return ToolOutcome(text="\n".join(lines))
-    placed = {(str(f.path), f.sha256) for f in report.figures}
-    unplaced = [
-        f"[{src}:{i}] {fig.caption[:50]}"
-        for src, figs in workspace.catalog.items()
-        for i, fig in enumerate(figs, 1)
-        if (str(fig.path), fig.sha256) not in placed
-    ]
-    if unplaced:
-        lines.append(
-            "Catalog figures not placed (add a '- [source:index]' line under # figures to place "
-            "one): " + ", ".join(unplaced)
-        )
-    # Figure-reference guard: prose that refers to a figure the report does not place (§13).
-    referenced = _referenced_figure_numbers(
-        getattr(report, "summary", None),
-        *(getattr(report, "findings", None) or []),
-        getattr(report, "uncertainty", None),
-    )
-    n_placed = len(report.figures)
-    if referenced and (n_placed == 0 or max(referenced) > n_placed):
-        catalog_has = any(figs for figs in workspace.catalog.values())
-        lines.append(
-            f"Note: your report refers to Figure(s) {sorted(referenced)} and places {n_placed}. "
-            "To show them, add their lines under # figures"
-            + (
-                " — each figure's label is where the figure first appeared to you."
-                if catalog_has
-                else " (your catalog holds no figures yet)."
-            )
-        )
-    return ToolOutcome(text="\n".join(lines))
-
-
-async def execute_write_report(
-    workspace: ReportWorkspace | None, arguments: Mapping[str, Any]
-) -> ToolOutcome:
-    """``write_report``: replace the whole draft document (A7)."""
-    return await execute_edit_report(workspace, arguments, WRITE_REPORT_TOOL)
+# `execute_edit_report` and `execute_write_report` moved to `auto_research.guard.report` (B1);
+# re-exported below by `__getattr__`.
 
 
 #: A brief's text fields, where a handle a brief names is checked (C3).
@@ -1918,28 +1699,8 @@ def turn_brief_problems(workspace: ReportWorkspace | None) -> list[str]:
     ]
 
 
-def mint_brief(brief: BriefReport, store: Any | None, source: str | None) -> str | None:
-    """A locked brief, minted once as a receipt (C3): viewable by the run, never evidence."""
-    if brief.receipt is None and store is not None and source:
-        # A text the unit wrote, recorded as a dispatched brief is (`ReceiptStore.mint_input`):
-        # kind "result", nothing ran, so no environment.
-        brief.receipt = store.mint(
-            source=source, kind="result", produced_by=TOOLSPEC_PRODUCER, data=brief.document(),
-            env_default=False,
-            caption=f"tool brief {brief.id} ({brief.value.proposed_tool_name}), version {brief.sha256[:8]}",
-        ).handle
-    return brief.receipt
-
-
-def lock_turn_reports(workspace: ReportWorkspace | None, store: Any | None = None,
-                      source: str | None = None) -> None:
-    """``turn_end`` accepted (ruling Q3): every report of the turn is locked, each brief minted."""
-    if workspace is None:
-        return
-    workspace.locked = True
-    for brief in workspace.briefs.values():
-        brief.lock("turn_end")
-        mint_brief(brief, store, source)
+# `lock_turn_reports` moved to `auto_research.guard.report` (B1); re-exported below by
+# `__getattr__`.
 
 
 # ----------------------------------------------------------------------------
@@ -2493,7 +2254,7 @@ async def _commit_and_advance(
     this once gate ∧ review hold, so a commit always reports the environment note and opens the
     next link (C1: the rebuttal's own copy of this tail lacked the advance, run polevo-20261104).
     ``headline(tool, short_sha)`` is each path's own first sentence. The commit receipt is minted
-    by the provider around both tools (``ReadOnlyToolProvider._commit_receipted``).
+    by the guard around both tools (``guard.receipts.guard_commit``).
     """
     name = session.tool_spec.proposed_tool_name
     try:
@@ -3101,48 +2862,6 @@ def _toolkit_root_text() -> str:
     return str(Path(toolkit().root).resolve())
 
 
-def _store_location_problem(sent: Mapping[str, Any], names: Sequence[str], cwd: Path | None,
-                            records: Any | None) -> str | None:
-    """The refusal for a ``path`` argument inside a store's folders (``store.records``)."""
-    if not names:
-        return None
-    from auto_research.store.records import store_location_problem
-
-    stores = list(records.stores.values()) if records is not None else None
-    return store_location_problem(sent, names, cwd, stores)
-
-
-def _pinned_records(args: Mapping[str, Any], kinds: Mapping[str, str]) -> list[dict[str, str]]:
-    """Every record the call's (pinned) ``record`` arguments name, each with its version_id."""
-    from auto_research.provenance.inputs import record_value
-
-    found = []
-    for name, kind in kinds.items():
-        if kind != "record":
-            continue
-        value = args.get(name)
-        for item in (value if isinstance(value, list) else [value]):
-            record = record_value(item)
-            if record is not None and record.get("version_id"):
-                found.append(record)
-    return found
-
-
-def _named_version_problem(records: Any, arguments: Mapping[str, Any], schema: Any) -> str | None:
-    """Why a record the model wrote with a ``version_id`` cannot be read (``StoreRecords.version_problem``)."""
-    from auto_research.provenance.inputs import declared_records, record_value
-
-    for name in declared_records(schema):
-        value = arguments.get(name)
-        for item in (value if isinstance(value, list) else [value]):
-            record = record_value(item)
-            if record is not None and record.get("version_id"):
-                problem = records.version_problem(name, record)
-                if problem is not None:
-                    return problem
-    return None
-
-
 class SandboxToolProvider:
     """Analyst tool surface: ``ToolkitRegistry`` tools run in a ``PersistentSandbox``.
 
@@ -3167,6 +2886,7 @@ class SandboxToolProvider:
     #: record names, and brackets every sandbox call to record what it read and wrote in a store.
     #: ``None``: this provider reaches no store.
     store_records: Any | None = None
+    cwd: Path | None = None
 
     def __init__(
         self,
@@ -3237,242 +2957,179 @@ class SandboxToolProvider:
         if self.web_source is not None:
             defs.append(web_search_tool_def())
             defs.append(web_fetch_tool_def())
-        if self.report_workspace is not None:
-            surface = (
-                self.report_workspace.prose_fields, self.report_workspace.status_values,
-                self.report_workspace.report_model, self.report_workspace.edit_description,
-            )
-            defs.append(edit_report_tool_def(*surface))
-            defs.append(write_report_tool_def(*surface))
-            # The universal terminal (F5c). Declared with the report tools because those are what
-            # it validates: without it the loop ended on "no tool calls", and an unwritten report
-            # was composed on the model's behalf.
-            defs.append(turn_end_tool_def())
+        # The report tools (write_report, edit_report and the universal terminal turn_end, F5c)
+        # are the guard's report tool set, composed here with the report workspace
+        # (`guard.report.compose`), B1.
         if getattr(self.sandbox, "environment", None) is not None:
             defs.append(list_env_tool_def())
             defs.append(use_env_tool_def())
         defs.extend(definition for definition, _ in getattr(self, "extra_tools", ()))
         return defs
 
+    #: How the guard receipts each in-process tool's outcome (``guard.receipts.Mint``): every read
+    #: here is the record of where the worker looked, its error outcomes minted flagged failed.
+    MINTED: dict[str, Mint] = {
+        WEB_SEARCH_TOOL: Mint("result", errors=True), WEB_FETCH_TOOL: Mint("web"),
+        READ_FILE_TOOL: Mint("result", errors=True), LIST_ENV_TOOL: Mint("result", errors=True),
+        USE_ENV_TOOL: Mint("result", errors=True),
+    }
+
+    def scope(self) -> Scope:
+        """The unit the guard receipts this provider's calls for, read at each call."""
+        return Scope(store=self.receipts, source=self.receipt_source, cwd=self.cwd,
+                     records=self.store_records, record_versions=self.record_versions)
+
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
+        """Run one call through the tool-boundary guard (``guard.receipts``), which validates,
+        brackets and receipts it; this provider supplies only the execution."""
         extra = await _run_extra_tool(getattr(self, "extra_tools", ()), name, arguments)
         if extra is not None:
             return extra
+        if name in self.MINTED:
+            return await guard_call(name, arguments, self.scope(), partial(self._run_in_process, name),
+                                    self.MINTED[name])
+        return await guard_toolkit_call(self, name, arguments, self.scope())
+
+    # ── execution: in-process tools ──
+
+    async def _run_in_process(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome | NotRun:
         if name == WEB_SEARCH_TOOL:
-            return _receipted(self.receipts, self.receipt_source, name, arguments,
-                              await execute_web_search(self.web_source, arguments))
+            return await execute_web_search(self.web_source, arguments)
         if name == WEB_FETCH_TOOL:
-            return await _web_receipted(
-                self.receipts, self.receipt_source, arguments,
-                await execute_web_fetch(self.web_source, arguments),
-            )
-        if name == EDIT_REPORT_TOOL:
-            return await execute_edit_report(self.report_workspace, arguments)
-        if name == WRITE_REPORT_TOOL:
-            return await execute_write_report(self.report_workspace, arguments)
-        if name == TURN_END_TOOL:
-            return await execute_turn_end(
-                lambda: worker_report_problems(self.report_workspace), arguments,
-                lambda: report_warnings(self.report_workspace),
-                lambda: lock_turn_reports(self.report_workspace),
-            )
-        if name == READ_FILE_TOOL:
-            # In this process, checked against the worker's allow-list (it resolves links). The
-            # jail's private /tmp is the shell's only: a read sees the host's paths.
-            raw = str(arguments.get("path", "") or "")
-            target = Path(raw) if Path(raw).is_absolute() or self.cwd is None else Path(self.cwd) / raw
-            guard, own = self._guard, self.cwd
-            refused: list[bool] = []
-
-            def checked_read() -> ToolOutcome:
-                # The checks resolve paths (a hung mount blocks), so they run off the loop too.
-                if not raw or not guard.is_allowed(target):
-                    refused.append(True)
-                    return ToolOutcome(
-                        text=(f"path not permitted: {raw or '(none)'} — outside the agent filesystem "
-                              "allow-list (your folder, the toolkit, the analysis software)."),
-                        is_error=True,
-                    )
-                if _in_host_tmp(target, guard, own=own):
-                    # The jail gives the shell a private /tmp; the host's is someone else's.
-                    refused.append(True)
-                    return ToolOutcome(
-                        text=(f"{raw}: /tmp here is not your shell's /tmp (that one is private to the "
-                              "shell). Write files you want to read into your folder, or read them with "
-                              "bash_exec."),
-                        is_error=True,
-                    )
-                return execute_read_file(target, arguments)
-
-            outcome = await _bounded(checked_read, target)
-            if refused:
-                return outcome  # refused before any read: nothing to receipt
-            return _receipted(self.receipts, self.receipt_source, name, arguments, outcome)
+            return await execute_web_fetch(self.web_source, arguments)
         if name == LIST_ENV_TOOL:
-            outcome = await asyncio.to_thread(execute_list_env, self.sandbox, arguments)
-            return _receipted(self.receipts, self.receipt_source, name, arguments, outcome)
+            return await asyncio.to_thread(execute_list_env, self.sandbox, arguments)
         if name == USE_ENV_TOOL:
-            outcome = await asyncio.to_thread(partial(execute_use_env, self.sandbox, arguments))
-            return _receipted(self.receipts, self.receipt_source, name, arguments, outcome)
-        kind = self.registry.kind_for_function(name)
+            return await asyncio.to_thread(partial(execute_use_env, self.sandbox, arguments))
+        # read_file: in this process, checked against the worker's allow-list (it resolves links).
+        # The jail's private /tmp is the shell's only: a read sees the host's paths.
+        raw = str(arguments.get("path", "") or "")
+        target = Path(raw) if Path(raw).is_absolute() or self.cwd is None else Path(self.cwd) / raw
+        guard, own = self._guard, self.cwd
+        refused: list[bool] = []
 
-        # Filesystem allow-list on the builtin file tools (the raw read/list surface).
-        # read_file/list_dir are checked by their target and always: they run IN THIS PROCESS, so
-        # no OS jail can reach them, and this guard is the only thing standing between the lead or
-        # the reviewer and the filesystem (§2/§4). bash_exec runs in the shell server's jail, which
-        # holds only the allow-list.
-        denied = None
-        if kind == "mcp.builtin.list_dir":
+        def checked_read() -> ToolOutcome:
+            # The checks resolve paths (a hung mount blocks), so they run off the loop too.
+            if not raw or not guard.is_allowed(target):
+                refused.append(True)
+                return ToolOutcome(
+                    text=(f"path not permitted: {raw or '(none)'} — outside the agent filesystem "
+                          "allow-list (your folder, the toolkit, the analysis software)."),
+                    is_error=True,
+                )
+            if _in_host_tmp(target, guard, own=own):
+                # The jail gives the shell a private /tmp; the host's is someone else's.
+                refused.append(True)
+                return ToolOutcome(
+                    text=(f"{raw}: /tmp here is not your shell's /tmp (that one is private to the "
+                          "shell). Write files you want to read into your folder, or read them with "
+                          "bash_exec."),
+                    is_error=True,
+                )
+            return execute_read_file(target, arguments)
+
+        outcome = await _bounded(checked_read, target)
+        return NotRun(outcome) if refused else outcome  # refused before any read: nothing to receipt
+
+    # ── execution: calls the sandbox runs (``guard.receipts.ToolBackend``) ──
+
+    def tool_entry(self, name: str) -> ToolEntry:
+        """What the guard reads of the tool ``name`` names: its registry kind and manifest entry."""
+        kind = self.registry.kind_for_function(name)
+        if not self.registry.is_known(kind):
+            return ToolEntry(producer=kind, known=False)
+        if self.registry.is_mcp(kind):
+            return ToolEntry(producer=kind, mcp=True)
+        spec = self.registry.spec(kind)
+        return ToolEntry(producer=kind, schema=spec.get("args_schema"), module=spec.get("module"),
+                         fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()))
+
+    def refused(self, entry: ToolEntry, arguments: Mapping[str, Any]) -> ToolOutcome | None:
+        """The filesystem allow-list on the builtin listing (the raw list surface): it runs in the
+        shell server, so its target is checked here, before anything is prepared. bash_exec runs in
+        the shell server's jail, which holds only the allow-list."""
+        if entry.producer == "mcp.builtin.list_dir":
             target = arguments.get("path")
             if target is not None and not self._guard.is_allowed(target):
-                denied = str(target)
-        if denied is not None:
-            return ToolOutcome(
-                text=(
-                    f"path not permitted: {denied} — outside the agent filesystem allow-list "
-                    f"(your folder, the toolkit, the analysis software)."
-                ),
+                return ToolOutcome(
+                    text=(f"path not permitted: {target} — outside the agent filesystem allow-list "
+                          f"(your folder, the toolkit, the analysis software)."),
+                    is_error=True,
+                )
+        return None
+
+    async def shell_environment(self) -> tuple[Any | None, ToolOutcome | None]:
+        """The environment the worker pointed its shell at (``use_env``), looked up by name on every
+        call so a rebuilt one is the current build; ``(None, None)`` for its own."""
+        chosen = getattr(self.sandbox, "shell_environment", None)
+        if chosen is None:
+            return None, None
+        available = await asyncio.to_thread(_available_environments, self.sandbox)
+        match = next((env for env in available if env.name == chosen), None)
+        if match is None:
+            return None, ToolOutcome(
+                text=f"Environment {chosen} is no longer available; call use_env to choose another.",
                 is_error=True,
             )
-        # The call's id, allocated before it runs: it names the call's own products folder and is
-        # the `call_id` on every receipt the call mints, so the two agree.
-        call_id = uuid.uuid4().hex
-        context, shell_env = await self._call_context(kind, call_id, arguments)
-        if isinstance(shell_env, ToolOutcome):
-            return shell_env
-        args = resolve_call_args(arguments, context)
+        return match, None
 
-        # Sandbox call timeout: the tool's declared ceiling (tool_config.yaml; default 300s),
-        # the hard SIGTERM backstop that lets a long-running tool (e.g. a HEASARC download) run
-        # beyond the protective 300s cap (calls over it die with exit 124) — see ToolkitRegistry.
-        # It is fixed per tool, NOT model-tunable: a tool's *own* timeout argument (e.g. acquire's
-        # astroquery timeout_s) is the caller's graceful runtime knob, and the ceiling is set a bit
-        # above it so the tool times out cleanly before this hard kill.
+    async def route(self, entry: ToolEntry, args: Mapping[str, Any]) -> tuple[Any | None, str | None, bool]:
+        return await self._route_environment(entry.producer, args, (entry.schema or {}).get("properties", {}))
+
+    def _call_timeout(self, kind: str) -> int:
+        """The tool's declared ceiling (tool_config.yaml; default 300s), the hard SIGTERM backstop
+        that lets a long-running tool run beyond the protective 300s cap (calls over it die with
+        exit 124) — see ToolkitRegistry. Fixed per tool, NOT model-tunable: a tool's *own* timeout
+        argument is the caller's graceful runtime knob, and the ceiling is set a bit above it so the
+        tool times out cleanly before this hard kill."""
         ceiling_fn = getattr(self.registry, "call_timeout_ceiling", None)
-        call_timeout = ceiling_fn(kind) if ceiling_fn is not None else self.timeout_s
+        return ceiling_fn(kind) if ceiling_fn is not None else self.timeout_s
 
-        untested = False  # set by a routed toolkit call (B3b)
-        ran = False  # the sandbox ran the call: only then is it stamped with an environment
-        ref_parents: list[str] = []
-        t0 = time.monotonic()
-        state = None
-        store_io = None  # what the call read and wrote in a store (`_bracketed`)
-        if not self.registry.is_known(kind):
-            raw = {"exit_code": 127, "stderr": f"Tool not registered: {kind}", "stdout": ""}
-        elif self.registry.is_mcp(kind):
-            state = await self._inputs_before(args)
-            sent = args
-            if kind == "mcp.builtin.bash_exec" and shell_env is not None:
-                sent = {key: value for key, value in args.items() if key != "shell_env"}
+    async def run(self, call: Call) -> Mapping[str, Any]:
+        entry = call.entry
+        timeout = self._call_timeout(entry.producer)
+        if entry.mcp:
+            sent = call.sent
+            if entry.shell and call.shell_env is not None:
+                sent = {key: value for key, value in call.args.items() if key != "shell_env"}
                 sent["command"] = _in_environment(
-                    shell_env, str(args.get("command", "")), getattr(self.registry, "_root", None),
+                    call.shell_env, str(call.args.get("command", "")), getattr(self.registry, "_root", None),
                 )
-            # The shell server holds no store key (item S4), so a shell call is not bracketed; a
-            # toolkit call's bracket would see anything a leaked key wrote meanwhile.
-            raw = await self.sandbox.call_mcp_tool(kind, sent, timeout_s=call_timeout)
-        else:
-            spec = self.registry.spec(kind)
-            schema_props = (spec.get("args_schema") or {}).get("properties", {})
-            # The environment the call runs in (env plan B3b): the package's tested one
-            # (`tool_config.yaml` `env:`), or the caller's `env` — recorded with the call, marked
-            # untested on its receipts, never sent to the tool.
-            routed, env_error, untested = await self._route_environment(kind, args, schema_props)
-            if env_error is not None:
-                return ToolOutcome(text=env_error, is_error=True)
-            sent = {k: v for k, v in args.items() if not (k == "env" and "env" not in schema_props)}
-            # The input validator (CLAUDE.md §9.3.9): each argument, as the model wrote it, arrives
-            # the way its kind allows; then references become the values the caller's own
-            # receipts hold (recorded as the call's parents) and each typed parameter's reason is
-            # set aside. `args` keeps both: that is what the ledger rebuilds and the receipt hashes.
-            sent, ref_parents, ref_error = await asyncio.to_thread(
-                self._validated, kind, arguments, sent, spec.get("args_schema"))
-            if ref_error is not None:
-                return ToolOutcome(text=ref_error, is_error=True)
-            outputs = context.get("output_args") or {}
-            if "products_dir" in context:
-                problem = _made_products_dir(Path(self.cwd), Path(context["products_dir"]))
-                if problem is not None:
-                    return ToolOutcome(text=problem, is_error=True)
-            from auto_research.provenance.inputs import declared_kinds
+            return await self.sandbox.call_mcp_tool(entry.producer, sent, timeout_s=timeout)
+        return await self.sandbox.call_tool(
+            entry.module, entry.fn, call.sent, timeout_s=timeout,
+            **({"environment": call.route} if call.route is not None else {}),
+        )
 
-            kinds = declared_kinds(spec.get("args_schema"))
-            # A store is reached through records, never by its folders (coordinator ruling a).
-            located = await asyncio.to_thread(
-                _store_location_problem, sent, [name for name, k in kinds.items() if k == "path"], self.cwd,
-                self.store_records)
-            if located is not None:
-                return ToolOutcome(text=located, is_error=True)
-            state = await self._inputs_before(
-                sent, outputs=[*outputs, *(name for name, k in kinds.items() if k == "record")])
-            raw, store_io = await self._bracketed(
-                lambda: self.sandbox.call_tool(
-                    spec["module"], spec["fn"], sent, timeout_s=call_timeout,
-                    **({"environment": routed} if routed is not None else {}),
-                ),
-                declared=spec.get("writes") or (),
-                given=_pinned_records(args, kinds))
-            if isinstance(raw, ToolOutcome):
-                return raw
-            ran = True
-        elapsed = time.monotonic() - t0
+    async def stamps(self, entry: ToolEntry, ran: bool) -> Stamps:
+        """Where the call ran: the sandbox's environment for a toolkit tool and the builtin shell
+        (same activation); unknown for a configured MCP server of its own. A shell (MCP) call runs in
+        its server's process, launched once with the activation captured then and shared by every
+        worker: not the REPL's state, so unstamped."""
+        own_server = entry.producer.startswith("mcp.")
+        env_fp = None if own_server or not ran else await asyncio.to_thread(_sandbox_env_fingerprint, self.sandbox)
+        environment = getattr(self.sandbox, "call_environment", None) or getattr(self.sandbox, "environment", None)
+        return Stamps(
+            env=env_fp,
+            env_default=getattr(self.sandbox, "environment", None) is None and not own_server,
+            environment=environment.name if environment is not None else None,
+            # The commit the REPL that ran it imported (S4: the value its keyed tools hold).
+            commit=(self.sandbox.call_commit
+                    if ran and not own_server and hasattr(self.sandbox, "call_commit") else ...),
+            toolkit_root=getattr(self.registry, "_root", None),
+        )
 
-        raw = normalize_tool_raw(raw)
-        figures, figure_notes = parse_tool_figures(raw.get("figures"))
-        products, product_notes = parse_products(raw.get("products")) if ran else ([], [])
-        text, exit_code = tool_text(raw)
-        header = ""
-        provenance_notes: list[str] = []
-        receipt_call_id = None
-        if self.receipts is not None and self.receipt_source is not None:
-            # The runtime's receipts, not the tool's word: figures come back carrying the hash of
-            # the file on disk, and a figure whose file is absent is dropped here.
-            # The environment the call ran in: the sandbox's for a toolkit tool and the builtin
-            # shell (same activation); unknown for a configured MCP server of its own.
-            # A shell (MCP) call runs in its server's process, launched once with the activation
-            # captured then and shared by every worker: not the REPL's state, so unstamped.
-            own_server = kind.startswith("mcp.")
-            env_fp = None if own_server or not ran else await asyncio.to_thread(_sandbox_env_fingerprint, self.sandbox)
-            minted = await asyncio.to_thread(
-                receipt_call, self.receipts, source=self.receipt_source, produced_by=kind,
-                args=args, text=text, failed=exit_code != 0, state=state, figures=figures,
-                cwd=self.cwd, toolkit_root=getattr(self.registry, "_root", None), env=env_fp,
-                env_default=getattr(self.sandbox, "environment", None) is None and not own_server,
-                env_untested=untested, parents=ref_parents,
-                # What a toolkit tool returned beside its stdout: what a later `$ref` resolves.
-                returned={k: v for k, v in raw.items() if k not in PROTOCOL_KEYS} if ran else None,
-                call_id=call_id, products=products,
-                products_dir=Path(context["products_dir"]) if "products_dir" in context else None,
-                # The commit the REPL that ran it imported (S4: the value its keyed tools hold).
-                **({"commit": self.sandbox.call_commit}
-                   if ran and not own_server and hasattr(self.sandbox, "call_commit") else {}),
-                **({"reads": store_io.reads, "writes": store_io.writes, "flags": store_io.flags,
-                    "carried": store_io.carried} if store_io is not None else {}),
-            )
-            figures = minted.figures
-            provenance_notes = product_notes + list(minted.notes) + (store_io.notes if store_io else [])
-            if store_io is not None:
-                # The flags the call earned itself go on every product it made (the catalog's
-                # product_flag; the runtime never promotes a flagged product); what it carried is
-                # stamped only where the product's recipe inputs do not yield it through ancestry, so
-                # a human clear upstream reaches the rest. A stamp that failed earlier is retried here.
-                provenance_notes += await asyncio.to_thread(
-                    self.store_records.stamp_flags, minted.result.writes, sorted(minted.own_flags),
-                    minted.result.handle, store_io.window, sorted(minted.result.flags))
-            receipt_call_id = minted.result.call_id
-            header = minted.header() + "\n"
-            if store_io is not None and store_io.summary():
-                header += store_io.summary() + "\n"
-            environment = getattr(self.sandbox, "call_environment", None) or getattr(self.sandbox, "environment", None)
-            if env_fp is not None and environment is not None:
-                # Which environment produced this result, visible where the result is read (B2a).
-                header += (f"[ran in {environment.name} @ env:{env_fp[:12]}"
-                           + (", untested environment for this tool" if untested else "") + "]\n")
-        if kind == "mcp.builtin.bash_exec" and shell_env is not None:
-            header += f"[shell in {shell_env.name}]\n"
+    def finish(self, call: Call, raw: Mapping[str, Any], figures: list, exit_code: int,
+               elapsed: float) -> Finish:
+        """The worker's part of the result: the shell's environment and the sandbox's notice before
+        the tool's text, the figures' citable labels after it; the call recorded in ``results``."""
+        prefix = ""
+        if call.entry.shell and call.shell_env is not None:
+            prefix += f"[shell in {call.shell_env.name}]\n"
         take_notice = getattr(self.sandbox, "take_notice", None)
         notice = take_notice() if callable(take_notice) else None
         if notice:
-            header += f"{notice}\n"
+            prefix += f"{notice}\n"
         # V-4: accumulate produced figures into the agent's append-only "self" catalog (deduped by
         # path+sha), so they persist across rounds and stay citable by their [self:index] label.
         figure_labels: list[str] = []
@@ -3485,7 +3142,7 @@ class SandboxToolProvider:
                     existing[key] = len(self.figure_sink)
                 figure_labels.append(f"[self:{existing[key]}] {fig.caption}")
         result = ToolResult(
-            tool_name=kind,
+            tool_name=call.entry.producer,
             stdout=raw.get("stdout", ""),
             stderr=raw.get("stderr", ""),
             exit_code=exit_code,
@@ -3493,19 +3150,11 @@ class SandboxToolProvider:
             elapsed_s=elapsed,
         )
         self.results.append(result)
-        text = header + text
-        # Surface any dropped figures so the analyst notices its plotter emitted a bad
-        # FigureRef (rather than the figure silently vanishing) — never fatal (F4).
-        if figure_labels:
-            # B18: the one place a figure's citable label appears; place it in the report as a
-            # '- [self:k]' line under # figures.
-            text += "\n[figures — place one with its label under # figures] " + " | ".join(figure_labels)
-        if figure_notes:
-            text += f"\n[figure capture: {len(figure_notes)} dropped] " + " | ".join(figure_notes)
-        if provenance_notes:
-            text += "\n[provenance] " + " | ".join(provenance_notes)
-        return ToolOutcome(text=text, is_error=result.exit_code != 0, figures=figures, result=result,
-                           call_context=context, receipt_call_id=receipt_call_id)
+        # B18: the one place a figure's citable label appears; place it in the report as a
+        # '- [self:k]' line under # figures.
+        suffix = ("\n[figures — place one with its label under # figures] " + " | ".join(figure_labels)
+                  if figure_labels else "")
+        return Finish(prefix=prefix, suffix=suffix, result=result)
 
     async def _route_environment(
         self, kind: str, args: Mapping[str, Any], schema_props: Mapping[str, Any],
@@ -3537,183 +3186,6 @@ class SandboxToolProvider:
                              "built: say so in your report's tool_request.")), False
         # A build of an earlier definition kept in use (its rebuild failed, D3b) is not the tested one.
         return match, None, untested or bool(getattr(match, "superseded", False))
-
-    def _usable_handles(self) -> set[str]:
-        """The receipts a ``$ref`` may name: this agent's own results (user ruling 2026-11-03). A
-        value from a peer's result enters a call once a tool of this agent's has produced it, so
-        no echo can turn another agent's result into this one's evidence."""
-        if self.receipts is None or not self.receipt_source:
-            return set()
-        return {r.handle for r in self.receipts.receipts(source=self.receipt_source)}
-
-    def _validated(
-        self, kind: str, arguments: Mapping[str, Any], completed: Mapping[str, Any], schema: Any,
-    ) -> tuple[dict[str, Any], list[str], str | None]:
-        """The input validator for one toolkit call: ``(the values the tool receives, parent
-        handles, refusal text or None)``. ``arguments`` are the model's, ``completed`` the call's
-        arguments after the runtime filled paths and defaults."""
-        from auto_research.provenance.inputs import RefError, check_arguments, tool_values
-
-        problem = check_arguments(kind, arguments, schema, runtime=frozenset({"env"}))
-        if problem is not None:
-            return dict(completed), [], problem
-        try:
-            values = tool_values(completed, schema, self.receipts, self._usable_handles().__contains__)
-        except RefError as exc:
-            return dict(completed), [], str(exc)
-        return values.sent, values.parents, None
-
-    async def _inputs_before(self, args: Mapping[str, Any], outputs: Iterable[str] = ()) -> Any:
-        """Hash the files and folders the call's arguments name, before it runs (``outputs``: the
-        arguments that name no file the call reads: its ``output``-kind ones, which name where it
-        writes, and its ``record``-kind ones, objects in a store recorded by ``_bracketed``)."""
-        if self.receipts is None or self.receipt_source is None:
-            return None
-        skip = {*_FIGURE_PATH_ARGS, *outputs}
-        return await asyncio.to_thread(partial(inputs_before, self.receipts, args, cwd=self.cwd, skip_keys=skip))
-
-    async def _bracketed(
-        self, call: Callable[[], Awaitable[Any]], declared: Iterable[str] = (),
-        given: Sequence[Mapping[str, str]] = (),
-    ) -> tuple[Any, Any]:
-        """``(raw, CallIO or None)``: run one sandbox call inside the unit's store bracket
-        (``store.records.StoreRecords.bracket``: the version listing before and after, the access
-        log, the runtime's hashes), or ``(ToolOutcome, None)`` when the store cannot be listed
-        before the call, which then does not run. ``declared``: the stores the tool's manifest names
-        in ``writes``; ``given``: its pinned record arguments. Without a store view the call runs
-        alone."""
-        if self.store_records is None:
-            return await call(), None
-        from auto_research.store.records import StoreRecordError
-
-        try:
-            async with self.store_records.bracket(declared, given) as io:
-                raw = await call()
-        except StoreRecordError as exc:
-            return ToolOutcome(text=f"This call was not run: {exc}.", is_error=True), None
-        return raw, io
-
-    async def _call_context(
-        self, kind: str, call_id: str, arguments: Mapping[str, Any] | None = None,
-    ) -> tuple[dict[str, Any], Any]:
-        """What the runtime decides for one call that the model does not write: ``(context, shell
-        environment)``, or ``(context, ToolOutcome)`` when the worker's shell environment is gone.
-
-        ``context`` is the input of :func:`resolve_call_args` and is recorded on the call's ledger
-        line, so the arguments the call ran with can be rebuilt from the ledger alone.
-        - ``cwd``: ``bash_exec`` runs in the worker's folder unless the model names one;
-        - ``shell_env``: the environment the worker pointed its shell at (``use_env``), looked up
-          by name on every call so a rebuilt one is the current build; ``None`` for its own;
-        - ``records``: each ``record`` argument of ``arguments`` (the model's) holding a record
-          without a version, pinned to the version its store holds now (``record_versions``,
-          ``provenance.inputs.record_pins``); a record that cannot be pinned refuses the call;
-        - ``defaults``: the defaults the tool's manifest declares for its parameters, passed when
-          the model leaves one out, so the call records the value the tool ran with;
-        - ``module`` / ``fn``: where a toolkit tool's code is (the registry's manifest entry);
-        - ``figure_args``: figure outputs (any toolkit tool following the ``_FIGURE_PATH_ARGS``
-          convention) are placed in the call's own folder ``products_dir``, like outputs, never
-          /tmp, a repository, or wherever the model named; an unnamed figure is called ``<fn>``;
-        - ``output_args`` / ``products_dir`` (/ ``output_names``, the manifest's default file names):
-          every ``output``-kind argument the manifest declares, ``{argument: shape}``, and the call's
-          own folder ``<workdir>/products/<fn>/<call_id>``
-          they are placed in (``call_id`` is the one the call's receipts carry); a declared output
-          wins over a legacy figure name; a call with outputs and no working folder is refused;
-        - ``runtime_only``: ``env`` for a toolkit tool declaring no argument of that name (it picks
-          the environment, ``_route_environment``) and ``shell_env`` for a wrapped shell command:
-          recorded and hashed with the call, never sent to the tool.
-        """
-        context: dict[str, Any] = {}
-        if kind == "mcp.builtin.bash_exec":
-            if self.cwd is not None:
-                context["cwd"] = str(self.cwd)
-            context["shell_env"] = None
-            chosen = getattr(self.sandbox, "shell_environment", None)
-            if chosen is None:
-                return context, None
-            available = await asyncio.to_thread(_available_environments, self.sandbox)
-            match = next((env for env in available if env.name == chosen), None)
-            if match is None:
-                return context, ToolOutcome(
-                    text=f"Environment {chosen} is no longer available; call use_env to choose another.",
-                    is_error=True,
-                )
-            context["shell_env"] = match.name
-            context["runtime_only"] = ["shell_env"]
-            return context, match
-        if not self.registry.is_known(kind) or self.registry.is_mcp(kind):
-            return context, None
-        spec = self.registry.spec(kind)
-        schema_props = (spec.get("args_schema") or {}).get("properties", {})
-        # Where the tool's code is: a reader reproducing the call imports `fn` from `module`.
-        context.update(module=spec.get("module"), fn=spec.get("fn"))
-        if self.cwd is not None:
-            context["workdir"] = str(self.cwd)  # the REPL's working folder (relative paths resolve there)
-        from auto_research.provenance.inputs import (
-            RecordPinError,
-            check_arguments,
-            declared_defaults,
-            declared_records,
-            record_pins,
-        )
-
-        if declared_records(spec.get("args_schema")) and check_arguments(
-                kind, arguments or {}, spec.get("args_schema"), runtime=frozenset({"env"})) is None:
-            # Pinned only for a call the validator accepts (a refused one reads no store), within
-            # the bound a read has: a store that does not answer is this call's error.
-            try:
-                pins = await asyncio.wait_for(asyncio.to_thread(
-                    record_pins, arguments or {}, spec.get("args_schema"), self.record_versions),
-                    timeout=_READ_TIMEOUT_S)
-            except RecordPinError as exc:
-                return context, ToolOutcome(text=f"This call was not run: {exc}.", is_error=True)
-            except asyncio.TimeoutError:
-                return context, ToolOutcome(
-                    text=(f"This call was not run: the store did not name the records' current versions "
-                          f"within {_READ_TIMEOUT_S} s; state the store fault in your report, with the "
-                          "records you needed."),
-                    is_error=True)
-            if pins:
-                context["records"] = pins
-            if self.store_records is not None:
-                # A version the model named must exist before the call (coordinator ruling d).
-                try:
-                    problem = await asyncio.wait_for(asyncio.to_thread(
-                        _named_version_problem, self.store_records, arguments or {}, spec.get("args_schema")),
-                        timeout=_READ_TIMEOUT_S)
-                except asyncio.TimeoutError:
-                    problem = (f"the store did not confirm the records' versions within {_READ_TIMEOUT_S} s; "
-                               "state the store fault in your report, with the records you needed")
-                except Exception as exc:  # noqa: BLE001 — a store fault is this call's error (§9.3.8)
-                    problem = (f"the store did not confirm the records' versions ({type(exc).__name__}); "
-                               "state the store fault in your report, with the records you needed")
-                if problem is not None:
-                    return context, ToolOutcome(text=f"This call was not run: {problem}.", is_error=True)
-
-        defaults = declared_defaults(spec.get("args_schema"))
-        if defaults:
-            context["defaults"] = defaults
-        if "env" not in schema_props:
-            # The caller's `env` picks the environment (`_route_environment`) and is never sent.
-            context["runtime_only"] = ["env"]
-        from auto_research.provenance.inputs import declared_output_names, declared_outputs
-
-        outputs = declared_outputs(spec.get("args_schema"))
-        figure_args = [name for name in _FIGURE_PATH_ARGS if name in schema_props and name not in outputs]
-        if figure_args and self.cwd is not None:
-            context.update(figure_args=figure_args,
-                           products_dir=str(Path(self.cwd) / "products" / str(spec.get("fn")) / call_id))
-        if outputs:
-            if self.cwd is None:
-                return context, ToolOutcome(
-                    text="This tool writes into a folder the runtime places, and this call path has none.",
-                    is_error=True,
-                )
-            context.update(output_args=outputs,
-                           products_dir=str(Path(self.cwd) / "products" / str(spec.get("fn")) / call_id))
-            names = declared_output_names(spec.get("args_schema"))
-            if names:
-                context["output_names"] = names
-        return context, None
 
 
 # ----------------------------------------------------------------------------
@@ -4376,6 +3848,39 @@ class ReadOnlyToolProvider:
         # intersected with this so a citation can only name a paper actually read.
         self.opened_paths: list[Path] = []
 
+    def for_turn(
+        self,
+        *,
+        web: bool = True,
+        catalog: bool = True,
+        extra_tools: Sequence[ExtraTool] = (),
+        **turn: Any,
+    ) -> "ReadOnlyToolProvider":
+        """A provider for one unit turn (Phase 3 step 1, C2): this one's configuration (its roots,
+        knowledge base, editable file, receipts and flags) with the turn's own fields in ``turn``
+        (``report_workspace``, ``cycle``, ``receipts``, ``receipt_source``, ``include_text_search``,
+        ``include_open_paper``), its web source and catalog kept as ``web`` and ``catalog`` say, and
+        ``extra_tools`` after this one's. The papers it opens are recorded on this one's list. This
+        provider is never changed, so a later turn starts from the same configuration."""
+        fields: dict[str, Any] = {
+            "include_text_search": self.include_text_search,
+            "include_open_paper": self.include_open_paper,
+            "receipts": self.receipts,
+            "receipt_source": self.receipt_source,
+            **turn,
+        }
+        provider = ReadOnlyToolProvider(
+            roots=self.roots,
+            retrieval=self.retrieval,
+            web_source=self.web_source if web else None,
+            catalog=self.catalog if catalog else None,
+            editable_file=self.editable_file,
+            extra_tools=[*getattr(self, "extra_tools", ()), *extra_tools],
+            **fields,
+        )
+        provider.opened_paths = self.opened_paths
+        return provider
+
     def _roots_text(self) -> str:
         toolkit_root = _toolkit_root_text()
         return ", ".join(f"{r} (the toolkit; its README.md files brief its domain)"
@@ -4470,18 +3975,11 @@ class ReadOnlyToolProvider:
             # link, and a declared set that shrinks mid-conversation is the "Tool reference not
             # found" run-killer (2026-07-29).
             definitions.append(author_chain_tool_def())
-        if self.report_workspace is not None:
-            surface = (
-                self.report_workspace.prose_fields, self.report_workspace.status_values,
-                self.report_workspace.report_model, self.report_workspace.edit_description,
-            )
-            briefs = self.cycle is not None and self.cycle.authoring_enabled
-            definitions.append(edit_report_tool_def(*surface, briefs=briefs))
-            definitions.append(write_report_tool_def(*surface, briefs=briefs))
+        # The report tools (write_report and edit_report with a report workspace, turn_end with a
+        # turn_end_validator) are the guard's report tool set, composed around file_edit
+        # (`guard.report.compose`), B1.
         if self.editable_file is not None:
             definitions.append(file_edit_tool_def(self.editable_file))
-        if self.turn_end_validator is not None:
-            definitions.append(turn_end_tool_def())
         definitions.extend(definition for definition, _ in getattr(self, "extra_tools", ()))
         return definitions
 
@@ -4516,63 +4014,30 @@ class ReadOnlyToolProvider:
             return False
         return any(resolved == root or root in resolved.parents for root in self.roots)
 
-    #: What a read-only role reads, receipted as the record of where it looked (never evidence).
-    _RECEIPTED: dict[str, str] = {
-        "read_file": "result", "list_dir": "result", "text_search": "result",
-        CATALOG_QUERY_TOOL: "result", WEB_SEARCH_TOOL: "result", WEB_FETCH_TOOL: "web",
+    #: How the guard receipts what a read-only role reads (``guard.receipts.Mint``): the record of
+    #: where it looked, never evidence; each under its own harness name, the catalog query included
+    #: (``provenance.store.is_evidence``). An error outcome is not minted.
+    MINTED: dict[str, Mint] = {
+        "read_file": Mint("result"), "list_dir": Mint("result"), "text_search": Mint("result"),
+        CATALOG_QUERY_TOOL: Mint("result"), WEB_SEARCH_TOOL: Mint("result"), WEB_FETCH_TOOL: Mint("web"),
     }
 
+    def scope(self) -> Scope:
+        """The unit the guard receipts this provider's calls for, read at each call."""
+        return Scope(store=self.receipts, source=self.receipt_source)
+
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
+        """Run one call through the tool-boundary guard (``guard.receipts``); this provider supplies
+        only the execution."""
         extra = await _run_extra_tool(getattr(self, "extra_tools", ()), name, arguments)
         if extra is not None:
             return extra
-        # Both tools can land a commit; each one's commit is a receipt the lead can cite.
-        session = self.authoring_session if name in (SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL) else None
-        committed_before = getattr(session, "last_commit_sha", None)
-        outcome = await self._execute(name, arguments)
-        if session is not None:
-            return self._commit_receipted(session, committed_before, outcome)
-        kind = self._RECEIPTED.get(name)
-        if kind is None or outcome.is_error:
-            return outcome
-        if kind == "web":
-            return await _web_receipted(self.receipts, self.receipt_source, arguments, outcome)
-        # Every read here, the catalog query included, is receipted under its own harness name: the
-        # record of where the role looked, never evidence (`provenance.store.is_evidence`).
-        return _receipted(self.receipts, self.receipt_source, name, arguments, outcome, kind=kind)
-
-    def _commit_receipted(self, session: Any, before: str | None, outcome: ToolOutcome) -> ToolOutcome:
-        """A submit that committed becomes a ``commit`` receipt the runtime writes from the session.
-
-        The coding pipeline's outcome is evidence the lead may cite (human ruling 2026-09-25): the
-        SHA, the tool, and that the gate and the co-lead review both passed — which is what a
-        commit means (§9.9). Written from the session's own state, never from anything the model
-        typed; a submit that did not commit mints nothing.
-        """
-        sha = getattr(session, "last_commit_sha", None)
-        if sha is None or sha == before or self.receipts is None or self.receipt_source is None:
-            return outcome
-        spec = getattr(session, "tool_spec", None)
-        record = {
-            "tool": getattr(spec, "proposed_tool_name", None), "commit_sha": sha,
-            "branch": getattr(session, "branch", None), "gate_passed": True, "review_approved": True,
-            "submissions_used": getattr(session, "submits_used", None),
-            "submit_cap": getattr(session, "submit_cap", None),
-        }
-        # The brief the link was bound to, locked by the commit (C3): the receipt names the
-        # version the co-lead reviewed, and the brief's own receipt is its parent.
-        brief = getattr(session, "brief", None)
-        parents: list[str] = []
-        if brief is not None:
-            handle = mint_brief(brief, self.receipts, self.receipt_source)
-            record["toolspec"] = handle
-            record["toolspec_sha256"] = getattr(session, "reviewed_spec_sha", None)
-            parents = [handle] if handle else []
-        minted = self.receipts.mint(
-            source=self.receipt_source, kind="commit", produced_by="approve_edit",
-            data=json.dumps(record, sort_keys=True), parents=parents,
-        )
-        return replace(outcome, text=f"[receipt {minted.handle}] (commit)\n{outcome.text}")
+        if name in (SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL):
+            # Both tools can land a commit; each one's commit is a receipt the lead can cite.
+            return await guard_commit(self.scope(), self.authoring_session,
+                                      partial(self._execute, name, arguments))
+        return await guard_call(name, arguments, self.scope(), partial(self._execute, name),
+                                self.MINTED.get(name))
 
     async def _execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
         if name == CATALOG_QUERY_TOOL and self.catalog:
@@ -4587,22 +4052,8 @@ class ReadOnlyToolProvider:
             return await execute_respond_to_review(self.authoring_session, arguments, self.cycle)
         if name == AUTHOR_CHAIN_TOOL and self.cycle is not None:
             return await execute_author_chain(self.cycle, arguments)
-        if name == EDIT_REPORT_TOOL:
-            return await execute_edit_report(self.report_workspace, arguments)
-        if name == WRITE_REPORT_TOOL:
-            return await execute_write_report(self.report_workspace, arguments)
         if name == FILE_EDIT_TOOL:
             return await execute_file_edit(self.editable_file, arguments, self._guard)
-        if name == TURN_END_TOOL:
-            validator = self.turn_end_validator
-            return await execute_turn_end(
-                # Every report of the turn is validated (ruling Q3): the role's own, then each brief.
-                lambda: [*(validator() if validator is not None else []),
-                         *turn_brief_problems(self.report_workspace)],
-                arguments,
-                lambda: report_warnings(self.report_workspace),
-                lambda: lock_turn_reports(self.report_workspace, self.receipts, self.receipt_source),
-            )
         if name in ("read_file", "list_dir"):
             target = Path(str(arguments.get("path", "")))
             if not self._allowed(target):
@@ -4682,3 +4133,18 @@ class ReadOnlyToolProvider:
             return await execute_web_fetch(self.web_source, arguments)
 
         return ToolOutcome(text=f"unknown tool: {name}", is_error=True)
+
+
+#: The report executors and the lock, moved to the guard (Phase 3 step 1, B1): read from there on
+#: first use, since `guard.report` imports this module.
+_MOVED_TO_GUARD_REPORT = frozenset(
+    {"execute_turn_end", "execute_edit_report", "execute_write_report", "lock_turn_reports"}
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _MOVED_TO_GUARD_REPORT:
+        from auto_research.guard import report
+
+        return getattr(report, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

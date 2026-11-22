@@ -227,7 +227,12 @@ class _FakeRegistry:
     def tool_catalogue(self): return "(catalogue)"
     def kind_for_function(self, name): return name
     def tool_definitions(self):
-        return [{"name": k, "description": "d", "input_schema": {"type": "object"}} for k in self._known]
+        # As the real registry declares them: a toolkit tool its schema's arguments plus `env`;
+        # the builtin shell `bash_exec(command, cwd, timeout_s)`.
+        shell = {"command": {"type": "string"}, "cwd": {"type": "string"}, "timeout_s": {"type": "integer"}}
+        return [{"name": k, "description": "d", "input_schema": {"type": "object", "properties": (
+            shell if k in self._mcp else {**(self._schema.get("properties") or {}), "env": {"type": "string"}})}}
+            for k in self._known]
 
 
 class TestSandboxToolProvider:
@@ -404,29 +409,55 @@ class TestWorkerReactLoop:
         assert tc_data["tool_call_id"] == tr_data["tool_call_id"]
         assert "loaded indices" in tr_data["text"]
 
-    def test_starts_dead_sandbox(self) -> None:
+    def test_starts_dead_sandbox(self, tmp_path) -> None:
         from auto_research.agents.roles import AnalystWorkerAgent
+        from auto_research.models.types import ModelResponse, ToolCall
+
+        class _FilingModel:
+            """Runs the tool, writes a report citing nothing the sandbox did not draw, files."""
+
+            def __init__(self):
+                self.script = [
+                    ToolCall(id="c1", name="tk_load", arguments={}),
+                    ToolCall(id="c2", name="write_report", arguments={"content": (
+                        "# summary\nthe data loaded\n# status\nsucceeded\n# findings\n"
+                        "- the data loaded\n")}),
+                    ToolCall(id="c3", name="turn_end", arguments={"summary": "loaded"}),
+                ]
+
+            async def call(self, messages, **kwargs):
+                return ModelResponse(stop="tool_use", tool_calls=[self.script.pop(0)])
+
         sb = _RestartableFakeSandbox()
         reg = _FakeRegistry(known={"tk_load"}, mcp=set())
-        w = AnalystWorkerAgent(model=_script_model(), sandbox=sb, registry=reg)
-        asyncio.run(w.analyze(AnalysisTask(question="q")))
+        w = AnalystWorkerAgent(model=_FilingModel(), sandbox=sb, registry=reg)
+        w.report_dir = tmp_path  # a worker's report workspace declares its report tools and turn_end
+        report = asyncio.run(w.analyze(AnalysisTask(question="q")))
         assert sb.starts == 1
+        assert report.summary == "the data loaded" and report.status == "succeeded"
 
-    def test_no_sandbox_falls_back_to_plain_call(self) -> None:
+    def test_a_worker_without_a_sandbox_refuses_its_turn_before_any_model_call(self) -> None:
+        """A worker without a sandbox and a registry refuses its turn before any model call (ruling
+        Q3, 2026-11-21): the tool-less structured call it fell back to composed a report outside
+        turn_end (§9.3.1)."""
         from auto_research.agents.roles import AnalystWorkerAgent
         from auto_research.models.types import ModelResponse
 
         class _PlainModel:
+            calls = 0
+
             async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
                            images=(), documents=(), cache_prefix=False):
-                assert tools is None  # no tool loop without a sandbox+registry
+                self.calls += 1
                 return ModelResponse(parsed={
                     "summary": "no tools", "findings": [], "figures": [], "uncertainty": None,
                 })
 
-        w = AnalystWorkerAgent(model=_PlainModel())  # no sandbox/registry
-        report = asyncio.run(w.analyze(AnalysisTask(question="q")))
-        assert report.summary == "no tools"
+        model = _PlainModel()
+        w = AnalystWorkerAgent(model=model)  # no sandbox/registry
+        with pytest.raises(RuntimeError, match="needs its execution backend"):
+            asyncio.run(w.analyze(AnalysisTask(question="q")))
+        assert model.calls == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1054,26 +1085,8 @@ def test_an_analysis_home_is_mounted_outside_tmp(tmp_path, monkeypatch):
     assert ("--setenv", "HOME", jail.JAIL_HOME_AT) in list(zip(argv, argv[1:], argv[2:]))
 
 
-def test_the_shell_reads_no_in_tree_bytecode(tmp_path, monkeypatch):
-    """git ignores `__pycache__`, so nothing judges it: the shell keeps bytecode in its own folder."""
-    from auto_research import env as app_env
-    from auto_research.graph.runtime import _builtin_server_config
-    from auto_research.sandbox import jail
-
-    monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")  # the argv only; nothing runs
-
-    monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
-    ini = tmp_path / "activate.sh"
-    ini.write_text("export A=1\n")
-    (tmp_path / "toolkit").mkdir()
-    import sys
-
-    from auto_research.sandbox.envs import Environment
-
-    cfg = _builtin_server_config(Environment(name="host", prefix=Path(sys.prefix), activate=ini),
-                                 tmp_path / "toolkit", cwd=tmp_path / "run")
-    assert cfg["command"] == "/usr/bin/bwrap"
-    assert cfg["env"]["PYTHONPYCACHEPREFIX"] == "/tmp/ar-pycache"  # the jail's private /tmp
+# The shell and the REPL never read in-tree bytecode (git ignores `__pycache__`, so nothing judges
+# it): driven with a planted `.pyc` in tests/test_bytecode_cache.py.
 
 
 def test_each_shell_command_gets_its_own_empty_parameter_folder(tmp_path, monkeypatch):

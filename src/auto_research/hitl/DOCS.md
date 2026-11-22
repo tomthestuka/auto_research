@@ -11,7 +11,7 @@ human to merge.
 ## Architecture
 
 A role reaches the human with `message(to="human")` (E12: in-graph seats via
-`agents.roles.ChannelTools`, the coder via `sandbox.merge_flow`), routed by **`router.py`**'s
+`guard.channel.Channel`, the coder via `sandbox.merge_flow`), routed by **`router.py`**'s
 `SeatRouter`. The call builds a `HumanQuery` and returns at once; the router awaits the resolved
 `HumanHandler` in a background task (the connector still blocks on its reply — decision #1, no
 durable suspend-resume, §12) and delivers the `HumanResponse` to the sender's inbox as a nudge. No
@@ -25,7 +25,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `record_message(sender, to, text, *, route)` (ledgers the lead's text to its coder),
   `send(sender, to, text, *, handles, receipt_source, reply_dir, kind, model) -> (text,
   is_error)` (never blocks), `ask_human(query, *, deliver, receipt_source)` (the background wait;
-  raises `HumanInputRequired` unattended), `outstanding(key)`. Routes: live seat →
+  raises `HumanInputRequired` unattended), `outstanding(key)`, `deliver_reply(key, text, *,
+  handles=(), kind="reply")` (the human's answer to a seat's query into its inbox, resuming a seat
+  that filed meanwhile; the production path the invariant drivers deliver a reply through, C3). Routes: live seat →
   its `RunControl` inbox; a seat with a kept turn → inbox + resume task (registered on
   `RunControl.register_resumed`, a notice to the sender seat when it ends); not started → inbox;
   `wake(key, entries)` (D5) resumes an idle seat with a kept turn for the texts its filing batch
@@ -38,7 +40,10 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   resumed turn that raises `ReactBudgetExhausted` ends the run (ruling D6): `_resume` records
   `channel.resume.exhausted` (level 1), drains the seat's inbox, clears its kept turn, calls
   `RunControl.fail(exc)` and re-raises (`_start_resume` reads the task's exception, so asyncio has
-  nothing to warn about); any other failure stays the sender's news (`channel.resume.error`). Every resume starts through `_start_resume`, which
+  nothing to warn about); any other failure stays the sender's news (`channel.resume.error`), and a
+  `HarnessFault` the seat's own notice told nobody of (`told` unset) also reaches the seat's parent
+  (`guard.channel._parent_of`; the human through the connector's `notify`, a failed notice recorded
+  as `channel.notice.error`). Every resume starts through `_start_resume`, which
   marks the seat busy (`_resuming`) until its loop ends, so a text arriving in between joins the
   inbox that resume reads (`_busy` routes it "live") instead of starting a second; human →
   background wait, reply (`kind="reply"`) or notice (timeout/fault) to the sender's inbox, a filed
@@ -93,7 +98,10 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   Slack the landing checklist is recorded as skipped. Every outcome is immediate and deterministic: an
   unknown command, an unknown/out-of-range id, a role *name* where an id belongs, or a missing
   message answers with ⚠️ plus the valid options and queues nothing. `CommandContext` carries the run-scoped `run_control`/roster/JSONL/status
-  hook, wired by `run_research` via each connector's `attach_commands`. `wait_reply_or_stop` is the
+  hook, built by `graph.runtime.command_context` and wired by `run_research` via each connector's
+  `attach_commands`. **A test sends a control action the production way**: through
+  `dispatch_command` with that context (`tests/invariants/drivers.py`: `Run.command("/stop")`), so
+  the stop is taken by the run task's own `take_stop` (Phase 3 step 1 C3; CLAUDE.md §3). `wait_reply_or_stop` is the
   shared reply-wait so `/stop` releases a connector awaiting a human reply (returns
   `run_control.STOP_SENTINEL`). **Command-capable connectors are Telegram + Slack** (always
   listening); CLI/WhatsApp have no background listener so commands don't fit cleanly there (§13).
@@ -206,7 +214,7 @@ protocol, §7).
 - Internal: `auto_research.schemas` (`HumanQuery`/`HumanResponse`); reads
   `config/orchestration.yaml` directly. Imported by `auto_research.preflight` (channel check),
   `auto_research.graph.runtime` (resolve + thread; `attach_channel` builds the `SeatRouter`),
-  `auto_research.agents.roles` (`ChannelTools` → `SeatRouter.send`), `auto_research.sandbox.merge_flow`
+  `auto_research.guard.channel` (`Channel.message` → `SeatRouter.send`), `auto_research.sandbox.merge_flow`
   (the coder's `message`). `router.py` imports `auto_research.hitl.attachments` and, lazily,
   `auto_research.schemas`.
 - External: `rich` (CLI Markdown rendering — a hard dep, in `environment.yml`). Optional, lazy:
@@ -247,54 +255,21 @@ protocol, §7).
   noticed once (`_unrouted_albums`).
 
 ## Changelog
-Compacted 2026-09-01 and 2026-09-24, and 2026-10-19 (every entry); detail in git history.
-
-- 2026-06-15 -> 2026-06-29 — Package built (Phase 2 step 5): `HumanQuery`/`HumanResponse`,
-  `HumanHandler` + `resolve_human`, `resolve_handler`, CLI/Slack/WhatsApp connectors,
-  `make_human_channel_check`, `response_timeout_s()`; WhatsApp/Twilio deprecated.
-- 2026-07-02 -> 2026-07-16 — [E4] Telegram recommended: long polling, reply-to routing,
-  `_md_to_html`/`_chunk_md`; `httpx`/`httpcore` pinned to WARNING (no bot token in logs).
-- 2026-07-22 -> 2026-07-31 — `commands.py` (`dispatch_command`, `CommandContext`,
-  `make_status_answer`, `wait_reply_or_stop`) over `RunControl`; Telegram + Slack `attach_commands`;
-  `hitl.command`/`.reply` events; `/stop` → `RunControl.interrupt()`; `/status` runs a
-  `StatusMonitorAgent` (`_status_digest`/`_deterministic_status` deleted). Rulings: `/stop` forceful,
-  buttons replace flags (`CommandReply.buttons`), no status fallback.
-- 2026-09-12 — CLI stdin read on a daemon thread (`_read_stdin_line`, ruling).
-- 2026-09-25 — [E8] Telegram Bot API 10.1 rich messages (`do_api_request`), HTML fallback with a
-  table ladder; edits routed apart; `telegram_rich_messages`. LIVE-VERIFIED (34-payload attack
-  corpus). Slack dropped by ruling (bolt-python#1529).
-- 2026-09-25 — [E11] Telegram media both ways: `hitl/attachments.py` (`resolve_attachments`,
-  `mint_reply_attachments`); ruling: Telegram only. LIVE: embedded rich message and both replies
-  accepted; the reply leg by hand.
-- 2026-09-25 — [E12] `router.py` `SeatRouter` (quick channel, human one endpoint, texts mint no
-  receipt, `channel_mirror`; `seat`/`state`/`record_message`); `ask_human` retired.
-  `TelegramHandler.notify`; an unmatched plain reply gets a notice (rulings). LIVE: one silent notify.
-- 2026-10-06 — [F26] receipted files read through `provenance.store.read_receipted`.
-- 2026-10-17 — Ledger fields recorded whole (user ruling): `channel.message`/`channel.reply`,
-  `hitl.command*`.
-- 2026-10-18 — [D5 ruling + reviews] `SeatRouter.wake(key, entries)`: a seat's or the human's text
-  reaching a seat during its filing batch resumes it; `_start_resume`, `_resuming`/`_busy`,
-  `_resume_waiting`, `_wakes`, `_WAKING_KINDS`. [D6 ruling] `_resume` records
-  `channel.resume.exhausted`, calls `RunControl.fail`, re-raises. [D8 ruling + reviews]
-  `STOP_ACK`/`STATUS_ACK` (`dispatch_command(ack=)`), one task per command, Slack `_post`, `aclose`
-  cancels command tasks, `in_flight_commands()`.
-- 2026-10-26 — `SeatRouter.show(key, handles)`: the toolkit results a worker's task names become
-  viewable for it (openable and passable by `$ref`, never citable), like a message's handles.
-- 2026-10-27 — `SeatRouter.viewable`/`show` and `send(scope=)` removed: view is global (user ruling).
-  A text's handles are the receipts it attaches or names in its prose (`refs.handles_named`),
-  listed for the recipient; an attached handle not in the run is named back to the sender; a human
-  attachment resolves through `RunView`.
-- 2026-10-27 — Review: a router with no store lists a text's handles unchecked; `resolve_attachments`
-  reads through `RunView` ("not a receipt of this run"). A human steer renders "act on it, answer
-  with message(to=\"human\") when it asks you a question".
-- 2026-11-04 — D2: `_build_telegram_app` sets the library's `read_timeout` to `_READ_TIMEOUT_S`
-  (30 s), so a transient slow Bot API answer reaches the connector instead of raising `TimedOut`.
-  Test: `tests/test_telegram_timeout.py` (a local stand-in for the Bot API).
-- 2026-11-04 — D2 ruling: `make_human_channel_check` runs the connector's `start()` before the
-  ping window, so the window measures only the human's reply; a failing start is reported as "the
-  human-response channel did not start: …". Test: `tests/test_preflight.py`.
-- 2026-11-04 — D1b: `TelegramHandler` records how far `start` got (`_steps`), and `aclose` stops
-  and shuts down exactly that, a half-finished start included (an `initialize` that failed after
-  the bot opened its clients: the bot's `shutdown`). `make_human_channel_check` closes a connector
-  whose start failed before raising. Tests: `tests/test_hitl.py`.
-- 2026-11-05 — Live tests are opt-in by the `live` marker and `--live` (`tests/conftest.py`, user ruling); the per-file `AUTO_RESEARCH_LIVE_*` switches retire; the human-channel cells keep their own switch beside `--live`, since they message a person.
+Compacted 2026-11-21 (D1); detail in git history.
+- 2026-06-15 -> 2026-07-31 — the package (Phase 2 step 5): `HumanQuery`/`HumanResponse`,
+  `HumanHandler`, `resolve_handler`, CLI/Slack/WhatsApp connectors (WhatsApp/Twilio deprecated), the
+  launch ping; Telegram recommended [E4]; `commands.py` (`/help`, `/status`, `/steer`, `/stop`).
+  Rulings: `/stop` forceful, buttons replace flags, no status fallback.
+- 2026-09-12 -> 2026-09-25 — CLI stdin on a daemon thread (ruling); Telegram rich messages [E8] and
+  media both ways [E11] (ruling: Telegram only; Slack dropped by ruling, bolt-python#1529); the quick
+  channel `SeatRouter` [E12] (texts mint no receipt; `ask_human` retired; an unmatched plain reply
+  gets a notice, rulings).
+- 2026-10-06 -> 2026-10-27 — receipted files through `read_receipted` [F26]; ledger fields whole
+  (user ruling); `SeatRouter.wake` (ruling D5); a resumed seat's `ReactBudgetExhausted` ends the run
+  (ruling D6); acks and one task per command (ruling D8); view is global (user ruling 2026-10-27): a
+  text's handles are listed for the recipient, never widen its citable scope.
+- 2026-11-04 -> 2026-11-05 — Telegram read timeout (D2); the channel ping starts the connector first
+  (D2 ruling); half-started connectors closed (D1b); live tests opt in by marker (user ruling).
+- 2026-11-18 -> 2026-11-21 — Phase 3 step 1: `_resume`'s end notice skips a recipient a
+  `HarnessFault` already told and adds the parent of one nobody was told of (A2, A3); a seat reaches
+  the router through `guard.channel.Channel` (B4); `SeatRouter.deliver_reply` (C3).

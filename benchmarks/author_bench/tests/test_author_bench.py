@@ -405,7 +405,7 @@ def _surface(*, tmp_path, attended: bool):
     from types import SimpleNamespace
 
     from auto_research.agents.react import ReadOnlyToolProvider
-    from auto_research.agents.roles import ChannelTools
+    from tests.channel_surface import SeatSurface
     from auto_research.hitl.router import SeatRouter
     from auto_research.run_control import RunControl
 
@@ -423,7 +423,7 @@ def _surface(*, tmp_path, attended: bool):
         channel=SeatRouter(RunControl(), human_handler=object()), agent_key="analyst_lead",
         role="analyst_lead", run_control=None, model=None,
     )
-    return [d["name"] for d in ChannelTools(provider, role=seat).tool_definitions()]
+    return [d["name"] for d in SeatSurface(provider, seat).tool_definitions()]
 
 
 def test_the_trial_surface_differs_from_attended_production_only_by_the_human_channel(tmp_path):

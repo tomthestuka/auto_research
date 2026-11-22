@@ -76,7 +76,15 @@ def test_every_call_rebuilds_from_the_ledger_to_its_receipt_and_to_what_the_tool
     store, ledger, sandbox = _run(tmp_path, calls)
 
     rebuilt = ledger_calls(ledger)
-    assert [c.tool_call_id for c in rebuilt] == ["c1", "c2", "c3", "c4", "c5", "c6"]
+    # c6 plants an argument bash_exec does not declare: the harness refuses it before it runs
+    # (§9.3.9), so it ran nothing and minted nothing, and the ledger still pairs its two lines.
+    assert [c.tool_call_id for c in rebuilt] == ["c1", "c2", "c3", "c4", "c5"]
+    events = [json.loads(line) for line in ledger.read_text().splitlines()]
+    issued = [e for e in events if e["event"].endswith(".tool_call") and e["data"]["tool_call_id"] == "c6"]
+    (refused,) = [e for e in events if e["event"].endswith(".tool_result") and e["data"]["tool_call_id"] == "c6"]
+    assert len(issued) == 1 and json.loads(issued[0]["data"]["args"])["shell_env"] == "planted"
+    assert refused["data"]["is_error"] and "argument shell_env" in refused["data"]["text"]
+    assert "call_id" not in refused["data"] and sandbox.mcp_calls == []
     # What the tool process actually received, call by call, is what the ledger rebuilds.
     received = [args for _, _, args in sandbox.tool_calls] + [args for _, args in sandbox.mcp_calls]
     assert [c.sent_args for c in rebuilt] == received
@@ -88,7 +96,6 @@ def test_every_call_rebuilds_from_the_ledger_to_its_receipt_and_to_what_the_tool
     assert "ixpe_path" not in rebuilt[0].ran_args  # the runtime fills no store location (step 0b)
     assert rebuilt[1].ran_args["save_path"] == str(own[1] / "fn.png")
     assert rebuilt[3].ran_args["ixpe_path"] == "/mine"
-    assert "shell_env" not in rebuilt[5].ran_args and rebuilt[5].ran_args["cwd"] == str(tmp_path / "w0")
     # A record the model named without its version ran pinned to the store's current one, and the
     # ledger rebuilds the pin: the call's arguments name the version it read.
     assert rebuilt[4].ran_args["events"] == rebuilt[4].sent_args["events"] == \
@@ -97,7 +104,7 @@ def test_every_call_rebuilds_from_the_ledger_to_its_receipt_and_to_what_the_tool
     # Every receipt finds its call; identical calls pair in order.
     results = store.receipts(source="analyst_worker_0", kind="result")
     matched = calls_by_receipt(rebuilt, store.receipts())
-    assert [matched[r.handle].tool_call_id for r in results] == ["c1", "c2", "c3", "c4", "c5", "c6"]
+    assert [matched[r.handle].tool_call_id for r in results] == ["c1", "c2", "c3", "c4", "c5"]
     assert all(matched[r.handle].args_sha256 == r.args_sha256 for r in results)
 
 

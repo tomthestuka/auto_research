@@ -37,26 +37,21 @@ def _no_dotenv(tmp_path, monkeypatch):
     monkeypatch.setattr("auto_research.env._ENV_FILE", tmp_path / "absent.env")
 
 
-def _free_ports(n: int) -> list[int]:
-    sockets = [socket.socket() for _ in range(n)]
-    for s in sockets:
-        s.bind(("127.0.0.1", 0))
-    ports = [s.getsockname()[1] for s in sockets]
-    for s in sockets:
-        s.close()
-    return ports
+from tests.ports import free_ports as _free_ports  # noqa: E402 — collision-free across xdist workers
 
 
 @pytest.fixture
 def make_store(tmp_path, monkeypatch):
     """``make_store(**fields) -> LocalStore``: a store under ``tmp_path`` on free ports, declared in an
-    ``orchestration.yaml`` this process reads (``AUTO_RESEARCH_CONFIG_DIR``); every store made is
-    stopped afterwards."""
+    ``orchestration.yaml`` this process reads (``AUTO_RESEARCH_CONFIG_DIR``), beside the repository's
+    other configuration (``copy_repo_config``: the unit definitions and ``models.yaml`` a run's wiring
+    reads); every store made is stopped afterwards."""
+    from tests.fixtures.toolkit import copy_repo_config
+
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, value)
     made, sockets_made = [], []
-    config = tmp_path / "config"
-    config.mkdir()
+    config = copy_repo_config(tmp_path / "config")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
     store_config.reset()
 
@@ -234,15 +229,38 @@ def test_a_set_left_without_its_record_is_found_and_stopped(make_store):
 def test_a_busy_set_is_waited_for_and_never_restarted(make_store, monkeypatch):
     store = make_store()
     record = launch.start(store)
-    monkeypatch.setattr(launch, "READY_TIMEOUT_S", 1.0)
-    os.kill(record["pids"]["gateway"], signal.SIGSTOP)
-    try:
-        with pytest.raises(RuntimeError, match="its servers run .* but do not answer: S3 gateway"):
-            launch.start(store)
-        assert set(record["pids"].values()) <= set(launch.holders(store)), "a busy server was stopped"
-    finally:
-        os.kill(record["pids"]["gateway"], signal.SIGCONT)
+    with monkeypatch.context() as short:  # undone before the fixture's teardown stops the servers
+        short.setattr(launch, "READY_TIMEOUT_S", 1.0)
+        os.kill(record["pids"]["gateway"], signal.SIGSTOP)
+        try:
+            with pytest.raises(RuntimeError, match="its servers run .* but do not answer: S3 gateway"):
+                launch.start(store)
+            assert set(record["pids"].values()) <= set(launch.holders(store)), "a busy server was stopped"
+        finally:
+            os.kill(record["pids"]["gateway"], signal.SIGCONT)
     assert launch.start(store) == record
+
+
+def test_a_postgres_that_misses_its_stop_bound_leaves_no_other_server_running(make_store, monkeypatch):
+    store = make_store()
+    launch.start(store)
+    real = launch._stop_postgres
+
+    def misses_bound(s):
+        raise RuntimeError(f"store {s.name}: Postgres did not stop: timed out")
+
+    monkeypatch.setattr(launch, "_stop_postgres", misses_bound)
+    with pytest.raises(RuntimeError, match="Postgres did not stop"):
+        launch.stop(store)
+    monkeypatch.setattr(launch, "_stop_postgres", real)
+    def gateways():
+        return [pid for pid in launch.holders(store) if "versitygw" in Path(f"/proc/{pid}/cmdline").read_text()]
+
+    deadline = time.monotonic() + 5
+    while gateways() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert gateways() == [], "the gateway and IAM service were left running"
+    assert launch.stop(store) is True and launch.holders(store) == []
 
 
 def test_no_secret_reaches_a_command_line_and_postgres_holds_no_s3_key(make_store):
@@ -257,6 +275,59 @@ def test_no_secret_reaches_a_command_line_and_postgres_holds_no_s3_key(make_stor
             assert SECRETS["T_S3_SECRET"].encode() not in environ, f"the S3 root key reached {argv[:60]!r}"
         assert b"OPENAI_API_KEY" not in environ and b"T_PG_PASSWORD" not in environ
     assert not list(store.state_dir.glob(".pw*")), "a password file was left in state_dir"
+
+
+def test_each_catalog_is_a_copy_of_one_template_with_its_own_password(make_store, monkeypatch, tmp_path):
+    """``initdb`` runs once, for a template outside every store that is never started; each store's
+    cluster is a copy holding that store's own admin password, independent of the others; another
+    Postgres version makes another template; a store made from it passes the store preflight items."""
+    import subprocess
+
+    import psycopg
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("T_PG_PASSWORD_B", "another pg secret")
+    real_run, initdbs, version = subprocess.run, [], {}
+
+    def counted(argv, *args, **kwargs):
+        if Path(argv[0]).name == "initdb" and "--version" in argv and version:
+            return subprocess.CompletedProcess(argv, 0, stdout=version["text"], stderr="")
+        if Path(argv[0]).name == "initdb" and "--sync-only" not in argv and "--version" not in argv:
+            initdbs.append(argv)
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(launch.subprocess, "run", counted)
+
+    def other(name: str, password_var: str):
+        (tmp_path / f"root_{name}").mkdir()
+        return make_store(root=str(tmp_path / f"root_{name}"), state_dir=str(tmp_path / f"state_{name}"),
+                          admin_env={**ADMIN, "catalog_password": password_var})
+
+    a, b = make_store(), other("b", "T_PG_PASSWORD_B")
+    launch.start(a)
+    launch.start(b)
+    assert len(initdbs) == 1, initdbs
+    (template,) = launch.template_root().iterdir()  # no half-made folder left beside it
+    assert (template / "PG_VERSION").exists() and not (template / "postmaster.pid").exists()
+
+    with psycopg.connect(a.admin_dsn(), autocommit=True) as conn:
+        conn.execute("CREATE TABLE only_in_a (x int)")
+    with psycopg.connect(b.admin_dsn()) as conn:
+        assert conn.execute("SELECT to_regclass('only_in_a')").fetchone() == (None,)
+    for store, foreign in ((a, "another pg secret"), (b, SECRETS["T_PG_PASSWORD"])):
+        with pytest.raises(psycopg.OperationalError, match="password authentication failed"):
+            psycopg.connect(store.admin_dsn(), password=foreign).close()
+
+    version["text"] = "initdb (PostgreSQL) 99.0\n"  # a Postgres upgrade
+    c = other("c", "T_PG_PASSWORD")
+    launch.start(c)
+    assert len(initdbs) == 2 and len(list(launch.template_root().iterdir())) == 2
+    _make_healthy(c)
+    checks = Preflight()
+    for name, check in build_default_preflight()._checks:
+        if name.startswith("store_"):
+            checks.register(name, check)
+    asyncio.run(checks.run_checklist())
 
 
 # ── preflight ─────────────────────────────────────────────────────────────────

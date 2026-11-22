@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from tests.report_composition import with_report_tools
 from auto_research.agents.react import execute_edit_report
 from auto_research.provenance.store import ReceiptStore, is_evidence
 from tests.test_chain_advance import (
@@ -262,7 +263,7 @@ def test_every_units_turn_end_locks_its_report(tmp_path):
 
     workspace = ReportWorkspace(report_path=tmp_path / "w.jsonl", report_model=AnalystReport,
                                 catalog={"self": []})
-    worker = SandboxToolProvider(_StubRegistry(), object(), report_workspace=workspace)
+    worker = with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=workspace))
     draft = {"content": "# summary\nnothing ran\n# status\nfailed\n# findings\n# figures\n"
                         "# uncertainty\n# tool_request\n"}
     assert not asyncio.run(worker.execute("write_report", draft)).is_error
@@ -287,7 +288,7 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     from auto_research.schemas import AnalystReport
 
     cycle = LeadCycle(authoring_enabled=True)
-    provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
+    provider = with_report_tools(ReadOnlyToolProvider(roots=[], cycle=cycle))
     provider.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
         prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,

@@ -86,7 +86,18 @@ def _worker():
     return AnalystWorkerAgent(model=_Model(), prompt="w")
 
 
-def _run(tmp_path, order, worker=None):
+def _assert_each_unit_ends_last(events: list[dict], units: set[str]) -> None:
+    """Each of ``units`` opened once on the ledger (``unit.spawn``) and ended once (``unit.end``), and
+    its end is its last event: nothing it did follows it (CLAUDE.md §9.7)."""
+    opened = {e["actor"] for e in events if e["event"] == "unit.spawn"}
+    assert opened == units, opened
+    for unit in units:
+        mine = [e["event"] for e in events if e.get("actor") == unit]
+        assert mine.count("unit.spawn") == 1 and mine.count("unit.end") == 1, (unit, mine)
+        assert mine[-1] == "unit.end", (unit, mine)
+
+
+def _run(tmp_path, order, worker=None, **options):
     from auto_research import run_research
     from auto_research.schemas import ResearchRequest
 
@@ -107,7 +118,7 @@ def _run(tmp_path, order, worker=None):
         ResearchRequest(question="q"), reviewer=Never(), io_agent=Never(), retrieval=None,
         workers=[worker], lead=object(), consensus=Never(), max_iterations=1, chatter=10,
         monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
-        human_handler=_Connector(order), install_signal_handlers=True,
+        human_handler=_Connector(order), install_signal_handlers=True, **options,
     ), timeout=60))
 
 
@@ -134,6 +145,8 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     assert "run.start" in names and names[-2:] == ["run.error", "run.summary"]
     (error,) = [e for e in _ledger(tmp_path) if e["event"] == "run.error"]
     assert "the graph did not build" in error["data"]["error"]
+    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0"})
+    assert names.index("unit.end") < names.index("run.error")
 
 
 def test_a_sandbox_that_fails_to_start_closes_what_came_before(tmp_path, monkeypatch):
@@ -189,6 +202,11 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
     assert order == ["sandbox.start", "signals", "sandbox", "mcp", "connector", "checkpointer"]
+    # The run's error path: the unit ends once, before the run's closing record.
+    events = _ledger(tmp_path)
+    _assert_each_unit_ends_last(events, {"analyst_worker_0"})
+    names = [e["event"] for e in events]
+    assert names.index("unit.end") < names.index("run.error") and names[-1] == "run.summary"
 
 
 def test_a_stop_during_the_setups_closes_keeps_the_setups_error(tmp_path, monkeypatch):
@@ -254,6 +272,11 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
     assert order == ["sandbox.kill", "mcp", "checklist", "connector", "signals"]
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.interrupted" in names and "run.summary" in names and "run.error" not in names
+    # The stop's cleanup ends the unit after its seats are interrupted, before the run's record.
+    _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0"})
+    assert names.index("unit.end") < names.index("run.interrupted")
+    (end,) = [e for e in _ledger(tmp_path) if e["event"] == "unit.end"]
+    assert end["data"]["reason"] == "the run was stopped"
 
 
 def test_a_close_that_raises_is_recorded_and_the_setups_error_stands(tmp_path, monkeypatch):

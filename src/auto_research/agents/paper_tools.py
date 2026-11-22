@@ -24,14 +24,12 @@ Adapted from the reviewer's interim reader (5c), whose semantics this keeps.
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from auto_research.agents.react import ExtraTool, ToolOutcome
-from auto_research.provenance import sha256_file
 from auto_research.schemas.artifacts import Receipt
 from auto_research.schemas.figures import document_from_file
 from auto_research.sources.receipts import mint_paper_receipt
@@ -154,25 +152,19 @@ class PaperReader:
         ``title``/``ids`` are what the caller already knows (a search hit); otherwise they come from
         the knowledge base. Returns the outcome for the model and the receipt (``None`` on refusal).
         """
-        digest = await asyncio.to_thread(sha256_file, pdf)
-        receipt = next(
-            (r for r in self.store.receipts(kind="paper") if r.source_sha256 == digest), None
+        # The paper receipt (reused across the run, or minted) and its admission into this role's
+        # scope are the guard's (`guard.receipts.paper_receipt`); the reader attaches the file.
+        from auto_research.guard.receipts import paper_receipt
+
+        receipt = await paper_receipt(
+            self.store, self.lookup, pdf, source=self.source, minter=self._mint, title=title, ids=ids,
+            metadata=self._metadata,
         )
-        if receipt is None:
-            if title is None:
-                title, known_ids = await self._metadata(pdf, digest)
-                ids = {**known_ids, **(ids or {})}
-            receipt = await asyncio.to_thread(
-                self._mint, self.store, pdf, source=self.source, title=title, ids=dict(ids or {})
-            )
         if receipt is None:
             return ToolOutcome(
                 text=f"read_paper: {pdf.name} is not a PDF; {self.unreadable_action}.",
                 is_error=True,
             ), None
-        admit = getattr(self.lookup, "admit", None)
-        if callable(admit):
-            admit([receipt.handle])
         return self._attach(receipt), receipt
 
     @property

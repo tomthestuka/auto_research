@@ -168,7 +168,7 @@ def test_the_model_registry_reads_it(elsewhere):
     """The role list is DERIVED from `REQUIRED_ROLES`, never written out here.
 
     A hand-written list makes a valid configuration fail the check that exists to catch an
-    invalid one: adding `compactor` to the required set broke this test while the config it
+    invalid one: a role added to the required set broke this test while the config it
     validates was correct (the same shape as the 2026-09-09 `_VALID_PROVIDERS` literal).
     """
     from auto_research.models import registry

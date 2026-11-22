@@ -151,9 +151,13 @@ def test_a_colead_failure_likely_to_recur_is_counted(tmp_path, monkeypatch, fail
 def test_a_fault_in_our_own_code_is_raised_as_itself(tmp_path, monkeypatch):
     """Only a model failure is contained: a TypeError from the runtime's own code leaves the
     lead's turn as itself, never as 'call again' (review of C3b)."""
-    with pytest.raises(TypeError, match="a bug of ours"):
+    from auto_research.harness.loop import HarnessFault
+
+    # A fault of our own code ends the lead's turn as its recorded failure (§9.3.8, 2026-11-18).
+    with pytest.raises(HarnessFault) as raised:
         _cycle(tmp_path, monkeypatch, [[ONE], [SUBMIT], *FINISH], verdicts=[],
                review_hook=_hook([TypeError("a bug of ours")]))
+    assert isinstance(raised.value.cause, TypeError) and "a bug of ours" in str(raised.value.cause)
 
 
 
@@ -228,7 +232,11 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
         monkeypatch.setattr("auto_research.sources.WebSource", broken)
         hook = make_review_hook(AnalystColeadAgent(model=_ColeadModel([True]), prompt="p"),
                                 author_provider="anthropic")
-    with pytest.raises(ReviewSetupError, match=label.replace("(", r"\(")) as raised:
+    from auto_research.harness.loop import HarnessFault
+
+    with pytest.raises(HarnessFault) as raised:
         _cycle(tmp_path, monkeypatch, [[ONE], [SUBMIT], *FINISH], verdicts=[], review_hook=hook)
-    assert "changeset" not in str(raised.value)
+    cause = raised.value.cause
+    assert isinstance(cause, ReviewSetupError) and label in str(cause)
+    assert "changeset" not in str(cause)
 
