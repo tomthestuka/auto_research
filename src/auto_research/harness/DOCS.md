@@ -403,7 +403,7 @@ the body (fault routing and the cancel rule, compaction).
   carried by class; compaction runs while a coding link is open (user ruling, B5c decision 2), with
   `rebase`; the cut resets the size estimate.
 - 2026-11-21 — The `compactor` / `session_compactor` model roles and the no-op `CompactionPin` hook
-  removed (user ruling 2026-11-21); the fork's instruction stays `prompts/session_compactor.md`.
-- 2026-11-21 — The loop's ledger event names are module constants (`UNFILED_EVENTS`, `TOOL_CALL_EVENT`,
+  removed (user ruling 2026-11-21); the fork's instruction stays `prompts/session_compactor.md`. The
+  loop's ledger event names are module constants (`UNFILED_EVENTS`, `TOOL_CALL_EVENT`,
   `SILENT_TURN_EVENT`, ...), used at their call sites and read by the live red cells' verdict
   (`tests/live_red.py`); names unchanged.

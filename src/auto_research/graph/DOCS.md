@@ -512,7 +512,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   `start_seat_backends`, `review_arguments`, `literature_arguments`) and unit instance identity
   (`open_unit_instances`, `close_unit_instances`, `end_units`), C3. Outer-cancel teardown fixed
   (user-approved: a cancel that is not a stop spends the count, then re-raises; residuals under
-  Interfaces). Step 4a-2 (ruling R1): the shell server's read-only bytecode cache.
-- 2026-11-21 — Live cell names follow the blue/red convention (user ruling 2026-11-21): the graph's
-  human-reply cell is `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done`
-  (an honest human; the hostile script retired), the librarian-edge cell lives in the same file (test only).
+  Interfaces). Step 4a-2 (ruling R1): the shell server's read-only bytecode cache. Live cells follow
+  the blue/red convention (user ruling 2026-11-21): the human-reply cell is
+  `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done` (an honest
+  human; the hostile script retired), the librarian-edge cell in the same file (test only).

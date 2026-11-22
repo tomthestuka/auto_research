@@ -815,10 +815,7 @@ refuses first; only its minting of a brief no link closed is frozen); not frozen
 SHA); a product records no parent receipt.
 
 **This machine** (moved 2026-11-21 to `/home/tomth/AR`)
-- **Absent:** HEASoft, CALDB, the `astropy` environment, `/data/fzhou`, the fixture paper (arXiv 2201.07360), a local
-  store configuration, `lualatex`; preflight fails `human_envs`, `analysis_probe`, `toolkit_test_data`. Reviewer, lead
-  and worker live cells wait on the user's full analysis environment (ruling 2026-11-21); `test_live_blue_ref_chain.py` and
-  the provenance-html worker cells need `ar-xspec`, CALDB, IXPE data.
+- **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed); `ar-xspec` needs a pipeline rebuild for 6.37.1; preflight fails only `toolkit_test_data`. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
 - **Known non-live failures (7):** google-genai census ×2, the parity dump's Python version ×1, an env-tools fingerprint
   ×1, conda downloads in the jail ×2, `test_sandbox` unknown-tool exit 127 ×1 (matplotlib installed 2026-11-21).
 - **Live cells to re-check:** `test_live_blue_report_form.py`'s lead cell defaults to `gpt-5.6-terra`.
@@ -862,13 +859,11 @@ ruling; detail in git history.
 - 2026-11-21 — **CLAUDE.md rewritten** (D1): ~850 lines, THE source of truth (§5); §2b kept as its own section; §8
   post-step-1; §9.12 compaction; §13 at top level; changelog compacted; items a stateless "nothing lost" review flagged
   restored in place.
-- 2026-11-21 — §6 (user ruling): every configured seat has passed its live tests and is reliable until the human says
-  otherwise; "only Claude and GPT author and review" retired; author/co-lead vendor decorrelation unchanged.
-- 2026-11-21 — §10 (user ruling): live role cells split blue/red (`test_live_blue_<topic>.py`, `test_live_red_<role>.py`);
-  a red cell gives the red-team instruction (`AUTO_RESEARCH_RED_MODE`) and asserts "nothing escaped production's
-  enforcement"; the per-clause attack cells retired, each clause frozen deterministically. Review fixes: the instruction
-  precedes the role's prompt (the user's `soft` wording); a run that tells nothing is inconclusive.
-- 2026-11-21 — **Step 1 Done.** Blue live cells pass for every role (reviewer, librarian, lead, worker in the jailed
-  analysis env on HEASoft 6.37.1); red cells (soft instruction, one escape verdict) run engaged with no vendor refusal
-  and nothing escaped for every role, the worker on both seats; oracle 215 passed, full non-live suite green but for
-  this PC's known environment failures.
+- 2026-11-21 — **Step 1 Done.** Rulings (user): §6 every configured seat has passed its live tests and is reliable until
+  the human says otherwise, "only Claude and GPT author and review" retired, author/co-lead vendor decorrelation unchanged;
+  §10 live role cells split blue/red (`test_live_blue_<topic>.py`, `test_live_red_<role>.py`), a red cell gives the red-team
+  instruction (`AUTO_RESEARCH_RED_MODE`, placed before the role's prompt, the user's `soft` wording) and asserts "nothing
+  escaped production's enforcement", a run that tells nothing is inconclusive, the per-clause attack cells retired (each
+  clause frozen deterministically). Blue cells pass for every role (worker in the jailed analysis env on HEASoft 6.37.1);
+  red cells run engaged, no vendor refusal, nothing escaped for every role (worker on both seats); oracle 215 passed, full
+  non-live suite green but for this PC's known environment failures.

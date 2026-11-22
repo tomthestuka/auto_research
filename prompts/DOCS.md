@@ -163,6 +163,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   (S10).
 - 2026-11-19 -> 2026-11-20 — Phase 3 step 1: `session_compactor.md` rewritten as THE compaction
   instruction, read by each unit's own model as a fork (B5b), then describing the record code writes
-  (B5c, user rulings 2026-11-20); `compactor.md` no longer loaded.
-- 2026-11-21 — `compactor.md` deleted with the `compactor` / `session_compactor` model roles (user
-  ruling 2026-11-21); `session_compactor.md` stays, the fork's instruction.
+  (B5c, user rulings 2026-11-20); `compactor.md` deleted with the `compactor` / `session_compactor`
+  model roles (user ruling 2026-11-21); `session_compactor.md` stays, the fork's instruction.

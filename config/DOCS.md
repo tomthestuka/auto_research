@@ -409,9 +409,9 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-19 -> 2026-11-21 — Phase 3 step 1: compaction keys (B5b: `compaction_cache_ttl_s`,
   `compaction_cold_min_tokens`; `compaction_trigger_fraction` and `compaction_server_providers`
   removed; the `compactor` / `session_compactor` roles unused); `units/` with one definition per file
-  (C1; identity ruling, option A: `librarian_io.yaml`, optional `source`).
-- 2026-11-21 — The `compactor` and `session_compactor` roles removed from `models.yaml` (user ruling
-  2026-11-21): compaction is a fork on each seat's own model; `compactor` left `REQUIRED_ROLES`.
+  (C1; identity ruling, option A: `librarian_io.yaml`, optional `source`); the `compactor` and
+  `session_compactor` roles removed from `models.yaml` (user ruling 2026-11-21): compaction is a fork on
+  each seat's own model.
 - 2026-11-21 — `orchestration.yaml` repointed to this PC (user's machine): `human_envs.astropy` and HEADAS are the conda
   prefix `~/astro-software/heasoft` (HEASoft 6.37.1 from the HEASARC conda channel, XSPEC 13.0.1, python 3.14; the
   heasoft stamp is `BUILD_DIR/config.status`, the conda build ships no `build.txt`/`config.txt`); CALDB

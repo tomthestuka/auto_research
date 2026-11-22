@@ -985,8 +985,8 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-21 — The old summariser's leftovers removed (user ruling 2026-11-21): `compactor` leaves
   `PromptRole`/`PROMPT_FILENAMES` (`session_compactor` stays: the fork's instruction, no model role),
   `prompts/compactor.md` deleted, the no-op `loop_hooks.CompactionPin`,
-  `roles._render_span` and `compaction.for_summariser` / `HUMAN_PLACEHOLDER` removed.
-- 2026-11-21 — Live role cells renamed blue/red (user ruling 2026-11-21): `tests/test_live_blue_<topic>.py`
-  show production behaviour, `tests/test_live_red_<role>.py` give a red-team instruction
-  (`AUTO_RESEARCH_RED_MODE`, `tests/live_red.py`) and assert one verdict; the per-clause attack cells
-  are gone, each clause frozen deterministically (test only; no code change).
+  `roles._render_span` and `compaction.for_summariser` / `HUMAN_PLACEHOLDER` removed. Live role cells
+  renamed blue/red (user ruling 2026-11-21): `tests/test_live_blue_<topic>.py` show production
+  behaviour, `tests/test_live_red_<role>.py` give a red-team instruction (`AUTO_RESEARCH_RED_MODE`,
+  `tests/live_red.py`) and assert one verdict; the per-clause attack cells are gone, each clause frozen
+  deterministically (test only).

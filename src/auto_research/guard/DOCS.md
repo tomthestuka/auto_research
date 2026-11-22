@@ -304,10 +304,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`inputs.py`, `receipts.py`), receipts, ledger lines and result texts equal to the pre-B23 capture;
   the ledger sink a step-3 residual. A3 and the reviews: `ToolSet.live` parts, public session state,
   the parent's notice after an accepted terminal call.
-- 2026-11-20 — B5c (user ruling 2026-11-20): plain-text report copies for `read_file`; link tags on
-  the chain's rows.
-- 2026-11-21 — C2: `surface_of` / `compose(validator=)` take the unit's validator chain from its
-  definition; no role installs state on a configured provider; each seat's declared set pinned by
-  sha256.
-- 2026-11-21 — `exit.NOT_RUN`: the same-batch refusal's fixed phrase as a constant (wording unchanged),
-  read by the live red cells' verdict (`tests/live_red.py`).
+- 2026-11-20 -> 2026-11-21 — B5c (user ruling 2026-11-20): plain-text report copies for `read_file`; link
+  tags on the chain's rows. C2: `surface_of` / `compose(validator=)` take the unit's validator chain from
+  its definition; no role installs state on a configured provider; each seat's declared set pinned by
+  sha256. `exit.NOT_RUN`: the same-batch refusal's fixed phrase as a constant (wording unchanged), read
+  by the live red cells' verdict (`tests/live_red.py`).

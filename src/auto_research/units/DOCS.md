@@ -223,7 +223,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   comes with `execution`. Identity ruling (user, option A): `librarian_io`, optional `source`.
 - 2026-11-21 — C2: the unit (`units/unit.py`) and the four roles as thin subclasses (rulings Q1 (a),
   Q2 (a), Q3); `Validator(function, call)`; preflight `unit_definitions` and the wiring-time load
-  (`graph.runtime.bind_definition`).
-- 2026-11-21 — C3: the definition's `model`, `prompt` and `report` are what the unit runs on;
+  (`graph.runtime.bind_definition`). C3: the definition's `model`, `prompt` and `report` are what the unit runs on;
   toolkit names from the bound contract; each role's report class checked at load and at launch
   (`report_models`, `report_problem`); `definition_of`.

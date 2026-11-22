@@ -631,7 +631,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-19 — Phase 3 step 1 B5b (user ruling 2026-11-19): provider server compaction removed on
   every vendor (`anthropic._compaction_edit`, `_responses._compaction_threshold`); a response that
   still carries one is recorded as an anomaly.
-- 2026-11-21 — D1: the required roles listed as the registry holds them (`status_monitor`,
-  `compactor`); the unused `compactor` / `session_compactor` roles noted.
-- 2026-11-21 — `compactor` removed from `REQUIRED_ROLES`, and the `compactor` / `session_compactor` roles
-  from `models.yaml` (user ruling 2026-11-21): compaction is a fork on each seat's own model.
+- 2026-11-21 — D1: the required roles listed as the registry holds them; `compactor` removed from
+  `REQUIRED_ROLES`, and the `compactor` / `session_compactor` roles from `models.yaml` (user ruling
+  2026-11-21): compaction is a fork on each seat's own model.
