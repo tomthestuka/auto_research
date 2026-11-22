@@ -25,6 +25,7 @@ from auto_research.report.html import HTML_NAME, _pid, check_page
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 LOAD, FIT = "research_toolkit.tk.load", "research_toolkit.tk.fit"
 
@@ -40,9 +41,6 @@ class _Model:
 @pytest.fixture
 def run(tmp_path, monkeypatch):
     """Two chained toolkit calls by a worker: the store, the ledger, the toolkit checkout."""
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
     calibration = tmp_path / "inputs" / "calibration.txt"  # a file the first call reads by path
     calibration.parent.mkdir()
     calibration.write_text("gain 1\n")
@@ -73,7 +71,7 @@ def run(tmp_path, monkeypatch):
     registry._root = root
     sandbox = _FakeSandbox(tool_fn=tool)
     tools = SandboxToolProvider(registry, sandbox, cwd=work, receipts=store,
-                                receipt_source="analyst_worker_0")
+                                receipt_source="analyst_worker_0", opener=opener_for(tmp_path))
     worker = AnalystWorkerAgent(model=_Model([
         ToolCall(id="c1", name=LOAD, arguments={"subject": "s1", "calibration": str(calibration),
                                                 "out_path": "spectrum.csv"}),
@@ -85,7 +83,8 @@ def run(tmp_path, monkeypatch):
     class Received:
         received = [args for _, _, args in sandbox.tool_calls]
 
-    return store, ledger, root, Received
+    yield store, ledger, root, Received
+    close_openers()
 
 
 def run_received(run):

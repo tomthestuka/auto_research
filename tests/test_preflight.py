@@ -382,22 +382,21 @@ def test_a_warning_alongside_a_real_failure_still_fails_the_launch():
     assert "unproven" not in str(excinfo.value)
 
 
-def test_a_retired_config_key_or_an_empty_allow_list_fails_the_launch(monkeypatch):
-    """No aliases (D16): each retired `orchestration.yaml` key is named with what to do instead; an
-    empty `agent_fs_allow` (read as allow-all) or one naming `/` is refused (D25)."""
+def test_a_retired_config_key_fails_the_launch(monkeypatch):
+    """No aliases (D16): each retired `orchestration.yaml` key is named with what to do instead. The
+    `agent_fs_allow` key the frozen installer still writes is read by nothing and refuses nothing
+    (step 3, L1d: each unit's reach replaced it; `reach_excludes_repo` refuses a root over this
+    repository, `/` included)."""
     from auto_research import env as app_env
     from auto_research.preflight import RETIRED_KEYS, build_default_preflight, check_config_keys
 
     assert "config_keys" in build_default_preflight().names()
-    monkeypatch.setattr(app_env, "_orch_config", lambda: {"agent_fs_allow": ["/data"]})
-    check_config_keys()
-    monkeypatch.setattr(app_env, "_orch_config", lambda: {**{key: 1 for key in RETIRED_KEYS}, "agent_fs_allow": []})
+    for allow in ([], ["/data"], ["/"]):
+        monkeypatch.setattr(app_env, "_orch_config", lambda allow=allow: {"agent_fs_allow": allow})
+        check_config_keys()
+    monkeypatch.setattr(app_env, "_orch_config", lambda: {key: 1 for key in RETIRED_KEYS})
     with pytest.raises(RuntimeError) as refused:
         check_config_keys()
     for key, instruction in RETIRED_KEYS.items():
         assert f"`{key}` {instruction}" in str(refused.value)
     assert "`agent_os_jail` is retired (every runtime process runs in the jail); delete the key" in str(refused.value)
-    assert "list in `agent_fs_allow` the roots" in str(refused.value)
-    monkeypatch.setattr(app_env, "_orch_config", lambda: {"agent_fs_allow": ["/data", "/"]})
-    with pytest.raises(RuntimeError, match="in place of `/`"):
-        check_config_keys()

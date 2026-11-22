@@ -16,6 +16,7 @@ from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.schemas import AnalysisTask, ToolCallRequest
 from auto_research.schemas.tools import ToolResult
 from tests.fixtures.toolkit import commit_root
+from tests.fixtures.reach import own_folder
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +146,7 @@ class TestJailedCall:
         init = tmp_path / "init.sh"
         init.write_text("export READY=1\n")
         sandbox = PersistentSandbox(commit_root(tmp_path / "toolkit"), tmp_path / "work",
-                                    environment=Environment(name="here", prefix=Path(sys.prefix), activate=init))
+                                    environment=Environment(name="here", prefix=Path(sys.prefix), activate=init), reach=own_folder(tmp_path / "work"))
 
         async def go() -> list[dict]:
             try:
@@ -556,7 +557,7 @@ class TestBashExecInterpreterConsistency:
         if not jail.jail_available()[0]:
             pytest.skip("the OS jail is required and bwrap cannot run here")
         orch, environment = TestShellServerJail._orch()
-        server = _builtin_server_config(environment, toolkit(orch).root, cwd=tmp_path)
+        server = _builtin_server_config(environment, toolkit(orch).root, cwd=tmp_path, reach=own_folder(tmp_path))
         (result,) = TestShellServerJail._bash(server, "command -v python")
         assert result["exit_code"] == 0, result
         resolved = Path(result["stdout"].strip())
@@ -609,6 +610,7 @@ class TestShellServerJail:
         return _builtin_server_config(
             environment, toolkit_dir or toolkit(config).root,
             cwd=cwd, probe=default_definition().probe or None,
+            reach=own_folder(cwd),
         )
 
     @staticmethod
@@ -785,7 +787,8 @@ class TestShellServerJail:
         run = runs / "run1"
         worker = run / "analyst_worker_0"
         worker.mkdir(parents=True)
-        server = _builtin_server_config(orch[1], toolkit, cwd=run, writable_dirs=[worker])
+        # A worker's reach, as production resolves it: every run's workspace read, its own folder written.
+        server = _builtin_server_config(orch[1], toolkit, cwd=run, reach=own_folder(worker, read=(runs,)))
         own, root, rename = self._bash(
             server, f"touch {worker / 'ok'}", f"touch {run / 'planted'}",
             f"mv {worker} {run / 'moved'}",
@@ -819,7 +822,9 @@ class TestShellServerJail:
         # A package of the toolkit's name planted in the REPL's cwd must not shadow the toolkit.
         (workdir / toolkit_pkg).mkdir(parents=True)
         (workdir / toolkit_pkg / "__init__.py").write_text("SHADOW = True\n")
-        sandbox = PersistentSandbox(toolkit, workdir, environment=settings.environment)
+        # A worker's reach, as production resolves it: every run's workspace read, its own folder written.
+        sandbox = PersistentSandbox(toolkit, workdir, environment=settings.environment,
+                                    reach=own_folder(workdir, read=(runs,)))
 
         async def go() -> list[dict]:
             try:
@@ -962,12 +967,11 @@ class TestBashExecIsolation:
 
 
 def test_a_shell_command_is_confined_by_the_jail_not_scanned(tmp_path):
-    """The shell server runs inside the OS jail, which holds only the allow-list; the runtime
-    applies no command-string scan on top (its false denials cost loop iterations, 2026-09-01). A
-    command naming a path outside the allow-list reaches the server, and the jail answers it."""
+    """The shell server runs inside the unit's jail, which holds only its reach; the runtime applies
+    no command-string scan on top (its false denials cost loop iterations, 2026-09-01). A command
+    naming a path outside the reach reaches the server, and the jail answers it."""
     import asyncio
 
-    from auto_research.agents import react
     from auto_research.agents.react import SandboxToolProvider
 
     sent: list[str] = []
@@ -975,7 +979,6 @@ def test_a_shell_command_is_confined_by_the_jail_not_scanned(tmp_path):
                       {"exit_code": 0, "stdout": "ran", "stderr": ""})
     reg = _FakeRegistry(known={"mcp.builtin.bash_exec"}, mcp={"mcp.builtin.bash_exec"})
     prov = SandboxToolProvider(reg, sb, cwd=tmp_path)
-    prov._guard = react.PathGuard(roots=[tmp_path])
     for command in ("echo hi", "cat /etc/shadow"):
         out = asyncio.run(prov.execute("mcp.builtin.bash_exec", {"command": command}))
         assert not out.is_error and "path not permitted" not in out.text, (command, out.text)
@@ -1144,7 +1147,7 @@ def test_each_repl_call_gets_its_own_empty_parameter_folder(tmp_path, monkeypatc
     from auto_research.sandbox.envs import Environment
 
     sandbox = PersistentSandbox(commit_root(toolkit), tmp_path / "w",
-                                environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
+                                environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini), reach=own_folder(tmp_path / "w"))
 
     async def run():
         await sandbox.start()

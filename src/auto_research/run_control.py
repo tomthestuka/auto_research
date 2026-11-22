@@ -89,14 +89,23 @@ class InboxEntry:
     are listed for the recipient to open, never admitted to its citable scope.
     """
 
-    __slots__ = ("sender", "text", "handles", "kind")
+    __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation")
 
     def __init__(
-        self, sender: str, text: str, handles: tuple[str, ...] = (), kind: str = "message"
+        self, sender: str, text: str, handles: tuple[str, ...] = (), kind: str = "message",
+        in_conversation: bool = False, noted: bool = False,
     ) -> None:
         self.sender = sender
         self.text = text
         self.handles = tuple(handles)
+        # Shown already, kept unanswered in the seat's conversation by an agent runtime (E13,
+        # ``harness.driven``): its next delivery points to it rather than repeating it.
+        self.in_conversation = in_conversation
+        # Shown to the seat already, so its exchange with the human holds it (C4): not noted again.
+        self.noted = noted or in_conversation
+        # The agent runtime session holding it (an opaque id its driver stamps): the pointer holds
+        # only there; the driver makes it a full text again when that session closes.
+        self.conversation: str | None = None
         # "steer" (a human /steer), "reply" (the human answering a seat's message), "message"
         # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out).
         self.kind = kind
@@ -108,6 +117,12 @@ class InboxEntry:
             "\n\nReceipts this text names (open each with view_receipt): " + ", ".join(self.handles)
             if self.handles else ""
         )
+        if self.in_conversation:
+            sender = "the human" if self.sender == "human" else self.sender
+            return (
+                f"[Unanswered] The text from {sender} that reached you as your last turn ended is "
+                "above in this conversation. Read it there and act on it now."
+            )
         if self.kind == "notice":
             return f"[Notice] {self.text}{named}"
         if self.sender == "coder":
@@ -248,8 +263,12 @@ class RunControl:
         sender: str = "human",
         kind: str = "steer",
         handles: tuple[str, ...] = (),
+        in_conversation: bool = False,
+        noted: bool = False,
     ) -> None:
         """Queue a text for ``agent_key``'s inbox (delivered at its next ReAct boundary).
+        ``in_conversation``: a text put back that the seat's runtime already holds (E13);
+        ``noted``: a text put back that the seat was shown already (its exchange holds it).
 
         With the defaults this is a human ``/steer``. The seat router (E12) posts a seat's
         ``message``, a human reply and runtime notices through the same call, so every text a seat
@@ -259,7 +278,8 @@ class RunControl:
         roster), so there is no shared "all" bucket to race — each role owns its own inbox.
         """
         self._steer.setdefault(agent_key, []).append(
-            InboxEntry(sender, message, handles=handles, kind=kind)
+            InboxEntry(sender, message, handles=handles, kind=kind,
+                       in_conversation=in_conversation, noted=noted)
         )
         self.steer_event(agent_key).set()
 

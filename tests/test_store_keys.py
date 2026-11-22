@@ -17,6 +17,7 @@ from botocore.exceptions import ClientError
 
 from auto_research.store import keys
 from tests.test_store_servers import SECRETS, _no_dotenv, make_store  # noqa: F401 - fixtures
+from tests.fixtures.reach import own_folder
 
 pytestmark = pytest.mark.skipif(
     not __import__("shutil").which("versitygw"), reason="versitygw and Postgres are not installed here")
@@ -274,7 +275,7 @@ def _jail_on_this_interpreter(monkeypatch, tmp_path: Path) -> Path:
         "    import glob\n"
         "    return {'stdout': 'ok', 'env': {k: v for k, v in os.environ.items() if k.startswith(('AWS_', 'PG')) or k == 'TOOLKIT_STORE'},\n"
         "            'stamp': {k: v for k, v in os.environ.items() if k in ('AR_TOOLKIT_COMMIT', 'AR_ENV_FINGERPRINT')},\n"
-        "            'files': glob.glob('/tmp/ar-store-*')}\n"
+        "            'files': glob.glob('/tmp/ar-store-*') + glob.glob(os.path.expanduser('~/ar-store-*'))}\n"
         "def write(bucket, key):\n"
         "    import boto3, psycopg\n"
         "    s3 = boto3.client('s3', config=__import__('botocore.config').config.Config(s3={'addressing_style': 'path'}))\n"
@@ -310,7 +311,7 @@ def test_a_units_repl_holds_its_keys_and_uses_them(store, monkeypatch, tmp_path,
         environment = Environment(name="ar-host", prefix=Path(sys.prefix), owner="pipeline")
     credentials = asyncio.run(keys.issue(store, "analyst_worker_0", "producer", RUN))
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "the-orchestrators-own")  # never what a unit gets
-    sandbox = PersistentSandbox(toolkit, tmp_path / "w", environment=environment, store_env=credentials.env())
+    sandbox = PersistentSandbox(toolkit, tmp_path / "w", environment=environment, store_env=credentials.env(), reach=own_folder(tmp_path / "w"))
 
     from auto_research.provenance.capture import toolkit_commit
 
@@ -403,7 +404,7 @@ def test_a_one_shot_jailed_process_holds_the_keys_and_the_shell_never_does(store
     # when the orchestrator's own environment holds some.
     for name, value in credentials.env().items():
         monkeypatch.setenv(name, value)
-    server = _builtin_server_config(environment, toolkit, cwd=tmp_path / "run")
+    server = _builtin_server_config(environment, toolkit, cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
     assert not [k for k in server["env"] if k.startswith(("AWS_", "PG")) or k == keys.STORE_NAME_VARIABLE]
     assert credentials.secret_access_key not in json.dumps(server)
 
@@ -479,12 +480,15 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
         ini = tmp_path / "activate.sh"
         ini.write_text("export AR_TEST_ACTIVE=1\n")
         settings = runtime.SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
+        processes = runtime.UnitProcesses()  # no shell; it ends the worker's opener and /tmp
         sandboxes = runtime.attach_worker_runtime([worker], run_id=RUN, registry=object(), toolkit_root=tmp_path,
-                                                  sandbox_settings=settings, credentials=unit_keys)
+                                                  sandbox_settings=settings, credentials=unit_keys,
+                                                  mcp_client=processes)
         mine = unit_keys["analyst_worker_0"]
         assert sandboxes[0]._store_env == mine.env()
         assert worker.store_records.agent == mine.principal and worker.store_records.run == RUN
         assert {(a.store, a.bucket) for a in worker.store_records.writable} == {("db", b) for b in made.buckets}
+        asyncio.run(processes.shutdown())
     finally:
         asyncio.run(held.revoke_all())
         runtime.release_run_stores(RUN)
@@ -723,7 +727,7 @@ def test_only_the_runtimes_stamp_reaches_a_keyed_repl(store, monkeypatch, tmp_pa
     ini.write_text("export AR_TOOLKIT_COMMIT=guess AR_ENV_FINGERPRINT=guess\n")
     credentials = asyncio.run(keys.issue(store, "analyst_worker_0", "producer", RUN))
     sandbox = PersistentSandbox(toolkit, tmp_path / "w", store_env=credentials.env(),
-                                environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
+                                environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini), reach=own_folder(tmp_path / "w"))
 
     async def go():
         await sandbox.start()

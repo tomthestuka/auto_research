@@ -41,13 +41,17 @@ class Scope:
     ``cwd``: the unit's working folder (relative paths, its products folders, input hashing);
     ``records``: the unit's view of the data stores' records (``store.records.StoreRecords``: version
     checks and the bracket); ``record_versions``: ``(store, bucket, key) -> version_id``, which pins a
-    record written without its version. ``None`` everywhere means the unit has none of it."""
+    record written without its version; ``opener``: the unit's opener (``sandbox.opener.Opener``,
+    step 3), through which a call's inputs are hashed and its products and figures found reachable,
+    in the unit's own view (without one, no input is hashed and no product minted). ``None``
+    everywhere means the unit has none of it."""
 
     store: Any | None = None
     source: str | None = None
     cwd: Path | None = None
     records: Any | None = None
     record_versions: Callable[[str, str, str], str] | None = None
+    opener: Any | None = None
 
     @property
     def minting(self) -> bool:

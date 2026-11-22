@@ -29,6 +29,7 @@ from auto_research.provenance.store import ReceiptStore, ScopedLookup
 from auto_research.run_control import RunControl
 from auto_research.schemas import AnalysisTask
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.reach import opener_for
 
 KEY = "analyst_worker_0"
 BIG = "\n".join(f"row {i}: chi2 = {1000 + i}.5 for bin {i}" for i in range(2500))  # ~90k chars
@@ -82,6 +83,7 @@ def _worker(tmp_path, model, store, monitor):
     worker.report_dir = tmp_path / "runs" / "r1" / KEY
     worker.report_dir.mkdir(parents=True)
     worker.receipts = store
+    worker.opener = opener_for(tmp_path)  # its unit's opener, as attach_worker_runtime gives it
     control = RunControl()
     worker.run_control = control
     worker.channel = SeatRouter(control)

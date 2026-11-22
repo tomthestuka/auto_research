@@ -293,72 +293,34 @@ def _take_segment_cut(role: Any) -> Any:
     return segment_cut
 
 
-def result_receipt(store: Any | None, call_id: str | None) -> str | None:
-    """The handle of the text receipt a tool call minted for its output, when it minted one.
-
-    Searched newest first: the call that just returned minted it, so the scan stops at once."""
-    if store is None or not call_id:
-        return None
-    try:
-        for receipt in reversed(store.receipts(kind="result")):
-            if receipt.call_id == call_id:
-                return receipt.handle
-    except Exception:  # noqa: BLE001 — a missing handle leaves the result unindexed, nothing else
-        return None
-    return None
-
-
-def paper_handle(store: Any | None, document: Any) -> str | None:
-    """The paper receipt whose PDF ``document`` is (by its receipted hash), if any."""
-    if store is None:
-        return None
-    try:
-        for receipt in store.receipts(kind="paper"):
-            if receipt.source_sha256 == document.sha256:
-                return receipt.handle
-    except Exception:  # noqa: BLE001 — a missing pin costs a pointer, not the turn
-        return None
-    return None
-
-
-def grounds(store: Any | None, handle: str) -> bool:
-    """Whether a receipt can back a number (``provenance.store.is_evidence``)."""
-    try:
-        from auto_research.provenance.store import is_evidence
-
-        receipt = store.get(handle) if store is not None else None
-        return bool(receipt is not None and is_evidence(receipt))
-    except Exception:  # noqa: BLE001 — unknown reads as navigation, the safe side
-        return False
+# Moved to the tool-boundary guard (step 3 TS: the door writes the same record); re-exported here.
+from auto_research.guard.receipts import (  # noqa: E402, F401
+    call_record,
+    grounds,
+    paper_handle,
+    result_receipt,
+)
 
 
 class ReceiptLedger(Hook):
-    """``wrap_tool``: the text receipt a call minted for its output (the tool-boundary guard's,
-    ``guard.receipts``, B23) rides its result part and its ledger line; it and each paper the call
-    opened are pinned for compaction (the session's ``produced``) with what each can ground. The
-    call's context and the call id on its receipts go on its ledger line (``run.ledger``): with the
-    ``tool_call`` line's arguments they rebuild the call (``provenance.calls``). ``store()`` is the
-    unit's receipt store, read at each call."""
+    """``wrap_tool``: the call's record (``guard.receipts.call_record``, the B23 ledger sink): the
+    text receipt the call minted for its output rides its result part and its ledger line; it and
+    each paper the call opened are pinned for compaction (the session's ``produced``) with what each
+    can ground; the call's context and the call id on its receipts go on its ledger line
+    (``run.ledger``). ``store()`` is the unit's receipt store, read at each call. The tool server's
+    door (``guard.server.Door``) writes the same record for a call it serves."""
 
     def __init__(self, store: Any) -> None:
         self.store = store
 
     async def wrap_tool(self, ctx: LoopContext, run: ToolRun, proceed: Proceed) -> ToolOutcome:
         outcome = await proceed(run)
-        store, produced = self.store(), ctx.session.setdefault("produced", [])
-        handle = result_receipt(store, outcome.receipt_call_id)
-        if handle:
-            produced.append((run.call.name, handle, grounds(store, handle)))
-        for doc in outcome.documents:  # a paper's receipt is pinned like an output's
-            paper = paper_handle(store, doc)
-            if paper and all(entry[1] != paper for entry in produced):
-                produced.append((run.call.name, paper, grounds(store, paper)))
-        run.receipt = handle
-        run.history["result_receipt"] = handle
-        if outcome.call_context is not None:
-            run.ledger["call_context"] = outcome.call_context
-        if outcome.receipt_call_id is not None:
-            run.ledger["call_id"] = outcome.receipt_call_id
+        produced = ctx.session.setdefault("produced", [])
+        record = call_record(self.store(), run.call.name, outcome, produced)
+        produced.extend(record.pins)
+        run.receipt = record.receipt
+        run.history["result_receipt"] = record.receipt
+        run.ledger.update(record.ledger)
         return outcome
 
 
@@ -401,33 +363,57 @@ class RoleEnd(Filing):
         return await super().on_end(ctx, end)
 
 
+def role_door(role: Any, tools: ToolSet, turn: TurnState, *, session: dict[str, Any],
+              channel: Any = None, on_result: Any = None, ledger: Any = None,
+              link_tags: Any = None, on_fault: Any = None) -> Any:
+    """The unit turn's tool server (``guard.server.Door``, step 3 TS/DR3): the composed ``tools``
+    behind the guard of ``turn``, the call's record into the role's receipt store, the seat's
+    ``channel`` rules, the caller's ``on_result`` (outermost). ``ledger`` (a :class:`RoleHost`) is
+    given only when the door writes the calls' lines itself (a runtime driven over its events);
+    the ``auto_research`` loop writes its own (:func:`role_hooks` places ``DoorHook``). With a
+    ``ledger``, the lead's link tags ride the door's lines: ``link_tags`` is the provider whose
+    ``CoderEvent`` tags them (in the loop it sits outside the door)."""
+    from auto_research.guard.server import Door
+
+    wraps = [CoderEvent(link_tags)] if ledger is not None and link_tags is not None else []
+    return Door(tools, turn, store=lambda: role._history_store(), channel=channel,
+                wraps=[*wraps, OnResult(on_result)], ledger=ledger, session=session,
+                on_fault=on_fault)
+
+
 def role_hooks(
     role: Any, provider: Any, *, outcome: Any, require_terminal: bool, on_result: Any, turn: TurnState,
+    door: Any = None,
 ) -> list[Hook]:
     """The hook list a role's loop runs, in order. A role in :data:`BARE_ROLES` (the co-lead, the
     status monitor) gets only the context hooks it uses today — its view of each response and the
     segment boundary — and the caller's ``on_result``: no inbox (it holds no
     seat), no coder, no receipts, no exit rules. ``turn`` (``guard.turn.TurnState``) is the loop's
-    turn, the one its report tools record into (:func:`tool_set`): the exit hooks read it."""
+    turn, the one its report tools record into (:func:`tool_set`): the exit hooks read it. A unit's
+    calls are answered by its ``door`` (:func:`role_door`, through ``guard.server.DoorHook``, step 3
+    DR3): the same-batch refusal, the call's record, the caller's ``on_result`` and the channel's
+    rules are the door's; the loop writes the calls' lines."""
     if getattr(role, "role", None) in BARE_ROLES:
         return [ContextTurn(role), Segments(role, provider), OnResult(on_result)]
+    from auto_research.guard.server import DoorHook
+
+    if door is None:
+        raise RuntimeError("a unit's loop runs its calls through its door (loop_hooks.role_door)")
     inbox = Inbox(role, outcome)
     hooks: list[Hook] = [
         ContextTurn(role),
         Segments(role, provider),
         inbox,
         CoderEvent(provider),
-        SameBatchRefusal(turn),
-        Receipts(role),
-        OnResult(on_result),
+        DoorHook(door),
     ]
     if require_terminal:
         hooks.append(TerminalRequired(turn))
-    hooks += [RoleEnd(role, provider, outcome, turn), ParentNotice(role)]
+    hooks += [RoleEnd(role, provider, outcome, turn), ParentNotice(role, turn)]
     return hooks
 
 
 __all__ = [
     "BARE_ROLES", "NOTICES", "TERMINAL_REQUIRED_NUDGE", "RoleHost", "coder_event", "open_turn",
-    "role_hooks", "tool_set",
+    "role_door", "role_hooks", "tool_set",
 ]

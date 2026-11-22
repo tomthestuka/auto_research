@@ -334,9 +334,6 @@ def _contract_turn(role, tmp_path, via):
     return asyncio.run(go())
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "built in Phase 3 step 3: a toolkit's own CLAUDE.md/AGENTS.md is readable by every unit that uses it "
-    "(ruling 2026-11-18); today PathGuard refuses governance basenames to read_file"))
 @pytest.mark.parametrize("role", ["reviewer", "lead", "worker"])
 def test_a_toolkits_own_contract_is_readable_by_read_file(role, tmp_path):
     # §3 a toolkit's contract is that toolkit's, readable by a unit that works on or uses it

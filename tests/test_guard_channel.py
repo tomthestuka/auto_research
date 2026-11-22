@@ -75,7 +75,7 @@ def test_the_guards_names_are_the_tools_it_acts_on():
     assert guard_channel.FREE_NAMES == {WAIT_FOR_REPLY_TOOL, LIST_PEERS_TOOL}
     assert guard_channel.TURN_END == react.TURN_END_TOOL
     assert guard_channel.RESUME_CLOSED == {
-        react.EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, react.FILE_EDIT_TOOL, react.AUTHOR_CHAIN_TOOL,
+        react.EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, react.AUTHOR_CHAIN_TOOL,
         react.SUBMIT_TOOL, react.RESPOND_TO_REVIEW_TOOL,
     }
 

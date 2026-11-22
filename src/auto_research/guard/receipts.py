@@ -18,9 +18,12 @@ minting lives in our own tool handler, never in a host's post-hook):
 
 Each is expressed against ``(tool name, arguments, the unit's Scope, call id) -> ToolOutcome`` with
 no loop object, so step 3 runs the same functions inside an MCP tool handler. This module imports
-neither the loop nor any provider. The loop-bound piece, the ``wrap_tool`` hook that carries a
-call's receipt, context and id onto its ledger line, is ``agents.loop_hooks.Receipts`` (step 3
-gives an MCP handler its own ledger sink).
+neither the loop nor any provider.
+
+- :func:`call_record` — what a call leaves on its ledger line and its unit's pins (the B23 ledger
+  sink, step 3 TS): the result receipt's handle, the call's context and receipt call id, and the
+  receipts it produced with what each grounds. Both hosts write it: the ``auto_research`` loop's
+  ``agents.loop_hooks.ReceiptLedger`` hook and the tool server's door (``guard.server.Door``).
 """
 
 from __future__ import annotations
@@ -278,7 +281,8 @@ class ToolBackend(Protocol):
 
 
 async def hash_inputs(scope: Scope, args: Mapping[str, Any], outputs: Iterable[str] = ()) -> Any:
-    """Hash the files and folders the call's arguments name, before it runs (``outputs``: the
+    """Hash the files and folders the call's arguments name, through the unit's opener
+    (``scope.opener``), before it runs (``outputs``: the
     arguments that name no file the call reads: its ``output``-kind ones, which name where it
     writes, and its ``record``-kind ones, objects in a store recorded by the bracket)."""
     if not scope.minting:
@@ -286,7 +290,8 @@ async def hash_inputs(scope: Scope, args: Mapping[str, Any], outputs: Iterable[s
     from auto_research.provenance.capture import inputs_before
 
     skip = {*FIGURE_PATH_ARGS, *outputs}
-    return await asyncio.to_thread(partial(inputs_before, scope.store, args, cwd=scope.cwd, skip_keys=skip))
+    return await asyncio.to_thread(partial(inputs_before, scope.store, args, cwd=scope.cwd, skip_keys=skip,
+                                           opener=scope.opener))
 
 
 async def bracket(
@@ -322,7 +327,8 @@ async def guard_toolkit_call(
     if not entry.known:
         # A name the backend does not know: the harness's answer, before anything is prepared.
         return ToolOutcome(text=NO_SUCH_TOOL.format(name=name), is_error=True)
-    refused = backend.refused(entry, arguments)
+    # Off the loop: a backend may ask its unit's opener (a hung mount answers within its timeout).
+    refused = await asyncio.to_thread(backend.refused, entry, arguments)
     if refused is not None:
         return refused
     # The call's id, allocated before it runs: it names the call's own products folder and is the
@@ -398,7 +404,7 @@ async def guard_toolkit_call(
             env_default=stamps.env_default, env_untested=untested, parents=parents,
             # What a toolkit tool returned beside its stdout: what a later `$ref` resolves.
             returned={k: v for k, v in raw.items() if k not in PROTOCOL_KEYS} if ran else None,
-            call_id=call_id, products=products,
+            call_id=call_id, products=products, opener=scope.opener,
             products_dir=Path(context["products_dir"]) if "products_dir" in context else None,
             **({"commit": stamps.commit} if stamps.commit is not ... else {}),
             **({"reads": store_io.reads, "writes": store_io.writes, "flags": store_io.flags,
@@ -434,8 +440,86 @@ async def guard_toolkit_call(
                        call_context=context, receipt_call_id=receipt_call_id)
 
 
+# ── the call's record: its ledger line and the unit's pins ───────────────────────────────────
+
+
+def result_receipt(store: Any | None, call_id: str | None) -> str | None:
+    """The handle of the text receipt a tool call minted for its output, when it minted one.
+
+    Searched newest first: the call that just returned minted it, so the scan stops at once."""
+    if store is None or not call_id:
+        return None
+    try:
+        for receipt in reversed(store.receipts(kind="result")):
+            if receipt.call_id == call_id:
+                return receipt.handle
+    except Exception:  # noqa: BLE001 — a missing handle leaves the result unindexed, nothing else
+        return None
+    return None
+
+
+def paper_handle(store: Any | None, document: Any) -> str | None:
+    """The paper receipt whose PDF ``document`` is (by its receipted hash), if any."""
+    if store is None:
+        return None
+    try:
+        for receipt in store.receipts(kind="paper"):
+            if receipt.source_sha256 == document.sha256:
+                return receipt.handle
+    except Exception:  # noqa: BLE001 — a missing pin costs a pointer, not the turn
+        return None
+    return None
+
+
+def grounds(store: Any | None, handle: str) -> bool:
+    """Whether a receipt can back a number (``provenance.store.is_evidence``)."""
+    try:
+        from auto_research.provenance.store import is_evidence
+
+        receipt = store.get(handle) if store is not None else None
+        return bool(receipt is not None and is_evidence(receipt))
+    except Exception:  # noqa: BLE001 — unknown reads as navigation, the safe side
+        return False
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """What one call leaves beyond its result text: ``receipt``, the handle of the text receipt it
+    minted for its output (its result part's and its history part's ``result_receipt``);
+    ``ledger``, the entries its ``tool_result`` line gains (``call_context``, ``call_id``: with the
+    ``tool_call`` line's arguments they rebuild the call, ``provenance.calls``); ``pins``, the
+    receipts it produced, ``(tool, handle, grounds)``, its output's and each paper it opened."""
+
+    receipt: str | None
+    ledger: dict[str, Any]
+    pins: tuple[tuple[str, str, bool], ...]
+
+
+def call_record(store: Any | None, name: str, outcome: ToolOutcome,
+                pinned: Iterable[tuple[str, str, bool]] = ()) -> CallRecord:
+    """The :class:`CallRecord` of ``name``'s ``outcome`` in the unit's receipt ``store``; a paper
+    already in ``pinned`` (the unit's pins so far) is not pinned again."""
+    handle = result_receipt(store, outcome.receipt_call_id)
+    pins: list[tuple[str, str, bool]] = []
+    if handle:
+        pins.append((name, handle, grounds(store, handle)))
+    seen = [*pinned, *pins]
+    for doc in outcome.documents:  # a paper's receipt is pinned like an output's
+        paper = paper_handle(store, doc)
+        if paper and all(entry[1] != paper for entry in seen):
+            pins.append((name, paper, grounds(store, paper)))
+            seen.append(pins[-1])
+    ledger: dict[str, Any] = {}
+    if outcome.call_context is not None:
+        ledger["call_context"] = outcome.call_context
+    if outcome.receipt_call_id is not None:
+        ledger["call_id"] = outcome.receipt_call_id
+    return CallRecord(receipt=handle, ledger=ledger, pins=tuple(pins))
+
+
 __all__ = [
-    "NO_SUCH_TOOL", "TOOLSPEC_PRODUCER", "Call", "Finish", "Mint", "NotRun", "Stamps", "ToolBackend",
-    "bracket", "guard_call", "guard_commit", "guard_toolkit_call", "hash_inputs", "mint_brief",
-    "mint_commit", "mint_page", "mint_result", "mint_web", "paper_receipt",
+    "NO_SUCH_TOOL", "TOOLSPEC_PRODUCER", "Call", "CallRecord", "Finish", "Mint", "NotRun", "Stamps",
+    "ToolBackend", "bracket", "call_record", "grounds", "guard_call", "guard_commit",
+    "guard_toolkit_call", "hash_inputs", "mint_brief", "mint_commit", "mint_page", "mint_result",
+    "mint_web", "paper_handle", "paper_receipt", "result_receipt",
 ]

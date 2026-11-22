@@ -202,6 +202,12 @@ class Injection:
     source: Hook | None = None
     #: The ledger line's summary when shown (default: "<label> was told: <text>").
     summary: str | None = None
+    #: Handed back although shown: a runtime keeps it in its conversation, unanswered (E13; set by
+    #: ``harness.driven``). Its source points to it rather than repeating it.
+    in_conversation: bool = False
+    #: Shown to the model already (set by ``harness.driven`` when the runtime took it): a source
+    #: handed it back notes it once.
+    shown: bool = False
 
 
 @dataclass
@@ -556,32 +562,77 @@ async def run_loop(
     return await loop.run()
 
 
-class _Loop:
-    def __init__(self, *, model, messages, tools, host, action, turn_id, cap, absolute_cap,
-                 grace_rounds, hooks, session, notices, held, call_options) -> None:
-        self.model = model
+@dataclass
+class Budget:
+    """A turn's caps and grace window (§2b, ruling D4), as numbers: ``cap`` as given, ``budget_cap``
+    (at least 1) bounding the iterations that spend, ``ceiling`` bounding every model turn and
+    leaving room for the grace window, ``grace_total`` (0 for a turn with no terminal tool: its caps
+    stay ends), and the window's own counters. The turn's spent budget, iteration and ``in_grace``
+    live on its :class:`LoopContext`, where the hooks read them. Shared by the loop and the driven
+    turn (``harness.driven``, step 3 DR1)."""
+
+    cap: int
+    budget_cap: int
+    ceiling: int
+    grace_total: int
+    #: Spending iterations run inside the budget's grace window.
+    grace_used: int = 0
+    #: The iteration at which the ceiling's grace window closes, once the ceiling is reached.
+    ceiling_grace_end: int | None = None
+
+    @classmethod
+    def of(cls, cap: int, absolute_cap: int | None, grace_rounds: int, *, terminal: bool) -> Budget:
+        budget_cap = max(1, cap)
+        ceiling = max(budget_cap, absolute_cap) if absolute_cap is not None else budget_cap
+        # Grace (§2b): a loop with no terminal tool has no exit to force, so its caps stay ends.
+        grace_total = grace_rounds if terminal else 0
+        # The ceiling leaves room for the grace window: a window a bound can retract is none
+        # (the live adversarial cell of 2026-09-15 found it cut short, silently).
+        if grace_total:
+            ceiling = max(ceiling, budget_cap + grace_total + 1)
+        return cls(cap=cap, budget_cap=budget_cap, ceiling=ceiling, grace_total=grace_total)
+
+    def spend(self, ctx: LoopContext, consumed: bool) -> None:
+        """An iteration that called a tool not flagged ``free`` spends one round: of the grace
+        window inside it, else of the budget."""
+        if consumed:
+            if ctx.in_grace:
+                self.grace_used += 1
+            else:
+                ctx.budget_used += 1
+
+    def remaining(self, ctx: LoopContext) -> int:
+        """Grace rounds left after the current one, for whichever window closes first: the
+        budget's (spent calls) or the ceiling's (model turns)."""
+        left = ([self.grace_total - self.grace_used - 1]
+                if ctx.budget_used >= self.budget_cap else [])
+        if self.ceiling_grace_end is not None:
+            left.append(self.ceiling_grace_end - ctx.iteration - 1)
+        return max(0, min(left)) if left else 0
+
+
+class TurnRun:
+    """One unit turn's record and ending, whatever runs it (step 3 DR1): the hooks, the context,
+    the budget (:class:`Budget`), the texts queued and handed back, every end and failure recorded
+    and routed (§9.3.8). :class:`_Loop` runs a turn on our own model calls (``run_loop``);
+    ``harness.driven.DrivenTurn`` runs one on another agent runtime's events. A subclass supplies
+    :meth:`_run`; :meth:`_decided` is told when the turn's end is decided (a failure, a spent
+    budget) before anything is recorded."""
+
+    def __init__(self, *, messages, tools, host, action, turn_id, cap, absolute_cap,
+                 grace_rounds, hooks, session, notices, held) -> None:
         self.tools = tools
         self.host = host
         self.action = action
         self.hooks: list[Hook] = hooks
         self.notices = notices
-        self.call_options = call_options
         snapshot = tools.snapshot()
         self.ctx = LoopContext(action=action, turn_id=turn_id, messages=messages,
                                session=session, host=host, tools=snapshot, _held=held)
         # Fixed for the turn, like the declared set: whether there is a terminal tool to reach.
         self.terminal: frozenset[str] = snapshot.terminal_names()
         self.finish = ", ".join(sorted(self.terminal))
-        self.cap = cap
-        self.budget_cap = max(1, cap)
-        ceiling = max(self.budget_cap, absolute_cap) if absolute_cap is not None else self.budget_cap
-        # Grace (§2b): a loop with no terminal tool has no exit to force, so its caps stay ends.
-        self.grace_total = grace_rounds if self.terminal else 0
-        # The ceiling leaves room for the grace window: a window a bound can retract is none
-        # (the live adversarial cell of 2026-09-15 found it cut short, silently).
-        if self.grace_total:
-            ceiling = max(ceiling, self.budget_cap + self.grace_total + 1)
-        self.ceiling = ceiling
+        self.budget = Budget.of(cap, absolute_cap, grace_rounds, terminal=bool(self.terminal))
         self.figures: list = []
         self.documents: list = []
         self._seen_docs: set[str] = set()
@@ -595,6 +646,12 @@ class _Loop:
         self._unfiled_tried = False
 
     # -- small helpers --
+
+    def _decided(self, reason: str) -> None:
+        """The turn's end is decided (``exhausted``, ``failed``): told before anything is recorded.
+        A no-op for the loop, which issues no call while it records; a driven turn closes its
+        tool boundary here, so no call runs while the end is recorded."""
+        return None
 
     async def _record(self, kind: str, level: int, summary: str, data: Mapping[str, Any]) -> None:
         await self.host.record(kind, level=level, summary=summary, data=data)
@@ -701,6 +758,7 @@ class _Loop:
         hands nothing back twice; when a record after a completed end failed, nothing ends again.
         A turn whose terminal call was accepted before the fault says so
         (``accepted_then_faulted``): its report goes with the failed turn."""
+        self._decided("failed")
         fault = HarnessFault(agent=self.host.agent, action=self.action, cause=cause, tool=tool)
         self._recorded = fault
         if not self._ended:
@@ -730,9 +788,32 @@ class _Loop:
         ``ModelCallFailed`` or ``ReactBudgetExhausted``): this turn's end is still run and its
         unfiled end recorded; a ledger refusing that record is noted on the failure, which is
         raised whatever happens here."""
+        self._decided("failed")
         self._recorded = failure
         requeued, extra = await self._end_quiet("failed", failure, requeue=not self._ended)
         await self._unfiled_once(failure, requeued, extra)
+
+    async def _model_call_failed(self, exc: Exception, provider: str) -> None:
+        """Contained failure (§9.3.8; D1, A4): the model call raised, so THIS unit's turn ends,
+        recorded, with nothing filed on its behalf; queued texts never shown go back to their
+        source. Raises :class:`ModelCallFailed` from ``exc``."""
+        self._decided("failed")
+        ctx = self.ctx
+        failure = ModelCallFailed(agent=self.host.agent, action=self.action, cause=exc,
+                                  provider=provider)
+        self._recorded = failure
+        requeued, extra = await self._end_quiet("failed", failure)
+        await self._ledger(
+            failure, MODEL_CALL_FAILED_EVENT, 1,
+            f"{self.host.agent}'s turn ended on a failed model call "
+            f"({type(exc).__name__}), nothing filed",
+            {"error": safe_repr(exc), "error_type": type(exc).__name__,
+             "status_code": provider_status(exc), "iteration": ctx.iteration,
+             "budget_used": ctx.budget_used, "filed": False,
+             "requeued_texts": requeued, **extra},
+        )
+        await self._unfiled_once(failure, requeued, extra)
+        raise failure from exc
 
     async def _unfiled(self, requeued: int, extra: Mapping[str, Any]) -> None:
         """Record that a loop with terminal tools ended without an accepted terminal call (§2b)."""
@@ -747,11 +828,114 @@ class _Loop:
         )
 
     async def _exhausted(self, summary: str, data: Mapping[str, Any], message: str) -> None:
+        self._decided("exhausted")
         failure = self._recorded = ReactBudgetExhausted(message)
         _, extra = await self._end_quiet("exhausted", requeue=False)
         await self._ledger(failure, GRACE_EXHAUSTED_EVENT, 1, summary, {**data, **extra})
         await self._unfiled_once(failure, 0, extra)
         raise failure
+
+    async def _caps(self) -> bool:
+        """The caps at the top of an iteration (§2b, ruling D4): the absolute ceiling, then the
+        budget, each opening its grace window (recorded, the notice queued) for a turn with a
+        terminal tool, whose end raises :class:`ReactBudgetExhausted`. Returns ``True`` when a turn
+        with no terminal tool reached a cap: a legitimate end."""
+        ctx, budget = self.ctx, self.budget
+        label, action = self.host.label, self.action
+        # The absolute ceiling is a cap like the budget (ruling D4, 2026-10-18): a loop that must
+        # file gets the same grace window there, counted in model turns, and then fails loudly.
+        if ctx.iteration >= budget.ceiling:
+            if not self.terminal:
+                return True  # no terminal tool to reach: the ceiling is a legitimate end
+            if budget.ceiling_grace_end is None:
+                budget.ceiling_grace_end = ctx.iteration + budget.grace_total
+                # Inside the budget's window already: it was told, and the countdown on each
+                # result now counts down whichever window closes first.
+                announce = not ctx.in_grace
+                ctx.in_grace = True
+                await self._record(
+                    "grace_opened", 3,
+                    f"{label} reached its absolute ceiling; {budget.grace_total} grace "
+                    "round(s) to file",
+                    {"cap": budget.budget_cap, "absolute_cap": budget.ceiling,
+                     "grace": budget.grace_total, "iteration": ctx.iteration, "at": "ceiling"},
+                )
+                if announce:
+                    ctx.queue("grace", self.notices.grace_opened.format(
+                        grace=budget.grace_total, finish=self.finish))
+            if ctx.iteration >= budget.ceiling_grace_end:
+                await self._exhausted(
+                    f"{label} did not file within its grace window — fatal",
+                    {"cap": budget.budget_cap, "absolute_cap": budget.ceiling,
+                     "grace": budget.grace_total, "iteration": ctx.iteration, "at": "ceiling"},
+                    f"{label}.{action}: reached its absolute ceiling ({budget.ceiling} model "
+                    f"turns) and used all {budget.grace_total} grace rounds without filing a "
+                    "terminal form. Exhausting a cap is not an exit (CLAUDE.md §2b); nothing "
+                    "is composed on a role's behalf.",
+                )
+        if ctx.budget_used >= budget.budget_cap and not ctx.in_grace:
+            if not self.terminal:
+                return True  # no terminal tool to reach: the budget is a legitimate end
+            if budget.grace_total <= 0:
+                # Grace configured to 0 on a loop that must file: the cap is still not an exit.
+                await self._exhausted(
+                    f"{label} spent its budget with no grace window — fatal",
+                    {"cap": budget.budget_cap, "grace": 0, "iteration": ctx.iteration,
+                     "at": "budget"},
+                    f"{label}.{action}: used its full budget ({budget.budget_cap}) without "
+                    "filing a terminal form, and no grace rounds are configured. Exhausting "
+                    "a cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's "
+                    "behalf.",
+                )
+            ctx.in_grace = True
+            await self._record(
+                "grace_opened", 3,
+                f"{label} ran out of budget; {budget.grace_total} grace round(s) to file",
+                {"cap": budget.budget_cap, "grace": budget.grace_total,
+                 "iteration": ctx.iteration},
+            )
+            ctx.queue("grace", self.notices.grace_opened.format(
+                grace=budget.grace_total, finish=self.finish))
+        if ctx.in_grace and budget.grace_used >= budget.grace_total:
+            await self._exhausted(
+                f"{label} did not file within its grace window — fatal",
+                {"cap": budget.budget_cap, "grace": budget.grace_total,
+                 "iteration": ctx.iteration},
+                f"{label}.{action}: used its full budget ({budget.budget_cap}) and all "
+                f"{budget.grace_total} grace rounds without filing a terminal form. Exhausting "
+                "a cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's behalf.",
+            )
+        return False
+
+    def _grace_suffix(self) -> str:
+        """The countdown each tool result carries inside a grace window (a user turn after results
+        is the position a provider forbids after an unresolved server tool), else ``""``."""
+        if not self.ctx.in_grace:
+            return ""
+        return self.notices.grace_remaining.format(
+            remaining=self.budget.remaining(self.ctx), finish=self.finish)
+
+    async def _filed(self) -> None:
+        """The accepted terminal call (``ctx.terminal_call``) ends the turn: every hook's end,
+        then the ``filed`` record."""
+        ctx = self.ctx
+        requeued, extra = await self._end("filed")
+        await self._record(
+            "filed", 3,
+            f"{self.host.label} filed {ctx.terminal_call[0]} — {self.action} loop complete",
+            {"form": ctx.terminal_call[0], "iteration": ctx.iteration,
+             "budget_used": ctx.budget_used, "requeued_texts": requeued, **extra},
+        )
+
+    async def _finish(self) -> LoopResult:
+        """The turn's result; a turn that stopped with nothing accepted ends ``unfiled`` (with
+        terminal tools: recorded, §2b) or ``done``."""
+        ctx = self.ctx
+        if ctx.terminal_call is None:
+            requeued, extra = await self._end("unfiled" if self.terminal else "done")
+            if self.terminal:
+                await self._unfiled(requeued, extra)
+        return LoopResult(ctx.messages, self.figures, self.documents, ctx.terminal_call)
 
     # -- the turn --
 
@@ -787,75 +971,29 @@ class _Loop:
             raise  # unreachable: `_fault` raises
 
     async def _run(self) -> LoopResult:
+        raise NotImplementedError
+
+
+class _Loop(TurnRun):
+    """A turn on our own model calls: one model call per iteration, its calls dispatched through
+    the iteration's tool snapshot and the hooks' wrap chain."""
+
+    def __init__(self, *, model, messages, tools, host, action, turn_id, cap, absolute_cap,
+                 grace_rounds, hooks, session, notices, held, call_options) -> None:
+        super().__init__(messages=messages, tools=tools, host=host, action=action,
+                         turn_id=turn_id, cap=cap, absolute_cap=absolute_cap,
+                         grace_rounds=grace_rounds, hooks=hooks, session=session,
+                         notices=notices, held=held)
+        self.model = model
+        self.call_options = call_options
+
+    async def _run(self) -> LoopResult:
         ctx = self.ctx
-        grace_used = 0
         silent_turns = 0
-        # The absolute ceiling is a cap like the budget (ruling D4, 2026-10-18): a loop that must
-        # file gets the same grace window there, counted in model turns, and then fails loudly.
-        ceiling_grace_end: int | None = None
         label, action = self.host.label, self.action
         while True:
-            if ctx.iteration >= self.ceiling:
-                if not self.terminal:
-                    break  # no terminal tool to reach: the ceiling is a legitimate end
-                if ceiling_grace_end is None:
-                    ceiling_grace_end = ctx.iteration + self.grace_total
-                    # Inside the budget's window already: it was told, and the countdown on each
-                    # result now counts down whichever window closes first.
-                    announce = not ctx.in_grace
-                    ctx.in_grace = True
-                    await self._record(
-                        "grace_opened", 3,
-                        f"{label} reached its absolute ceiling; {self.grace_total} grace "
-                        "round(s) to file",
-                        {"cap": self.budget_cap, "absolute_cap": self.ceiling,
-                         "grace": self.grace_total, "iteration": ctx.iteration, "at": "ceiling"},
-                    )
-                    if announce:
-                        ctx.queue("grace", self.notices.grace_opened.format(
-                            grace=self.grace_total, finish=self.finish))
-                if ctx.iteration >= ceiling_grace_end:
-                    await self._exhausted(
-                        f"{label} did not file within its grace window — fatal",
-                        {"cap": self.budget_cap, "absolute_cap": self.ceiling,
-                         "grace": self.grace_total, "iteration": ctx.iteration, "at": "ceiling"},
-                        f"{label}.{action}: reached its absolute ceiling ({self.ceiling} model "
-                        f"turns) and used all {self.grace_total} grace rounds without filing a "
-                        "terminal form. Exhausting a cap is not an exit (CLAUDE.md §2b); nothing "
-                        "is composed on a role's behalf.",
-                    )
-            if ctx.budget_used >= self.budget_cap and not ctx.in_grace:
-                if not self.terminal:
-                    break  # no terminal tool to reach: the budget is a legitimate end
-                if self.grace_total <= 0:
-                    # Grace configured to 0 on a loop that must file: the cap is still not an exit.
-                    await self._exhausted(
-                        f"{label} spent its budget with no grace window — fatal",
-                        {"cap": self.budget_cap, "grace": 0, "iteration": ctx.iteration,
-                         "at": "budget"},
-                        f"{label}.{action}: used its full budget ({self.budget_cap}) without "
-                        "filing a terminal form, and no grace rounds are configured. Exhausting "
-                        "a cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's "
-                        "behalf.",
-                    )
-                ctx.in_grace = True
-                await self._record(
-                    "grace_opened", 3,
-                    f"{label} ran out of budget; {self.grace_total} grace round(s) to file",
-                    {"cap": self.budget_cap, "grace": self.grace_total,
-                     "iteration": ctx.iteration},
-                )
-                ctx.queue("grace", self.notices.grace_opened.format(
-                    grace=self.grace_total, finish=self.finish))
-            if ctx.in_grace and grace_used >= self.grace_total:
-                await self._exhausted(
-                    f"{label} did not file within its grace window — fatal",
-                    {"cap": self.budget_cap, "grace": self.grace_total,
-                     "iteration": ctx.iteration},
-                    f"{label}.{action}: used its full budget ({self.budget_cap}) and all "
-                    f"{self.grace_total} grace rounds without filing a terminal form. Exhausting "
-                    "a cap is not an exit (CLAUDE.md §2b); nothing is composed on a role's behalf.",
-                )
+            if await self._caps():
+                break
             for hook in self.hooks:
                 await hook.before_turn(ctx)
             await self._drain(boundary=True)
@@ -909,23 +1047,8 @@ class _Loop:
                 # Contained failure (§9.3.8; D1, A4): any exception the model call raises ends
                 # THIS unit's turn, recorded, with nothing filed on its behalf. A cancel is a
                 # `BaseException` and passes. Queued texts never shown go back to their source.
-                failure = ModelCallFailed(
-                    agent=self.host.agent, action=action, cause=exc,
-                    provider=getattr(getattr(self.model, "config", None), "provider", "") or "",
-                )
-                self._recorded = failure
-                requeued, extra = await self._end_quiet("failed", failure)
-                await self._ledger(
-                    failure, MODEL_CALL_FAILED_EVENT, 1,
-                    f"{self.host.agent}'s turn ended on a failed model call "
-                    f"({type(exc).__name__}), nothing filed",
-                    {"error": safe_repr(exc), "error_type": type(exc).__name__,
-                     "status_code": provider_status(exc), "iteration": ctx.iteration,
-                     "budget_used": ctx.budget_used, "filed": False,
-                     "requeued_texts": requeued, **extra},
-                )
-                await self._unfiled_once(failure, requeued, extra)
-                raise failure from exc
+                await self._model_call_failed(
+                    exc, getattr(getattr(self.model, "config", None), "provider", "") or "")
             for hook in self.hooks:
                 await hook.after_model(ctx, response)
             if not response.tool_calls:
@@ -983,34 +1106,21 @@ class _Loop:
             await self.host.model_turn(response, ctx.iteration, in_history=True,
                                        definitions=definitions)
             parts = await self._dispatch(response, snapshot)
-            grace_suffix = ""
+            grace_suffix = self._grace_suffix()
             if ctx.in_grace:
-                # The countdown rides the tool results (a user turn after results is the position
-                # a provider forbids after an unresolved server tool), for whichever window closes
-                # first: the budget's (spent calls) or the ceiling's (model turns).
-                left = ([self.grace_total - grace_used - 1]
-                        if ctx.budget_used >= self.budget_cap else [])
-                if ceiling_grace_end is not None:
-                    left.append(ceiling_grace_end - ctx.iteration - 1)
-                remaining = max(0, min(left)) if left else 0
-                grace_suffix = self.notices.grace_remaining.format(
-                    remaining=remaining, finish=self.finish)
+                # The countdown rides the tool results, for whichever window closes first.
                 parts = [part.model_copy(update={"content": part.content + grace_suffix})
                          for part in parts]
             ctx.messages.append(ToolResultMessage(results=parts))
             # An iteration consumes budget unless EVERY tool it called is free.
             free = snapshot.free_names()
             consumed = any(call.name not in free for call in response.tool_calls)
-            if consumed:
-                if ctx.in_grace:
-                    grace_used += 1
-                else:
-                    ctx.budget_used += 1
+            self.budget.spend(ctx, consumed)
             ctx.iteration += 1
             await self._record(
                 "tools", 7,
                 f"{label} ran {len(parts)} tool(s) (iteration {ctx.iteration})",
-                {"iteration": ctx.iteration, "cap": self.cap, "budget_used": ctx.budget_used,
+                {"iteration": ctx.iteration, "cap": self.budget.cap, "budget_used": ctx.budget_used,
                  "budget_free": not consumed,
                  "calls": [{"name": p.name, "is_error": p.is_error, "chars": len(p.content)}
                            for p in parts],
@@ -1019,19 +1129,9 @@ class _Loop:
             # Acted on after the whole batch is appended and accounted for, so every `tool_use`
             # keeps its `tool_result`.
             if ctx.terminal_call is not None:
-                requeued, extra = await self._end("filed")
-                await self._record(
-                    "filed", 3,
-                    f"{label} filed {ctx.terminal_call[0]} — {action} loop complete",
-                    {"form": ctx.terminal_call[0], "iteration": ctx.iteration,
-                     "budget_used": ctx.budget_used, "requeued_texts": requeued, **extra},
-                )
+                await self._filed()
                 break
-        if ctx.terminal_call is None:
-            requeued, extra = await self._end("unfiled" if self.terminal else "done")
-            if self.terminal:
-                await self._unfiled(requeued, extra)
-        return LoopResult(ctx.messages, self.figures, self.documents, ctx.terminal_call)
+        return await self._finish()
 
     # -- one batch --
 

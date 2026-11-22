@@ -168,6 +168,21 @@ class Unit(AgentRole):
         return REPORTS[self.definition.report]
 
     @property
+    def driver(self) -> Any:
+        """What this unit's turns run on (``units.runtime``, step 3 DR3): built from its model
+        member's runtime at first use (``auto_research``: its own loop), or set by the caller."""
+        driver = self.__dict__.get("_driver")
+        if driver is None:
+            from auto_research.units.runtime import driver_for
+
+            driver = self._driver = driver_for(self)
+        return driver
+
+    @driver.setter
+    def driver(self, value: Any) -> None:
+        self._driver = value
+
+    @property
     def source(self) -> str:
         """The receipt source the unit mints under: the definition's ``source``, else the instance's
         name (its ``agent_key``; a unit run outside a run is named by its role, as its ledger lines
@@ -226,7 +241,7 @@ class Unit(AgentRole):
         session: dict[str, Any] = kwargs.setdefault("session", {})
         if getattr(self, "channel", None) is None:
             try:
-                return await self._react_loop(tools=tools, **kwargs)
+                return await self.driver.loop(tools=tools, **kwargs)
             except Exception:
                 self._kept_turn = None if not resumed else self._kept_turn
                 raise
@@ -238,7 +253,7 @@ class Unit(AgentRole):
         if control is not None:
             control.set_live(self.agent_key, True)
         try:
-            result = await self._react_loop(tools=tools, channel=channel, **kwargs)
+            result = await self.driver.loop(tools=tools, channel=channel, **kwargs)
         except Exception:
             # A fresh turn that ends unfiled leaves the kept turn from an earlier round stale: a
             # text resuming it would continue a session that has moved past it (B2 review).
@@ -262,6 +277,11 @@ class Unit(AgentRole):
                     if k in ("cap", "free_tools", "absolute_cap", "terminal_tools", "validator")
                 },
             }
+        elif kwargs.get("terminal_tools") and not resumed:
+            # A fresh turn that ended unfiled leaves the kept turn from an earlier round stale, as
+            # a fresh turn that raised does (B2 review): a text then reaches the seat's next turn,
+            # never a resume of a conversation the seat has moved past (step 3 DR3 review F1).
+            self._kept_turn = None
         if outcome.requeued_from and self.has_kept_turn():
             # D5: texts that arrived in the batch that filed were put back in the inbox. The
             # seat is woken once the whole turn — the role method and its cleanup — is over
@@ -312,7 +332,9 @@ class Unit(AgentRole):
         # process's memory of it — whenever the ledger holds it (it always does in a run). The
         # rebuilt list becomes the kept list, so a failure or a later resume sees what this one
         # appended.
-        rebuilt, diverged = await self._kept_turn_rebuild(kept)
+        # A runtime session holds its own conversation: only our loop re-sends the kept one.
+        rebuilt, diverged = (await self._kept_turn_rebuild(kept) if self.driver.replays
+                             else (None, False))
         if rebuilt is not None:
             kept["messages"] = rebuilt
         try:
@@ -409,6 +431,8 @@ class Unit(AgentRole):
             control.add_steer(
                 self.agent_key, entry.text, sender=entry.sender, kind=entry.kind,
                 handles=entry.handles,
+                in_conversation=getattr(entry, "in_conversation", False),
+                noted=getattr(entry, "noted", False),
             )
         return [(entry.sender, entry.kind) for entry in entries]
 
@@ -502,11 +526,12 @@ class Unit(AgentRole):
         """This turn's execution tools: a ``SandboxToolProvider`` over the unit's registry and
         sandbox, in its work folder, with the web tools when the definition grants ``web``, minting
         under the unit's store and source; ``turn`` holds the turn's fields (``figure_sink``,
-        ``report_workspace``)."""
+        ``report_workspace``). Its reads and input hashing go through the unit's opener
+        (``unit.opener``, set at its wiring)."""
         from auto_research.agents import roles
 
         return roles.SandboxToolProvider(
-            self.registry, self.sandbox, cwd=self.report_dir,
+            self.registry, self.sandbox, cwd=self.report_dir, opener=getattr(self, "opener", None),
             web_source=roles.WebSource() if "web" in self.definition.tool_sets else None,
             receipts=self.receipts,
             receipt_source=self.source if self.receipts is not None else None,

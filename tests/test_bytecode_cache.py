@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from tests.fixtures.toolkit import commit_root
+from tests.fixtures.reach import own_folder
 
 PKG = "probe_utils"
 # The same length, so a bytecode file compiled from one passes Python's size check for the other.
@@ -90,7 +91,7 @@ def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_
     from auto_research.graph.runtime import _builtin_server_config
 
     (tmp_path / "toolkit").mkdir()
-    server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run")
+    server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
     cache = _cache_of(host)
     assert server["env"]["PYTHONPYCACHEPREFIX"] == str(cache) and cache.is_dir()
     argv = [server["command"], *server["args"]]
@@ -121,7 +122,7 @@ def test_a_shell_commands_bytecode_persists_for_the_servers_life(host, tmp_path)
     from auto_research.sandbox.builtin_server import COMMAND_PYCACHE
 
     (tmp_path / "toolkit").mkdir()
-    server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run")
+    server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
     cache = _cache_of(host)
     module = "wave"  # stdlib, imported by neither the REPL nor the server's stack
     assert not any(cache.rglob(f"{module}.*.pyc")), f"the seed covers {module}; pick another"
@@ -142,12 +143,12 @@ def test_toolkit_code_never_loads_in_tree_bytecode_and_never_enters_the_cache(ho
     from auto_research.sandbox.persistent import PersistentSandbox
 
     toolkit = _planted_toolkit(tmp_path)
-    server = _builtin_server_config(host, toolkit, cwd=tmp_path / "run")
+    server = _builtin_server_config(host, toolkit, cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
     (shell,) = asyncio.run(_bash(server, f"python -c 'import {PKG}; print({PKG}.ORIGIN)'"))
     assert shell["exit_code"] == 0 and shell["stdout"].strip() == "src", shell
 
     async def repl() -> tuple[dict, dict]:
-        box = PersistentSandbox(commit_root(toolkit), tmp_path / "worker", environment=host)
+        box = PersistentSandbox(commit_root(toolkit), tmp_path / "worker", environment=host, reach=own_folder(tmp_path / "worker"))
         try:
             return await box.call_tool(PKG, "origin", {}), await box.call_tool(f"{PKG}.where", "prefix", {})
         finally:

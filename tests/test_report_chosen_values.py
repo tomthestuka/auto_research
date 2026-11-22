@@ -25,6 +25,7 @@ from auto_research.schemas.review import ReviewerSection
 from tests.test_report_html import _Scan, _render, _report as _html_report
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 MAKE, FIT = "research_toolkit.tk.make", "research_toolkit.tk.fit"
 ME = "analyst_worker_0"
@@ -55,9 +56,6 @@ class _Model:
 def run(tmp_path, monkeypatch):
     """make → r1 (+ its file d1); fit with a chosen cl and the file → r2; fit taking r2's choice
     by reference and a typed path → r3."""
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
     def tool(module, fn, args):
         if "d" not in args:  # make: writes into its own folder and declares the file
             made = Path(args["o"]) / "spec.pha"
@@ -71,7 +69,7 @@ def run(tmp_path, monkeypatch):
     ledger = tmp_path / "monitor.jsonl"
     sandbox = _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(_FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
-                                cwd=tmp_path / "w0", receipts=store, receipt_source=ME)
+                                cwd=tmp_path / "w0", receipts=store, receipt_source=ME, opener=opener_for(tmp_path))
     worker = AnalystWorkerAgent(model=_Model([
         ToolCall(id="c1", name=MAKE, arguments={"cl": {"value": 1.0, "reason": "the make step's scale"}}),
         ToolCall(id="c2", name=FIT, arguments={"d": {"$ref": f"{ME}:r1#/bins"},
@@ -84,7 +82,8 @@ def run(tmp_path, monkeypatch):
     worker.agent_key = ME
     asyncio.run(worker._react(seed_messages=[], tools=tools, action="analyze", cap=10))
     received = [args for _, _, args in sandbox.tool_calls]
-    return store, ledger, received
+    yield store, ledger, received
+    close_openers()
 
 
 def test_the_run_is_what_the_page_describes(run):

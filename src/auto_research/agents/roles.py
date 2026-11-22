@@ -424,7 +424,8 @@ class AgentRole:
 
     def _note_inbox(self, entry: Any) -> None:
         """A text the seat is shown: kept when the human sent it (a reply, a steer, a message)."""
-        if getattr(entry, "sender", None) == "human" and getattr(entry, "kind", None) != "notice":
+        if (getattr(entry, "sender", None) == "human" and getattr(entry, "kind", None) != "notice"
+                and not getattr(entry, "noted", False)):  # noted when first shown
             self._note_human("from", str(getattr(entry, "text", "") or ""))
 
     def _pin_state(self) -> str | None:
@@ -501,6 +502,11 @@ class AgentRole:
             action=action, turn_id=turn_id, history_base=history_base,
             task_receipt=task_receipt, session=session,
         )
+        # A unit's calls go through its door (step 3 DR3; guard.server): the exit rule, the
+        # call's record, `on_result` and the channel's rules are the door's, and the loop writes
+        # the lines. A bare actor (the co-lead, the status monitor) has no door.
+        door = None if getattr(self, "role", None) in loop_hooks.BARE_ROLES else loop_hooks.role_door(
+            self, tool_set, turn, channel=channel, on_result=on_result, session=opened.session)
         result = await run_loop(
             model=self.model,
             messages=opened.messages,
@@ -513,8 +519,8 @@ class AgentRole:
             grace_rounds=react_grace_rounds() if terminal_tools else 0,
             hooks=[*loop_hooks.role_hooks(
                 self, tools, outcome=outcome, require_terminal=require_terminal,
-                on_result=on_result, turn=turn,
-            ), *([channel.hook] if channel is not None else [])],
+                on_result=on_result, turn=turn, door=door,
+            ), *([channel.hook] if channel is not None and door is None else [])],
             session=opened.session,
             notices=loop_hooks.NOTICES,
             # Read from this module at each call (tests replace the hold rule here).
@@ -825,7 +831,7 @@ class ReviewerAgent(Unit):
             # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
             # a run wrote (a worker's scratch PDF had read as a paper).
             store, lookup, source=source,
-            allowed=lambda p: configured._allowed(p) and Path(p).resolve().is_relative_to(papers),
+            allowed=lambda p: Path(p).resolve().is_relative_to(papers),
             storage=storage,
             unreadable_action="state it as a limitation if the review depended on it",
         )
@@ -2525,14 +2531,19 @@ class AnalystLeadAgent(Unit):
     ) -> MergeFlowResult:
         """The lead's ReAct loop over a connected session (split out so the lifecycle stays in a
         clean ``try/finally`` in :meth:`drive_authoring`)."""
+        from auto_research.sandbox.opener import Opener
+
         base = self.tools
         roots = list(getattr(base, "roots", []) or []) + [session.worktree]
+        # Its reads answered inside a jail mounting those roots (step 3), closed with the session's loop.
+        opener = Opener.for_unit(read=roots, tmp=None, label="opener-drive-authoring")
         tools = ReadOnlyToolProvider(
             roots=roots,
             retrieval=getattr(base, "retrieval", None),
             web_source=getattr(base, "web_source", None),
             include_text_search=False,  # authoring steers code, not the papers KB
             authoring_session=session,
+            opener=opener,
         )
 
         # Seed the coder with the brief settled in decide_authoring, then steer it.
@@ -2579,10 +2590,13 @@ class AnalystLeadAgent(Unit):
         # submit. (This replaced an earlier code-level nudge loop, dropped per CLAUDE.md §1 once a
         # live run showed the lead submits on its own and the backstop never fired.)
         free = frozenset({SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, WAIT_FOR_REPLY_TOOL})
-        await self._react(
-            seed_messages=seed, tools=tools, action="drive_authoring",
-            cap=_react_loop_absolute_cap(), free_tools=free,
-        )
+        try:
+            await self._react(
+                seed_messages=seed, tools=tools, action="drive_authoring",
+                cap=_react_loop_absolute_cap(), free_tools=free,
+            )
+        finally:
+            opener.close()
 
         return _authoring_result(session, tool_spec)
 

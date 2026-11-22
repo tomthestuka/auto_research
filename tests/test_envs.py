@@ -17,6 +17,7 @@ from auto_research.env import analysis_environment
 from auto_research.sandbox.envs import Environment, External, fingerprint, fingerprint_and_lock, lock
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.toolkit import commit_root
+from tests.fixtures.reach import opener_for, own_folder
 
 
 def _prefix(root: Path) -> Path:
@@ -178,7 +179,8 @@ def test_a_worker_call_receipt_names_its_sandboxes_environment(tmp_path, monkeyp
     reg._loaded = True
     store = ReceiptStore(tmp_path / "receipts")
     store.default_env = "0" * 64  # the orchestrator's, for in-process calls
-    provider = SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0")
+    provider = SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0",
+                                   opener=opener_for(tmp_path))
     import re
 
     outcome = asyncio.run(provider.execute("t", {}))
@@ -259,7 +261,8 @@ def test_a_worker_call_whose_environment_cannot_be_fingerprinted_is_left_unstamp
     reg._loaded = True
     store = ReceiptStore(tmp_path / "receipts")
     store.default_env = "0" * 64
-    provider = SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0")
+    provider = SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0",
+                                   opener=opener_for(tmp_path))
     outcome = asyncio.run(provider.execute("t", {}))
     (handle,) = re.findall(r"\bw0:[a-z]\d+", outcome.text)
     assert store.get(handle).env is None
@@ -385,7 +388,8 @@ def _provider_with(tmp_path, environment, store=None):
     reg._tools = {"t": {"module": "m", "fn": "f", "description": "d",
                         "args_schema": {"type": "object", "properties": {}}}}
     reg._loaded = True
-    return SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0")
+    return SandboxToolProvider(reg, _Sandbox(), cwd=tmp_path, receipts=store, receipt_source="w0",
+                               opener=opener_for(tmp_path))
 
 
 def test_list_env_names_the_active_environment_and_shows_its_packages(tmp_path, monkeypatch):
@@ -461,7 +465,7 @@ def test_a_repl_restarts_before_a_call_when_its_environment_changed(tmp_path, mo
     ini = tmp_path / "activate.sh"
     ini.write_text("export AR_STATE=1\n")
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=ini)
-    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment, reach=own_folder(tmp_path / "w"))
 
     async def go():
         try:
@@ -500,7 +504,7 @@ def test_a_restart_that_fails_is_the_calls_error_not_a_crash(tmp_path, monkeypat
     ini = tmp_path / "activate.sh"
     ini.write_text("export AR_STATE=1\n")
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=ini)
-    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment, reach=own_folder(tmp_path / "w"))
 
     async def go():
         try:
@@ -527,7 +531,7 @@ def test_an_errored_activation_never_triggers_a_restart(tmp_path, monkeypatch):
     from auto_research.sandbox.persistent import PersistentSandbox
 
     environment = Environment(name="host", prefix=Path(sys.prefix), activate=tmp_path / "missing.sh")
-    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment)
+    sandbox = PersistentSandbox(commit_root(tmp_path / "tk"), tmp_path / "w", environment=environment, reach=own_folder(tmp_path / "w"))
     monkeypatch.setattr(envs, "_CACHE", {})
     assert sandbox._current_fingerprint() is None
 
@@ -709,7 +713,7 @@ def test_use_env_points_only_the_shell_at_another_environment(tmp_path, monkeypa
     registry._mcp_tools = {"mcp.builtin.bash_exec": "run a command"}
     sandbox = _Sandbox()
     provider = SandboxToolProvider(registry, sandbox, cwd=tmp_path, receipts=ReceiptStore(tmp_path / "r"),
-                                   receipt_source="w0")
+                                   receipt_source="w0", opener=opener_for(tmp_path))
     assert "use_env" in {d["name"] for d in provider.tool_definitions()}
 
     spoofed = asyncio.run(provider.execute("mcp_builtin_bash_exec", {"command": "true", "shell_env": "ar-look"}))
@@ -775,7 +779,7 @@ def test_a_pipeline_activation_never_runs_in_the_runtime(tmp_path, monkeypatch):
     registry = ToolkitRegistry(tmp_path / "toolkit")
     registry._loaded = True
     provider = SandboxToolProvider(registry, _Sandbox(), cwd=tmp_path, receipts=ReceiptStore(tmp_path / "r"),
-                                   receipt_source="w0")
+                                   receipt_source="w0", opener=opener_for(tmp_path))
     plain = asyncio.run(provider.execute("list_env", {}))
     detail = asyncio.run(provider.execute("list_env", {"env": "ar-look"}))
     assert not plain.is_error and not detail.is_error

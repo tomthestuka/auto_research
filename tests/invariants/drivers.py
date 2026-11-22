@@ -1110,8 +1110,7 @@ class Run:
         fixture.git(self.toolkit_root, "branch", TRUSTED_BRANCH)
         self.trusted_tip = fixture.git(self.toolkit_root, "rev-parse", TRUSTED_BRANCH).strip()
         config_dir = fixture.write_config(
-            self.tmp_path / "config", self.toolkit_root, analysis_prefix=prefix,
-            allow=(self.toolkit_root, run_dir(self.run_id).parent), **self.config,
+            self.tmp_path / "config", self.toolkit_root, analysis_prefix=prefix, **self.config,
         )
         _set_env(stack, CONFIG_DIR_ENV, str(config_dir))
         stack.callback(_clear_config_caches)

@@ -17,39 +17,58 @@ from auto_research.agents.react import (
 )
 from auto_research.agents.roles import ReviewerAgent
 from auto_research.models import ModelResponse, ToolCall
-from auto_research.sandbox.fs_guard import load_fs_allowlist
 from auto_research.schemas import HumanResponse, document_from_file
+from tests.fixtures.reach import close_openers, opener_for
+
+
+@pytest.fixture(autouse=True)
+def _openers_closed():
+    """Each provider's reads go through a real opener over the test's folder, closed after it."""
+    yield
+    close_openers()
 
 
 # ── filesystem jail for ReAct agents (todo #3 Stage C) ───────────────────────────
 
 
-def test_readonly_provider_denies_governance_files(tmp_path):
-    """Reviewer/lead can read source inside a root, but never governance files (§4)."""
-    (tmp_path / "CLAUDE.md").write_text("governance — off-limits")
+def test_readonly_provider_reads_its_reach_and_nothing_else(tmp_path):
+    """Reviewer/lead read through their opener: inside the reach every file reads, a toolkit's own
+    contract included (ruling 2026-11-18); this repository is in no reach (preflight
+    ``reach_excludes_repo``), so its governance files are refused (§4)."""
+    from auto_research.units.reach import repo_root
+
+    (tmp_path / "CLAUDE.md").write_text("the toolkit's contract\n")
     (tmp_path / "notes.py").write_text("x = 1\n")
-    p = ReadOnlyToolProvider(roots=[tmp_path])
-    assert asyncio.run(p.execute("read_file", {"path": str(tmp_path / "CLAUDE.md")})).is_error
-    assert asyncio.run(p.execute("read_file", {"path": str(tmp_path / "DOCS.md")})).is_error
-    assert not asyncio.run(p.execute("read_file", {"path": str(tmp_path / "notes.py")})).is_error
+    try:
+        p = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
+        for name in ("CLAUDE.md", "notes.py"):
+            assert not asyncio.run(p.execute("read_file", {"path": str(tmp_path / name)})).is_error
+        for path in (repo_root() / "CLAUDE.md", repo_root() / "src" / "auto_research" / "DOCS.md"):
+            out = asyncio.run(p.execute("read_file", {"path": str(path)}))
+            assert out.is_error and "not permitted" in out.text, out.text
+        # Without an opener nothing is readable.
+        out = asyncio.run(ReadOnlyToolProvider(roots=[tmp_path]).execute("read_file", {"path": str(tmp_path / "notes.py")}))
+        assert out.is_error and "not permitted" in out.text
+    finally:
+        close_openers()
 
 
 def test_worker_file_tools_deny_auto_research(tmp_path):
-    """The in-process file tools are the guard's own job, and it is the only thing doing it.
-
-    `read_file`/`list_dir` run inside the orchestrator, so no OS jail can reach them; this check is
-    all that stands between a role and the orchestration repo (§2/§4).
-    """
-    if not load_fs_allowlist():
-        pytest.skip("agent_fs_allow not configured — guard inactive")
+    """The worker's read_file is answered by its opener over its reach, which this repository is
+    never in: a path into it is refused, as is any read by a provider with no opener."""
+    from auto_research.units.reach import repo_root
 
     class _Reg:
         def kind_for_function(self, name):
             return f"mcp.builtin.{name}"
 
-    p = SandboxToolProvider(_Reg(), sandbox=None, cwd=tmp_path)  # guard denies before sandbox use
-    out = asyncio.run(p.execute("read_file", {"path": "/data/fzhou/auto_research/x.py"}))
-    assert out.is_error and "not permitted" in out.text
+    try:
+        for opener in (opener_for(tmp_path), None):
+            p = SandboxToolProvider(_Reg(), sandbox=None, cwd=tmp_path, opener=opener)
+            out = asyncio.run(p.execute("read_file", {"path": str(repo_root() / "src" / "auto_research" / "env.py")}))
+            assert out.is_error and "not permitted" in out.text
+    finally:
+        close_openers()
 
 
 def _names(provider):
@@ -58,7 +77,7 @@ def _names(provider):
 
 def test_kb_tools_scoped_together(tmp_path):
     """text_search + open_paper are gated together: reviewer has both; lead/co-lead neither."""
-    reviewer = ReadOnlyToolProvider(roots=[tmp_path])  # include_text_search default True
+    reviewer = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))  # include_text_search default True
     assert {"text_search", "open_paper"} <= _names(reviewer)
 
     lead = ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False)
@@ -71,7 +90,7 @@ def test_read_file_malformed_offset_is_a_tool_error_not_a_crash(tmp_path):
     review instead of letting the model correct its own slip."""
     f = tmp_path / "a.txt"
     f.write_text("line\n" * 5)
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
     out = asyncio.run(provider.execute("read_file", {"path": str(f), "offset": "150, "}))
     assert out.is_error
     assert "invalid argument" in out.text
@@ -80,7 +99,7 @@ def test_read_file_malformed_offset_is_a_tool_error_not_a_crash(tmp_path):
 def test_open_paper_attaches_pdf_and_records_path(tmp_path):
     pdf = tmp_path / "paper.pdf"
     pdf.write_bytes(b"%PDF-1.5\nbody")
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
 
     out = asyncio.run(provider.execute("open_paper", {"path": str(pdf)}))
 
@@ -91,7 +110,7 @@ def test_open_paper_attaches_pdf_and_records_path(tmp_path):
 
 
 def test_open_paper_rejects_out_of_root(tmp_path):
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
     out = asyncio.run(provider.execute("open_paper", {"path": "/etc/passwd"}))
     assert out.is_error
     assert provider.opened_paths == []
@@ -100,7 +119,7 @@ def test_open_paper_rejects_out_of_root(tmp_path):
 def test_open_paper_rejects_non_pdf(tmp_path):
     fake = tmp_path / "x.pdf"
     fake.write_bytes(b"not a pdf at all")
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
     out = asyncio.run(provider.execute("open_paper", {"path": str(fake)}))
     assert out.is_error
     assert provider.opened_paths == []
@@ -117,7 +136,7 @@ def test_open_paper_no_longer_caps_size_itself(tmp_path):
     """
     big = tmp_path / "huge.pdf"
     big.write_bytes(b"%PDF-1.5\n" + b"0" * (9 * 1024 * 1024))
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
 
     out = asyncio.run(provider.execute("open_paper", {"path": str(big)}))
 
@@ -261,7 +280,7 @@ def test_web_search_exposed_only_with_web_source(tmp_path):
     """web_search appears on a provider exactly when a web_source is attached."""
     # ReadOnly (reviewer/lead): present with a source, absent without.
     assert "web_search" in _names(ReadOnlyToolProvider(roots=[tmp_path], web_source=_FakeWeb()))
-    assert "web_search" not in _names(ReadOnlyToolProvider(roots=[tmp_path]))
+    assert "web_search" not in _names(ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path)))
     # Sandbox (worker): same gating.
     with_src = SandboxToolProvider(_RegDefs(), sandbox=None, cwd=tmp_path, web_source=_FakeWeb())
     without = SandboxToolProvider(_RegDefs(), sandbox=None, cwd=tmp_path)
@@ -368,7 +387,7 @@ def test_read_lines_full_coverage_by_paging(tmp_path):
 
 def test_read_file_tool_exposes_offset_limit(tmp_path):
     p = _write_numbered(tmp_path, 10)
-    prov = ReadOnlyToolProvider(roots=[tmp_path])
+    prov = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
     rf = next(d for d in prov.tool_definitions() if d["name"] == "read_file")
     assert {"offset", "limit"} <= set(rf["input_schema"]["properties"])
     out = asyncio.run(prov.execute("read_file", {"path": str(p), "offset": 8, "limit": 5}))
@@ -439,7 +458,7 @@ def test_web_fetch_guards_and_degrades():
 def test_web_fetch_exposed_only_with_web_source(tmp_path):
     web = _FetchWeb()
     assert WEB_FETCH_TOOL in _names(ReadOnlyToolProvider(roots=[tmp_path], web_source=web))
-    assert WEB_FETCH_TOOL not in _names(ReadOnlyToolProvider(roots=[tmp_path]))
+    assert WEB_FETCH_TOOL not in _names(ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path)))
     with_src = SandboxToolProvider(_RegDefs(), sandbox=None, cwd=tmp_path, web_source=web)
     assert {WEB_SEARCH_TOOL, WEB_FETCH_TOOL} <= _names(with_src)
 
@@ -532,7 +551,7 @@ def _review(approved, *, issues=None, rationale="r", commit_summary="add my_tool
 
 
 def test_authoring_tools_masked_without_session(tmp_path):
-    p = ReadOnlyToolProvider(roots=[tmp_path])
+    p = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
     names = [d["name"] for d in p.tool_definitions()]
     assert SUBMIT_TOOL not in names
     # dispatch is denied too, not just hidden

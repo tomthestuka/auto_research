@@ -283,8 +283,11 @@ before any model call).
   accepted and read by the exit rules with no loop object, T1); the report tools (failing closed without a validator; text
   copies for `read_file`); the quick channel (`message`, `view_receipt`, `wait_for_reply`, `list_peers`; inbox texts
   name sender, receipts and reply address; coder-event and parent-notice hooks); the tool-boundary wrapper (validate →
-  pin and bracket → run → mint), written against (tool, arguments, scope, call id) so step 3 can host it in an SDK's
-  tool handler.
+  pin and bracket → run → mint), hosted behind the door (`guard/server.py`, TS): every call into a unit's own tools
+  passes one `Door` per turn (nothing after an accepted `turn_end`, a `turn_end` refused while another call runs, the
+  call's record on its ledger line under the runtime's call id, the channel rules, the harness's answers), served
+  in-process (`DoorHook`), as the claude-agent-sdk's in-process MCP server, or as Streamable-HTTP MCP behind a bearer
+  token (openai-codex); results' media pass the sanitiser and the adapters' media checks.
 - `units/` — `Unit` (definition + harness + guard) and the loader; the four role classes are thin subclasses holding
   their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
   names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
@@ -309,11 +312,17 @@ store per test run (`store/ci.py`), seeded with the brief's validation records, 
 records and a final sweep failing any write outside a call. A fault outside the change is `infrastructure`; one likely
 to pass costs no submission (up to three).
 
-**Sandbox and reach.** One allow-list (`agent_fs_allow`, `agent_fs_readonly`); a `bwrap` jail **on unconditionally**
+**Sandbox and reach.** Each unit's reach (place names resolved per instance; `agent_fs_readonly` is the `software`
+place); every in-process read for a unit (`read_file`, `list_dir`, input hashing, product reachability) is answered
+inside its jail by its opener (L1d; `PathGuard` and `agent_fs_allow` retired); a `bwrap` jail **on unconditionally**
 (ruling 2026-11-09) for the REPL, shell, author harnesses, environment builds and the network-denied CI run; `.git`
 read-only for the coder; an SDK process (an author harness; the SDK units next) keeps only its pass-list
 (`agent_env_names`: identity, locale, proxy, CA bundles, `PATH`, `HOME`, `SHELL`, the member's key and base URL, the
-harness switches, what the runtime sets for it), every other `.env` key unset before `bwrap` runs (L1e); no toolkit code in the orchestrator (manifests read as data). Every jailed process starts
+harness switches, what the runtime sets for it), every other `.env` key unset before `bwrap` runs (L1e); per unit (L1c) a unit's opener, REPLs and shell run over its resolved reach and share
+one private `/tmp` (fresh at the unit's start, read-only to the opener; store keys and bytecode fallbacks in each
+process's own home), one shell server per executing unit, and the opener (`sandbox/opener.py`, host `/usr/bin/python3
+-I -S`, no network, empty environment) answers in-process reads inside the unit's reach only, handing back a descriptor;
+the runtime makes the reach folders it owns before a unit's processes start; no toolkit code in the orchestrator (manifests read as data). Every jailed process starts
 through one launcher (`jail.command`/`jail.launcher`, L1b); REPL and shell share `jail.unit_policy` (toolkit read-only,
 private `/tmp`, no API credentials); a unit's store keys reach only its
 REPL; no jail mounts a store; no admin secret reaches a model's process; jailed Python reads a read-only bytecode cache
@@ -403,8 +412,12 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
   coding pipeline, caps; spawn grants at step 5.
 - **`auto_research` goes through the same door:** the guard leaves the harness's hooks and sits behind the door, so one
   oracle (`tests/invariants`) judges every runtime by its output; the harness stays guard-free (§8).
-- **As built today (after step 1):** the guard sits on the harness's hooks (`wrap_tool`, `on_stop`, `on_end`,
-  `inject`) and only `auto_research` runs a unit; the door, the driver and the SDK runtimes are step 3.
+- **As built (step 3, 2026-11-22):** every unit's calls pass its door (`guard/server.py`; our loop through `DoorHook`,
+  writing its own lines); a driver per unit (`units/runtime.py`: `LoopDriver` for `auto_research`, `SessionDriver` for a
+  registered SDK runtime, one session per fresh turn, kept only when filed) owns the lifecycle, with the shared end
+  records in `harness/loop.py` `TurnRun` and the SDK turn in `harness/driven.py` (interrupt at acceptance; a request after
+  it recorded as `after_accept` only; a steer no request read handed back, a pointer only within its own session); the
+  SDK adapters (AC, AO) register next, until then a unit naming an SDK is refused at launch.
 
 ```
                  task (input: receipt)    nudges    peer reports (+ receipt closure)
@@ -635,7 +648,7 @@ state under the data dir).
 | input checks in `SandboxToolProvider` and the media guard | the unit's input validator | **built** (step 1: `guard/`, the sanitiser) |
 | the three tool providers | tool sets composed per definition | step 1 configures them per definition; composition step 3 |
 | one toolkit contract | toolkits per unit; producer = toolkit + commit | step 2 |
-| global allow-list; `PersistentSandbox` for workers only | reach and execution per unit, one launcher | step 3 |
+| global allow-list; `PersistentSandbox` for workers only | reach and execution per unit, one launcher | step 3: reach, launcher, per-unit processes, opener and readers built (L1a–L1d); `PathGuard` and `agent_fs_allow` retired |
 | the guard on our loop's hooks; one runtime | the guard behind one door, a driver outside the agent; three runtimes | step 3 |
 | one human analysis environment (F18) | toolkit-defined, pipeline-built, per call, fingerprinted | **done** (step 4) |
 | `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | step 6 |
@@ -664,10 +677,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   allows `mcp<3`), then the `mcp` 2.x migration of `sandbox/mcp_client.py` and the builtin server; recheck docling's
   `huggingface_hub<2` / `typer<0.28` caps. Today's pins (`mcp<2`, …) are forced only by today's dependencies.
 - **Step 3:** per-seat credentials are built for the coder (L1e, `sandbox/agent_env.agent_env_names`); the SDK units
-  reuse it (AC/AO); the worker's jail exposes a toolkit's `CLAUDE.md`/`AGENTS.md`, as intended; a
-  call's `call_context`/`call_id` reach the ledger only through the `ReceiptLedger` `wrap_tool` hook (an MCP-handler host
-  needs a ledger sink in the guard's scope); `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the
-  guard loads alone); `ReadOnlyToolProvider.for_turn` builds a `PathGuard` per turn; a toolkit tool's read-only flag
+  reuse it (AC/AO); the worker's jail exposes a toolkit's `CLAUDE.md`/`AGENTS.md`, as intended; `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the
+  guard loads alone); a toolkit tool's read-only flag
   waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without `tool_result` (latent
   until a production tool is `read_only`).
 - **Step 6:** the lead's pipeline target becomes expressible at step 3 (`coding_pipeline: <toolkit>`, ruling
@@ -827,6 +838,10 @@ when closed.
   (preflight `toolkit_branch_clean`).
 
 **Units and context**
+- **SDK unit's kept turn across a process restart** (step 3, first cut, ruling 2026-11-22): a run resumed in a new
+  process drops an SDK unit's kept turn (its session lived in the dead process); the graph re-runs the node as a fresh
+  turn. A later cut resumes the session (claude-agent-sdk `resume=<session id>`, openai-codex `thread/resume` on a
+  non-ephemeral thread), both needing the session id on the ledger at turn start.
 - **Human words across compaction:** the fork reads the live conversation as it is; code writes the human's texts into
   the record word for word, tagged direction, never receipts, and restates them after every cut (C4, polevo-20261104: a
   cut paraphrased three rulings into their reverse); provider compaction is off.
@@ -864,11 +879,19 @@ when closed.
   is unprobed (`UNVERIFIED_PAIRINGS`; only a pay-as-you-go `sk-ws-` key on `dashscope-intl`, Coding Plan keys speak Chat
   Completions only; `tmp_scripts/check_qwen_entitlement.py`); Claude SDK built-ins escape `--allowedTools` [F12]; `.git`
   hooks run on the host at `approve_edit` (a human's would run).
+- **Door (TS):** an SDK adapter supplies the runtime's call ids (else a minted id, marked on the line); the openai-codex
+  door server's tool timeout must exceed the longest door call (`wait_for_reply` bounded below it); MCP results carry no
+  PDF (a document goes as its local parse).
+- **Opener:** one stuck in a hung mount cannot be reaped (abandoned after 10 s, one process per timeout); `read_file`
+  answers only the unit's reach, while its REPL and shell also mount environment prefixes, built `ar-*` environments,
+  the bytecode cache and `authoring/` ([F35] holds inside the reach).
 - **Launcher:** the MCP stdio client adds its default variables (`LOGNAME`, `SHELL`, `TERM`, `USER`) to the shell
   server's environment; a `*_FALLBACK` key fails over only for Anthropic and OpenAI members (a DeepSeek, Z.AI or
   DashScope coder with only its fallback set starts keyless).
-- **`PathGuard`** refuses a toolkit's own contract though readable by ruling (2026-11-18); retires at step 3 (strict
-  xfail); toolkit-tool path arguments are not allow-listed; this repository is mounted in no jail.
+- **`agent_fs_allow`** is read by nothing since step 3 (L1d); the frozen installer (`setup.py`) still writes it and parked
+  `science_bench` still sets it per trial; an extra root goes in `agent_fs_readonly`. A worker's `read_file` description
+  still sends `/tmp` reads to `bash_exec` (kept for definition parity) though `read_file` reads the unit's `/tmp`;
+  toolkit-tool path arguments are checked only by the jail; this repository is in no reach.
 - **`_reset_direct_tree` is best-effort** (C2b/C2c): failure recorded, patch saved, lead told; a failed close retried at
   teardown; a hard kill can leave a commit on a clean tree (bounded at 30 s).
 - **Gate** (B3, G4): output classes (declared product, store records, scratch, else `unclassified`); the coder's `run_ci`

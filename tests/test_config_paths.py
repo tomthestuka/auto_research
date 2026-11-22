@@ -86,7 +86,7 @@ def test_a_user_path_is_expanded(monkeypatch):
 # One test per reader, because the failure mode is a reader nobody remembered, and that is not
 # observable from the outside: the run simply uses the wrong configuration and looks fine.
 
-_ORCH = "runtime_dir: /tmp/elsewhere-runtime\ntoolkits:\n  - {name: research_toolkit, root: /tmp/elsewhere-toolkit, template_package: demo_utils, authoring_branch: ai, default_env: analysis}\nmax_iterations: 7\nreact_loop_cap: 11\nprovider_retry_max: 2\nhuman_channel: none\ngate_test_timeout_s: 42\ntool_author_cap: 9\nagent_fs_allow:\n  - /tmp/elsewhere-toolkit\n"
+_ORCH = "runtime_dir: /tmp/elsewhere-runtime\ntoolkits:\n  - {name: research_toolkit, root: /tmp/elsewhere-toolkit, template_package: demo_utils, authoring_branch: ai, default_env: analysis}\nmax_iterations: 7\nreact_loop_cap: 11\nprovider_retry_max: 2\nhuman_channel: none\ngate_test_timeout_s: 42\ntool_author_cap: 9\n"
 
 
 def _write_orchestration(directory: Path) -> None:
@@ -108,15 +108,6 @@ def test_env_paths_read_it(elsewhere, monkeypatch):
     assert env.runtime_data_dir() == Path("/tmp/elsewhere-runtime")
     assert env.toolkit_root() == Path("/tmp/elsewhere-toolkit")
     assert env.provider_retry_policy().max_retries == 2
-
-
-def test_the_filesystem_allow_list_reads_it(elsewhere):
-    """It names the private roots a differently-configured run must be allowed to touch, so a
-    reader that missed the override would deny the very paths the run was given."""
-    from auto_research.sandbox.fs_guard import load_fs_allowlist
-
-    _write_orchestration(elsewhere)
-    assert load_fs_allowlist() == [Path("/tmp/elsewhere-toolkit")]
 
 
 def test_the_react_caps_read_it(elsewhere):

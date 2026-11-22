@@ -66,7 +66,7 @@ def make_store(tmp_path, monkeypatch):
                  "socket_dir": str(sockets), "ports": {"s3": s3, "iam": iam, "catalog": catalog},
                  "buckets": ["ixpe", "nicer"], "admin_env": ADMIN, **fields}
         (config / "orchestration.yaml").write_text(yaml.safe_dump(
-            {"stores": [entry], "agent_fs_allow": [str(tmp_path / "work")], **(extra_config or {})}))
+            {"stores": [entry], **(extra_config or {})}))
         store_config.reset()
         store = store_config.store()
         made.append(store)
@@ -397,7 +397,7 @@ def test_each_preflight_item_refuses_with_a_precise_message(make_store, monkeypa
     assert "state_dir" in message and "socket_dir" not in message
     assert "not started, store_config refuses it" in _check("store_servers")
 
-    make_store(extra_config={"agent_fs_allow": [str(store.socket_dir)]}, socket_dir=str(store.socket_dir),
+    make_store(extra_config={"agent_fs_readonly": [str(store.socket_dir)]}, socket_dir=str(store.socket_dir),
                ports=store.ports.model_dump())
     assert f"socket_dir {store.socket_dir} meets the jail mount(s)" in _check("store_config")
 

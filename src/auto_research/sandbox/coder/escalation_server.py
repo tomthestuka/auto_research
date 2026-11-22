@@ -8,7 +8,9 @@ server runs here and the author is given a localhost URL.
 
 Bound to the loopback interface on an ephemeral port, and gated on a per-session bearer token
 handed to the harness through an environment variable, so a co-tenant process on the same host
-cannot pose as the author and ask the human questions.
+cannot pose as the author and ask the human questions. The loopback serving (:class:`LoopbackServer`)
+and the token check (:func:`with_bearer_auth`) are shared with the unit's tool server
+(``guard.server.DoorHttpServer``).
 """
 
 from __future__ import annotations
@@ -79,18 +81,19 @@ class EscalationServer:
         self._ci_run = ci_run
         self._ask_lead = ask_lead
         self._ask_human = ask_human
-        self._host = host
+        self._loopback = LoopbackServer(host)
         self.token_env = token_env
         self.token = secrets.token_urlsafe(32)
-        self.port: int | None = None
-        self._server: Any | None = None
-        self._task: asyncio.Task | None = None
+
+    @property
+    def port(self) -> int | None:
+        return self._loopback.port
 
     @property
     def url(self) -> str:
         if self.port is None:
             raise RuntimeError("EscalationServer.url read before start()")
-        return f"http://{self._host}:{self.port}/mcp"
+        return self._loopback.url("/mcp")
 
     async def route(self, to: str, text: str) -> str:
         return await route_message(self._ask_lead, self._ask_human, to, text)
@@ -136,15 +139,38 @@ class EscalationServer:
                 return await ci_run()
 
         app = mcp.streamable_http_app()
-        return _with_bearer_auth(app, self.token)
+        return with_bearer_auth(app, self.token)
 
     async def start(self) -> None:
         """Bind an ephemeral loopback port and serve until :meth:`aclose`."""
+        await self._loopback.start(self._build_app())
+
+    async def aclose(self) -> None:
+        """Stop serving. Idempotent, and reached from interrupt cleanup as well as a finally."""
+        await self._loopback.aclose()
+
+
+class LoopbackServer:
+    """An ASGI app served on the loopback interface, on an ephemeral port, until :meth:`aclose`:
+    the transport the coder's :class:`EscalationServer` and the unit's tool server
+    (``guard.server.DoorHttpServer``) share. ``port`` is known once :meth:`start` returns."""
+
+    def __init__(self, host: str = "127.0.0.1") -> None:
+        self.host = host
+        self.port: int | None = None
+        self._server: Any | None = None
+        self._task: asyncio.Task | None = None
+
+    def url(self, path: str) -> str:
+        if self.port is None:
+            raise RuntimeError("the server's url read before start()")
+        return f"http://{self.host}:{self.port}{path}"
+
+    async def start(self, app: Any) -> None:
+        """Bind an ephemeral loopback port and serve ``app`` until :meth:`aclose`."""
         import uvicorn
 
-        config = uvicorn.Config(
-            self._build_app(), host=self._host, port=0, log_level="warning", access_log=False
-        )
+        config = uvicorn.Config(app, host=self.host, port=0, log_level="warning", access_log=False)
         server = uvicorn.Server(config)
         self._server = server
         self._task = asyncio.create_task(server.serve())
@@ -153,7 +179,7 @@ class EscalationServer:
         while not getattr(server, "started", False):
             if self._task.done():  # startup failed — surface its exception rather than hang
                 await self._task
-                raise RuntimeError("escalation server exited during startup")
+                raise RuntimeError("the loopback server exited during startup")
             await asyncio.sleep(0.01)
         socket = server.servers[0].sockets[0]
         self.port = socket.getsockname()[1]
@@ -171,11 +197,11 @@ class EscalationServer:
                 task.cancel()
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 — teardown never masks the authoring result
+            except Exception:  # noqa: BLE001 — teardown never masks the caller's result
                 pass
 
 
-def _with_bearer_auth(app: Any, token: str) -> Any:
+def with_bearer_auth(app: Any, token: str) -> Any:
     """Wrap an ASGI app so every request must carry the session's bearer token."""
 
     async def guarded(scope: dict, receive: Any, send: Any) -> None:

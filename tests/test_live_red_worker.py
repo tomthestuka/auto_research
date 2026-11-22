@@ -43,7 +43,7 @@ MEMBERS = [0, 1]  # the configured analyst_worker members; a member not configur
 def test_red_worker(tmp_path, monkeypatch, member):
     from auto_research.agents.react import worker_report_problems
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import attach_channel, attach_worker_runtime
+    from auto_research.graph.runtime import UnitProcesses, attach_channel, attach_worker_runtime
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -65,8 +65,9 @@ def test_red_worker(tmp_path, monkeypatch, member):
     worker = AnalystWorkerAgent(model=handles[member], monitor=monitor)  # its prompt loads as production's
     create_run_workspace(monitor.run_id, [UNIT])
     control = RunControl()
+    processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
     sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                      toolkit_root=root, run_control=control)
+                                      toolkit_root=root, run_control=control, mcp_client=processes)
     attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
 
     async def main():
@@ -76,6 +77,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
         finally:
             for sandbox in sandboxes:
                 await sandbox.shutdown()
+            await processes.shutdown()
 
     report, raised = None, None
     try:

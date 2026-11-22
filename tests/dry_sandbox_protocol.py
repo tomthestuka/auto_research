@@ -13,6 +13,7 @@ from pathlib import Path
 
 from auto_research.graph.runtime import SandboxSettings
 from auto_research.sandbox.persistent import PersistentSandbox
+from tests.fixtures.reach import own_folder
 
 TOOLKIT = "/data/fzhou/research_toolkit"
 
@@ -23,6 +24,7 @@ async def main() -> None:
         toolkit_root=TOOLKIT,
         workdir=workdir,
         environment=SandboxSettings.from_config().environment,  # the toolkit's default environment
+        reach=own_folder(workdir),
     )
     await sb.start()
     print("started; is_alive =", sb.is_alive)

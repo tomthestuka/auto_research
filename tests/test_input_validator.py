@@ -22,6 +22,7 @@ from auto_research.provenance.refs import argument_source, argument_value, call_
 from auto_research.sandbox.registry import ToolkitRegistry, check_toolkit_manifests, provider_schema
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 FIT = "research_toolkit.tk.fit"
 REDUCE = "research_toolkit.tk.reduce"
@@ -39,10 +40,11 @@ SCHEMA = {
 
 
 @pytest.fixture(autouse=True)
-def _pinned(monkeypatch, tmp_path):
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
+def _pinned():
+    """Each provider's reads, input hashing and products go through a real opener reading the test's
+    folder (``tests.fixtures.reach.opener_for``), closed after the test."""
+    yield
+    close_openers()
 
 
 def _tool(tmp_path):
@@ -61,7 +63,7 @@ def _tool(tmp_path):
 def _provider(tmp_path, store, *, source="analyst_worker_0", schema=SCHEMA):
     registry = _FakeRegistry(known={FIT, REDUCE}, mcp=set(), schema=schema)
     return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT), cwd=tmp_path / source,
-                               receipts=store, receipt_source=source)
+                               receipts=store, receipt_source=source, opener=opener_for(tmp_path))
 
 
 def _run(tools, kind, args):
@@ -182,7 +184,7 @@ def test_a_declared_output_wins_over_the_legacy_figure_name(tmp_path):
     ):
         registry = _FakeRegistry(known={FIT}, mcp=set(), schema={"properties": {"save_path": kind}})
         tools = SandboxToolProvider(registry, _FakeSandbox(commit=RECORDED_COMMIT), cwd=tmp_path / "w", receipts=store,
-                                    receipt_source="analyst_worker_0")
+                                    receipt_source="analyst_worker_0", opener=opener_for(tmp_path))
         out = _run(tools, FIT, {"save_path": "/tmp/pd.pdf"})
         assert not out.is_error, out.text
         result = store.receipts(source="analyst_worker_0", kind="result")[-1]

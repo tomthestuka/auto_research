@@ -107,7 +107,7 @@ toolkit contract, so check the `toolkits:` block it writes by hand (`config/DOCS
 2. `cp config/orchestration.yaml.example config/orchestration.yaml` and edit it: `runtime_dir`, the
    toolkit contract (`toolkits:`: `name`, `root`, `package_glob`, `template_package`,
    `authoring_branch`, `default_env`, `test_classes`), `human_envs`, `env_externals`, `test_data`,
-   `stores:`, and the allow-list `agent_fs_allow`.
+   `stores:`, and `agent_fs_readonly` (the analysis software a unit's reach names `software`).
 3. **The toolkit**: clone `research_toolkit` beside this repo, check out its authoring branch (`ai`),
    and give the checkout a git `user.name` / `user.email`. Packages name their environment in
    `tool_config.yaml`; definitions live under the toolkit's `envs/` and are built by the runtime,
@@ -241,7 +241,7 @@ pytest tests/test_live_read_file.py --live \
 | `.env` | API keys, never committed (`cp .env.example .env`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `ADS_DEV_KEY`, `TAVILY_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance); the store's admin secrets; optional LangSmith; the human-channel connector's tokens (Telegram `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`). |
 | `config/models.yaml` | Role → model members (OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba). Defaults: reviewer Claude Fable 5 + GPT-5.6 Sol; analyst lead Claude Opus 5; workers Claude Sonnet 5 + GPT-5.6 Terra; librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex; co-lead GPT-5.6 Sol (another vendor than the coder's, checked at launch); status monitor GPT-5.6 Luna. No model identifier is in code. |
 | `config/model_capabilities.yaml` | What each model takes (images, PDFs), from each vendor's model page; the launch ends with one paid probe per chat member (`member_media`). |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_allow`, compaction keys, `tool_search_enabled`, `report_formats`, the human channel, provider retry policy. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction keys, `tool_search_enabled`, `report_formats`, the human channel, provider retry policy. |
 | `config/units/<name>.yaml` | One unit definition per graph role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`). |
 | `config/code_gate.yaml` | The CI pipeline's no-fabrication scan lists (hard-fail vs finding tier). |
 | `prompts/` | The only text a runtime model sees as its system prompt; `conventions.md` precedes every unit's own file. |

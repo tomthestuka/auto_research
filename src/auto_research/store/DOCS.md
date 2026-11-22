@@ -55,8 +55,9 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   removing one on each folder's own inode. The IAM socket path is at most 107 bytes and absolute (probe:
   a relative one breaks start-up, the gateway chdir's to its root); `socket_dir` is mode 0700, outside
   the temp root (a jail may bind host `/tmp`) and outside every jail mount (an abstract socket would be
-  reachable from a net-sharing jail). No folder a jail may bind (`agent_fs_allow`, `agent_fs_readonly`,
-  `test_data`, toolkit roots, `human_envs`, `env_externals` roots, the runtime dir) meets `root`,
+  reachable from a net-sharing jail). No folder a jail may bind (every folder a unit's reach may name,
+  `units.reach.standing_roots`: the runs folder, the papers, the software; the toolkit roots;
+  `test_data`, `human_envs`, `env_externals` roots, the runtime dir) meets `root`,
   `state_dir` or `socket_dir` (`store_config`; `store_servers` starts no store it refuses): tools reach
   the store through S3 only. Folders are compared after resolving symlinks.
 - **Revocation lag 0** (`--iam-standalone-policy-cache-ttl 0`, probe P5): a key or policy change applies
@@ -754,7 +755,9 @@ produce --unit U --env E [--readonly DIR ...] [--timeout S] -- COMMAND ...
 - **A producer job** is how a run runs a toolkit tool, for a command the human names (S11: the migration
   driver running `heasarc_utils.acquire` with its download replaced by a copy of the old tree). Its keys
   live for the job: revoked at its end, on its timeout, an exception, and SIGTERM or SIGHUP to the CLI.
-  A `--readonly` folder that meets a folder the jail binds writable (`agent_fs_allow`) is refused.
+  Its jail (the probe policy, step 3 L1c) reads every configured root, the runs folder too, and writes
+  none of them (only its own home and `/tmp`), so every `--readonly` folder stays read-only and a worker's
+  output under the runs folder can be produced from.
 - Interfaces (`store/ingest.py`): `TOOL = "auto_research.store.ingest"`, `ALGORITHM_VERSION = "1"`,
   `PROVENANCE = "human-ingest"`, `SHORT_HASH = 8`, `SINGLE_PUT_MAX` (5 GiB), `PART_SIZE` (256 MiB),
   `RESERVED_SETTINGS`, `READ_TIMEOUT_S` (3600); `client(store)`; `IngestError`; `IngestProduct(bucket, kind,
@@ -893,3 +896,8 @@ current behaviour; this list keeps each one-line.
   `extra="forbid"`); `RunKeys.issue` takes the role.
 - 2026-11-22 — Phase 3 step 3 (L1b): the admin-secret entry names `jail.launcher` (drops each) and
   `jail.command` (refuses one), replacing `jail.write_launcher`.
+- 2026-11-22 — Step 3 L1c: `produce` no longer refuses a `--readonly` folder inside a configured root: the
+  job's jail writes none of them (it reads the runs folder too).
+- 2026-11-22 — Step 3 L1d: `health._jail_mounts` reads the place resolver (`units.reach.standing_roots`:
+  runs, papers, software) in place of `agent_fs_allow`; the papers folder is now among them (the
+  reviewer's and the lead's openers bind it).

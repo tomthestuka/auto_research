@@ -131,7 +131,9 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   id and the time from the call, `mime_type` from the file name). `receipt_call` mints each as a
   `data` receipt over the file's own bytes when it is a file inside the call's products folder
   (and a returned figure the same way: ruling 2026-11-04, figures are opt-in artifacts),
-  reached through no link, in the allow-list, within `_MAX_PRODUCTS` (20); the folder is anchored
+  reached through no link, answered by the unit's opener as a regular file that is not itself a link
+  (`capture._reachable(opener)`, step 3; without an opener nothing is minted), within `_MAX_PRODUCTS`
+  (20); the folder is anchored
   below the unit's working folder as the runtime made it (a folder the tool replaced by a link is
   not followed), the declared path must resolve to exactly its place there (a `..` is read after
   the link it follows, as the kernel does), and the receipt names that resolved file. Residual: a
@@ -143,6 +145,25 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   absolute path printed in its output) is gone, so a parameter file or a cache is scratch, never a
   receipt, and a store write is named on the result receipt's `writes` from the store's own records. A declared product passes to a later call as
   `{"$ref": "<handle>"}` (`refs.resolve_one`, unchanged).
+- **Inputs are hashed in the unit's own view** (step 3, L1d): `inputs_before` asks the unit's opener
+  (`sandbox.opener`) for every path a call names; the receipt names the path as the unit spells it
+  (`/tmp/x` is the unit's own `/tmp`, [F29]) and hashes the bytes the runtime read from the
+  descriptor the opener handed back. The run's one input cache is keyed by the unit's view too (the
+  opener's `/tmp`), so two units' `/tmp/x` of one size and mtime are hashed apart (L1d review F1). A
+  path the opener answers as absent, as neither file nor folder, or as too large to list is no input
+  (as before); a path it could not answer (it timed out or died) is named on the call and marks its
+  receipts `unverified` (`CallInputs.unhashed`), never dropped silently. A minting provider without
+  an opener is refused at construction (`agents.react.SandboxToolProvider`).
+  **Ruled diff** (L1d, "the opener answers only the reach"): a folder input's listing leaves out a
+  link that resolves outside the unit's reach (the host listing followed it), so such a folder hashes
+  differently from its pre-L1d receipt; every other tree hashes as `store._listing` does
+  (`tests/test_opener_receipts.py`).
+  **Residuals:** a file rewritten in the same mtime tick (~4 ms here) at the same size reuses the
+  stale hash within one unit (pre-existing); a product is found reachable by the opener's `stat`
+  and then hashed by the runtime from the host path (a process swapping the file in between is not
+  caught; a link is, by `_product_problem`'s host resolve); inputs only the REPL mounts (an
+  environment's prefix, the bytecode cache) are not hashed; `open_paper` hashes through the opener
+  but `document_from_file` stats on the host.
 - **Every number is its own citation** (user ruling 2026-11-03, one citing syntax, replacing the
   2026-09-24 *scoped grounding* under which a `[src:r12]` let any number its receipts held stand
   beside it). Citations are `{{src:r12}}` (a whole receipt), `{{src:r12#/p}}` (a returned value;
@@ -199,11 +220,13 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   subset of receipts in any order. `calls.FIGURE_PATH_ARGS`.
 - `ScopedLookup(store, *, own_source, admitted=())` — what one agent may cite: its own receipts
   (live) plus admitted handles and their ancestors; `.admit(handles)`, `.handles()`.
-- `capture.inputs_before(store, args, *, cwd, skip_keys) -> CallInputs` (the files and folders the
-  arguments name) and
+- `capture.inputs_before(store, args, *, cwd, skip_keys, opener=None) -> CallInputs` (the files and
+  folders the arguments name that the unit's `opener` answers, hashed in its view and named in its
+  spelling: `/tmp/x` is the unit's own `/tmp` [F29]; without an opener, none) and
   `capture.receipt_call(store, *, source, produced_by, args, text, failed, state, figures, cwd,
   toolkit_root, kind, fields, parents=(), returned=None, call_id=None, products=(), products_dir=None,
-  reads=(), writes=(), flags=()) -> CallReceipts` (`reads`/`writes`/`flags`: a `store.records.CallIO`'s) — one tool call to receipts (`products` minted as above, inside `products_dir`); `call_id` is the id the caller allocated before the call ran (it names the
+  reads=(), writes=(), flags=(), opener=None) -> CallReceipts` (`opener`: the unit's, for the products'
+  and figures' reachability) (`reads`/`writes`/`flags`: a `store.records.CallIO`'s) — one tool call to receipts (`products` minted as above, inside `products_dir`); `call_id` is the id the caller allocated before the call ran (it names the
   call's products folder), a fresh one otherwise; `parents`
   (the call's `$ref` receipts) go on every receipt it mints; `.header()` is the line the model sees
   (`[receipt h] ← parents`). Every receipt of a toolkit producer records its toolkit
@@ -247,8 +270,10 @@ report renderer.
   the caller's own marks; `writes=` passes through `fields`) — exactly one of
   `data` (stored as a blob) / `path` (hashed in place). `fields` carries the kind-specific receipt
   fields (`caption`, `mime_type`, `title`, `ids`, `source_sha256`, `parser`, `commit_sha`).
-- `ReceiptStore.hash_input(path) -> InputFile` — cached per (path, size, mtime); links `receipt`
-  when the bytes match an in-run receipt.
+- `ReceiptStore.hash_input(path, opener=None) -> InputFile` — cached per (path, size, mtime); links
+  `receipt` when the bytes match an in-run receipt. With `opener` (every unit call, step 3) the path is
+  stat'ed, listed (`Opener.listing`) or read (from the descriptor it hands back) in the unit's own view
+  and named as that view spells it; a FIFO or device raises `OSError`; without one, on the host.
 - `ReceiptStore.object_writer(store, bucket, key, version_id) -> Receipt | None` — the result receipt
   whose call wrote that object version (`Receipt.writes`, delete markers excepted), indexed on replay.
 - `ReceiptStore.text(handle) -> str | None` — the text a quote is checked against (result, web,
@@ -366,3 +391,11 @@ Rulings in force:
   `unverified`; `toolkit_commit` accepts SHA-256 object names (main's ruling: close every commit gap
   at its root, then require the commit).
 - 2026-11-22 — S2 review fixes: documented that `Receipt.toolkit` decides no evidence status (resume check and display only).
+- 2026-11-22 — Step 3 L1d: input hashing and the products-reachability check go through the unit's
+  opener (`inputs_before(opener=)`, `receipt_call(opener=)`, `ReceiptStore.hash_input(path, opener)`);
+  `capture._allow_listed` and `_stat` replaced by `_reachable(opener)` (regular, not a link, inside
+  the reach; nothing without an opener); receipts spell `/tmp` paths as the unit's jail does [F29].
+- 2026-11-22 — L1d review fixes: the input cache keyed by the unit's view (F1); an input the opener
+  could not answer marks the call `unverified` with a note (`CallInputs.unhashed`, F8); the product
+  note reads "could not be read inside your reach"; the listing change for a link leaving the reach
+  recorded as a ruled diff (F4); residuals recorded.

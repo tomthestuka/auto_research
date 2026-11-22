@@ -11,8 +11,11 @@ reviewer/lead read-only tools and the librarian's sources are added alongside.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
+import io
 import json
+import os
 import subprocess
 from functools import partial
 import re
@@ -43,7 +46,6 @@ from auto_research.agents.report_edit import (
 )
 from auto_research.provenance import check_report_fields
 from auto_research.env import coder_wait_limits_s, tool_search_config
-from auto_research.sandbox.fs_guard import GOVERNANCE_BASENAMES, PathGuard
 
 
 from auto_research.schemas import (
@@ -1025,107 +1027,6 @@ def resolve_figure_citations(
         seen.add(key)
         figures.append(fig)
     return figures, notes
-
-
-FILE_EDIT_TOOL = "file_edit"
-
-
-def file_edit_tool_def(path: Path) -> dict:
-    """Definition for ``file_edit`` — reactive editing of **one** file (F5e).
-
-    The path is baked into the description and the provider holds it, so the model never names a
-    file: the tool cannot reach anything else, which is what makes giving a formerly read-only
-    role a write capability bounded rather than open (F10 in miniature — a role writes to its own
-    work product and nowhere else).
-    """
-    return {
-        "name": FILE_EDIT_TOOL,
-        "description": (
-            f"Edit your report at {path.name}. Two modes: pass `content` to write the whole file, "
-            "or pass `old_text` and `new_text` to replace one exact, unique passage in place. "
-            "Prefer the targeted replacement once the document exists — it keeps every earlier "
-            "fix, where rewriting the whole file can silently undo one. Read the file back with "
-            "read_file to see your current draft. Free: editing costs no tool budget."
-        ),
-        "strict": True,
-        "input_schema": _strictify({
-            "type": "object",
-            "properties": {
-                "content": {
-                    "type": ["string", "null"],
-                    "description": "The complete new file content. Use for the first draft.",
-                },
-                "old_text": {
-                    "type": ["string", "null"],
-                    "description": (
-                        "The exact passage to replace, copied from the current file. Must appear "
-                        "exactly once."
-                    ),
-                },
-                "new_text": {
-                    "type": ["string", "null"],
-                    "description": "What replaces `old_text`. Empty string deletes the passage.",
-                },
-            },
-            "required": ["content", "old_text", "new_text"],
-        }),
-    }
-
-
-async def execute_file_edit(
-    path: Path | None, arguments: Mapping[str, Any], guard: Any | None = None
-) -> ToolOutcome:
-    """Write or patch the one file this role owns (F5e), inside its writable scope (F10).
-
-    Two independent bounds, because either alone is weaker than it looks. The **tool** never
-    takes a path from the model, so there is nothing for a model to redirect; the **guard** then
-    checks the path the provider was configured with, so a mis-wired provider cannot hand a role
-    a write outside its own work folder either. The second is the one that survives a future
-    caller who does pass a path.
-    """
-    if path is None:
-        return ToolOutcome(text="file_edit is not available for this role.", is_error=True)
-    if guard is not None and getattr(guard, "active", False) and not guard.is_writable(path):
-        return ToolOutcome(
-            text=(f"file_edit: {path} is outside this role's writable scope — a role writes only "
-                  "within its own work folder."),
-            is_error=True,
-        )
-    content = arguments.get("content")
-    old_text = arguments.get("old_text")
-    new_text = arguments.get("new_text")
-
-    if content is not None and str(content).strip():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(content), encoding="utf-8")
-        return ToolOutcome(text=f"Wrote {len(str(content))} characters to {path.name}.")
-
-    if old_text is None or not str(old_text):
-        return ToolOutcome(
-            text="file_edit: pass either `content` (whole file) or `old_text` + `new_text`.",
-            is_error=True,
-        )
-    if not path.is_file():
-        return ToolOutcome(
-            text=f"file_edit: {path.name} does not exist yet — write it with `content` first.",
-            is_error=True,
-        )
-    current = path.read_text(encoding="utf-8")
-    hits = current.count(str(old_text))
-    if hits == 0:
-        return ToolOutcome(
-            text=("file_edit: `old_text` does not appear in the file. Read it back with "
-                  "read_file and copy the passage exactly."),
-            is_error=True,
-        )
-    if hits > 1:
-        return ToolOutcome(
-            text=(f"file_edit: `old_text` appears {hits} times — include enough surrounding "
-                  "text to make it unique."),
-            is_error=True,
-        )
-    path.write_text(current.replace(str(old_text), str(new_text or "")), encoding="utf-8")
-    return ToolOutcome(text=f"Replaced one passage in {path.name}.")
 
 
 TURN_END_TOOL = "turn_end"
@@ -2903,9 +2804,17 @@ class SandboxToolProvider:
         extra_tools: Sequence[ExtraTool] = (),
         record_versions: Callable[[str, str, str], str] | None = None,
         store_records: Any | None = None,
+        opener: Any | None = None,
     ) -> None:
         self.registry = registry
         self.sandbox = sandbox
+        # The unit's opener (``sandbox.opener.Opener``, step 3): its ``read_file`` and the hashing of
+        # its calls' inputs are answered inside its own jail. ``None``: it reads nothing, and so it
+        # may mint nothing: a receipt without its inputs would lose its ancestry unseen.
+        if receipts is not None and opener is None:
+            raise ValueError("a provider that mints receipts hashes its calls' inputs through its unit's "
+                             "opener: pass opener= (graph.runtime.unit_opener)")
+        self.opener = opener
         self.store_records = store_records
         self.record_versions = record_versions or (
             store_records.current_version if store_records is not None else None)
@@ -2928,10 +2837,6 @@ class SandboxToolProvider:
         self.web_source = web_source
         self.timeout_s = timeout_s
         self.results: list[ToolResult] = []
-        # Filesystem jail (CLAUDE.md §2/§12): the worker's builtin file tools are otherwise raw.
-        # Inactive (allow-all) when agent_fs_allow is unset. Toolkit tools take data paths and
-        # run in the sandbox — not gated here (OS jail closes that, §12 / Loose ends).
-        self._guard = PathGuard.from_config()
 
     def tool_definitions(self) -> list[dict]:
         # Tool search (config ``tool_search_enabled``): every *registry* tool is marked
@@ -2977,7 +2882,7 @@ class SandboxToolProvider:
     def scope(self) -> Scope:
         """The unit the guard receipts this provider's calls for, read at each call."""
         return Scope(store=self.receipts, source=self.receipt_source, cwd=self.cwd,
-                     records=self.store_records, record_versions=self.record_versions)
+                     records=self.store_records, record_versions=self.record_versions, opener=self.opener)
 
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
         """Run one call through the tool-boundary guard (``guard.receipts``), which validates,
@@ -3001,32 +2906,25 @@ class SandboxToolProvider:
             return await asyncio.to_thread(execute_list_env, self.sandbox, arguments)
         if name == USE_ENV_TOOL:
             return await asyncio.to_thread(partial(execute_use_env, self.sandbox, arguments))
-        # read_file: in this process, checked against the worker's allow-list (it resolves links).
-        # The jail's private /tmp is the shell's only: a read sees the host's paths.
+        # read_file: opened by the worker's opener, in its own view (its reach and its own /tmp), and
+        # read here from the descriptor it hands back.
         raw = str(arguments.get("path", "") or "")
         target = Path(raw) if Path(raw).is_absolute() or self.cwd is None else Path(self.cwd) / raw
-        guard, own = self._guard, self.cwd
+        opener = self.opener
         refused: list[bool] = []
 
         def checked_read() -> ToolOutcome:
-            # The checks resolve paths (a hung mount blocks), so they run off the loop too.
-            if not raw or not guard.is_allowed(target):
+            try:
+                if not raw or opener is None:
+                    raise OutsideReach(raw)
+                return execute_read_file(target, arguments, opener=opener)
+            except OutsideReach:
                 refused.append(True)
                 return ToolOutcome(
                     text=(f"path not permitted: {raw or '(none)'} — outside the agent filesystem "
                           "allow-list (your folder, the toolkit, the analysis software)."),
                     is_error=True,
                 )
-            if _in_host_tmp(target, guard, own=own):
-                # The jail gives the shell a private /tmp; the host's is someone else's.
-                refused.append(True)
-                return ToolOutcome(
-                    text=(f"{raw}: /tmp here is not your shell's /tmp (that one is private to the "
-                          "shell). Write files you want to read into your folder, or read them with "
-                          "bash_exec."),
-                    is_error=True,
-                )
-            return execute_read_file(target, arguments)
 
         outcome = await _bounded(checked_read, target)
         return NotRun(outcome) if refused else outcome  # refused before any read: nothing to receipt
@@ -3045,18 +2943,29 @@ class SandboxToolProvider:
                          fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()))
 
     def refused(self, entry: ToolEntry, arguments: Mapping[str, Any]) -> ToolOutcome | None:
-        """The filesystem allow-list on the builtin listing (the raw list surface): it runs in the
-        shell server, so its target is checked here, before anything is prepared. bash_exec runs in
-        the shell server's jail, which holds only the allow-list."""
+        """The builtin listing answers the same reach as ``read_file``: its target is asked of the
+        worker's opener before anything is prepared, and a path the reach does not answer is refused
+        (a missing path inside the reach goes on to the shell, which says so). ``bash_exec`` is not
+        checked: it runs in the unit's shell server, whose jail is its fence."""
         if entry.producer == "mcp.builtin.list_dir":
             target = arguments.get("path")
-            if target is not None and not self._guard.is_allowed(target):
+            if target is not None and self._outside(str(target)):
                 return ToolOutcome(
                     text=(f"path not permitted: {target} — outside the agent filesystem allow-list "
                           f"(your folder, the toolkit, the analysis software)."),
                     is_error=True,
                 )
         return None
+
+    def _outside(self, target: str) -> bool:
+        """Whether the worker's opener answers ``target`` as nothing in its reach (no opener: nothing is)."""
+        if self.opener is None:
+            return True
+        try:
+            self.opener.stat(target)
+        except OSError as exc:
+            return _absent(exc) and _outside_reach(self.opener, Path(target))
+        return False
 
     async def shell_environment(self) -> tuple[Any | None, ToolOutcome | None]:
         """The environment the worker pointed its shell at (``use_env``), looked up by name on every
@@ -3656,11 +3565,22 @@ def _page_text_lines(
 
 def _read_lines(
     path: Path, offset: int = 1, limit: int = _DEFAULT_LINE_LIMIT, *, max_chars: int = _MAX_WINDOW_CHARS,
+    opener: Any | None = None,
 ) -> dict:
     """Read a file by line range (``cat -n`` style), streaming it in bounded chunks. A file that is
     not a regular file (a FIFO would block) or holds a NUL in its first 8 KB (binary: read it with
-    a toolkit tool) raises ``OSError``; so does any read failure — the caller answers it."""
+    a toolkit tool) raises ``OSError``; so does any read failure — the caller answers it. With
+    ``opener`` (the unit's, ``sandbox.opener.Opener``) the file is opened in the unit's own view and
+    read here from the descriptor it hands back (:func:`_open_in_reach`); without one, on the host
+    (the status monitor's own ledger)."""
     target = Path(path)
+    if opener is not None:
+        with _open_in_reach(opener, target) as raw:
+            if b"\x00" in raw.read(8192):
+                raise OSError(f"{target} is a binary file; read it with a toolkit tool")
+            raw.seek(0)
+            with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as handle:  # universal newlines
+                return _page(_bounded_lines(handle), offset, limit, resume_hint="read_file", max_chars=max_chars)
     if not target.exists():
         raise FileNotFoundError(f"{target} does not exist")
     if target.is_dir():
@@ -3715,24 +3635,54 @@ async def _bounded_read(target: Path, arguments: Mapping[str, Any], *, max_chars
     return await _bounded(partial(execute_read_file, target, arguments, max_chars=max_chars), target)
 
 
-def _in_host_tmp(path: Path, guard: Any, *, own: Path | None = None) -> bool:
-    """Whether an in-process read of ``path`` is allowed only through the host's ``/tmp``, which the
-    jail replaces with the worker's shell's private one (the rule receipting applies too,
-    ``capture._allow_listed``). A path inside another allowed folder is that folder's."""
+class OutsideReach(Exception):
+    """A path the unit's opener answered absent that names no place of its reach: the read is refused
+    as before, with the refusal text, rather than answered as a missing file."""
+
+
+def _outside_reach(opener: Any, path: Path) -> bool:
+    """Whether ``path``, as written, names no place of ``opener``'s unit: not absolute, or inside none
+    of its roots (as configured or resolved) nor its ``/tmp`` (an opener's own, empty ``/tmp`` is no
+    place). Only how a refused read is told: the decision is the opener's, in the unit's view."""
+    if not Path(path).is_absolute():
+        return True
+    named = Path(os.path.normpath(path))
+    roots = {Path(root) for root in (*opener.policy.ro, *opener.roots)}
+    if opener.owns_tmp:
+        roots.discard(Path("/tmp"))
+    return not any(named == root or named.is_relative_to(root) for root in roots)
+
+
+def _absent(exc: OSError) -> bool:
+    return exc.errno in (errno.ENOENT, errno.EINVAL)
+
+
+def _open_in_reach(opener: Any, target: Path) -> Any:
+    """``target`` opened by the unit's opener (``Opened``, read here from its descriptor). Raises
+    :class:`OutsideReach` for a path outside the reach, else ``OSError`` in a host read's words."""
     try:
-        resolved = Path(path).resolve()
-    except (OSError, ValueError):
-        return False
-    host_tmp = Path("/tmp").resolve()
-    if not (resolved == host_tmp or host_tmp in resolved.parents):
-        return False
-    others = [root for root in getattr(guard, "roots", []) if root != host_tmp]
-    if own is not None:
-        try:
-            others.append(Path(own).resolve())  # the worker's own folder, which the jail mounts
-        except (OSError, ValueError):
-            pass
-    return not any(resolved == root or root in resolved.parents for root in others)
+        return opener.open(target)
+    except OSError as exc:
+        if _absent(exc) and _outside_reach(opener, target):
+            raise OutsideReach(str(target)) from None
+        if exc.errno == errno.ENOENT:
+            raise FileNotFoundError(f"{target} does not exist") from None
+        if exc.errno == errno.EISDIR:
+            raise IsADirectoryError(f"{target} is a folder; list it with list_dir") from None
+        if exc.errno == errno.EINVAL:
+            raise OSError(f"{target} is not a regular file") from None
+        raise
+
+
+def _list_in_reach(opener: Any, target: Path) -> list[str]:
+    """The names in folder ``target``, listed by the unit's opener. Raises :class:`OutsideReach` for
+    a path outside the reach, else ``OSError``."""
+    try:
+        return opener.list(target)
+    except OSError as exc:
+        if _absent(exc) and _outside_reach(opener, target):
+            raise OutsideReach(str(target)) from None
+        raise
 
 
 def _int_arg(arguments: Mapping[str, Any], name: str, default: int) -> int:
@@ -3744,12 +3694,15 @@ def _int_arg(arguments: Mapping[str, Any], name: str, default: int) -> int:
 
 def execute_read_file(
     target: Path, arguments: Mapping[str, Any], *, max_chars: int = _MAX_WINDOW_CHARS,
+    opener: Any | None = None,
 ) -> ToolOutcome:
-    """Read ``target`` by line range for any role; a malformed argument is the model's to fix."""
+    """Read ``target`` by line range for any role (through the unit's ``opener``, :func:`_read_lines`);
+    a malformed argument is the model's to fix. A path outside the reach raises :class:`OutsideReach`
+    for the caller to refuse."""
     try:
         page = _read_lines(
             target, offset=_int_arg(arguments, "offset", 1),
-            limit=_int_arg(arguments, "limit", _DEFAULT_LINE_LIMIT), max_chars=max_chars,
+            limit=_int_arg(arguments, "limit", _DEFAULT_LINE_LIMIT), max_chars=max_chars, opener=opener,
         )
     except OSError as exc:
         return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
@@ -3765,9 +3718,10 @@ def execute_read_file(
 class ReadOnlyToolProvider:
     """Lightweight in-process tools for the reviewer/lead to investigate before deciding.
 
-    ``read_file`` / ``list_dir`` are confined to ``roots`` (the run artifacts dir and
-    the papers dir) so the agent cannot read arbitrary paths; ``text_search`` queries
-    the local knowledge base via the retrieval backend. No science sandbox is involved.
+    ``read_file`` / ``list_dir`` are answered by the unit's ``opener`` (``sandbox.opener.Opener``,
+    step 3) inside its own jail, which mounts exactly its reach; ``roots`` names that reach's folders
+    in the tools' descriptions. Without an opener nothing is readable. ``text_search`` queries the
+    local knowledge base via the retrieval backend. No science sandbox is involved.
     """
 
     receipts: Any | None = None
@@ -3786,11 +3740,11 @@ class ReadOnlyToolProvider:
         authoring_session: Any | None = None,
         cycle: LeadCycle | None = None,
         report_workspace: ReportWorkspace | None = None,
-        editable_file: Path | None = None,
         turn_end_validator: Callable[[], list[str]] | None = None,
         receipts: Any | None = None,
         receipt_source: str | None = None,
         extra_tools: Sequence[ExtraTool] = (),
+        opener: Any | None = None,
     ) -> None:
         # Provenance (P1): read results are receipted like any tool output, as the record of where
         # a role looked; only a toolkit tool's return or a commit is evidence (`is_evidence`, human
@@ -3799,19 +3753,8 @@ class ReadOnlyToolProvider:
         self.receipt_source = receipt_source
         self.extra_tools = list(extra_tools)
         self.roots = [Path(r).resolve() for r in roots]
-        # F5e: the ONE file this role may write, and what must hold before its turn can end.
-        # Set only for the reviewer, on its own `report.tex`. `file_edit` never takes a path from
-        # the model, so the write surface is this file and nothing else — the bounded form of
-        # "no pure read-only roles: a role writes to its own work product only" (F10).
-        self.editable_file = Path(editable_file) if editable_file is not None else None
+        self.opener = opener
         self.turn_end_validator = turn_end_validator
-        # F10: reads follow the shared allow-list; writes are scoped to this role's own work
-        # folder — the directory holding its editable file, and nothing when it has none. The
-        # guard is the second bound, independent of the tool never accepting a model-supplied
-        # path, so a mis-wired provider cannot widen the write surface either.
-        self._guard = PathGuard.from_config(
-            writable=[self.editable_file.parent] if self.editable_file is not None else [],
-        )
         self.retrieval = retrieval
         # V-4: the analyst lead's per-round report-authoring workspace (write_report/edit_report).
         # Set per adjudication by the lead (its per-worker figure catalog + subordinate reports);
@@ -3857,7 +3800,7 @@ class ReadOnlyToolProvider:
         **turn: Any,
     ) -> "ReadOnlyToolProvider":
         """A provider for one unit turn (Phase 3 step 1, C2): this one's configuration (its roots,
-        knowledge base, editable file, receipts and flags) with the turn's own fields in ``turn``
+        opener, knowledge base, receipts and flags) with the turn's own fields in ``turn``
         (``report_workspace``, ``cycle``, ``receipts``, ``receipt_source``, ``include_text_search``,
         ``include_open_paper``), its web source and catalog kept as ``web`` and ``catalog`` say, and
         ``extra_tools`` after this one's. The papers it opens are recorded on this one's list. This
@@ -3867,6 +3810,7 @@ class ReadOnlyToolProvider:
             "include_open_paper": self.include_open_paper,
             "receipts": self.receipts,
             "receipt_source": self.receipt_source,
+            "opener": self.opener,
             **turn,
         }
         provider = ReadOnlyToolProvider(
@@ -3874,7 +3818,6 @@ class ReadOnlyToolProvider:
             retrieval=self.retrieval,
             web_source=self.web_source if web else None,
             catalog=self.catalog if catalog else None,
-            editable_file=self.editable_file,
             extra_tools=[*getattr(self, "extra_tools", ()), *extra_tools],
             **fields,
         )
@@ -3976,10 +3919,7 @@ class ReadOnlyToolProvider:
             # found" run-killer (2026-07-29).
             definitions.append(author_chain_tool_def())
         # The report tools (write_report and edit_report with a report workspace, turn_end with a
-        # turn_end_validator) are the guard's report tool set, composed around file_edit
-        # (`guard.report.compose`), B1.
-        if self.editable_file is not None:
-            definitions.append(file_edit_tool_def(self.editable_file))
+        # turn_end_validator) are the guard's report tool set (`guard.report.compose`), B1.
         definitions.extend(definition for definition, _ in getattr(self, "extra_tools", ()))
         return definitions
 
@@ -4003,16 +3943,11 @@ class ReadOnlyToolProvider:
             )
         return "authoring is not enabled for this run."
 
-    def _allowed(self, path: Path) -> bool:
-        try:
-            resolved = path.resolve()
-        except (OSError, ValueError):  # a NUL or a loop in a model-written path: not a path it may read
-            return False
-        # §4: build-time governance files never enter runtime context, even inside a root
-        # (research_toolkit carries its own CLAUDE.md/DOCS.md). Closes the reviewer/lead leak.
-        if resolved.name in GOVERNANCE_BASENAMES:
-            return False
-        return any(resolved == root or root in resolved.parents for root in self.roots)
+    def _refusal(self, target: Path, action: str = "Use an absolute path") -> ToolOutcome:
+        return ToolOutcome(
+            text=f"path not permitted: {target}. {action} inside one of the permitted roots: {self._roots_text()}",
+            is_error=True,
+        )
 
     #: How the guard receipts what a read-only role reads (``guard.receipts.Mint``): the record of
     #: where it looked, never evidence; each under its own harness name, the catalog query included
@@ -4024,7 +3959,7 @@ class ReadOnlyToolProvider:
 
     def scope(self) -> Scope:
         """The unit the guard receipts this provider's calls for, read at each call."""
-        return Scope(store=self.receipts, source=self.receipt_source)
+        return Scope(store=self.receipts, source=self.receipt_source, opener=self.opener)
 
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
         """Run one call through the tool-boundary guard (``guard.receipts``); this provider supplies
@@ -4052,25 +3987,26 @@ class ReadOnlyToolProvider:
             return await execute_respond_to_review(self.authoring_session, arguments, self.cycle)
         if name == AUTHOR_CHAIN_TOOL and self.cycle is not None:
             return await execute_author_chain(self.cycle, arguments)
-        if name == FILE_EDIT_TOOL:
-            return await execute_file_edit(self.editable_file, arguments, self._guard)
         if name in ("read_file", "list_dir"):
             target = Path(str(arguments.get("path", "")))
-            if not self._allowed(target):
-                return ToolOutcome(
-                    text=(
-                        f"path not permitted: {target}. Use an absolute path inside one of the "
-                        f"permitted roots: {self._roots_text()}"
-                    ),
-                    is_error=True,
-                )
-            if name == "read_file":
-                return await _bounded_read(target, arguments)
-            try:
-                text = json.dumps(sorted(p.name for p in target.iterdir()))
-            except OSError as exc:
-                return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
-            return ToolOutcome(text=text or "(empty)")
+            opener = self.opener
+
+            def read() -> ToolOutcome:
+                # Answered inside the unit's jail by its opener, off the loop (a hung mount blocks).
+                try:
+                    if opener is None:
+                        raise OutsideReach(str(target))
+                    if name == "read_file":
+                        return execute_read_file(target, arguments, opener=opener)
+                    try:
+                        names = _list_in_reach(opener, target)
+                    except OSError as exc:
+                        return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
+                    return ToolOutcome(text=json.dumps(names) or "(empty)")
+                except OutsideReach:
+                    return self._refusal(target)
+
+            return await _bounded(read, target)
 
         if name == "text_search":
             from auto_research.retrieval import text_search_paths
@@ -4091,14 +4027,6 @@ class ReadOnlyToolProvider:
         if name == "open_paper" and self.include_text_search and self.include_open_paper:
             target = Path(str(arguments.get("path", "")))
             resolved = target.resolve()
-            if not self._allowed(target):
-                return ToolOutcome(
-                    text=(
-                        f"path not permitted: {target}. Open a paper path inside one of the "
-                        f"permitted roots: {self._roots_text()}"
-                    ),
-                    is_error=True,
-                )
             if resolved not in self.opened_paths and len(self.opened_paths) >= _OPEN_PAPER_CAP:
                 return ToolOutcome(
                     text=(
@@ -4107,17 +4035,33 @@ class ReadOnlyToolProvider:
                     ),
                     is_error=True,
                 )
+
+            def head_and_digest() -> tuple[bytes, str]:
+                # Opened by the unit's opener, in its own view; hashed here from the descriptor.
+                if self.opener is None:
+                    raise OutsideReach(str(target))
+                with _open_in_reach(self.opener, target) as handle:
+                    head = handle.read(1024)
+                    handle.seek(0)
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                return head, digest.hexdigest()
+
             try:
                 # No size cap here. Whether a PDF fits is a *provider* question — bytes, pages,
                 # and how much other media the request already carries — and only the adapter sees
                 # all of that (`models/providers/_media.py`). A blanket 8 MB rule refused papers
                 # every provider would have accepted, and still missed the limits that matter.
                 # Same %PDF- signature check the downloader uses, so only real PDFs attach.
-                if not (target.is_file() and b"%PDF-" in target.read_bytes()[:1024]):
+                head, digest = await asyncio.to_thread(head_and_digest)
+                if b"%PDF-" not in head:
                     return ToolOutcome(
                         text=f"not a readable PDF: {target}", is_error=True
                     )
-                doc = document_from_file(target)
+                doc = document_from_file(target, sha256=digest)
+            except OutsideReach:
+                return self._refusal(target, "Open a paper path")
             except OSError as exc:
                 return ToolOutcome(text=f"{type(exc).__name__}: {exc}", is_error=True)
             if resolved not in self.opened_paths:

@@ -73,7 +73,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 - `auto_research.preflight.run_preflight(*, human_handler=None, monitor=None)` (async) is the
   launch-time entry that runs the whole deterministic checklist (registered via
   `build_default_preflight(human_handler)`): `check_config_keys` (no retired `orchestration.yaml`
-  key, each named with what to do instead; an `agent_fs_allow` that is neither empty nor names `/`),
+  key, each named with what to do instead; `agent_fs_allow` is read by nothing since step 3 L1d,
+  and a root over this repository is refused by `reach_excludes_repo`),
   `check_required_env`,
   `models.keys.check_api_key_fallbacks` (an optional `<PROVIDER>_API_KEY_FALLBACK` is usable —
   not blank, not identical to the primary, not set without one; runs right after
@@ -156,7 +157,12 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   needs no cooperation from the pipeline.
   **Per-seat inboxes (E12):** every text a seat receives — a `/steer`, the human's reply, another
   seat's `message`, the coder's question, a runtime notice — is an `InboxEntry(sender, text,
-  handles, kind)` queued by `add_steer(key, text, *, sender="human", kind="steer", handles=())`
+  handles, kind, in_conversation=False, noted=False)` queued by `add_steer(key, text, *,
+  sender="human", kind="steer", handles=(), in_conversation=False, noted=False)` (step 3 DR3, E13:
+  `in_conversation` marks a text put back that the seat's agent runtime already holds unanswered,
+  rendered as a short pointer to it, never repeated, while the session `conversation` names (stamped
+  by the unit's driver) is open; `noted` a text put back that the seat was shown already, which
+  `roles._note_inbox` does not note twice)
   and drained once by `drain_inbox(key)` (`drain_steer` returns the texts); `render()` is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
   `WAKING_KINDS` (`message`, `reply`, `steer`) are the kinds a seat is resumed to read (D5;
@@ -187,9 +193,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   (default `~/.auto_research`); `AUTO_RESEARCH_RUNTIME_DIR` (`RUNTIME_DIR_ENV`), when set, names
   it instead, per call, so children inherit it. The test suite sets it for every deterministic
   test (`tests/conftest.py`, D4) so none writes the configured runtime dir; a live test keeps the
-  configured one. It moves `runtime_dir` only: an explicit `papers_dir` key stays where it is, and
-  `agent_fs_allow` (which names the configured `runs` root) does not follow it, so a process that
-  wants a private runtime outside the suite uses its own `AUTO_RESEARCH_CONFIG_DIR`.
+  configured one. It moves `runtime_dir` only, and the runs folder every reach and jail binds with
+  it (`<runtime_dir>/runs`, `units.reach`); an explicit `papers_dir` key stays where it is, so a
+  process that wants a private runtime outside the suite uses its own `AUTO_RESEARCH_CONFIG_DIR`.
 - `papers_dir() -> Path` — resolves `papers_dir` from `orchestration.yaml`
   (default `<runtime_dir>/papers`); re-exported through `auto_research.sources`.
 - `sandbox_call_timeout_default() -> int` — resolves `sandbox_call_timeout_s` from
@@ -306,3 +312,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   evidence predicate reads the receipt's recorded toolkit and requires a recorded toolkit commit
   (`owner`, `is_toolkit_receipt`); `check_resumed_toolkits` refuses a resume under a renamed toolkit
   (main's rulings: run-wide check, single-toolkit limit kept, multi-toolkit wiring moved to step 3).
+- 2026-11-22 — Step 3 DR3: `InboxEntry.in_conversation` / `noted` and `add_steer(in_conversation=,
+  noted=)` (E13: a text an agent runtime holds unanswered comes back as a pointer to it).
+- 2026-11-22 — Step 3 L1d: `check_config_keys` no longer checks `agent_fs_allow` (retired); the runs folder follows `runtime_dir`.

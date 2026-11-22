@@ -49,11 +49,10 @@ CHANNEL_NAMES = frozenset({MESSAGE, LIST_PEERS, VIEW_RECEIPT, WAIT_FOR_REPLY})
 FREE_NAMES = frozenset({WAIT_FOR_REPLY, LIST_PEERS})
 #: Tools a resumed turn answers without running: the report is filed and final, and the cycle a
 #: lead's authoring tools belonged to has ended. The names of ``edit_report``, ``write_report``,
-#: ``file_edit``, ``author_chain``, ``submit_for_review`` and ``respond_to_review``
+#: ``author_chain``, ``submit_for_review`` and ``respond_to_review``
 #: (``tests/test_guard_channel.py`` pins them to ``agents.react``'s constants).
 RESUME_CLOSED = frozenset({
-    "edit_report", "write_report", "file_edit", "author_chain", "submit_for_review",
-    "respond_to_review",
+    "edit_report", "write_report", "author_chain", "submit_for_review", "respond_to_review",
 })
 
 Call = Callable[[str, Mapping[str, Any]], Awaitable[ToolOutcome]]
@@ -395,6 +394,14 @@ class Inbox(Hook):
             self.role._note_inbox(item.item)
 
     def requeue(self, ctx: LoopContext, items: Sequence[Injection]) -> int:
+        for item in items:
+            if item.in_conversation:
+                # Shown, unanswered, kept in the runtime's conversation (E13): its next delivery
+                # points to it (``InboxEntry.render``).
+                item.item.in_conversation = True
+            if item.shown or item.in_conversation:
+                # Shown already: the seat's exchange with the human holds it (C4), noted once.
+                item.item.noted = True
         self._requeued = self.role._requeue_unread([item.item for item in items])
         return len(self._requeued)
 
@@ -444,10 +451,16 @@ def link_tags(provider: Any) -> dict[str, Any]:
 class ParentNotice(Hook):
     """A harness fault kills the unit with a message to its parent (§9.3.8, ruling 2026-11-18):
     the parent seat's inbox gets a notice from the unit; a reviewer's parent, the human, gets it
-    on the human channel. A resumed turn's notice says the report the unit filed earlier stands."""
+    on the human channel. A resumed turn's notice says the report the unit filed earlier stands.
 
-    def __init__(self, role: Any) -> None:
+    Whether the turn's ``turn_end`` was accepted is read from the guard's ``turn``
+    (``guard.turn.TurnState``, step 3 DR2), so a fault raised on the way out of an accepted call
+    and a turn run by the driver (no loop sets ``ctx.terminal_call`` there) say so; without a
+    ``turn`` (a bare caller) the loop's ``ctx.terminal_call`` is read."""
+
+    def __init__(self, role: Any, turn: Any = None) -> None:
         self.role = role
+        self.turn = turn
 
     async def on_end(self, ctx: LoopContext, end: LoopEnd) -> Mapping[str, Any] | None:
         fault = end.error
@@ -465,12 +478,13 @@ class ParentNotice(Hook):
                 f"The report {unit} filed in its earlier turn stands as filed; this resumed turn "
                 "added nothing to it."
             )
-        elif ctx.terminal_call is not None:
+        elif (accepted := (self.turn.accepted if self.turn is not None
+                            else ctx.terminal_call)) is not None:
             # Its turn_end was accepted, then the fault ended the turn: the report goes with the
             # failed turn (the caller discards it, as it discards every failed turn's work).
             text = (
                 f"{unit}'s turn ended on a fault in the runtime's own code {cause} after its "
-                f"{ctx.terminal_call[0]} had been accepted. The report is discarded with the "
+                f"{accepted[0]} had been accepted. The report is discarded with the "
                 f"failed turn; weigh {unit}'s work as missing."
             )
         else:

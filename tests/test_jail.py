@@ -219,34 +219,31 @@ def test_home_is_set_inside_the_jail(bwrap, tmp_path):
 
 
 def test_the_configured_roots_split_into_read_only_and_writable(monkeypatch):
-    """This split is what makes the jail tighter than a path rule: nothing writes to the conda
-    environment, HEASoft or CALDB for the whole life of a run. The host /tmp is never a root (each
-    jailed process gets its own)."""
-    monkeypatch.setattr(
-        jail,
-        "_config",
-        lambda: {
-            "agent_fs_allow": ["/toolkit", "/obs", "/conda", "/caldb", "/tmp"],
-            "agent_fs_readonly": ["/conda", "/caldb"],
-        },
-    )
-    assert jail.configured_roots() == (("/conda", "/caldb"), ("/toolkit", "/obs"))
+    """The roots a jail outside any unit binds come from the places (step 3, L1d): the software read,
+    the runs folder (and the toolkits) written. This split is what makes the jail tighter than a path
+    rule: nothing writes to the conda environment, HEASoft or CALDB for the whole life of a run. The
+    host /tmp is never a root (each jailed process gets its own); `agent_fs_allow` is read by nothing."""
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, "/rt")
+    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": ["/obs"],
+                                                  "agent_fs_readonly": ["/conda", "/caldb", "/tmp"]})
+    assert jail.configured_roots() == (("/conda", "/caldb"), ("/rt/runs",))
 
 
 def test_a_shared_root_holding_a_process_folder_and_the_toolkit_are_read_only(monkeypatch, tmp_path):
     """A process writes only its own folder inside a shared root (the runs root holds every worker's
     folder), and only the pipeline writes toolkit code (F20 reviews)."""
-    runs, kit = tmp_path / "runs", tmp_path / "kit"
-    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [str(kit / "sub"), str(runs), "/obs"]})
-    read, write = jail.configured_roots(own=(str(runs / "r1" / "w0"),), toolkit=kit)
-    assert read == (str(kit / "sub"), str(runs)) and write == ("/obs",)
+    from auto_research.env import RUNTIME_DIR_ENV
 
-
-def test_an_unconfigured_readonly_list_leaves_everything_writable(monkeypatch):
-    """Absent config is not a licence to tighten: a machine that never declared the split keeps
-    today's semantics, where every allowed root is read and written."""
-    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": ["/a", "/b"]})
-    assert jail.configured_roots() == ((), ("/a", "/b"))
+    kit = tmp_path / "kit"
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path))
+    contract = {"name": "research_toolkit", "root": str(kit), "template_package": "demo_utils",
+                "authoring_branch": "ai", "default_env": "analysis"}
+    monkeypatch.setattr(jail, "_config", lambda: {"toolkits": [contract], "agent_fs_readonly": ["/sw"]})
+    read, write = jail.configured_roots(own=(str(tmp_path / "runs" / "r1" / "w0"),), toolkit=kit)
+    assert read == ("/sw", str(kit), str(tmp_path / "runs")) and write == ()
+    assert jail.configured_roots() == (("/sw",), (str(kit), str(tmp_path / "runs")))
 
 
 # --------------------------------------------------------------------------- the one launcher
@@ -284,7 +281,10 @@ def test_an_opener_binds_everything_read_only_with_no_network(bwrap, tmp_path):
                               tmp=tmp_path / "t", home=None)
     assert policy.rw == () and set(policy.ro) == {str(tmp_path / "r"), str(tmp_path / "w")}
     argv = jail.jail_argv(policy)
-    assert "--unshare-net" in argv and (str((tmp_path / "t").resolve()), "/tmp") in _pairs(argv, "--ro-bind")
+    # Its /tmp bound, then remounted read-only after every bind (a root nested under it needs a mount point).
+    assert "--unshare-net" in argv and (str((tmp_path / "t").resolve()), "/tmp") in _pairs(argv, "--bind")
+    assert argv.index("--remount-ro") > max(i for i, token in enumerate(argv) if token in ("--bind", "--ro-bind"))
+    assert argv[argv.index("--remount-ro") + 1] == "/tmp"
     assert "HOME" not in argv
     with pytest.raises(ValueError, match="no home"):
         jail.unit_policy(kind="opener", read=(), tmp=tmp_path / "t", home=tmp_path / "h")
@@ -411,7 +411,7 @@ def test_a_host_that_runs_the_jail_passes_the_launch_check():
 
 
 @pytest.fixture
-def jailed_toolkit(tmp_path, tmp_path_factory, monkeypatch):
+def jailed_toolkit(tmp_path, monkeypatch):
     """``make(probe) -> orchestration.yaml``: the fixture toolkit with ``probe`` on its default
     environment (derived from this interpreter), this process configured on it with the jail on."""
     import sys
@@ -424,8 +424,7 @@ def jailed_toolkit(tmp_path, tmp_path_factory, monkeypatch):
         root = fixture.build_toolkit(tmp_path / "toolkit", env_base=Path(sys.prefix).name)
         with (root / "envs" / fixture.ENV_ID / "env.yaml").open("a", encoding="utf-8") as handle:
             handle.write(f"probe: {probe!r}\n")
-        config = fixture.write_config(tmp_path / "config", root, analysis_prefix=Path(sys.prefix),
-                                      allow=(tmp_path_factory.getbasetemp(),))
+        config = fixture.write_config(tmp_path / "config", root, analysis_prefix=Path(sys.prefix))
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
         toolkit_contract.reset()
         return config / "orchestration.yaml"
@@ -471,7 +470,7 @@ def test_a_probe_failing_in_the_jail_blocks_the_launch_and_names_the_allow_list(
     refusing once beats failing forty times; the refusal names the allow-list as the usual fix."""
     from auto_research.sandbox.runner import check_analysis_probe
 
-    with pytest.raises(RuntimeError, match="agent_fs_allow"):
+    with pytest.raises(RuntimeError, match="agent_fs_readonly"):
         jailed_toolkit("import __no_such_module_xyz__")
         check_analysis_probe()
 

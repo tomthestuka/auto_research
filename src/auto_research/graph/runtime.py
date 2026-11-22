@@ -112,13 +112,19 @@ def _builtin_server_config(
     toolkit_root: Path,
     cwd: Path | None = None,
     probe: str | None = None,
-    writable_dirs: Sequence[Path] | None = None,
+    *,
+    reach: Any,
+    tmp: Path | None = None,
 ) -> dict:
-    """Build the default builtin-MCP-server config dict.
+    """Build the default builtin-MCP-server config dict: one unit's shell (step 3, L1c).
 
-    ``writable_dirs`` are the folders the shell may write (default: ``cwd``). The run path passes
-    each worker's own folder, so the shell cannot rename or replace a folder another process binds
-    (a worker folder swapped for a symlink would be bound writable by the next REPL start).
+    ``reach`` (``units.Reach``, required: no caller gets a jail it did not name) is what the shell
+    reads and writes; the run path passes the worker's own (:func:`worker_mcp_client`), so a shell
+    writes its own folder only: it cannot write a peer's, nor rename or replace a folder another
+    process binds (a worker folder swapped for a symlink would be bound writable by the next REPL
+    start). Its home is its unit's own (keyed by the reach's first written folder, else ``cwd``).
+    ``tmp``: the unit's private ``/tmp`` (:func:`unit_tmp`), shared with its REPLs and left for its
+    starter to remove; default, the server's own, removed with it.
 
     The server runs in ``environment`` (the toolkit's default one, ``env.analysis_environment``),
     started as the REPL is: a pipeline environment through the shared launcher
@@ -129,7 +135,7 @@ def _builtin_server_config(
     ``probe`` (the environment's ``env.yaml`` probe) supplies the probe example in ``bash_exec``'s
     description, so no domain string lives in this source.
 
-    **The server runs inside the OS jail** (unconditional, D25), with the same allow-list the REPL
+    **The server runs inside the OS jail** (unconditional, D25), with the reach its unit's REPL
     gets (F20). Its source is passed
     with ``-c``, as the REPL's is, so the jail never needs to mount this repository to run it. Its
     bytecode prefix is the environment's read-only cache (``envs.bytecode_cache``, made at the
@@ -172,16 +178,17 @@ def _builtin_server_config(
     # A user site-packages under the (persistent) jail home would run code at the next start.
     env["PYTHONNOUSERSITE"] = "1"
 
-    # The analysis policy, as for the REPL: allow-list with the toolkit read-only, a private /tmp,
-    # the run folder writable (one server serves every worker of the run) but its `authoring/`
-    # read-only — a resume trusts the base ref recorded there — and network on.
+    # The unit's policy, as for its REPL: its reach with the toolkit read-only, its private /tmp, the
+    # `authoring/` folder of a writable working folder read-only — a resume trusts the base ref
+    # recorded there — and network on.
     scratch = Path(cwd) if cwd is not None else jail_home("shell")
     authoring = scratch / "authoring"
     authoring.mkdir(parents=True, exist_ok=True)  # an overlay binds only an existing directory
-    writable = [Path(d) for d in writable_dirs] if writable_dirs is not None else [scratch]
+    writable = [Path(d) for d in reach.write]
     for folder in writable:
         folder.mkdir(parents=True, exist_ok=True)
-    tmp = private_tmp("shell", scratch)
+    own_tmp = tmp is None
+    tmp = private_tmp("shell", scratch) if own_tmp else Path(tmp)
     # Environments the pipeline built, read-only, so `use_env` can point the shell at one; bound
     # even when empty, so one built later in the run is visible too.
     from auto_research.env import agent_conda_dir
@@ -198,14 +205,13 @@ def _builtin_server_config(
     from auto_research.sandbox.envs import bytecode_cache
 
     cache = bytecode_cache(environment, runtime_data_dir() / "pycache")
-    # Today's configured roots until each unit's reach replaces them (step 3, L1c).
     mine = tuple(str(folder) for folder in writable)
-    read, write = jail.configured_roots(own=mine, toolkit=toolkit_root)
     policy = jail.unit_policy(
-        kind="shell", read=read, write=(*write, *mine), toolkits=(str(toolkit_root),),
+        kind="shell", read=tuple(map(str, reach.read)), write=mine, toolkits=(str(toolkit_root),),
         extra_ro=(str(authoring), *(str(folder) for folder in built), *own,
                   *((str(cache.parent),) if cache else ())),
-        tmp=tmp, home=private_tmp("shell-home", scratch), label="shell",  # this run's own, outside its folder
+        # Its unit's own home, outside every agent-writable folder (keyed by the unit's folder).
+        tmp=tmp, home=private_tmp("shell-home", writable[0] if writable else scratch), label="shell",
     )
     # Its own folder for each declared private variable (F23), in the jail's private /tmp. In a
     # pipeline environment the launcher puts the kept part back after the activation.
@@ -213,22 +219,183 @@ def _builtin_server_config(
     # In-tree `__pycache__` is never read (git ignores it, so nothing judges it): bytecode comes from
     # the read-only cache, which holds only the environment's own files, so toolkit and worktree code
     # compiles in memory (a write the read-only folder refuses is skipped by Python). Without a cache,
-    # the server's private /tmp, as before.
-    env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else "/tmp/ar-pycache"
+    # its own home: never the unit's /tmp, which its REPLs' tools write.
+    env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else f"{jail.JAIL_HOME_AT}/ar-pycache"
     argv, env = jail.command(policy, command, env=env)
 
     return {
         "name": "builtin",
         "command": argv[0],
         "args": argv[1:],
-        # Removed by `MCPToolClient.shutdown`, so the server's private /tmp dies with it.
-        "private_tmp": str(tmp),
+        # Removed by `MCPToolClient.shutdown`, so the server's own private /tmp dies with it (a
+        # unit's is its starter's, `UnitProcesses`).
+        **({"private_tmp": str(tmp)} if own_tmp else {}),
         "env": env,
         # Pin the server process cwd under the runtime data dir so nothing it does
         # relative to its own cwd can touch either repo (per-call bash_exec still
         # gets its own injected worker cwd; this is the by-construction backstop).
         **({"cwd": str(cwd)} if cwd is not None else {}),
     }
+
+
+
+def unit_tmp(run_id: str, instance: str, *, fresh: bool = False) -> Path:
+    """The private ``/tmp`` of executing unit ``instance`` of run ``run_id`` (step 3, L1c): one per
+    unit, on local disk (``jail.private_tmp``), shared read-write by its REPLs and its shell and
+    read-only by its opener; removed by its :class:`UnitProcesses`. ``fresh``: emptied first, as the
+    unit starts (never at a REPL's restart)."""
+    import shutil
+
+    from auto_research.sandbox.jail import private_tmp
+
+    own = agent_dir(run_id, instance)
+    if fresh:
+        shutil.rmtree(private_tmp("unit", own), ignore_errors=True)
+    return private_tmp("unit", own)
+
+
+def unit_reach(unit: Any, *, run_id: str, instance: str) -> Any | None:
+    """``unit``'s resolved reach for this run (``units.resolve_reach``), the folders the runtime owns
+    made first (``units.make_runtime_roots``: a jail binds only a folder that exists when its process
+    starts); ``None`` for a seat that is no unit (a duck-typed fake)."""
+    from auto_research.units import resolve_reach
+    from auto_research.units.reach import make_runtime_roots
+    from auto_research.units.unit import Unit
+
+    if not isinstance(unit, Unit):
+        return None
+    make_runtime_roots(unit.definition, run_id=run_id, instance=instance)
+    return resolve_reach(unit.definition, run_id=run_id, instance=instance)
+
+
+def unit_opener(unit: Any, *, run_id: str, instance: str, tmp: Path | None) -> Any | None:
+    """``unit``'s opener (``sandbox.opener.Opener``, unstarted) over its reach, with ``tmp`` (its
+    unit's ``/tmp``, :func:`unit_tmp`) or, for a unit with no process writing one (``None``), an empty
+    one of its own; set on the unit as ``unit.opener`` unless one is set. ``None`` (nothing set) for a
+    unit that reads nothing (the librarian) or a seat that is no unit. It reads only the reach: a path
+    the unit's REPL or shell mounts beyond it (an environment's prefix, the bytecode cache) is absent
+    to it."""
+    from auto_research.sandbox.opener import Opener
+
+    if getattr(unit, "opener", None) is not None:
+        return unit.opener
+    reach = unit_reach(unit, run_id=run_id, instance=instance)
+    if reach is None or not (reach.read or reach.write):
+        return None
+    opener = Opener.for_unit(read=reach.read, write=reach.write, tmp=tmp, label=f"opener-{instance}")
+    unit.opener = opener
+    return opener
+
+
+def _reach_read(unit: Any, *, run_id: str, instance: str) -> tuple[Path, ...]:
+    """The folders ``unit`` reads (its reach's ``read``), as its read tools name them; none for a
+    seat that is no unit."""
+    reach = unit_reach(unit, run_id=run_id, instance=instance)
+    return reach.read if reach is not None else ()
+
+
+def _give_opener(unit: Any, opener: Any | None) -> None:
+    """Hand ``unit``'s read tools (``unit.tools``, pre-wired ones included) its opener, unless they
+    hold one."""
+    tools = getattr(unit, "tools", None)
+    if opener is not None and tools is not None and getattr(tools, "opener", None) is None:
+        try:
+            tools.opener = opener
+        except (AttributeError, TypeError):  # a duck-typed fake that does not take the field
+            pass
+
+
+class UnitProcesses:
+    """The run's per-unit processes (step 3, L1c): one shell server per executing unit, its own jail
+    over that unit's reach, every unit's opener, and each executing unit's ``/tmp``.
+    ``RunSeats.mcp_client`` holds it, so the run's teardowns (:func:`end_run`, ``_interrupt_cleanup``)
+    close it at the shell's step. :func:`worker_mcp_client` makes it with the workers' shells and
+    ``/tmp``s; :func:`attach_worker_runtime` hands it each worker's opener and ``/tmp``; ``wire_seats``
+    the reviewer's and the lead's openers (:meth:`adopt`).
+
+    ``list_kinds``/``describe``/``schema``: the tools the shells declare (each runs the same server),
+    for ``ToolkitRegistry.load_mcp``."""
+
+    def __init__(self, shells: Mapping[str, MCPToolClient] | None = None, tmps: Sequence[Path] = ()) -> None:
+        self.shells: dict[str, MCPToolClient] = dict(shells or {})
+        self.openers: list[Any] = []
+        self.tmps: list[Path] = list(dict.fromkeys(tmps))
+        #: Each seat's driver (``Unit.driver``, step 3 DR3): a runtime session it keeps is a unit
+        #: process, closed first (a leaf: the agent itself).
+        self.drivers: list[Any] = []
+        self._started: list[MCPToolClient] = []
+
+    def shell(self, instance: str) -> MCPToolClient | None:
+        return self.shells.get(instance)
+
+    def adopt(self, seats: Sequence[Any], tmps: Sequence[Path] = ()) -> None:
+        """Close the drivers and openers ``seats`` hold, and ``tmps`` (executing units' ``/tmp``s),
+        with the rest."""
+        for seat in seats:
+            opener = getattr(seat, "opener", None)
+            if opener is not None and opener not in self.openers:
+                self.openers.append(opener)
+            driver = getattr(seat, "__dict__", {}).get("_driver")
+            if driver is not None and driver not in self.drivers:
+                self.drivers.append(driver)
+        self.tmps += [tmp for tmp in dict.fromkeys(tmps) if tmp not in self.tmps]
+
+    async def start(self) -> None:
+        for client in self.shells.values():
+            self._started.append(client)  # before start: a half-started one is closed too
+            await client.start()
+
+    def start_openers(self) -> None:
+        """Start every opener (each also starts at its first call)."""
+        for opener in self.openers:
+            opener.start()
+
+    def _first(self) -> MCPToolClient:
+        return next(iter(self.shells.values()))
+
+    def list_kinds(self) -> list[str]:
+        return self._first().list_kinds() if self.shells else []
+
+    def describe(self, kind: str) -> str:
+        return self._first().describe(kind)
+
+    def schema(self, kind: str) -> dict:
+        return self._first().schema(kind)
+
+    async def shutdown(self) -> None:
+        """Every seat's driver (its runtime sessions, the agents themselves), then every started
+        shell, newest first (each holds an anyio cancel scope of the task that started it, which
+        unwinds in order), then every opener, then each ``/tmp``. Every step runs whatever the one
+        before did: a driver or shell that fails or a cancel (a stop's bounded step, an outer
+        cancel) still closes the other shells, every opener and every ``/tmp``; the first such error
+        (a cancel before any other) is raised at the end."""
+        import shutil
+
+        started, self._started = self._started, []
+        errors: list[BaseException] = []
+        for driver in self.drivers:
+            try:
+                await driver.close()
+            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — raised after the rest
+                errors.append(exc)
+        try:
+            for client in reversed(started):
+                try:
+                    await client.shutdown()
+                except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — raised after the rest
+                    errors.append(exc)
+        finally:
+            try:
+                for opener in self.openers:  # synchronous: a cancel cannot cut it short
+                    try:
+                        opener.close()
+                    except Exception as exc:  # noqa: BLE001 — raised after the rest
+                        errors.append(exc)
+            finally:
+                for tmp in self.tmps:
+                    shutil.rmtree(tmp, ignore_errors=True)
+        if errors:
+            raise next((e for e in errors if isinstance(e, asyncio.CancelledError)), errors[0])
 
 
 # ── Role wiring: one definition, used by the run path and by anything that probes it ──────
@@ -252,8 +419,10 @@ def readonly_tools_for(
     retrieval: RetrievalBackend | None = None,
     web_source: Any = None,
     catalog: Mapping[str, Any] | None = None,
+    opener: Any = None,
 ) -> ReadOnlyToolProvider:
-    """The read-only inspection loop production gives ``role``.
+    """The read-only inspection loop production gives ``role``: its reads answered by ``opener`` (the
+    unit's, :func:`unit_opener`), ``roots`` naming its reach's folders in the tools' descriptions.
 
     ``role`` is ``"reviewer"`` or ``"analyst_lead"``, and the two differ deliberately. The lead
     gets the stores' catalogs (``catalog``: store name → the lead's own reader-class login,
@@ -274,6 +443,7 @@ def readonly_tools_for(
         # The reviewer reads papers through its own receipted `read_paper` (the Docling text its
         # quotes are checked against), so the native-PDF `open_paper` is not declared for it.
         include_open_paper=False,
+        opener=opener,
     )
 
 
@@ -312,13 +482,6 @@ def attach_channel(
         except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
             pass
     return router
-
-
-def readonly_roots_for(run_id: str, toolkit_root: Path) -> list[Path]:
-    """The three roots the reviewer and the lead may read: the run, the papers, the toolkit."""
-    from auto_research.sources.downloads import papers_dir
-
-    return [run_dir(run_id), papers_dir(), toolkit_root]
 
 
 @dataclass(frozen=True)
@@ -677,13 +840,15 @@ class RunLaunch:
 
 
 def bind_definition(seat: Any) -> None:
-    """Load a graph seat's unit definition now (``units.unit.Unit.definition``), so a definition that
-    does not load fails as the seat is wired, at launch, never at its first turn. A duck-typed fake
-    that is no unit is left alone."""
+    """Load a graph seat's unit definition now (``units.unit.Unit.definition``), and build its
+    driver (``Unit.driver``, step 3 DR3: its member's runtime), so a definition that does not load
+    or a runtime the unit cannot run on fails as the seat is wired, at launch, never at its first
+    turn. A duck-typed fake that is no unit is left alone."""
     from auto_research.units.unit import Unit
 
     if isinstance(seat, Unit):
         seat.definition  # noqa: B018 — loading it is the point; a DefinitionError raises here
+        seat.driver  # noqa: B018 — likewise: a runtime with no adapter raises here
 
 
 def attach_reviewer_runtime(
@@ -715,18 +880,23 @@ def attach_reviewer_runtime(
             reviewer.run_control = run_control
     except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
         pass
+    # Its opener (step 3): its reads answered inside its reach, an empty /tmp of its own.
+    key = getattr(reviewer, "agent_key", None) or "reviewer"
+    opener = unit_opener(reviewer, run_id=run_id, instance=key, tmp=None)
     if getattr(reviewer, "tools", None) is None:
         try:
             from auto_research.sources import WebSource
 
             reviewer.tools = readonly_tools_for(
                 "reviewer",
-                roots=readonly_roots_for(run_id, toolkit_root),
+                roots=_reach_read(reviewer, run_id=run_id, instance=key),
                 retrieval=retrieval if retrieval is not None else SqliteRetrievalBackend(),
                 web_source=web_source if web_source is not None else WebSource(),
+                opener=opener,
             )
         except Exception:  # noqa: BLE001 — tools are optional; never block the run
             pass
+    _give_opener(reviewer, opener)
     # The reviewer's work folder (one report JSONL per review) and the run's ONE receipt store.
     try:
         if getattr(reviewer, "report_dir", None) is None:
@@ -800,17 +970,21 @@ def attach_lead_runtime(
             lead.run_control = run_control
         except Exception:  # noqa: BLE001
             pass
+    # Its opener (step 3): its reads answered inside its reach, an empty /tmp of its own.
+    opener = unit_opener(lead, run_id=run_id, instance=LEAD_KEY, tmp=None)
     if getattr(lead, "tools", None) is None:
         try:
             lead.tools = readonly_tools_for(
                 "analyst_lead",
-                roots=readonly_roots_for(run_id, toolkit_root),
+                roots=_reach_read(lead, run_id=run_id, instance=LEAD_KEY),
                 retrieval=retrieval,
                 web_source=web_source,
                 catalog=catalog,
+                opener=opener,
             )
         except Exception:  # noqa: BLE001 — tools are optional; never block the run
             pass
+    _give_opener(lead, opener)
     # Provenance: what the lead reads is receipted under its key, so it can ground its report.
     tools = getattr(lead, "tools", None)
     if tools is not None and getattr(tools, "receipts", None) is None:
@@ -862,15 +1036,21 @@ def attach_worker_runtime(
     registry: ToolkitRegistry,
     toolkit_root: Path,
     sandbox_settings: SandboxSettings | None = None,
-    mcp_client: MCPToolClient | None = None,
+    mcp_client: "UnitProcesses",
     run_control: RunControl | None = None,
     credentials: dict[str, Any] | None = None,
     reconciler: Any | None = None,
 ) -> list[PersistentSandbox]:
     """Give each worker the identity, memory, sandbox and registry production gives it.
 
+    ``mcp_client`` (required): the workers' processes (:class:`UnitProcesses`, from
+    :func:`worker_mcp_client`, or an empty one for workers run without a shell); each worker's REPL
+    calls its own shell there, and each worker's opener (``worker.opener``, :func:`unit_opener`) and
+    ``/tmp`` are handed to it, so the caller's ``shutdown`` of it ends them. Each REPL runs over its
+    worker's reach (``units.resolve_reach``) with its unit's ``/tmp`` (:func:`unit_tmp`, made fresh by
+    :func:`worker_mcp_client`, the unit's start).
     ``credentials`` (``{unit: Credentials}``, :func:`issue_unit_keys`): each worker's store keys,
-    handed to its REPLs only (never its shell, which every worker shares), and its view of the
+    handed to its REPLs only (never its shell), and its view of the
     store's records (``worker.store_records``) for its tool calls; ``reconciler``: the runtime's
     reconciler login to that store (:func:`run_reconciler`), which the view reads the catalog and
     stamps flags through.
@@ -896,11 +1076,16 @@ def attach_worker_runtime(
         sandbox = PersistentSandbox(
             toolkit_root=toolkit_root,
             workdir=worker.report_dir,
-            mcp_client=mcp_client,
+            mcp_client=mcp_client.shell(key),
             environment=settings.environment,
             environments=settings.catalogue,
             store_env=held.env() if held is not None else None,
+            reach=unit_reach(worker, run_id=run_id, instance=key),
+            tmp=unit_tmp(run_id, key),
         )
+        unit_opener(worker, run_id=run_id, instance=key, tmp=unit_tmp(run_id, key))
+        # The worker's opener and /tmp end with the unit's processes, whoever made those.
+        mcp_client.adopt([worker], tmps=(unit_tmp(run_id, key),))
         worker.sandbox = sandbox
         worker.store_records = _store_records(held, reconciler) if held is not None else None
         worker.registry = registry
@@ -933,28 +1118,32 @@ def worker_mcp_client(
     run_id: str,
     toolkit_root: Path,
     sandbox_settings: SandboxSettings | None = None,
-) -> MCPToolClient:
-    """The MCP client the workers' shell (``bash_exec``) runs on, unstarted; the caller starts it,
-    loads it into the registry (``registry.load_mcp``) and shuts it down.
+) -> "UnitProcesses":
+    """The workers' processes (:class:`UnitProcesses`), unstarted: one shell server (``bash_exec``)
+    per worker (step 3, L1c); the caller starts them, loads them into the registry
+    (``registry.load_mcp``) and shuts them down. This is each worker's start: its ``/tmp`` is made
+    fresh here (:func:`unit_tmp`), before any of its processes runs.
 
-    The builtin server, inside the jail: the toolkit's default environment, the run folder as its
-    working directory, and each worker's own folder writable (the shell runs each command in its
-    caller's). ``run_research`` builds its client here, so a cell driving
-    workers outside a full run gets the same shell rather than none or a copy.
+    Each server is the builtin one, inside the jail: the toolkit's default environment, the run
+    folder as its working directory, the worker's reach (``units.resolve_reach``: its own folder
+    written, the rest read) and its unit's ``/tmp``. ``run_research`` builds them here, so a cell
+    driving workers outside a full run gets the same shells rather than none or a copy.
     """
     settings = sandbox_settings or SandboxSettings.from_config()
-    server = _builtin_server_config(
-        settings.environment,
-        toolkit_root,
-        cwd=run_dir(run_id), probe=settings.probe,
-        # The workers' own folders only (the shell runs each command in the caller's).
-        writable_dirs=[
-            agent_dir(run_id, f"analyst_worker_{index}")
-            for index, worker in enumerate(workers)
-            if isinstance(worker, AnalystWorkerAgent)
-        ],
-    )
-    return MCPToolClient(servers=[server])
+    shells: dict[str, MCPToolClient] = {}
+    tmps: list[Path] = []
+    for index, worker in enumerate(workers):
+        if not isinstance(worker, AnalystWorkerAgent):
+            continue
+        key = f"analyst_worker_{index}"
+        reach = unit_reach(worker, run_id=run_id, instance=key)
+        tmps.append(unit_tmp(run_id, key, fresh=True))
+        server = _builtin_server_config(
+            settings.environment, toolkit_root, cwd=run_dir(run_id), probe=settings.probe,
+            reach=reach, tmp=tmps[-1],
+        )
+        shells[key] = MCPToolClient(servers=[server])
+    return UnitProcesses(shells, tmps)
 
 
 def report_formats_for(orch: Mapping[str, Any], requested: str | list[str] | None = None) -> list[str]:
@@ -1078,7 +1267,9 @@ class RunSeats:
     workers: list[Any] = field(default_factory=list)
     retrieval: Any = None
     registry: ToolkitRegistry | None = None
-    mcp_client: MCPToolClient | None = None
+    #: The units' processes (:class:`UnitProcesses`: each worker's shell, each unit's opener); the
+    #: name is the shell client's it replaced, which the run's teardowns close.
+    mcp_client: "UnitProcesses | None" = None
     sandboxes: list[PersistentSandbox] = field(default_factory=list)
     router: Any = None
 
@@ -1116,13 +1307,14 @@ async def wire_seats(
     seams (:func:`attach_librarian_runtime`, :func:`attach_reviewer_runtime`, :func:`wire_lead`, the
     lead's store login issued into ``keys``); the monitor and the stop channel on every seat; the
     human's commands (:func:`command_context`) on a connector that takes them; the registry; the
-    workers' shell server (:func:`worker_mcp_client`), started and loaded into the registry; the
-    workers' store keys, REPLs and registry (:func:`attach_worker_runtime`); the quick channel
-    (:func:`attach_channel`); and each starting unit opened on the ledger
-    (:func:`open_unit_instances`, §9.7).
+    workers' shell servers, one per worker (:func:`worker_mcp_client`), started and loaded into the
+    registry; the workers' store keys, REPLs, openers and registry (:func:`attach_worker_runtime`);
+    every unit's opener given to the units' processes to close (``UnitProcesses.adopt``; the
+    reviewer's and the lead's come from their seams); the quick channel (:func:`attach_channel`); and
+    each starting unit opened on the ledger (:func:`open_unit_instances`, §9.7).
 
-    ``closing`` receives what the caller closes if a later setup step fails: the shell server (a
-    half-started one too), each REPL, and the units' ends. Once the run is under way the caller lets
+    ``closing`` receives what the caller closes if a later setup step fails: the units' processes (a
+    half-started shell too), each REPL, and the units' ends. Once the run is under way the caller lets
     go of it and ends the run with :func:`end_run` (or a stop's cleanup).
     """
     from auto_research.sources import WebSource
@@ -1193,8 +1385,8 @@ async def wire_seats(
             pass
 
     seats.registry = registry = ToolkitRegistry(toolkit_root, disabled_tools=orch.get("disabled_tools") or [])
-    # The workers' shell server, in the toolkit's default environment (so bash_exec can import the
-    # science stack), indexed into the registry.
+    # The workers' shell servers, one per worker over its reach, in the toolkit's default environment
+    # (so bash_exec can import the science stack), indexed into the registry.
     seats.mcp_client = mcp_client = worker_mcp_client(
         workers, run_id=run_id, toolkit_root=toolkit_root, sandbox_settings=sandbox_settings,
     )
@@ -1218,6 +1410,8 @@ async def wire_seats(
     for sandbox in sandboxes:
         seats.sandboxes.append(sandbox)
         closing.push_async_callback(_closed, "sandbox", sandbox.shutdown, monitor)
+    # Every unit's opener and /tmp end with the shells (``UnitProcesses.shutdown``).
+    mcp_client.adopt((reviewer, io_agent, lead, *workers))
 
     # The quick channel (E12): every graph seat on one router (the co-lead and status monitor never).
     seats.router = attach_channel(
@@ -1270,9 +1464,12 @@ async def end_units(run_control: RunControl, monitor: Any, reason: str) -> None:
 
 
 async def start_seat_backends(seats: RunSeats) -> None:
-    """Start every worker's REPL before the graph runs (``run_research`` after ``run.start``)."""
+    """Start every worker's REPL, then every unit's opener, before the graph runs (``run_research``
+    after ``run.start``)."""
     for sandbox in seats.sandboxes:
         await sandbox.start()
+    if seats.mcp_client is not None:
+        seats.mcp_client.start_openers()
 
 
 def take_stop(task: asyncio.Task | None) -> bool:
@@ -1296,7 +1493,8 @@ async def end_run(
 ) -> None:
     """The run's own teardown when no stop's cleanup ran, leaf to root (D8): the seats a text
     resumed (bounded), the units' ends on the ledger, each REPL, the coding sessions still open or
-    whose close raised (C2c), the shell server, the store keys, then the human channel."""
+    whose close raised (C2c), the units' processes (each shell server, then each opener and each
+    unit's ``/tmp``, :class:`UnitProcesses`), the store keys, then the human channel."""
     await end_units(run_control, monitor, "the run ended")
     for sandbox in sandboxes:
         await _closed("sandbox", sandbox.shutdown, monitor)
@@ -1599,7 +1797,7 @@ async def run_research(
     run_control: RunControl | None = None
     _restore_signals = None
     # The seats and what serves them, filled in as they are wired: a stop during the setup finds
-    # the shell server and the REPLs already started (D1e).
+    # the shells and the REPLs already started (D1e).
     seats = RunSeats()
     held = contextlib.AsyncExitStack()  # the checkpointer, open until the run returns
     started = False  # `run.start` recorded: a failure from here on is the run's `run.error` (D1e)

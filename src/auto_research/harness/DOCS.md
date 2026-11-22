@@ -3,7 +3,8 @@
 ## Purpose
 The harness is the agent loop every unit and the bare-harness actors (co-lead, status monitor) run
 on: tool registry and dispatch, budgets, context, fault containment (Phase 3 step 1). It holds the **tool registry** (A1), the **loop** (A2) and **context
-management** (B5, compaction B5b/B5c).
+management** (B5, compaction B5b/B5c), and, since Phase 3 step 3 (DR1), the **driven turn**: a unit
+turn run over another agent runtime's events (`runtime.py`, `driven.py`).
 
 ## Architecture
 - **Guard-free.** The harness knows nothing of receipts, citation, reports or `turn_end`'s
@@ -171,6 +172,88 @@ management** (B5, compaction B5b/B5c).
   provider context edits (a provider's own compaction as `server_compaction`, an anomaly) and drops
   a refused thinking block (B6.5). **What is not mechanism comes from the unit** through
   `ContextHost`.
+- **One turn record, two runners (`TurnRun`, DR1).** What a unit turn keeps and how it ends —
+  hooks, context, the queue of texts and its hand-back, every end and failure record, the fault
+  routing above, the caps and grace window (`Budget`, `TurnRun._caps`, `_grace_suffix`) — is the
+  base class `TurnRun` (a pure move out of the loop, 2026-11-22). `_Loop` runs a turn on our own
+  model calls; `driven.DrivenTurn` runs one on another runtime. `TurnRun._decided(reason)` is told
+  when an end is decided (a failure, a spent window) before anything is recorded: a no-op for the
+  loop, the guard's `close` for a driven turn.
+- **The driven turn (`runtime.py`, `driven.py`, DR1; design `tmp_step23.md` row DR; review fixes
+  F1-F6).** An agent SDK runs its own loop and model calls; the unit's tools are served by the door
+  (`guard.server`), which this package never imports. The runtime contract (`Runtime`: `send`,
+  `steer`, `interrupt`, a cancel-safe `next_event`, the flags `stop_hook` and `keeps_unsampled`,
+  the counter `requests`; session calls `start`, `transcript`, `fork`, `reseed`, `close` for the
+  unit's driver and compaction) yields five events: `Request` (one model request as a neutral
+  `ModelResponse`, emitted before any of its calls reaches the door), `ToolResult` (the runtime's own
+  tools only: the door's results never come on the stream), `TextSampled` (before the `Request` that
+  read it), `Stopped` (`interrupted` is a stop, never a failure), `Failed` (`provider` set: the
+  unit's `ModelCallFailed`; else its `HarnessFault`); an interrupt with no SDK turn running emits
+  nothing. `DrivenTurn` maps them onto the loop's moments:
+  - each `Request` first takes the caps check our loop makes before a model call (the previous
+    request's results are in by then; an accepted terminal call wins over a spent window), then
+    extends the shadow transcript (`ctx.messages`: requests, results, texts in neutral types; a call
+    that never returned is answered "not run", so no call is left without a result), runs
+    `model_turn` and `after_model`, logs the runtime's own tool calls and spends budget when any call
+    is not free (the runtime's own tools never are). The countdown the door adds to that request's
+    results (`result_suffix`) is computed before it spends: our loop's countdown for the same
+    request;
+  - the guard's acceptance (`accepted_now`, the guard's `TurnState.on_accept`) fixes the request
+    that held it once (the runtime's `requests` then: its next request starts only after this
+    result) and interrupts the runtime at once (ruling C6). A request the runtime still makes after
+    it is recorded `after_accept` and nothing else: no budget, no iteration, no `model_turn`, no
+    place in the shadow transcript; its calls meet the door's refusal;
+  - a `Stopped` with the call accepted files the turn; with nothing accepted it goes through
+    `stop_decision` (the loop's stop policy: `continuation_for`, then the hooks' `on_stop`;
+    `silent_turn` and `nudge` recorded, the silent-turn cap and the ceiling as bounds): inside the
+    runtime's turn when it has a stop hook, else by a new SDK turn carrying the nudge;
+  - texts are drained from the hooks at every event and steered, each recorded shown (its line,
+    `delivered`) only once the runtime took it; one no SDK turn takes stays queued with no line and
+    is handed back as never shown; none is
+    steered after the acceptance or once the end is decided, checked for every text. At the end a
+    shown text no request read at or before the acceptance's request (E13) is handed back to its
+    hook, `shown` set (its source notes it once) and `in_conversation` set when the turn filed and
+    the text is in the runtime's history (a request read it, or the runtime keeps unread steers);
+  - an unfiled end closes the guard's turn (`close("unfiled")`), so a call arriving after it is
+    refused; any failure closes it before its end is recorded (a spent window only when the
+    guard's `close` says no acceptance came first, F6), then interrupts the runtime and reads on to
+    its `Stopped`, bounded by `INTERRUPT_TIMEOUT_S`; a cancel passes with no end record, like the
+    loop's;
+  - the door's results arrive through `door_result`, keyed by the call id the door used (parallel
+    calls of one tool keep their own results; a minted id answers the first open call of that
+    name), into the shadow transcript with their figures and documents, its
+    own faults through `fault` (ruling C8), and `poke` wakes the turn.
+  The runtime's own tool calls are logs (ruling R3): `runtime_tool_call` / `runtime_tool_result`
+  (level 7), never `tool_call` / `tool_result`; they mint nothing.
+- **Driven-turn residuals** (DR review 2026-11-22, accepted):
+  - if the bounded settle after a failure or cancel times out, the shielded read can take the
+    session's next events; the session is closed at the turn's failure, so none follows;
+  - a door fault arriving after the turn's last check is dropped;
+  - on a failure or exhaustion, steers no request read are not handed back (as the loop's shown
+    texts on a failed turn);
+  - in stop-hook mode `stop_decision` runs in the runtime's callback (its exceptions are the
+    adapter's to route to `fault`), its nudge can precede the silent response in the shadow
+    transcript, and `iteration`/`output_tokens` can be one request stale;
+  - a steer is placed in the shadow transcript after the request already running when it was sent;
+  - a request read at a cap of a turn with no terminal tool is dropped unrecorded (no driven turn
+    without a terminal tool exists);
+  - the grace notice opened at a request reaches the model with the next one (the countdown on the
+    results is the loop's);
+  - a spent window is decided when the next request arrives, so that request is made (its calls
+    meet the closed door) where our loop makes none;
+  - `TextSampled` arriving after the `Request` that read it counts one request late;
+  - if recording a steer fails after the runtime took it, the text stays queued while the runtime
+    holds it, so it is handed back unshown and repeated later (the turn ends as a `HarnessFault`);
+  - with the interrupt at acceptance, a transport delivering `Stopped` before the door call returns
+    would place `NOT_RETURNED` for `turn_end` in the shadow transcript and the `tool_result` line
+    after `filed` (unlikely in-process: no await between the acceptance and the result);
+  - `/stop` cancels the driver's task, not a door call running in the runtime's or the MCP
+    server's task: a long toolkit call or `wait_for_reply` there runs on after the turn (bounded by
+    the sandbox aborter and the teardown);
+  - `Runtime.close` does not promise that `next_event` ends: a close while a resume reads events
+    would hang it (the run's teardown order closes sessions after the units' turns end);
+  - `_request` returns at a cap before recording that request (no driven turn without a terminal
+    tool exists).
 - **Live parts and the migration adapter.** `ToolSet.live(definitions, execute)` is a live part:
   every view calls `definitions()`, because declarations change between model calls (the lead's
   authoring tools, the report surface, the channel's coder tools), and each tool's executor calls
@@ -213,6 +296,13 @@ management** (B5, compaction B5b/B5c).
   `no_report` (3: `iterations`, `iteration`, `budget_used`, `requeued_texts`), `injection_held` (4),
   and one line per shown injection, named by its kind (3, `user` part). `model_turn` goes through
   `LoopHost.model_turn` with the definitions the call was offered.
+- A driven turn writes the same kinds for the same moments (bar `tools`, `paused_resend`,
+  `injection_held`: no batch or hold rule of ours), plus `runtime_tool_call` (7: `iteration`,
+  `tool`, `tool_call_id`, `args`) and `runtime_tool_result` (7: `iteration`, `tool`,
+  `tool_call_id`, `is_error`, `chars`, `text`) for the runtime's own tools; the door writes its
+  calls' `tool_call` / `tool_result` lines. Its `iteration` counts every request it counts, silent
+  ones included; `after_accept` (4: `request`, `stop`, `tools`, `content_chars`) records a request
+  after the acceptance.
 - Context ledger lines go through `ContextHost.record(event, ...)` with the full event name:
   `<label>.<action>.{compaction (3: trigger, number, mode, prompt_tokens, window, before, after,
   freed_share, problems, attempts, fork_input, sections, and the rewrite part op compact version 2
@@ -349,6 +439,34 @@ management** (B5, compaction B5b/B5c).
   None`, `names() -> list[str]`, `free_names() -> frozenset[str]`, `terminal_names() ->
   frozenset[str]`, `name in set`, iteration over the current tools.
 
+`harness/runtime.py` (DR1):
+- `Runtime` (Protocol) — `name`, `stop_hook`, `keeps_unsampled`, `requests` (the `Request` events
+  emitted so far); `async start(spec)`, `async send(message: ModelMessage)`, `async steer(text) ->
+  token | None` (`None`: no SDK turn in flight), `async interrupt()` (the results it holds or is
+  receiving stay in its history; its `Stopped` still arrives; with no turn running nothing happens), `async next_event() -> RuntimeEvent` (cancel-safe), `async transcript()`, `async
+  fork(instruction, schema) -> dict`, `async reseed(messages)`, `async close()` (idempotent).
+- Events (frozen): `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
+  figures=(), documents=())` (the runtime's own tools only), `TextSampled(token)` (read by the next `Request`), `Stopped(stop=
+  "end_turn", content="", interrupted=False)`, `Failed(cause, provider=None)`; `RuntimeEvent`.
+- `RUNTIME_TOOL_CALL_EVENT` (`runtime_tool_call`), `RUNTIME_TOOL_RESULT_EVENT`
+  (`runtime_tool_result`).
+
+`harness/driven.py` (DR1):
+- `DrivenTurn(*, runtime, opening, messages, tools, host, action, turn_id, cap, absolute_cap=None,
+  grace_rounds=0, hooks=(), session=None, notices=Notices(), accepted, close, prepare=None)` —
+  `TurnRun` over a
+  runtime (Architecture). `opening` is the message `send` starts the turn with (already the last of
+  `messages` for a fresh turn; `None` for a resumed turn, which opens on the first text its hooks
+  hand over, removed from the queue only once sent); `prepare()` runs first, inside the turn's
+  fault routing (the driver brings its session up there); `tools` is the door's tool set (names and flags); `accepted()` the guard's accepted
+  terminal call; `close(reason) -> bool` closes the guard's turn (`False`: accepted or closed
+  first). Public: `run() -> LoopResult`, `poke()`, `accepted_now()`, `door_result(call_id, name,
+  outcome)`,
+  `fault(cause, tool="", call_id="")`, `result_suffix() -> str`, `async stop_decision(stop,
+  content="") -> str | None`.
+- `INTERRUPT_TIMEOUT_S` (30), `AFTER_ACCEPT_EVENT` (`after_accept`), `NOT_RETURNED` (the shadow's answer to a call that never returned),
+  `RuntimeStreamEnded` (the stream ended inside a turn: a `HarnessFault`).
+
 `harness/loop.py`:
 - `run_loop(*, model, messages, tools, host, action, turn_id, cap, absolute_cap=None,
   grace_rounds=0, hooks=(), session=None, notices=Notices(), held=last_turn_has_unresolved_server_tool,
@@ -356,14 +474,26 @@ management** (B5, compaction B5b/B5c).
   when the first snapshot holds a terminal tool; `held(messages)` is the injection hold rule;
   `call_options()` adds keyword arguments to each model call.
 - `LoopResult` — `messages`, `figures`, `documents` (each once), `terminal_call`.
+- `TurnRun(*, messages, tools, host, action, turn_id, cap, absolute_cap, grace_rounds, hooks,
+  session, notices, held)` — one turn's record and ending (Architecture); `run()` routes every
+  exception; a subclass supplies `_run()` and may override `_decided(reason)`. Helpers a subclass
+  calls: `_drain`, `_delivered`, `_requeue`, `_end`, `_fault`, `_model_call_failed(exc, provider)`,
+  `_exhausted`, `_caps() -> bool` (`True`: a turn with no terminal tool reached a cap),
+  `_grace_suffix()`, `_filed()`, `_finish() -> LoopResult`.
+- `Budget(cap, budget_cap, ceiling, grace_total, grace_used=0, ceiling_grace_end=None)` —
+  `Budget.of(cap, absolute_cap, grace_rounds, *, terminal)`, `spend(ctx, consumed)`,
+  `remaining(ctx)`.
 - `LoopContext` — what hooks see: `action`, `turn_id`, `messages`, `session` (the host's dict,
   unread by the loop), `host`, `tools` (the current snapshot), `iteration`, `budget_used`,
   `in_grace`, `terminal_call` (`(name, arguments)` of the accepted terminal call); `held()`;
   `queue(kind, text)` (a text for the next legal boundary, never handed back).
 - `Hook` — `before_turn`, `inject`, `delivered`, `requeue`, `after_model`, `wrap_tool`, `on_stop`,
   `on_end` (no-op defaults). `Proceed` — `Callable[[ToolRun], Awaitable[ToolOutcome]]`.
-- `Injection(kind, text, item=None, source=None, summary=None)` (`summary`: the source's own words
-  for the ledger line recording it shown; default "<label> was told: <text>"); `ToolRun(call, tool, arguments, receipt=None,
+- `Injection(kind, text, item=None, source=None, summary=None, in_conversation=False, shown=False)`
+  (`shown`: shown already, set by a driven turn when the runtime took it; `summary`:
+  the source's own words for the ledger line recording it shown; default "<label> was told:
+  <text>"; `in_conversation`: handed back by a driven turn although shown, the runtime keeping it
+  unanswered in its history, E13); `ToolRun(call, tool, arguments, receipt=None,
   ledger={}, history={})`; `LoopEnd(kind, error=None)`.
 - `LoopHost` (Protocol) — `label`, `agent`, `async record(kind, *, level, summary, data)`,
   `part(kind, **extra) -> dict`, `async model_turn(response, iteration, *, in_history, definitions)`.
@@ -408,3 +538,21 @@ the body (fault routing and the cancel rule, compaction).
   `SILENT_TURN_EVENT`, ...), used at their call sites and read by the live red cells' verdict
   (`tests/live_red.py`); names unchanged.
 - 2026-11-22 — T1 review (docs only): the context hook in `agents/loop_hooks.py` is now `ContextTurn`.
+- 2026-11-22 — Phase 3 step 3, DR1: `TurnRun` and `Budget` extracted from `_Loop` (pure moves: the
+  oracle, the B23 and B1 parity and the loop tests unchanged); `runtime.py` (the runtime contract,
+  its events, the `runtime_tool_*` kinds, ruling R3) and `driven.py` (`DrivenTurn`: the turn on
+  another runtime's events; rulings C1–C10 of the DR design, C6 as changed by main: interrupt at
+  acceptance); `Injection.in_conversation` (E13). No shared tool-line builder extracted (the loop
+  keeps its lines through `DoorHook`; the door keeps its copy, a TS residual).
+- 2026-11-22 — DR review fixes (F1-F6) and DR3: the acceptance fixes its request once and
+  interrupts at once (`accepted_now`, the guard's `TurnState.on_accept`); a request after it is
+  `after_accept` only; the door's results arrive through `door_result` (never on the stream); the
+  caps check runs when the next request arrives and the countdown is the loop's for each request;
+  an exhaustion yields to an acceptance that came first; an unfiled end closes the guard's turn;
+  texts recorded before they are sent, acceptance re-checked per text; E13 hand-back as a pointer
+  whenever the text is in the runtime's history, `Injection.shown`; a resumed turn opens on its
+  first text; the contract's `requests`, door results and interrupt rules; residuals listed.
+- 2026-11-22 — DR3 review F5: a steer is recorded shown only once the runtime took it;
+  `injection_unsent` removed (no reader knew it); residuals added.
+- 2026-11-22 — DR3 re-review: `DrivenTurn(prepare=)` (a session's start is inside the turn's fault
+  routing); a resume's opening text leaves the queue only once sent.

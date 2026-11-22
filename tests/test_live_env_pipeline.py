@@ -67,7 +67,6 @@ def _workspace(stamp: str) -> tuple[Path, Path]:
     text = re.sub(r"^(    root:\s*)\S+", rf"\g<1>{toolkit}", text, count=1, flags=re.M)
     text = text.replace(f"  - {real['toolkit_root']} ", f"  - {toolkit} ")
     text = text.replace(f"  - {real['runtime_dir']}/runs", f"  - {runtime}/runs")
-    text = re.sub(r"^agent_fs_allow:\n", f"agent_fs_allow:\n  - {SHERPANA}\n", text, flags=re.M)
     text = re.sub(r"^agent_fs_readonly:(.*)\n", rf"agent_fs_readonly:\1\n  - {SHERPANA}\n", text, flags=re.M)
     (config / "orchestration.yaml").write_text(text)
     return root, config

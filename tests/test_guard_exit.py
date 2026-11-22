@@ -296,9 +296,9 @@ def test_a_provider_tool_the_placement_does_not_name_is_a_wiring_fault(tmp_path)
         loop_hooks.tool_set(provider, free=frozenset(), terminal=frozenset())
 
 
-def test_turn_end_sits_after_the_reviewers_file_edit_as_before(tmp_path):
-    """The pre-B1 ``ReadOnlyToolProvider`` declared the edit pair before ``file_edit`` and
-    ``turn_end`` after it, then the extra tools."""
+def test_turn_end_sits_right_after_the_edit_pair_and_before_the_extra_tools(tmp_path):
+    """The read-only roles' report tools: the edit pair, ``turn_end``, then the extra tools (the
+    never-declared ``file_edit`` that once sat between them is gone, step 3)."""
     _, workspace = _worker(tmp_path)
 
     async def extra(arguments):
@@ -306,11 +306,10 @@ def test_turn_end_sits_after_the_reviewers_file_edit_as_before(tmp_path):
 
     provider = ReadOnlyToolProvider(
         roots=[tmp_path], include_text_search=False, report_workspace=workspace,
-        editable_file=tmp_path / "report.tex", turn_end_validator=lambda: [],
+        turn_end_validator=lambda: [],
         extra_tools=[({"name": "extra", "description": "", "input_schema": {"type": "object"}}, extra)],
     )
-    assert compose(provider).names()[-5:] == [
-        EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, "file_edit", TURN_END_TOOL, "extra"]
+    assert compose(provider).names()[-4:] == [EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, TURN_END_TOOL, "extra"]
 
 
 def test_turn_end_locks_the_report_and_a_locked_report_refuses_edits(tmp_path):

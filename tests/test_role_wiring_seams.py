@@ -9,7 +9,7 @@ identical from outside. The lead cell was wrong more quietly, building a read-on
 differed from production's by five arguments.
 
 The 2026-08-06 lesson at a new address: a live test below the layer the defects live in measures
-its own scaffolding. So `graph.runtime` owns `readonly_tools_for`, `readonly_roots_for` and
+its own scaffolding. So `graph.runtime` owns `readonly_tools_for`, `unit_opener` and
 `attach_worker_runtime`; `run_research` calls them; and anything that drives a role outside a full
 run calls them too.
 
@@ -164,7 +164,7 @@ def test_the_factories_exist_and_are_exported():
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    for factory in (*FACTORIES, "readonly_roots_for"):
+    for factory in FACTORIES:
         assert factory in defined, f"{factory} is not defined at module level in runtime.py"
 
 
@@ -408,14 +408,17 @@ def test_the_workers_shell_is_built_only_through_its_seam():
     assert not outside, f"the shell server is built outside worker_mcp_client: {outside}"
 
 
-def test_the_workers_shell_seam_builds_the_builtin_server_for_the_workers_folders(tmp_path, monkeypatch):
+def test_the_workers_shell_seam_builds_one_server_per_worker_over_its_reach(tmp_path, monkeypatch):
+    """One shell server per worker (step 3, L1c): each over that worker's reach, its own folder the
+    only one written, its unit's fresh /tmp; a seat that is not a worker gets none."""
+    from auto_research import env as app_env
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import SandboxSettings, worker_mcp_client
+    from auto_research.graph.runtime import SandboxSettings, unit_tmp, worker_mcp_client
     from auto_research.sandbox import jail
+    from auto_research.sandbox.workspace import agent_dir, run_dir
 
     monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")  # the argv only; nothing starts
-
-    runs = _runs_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
     ini = tmp_path / "activate.sh"
     ini.write_text("export A=1\n")
     (tmp_path / "toolkit").mkdir()
@@ -427,15 +430,30 @@ def test_the_workers_shell_seam_builds_the_builtin_server_for_the_workers_folder
                                probe="probe-command")
     workers = [AnalystWorkerAgent(model=_NoModel(), prompt="p"), object(),
                AnalystWorkerAgent(model=_NoModel(), prompt="p")]
-    client = worker_mcp_client(workers, run_id="r1", toolkit_root=tmp_path / "toolkit",
-                               sandbox_settings=settings)
-    [server] = client._servers
-    assert server["name"] == "builtin" and server["cwd"] == str(runs / "r1")
-    assert server["env"]["AR_ENV_PROBE"] == "probe-command"
-    # Each worker's own folder is made writable (created for the bind); a seat that is not a worker gets none.
-    assert (runs / "r1" / "analyst_worker_0").is_dir() and (runs / "r1" / "analyst_worker_2").is_dir()
-    assert not (runs / "r1" / "analyst_worker_1").exists()
-    assert Path(server["command"]).name == "bwrap"  # the workers' shell runs inside the jail
+    stale = unit_tmp("r1", "analyst_worker_0") / "stale"
+    stale.write_text("x")
+    processes = worker_mcp_client(workers, run_id="r1", toolkit_root=tmp_path / "toolkit",
+                                  sandbox_settings=settings)
+    assert sorted(processes.shells) == ["analyst_worker_0", "analyst_worker_2"]
+    assert not stale.exists(), "a worker's /tmp is made fresh as the worker starts"
+    seen_homes: list[str] = []
+    for key, peer in (("analyst_worker_0", "analyst_worker_2"), ("analyst_worker_2", "analyst_worker_0")):
+        [server] = processes.shell(key)._servers
+        argv = [server["command"], *server["args"]]
+        binds = {(argv[i + 1], argv[i + 2]) for i, token in enumerate(argv) if token == "--bind"}
+        assert server["name"] == "builtin" and server["cwd"] == str(run_dir("r1"))
+        assert server["env"]["AR_ENV_PROBE"] == "probe-command"
+        assert Path(server["command"]).name == "bwrap"  # each worker's shell runs inside the jail
+        own = str(agent_dir("r1", key).resolve())
+        assert (own, own) in binds and agent_dir("r1", key).is_dir()
+        assert not any(src == str(agent_dir("r1", peer).resolve()) for src, _ in binds)
+        assert (str(unit_tmp("r1", key).resolve()), "/tmp") in binds
+        assert "private_tmp" not in server  # the unit's /tmp is removed by its starter, not by the shell
+        homes = [src for src, dst in binds if dst == jail.JAIL_HOME_AT]
+        assert len(homes) == 1
+        seen_homes.append(homes[0])
+    assert len(set(seen_homes)) == 2, "two workers' shells share a home"
+    assert not agent_dir("r1", "analyst_worker_1").exists()
 
 
 def test_the_reviewer_seam_wires_key_stop_channel_and_productions_web_tools(tmp_path, monkeypatch):

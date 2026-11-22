@@ -21,14 +21,15 @@ from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.schemas import AnalystReport
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 
 @pytest.fixture(autouse=True)
-def _allow_list_is_the_test_folder(monkeypatch, tmp_path):
-    """Receipt minting only admits files inside the allow-list (F22); pin it, not the host's."""
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
+def _openers_closed():
+    """Receipt minting only admits files the unit's opener answers (F22): each provider's opener
+    reads the test's folder (``tests.fixtures.reach.opener_for``), closed after the test."""
+    yield
+    close_openers()
 
 
 def _provider(tmp_path, store, tool_fn, schema=None):
@@ -37,7 +38,7 @@ def _provider(tmp_path, store, tool_fn, schema=None):
         "csv_path": {"kind": "path"}}})
     return SandboxToolProvider(
         reg, _FakeSandbox(tool_fn=tool_fn, commit=RECORDED_COMMIT), cwd=tmp_path,
-        receipts=store, receipt_source="analyst_worker_0",
+        receipts=store, receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
     )
 
 

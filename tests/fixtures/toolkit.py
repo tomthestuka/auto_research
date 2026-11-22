@@ -1021,16 +1021,15 @@ def build_toolkit(
 
 
 def write_config(
-    config_dir: Path, toolkit_root: Path, *, analysis_prefix: Path, allow: tuple[Path, ...] = (),
-    **overrides,
+    config_dir: Path, toolkit_root: Path, *, analysis_prefix: Path, **overrides,
 ) -> Path:
     """A configuration directory for a run on the toolkit at ``toolkit_root``; returns it.
 
     ``orchestration.yaml`` holds the keys the toolkit's entry points read: the toolkit contract
     (``toolkits:``, naming ``toolkit_root``, its packages, template, authoring branch and default
     environment), the human environment ``envs/demo/`` layers on (``human_envs``: the
-    ``analysis_prefix`` folder's name → that prefix), no externals, ``allow`` (and the prefix,
-    read-only) as the jail's allow-list;
+    ``analysis_prefix`` folder's name → that prefix), no externals, the prefix as the analysis
+    software (``agent_fs_readonly``, the ``software`` place);
     ``overrides`` replace or add keys (``None`` removes one). ``code_gate.yaml``, the unit
     definitions (``units/``) and ``models.yaml`` (whose roles a definition names; a caller may
     write its own over it) are the repository's. Point a process at it with
@@ -1044,7 +1043,6 @@ def write_config(
                       "template_package": PKG_NAME, "authoring_branch": BRANCH, "default_env": ENV_ID}],
         "human_envs": {Path(prefix).name: prefix},
         "env_externals": {},
-        "agent_fs_allow": [*(str(p) for p in allow), prefix],
         "agent_fs_readonly": [prefix],
         "disabled_tools": [],
         "sandbox_call_timeout_s": 120,

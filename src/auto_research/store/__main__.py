@@ -30,7 +30,8 @@ the plan, writing nothing.
 producer unit, the way a run runs a toolkit tool: a one-shot jailed process in the toolkit environment
 ``ENV`` (``runner.run_in_environment``), holding keys issued to ``UNIT`` for this job alone
 (``keys.issue``, role ``producer``) with the toolkit's commit and the environment's fingerprint beside
-them, the folders ``--readonly`` names bound read-only (none may meet a folder the jail binds writable);
+them, the folders ``--readonly`` names bound read-only (the job's jail reads every configured root,
+the runs folder too, and writes none of them: only its own home and ``/tmp``);
 the keys are revoked however it ends. The toolkit must be on its authoring branch with a clean tree:
 what a product stamps is its commit.
 ``ci-sweep`` cleans up what the CI pipeline's throwaway stores left behind (``store.ci.sweep_leftovers``):
@@ -321,7 +322,6 @@ def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int,
     import subprocess
     from pathlib import Path
 
-    from auto_research.sandbox.jail import configured_roots
     from auto_research.sandbox.merge_flow import ToolkitBranchUnclean, check_toolkit_branch_clean
     from auto_research.sandbox.runner import run_in_environment
     from auto_research.store import keys
@@ -341,13 +341,8 @@ def _produce(store, unit: str, env_name: str, readonly: list[str], timeout: int,
     missing = [str(d) for d in folders if not d.is_dir()]
     if missing:
         raise SystemExit(f"--readonly names no folder: {', '.join(missing)}")
-    # A folder the jail binds writable (agent_fs_allow) would stay writable under, or over, the
-    # read-only bind: refused, so --readonly always means read-only.
-    writable = [Path(r).resolve() for r in configured_roots()[1]]
-    overlap = [str(d) for d in folders for w in writable if d.is_relative_to(w) or w.is_relative_to(d)]
-    if overlap:
-        raise SystemExit(f"--readonly {', '.join(overlap)} meets a folder the jail binds writable (agent_fs_allow); "
-                         "name a folder outside it")
+    # The job's jail writes none of the configured roots (the probe policy, step 3: its own home and
+    # /tmp only), so every --readonly folder stays read-only, one inside the runs folder included.
     run = f"cli-produce-{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
 
     def leave(signum, _frame):

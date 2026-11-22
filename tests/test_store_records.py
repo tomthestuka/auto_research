@@ -29,6 +29,7 @@ from auto_research.store.records import StoreRecords, parse_access_line, writabl
 from tests.test_sandbox import _FakeSandbox
 from tests.test_store_servers import _no_dotenv, make_store  # noqa: F401 — fixtures
 from tests.fixtures.toolkit import RECORDED_COMMIT, commit_root
+from tests.fixtures.reach import opener_for
 
 pytestmark = pytest.mark.skipif(
     not all(__import__("shutil").which(b) for b in ("versitygw", "initdb", "pg_ctl")),
@@ -140,7 +141,8 @@ class World:
         work = tmp_path / "work"
         work.mkdir(exist_ok=True)
         self.provider = SandboxToolProvider(self.registry, self.sandbox, cwd=work, receipts=self.receipts,
-                                            receipt_source=UNIT, store_records=self.records)
+                                            receipt_source=UNIT, store_records=self.records,
+                                            opener=opener_for(tmp_path))
 
     # -- the tool process (a fake: what a toolkit tool does over S3 with the unit's key) --------
 

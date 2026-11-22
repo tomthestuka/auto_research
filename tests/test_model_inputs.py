@@ -30,6 +30,7 @@ from auto_research.models.types import (
 )
 from auto_research.schemas import DocumentRef, FigureRef
 from tests.media_files import pdf_bytes, png_bytes
+from tests.fixtures.reach import opener_for
 
 PARSED_TEXT = "The polarization degree rises with energy (Table 2)."
 
@@ -392,6 +393,7 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
     worker.agent_key = "analyst_worker_0"
     worker.report_dir = tmp_path / "w0"
     worker.receipts = store
+    worker.opener = opener_for(tmp_path)  # its unit's opener, as attach_worker_runtime gives it
     worker.run_control = RunControl()
     worker.channel = SeatRouter(worker.run_control, monitor=monitor, store=store)
     worker.channel.register(worker.agent_key, worker)

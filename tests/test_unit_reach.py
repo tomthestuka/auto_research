@@ -1,10 +1,10 @@
 """A unit's reach (Phase 3 step 3, L1a): the places its definition names, resolved per instance.
 
 Behaviour parity, against fixed paths of a pinned configuration (``pinned``): the reviewer and the lead
-read this run's workspace, the papers and the toolkit (today's ``readonly_roots_for``), the worker
-reads every run's workspace, the analysis software and its toolkit and writes its own folder (today's
-``agent_fs_allow`` minus the host ``/tmp``, and its REPL's working folder), the librarian reaches no
-folder. Store roles: the lead reads, each worker produces, as the retired ``roles: {producer:
+read this run's workspace, the papers and the toolkit (the retired ``readonly_roots_for``), the worker
+reads every run's workspace, the analysis software and its toolkit and writes its own folder (the
+retired ``agent_fs_allow`` minus the host ``/tmp``, and its REPL's working folder), the librarian
+reaches no folder. Store roles: the lead reads, each worker produces, as the retired ``roles: {producer:
 [analyst_worker_*]}`` made them for the units ``run_research`` issues keys to (the lead and the
 workers). The loader's refusals and the launch check ``reach_excludes_repo`` are driven through
 ``load_definitions`` and the preflight's registered item.
@@ -59,7 +59,7 @@ def test_each_definition_resolves_to_todays_folders(pinned):
         "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=()),
         "analyst_lead": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),)),
         "librarian_io": Reach(read=(), write=()),
-        # The host /tmp, in today's agent_fs_allow, is no place: every jailed process has a private one.
+        # The host /tmp, in the retired agent_fs_allow, is no place: every jailed process has a private one.
         "analyst_worker": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
                                 stores=(("db", "producer"),)),
     }
@@ -249,12 +249,16 @@ def test_the_launch_check_passes_on_the_default_config():
     ("papers_dir", lambda repo: repo / "papers", "lies inside this repository"),
     ("runtime_dir", lambda repo: repo / "runtime", "lies inside this repository"),
     ("agent_fs_readonly", lambda repo: [str(repo.parent)], "holds this repository"),
-    # The jails still bind agent_fs_allow until each unit's reach replaces it (L1c).
-    ("agent_fs_allow", lambda repo: [str(repo.parent)], "agent_fs_allow: "),
-    ("agent_fs_allow", lambda repo: [str(repo / "src")], "lies inside this repository"),
+    ("agent_fs_readonly", lambda repo: [str(repo / "src")], "place software: "),
 ])
 def test_a_reach_holding_or_inside_this_repository_fails_the_launch(tmp_path, monkeypatch, key, where, says):
     value = where(repo_root())
     _config_with(tmp_path, monkeypatch, **{key: value if isinstance(value, list) else str(value)})
     message = _check()
     assert message is not None and "reach_excludes_repo" in message and says in message, message
+
+
+def test_the_installers_allow_list_binds_nothing_so_it_fails_nothing(tmp_path, monkeypatch):
+    # `agent_fs_allow` retired at step 3 (L1d): the frozen installer still writes it, nothing reads it.
+    _config_with(tmp_path, monkeypatch, agent_fs_allow=[str(repo_root().parent), "/"])
+    assert _check() is None

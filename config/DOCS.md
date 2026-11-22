@@ -266,8 +266,8 @@ uninstalled configuration rather than silently falling back here.
     (a short absolute folder on local disk outside the temp root, mode 0700, for the IAM and Postgres
     Unix sockets; their paths ≤ 107 bytes), `ports` (`s3`, `iam`, `catalog` on 127.0.0.1, distinct, ≥ 1024), `catalog` (`database` default
     `db`, `admin_user` default `ar_admin`). `root` and `state_dir` must take `user.` xattrs; none of
-    the three may meet a folder a jail may bind (`agent_fs_allow`, `agent_fs_readonly`, `test_data`,
-    toolkit roots, `human_envs`, `env_externals` roots, the runtime dir; preflight `store_config`). A run's launch step starts the servers before its preflight (`graph.runtime.start_run_stores`; `store_servers` only checks) and leaves them running; `python -m auto_research.store status|stop` shows and stops them.
+    the three may meet a folder a jail may bind (every folder a unit's reach may name: the runs
+    folder, the papers, `agent_fs_readonly`; `test_data`, toolkit roots, `human_envs`, `env_externals` roots, the runtime dir; preflight `store_config`). A run's launch step starts the servers before its preflight (`graph.runtime.start_run_stores`; `store_servers` only checks) and leaves them running; `python -m auto_research.store status|stop` shows and stops them.
   - `remote`: `endpoint` (http(s) URL), `region` (default `us-east-1`), `catalog_dsn` (libpq conninfo
     naming host, dbname and user, no password).
   Live: `db`, local, root `/xray02/fzhou_db`, state `/xray02/fzhou_db.d` (both made at migration, S11,
@@ -275,7 +275,7 @@ uninstalled configuration rather than silently falling back here.
   ports 18070/18076/18432, buckets `ixpe`, `nicer`, `nustar` (default D-names, to confirm).
 - `orchestration.yaml.test_data` — `{name: folder}`: the host's data sets the toolkit's
   `data("<name>")` tests read (the toolkit names a need, the host satisfies it by name). The gate binds
-  each existing folder read-only into its test run only (never on `agent_fs_allow`) and names it by
+  each existing folder read-only into its test run only (never in a unit's reach) and names it by
   `TOOLKIT_DATA_<NAME>`; a data test skipped in the gate fails the change. Names `[a-z][a-z0-9_]*`,
   folders absolute (launch check); every data set a toolkit test names must be declared and every
   declared folder must exist (preflight `toolkit_test_data`). Live: `cygx1_ixpe`, `cygx1_nustar`
@@ -297,17 +297,21 @@ uninstalled configuration rather than silently falling back here.
 
 ## The OS jail and `agent_fs_readonly`
 
-`agent_fs_allow` is the allow-list `PathGuard` enforces on the paths the runtime process itself
-opens for a model (`read_file`, `list_dir`, `file_edit`). The jail turns the same list into a
-**mount plan**, unconditionally (ruling D25, 2026-11-09): every runtime process that can touch a
-disk (both author harnesses, the analyst REPL and shell, the gate's Layer-B pytest, environment
-builds) runs under `bwrap`, and anything outside the list is not in its filesystem at all rather
-than being refused by a rule. `agent_fs_readonly` names the subset mounted read-only — the analysis conda environment,
-HEASoft and CALDB, which every run reads and nothing writes.
+What a process may reach is a **mount plan**, unconditionally (ruling D25, 2026-11-09): every runtime
+process that can touch a disk (both author harnesses, each unit's opener, REPL and shell, the gate's
+Layer-B pytest, environment builds) runs under `bwrap`, and anything outside its roots is not in its
+filesystem at all rather than being refused by a rule. A unit's roots are its reach
+(`units/<name>.yaml` `reach`, place names resolved per instance); a process outside any unit
+(the coder, the gate, launch probes) binds the places that resolve without one
+(`jail.configured_roots`). `agent_fs_readonly` is the `software` place, mounted read-only — the
+analysis conda environment, HEASoft and CALDB, which every run reads and nothing writes.
+`agent_fs_allow` retired at step 3 (L1d): nothing reads it (the frozen installer still writes it;
+an extra root a machine needs goes in `agent_fs_readonly`), and the in-process reads it once fenced
+(`PathGuard`) go through each unit's opener.
 
 Two things to know, both learned when the jail was first turned on:
 
-- **The allow-list may be incomplete as a mount plan even though it works as a guard.** Software
+- **A root list may be incomplete as a mount plan.** Software
   reached through one allowed path can live behind another: every file in PyXspec's package
   directory is a symlink four levels up into a sibling of `$HEADAS`, so the HEASoft **release root**
   has to be listed too, not just `$HEADAS`. `runner.check_analysis_probe` runs the default
@@ -421,3 +425,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Phase 3 step 3 (L1a): `stores[].roles` removed (a unit's store role is its definition's
   `reach.stores`); every `units/<name>.yaml` gains `reach` (`read`, `write`, `stores`; field meanings in
   `src/auto_research/units/DOCS.md`).
+- 2026-11-22 — Phase 3 step 3 (L1d): `agent_fs_allow` retired (read by nothing; the frozen installer
+  still writes it); `agent_fs_readonly` is the `software` place; the store's placement check reads the
+  places (runs folder, papers, software).

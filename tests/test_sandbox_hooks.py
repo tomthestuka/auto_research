@@ -24,6 +24,7 @@ from tests.fixtures import toolkit as fixture
 
 
 from auto_research.sandbox import jail
+from tests.fixtures.reach import own_folder
 
 #: The tests that start a process: it runs inside the OS jail (unconditional, D25).
 jail_required = pytest.mark.skipif(not jail.jail_available()[0],
@@ -159,7 +160,7 @@ def test_boot_file_runs_at_boot(tmp_path):
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),
-                               environment=_human_env(tmp_path, boot=boot))
+                               environment=_human_env(tmp_path, boot=boot), reach=own_folder(str(tmp_path / "wd")))
         await sb.start()
         res = await sb.call_tool("os", "getcwd", {})
         await sb.shutdown()
@@ -177,7 +178,7 @@ def test_no_boot_file_is_bare_repl(tmp_path):
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),
-                               environment=_human_env(tmp_path))
+                               environment=_human_env(tmp_path), reach=own_folder(str(tmp_path / "wd")))
         await sb.start()
         res = await sb.call_tool("os", "getcwd", {})
         await sb.shutdown()
@@ -194,7 +195,7 @@ def test_non_json_return_fails_its_call_and_the_sandbox_survives(tmp_path):
 
     async def _run():
         sb = PersistentSandbox(toolkit_root=str(tmp_path), workdir=str(tmp_path / "wd"),
-                               environment=_human_env(tmp_path))
+                               environment=_human_env(tmp_path), reach=own_folder(str(tmp_path / "wd")))
         await sb.start()
         bad = await sb.call_tool("badret", "f", {})
         good = await sb.call_tool("os", "getcwd", {})

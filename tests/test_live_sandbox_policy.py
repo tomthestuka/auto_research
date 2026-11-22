@@ -51,6 +51,26 @@ def _write_log(data: dict) -> Path:
     return json_path
 
 
+def _production_reach(index: int, run_id: str):
+    """Worker ``index``'s reach in run ``run_id`` and its folder, as the run path resolves them
+    (``graph.runtime.unit_reach``: the runtime's folders made, then ``units.resolve_reach``), so a cell
+    here tests production's mounts."""
+    from auto_research.sandbox.workspace import agent_dir
+    from auto_research.units import resolve_reach
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.reach import make_runtime_roots
+
+    key, definition = f"analyst_worker_{index}", definition_of("analyst_worker")
+    make_runtime_roots(definition, run_id=run_id, instance=key)
+    return resolve_reach(definition, run_id=run_id, instance=key), agent_dir(run_id, key)
+
+
+def _run_id() -> str:
+    import uuid
+
+    return f"live-sandbox-policy-{uuid.uuid4().hex[:8]}"
+
+
 def test_persistent_sandbox_sets_xspec_policy_in_each_subprocess(tmp_path: Path) -> None:
     """Both real HEASoft subprocesses boot with non-interactive XSPEC settings: the boot file of the
     environment the XSPEC tools run in (``envs/xspec/boot.py``, built as ``ar-xspec``)."""
@@ -82,8 +102,10 @@ def status():
     xspec = dataclasses.replace(SandboxSettings.from_config().environment, name="xspec-boot", owner="human",
                                 activate=definition / "activate.sh", boot=definition / "boot.py")
 
-    worker_1 = PersistentSandbox(toolkit_root=tmp_path, workdir=tmp_path / "worker_1", environment=xspec)
-    worker_2 = PersistentSandbox(toolkit_root=tmp_path, workdir=tmp_path / "worker_2", environment=xspec)
+    run_id = _run_id()
+    (reach_1, folder_1), (reach_2, folder_2) = _production_reach(0, run_id), _production_reach(1, run_id)
+    worker_1 = PersistentSandbox(toolkit_root=tmp_path, workdir=folder_1, environment=xspec, reach=reach_1)
+    worker_2 = PersistentSandbox(toolkit_root=tmp_path, workdir=folder_2, environment=xspec, reach=reach_2)
 
     async def run() -> dict:
         await asyncio.gather(worker_1.start(), worker_2.start())
@@ -130,7 +152,8 @@ def test_sandbox_restarts_after_timeout(tmp_path: Path) -> None:
     environment = SandboxSettings.from_config().environment  # the toolkit's default environment
 
     async def run() -> tuple[dict, int | None, int | None, dict, bool]:
-        sandbox = PersistentSandbox(toolkit_root=tmp_path, workdir=tmp_path, environment=environment)
+        reach, folder = _production_reach(0, _run_id())
+        sandbox = PersistentSandbox(toolkit_root=tmp_path, workdir=folder, environment=environment, reach=reach)
         await sandbox.start()
         first_pid = sandbox._proc.pid if sandbox._proc else None
         try:
@@ -167,7 +190,12 @@ def test_mcp_bash_env_xspec_and_toolkit(tmp_path: Path) -> None:
     orch = load_orchestration_config()
     toolkit_root = toolkit().root
     disabled_tools: list[str] = orch.get("disabled_tools") or []
-    server = _builtin_server_config(SandboxSettings.from_config(orch).environment, toolkit_root, cwd=tmp_path)
+    from auto_research.sandbox.workspace import run_dir
+
+    run_id = _run_id()
+    reach, _ = _production_reach(0, run_id)
+    server = _builtin_server_config(SandboxSettings.from_config(orch).environment, toolkit_root, cwd=run_dir(run_id),
+                                    reach=reach)
 
     probes = {
         "xspec": "import xspec; print('ok')",

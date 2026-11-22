@@ -9,6 +9,7 @@ import subprocess
 from auto_research.agents.react import SandboxToolProvider
 from auto_research.provenance import ReceiptStore
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.reach import opener_for
 
 TOOL = "research_toolkit.tk.fit"
 
@@ -28,7 +29,8 @@ def _call(tmp_path, store, args, toolkit_root=None, kind=TOOL):
                              schema={"properties": {"subject": {"kind": "setting"}}})
     registry._root = toolkit_root
     provider = SandboxToolProvider(registry, _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "ok"}),
-                                   cwd=tmp_path, receipts=store, receipt_source="analyst_worker_0")
+                                   cwd=tmp_path, receipts=store, receipt_source="analyst_worker_0",
+                                   opener=opener_for(tmp_path))
     asyncio.run(provider.execute(kind, args))
     return store.receipts(kind="result")[-1]
 

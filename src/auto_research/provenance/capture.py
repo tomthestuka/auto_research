@@ -41,6 +41,9 @@ class CallInputs:
 
     inputs: list[InputFile] = field(default_factory=list)
     started_ns: int = 0
+    #: The named paths that could not be hashed because reading them failed (the opener timed out or
+    #: died), each with why: the call's receipts are then marked ``unverified`` (``receipt_call``).
+    unhashed: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -113,14 +116,6 @@ def call_started_ns():
     return time.time_ns()
 
 
-def _stat(path: Path) -> tuple[int, int] | None:
-    try:
-        st = path.stat()
-    except (OSError, ValueError):  # ValueError: an embedded NUL in a model-written path
-        return None
-    return (st.st_size, st.st_mtime_ns)
-
-
 def _named_paths(args: Mapping[str, Any], cwd: Path | None, skip: Iterable[str]) -> list[Path]:
     skip = set(skip)
     found: list[Path] = []
@@ -143,18 +138,26 @@ def _named_paths(args: Mapping[str, Any], cwd: Path | None, skip: Iterable[str])
 
 def inputs_before(
     store: ReceiptStore, args: Mapping[str, Any], *, cwd: Path | None = None, skip_keys: Iterable[str] = (),
+    opener: Any | None = None,
 ) -> CallInputs:
-    """Hash every existing file or folder the arguments name, before the call runs (skipping
-    ``skip_keys``: outputs, records). What a call reads in a store is recorded from the store's own
-    records after it ran (``store.records``), never from a path."""
+    """Hash every file or folder the arguments name that the unit's ``opener`` answers, in the unit's
+    own view and spelling (``/tmp/x`` is the unit's own ``/tmp``), before the call runs (skipping
+    ``skip_keys``: outputs, records); without an opener, none. A path the opener answers as absent
+    (or as neither file nor folder, or too large to list) is no input; one it could not answer (it
+    failed) is named in ``unhashed``, which marks the call's receipts ``unverified``. What a call reads
+    in a store is recorded from the store's own records after it ran (``store.records``), never from
+    a path."""
     state = CallInputs(started_ns=call_started_ns())
+    if opener is None:
+        return state
     for path in _named_paths(args, cwd, skip_keys):
-        if _stat(path) is None:
-            continue
         try:
-            state.inputs.append(store.hash_input(path))
-        except Exception:  # noqa: BLE001 — an input that cannot be hashed is left out; the call runs (§9.3.8)
-            continue
+            state.inputs.append(store.hash_input(path, opener=opener))
+        except OSError as exc:
+            if exc.errno is None:  # the opener failed (a timeout, a dead process), not an answer
+                state.unhashed.append(f"{path} ({exc})")
+        except Exception as exc:  # noqa: BLE001 — the call runs (§9.3.8); the gap is marked, never silent
+            state.unhashed.append(f"{path} ({type(exc).__name__}: {exc})")
     return state
 
 
@@ -202,6 +205,7 @@ def receipt_call(
     flags: Iterable[str] = (),
     carried: Iterable[str] = (),
     commit: Any = ...,
+    opener: Any | None = None,
 ) -> CallReceipts:
     """Mint the call's result receipt and one receipt per figure and declared product.
 
@@ -213,10 +217,11 @@ def receipt_call(
     dropped with a note, and so is each product past ``_MAX_PRODUCTS``. Nothing else a call wrote
     is minted.
 
-    A figure or product is receipted only where ``reachable`` says its **resolved** path lies
-    (default: the configured allow-list). A tool's output, or a symlink planted in a writable
-    folder, can name any host file; receipting one would put its bytes behind a handle any role
-    can view (F22, 2026-10-06). Dropped with a note.
+    A figure or product is receipted only where ``reachable`` says it may be (default: the unit's
+    ``opener`` answers it as a regular file, not itself a link, inside the unit's reach; without an
+    opener, nothing is). A tool's output, or a symlink planted in a writable folder, can name any
+    host file; receipting one would put its bytes behind a handle any role can view (F22,
+    2026-10-06). Dropped with a note.
 
     ``parents``: the receipts the call's ``$ref`` arguments resolved from (``provenance.refs``);
     every receipt the call mints names them, beside the producers of the files it read.
@@ -238,13 +243,19 @@ def receipt_call(
     (``Receipt.toolkit``, ``toolkit_contract.owner``); one whose commit is unknown on a call that did
     not fail is marked ``unverified``, so neither it nor a descendant grounds a number.
     """
-    reachable = reachable or _allow_listed
+    reachable = reachable or _reachable(opener)
     state = state or CallInputs(started_ns=call_started_ns())
     call_id = call_id or uuid.uuid4().hex
     own = set(flags) | ({"failed"} if failed else set())
     linked, link_notes = _linked_reads(store, reads)
     if link_notes:
         own.add("unverified")
+    if state.unhashed:
+        # An input the unit named but could not be hashed: its ancestry is unknown, so the call's
+        # receipts ground nothing until it runs again.
+        own.add("unverified")
+        link_notes.append("these inputs could not be hashed, so this call's receipts are marked unverified; "
+                          "run the call again: " + "; ".join(state.unhashed))
     commit = toolkit_commit(toolkit_root) if commit is ... else commit
     # The toolkit whose tool this is, recorded so the receipt names it whatever contract reads it.
     toolkit = owner(produced_by)
@@ -407,26 +418,24 @@ def _product_problem(path: Path, folder: Path | None, workdir: Path | None,
     if not resolved.is_file():
         return f"{path} is not a file when the call returns"
     if not reachable(path):
-        return f"{path} resolves outside the allow-list"
+        return f"{path} could not be read inside your reach; {ask}"
     if str(resolved) in minted:
         return f"{path} is already receipted by this call"
     return None
 
 
-def _allow_listed(path: Path) -> bool:
-    """Whether ``path`` may be receipted: not itself a symlink, and resolving inside the allow-list.
+def _reachable(opener: Any | None) -> Callable[[Path], bool]:
+    """Whether a path may be receipted: the unit's ``opener`` answers it, in the unit's own view, as
+    a regular file that is not itself a link, inside the unit's reach (step 3; a host ``/tmp`` path
+    names the unit's own ``/tmp`` there). Without an opener, nothing is."""
 
-    The host ``/tmp`` is excluded: a jailed process sees a private ``/tmp``, so a host ``/tmp`` path
-    in its output can only be a planted reference to someone else's file (an author home's
-    credential lives there). With no allow-list configured, everything is in.
-    """
-    from auto_research.sandbox.fs_guard import PathGuard, load_fs_allowlist
+    def reachable(path: Path) -> bool:
+        if opener is None:
+            return False
+        try:
+            found = opener.stat(path)
+        except (OSError, ValueError):
+            return False
+        return found.kind == "file" and not found.link
 
-    if Path(path).is_symlink():
-        return False
-    host_tmp = Path("/tmp").resolve()
-    configured = load_fs_allowlist()
-    roots = [root for root in configured if root != host_tmp]
-    if configured and not roots:  # only the host /tmp was listed: nothing is in
-        return False
-    return PathGuard(roots=roots).is_allowed(path)
+    return reachable

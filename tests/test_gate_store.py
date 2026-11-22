@@ -402,13 +402,11 @@ def test_a_toolkit_with_no_store_tool_runs_without_a_store(tmp_path, store_confi
 def test_the_ci_run_reaches_no_real_store(tmp_path, store_config, real_store, monkeypatch):
     """The real store runs on this host while the gate runs (and the CI run copies the brief's record
     from it): its endpoint, ports, sockets and folders are absent from the CI test run, which reaches
-    its own throwaway store all the same. Its folders are even on the jail's writable allow-list here,
-    which the gate's hermetic run leaves out."""
+    its own throwaway store all the same."""
     from auto_research.sandbox import jail
 
     real = real_store["store"]
-    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [str(real.root), str(real.state_dir)],
-                                                  "agent_fs_readonly": []})
+    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_readonly": []})
     paths = [str(real.root), str(real.state_dir), str(real.socket_dir)]
     ports = [real.ports.s3, real.ports.iam, real.ports.catalog]
     probe = (f"    for path in {paths!r}:\n"
@@ -482,14 +480,16 @@ def test_a_real_store_that_does_not_answer_is_infrastructure_likely_to_recur(tmp
 
 
 def test_the_gate_jail_binds_no_writable_allow_list_root(tmp_path, monkeypatch):
-    """Hermetic: of the allow-list the gate's test run sees only the read-only roots."""
+    """Hermetic: of the configured roots the gate's test run sees only the read-only ones (the
+    software), never the runs folder."""
+    from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.sandbox import jail
 
     writable, readonly = tmp_path / "runs", tmp_path / "software"
     writable.mkdir()
     readonly.mkdir()
-    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [str(writable), str(readonly)],
-                                                  "agent_fs_readonly": [str(readonly)]})
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path))
+    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_readonly": [str(readonly)]})
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {})
     seen = []
     monkeypatch.setattr(jail, "command", lambda policy, argv, *, env: (seen.append(policy) or argv, env))

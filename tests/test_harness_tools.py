@@ -94,7 +94,7 @@ def worker_provider(tmp_path, monkeypatch):
     prefix = Path(sys.prefix)
     root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
     config = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix,
-                                  allow=(tmp_path,), tool_search_enabled=True)
+                                  tool_search_enabled=True)
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
     toolkit_contract.reset()
     registry = ToolkitRegistry(root)
@@ -122,8 +122,7 @@ def test_tool_outcome_is_one_class_reexported_by_react():
 
 
 def test_definition_is_the_neutral_dict_with_extra_keys(tmp_path):
-    provider = ReadOnlyToolProvider(roots=[tmp_path], editable_file=tmp_path / "report.tex")
-    [real] = [d for d in provider.tool_definitions() if d["name"] == "file_edit"]
+    real = react.turn_end_tool_def()
     assert real.get("strict") is True
     tool = Tool(name=real["name"], description=real["description"], input_schema=real["input_schema"],
                 execute=_echo, extra={"strict": True})
@@ -138,10 +137,9 @@ def test_undeclared_arguments_on_real_schemas(tmp_path):
     assert read.undeclared_arguments({"path": "/x", "offset": 3}) == []
     assert read.undeclared_arguments({"path": "/x", "zeta": 1, "alpha": 2}) == ["alpha", "zeta"]
     # A strict schema (additionalProperties false) is closed too.
-    strict = ReadOnlyToolProvider(roots=[tmp_path], editable_file=tmp_path / "r.tex").tool_definitions()
-    [file_edit] = [d for d in strict if d["name"] == "file_edit"]
-    assert file_edit["input_schema"]["additionalProperties"] is False
-    assert _tool("file_edit", file_edit["input_schema"]).undeclared_arguments({"bogus": 1}) == ["bogus"]
+    strict = react.turn_end_tool_def()
+    assert strict["input_schema"]["additionalProperties"] is False
+    assert _tool("turn_end", strict["input_schema"]).undeclared_arguments({"bogus": 1}) == ["bogus"]
     # No arguments declared: every argument is undeclared.
     assert _tool("none").undeclared_arguments({"x": 1}) == ["x"]
 
@@ -259,8 +257,7 @@ def test_from_provider_definitions_equal_the_providers_own(tmp_path, monkeypatch
     sandbox_provider, _, _ = worker_provider
     _lead_seat(tmp_path, monkeypatch)  # the lead's runtime dir, as a run sets it
     providers = {
-        "read_only": ReadOnlyToolProvider(roots=[tmp_path], editable_file=tmp_path / "r.tex",
-                                          turn_end_validator=lambda: []),
+        "read_only": ReadOnlyToolProvider(roots=[tmp_path], turn_end_validator=lambda: []),
         "lead": _lead_provider(tmp_path),
         "sandbox": sandbox_provider,
         "monitor": MonitorToolProvider(tmp_path / "monitor.jsonl"),
@@ -274,8 +271,6 @@ def test_from_provider_definitions_equal_the_providers_own(tmp_path, monkeypatch
     sandbox_defs = ToolSet.from_provider(sandbox_provider).definitions()
     deferred = {d["name"] for d in sandbox_defs if d.get("defer_loading")}
     assert deferred and "read_file" not in deferred  # toolkit and MCP tools deferred, harness tools resident
-    read_only = {d["name"]: d for d in ToolSet.from_provider(providers["read_only"]).definitions()}
-    assert read_only["file_edit"]["strict"] is True
     # turn_end is the guard's report tool set (B1), composed beside the provider through the same
     # adapter: its passthrough key holds too.
     from auto_research.guard.report import compose
@@ -308,14 +303,18 @@ def test_from_provider_rereads_the_provider_on_every_view(tmp_path):
 
 def test_from_provider_execute_delegates_to_the_provider(tmp_path):
     (tmp_path / "notes.txt").write_text("alpha\nbeta\n")
-    (tmp_path / "CLAUDE.md").write_text("governance")
-    provider = ReadOnlyToolProvider(roots=[tmp_path])
-    tool = ToolSet.from_provider(provider, read_only=("read_file", "list_dir")).get("read_file")
-    assert tool.read_only and not tool.free and not tool.terminal
-    via_set = _run(tool.execute({"path": str(tmp_path / "notes.txt")}))
-    direct = _run(provider.execute("read_file", {"path": str(tmp_path / "notes.txt")}))
-    assert not via_set.is_error and via_set.text == direct.text and "beta" in via_set.text
-    assert _run(tool.execute({"path": str(tmp_path / "CLAUDE.md")})).is_error  # the provider's own guard
+    from tests.fixtures.reach import close_openers, opener_for
+
+    provider = ReadOnlyToolProvider(roots=[tmp_path], opener=opener_for(tmp_path))
+    try:
+        tool = ToolSet.from_provider(provider, read_only=("read_file", "list_dir")).get("read_file")
+        assert tool.read_only and not tool.free and not tool.terminal
+        via_set = _run(tool.execute({"path": str(tmp_path / "notes.txt")}))
+        direct = _run(provider.execute("read_file", {"path": str(tmp_path / "notes.txt")}))
+        assert not via_set.is_error and via_set.text == direct.text and "beta" in via_set.text
+        assert _run(tool.execute({"path": "/etc/passwd"})).is_error  # outside the provider's reach
+    finally:
+        close_openers()
 
 
 def test_live_reads_its_definitions_on_every_view_and_routes_each_call():

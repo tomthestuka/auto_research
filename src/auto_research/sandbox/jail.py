@@ -1,16 +1,18 @@
 """OS-level filesystem jail for every runtime process that can touch a disk (CLAUDE.md §12).
 
-``PathGuard`` states the allow-list to the models and refuses the calls whose paths it can see.
-It cannot see everything: a shell command's implicit reads are invisible to a command-string
-scan, and the Codex author harness grants full-disk **read** access by design — measured
-2026-08-19, a DeepSeek coder read this repo's own ``coder/codex_sdk.py``, ``sandbox/DOCS.md``, the
-test harnessing it and ``~/.codex/config.toml`` without being asked to. That is the gap this
-module closes: the same allow-list, enforced by the kernel instead of by a hook.
+A path rule decides only the paths it can see: a shell command's implicit reads are invisible to a
+command-string scan, and the Codex author harness grants full-disk **read** access by design —
+measured 2026-08-19, a DeepSeek coder read this repo's own ``coder/codex_sdk.py``,
+``sandbox/DOCS.md``, the test harnessing it and ``~/.codex/config.toml`` without being asked to.
+This module closes that: what a process may reach is enforced by the kernel instead of by a hook,
+and since step 3 every read the runtime makes for a unit is answered inside that unit's jail too
+(``sandbox.opener``); no path rule is left.
 
 The mechanism is ``bwrap`` (bubblewrap) unprivileged, which on Linux composes user namespaces
 with Landlock. Nothing here needs root. What a jailed process sees is exactly:
 
-* the configured allow-list, split into read-only and writable roots;
+* its roots, read-only and writable: a unit's reach (``units.reach``), or for a process outside
+  any unit the places that resolve without one (:func:`configured_roots`);
 * the system directories a dynamically-linked program needs (``/usr``, ``/etc`` and the usual
   top-level symlinks), read-only;
 * a private ``/proc``, ``/dev`` and ``$HOME``.
@@ -180,18 +182,22 @@ def _symlink_pairs(paths: list[str]) -> list[tuple[str, str]]:
 
 def configured_roots(*, own: Iterable[str] = (), toolkit: Path | str | None = None
                      ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Today's roots from the configured allow-list, as ``(read, write)``: ``agent_fs_readonly``
-    entries of ``agent_fs_allow`` read, the rest written, the host ``/tmp`` dropped (a jailed process
-    gets its own). A written entry is demoted to read when it lies inside ``toolkit`` (only the
-    pipeline's worktree writes toolkit code, CLAUDE.md §2) or contains one of ``own``: a process
-    writes only its own folder inside a shared root (the runs root holds every worker's folder,
-    every past run and the authoring files a resume trusts; F20 reviews, 2026-10-06).
+    """The roots a jail outside any unit binds (the coder, the gate's software, the launch probes), as
+    ``(read, write)``, from the places that resolve without a unit (step 3, L1d; ``units.reach``): the
+    analysis software (``agent_fs_readonly``, the ``software`` place) read; the toolkit checkouts and
+    the runs folder written, unless demoted. A written root is demoted to read when it lies inside
+    ``toolkit`` (only the pipeline's worktree writes toolkit code, CLAUDE.md §2) or contains one of
+    ``own``: a process writes only its own folder inside a shared root (the runs root holds every
+    worker's folder, every past run and the authoring files a resume trusts; F20 reviews,
+    2026-10-06). The host ``/tmp`` is never one (a jailed process gets its own)."""
+    from auto_research.env import runtime_data_dir
+    from auto_research.toolkit_contract import toolkits
 
-    The roots every existing caller passes until a unit's reach replaces them (step 3, L1c), with
-    ``agent_fs_allow``."""
     config = _config()
-    allow = [str(entry) for entry in (config.get("agent_fs_allow") or [])]
-    readonly = {str(entry) for entry in (config.get("agent_fs_readonly") or [])}
+    software = [str(Path(str(entry)).expanduser()) for entry in (config.get("agent_fs_readonly") or [])]
+    checkouts = [str(contract.root) for contract in toolkits(config)] if config.get("toolkits") else []
+    allow = [*checkouts, str(runtime_data_dir() / "runs"), *software]
+    readonly = set(software)
     host_tmp = Path("/tmp").resolve()
     kit = Path(toolkit).resolve() if toolkit is not None else None
     mine = [Path(entry).resolve() for entry in own]
@@ -343,9 +349,11 @@ def jail_argv(policy: JailPolicy) -> list[str]:
     if policy.network:
         argv += _resolver_bind()
 
-    # Before the roots: a root nested under /tmp (a test's scratch) still lands on top of it.
+    # Before the roots: a root nested under /tmp (a test's scratch) still lands on top of it. Bound
+    # writable even when read-only, so bwrap can make such a root's mount point; remounted read-only
+    # after every bind (below).
     if policy.tmp:
-        argv += ["--ro-bind" if policy.tmp_readonly else "--bind", str(Path(policy.tmp).resolve()), "/tmp"]
+        argv += ["--bind", str(Path(policy.tmp).resolve()), "/tmp"]
 
     # Outermost first, so a nested entry with a different mode still takes effect: a later bind
     # lands on top of an earlier one, which is how a read-only subtree inside a writable root (or
@@ -382,6 +390,8 @@ def jail_argv(policy: JailPolicy) -> list[str]:
         if Path(resolved).is_file():
             argv += ["--ro-bind", resolved, str(destination)]
 
+    if policy.tmp and policy.tmp_readonly:
+        argv += ["--remount-ro", "/tmp"]
     argv += ["--proc", "/proc", "--dev", "/dev"]
     return argv
 

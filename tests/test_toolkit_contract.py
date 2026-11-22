@@ -40,7 +40,7 @@ def _forget_packages() -> None:
 
 
 @pytest.fixture
-def make_toolkit(tmp_path, tmp_path_factory, monkeypatch):
+def make_toolkit(tmp_path, monkeypatch):
     """``make_toolkit(toolkit=..., contract=..., **config overrides) -> root``: the fixture
     toolkit, and this process configured to run on it. ``contract``: fields of its ``toolkits:``
     entry to replace (``None`` leaves a field out)."""
@@ -50,7 +50,7 @@ def make_toolkit(tmp_path, tmp_path_factory, monkeypatch):
         if contract is not None:
             overrides["toolkits"] = _contract(root, **contract)
         config = fixture.write_config(tmp_path / "config", root, analysis_prefix=ANALYSIS_PREFIX,
-                                      allow=(tmp_path_factory.getbasetemp(),), **overrides)
+                                      **overrides)
         named = (contract or {}).get("name") or fixture.TOOLKIT_NAME
         if named != fixture.TOOLKIT_NAME:
             # The worker's unit definition names the toolkit it runs (config/units/), as a
@@ -866,7 +866,7 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
 
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.graph.runtime import (
-        SandboxSettings, _reconcile_environments, attach_worker_runtime, stamp_run_environments,
+        SandboxSettings, UnitProcesses, _reconcile_environments, attach_worker_runtime, stamp_run_environments,
     )
     from auto_research.monitor.events import RunMonitor
     from auto_research.sandbox.registry import ToolkitRegistry
@@ -878,7 +878,9 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
     stamp_run_environments(run_id, analysis=SandboxSettings.from_config().environment)
     events = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
     worker = AnalystWorkerAgent(model=_ScriptedModel(steps, cite=cite), prompt="p")
-    [sandbox] = attach_worker_runtime([worker], run_id=run_id, registry=ToolkitRegistry(root), toolkit_root=root)
+    processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
+    [sandbox] = attach_worker_runtime([worker], run_id=run_id, registry=ToolkitRegistry(root), toolkit_root=root,
+                                      mcp_client=processes)
     product = worker.report_dir / "product.csv"
     product.write_text(_PRODUCT_CSV, encoding="utf-8")
     worker.model._product = str(product)
@@ -888,6 +890,7 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
             return await worker.analyze(AnalysisTask(question="Tabulate and plot the band ratios."))
         finally:
             await sandbox.shutdown()
+            await processes.shutdown()
 
     return asyncio.run(go()), worker.receipts, worker.agent_key, events
 

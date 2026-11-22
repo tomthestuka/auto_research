@@ -36,14 +36,16 @@ def _each(check) -> None:
 
 
 def _jail_mounts() -> list[Path]:
-    """Every folder the configuration lets a jail bind: ``agent_fs_allow``, ``agent_fs_readonly``,
-    ``test_data``, the toolkit roots, the human environments, the externals and the runtime dir (the
+    """Every folder the configuration lets a jail bind: every folder a unit's reach may name
+    (``units.reach.standing_roots``: the runs folder, the papers, the toolkit roots, the analysis
+    software), ``test_data``, the human environments, the externals and the runtime dir (the
     pipeline's environments and every workspace live there). The host ``/tmp`` itself is left out: each
     jail gets a private one in its place (a socket_dir in the temp root is refused by ``launch``)."""
     from auto_research.env import _orch_config, runtime_data_dir
+    from auto_research.units.reach import standing_roots
 
     config = _orch_config()
-    entries = [*(config.get("agent_fs_allow") or []), *(config.get("agent_fs_readonly") or []),
+    entries = [*(path for _, path in standing_roots(("runs", "papers", "software"))),
                *((config.get("test_data") or {}).values()), *(config.get("human_envs") or {}).values(),
                *(t.get("root") for t in (config.get("toolkits") or []) if isinstance(t, dict)),
                *((e or {}).get("root") for e in (config.get("env_externals") or {}).values()),

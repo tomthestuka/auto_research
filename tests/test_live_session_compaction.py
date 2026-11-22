@@ -55,11 +55,8 @@ def _config_dir(tmp: Path, window: int) -> Path:
     for member in models["roles"]["analyst_worker"]["members"]:
         member["context_tokens"] = window
     (out / "models.yaml").write_text(yaml.safe_dump(models, sort_keys=False))
-    # The run folder is on the allow-list, as the runtime's data dir is: a figure outside it is
-    # dropped at capture (the first B9 draw lost all 24 that way).
-    orch = yaml.safe_load((out / "orchestration.yaml").read_text())
-    orch["agent_fs_allow"] = [*(orch.get("agent_fs_allow") or []), str(tmp)]
-    (out / "orchestration.yaml").write_text(yaml.safe_dump(orch, sort_keys=False))
+    # The run folder is in the worker's opener's reach (set below): a figure outside it is dropped at
+    # capture (the first B9 draw lost all 24 that way).
     return out
 
 
@@ -124,6 +121,10 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     worker.agent_key = KEY
     worker.report_dir = folder
     worker.receipts = ReceiptStore.for_run(run_dir)
+    # Its opener (step 3): a figure is minted only where the unit's opener answers it, in its reach.
+    from auto_research.sandbox.opener import Opener
+
+    worker.opener = Opener.for_unit(read=(run_dir,), tmp=None)
     control = RunControl()
     worker.run_control = control
     worker.channel = SeatRouter(control, monitor=monitor)

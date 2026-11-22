@@ -427,7 +427,10 @@ def test_the_wrapper_guards_a_backends_call_and_mints_it(tmp_path):
     cwd.mkdir()
     store = _store(tmp_path)
     backend = _Backend()
-    scope = Scope(store=store, source=UNIT, cwd=cwd)
+    # The input is hashed through the unit's opener (step 3): a real one reading the test's folder.
+    from tests.fixtures.reach import close_openers, opener_for
+
+    scope = Scope(store=store, source=UNIT, cwd=cwd, opener=opener_for(tmp_path))
 
     async def go():
         first = await guard_toolkit_call(backend, "make", {"csv_path": str(csv), "out_dir": "x"}, scope)
@@ -436,7 +439,10 @@ def test_the_wrapper_guards_a_backends_call_and_mints_it(tmp_path):
             backend, "make", {"csv_path": str(csv), "out_dir": "x", "ratios": {"$ref": f"{handle}#/ratios"}}, scope)
         return first, second, handle
 
-    first, second, handle = asyncio.run(go())
+    try:
+        first, second, handle = asyncio.run(go())
+    finally:
+        close_openers()
 
     call = backend.calls[0]
     folder = cwd / "products" / "make" / call.call_id

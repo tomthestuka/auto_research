@@ -27,6 +27,7 @@ sandbox/
 ├── registry.py       # ToolkitRegistry — manifest-based tool discovery
 ├── persistent.py     # PersistentSandbox — long-lived REPL subprocess per worker
 ├── runner.py         # run_in_environment() — one jailed command in an environment; result-text rules
+├── opener.py         # Opener — a unit's in-process reads, answered inside its jail (fd over a socketpair)
 ├── workspace.py      # per-run/agent folder layout
 ├── builtin_server.py # MCP stdio server: bash_exec, list_dir
 ├── mcp_client.py     # MCPToolClient — manages stdio MCP server sessions
@@ -544,6 +545,8 @@ class PersistentSandbox:
         environments: Any | None = None,
         label: str = "repl",
         store_env: dict[str, str] | None = None,
+        reach: Reach,
+        tmp: Path | None = None,
     ) -> None: ...
     async def start(self) -> None          # idempotent; spawn the REPL subprocess
     async def restart(self) -> None        # kill current subprocess and spawn fresh
@@ -580,8 +583,17 @@ class PersistentSandbox:
   the shared launcher, its activation sourced inside the jail; a human one with an activation script
   from `_source_ini_env()`. PYTHONPATH carries `toolkit_root`.
 - `PYTHONPYCACHEPREFIX` is the environment's read-only bytecode cache (`envs.bytecode_cache`, made at
-  the first start of its fingerprint; its root bound read-only), else a folder in the start's
-  private `/tmp`; never an in-tree `__pycache__`.
+  the first start of its fingerprint; its root bound read-only), else a folder in the REPL's own home
+  (never the unit's `/tmp`, which its shell's commands write); never an in-tree `__pycache__`.
+- **Reach and `/tmp`** (step 3, L1c): `reach` (`units.Reach`, **required**, so no caller gets a jail
+  it did not name) is what its jail reads and writes besides its toolkit and environment (the run
+  path passes the worker's, `graph.runtime.attach_worker_runtime`; a test of the REPL itself names
+  its folder alone, `tests/fixtures/reach.py`). A human environment's prefix, activation and
+  boot file are bound read-only like a pipeline one's. `tmp` is the unit's private `/tmp`, shared with
+  its shell and its pool REPLs (which inherit `reach` and `tmp`), never wiped or removed by the REPL;
+  absent, the REPL's own, fresh at each start and removed at shutdown (as before). The store keys pass
+  through the REPL's **home** (`/home/ar/ar-store-*.env`, never the unit's `/tmp`, which its shell and
+  opener read): only the REPL's jail mounts it.
 
 ### Workspace utilities
 
@@ -640,18 +652,22 @@ class MCPToolClient:
 ### Built-in MCP server (`builtin_server.py`)
 
 Currently exposes shell execution plus file-tree exploration. Built by
-`graph.runtime._builtin_server_config(environment, toolkit_root, cwd, probe, writable_dirs)`: it runs
+`graph.runtime._builtin_server_config(environment, toolkit_root, cwd, probe, *, reach, tmp=None)`, **one
+per executing unit** (step 3, L1c: `graph.runtime.worker_mcp_client`), over that unit's reach
+(required) with a home of its unit's own and its unit's `/tmp` (`tmp`, then left to the unit's starter
+to remove; absent, its own, removed with it): it runs
 on the **default environment's interpreter** (which carries `mcp`), started as the REPL is — a
 pipeline environment through the shared launcher (`envs.in_environment`: its activation sourced
 inside the jail, HEADAS/CALDB visible to `bash_exec`, its `bin` first on `PATH`, the toolkit on
 `PYTHONPATH`), a human one from its activation script. **It runs inside the OS jail**
-(unconditional, D25) under the same allow-list as the REPL (writable: the allow-list's writable
-roots, its cwd, its own jail home `jail-home/shell`; network on), its source passed with `-c` so the
+(unconditional, D25) under the same reach as its unit's REPL (writable: its unit's own folder and
+its own home; network on), its source passed with `-c` so the
 jail never mounts this repository (F20, 2026-10-06). The module is therefore kept stdlib + `mcp`
 only. Restricting MCP to read-only filesystem tools is a documented P2 task. Its bytecode comes from
-the environment's read-only cache (`envs.bytecode_cache`); the commands `bash_exec` runs get a
-writable prefix in the server's private `/tmp` (`COMMAND_PYCACHE`), so their bytecode persists for
-the server's life.
+the environment's read-only cache (`envs.bytecode_cache`; without one, its home); the commands
+`bash_exec` runs get a writable prefix in the shell's own home (`COMMAND_PYCACHE`, `/home/ar/ar-pycache`:
+never the unit's `/tmp`, which its REPLs' tools write too), so their bytecode persists for the
+server's life.
 
 Tools:
 - `private_folders(env, private=None, at=None, create=None, alone=False) -> (env, made)` — the one definition of per-process and per-call private folders (D19, F23, G4). `private` is `{variable: separator}` declared on an external (`env_externals.<name>.private`, read by `env.private_variables`; omitted, read from `AR_PRIVATE_FOLDERS`). A value `<folders><separator><kept>` gets its first part replaced, the rest kept; a value without the separator is unchanged. With `at` (a process's own, F23): `<at>/<variable lower-cased>`, made at `<create>/...`, and the declaration recorded in `AR_PRIVATE_FOLDERS`; `alone` hands over the folder without the kept part (a launcher, `envs.in_environment`, puts it back after the activation). Without `at` (one call or command, G4): a fresh, empty folder inside the first entry (`os.pathsep`) of the current part, listed in `made` for removal. Callers: `graph.runtime._builtin_server_config`, `PersistentSandbox.start`, `gate._default_test_runner`, `merge_flow._author_env` (`_author_private_at`), `CodexBackend._build_client` (process); `bash_exec` per command, the REPL's call loop per toolkit call, the gate's recorder per watched call (call). The host runs it as `runner.private_folders` (compiled from this source by `runner.builtin_function_source`); the REPL script and the recorder carry the same source. Today HEASoft's `PFILES` (`heasoft: {..., private: {PFILES: ";"}}`).
@@ -832,20 +848,22 @@ run killed before `finally` ran.
 ### `jail.py` — the OS-level filesystem jail (§12)
 
 **Unconditional** (ruling D25, 2026-11-09): every process a unit starts runs inside it, and a host
-that cannot run it is refused at launch. `PathGuard` is left with what runs in the runtime process
-itself (`read_file`, `list_dir`, `file_edit`, receipting), where no jail reaches. A guard alone
-cannot see everything: a shell command's implicit reads are invisible to a command-string scan, and
-the Codex harness grants full-disk **read** access by design — a DeepSeek coder read this repo's own
-`coder/codex_sdk.py`, `sandbox/DOCS.md`, the test harnessing it and `~/.codex/config.toml`
-unprompted (2026-08-19, 36 recorded crossings). This module closes that: the same allow-list,
-enforced by the kernel.
+that cannot run it is refused at launch. Since step 3 (L1d) the reads the runtime process makes for
+a unit (`read_file`, `list_dir`, input hashing, the products' reachability) are answered inside that
+unit's jail too, by its opener (`opener.py`); `PathGuard` and its allow-list are retired, so no path
+rule is left. A path rule cannot see everything: a shell command's implicit reads are invisible to a
+command-string scan, and the Codex harness grants full-disk **read** access by design — a DeepSeek
+coder read this repo's own `coder/codex_sdk.py`, `sandbox/DOCS.md`, the test harnessing it and
+`~/.codex/config.toml` unprompted (2026-08-19, 36 recorded crossings). This module closes that: what
+a process reaches is enforced by the kernel.
 
 ```
 bwrap, unprivileged (user namespaces + Landlock)
-  --ro-bind   agent_fs_readonly            conda env · HEASoft · CALDB
-  --bind      agent_fs_allow minus those   toolkit · pfiles · runtime dir · /tmp
-              (unit_policy over configured_roots: toolkit and a runs root holding the process's
-               folder demoted to --ro-bind, host /tmp replaced by a private dir)
+  --ro-bind   agent_fs_readonly            conda env · HEASoft · CALDB (the software place)
+  --bind      a unit's reach (write)        its own folder; for a process outside any unit,
+              configured_roots: the toolkit checkouts and the runs folder (a runs root holding the
+              process's folder and a toolkit demoted to --ro-bind, host /tmp replaced by a private dir)
+  --bind      the unit's private /tmp      at /tmp; an opener's remounted read-only after every bind
   --ro-bind   resolv.conf's target         networked jails, when /etc/resolv.conf points outside /etc
   --symlink   configured → resolved        so /data/… spellings work inside
   --proc --dev --unshare-{user,pid,ipc,uts} --die-with-parent --new-session
@@ -862,16 +880,22 @@ servers, the reconciler) are not a unit's and stay outside.
 |---|---|---|---|
 | Claude coder | `ClaudeAgentOptions(cli_path=…)` → `jail.launcher` | `coder_policy` | yes |
 | Codex coder | `CodexConfig(codex_bin=…)` → `jail.launcher` | `coder_policy` | yes |
-| analyst REPL | `jail.command` in `persistent.py` | `unit_policy(kind="repl")` | yes (acquisition downloads) |
-| builtin shell server (`bash_exec`) | `jail.command` in `graph.runtime._builtin_server_config`; source via `-c` | `unit_policy(kind="shell")` | yes |
+| a unit's opener (in-process reads) | `jail.command` in `opener.Opener`; host `/usr/bin/python3 -I -S`, empty environment | `unit_policy(kind="opener")` | **no** |
+| analyst REPL | `jail.command` in `persistent.py` | `unit_policy(kind="repl")` over the unit's reach | yes (acquisition downloads) |
+| builtin shell server (`bash_exec`), **one per executing unit** | `jail.command` in `graph.runtime._builtin_server_config`; source via `-c` | `unit_policy(kind="shell")` over the unit's reach | yes |
 | gate's Layer-B pytest | `jail.command` in `gate._jailed_pytest`; private `/tmp`, the worktree bound explicitly | code (software roots only) | **no** |
 | environment build, solve, wheel pin, replay; bytecode seed | `jail.command` in `env_build.py`, `envs.bytecode_cache` | `build_policy` / code | yes (downloads); seed no |
-| launch probe, activation read-back, store produce job | `jail.command` in `runner.run_in_environment` | `unit_policy(kind="shell")` | yes |
+| launch probe, activation read-back, store produce job | `jail.command` in `runner.run_in_environment` | probe policy: `unit_policy(kind="shell")`, every configured root read (software, toolkit, runs folder), nothing written but its home and `/tmp` | yes |
 | harness binary check | `jail.command` in `binary_reachable_in_jail` | `coder_policy` + the binary's folder | yes |
 
-Until each unit's reach is wired (L1c), the unit callers pass today's roots from
-`jail.configured_roots` (the allow-list, split as `analysis_policy` split it), so every process keeps
-the mounts it had. Wrapping each harness's *binary* rather than its command line keeps us out of
+**Per unit** (step 3, L1c): a unit's processes take their roots from its resolved reach
+(`units.resolve_reach`): its opener, its REPLs and its shell share one mount plan and one private
+`/tmp` (`graph.runtime.unit_tmp`: read-write to its REPLs and shell, read-only to its opener, made
+fresh when the unit starts, never at a REPL's restart). One shell server per executing unit, so a
+worker's shell writes its own folder and no peer's (one shared server could write every worker's).
+The coder, the gate and the probe policy, which belong to no unit, take theirs from
+`jail.configured_roots`: the places that resolve without a unit (software, toolkit checkouts, runs
+folder; `agent_fs_allow` retired at L1d). Wrapping each harness's *binary* rather than its command line keeps us out of
 the vendors' argv: whatever they pass next release still lands inside the jail.
 
 **Four rules the jail learned by failing, all pinned in `tests/test_jail.py`:**
@@ -885,8 +909,8 @@ the vendors' argv: whatever they pass next release still lands inside the jail.
   entries happen to appear in a config file decides which rule wins.
 - **The allow-list was never a mount plan.** Every file in PyXspec's package directory is a symlink
   four levels up into a sibling of `$HEADAS`, so jailing exactly the configured roots yielded an
-  importable-looking namespace package and an `ImportError` on the first real symbol. `agent_fs_allow`
-  needed the HEASoft *release root* as well. A guard that inspects named paths could never notice
+  importable-looking namespace package and an `ImportError` on the first real symbol. The software
+  list (`agent_fs_readonly`) needed the HEASoft *release root* as well. A guard that inspects named paths could never notice
   this; `runner.check_analysis_probe` runs the default environment's `probe` inside the jail at launch.
 - **Die with the parent.** The jailed process is pid 1 of its own namespace, so the interrupt path's
   kill has to take the whole tree with it (§9.9).
@@ -895,6 +919,65 @@ Both failure modes **fail the launch**. A missing `bwrap` or a host that forbids
 refused by `check_os_jail_available` with the reason (nothing runs unjailed: `jail_argv` raises
 where `bwrap` is absent). A jail that breaks the science stack is refused by the probe, because
 otherwise every tool call and every Layer-B test fails one at a time.
+
+### `opener.py` — a unit's reads, answered inside its jail (step 3, L1c)
+
+One persistent process per unit that reads (the reviewer, the lead, each worker; the librarian reads
+nothing), in a jail built from the unit's reach (`jail.unit_policy(kind="opener")`: every root
+read-only, its unit's `/tmp` read-only (the reviewer's and the lead's: an empty one of its own, made at
+its start and removed at its close), no network, no home, an **empty** environment), on the host's
+`/usr/bin/python3 -I -S` with the standard library only (design ruling 7). It resolves a path in the
+unit's own mount view and hands the open file back as a **file descriptor** (`SCM_RIGHTS` over a
+socketpair); the runtime reads, pages and hashes the bytes with its own code, so a receipt still
+hashes the bytes the runtime read. A folder's listing is computed inside the jail.
+
+```
+runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, all ro, no net
+  Opener.open/stat/list/listing ── JSON line ──►  /usr/bin/python3 -I -S (stdin = the socket)
+                                ◄─ len + JSON (+ fd) ─  O_PATH open → /proc/self/fd → inside a root?
+```
+
+- **Only the reach** (ruling 2026-11-22): it mounts and answers the unit's reach and its `/tmp`, never
+  what the unit's REPL or shell mount beyond it (an environment's prefix, built `ar-*` environments,
+  the bytecode cache, the run's `authoring/`): such a path, printed by `bash_exec`, is absent to
+  `read_file`. [F35] (one spelling readable by every process of the unit) holds for paths inside the
+  reach; paths outside it are the residual.
+- **Roots made first:** a jail binds a root only if it exists when the process starts, so a root made
+  later stays unbound until the opener restarts. The runtime makes the folders it owns (the places
+  `run`, `runs`, `papers`, `own`: `units.make_runtime_roots`, from `graph.runtime.unit_reach`) before
+  any process of the unit starts. A root it does not own (`toolkits`, `software`) must exist at
+  launch (the preflight checks the toolkits; the software is the human's).
+- **What it answers:** a path inside one of the unit's roots or its `/tmp`, as the kernel resolves it
+  in the jail. The check reads the opened object's own path (`/proc/self/fd/N`), so a link swapped in
+  between cannot redirect it; a link leaving the reach resolves to nothing there. The system folders
+  the interpreter needs (`/usr`, `/etc`, `/proc`, `/dev`) are mounted but never answered (no reader
+  saw them before). Every refusal is `ENOENT`.
+- **`open`**: a regular file only (an `O_PATH` descriptor checked by `fstat`, then reopened through
+  `/proc/self/fd`), so a FIFO or a device is refused without blocking; a folder raises
+  `IsADirectoryError`. **`listing`** matches `provenance.store._listing` (regular files, links to them
+  followed, folder links not descended, `MAX_LISTED_FILES`) except that a link leaving the reach lists
+  nothing.
+- **Time limit:** a call not answered in `OPENER_TIMEOUT_S` (60 s, `read_file`'s bound) raises
+  `TimeoutError`; the process is killed and the next call starts a fresh one, as does a call that
+  finds it dead.
+- **Lifetime:** the process ends at end of input on its socket (`close`, or the runtime gone) and with
+  the runtime (bwrap `--die-with-parent`). That signal follows the *thread* that spawned bwrap
+  (`PR_SET_PDEATHSIG`; the earlier "the thread does not matter" was wrong, L1d review F2), so every
+  opener is spawned from one long-lived thread of the runtime (`opener._SPAWNER`): a start from a
+  short-lived thread (an executor's, the co-lead's, a test's) leaves it running.
+  `close` never waits for a call in flight: it kills the process and shuts the socket, so that call
+  raises and the lock frees.
+- **Lifecycle:** built unstarted by `graph.runtime.unit_opener` (in `attach_reviewer_runtime`,
+  `attach_lead_runtime`, `attach_worker_runtime`; `unit.opener`), started by `start_seat_backends`
+  (or at its first call), closed by `UnitProcesses.shutdown`. Launch check `opener_available`
+  (`check_opener_available`: opens a file and reads it through the descriptor it hands back, and lists
+  a folder; `socket.send_fds` needs Python 3.9+ on the host's interpreter).
+- **Readers** (L1d): the reviewer's and the lead's `read_file`/`list_dir`, the worker's `read_file`
+  and its builtin `list_dir`'s target (asked before the shell runs it) (`agents.react`, `opener=`), input hashing (`guard.inputs.Scope.opener` → `capture.inputs_before` →
+  `ReceiptStore.hash_input`) and the products-reachability check (`capture._reachable`). A unit with no
+  opener reads nothing, hashes no input and mints no product. The co-lead (`review.make_review_hook`)
+  and the lead's `drive_authoring` (author_bench) each read through an opener of their own over the
+  working tree (and the lead's roots), closed when their loop ends.
 
 ### `coder/` — the author harnesses (which process writes the code)
 
@@ -977,7 +1060,7 @@ endpoint current Codex refuses, and the Token Plan uses a different key **and** 
 carrying the endpoint that vendor documents for that harness (DeepSeek, Z.AI GLM and Alibaba Model
 Studio publish both an Anthropic-dialect and a Responses endpoint; Anthropic publishes no Responses
 endpoint and OpenAI no Anthropic-dialect one, so those two pairs are absent). Two launch checks run
-before any model is constructed: `check_coder_harness_supported` (no unit role names an SDK runtime, until step 3 rows AC/AO; the coder names one; the pair exists, a non-native pair
+before any model is constructed: `check_coder_harness_supported` (a role member names an SDK runtime only on a unit whose definition is not granted the coding pipeline and only a runtime `units.runtime.RUNTIMES` registers, step 3 DR3; the coder names one; the pair exists, a non-native pair
 names its endpoint, the key variable is set) and `check_coder_harness_available` (the harness's CLI
 resolves — asked of each SDK rather than probed on `PATH`).
 
@@ -1317,9 +1400,10 @@ the hook mapping a fake-model verdict — no live LLM).
   and the call-time refusal still stop the tool, so it commits a tool that never runs.
   - `.kind_for_function(name)` → `str` — map a sanitized tool-call name back to
     the canonical dotted `kind`.
-- `PersistentSandbox(toolkit_root, workdir, *, environment, environments=None, label="repl", default_timeout_s=300, mcp_client=None, store_env=None)` —
+- `PersistentSandbox(toolkit_root, workdir, *, environment, environments=None, label="repl", default_timeout_s=300, mcp_client=None, store_env=None, reach=None, tmp=None)` —
+  `reach`/`tmp`: the unit's reach and private `/tmp` (see `PersistentSandbox` above; step 3, L1c).
   `store_env`: the unit's store keys (`store.keys.Credentials.env`, S4), written at each start as a
-  mode-0600 file in the REPL's fresh private `/tmp` (`runner.write_store_env`; its path in
+  mode-0600 file in the REPL's own home (`runner.write_store_env`; its path in
   `AR_STORE_ENV`, kept through the launcher's clean start), which the REPL script reads into its
   environment and removes before the boot file runs; handed to its pool REPLs too. Never a command line.
  
@@ -1336,6 +1420,24 @@ the hook mapping a fake-model verdict — no live LLM).
   - `.call_tool(module, fn, args, *, timeout_s)` → `dict` — one tool call.
   - `.shutdown()` — graceful stop.
   - `.is_alive` → `bool` — True while the current subprocess is running.
+- `opener.Opener(policy, *, label="opener")` — a unit's opener (`opener.py` above); `policy` must be an
+  opener policy (no writable root, no network, no home, `/tmp` read-only), else `ValueError`.
+  `Opener.for_unit(*, read, write=(), tmp, label)` builds one over a reach (both bound read-only);
+  `tmp=None`: an empty `/tmp` of its own (`owns_tmp`), made at its start and removed at `close`.
+  `.roots` (each bound root resolved, and `/tmp`); `.start()`, `.close()` (kills a call in flight
+  rather than waiting), `.is_alive`.
+  - `.open(path)` → `Opened(file, path)` — a binary file object over the passed descriptor (close it,
+    or `with opened as handle`), `path` as the unit's view spells it.
+  - `.stat(path)` → `Stat(path, kind, link, size, mtime_ns)` — `kind` `file | dir | other`; `link`:
+    the path named is itself a symlink.
+  - `.list(path)` → `list[str]` — names, sorted. `.listing(path)` → `bytes` — `_listing`'s rows.
+  - Each raises `OSError` with its errno (`FileNotFoundError` outside the reach, `IsADirectoryError`,
+    `NotADirectoryError`, `EINVAL` "a path must be absolute" / "not a regular file"), `TimeoutError`
+    past `OPENER_TIMEOUT_S`.
+- `opener.check_opener_available()` — launch check `opener_available`: an opener starts in a jail
+  here, opens a file whose descriptor is read back here, and lists a folder; raises `RuntimeError`
+  with the reason. `OPENER_PYTHON`
+  (`/usr/bin/python3`), `OPENER_TIMEOUT_S` (60), `MAX_LISTED_FILES` (20,000).
 - `create_run_workspace(run_id, agent_keys)` → `dict[str, Path]` — create workspace folders.
 - `run_dir(run_id)` → `Path` — path to run's root dir.
 - `runner.builtin_function_source(name) -> str` — one function's source from `builtin_server.py`, read with `ast` without importing the server (G4).
@@ -1353,8 +1455,10 @@ the hook mapping a fake-model verdict — no live LLM).
   result), caches result. Raises `RuntimeError` on any failure (non-zero exit, empty env, or subprocess exception) — no fallback to `os.environ`.
 - `runner.run_in_environment(environment, command, *, toolkit_root, label, timeout=300, toolkit_on_path=True, store_env=None, readonly=())`
   → `CompletedProcess` — one shell command in an environment as a unit's REPL starts: the shared
-  launcher, inside `jail.unit_policy(kind="shell")` over `jail.configured_roots` (label's own home and `/tmp`, the environment's prefix,
-  activation and boot file read-only). `store_env` (the calling unit's store keys, S4) is exported to
+  launcher, inside the probe policy (`jail.unit_policy(kind="shell")` reading every root of
+  `jail.configured_roots`, the software, the toolkit and the runs folder, so a producer job can read a
+  worker's output; writing nothing but the label's own home and `/tmp`; step 3, L1c dropped the
+  writable runs root; the environment's prefix, activation and boot file read-only). `store_env` (the calling unit's store keys, S4) is exported to
   `command` after the activation from a mode-0600 file in the jail's private `/tmp`, removed by the
   command and again here. `readonly`: further folders bound read-only (the human's producer job,
   `python -m auto_research.store produce`, reads its sources there).
@@ -1599,8 +1703,8 @@ the hook mapping a fake-model verdict — no live LLM).
   The one call every insertion point makes; an SDK that takes a binary path gets `jail.launcher`.
   - `jail.unit_policy(*, kind, read, write=(), toolkits=(), tmp, home, extra_ro=(), extra_rw=(), label="")`
     → `JailPolicy` — the jail for one process a unit starts; `kind` is `opener | repl | shell |
-    agent` (`UnitKind`). `read`/`write` are the unit's reach (today `configured_roots`; a `Reach`
-    from L1c), `toolkits` its checkouts, `extra_ro`/`extra_rw` what the process needs beyond its
+    agent` (`UnitKind`). `read`/`write` are the unit's reach (a resolved `Reach`; for a process
+    outside any unit, `configured_roots`), `toolkits` its checkouts, `extra_ro`/`extra_rw` what the process needs beyond its
     reach (an environment's prefix, activation, bytecode cache; an agent's settings home). Rules: a
     toolkit is bound read-only on top of any writable root holding it (a writable toolkit let a shell
     command edit a tool and then call it for evidence); a writable root or home that is a symlink
@@ -1611,12 +1715,14 @@ the hook mapping a fake-model verdict — no live LLM).
     (`home=None`; a home raises). The REPL and the shell server run `python -P` (`python -c` otherwise
     puts its cwd first on `sys.path`, so a planted package would shadow the toolkit's and its results
     be stamped as evidence).
-  - `jail.configured_roots(*, own=(), toolkit=None)` → `(read, write)` — today's roots from
-    `agent_fs_allow` split by `agent_fs_readonly`, the host `/tmp` dropped; a written root inside
+  - `jail.configured_roots(*, own=(), toolkit=None)` → `(read, write)` — the roots of a process
+    outside any unit, from the places that resolve without one (step 3 L1d; `units.reach`): the
+    software (`agent_fs_readonly`) read, the toolkit checkouts (the configuration's `toolkits:`) and the
+    runs folder (`<runtime_dir>/runs`) written, the host `/tmp` dropped; a written root inside
     `toolkit` or containing one of `own` demoted to read (a process writes its own folder, not every
-    worker's, every past run's, or the run's `authoring/` files a resume trusts). What the unit
-    callers, `coder_policy`, the gate (its read half: the software) and the store's produce check pass
-    until a unit's reach replaces them (L1c), with `agent_fs_allow`.
+    worker's, every past run's, or the run's `authoring/` files a resume trusts). What `coder_policy`,
+    the gate (its read half: the software) and the probe policy (launch probes, the store's produce
+    job) pass. `agent_fs_allow` is read by nothing.
     **Deliberate:** it drops the host `/tmp` (`/tmp` resolved) where the old coder policy dropped
     `tempfile.gettempdir()`; with `TMPDIR` set elsewhere the author jail no longer sees the host `/tmp`
     read-only (tighter).
@@ -1626,9 +1732,12 @@ the hook mapping a fake-model verdict — no live LLM).
     a plain directory, owned by this uid, mode 0700 (`_owned_private_dir`); otherwise it raises.
     Removed when its process ends: the REPL's by `PersistentSandbox.shutdown`, the shell server's by
     `MCPToolClient.shutdown` (server config key `private_tmp`), the gate's lives inside the JUnit
-    `TemporaryDirectory`.
+    `TemporaryDirectory`. A unit's (label `unit`, workspace its own folder: `graph.runtime.unit_tmp`)
+    is shared by its processes and removed at the run's end by `graph.runtime.UnitProcesses.shutdown`.
   - `JailPolicy.tmp` — a directory bound at `/tmp` before the roots, so a root nested under `/tmp`
-    still lands on top.
+    still lands on top. With `tmp_readonly` (an opener) it is bound writable and remounted read-only
+    (`--remount-ro /tmp`) after every bind, so bwrap can make a nested root's mount point (L1c; such a
+    mount point is an empty folder left in that `/tmp`).
   - `jail.coder_policy(*, label, extra_rw, readonly=())` → `JailPolicy` — the author-harness policy
     (`readonly`: folders bound read-only on top of a writable root, created first — the attempt's
     candidate environments). An author
@@ -1703,7 +1812,7 @@ the hook mapping a fake-model verdict — no live LLM).
   harness is native to it. A pair absent from the table does not exist.
   - `coder.harness.coder_member()` → `RoleModelConfig` — the single configured `coder` member;
     raises when the role carries more than one (one harness drives one model).
-  - `coder.harness.check_coder_harness_supported()` — launch preflight: a unit-role member naming an SDK runtime is refused; the coder names an SDK; the pair exists, a
+  - `coder.harness.check_coder_harness_supported()` — launch preflight: a member naming an SDK runtime is refused on a role that is no unit (the co-lead, the status monitor), on a unit granted the coding pipeline (until step 6) and for a runtime `units.runtime.RUNTIMES` does not register (rows AC, AO); the coder names an SDK; the pair exists, a
     non-native pair names its endpoint, and the member's `key_env` is set. Registered in
     `auto_research.preflight`.
   - `coder.harness.check_coder_harness_available()` — launch preflight: the configured harness's
@@ -1755,6 +1864,9 @@ the hook mapping a fake-model verdict — no live LLM).
   is given, and `run_ci()` when `ci_run` is; `claude_sdk._make_escalation_server(ask_lead, ask_human, env_tools, *, ci_run=None)` likewise) (`MESSAGE_DESCRIPTION`, `CI_RUN_DESCRIPTION`, `route_message`) from
   **this** process (the handlers must reach the live lead's inbox and the run's HITL connector). Loopback, ephemeral port, per-session bearer token;
   `url`, `env()` and `token_env` are what a harness needs, `start()`/`aclose()` its lifecycle.
+  Its serving is `coder.escalation_server.LoopbackServer(host)` (`start(app)` on an ephemeral
+  loopback port, `port`, `url(path)`, `aclose()`) and its token check `with_bearer_auth(app, token)`
+  (401 without the token), both shared with the unit's tool server (`guard.server.DoorHttpServer`).
 - `coder.events.emit` / `cap_text(text, limit)` — the shared ledger emission, so a backend
   records without importing the flow that drives it; `cap_text` bounds only one-line summaries and
   model-visible notes, ledger data fields are recorded whole. `merge_flow._emit`/`_cap_text` alias them.
@@ -1773,12 +1885,14 @@ the hook mapping a fake-model verdict — no live LLM).
   under way (called by `aclose`). `build_authoring_session` hands `_build_backend(..., ci_run=)` a
   callable reaching the session late (the same one-slot holder as the `message` handlers).
 - `merge_flow._build_backend(...)` → a `CoderBackend` — the harness dispatch, on
-  `coder_member().harness`. For Codex it turns the `agent_fs_allow` list into `writableRoots` and
-  builds the escalation endpoint; for Claude it builds the SDK options and wraps the client.
+  `coder_member().harness`. For Codex it builds the escalation endpoint; for Claude it builds the SDK options and wraps the client.
 - `review.make_review_hook(colead=None, *, author_provider, web_source=None, monitor=None,
   allow_correlated=False)` → the default `run_review` hook (§9.3 step 4); the
   provider-decorrelated co-lead review. `allow_correlated` is measurement-only (above). A fault
-  in setting the review up (choosing the co-lead, building its tools) raises `ReviewSetupError`.
+  in setting the review up (choosing the co-lead, building its tools) raises `ReviewSetupError`. The
+  co-lead's `read_file`/`list_dir` go through an opener over the worktree alone (`Opener.for_unit`),
+  closed when the review returns; it reads the worktree's own `CLAUDE.md`/`AGENTS.md` (the toolkit's
+  contract, ruling 2026-11-18; accepted 2026-11-22).
   - `review.ReviewSetupError(RuntimeError)` — a configuration fault of the co-lead review's set-up,
     named as such (C3c); the lead's `submit_for_review` raises it on, ending the run.
   - `review.select_decorrelated_member(group, author_provider)` → `ModelHandle` — picks the
@@ -1868,3 +1982,62 @@ says otherwise.
   `aclose`), a `coder.ci.result` row for every run with its `outcome`; the Codex escalation
   `tool_timeout_sec` from `gate.ci_run_limit_s`; `ci_run_text` ends with the honest exit and the
   no-fabrication line (`merge_flow._NO_FABRICATION_LINE`).
+- 2026-11-22 — **Per-unit processes (step 3, L1c).** New `opener.py` (`Opener`, `Opened`, `Stat`,
+  `check_opener_available`, launch check `opener_available`): a unit's in-process reads answered in
+  its jail, the file passed back as a descriptor; nothing reads through it yet (L1d). One shell server
+  per executing unit (`graph.runtime.worker_mcp_client` → `UnitProcesses`), over the unit's reach;
+  `_builtin_server_config(readable=, tmp=)`. `PersistentSandbox(reach=, tmp=)`: the REPL over the
+  unit's reach and its shared `/tmp` (not wiped at a REPL restart); a human environment's prefix bound
+  like a pipeline one's; the store-key file and the bytecode fallback moved into the REPL's home (the
+  shell now shares its `/tmp`). `jail.jail_argv`: a read-only `/tmp` is bound then remounted read-only
+  after every bind. `runner.run_in_environment`: the probe policy writes no runs root (main's ruling).
+- 2026-11-22 — Step 3 TS: `escalation_server.LoopbackServer` and `with_bearer_auth` extracted from
+  `EscalationServer` (its API unchanged) and shared with the unit tool server's Streamable-HTTP
+  transport (`guard.server.DoorHttpServer`).
+- 2026-11-22 — **L1c review fixes.** `UnitProcesses.shutdown` cancel-safe; each worker's opener and
+  `/tmp` owned by the `UnitProcesses` `attach_worker_runtime` is given (now required); the reviewer's
+  and the lead's openers keep an empty `/tmp` of their own; `opener_available` opens a file through a
+  passed descriptor and lists a folder; the runtime's reach folders made before a unit's processes
+  start (`units.make_runtime_roots`); the opener answers only the reach ([F35] inside it); a shell
+  home per unit; the shell's and its commands' bytecode fallback in its home (`COMMAND_PYCACHE`);
+  `reach` required by `PersistentSandbox` and `_builtin_server_config`; the probe policy reads every
+  configured root (the runs folder too) and writes none, so `store produce` no longer refuses a
+  `--readonly` folder under one; `Opener.close` never waits for a call in flight. Residuals below.
+
+**L1c residuals** (step 3; each latent or bounded):
+- An opener stuck in an uninterruptible read (a hung mount) cannot be reaped: `close` and a timeout
+  abandon it after 5 + 5 s, one process per timeout. `Opener.close` from `UnitProcesses.shutdown` is
+  synchronous, so such a close blocks the event loop up to 10 s; `start_openers` also runs on the loop
+  (a hung mount blocks it in `jail_argv`'s `resolve`), as do the `finally: opener.close()` of the
+  co-lead review and `drive_authoring`. Every opener call reached from a loop runs in a worker
+  thread (`guard_toolkit_call` runs the backend's `refused` pre-check, input hashing and receipt
+  minting through `asyncio.to_thread`; the read tools through `_bounded`).
+- A call after `close()` starts a fresh opener nobody closes (`--die-with-parent` bounds it to the
+  runtime's life) and re-makes an owned `/tmp` that `close()` removed.
+- `OPENER_TIMEOUT_S` bounds every socket operation: a `listing` of a large tree on slow storage that
+  takes longer than 60 s fails, where the host's `_listing` had no bound.
+- The opener's stderr is read only after it died; it writes there only on a crash.
+- The REPL's home (`repl-home-*`) and the shell's (`shell-home-*`) are never removed; a REPL that dies
+  before boot leaves its store-key file there (mode 0600; the keys are revoked at the run's end).
+- For a root nested under the host `/tmp` (tests only), bwrap makes mount-point folders inside the
+  unit's `/tmp`, visible to its REPL and shell.
+- `agent_fs_allow` is read by nothing (L1d); the frozen installer still writes it. An extra root a
+  machine listed only there (none in this configuration) now reaches no jail: list it in
+  `agent_fs_readonly`.
+- An environment's externals (CALDB) reach a jail only through the reach's `software` place: an
+  executing unit without `software` would run the analysis environment without them.
+- The test seams leave `unit-*`/`shell-home-*` folders of a session under the host temp root.
+- 2026-11-22 — Step 3 DR3: `check_coder_harness_supported` admits a registered unit runtime
+  (`units.runtime.RUNTIMES`) on a unit not granted the coding pipeline; refusal texts name the case.
+- 2026-11-22 — **`PathGuard` retired (step 3, L1d).** `fs_guard.py` deleted (`PathGuard`,
+  `load_fs_allowlist`, `GOVERNANCE_BASENAMES`); every in-process read for a unit goes through its
+  opener (see `opener.py` Readers); `jail.configured_roots` derives from the places (software,
+  toolkit checkouts, runs folder) and no longer reads `agent_fs_allow`; the co-lead's reads go
+  through an opener over the worktree (`review.make_review_hook`); `runner.check_analysis_probe`'s
+  hint names `agent_fs_readonly`.
+- 2026-11-22 — L1d rulings: the worker's builtin `list_dir` target is asked of its opener before the
+  shell runs it (a path outside the reach refused; `read_file` and `list_dir` answer one reach); the
+  co-lead's and `drive_authoring`'s openers accepted.
+- 2026-11-22 — L1d review fixes: openers spawned from one long-lived thread (`_SPAWNER`; bwrap's
+  `--die-with-parent` follows the spawning thread, F2, docstring corrected); the worker's `list_dir`
+  pre-check runs off the loop; residuals recorded.

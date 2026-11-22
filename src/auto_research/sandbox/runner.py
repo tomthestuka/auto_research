@@ -120,8 +120,9 @@ def run_in_environment(
 ) -> subprocess.CompletedProcess:
     """Run one shell ``command`` in ``environment`` the way a unit's REPL and shell start: the
     shared launcher (``envs.in_environment``: a clean start, the activation sourced there, the
-    toolkit on ``PYTHONPATH``) inside a unit's jail (``jail.unit_policy`` over today's configured
-    roots, the environment's prefix, activation and boot file bound read-only). A pipeline environment's
+    toolkit on ``PYTHONPATH``) inside a jail that reads every configured root (the analysis software,
+    the toolkit, the runs folder) and writes only its own home and ``/tmp``, the environment's prefix,
+    activation and boot file bound read-only. A pipeline environment's
     activation is never sourced in this process. Used by the launch checks (the probe, the private
     variables) and the coder's shell variables. ``toolkit_on_path=False``: the toolkit is bound but
     left off ``PYTHONPATH``. ``store_env``: the calling unit's store credentials
@@ -149,8 +150,11 @@ def run_in_environment(
         script = in_environment(environment, command, toolkit_root if toolkit_on_path else None)
         readonly = tuple(str(p) for p in (environment.prefix, environment.activate, environment.boot)
                          if p is not None) + tuple(str(p) for p in readonly)
+        # The probe policy (step 3, L1c): every configured root read (the analysis software, the
+        # toolkit, the runs folder, so a producer job can read a worker's output), none written: a
+        # launch check or a producer job writes only its own home and /tmp.
         read, write = jail.configured_roots(toolkit=toolkit_root)
-        policy = jail.unit_policy(kind="shell", read=read, write=write, toolkits=(str(toolkit_root),), tmp=tmp,
+        policy = jail.unit_policy(kind="shell", read=(*read, *write), toolkits=(str(toolkit_root),), tmp=tmp,
                                   home=home, extra_ro=readonly, label=label)
         env = {name: os.environ[name] for name in _INI_BASE_VARS if name in os.environ}
         env.update(PATH=_INI_BASE_PATH, HOME=str(home), TMPDIR="/tmp")
@@ -283,7 +287,7 @@ def check_analysis_probe() -> None:
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip()[-800:]
         hint = (" Inside the OS jail this usually means something the stack needs lies outside "
-                "`agent_fs_allow` (often a folder whose contents symlink out of it): add that root to "
+                "the configured roots (often a folder whose contents symlink out of it): add that root to "
                 "`agent_fs_readonly`.")
         raise RuntimeError(f"probe `{probe}` of {environment.name} exited {completed.returncode}:\n{detail}{hint}")
 

@@ -55,7 +55,8 @@ definition.
   `software` (`orchestration.yaml` `agent_fs_readonly`), `own` (the instance's folder, the only
   write place). A unit also reads its declared toolkits' checkouts without naming a place. Paths stay
   as configured (the jail binds each resolved and recreates the spelling). The jail binds what the
-  `Reach` lists (step 3, L1b/L1c); this module decides no mount. The store a unit holds keys to and its
+  `Reach` lists (step 3, L1b/L1c: each unit's opener, REPLs and shell server run over it,
+  `graph.runtime.unit_reach`); this module decides no mount. The store a unit holds keys to and its
   role there are `reach.stores`, read by `graph.runtime.issue_unit_keys` (the store config's
   `roles: {producer: [patterns]}` is retired: an instance-name pattern cannot match a spawned
   instance's name).
@@ -114,6 +115,54 @@ definition.
   `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
   longer imports `agents.roles`. `tests/test_unit.py` imports each module of the cycle cold.
 
+### The driver (`units/runtime.py`, step 3 DR3)
+
+A unit's turns run on its driver, chosen by its model member's runtime (`RoleModelConfig.runtime`;
+`Unit.driver`, built at wiring by `graph.runtime.bind_definition`, closed with the unit processes,
+`UnitProcesses.shutdown`). `Unit._react` calls `driver.loop(...)` with the loop's own arguments where it
+called `_react_loop`, so the channel, the kept turn, the wake and the turn's outcome stay the unit's.
+
+```
+ Unit.run_turn / Unit.resume ─► Unit._react ─► driver.loop(**loop kwargs)
+   LoopDriver (auto_research)      = Unit._react_loop: our loop, the door in-process (DoorHook)
+   SessionDriver (any other)       one runtime session per fresh turn, continued by its resumes;
+                                   per turn: TurnState · tool_set · role_door (writes the lines) ·
+                                   harness.driven.DrivenTurn over the session's events
+```
+
+- **Sessions.** A fresh turn closes any session an earlier turn kept and starts one from a
+  `SessionSpec(unit, system, history, door, on_stop)`: the system prompt, the seed before the
+  opening message, the session's `SessionDoor` and the driver's stop policy (`DrivenTurn.stop_decision`,
+  for a runtime with a stop hook). The session is listed before it starts, so a cancel or a failure
+  while it starts closes it, and stays listed until its `close` completed, so the run's shutdown
+  retries a close cut short; `close()` closes every session whatever one close raised, then raises
+  the first error. Closing the earlier session and starting this one run inside the turn's fault
+  routing (`DrivenTurn.prepare`), so a session that fails to start is the unit's recorded
+  `HarnessFault` (`harness_fault`, `no_report`, its parent told). A fresh turn's session is kept only when the turn filed; a resumed
+  turn continues the kept session and opens on the text it was woken for. A resume rebuilds nothing
+  from the ledger (`Driver.replays` is `False`: the session holds its conversation). A resume that
+  finds its session closed ends at once, recorded (`<role>.resume.no_session`, level 3), the kept
+  turn dropped and its texts left in the inbox for the seat's next turn.
+- **The kept turn after an unfiled fresh turn** (DR3 review F1, every driver): a fresh turn that ends
+  unfiled drops the kept turn, as one that raised does, so a text reaches the seat's next turn and
+  never resumes a conversation the seat has moved past (our loop's old stale resume is gone; the
+  oracle did not rely on it).
+- **E13 pointers belong to their session.** A text handed back as a pointer is stamped with the id
+  of the session that holds it (`InboxEntry.conversation`); when a session closes, every pointer
+  into it, and every pointer not stamped yet (a turn that handed one back, then failed before its
+  session was kept), becomes a full text again, so the next session receives it whole.
+- **The session's door.** `SessionDoor.current` is what a transport takes (`guard.server.mcp_server`
+  reads `tools`, `omit`, `call` of what it returns): bound to the open turn's `Door` and `DrivenTurn`, a
+  call goes through the turn's door (its lines), takes the turn's grace countdown after the line (as
+  our loop adds it), and is handed to the turn under the call id the door used
+  (`DrivenTurn.door_result`). The iteration on the door's lines is the turn's (the requests the
+  budget counts), passed on every call. The guard's acceptance
+  interrupts the runtime at once (`TurnState.on_accept = DrivenTurn.accepted_now`, ruling C6).
+- **Runtimes.** `RUNTIMES` maps a package name to `"module:attribute"` of a factory `(unit) ->
+  harness.runtime.Runtime` (rows AC, AO add theirs); `driver_for` refuses an unregistered runtime
+  and a unit granted the coding pipeline (its nested authoring loop edits its message list, step 6);
+  the launch check is `sandbox.coder.harness.check_coder_harness_supported`.
+
 ## Interfaces / Contracts
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
   (default `units_dir()`), keyed by name. Raises `DefinitionError` for an empty folder or any file
@@ -132,13 +181,23 @@ definition.
 - `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores)` (`units.reach`):
   the instance's folders, each once, in place order, then its own toolkits' checkouts; `stores` as
   `(store, role)` pairs, as the definition holds them (hashable).
+- `RUNTIME_PLACES` (`run`, `runs`, `papers`, `own`) and `make_runtime_roots(definition, *, run_id,
+  instance)` (`units.reach`): the reach folders the runtime owns, made before a unit's processes start
+  (`graph.runtime.unit_reach`), since a jail binds a root only if it exists when the process starts.
+  The others (`toolkits`, `software`) are not the runtime's: each must exist at launch (the preflight
+  checks the toolkits); one made later stays unbound in a process already running.
 - `check_reach_excludes_repo()`: the launch preflight item `reach_excludes_repo` (after
-  `unit_definitions`): every definition resolved for a stand-in run, and the configured roots the
-  jails bind until each unit's reach replaces them (`agent_fs_allow`, `agent_fs_readonly`, without the
-  host `/tmp`); a folder that is, holds or lies inside this repository (`repo_root()`) fails the launch
-  naming the definition (or the configuration key) and the folder. It
-  replaces the in-process refusal of governance file names (`PathGuard`, retiring at L1d): this
-  repository's code and governance files are absent from every jail by construction.
+  `unit_definitions`): every definition resolved for a stand-in run, and every folder a place may
+  resolve to (`standing_roots()`, which the jails outside any unit bind); a folder that is, holds or
+  lies inside this repository (`repo_root()`) fails the launch naming the definition (or `place
+  <name>`) and the folder. It replaced the in-process refusal of governance file names (`PathGuard`,
+  retired at L1d): this repository's code and governance files are absent from every jail, the
+  units' openers included, by construction.
+- `STANDING_PLACES` (`runs`, `papers`, `toolkits`, `software`) and `standing_roots(places=STANDING_PLACES)
+  -> list[(place, folder)]` (`units.reach`): the folders a place resolves to for any run and instance
+  (`runs` holds every `run` and `own`): what `check_reach_excludes_repo` checks beside the definitions,
+  `store.health` keeps the store's folders away from, and `sandbox.jail.configured_roots` mirrors for
+  a process outside any unit.
 - `check_unit_definitions()`: the launch preflight item `unit_definitions` (after the toolkit
   contract): `load_definitions()` and a definition for each graph role, else `DefinitionError`.
   Each seat's wiring seam (`graph.runtime.bind_definition`, called by every `attach_*`) loads its
@@ -164,12 +223,40 @@ definition.
     `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[str]`,
     `granted_tools(source) -> frozenset[str]`, `check_granted(source)`;
   - the seat machinery listed under Architecture.
+- `units.runtime`: `RUNTIMES`, `OWN_RUNTIME` (`auto_research`), `runtime_name(unit)`,
+  `runtime_factory(name)`, `driver_for(unit) -> Driver`; `Driver` (Protocol: `replays`, `async
+  loop(**loop_kwargs) -> (messages, figures, documents)`, `async close()`); `LoopDriver(unit)`;
+  `SessionDriver(unit, factory)`; `SessionSpec(unit, system, history, door, on_stop)`; `SessionDoor`
+  (`bind(door, driven)`, `unbind()`, `current()`, `tools`, `omit`, `list_tools()`, `async call(name,
+  arguments, call_id=None) -> (call_id, outcome)`, `Door.call`'s shape; the iteration is always the
+  turn's, never a resolver's). On `Unit`: `driver` (property, settable).
 - `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None)` — what the
   validators read. `TurnTask(action, messages, base, source, checks, images=(), task_receipt=None,
   share_messages=False, turn_id=None)` — one fresh turn. `TurnEnd(filed, messages, figures,
   documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
 
 ## Residuals (accepted)
+- (DR3 review) A seat with no channel keeps its filed session though `Unit` keeps no turn for it: an
+  idle process until the next fresh turn or the run's end.
+- (DR3 review) A fresh turn is told apart from a resume by the action (`resume`) and the session
+  dict's identity; a caller reusing a kept session dict for a fresh turn would continue that session.
+- (DR3 review) An unfiled resumed turn keeps its session (the kept turn stands) but hands an unread
+  steer the runtime keeps back as full text, which then repeats in the runtime's history.
+- (DR3 review) `history_base` on a session resume records `count` from the shadow transcript, which
+  a ledger rebuild may not reproduce (the session never rebuilds from it).
+- (DR3 review) The launch check keys definitions by model role, so two definitions sharing one role
+  would hide one (each role is distinct today).
+- (DR3 re-review) A `no_session` resume tells a seat sender "X ended its resumed turn" (the router's
+  `channel.resume.end`) and a human sender nothing; the text then waits for a next turn the seat may
+  never get. Reachable only after a teardown close or a stopped fresh turn.
+- (DR3 re-review) After an unfiled fresh turn the router tells a sender the seat "has not started
+  its turn yet" (`router.state`); the wording is wrong, and the text waits for a next turn (a worker
+  in the debate's last round has none).
+- (DR3 re-review) Requeued texts are appended after texts that arrived meanwhile and were never
+  drained (`add_steer` appends): an order inversion that predates the driver (D5, both drivers).
+- (DR3 re-review) A failed resume closes its session and drops the kept turn (`RoleEnd`); a text it
+  had already steered in is lost with the session, though the sender is told the resume failed. Our
+  loop behaves the same way.
 - A validator name listed twice in one definition is accepted and would run twice.
 - Only `*.yaml` files are read; a `*.yml` definition is ignored.
 - Configuration faults outside the definition (`models.yaml` missing a required role, an invalid
@@ -180,10 +267,9 @@ definition.
   registry declares is granted (one toolkit serves a run today, step 0a).
 - A validator is not matched to its report kind at load (e.g. `lead_turn_problems` beside
   `worker_report`).
-- `ReadOnlyToolProvider.for_turn` builds a new `PathGuard` (reading the allow-list) for each turn.
-- The resolved reach is not yet what any process is bound to (L1a resolves it; L1b/L1c bind it); the
-  in-process reads still follow `readonly_roots_for` and `agent_fs_allow` until L1d, and the parity
-  test (`tests/test_unit_reach.py`) pins the two equal until then.
+- The resolved reach binds each unit's processes (L1c: opener, REPLs, shell) and, through its opener,
+  every in-process read for it (L1d); its `read` is what the reviewer's and the lead's read tools name
+  (`graph.runtime._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
 - A store named in `reach.stores` is checked at load only against a configuration that declares
   stores; one declaring none issues no keys at all.
 - `read_only_source` mints under the unit's `receipts`, not the configured provider's; a lead wired
@@ -284,3 +370,20 @@ Compacted 2026-11-21 (D1); detail in git history.
   `agent_fs_allow` and `agent_fs_readonly`; parity tests pinned to fixed paths.
 - 2026-11-22 — L1a item 3 (option b, main): `seat_definition` deleted; `wire_lead` reads the lead's own
   definition, and tests pass a real lead (`tests.seats.no_call_lead`).
+- 2026-11-22 — Step 3 L1c: the resolved `Reach` is what each unit's processes bind (opener, REPLs, one
+  shell server per executing unit; `graph.runtime.unit_reach`); no change in this package.
+- 2026-11-22 — L1c review fixes: `RUNTIME_PLACES`, `make_runtime_roots` (additive).
+- 2026-11-22 — Step 3 DR3: `units/runtime.py` (the driver: `LoopDriver`, `SessionDriver`,
+  `SessionDoor`, `SessionSpec`, `RUNTIMES`, `driver_for`); `Unit.driver`; `Unit._react` runs
+  `driver.loop`; `_resume_kept` rebuilds from the ledger only for a driver that replays;
+  `_requeue_unread` carries `in_conversation`/`noted`. Our loop unchanged (oracle, B23, B1 parity).
+- 2026-11-22 — Step 3 L1d: `standing_roots()`/`STANDING_PLACES` replace `_jail_roots` (no
+  `agent_fs_allow`); `check_reach_excludes_repo` checks every standing place; `Unit.execution_source`
+  hands the worker's provider its opener (`unit.opener`); the reach is what every in-process read
+  answers (`PathGuard` retired).
+- 2026-11-22 — DR3 review: an unfiled fresh turn drops the kept turn (every driver); a resume with
+  no session ends recorded (`resume.no_session`); sessions listed before they start and until their
+  close completes; E13 pointers stamped with their session and cleared at its close.
+- 2026-11-22 — DR3 re-review: session start and the earlier session's close inside the turn's
+  fault routing (`DrivenTurn.prepare`); unstamped pointers cleared at any close; `close()` closes
+  every session whatever one raised; residuals added.

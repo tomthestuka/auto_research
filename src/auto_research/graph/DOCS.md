@@ -348,14 +348,43 @@ the published artifact paths and handles (`report_artifacts`).
   from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members); the run's
   workspace folders; `attach_librarian_runtime`, `attach_reviewer_runtime`, `wire_lead`; monitor and
   stop channel on every seat; the human's commands (`command_context`) on a connector with
-  `attach_commands`; the registry; the workers' shell server (`worker_mcp_client`, started, loaded);
-  the workers' store keys and REPLs (`attach_worker_runtime`); the quick channel (`attach_channel`);
-  each starting unit opened on the ledger (`open_unit_instances`). `seats` is filled as it goes, so a
-  stop landing part-way finds the started shell server and REPLs. `closing` receives the closes a
-  later setup failure runs (shell server, REPLs, units' ends); once the run is under way the caller
+  `attach_commands`; the registry; the workers' shell servers, one per worker (`worker_mcp_client`,
+  started, loaded); the workers' store keys, REPLs and openers (`attach_worker_runtime`); every
+  seat's opener handed to the units' processes (`UnitProcesses.adopt`); the quick channel
+  (`attach_channel`); each starting unit opened on the ledger (`open_unit_instances`). `seats` is
+  filled as it goes, so a stop landing part-way finds the started shells and REPLs. `closing` receives
+  the closes a later setup failure runs (the units' processes, REPLs, units' ends); once the run is under way the caller
   drops it and ends the run with `end_run` or a stop's cleanup.
-- `RunSeats` — `reviewer`, `io_agent`, `lead`, `workers`, `retrieval`, `registry`, `mcp_client`,
-  `sandboxes`, `router`; `all` = the reviewer, the librarian, the lead, then the workers.
+- `RunSeats` — `reviewer`, `io_agent`, `lead`, `workers`, `retrieval`, `registry`, `mcp_client`
+  (the units' processes, `UnitProcesses`; the name is the shell client's it replaced, which the
+  teardowns close), `sandboxes`, `router`; `all` = the reviewer, the librarian, the lead, then the
+  workers.
+- `UnitProcesses(shells=None, tmps=())` — the run's per-unit processes (step 3, L1c): `shells`
+  (instance → its `MCPToolClient`, one per executing unit, from `worker_mcp_client`), `openers` and
+  `tmps` (each executing unit's private `/tmp`), filled by `worker_mcp_client` (shells, fresh `/tmp`s),
+  `attach_worker_runtime` (each worker's opener and `/tmp`, whoever made the `UnitProcesses`) and
+  `wire_seats` (`adopt(seats, tmps=())`: the reviewer's and the lead's openers). `.shell(instance)`;
+  `async .start()` the shells in order; `.start_openers()` (each also starts at its first call);
+  `async .shutdown()`: every started shell, newest first (each holds an anyio cancel scope of the
+  task that started it), then every opener (synchronously), then each `/tmp`, each step in a
+  `finally`, so a failing shell, a stop's bounded step or an outer cancel still ends every shell and
+  opener and removes every `/tmp`; the first error (a cancel first) is raised at the end. An empty
+  one (`UnitProcesses()`) serves workers run without a shell (tests, live cells), so their teardown
+  still ends their openers and `/tmp`s. `list_kinds`/`describe`/`schema`: the tools the shells
+  declare (each runs the same server), for `ToolkitRegistry.load_mcp`.
+- `unit_tmp(run_id, instance, *, fresh=False) -> Path` — a unit's private `/tmp` (`jail.private_tmp`
+  label `unit`, workspace its own folder) of an executing unit: shared read-write by its REPLs and
+  shell, read-only by its opener; `fresh` empties it first, at the unit's start (`worker_mcp_client`),
+  never at a REPL's restart; removed by its `UnitProcesses`.
+- `unit_reach(unit, *, run_id, instance)` → `units.Reach | None` — the unit's resolved reach
+  (`units.resolve_reach` over its definition), the folders the runtime owns made first
+  (`units.make_runtime_roots`: a jail binds only a folder that exists when its process starts); `None`
+  for a seat that is no unit.
+- `unit_opener(unit, *, run_id, instance, tmp)` → `Opener | None` — the unit's opener
+  (`sandbox.opener.Opener.for_unit` over its reach), unstarted, set as `unit.opener` (an existing one
+  is kept); `tmp` the unit's `/tmp` (a worker's `unit_tmp`) or `None` (the reviewer's, the lead's: an
+  empty one of its own, made at its start, removed at its close). It reads only the reach. None for a
+  unit that reads nothing (the librarian) or a fake.
 - `async prepare_run_environments(run_id, orch, toolkit_root, monitor) -> (SandboxSettings,
   Exception | None)` — the environments reconciled (`_reconcile_environments`), the analysis
   settings, the store stamped (`stamp_run_environments`); the stamp's error is returned for the caller
@@ -377,15 +406,17 @@ the published artifact paths and handles (`report_artifacts`).
   three stop/D6 paths of `run_research` and the drivers' turn call it.
 - `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor)` — the
   run's own teardown when no stop's cleanup ran (D8, leaf to root): resumed seats (bounded), units'
-  ends, REPLs, coding sessions left open (C2c), the shell server, the store keys, the human channel.
+  ends, REPLs, coding sessions left open (C2c), the units' processes (each shell, then each opener and
+  each unit's `/tmp`: `UnitProcesses.shutdown`, the "MCP closed" step of a stop's cleanup too), the
+  store keys, the human channel.
 - `report_formats_for(orch, requested=None) -> list[str]` — the run's report formats, validated.
 - `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none:
   one per member of the model role the worker's definition names, the first `DEFAULT_WORKER_COUNT`,
   each holding that definition (`wire_seats`, `_default_graph`).
 - `async end_units(run_control, monitor, reason)` — the resumed seats cancelled (bounded), then every
   open instance ended (`close_unit_instances`): `end_run`, the error path and the setup-error path.
-- `async start_seat_backends(seats)` — each worker's REPL started (`run_research` after
-  `run.start`; the drivers after wiring).
+- `async start_seat_backends(seats)` — each worker's REPL, then each unit's opener, started
+  (`run_research` after `run.start`; the drivers after wiring).
 - `async wire_lead(lead, *, run_id, toolkit_root, keys, run_monitor=None, run_control=None,
   retrieval=None, web_source=None)` — the analyst lead's wiring as `run_research`
   gives it, one call for the run path and for live cells driving a real lead: the lead's own login
@@ -419,25 +450,31 @@ the published artifact paths and handles (`report_artifacts`).
   run with the same contract shares it; once none holds it, a later run binds its own configuration's
   whole contract. With none holding it, an invalid block binds nothing; the preflight's contract
   check refuses it.
-- `_builtin_server_config(environment, toolkit_root, cwd=None, probe=None, writable_dirs=None)` — the
-  builtin shell server in `environment`: a pipeline one through `envs.in_environment` (activation
+- `_builtin_server_config(environment, toolkit_root, cwd=None, probe=None, *, reach, tmp=None)` — one
+  unit's builtin shell server (step 3, L1c) in `environment`, over the unit's reach (`units.Reach`,
+  required: no caller gets a jail it did not name), its home its unit's own (keyed by the reach's first
+  written folder) and its `/tmp` (`tmp`, left to the unit's starter; default its own, removed with it,
+  config key `private_tmp`): a pipeline one through `envs.in_environment` (activation
   sourced inside the jail; `bash` the launched command, `-P -c <source>` passed through), a human one
   from its activation script; `AR_ENV_PROBE` carries `probe`; the jail (unconditional, D25: the argv
   starts with bwrap) and private folders as the REPL's. `PYTHONPYCACHEPREFIX` is the environment's
   bytecode cache (`envs.bytecode_cache(environment, runtime_data_dir() / "pycache")`, made at the
   first start of its fingerprint), its root bound read-only, so a start compiles none of the server's
-  imports; else the server's private `/tmp` (logged). Never an in-tree `__pycache__`. The commands
-  `bash_exec` runs keep a writable prefix in that private `/tmp` (`builtin_server.COMMAND_PYCACHE`).
+  imports; else the shell's own home (logged), never the unit's shared `/tmp`. Never an in-tree
+  `__pycache__`. The commands `bash_exec` runs keep a writable prefix in that home
+  (`builtin_server.COMMAND_PYCACHE`).
 - `worker_mcp_client(workers, *, run_id, toolkit_root, sandbox_settings=None)
-  -> MCPToolClient` — the workers' shell server (`bash_exec`), unstarted: `_builtin_server_config`
-  in the toolkit's default environment, inside the jail, with the run folder as its cwd and each
-  `AnalystWorkerAgent`'s own folder writable. Settings default to the configured ones. The caller starts it, loads it into the registry
-  and shuts it down; `run_research` and the worker live cells build theirs here.
+  -> UnitProcesses` — the workers' processes, unstarted: one shell server (`bash_exec`) per
+  `AnalystWorkerAgent` (`_builtin_server_config` in the toolkit's default environment, inside the
+  jail, the run folder as its cwd, over the worker's reach: its own folder written, the rest read)
+  with the worker's `/tmp`, made fresh here (the worker's start). Settings default to the configured
+  ones. The caller starts them, loads them into the registry and shuts them down; `run_research` and
+  the worker live cells build theirs here.
 - `attach_librarian_runtime(io_agent, *, run_id, run_control=None)` — the librarian's production
   wiring (its key, its report folder, its stop channel, the run's one `ReceiptStore`; a pre-wired
   field stays; a store that cannot open raises), called by `run_research` and by live cells so
   they drive the same librarian (`tests/test_live_blue_librarian.py`).
-- `readonly_tools_for(role, *, roots, retrieval=None, web_source=None, catalog=None) -> ReadOnlyToolProvider` — the read-only inspection loop production gives the
+- `readonly_tools_for(role, *, roots, retrieval=None, web_source=None, catalog=None, opener=None) -> ReadOnlyToolProvider` — the read-only inspection loop production gives the
   `reviewer` or the `analyst_lead`. The two differ on purpose: the lead gets the stores' catalogs
   (`catalog`: store name → its own reader-class login; `catalog_query`) and is denied the paper
   knowledge base (`text_search`), because it
@@ -445,18 +482,27 @@ the published artifact paths and handles (`report_artifacts`).
   whatever `catalog` holds. Any other role raises rather than receiving a default loop.
 - `attach_lead_runtime(lead, *, run_id, toolkit_root, run_monitor=None, run_control=None,
   retrieval=None, web_source=None, catalog=None)` — the lead's production wiring:
-  key, report folder, receipt store, monitor, stop channel and `readonly_tools_for("analyst_lead",
-  catalog=catalog)` (a pre-wired `tools` stays). `run_research` passes the lead's login to the
+  key, report folder, receipt store, monitor, stop channel, `readonly_tools_for("analyst_lead",
+  catalog=catalog)` over its reach (`roots` = the resolved reach's `read`, `_reach_read`; a pre-wired
+  `tools` stays) and its opener (`unit_opener`, an empty `/tmp` of its own), which answers every read
+  of those tools (`_give_opener` hands it to pre-wired ones too); `attach_reviewer_runtime` gives the
+  reviewer the same. `run_research` passes the lead's login to the
   store its definition names (`issue_unit_keys`), revoked with the run's keys.
-- `readonly_roots_for(run_id, toolkit_root) -> list[Path]` — the three roots those two roles may
-  read: the run directory, the papers directory, the toolkit. Report files are not in it: they
-  live beside the ledger.
+- `_reach_read(unit, *, run_id, instance)` — the folders a unit reads (its resolved reach's `read`:
+  for the reviewer and the lead the run directory, the papers, the toolkit checkouts; report files
+  are not among them, they live beside the ledger); `()` for a seat that is no unit.
+  `readonly_roots_for` retired (step 3 L1d). `_give_opener(unit, opener)` — sets it on `unit.tools`
+  unless they hold one.
 - `attach_worker_runtime(workers, *, run_id, registry, toolkit_root, sandbox_settings=None,
-  mcp_client=None, run_control=None, credentials=None, reconciler=None) -> list[PersistentSandbox]` — gives each `AnalystWorkerAgent` its stable key,
+  mcp_client, run_control=None, credentials=None, reconciler=None) -> list[PersistentSandbox]` —
+  `mcp_client` (a `UnitProcesses`, required) receives each worker's opener and `/tmp`, so its
+  `shutdown` ends them whoever made it; gives each `AnalystWorkerAgent` its stable key,
   report directory, one persistent sandbox and the registry, and registers the sandbox's aborter
   so a human stop cancels an in-flight tool call. Returns the sandboxes for the caller to shut
-  down. With `credentials` (`issue_unit_keys`), each worker's REPLs get its store keys
-  (`PersistentSandbox(store_env=)`, never the shared shell) and the worker its view of the store's
+  down. Each REPL runs over its worker's reach and `/tmp` (`PersistentSandbox(reach=, tmp=)`) and
+  calls its worker's own shell (`mcp_client.shell(key)`); each worker gets its opener
+  (`worker.opener`). With `credentials` (`issue_unit_keys`), each worker's REPLs get
+  its store keys (`PersistentSandbox(store_env=)`, never its shell) and the worker its view of the store's
   records (`worker.store_records`, `store.records.StoreRecords` with its principal and run; writable: the
   store's buckets for a producer, none for a reader), passed to its `SandboxToolProvider`.
   **Without it a worker has no tool loop**: `analyze()` raises before any model call unless a
@@ -531,3 +577,16 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Phase 3 step 2 (S2): `run_research(resume=True)` refuses a resume under a renamed toolkit
   before its preflight (`toolkit_contract.check_resumed_toolkits` over the run's stored receipts).
 - 2026-11-22 — S2 review fixes: the resume refusal is recorded (`run.resume.refused`) and raised as `PreflightError`; an unreadable contract is left to preflight `toolkit_contract`.
+- 2026-11-22 — Phase 3 step 3 (L1c): per-unit processes. `worker_mcp_client` returns `UnitProcesses`
+  (one shell server per worker over its reach; a worker's shell writes no peer's folder); new
+  `unit_tmp`, `unit_reach`, `unit_opener`; the reviewer's, the lead's and each worker's opener set by
+  their seams and closed with the shells; `start_seat_backends` starts the openers; `RunSeats.mcp_client`
+  holds the `UnitProcesses`, so `end_run` and a stop's cleanup close them at the shell's step.
+- 2026-11-22 — L1c review fixes: `UnitProcesses.shutdown` runs each step in a `finally` (a cancel still
+  ends every shell and opener and removes every `/tmp`); `attach_worker_runtime` requires the
+  `UnitProcesses` and hands it each worker's opener and `/tmp`; `unit_reach` makes the runtime's reach
+  folders first; the reviewer's and the lead's openers keep an empty `/tmp` of their own;
+  `_builtin_server_config(reach=)` required, its home per unit, its bytecode fallback in its home.
+- 2026-11-22 — Step 3 L1d: `readonly_roots_for` retired; the reviewer's and the lead's read tools name
+  their resolved reach (`_reach_read`) and read through their opener (`readonly_tools_for(opener=)`,
+  `_give_opener`), the opener now made before the tools.

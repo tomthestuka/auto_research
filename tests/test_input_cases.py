@@ -26,6 +26,7 @@ from auto_research.provenance import ReceiptStore
 from auto_research.provenance.refs import refs_in
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 TOOL = "research_toolkit.tk.call"
 MAKE = "research_toolkit.tk.make"
@@ -63,10 +64,11 @@ OUT_SCHEMA = {
 
 
 @pytest.fixture(autouse=True)
-def _pinned(monkeypatch, tmp_path):
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
+def _pinned():
+    """Each provider's reads, input hashing and products go through a real opener reading the test's
+    folder (``tests.fixtures.reach.opener_for``), closed after the test."""
+    yield
+    close_openers()
 
 
 def _tool(tmp_path):
@@ -130,7 +132,8 @@ def run(tmp_path):
     def provider(source):
         registry = _Registry(known={TOOL, MAKE, WRITE, READ}, mcp=set())
         return SandboxToolProvider(registry, _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT), cwd=tmp_path / source,
-                                   receipts=store, receipt_source=source, record_versions=_current)
+                                   receipts=store, receipt_source=source, record_versions=_current,
+                                   opener=opener_for(tmp_path))
 
     mine = provider(ME)
     asyncio.run(provider(PEER).execute(MAKE, OK))  # analyst_worker_1:r1, :d1
@@ -468,7 +471,8 @@ def test_a_store_that_does_not_answer_is_the_calls_error(tmp_path, monkeypatch):
     sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
                                 receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME,
-                                record_versions=lambda store, bucket, key: release.wait(5) and "v1")
+                                record_versions=lambda store, bucket, key: release.wait(5) and "v1",
+                                opener=opener_for(tmp_path))
 
     async def call():
         try:
@@ -487,7 +491,8 @@ def test_a_record_without_its_version_is_never_run_where_no_store_is_reached(tmp
     registry = _Registry(known={READ}, mcp=set())
     sandbox = _FakeSandbox(commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / ME,
-                                receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME)
+                                receipts=ReceiptStore(tmp_path / "receipts"), receipt_source=ME,
+                                opener=opener_for(tmp_path))
     out = asyncio.run(tools.execute(READ, {"obs": {"store": "db", "bucket": "ixpe", "key": "01/evt.fits"}}))
     assert out.is_error and "reaches no store to pin it: give the record's version_id" in out.text
     assert not sandbox.tool_calls

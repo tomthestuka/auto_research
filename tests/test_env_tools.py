@@ -18,6 +18,7 @@ from auto_research.sandbox.coder.env_tools import CandidateEnvs
 from auto_research.sandbox.envs import Environment
 from tests.test_env_build import _conda
 from tests.fixtures.toolkit import commit_root
+from tests.fixtures.reach import opener_for, own_folder
 
 
 def _jailed_builds_at(tmp_path, monkeypatch) -> str:
@@ -972,7 +973,8 @@ def _routing_provider(tmp_path, monkeypatch, *, tool_env="stack", built=True):
     reg._loaded = True
     store = ReceiptStore(tmp_path / "receipts")
     sandbox = _Sandbox()
-    return SandboxToolProvider(reg, sandbox, cwd=tmp_path, receipts=store, receipt_source="w0"), sandbox, store
+    return (SandboxToolProvider(reg, sandbox, cwd=tmp_path, receipts=store, receipt_source="w0",
+                                opener=opener_for(tmp_path)), sandbox, store)
 
 
 def test_a_toolkit_call_runs_in_its_packages_environment(tmp_path, monkeypatch):
@@ -1029,7 +1031,7 @@ def test_the_repl_pool_runs_a_call_in_another_environment_and_keeps_its_own(tmp_
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1074,7 +1076,7 @@ def test_a_routed_call_is_stamped_with_its_environment_from_the_first_call(tmp_p
     tick = init.stat().st_mtime_ns
     os.utime(stack.activate, ns=(tick, tick))
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         stamps = []
@@ -1113,7 +1115,7 @@ def test_a_pool_repl_sources_its_activation_inside_the_jail(tmp_path, monkeypatc
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1157,7 +1159,7 @@ def test_a_coder_written_boot_file_runs_in_a_pool_repl_with_a_human_activation(t
 
     base, stack = _jailed_stack(tmp_path, boot="import os\nos.environ['BOOTED'] = '1'\n")
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1192,10 +1194,10 @@ def test_a_worker_toolkit_call_routes_through_a_real_repl_pool(tmp_path, monkeyp
         '"fn": "ready", "description": "d", "args_schema": {"type": "object", "properties": {}}}}\n')
     (pkg / "tool_config.yaml").write_text("env: stack\n")
     commit_root(toolkit)
-    sandbox = PersistentSandbox(toolkit, tmp_path / "work", environment=base, environments=lambda: [stack])
+    sandbox = PersistentSandbox(toolkit, tmp_path / "work", environment=base, environments=lambda: [stack], reach=own_folder(tmp_path / "work"))
     store = ReceiptStore(tmp_path / "receipts")
     provider = SandboxToolProvider(ToolkitRegistry(toolkit), sandbox, cwd=tmp_path / "work",
-                                   receipts=store, receipt_source="w0")
+                                   receipts=store, receipt_source="w0", opener=opener_for(tmp_path))
 
     async def go():
         try:
@@ -1233,7 +1235,7 @@ def _pool_call(tmp_path, monkeypatch, activate, key="STACK_READY", calls=2):
     stack = B.build(B.read_definition(folder), conda_dir=agent_conda_dir(), conda_exe="conda",
                     base_envs={"testbase": base}, externals={})
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1260,7 +1262,7 @@ def test_a_boot_file_that_prints_at_the_c_level_leaves_the_protocol_intact(tmp_p
     base, stack = _jailed_stack(tmp_path, activate="export STACK_READY=1\n",
                                 boot="import os\nos.write(1, b'Default fit statistic is set to: C-Statistic\\n')\n")
     commit_root(tmp_path / "toolkit")
-    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base)
+    sandbox = PersistentSandbox(tmp_path / "toolkit", tmp_path / "work", environment=base, reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1294,7 +1296,7 @@ def test_a_repl_runs_in_a_python_older_than_3_11(tmp_path, monkeypatch):
     (workdir / "json" / "__init__.py").write_text("SHADOW = True\n")
     commit_root(tmp_path / "toolkit")
     sandbox = PersistentSandbox(tmp_path / "toolkit", workdir,
-                                environment=Environment(name="py39", prefix=prefix, owner="human", activate=init))
+                                environment=Environment(name="py39", prefix=prefix, owner="human", activate=init), reach=own_folder(workdir))
 
     async def go():
         try:
@@ -1325,7 +1327,7 @@ def test_a_tool_return_larger_than_64_kb_comes_back_whole(tmp_path, monkeypatch)
     commit_root(toolkit)
     sandbox = PersistentSandbox(toolkit, tmp_path / "work",
                                 environment=Environment(name="here", prefix=pathlib.Path(sys.prefix), owner="human",
-                                                        activate=init))
+                                                        activate=init), reach=own_folder(tmp_path / "work"))
 
     async def go():
         try:
@@ -1346,16 +1348,29 @@ def test_a_folder_input_with_a_non_utf8_name_or_too_many_files_never_ends_the_ca
     from auto_research.provenance import store as store_module
     from auto_research.provenance.capture import inputs_before
 
+    from auto_research.sandbox import opener as opener_module
+    from auto_research.sandbox.opener import Opener
+
     store = ReceiptStore(tmp_path / "receipts")
     odd = tmp_path / "odd"
     odd.mkdir()
     (odd / os.fsdecode(b"name-\xff.txt")).write_text("x")  # a byte no UTF-8 name holds
-    state = inputs_before(store, {"folder": str(odd)})
-    assert [i.basis for i in state.inputs] == ["listing"]
+    unit = Opener.for_unit(read=(tmp_path,), tmp=None)
+    try:
+        state = inputs_before(store, {"folder": str(odd)}, opener=unit)
+        assert [i.basis for i in state.inputs] == ["listing"]
+    finally:
+        unit.close()
 
+    # The opener lists a folder inside the unit's jail, up to its own limit (read at its start).
     monkeypatch.setattr(store_module, "_MAX_LISTED_FILES", 5)
+    monkeypatch.setattr(opener_module, "MAX_LISTED_FILES", 5)
     big = tmp_path / "big"
     big.mkdir()
     for i in range(10):
         (big / f"f{i}").write_text("x")
-    assert inputs_before(store, {"folder": str(big)}).inputs == []
+    unit = Opener.for_unit(read=(tmp_path,), tmp=None)
+    try:
+        assert inputs_before(store, {"folder": str(big)}, opener=unit).inputs == []
+    finally:
+        unit.close()

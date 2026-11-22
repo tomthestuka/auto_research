@@ -58,9 +58,20 @@ then references resolve and typed parameters lose their reason on the way to the
 every *registry* tool `defer_loading: true` so its schema loads on demand via the provider's
 tool search, while the harness tools it appends stay resident — see `models/DOCS.md`.
 Live-verified 2026-07-28 and enabled), `ReadOnlyToolProvider` (reviewer/lead/co-lead — in-process
-`read_file`/`list_dir` confined to its `roots` (the permitted roots are named in each tool's
-description and echoed in the `path not permitted` error so the model self-corrects instead of
-guessing). `read_file` — the same one every role has, workers and the status monitor included —
+`read_file`/`list_dir` answered by the unit's **opener** (`opener=`, `sandbox.opener.Opener`, step 3):
+the file is opened in the unit's own jail, which mounts exactly its reach, and read here from the
+descriptor it hands back; no path rule is left in this process (`PathGuard` retired, L1d). `roots`
+names the reach's folders in each tool's description and in the `path not permitted` answer a path
+outside the reach gets, so the model self-corrects instead of guessing; without an opener nothing is
+readable. The worker's `read_file` goes through its own opener the same way (`SandboxToolProvider`,
+`opener=`), its `/tmp` the unit's own ([F29]); its `list_dir` runs in its own shell server's jail,
+its target first asked of the same opener (`SandboxToolProvider.refused`): a path the reach does not
+answer is refused before anything runs, so `read_file` and `list_dir` answer one reach (ruling
+2026-11-22; `bash_exec` keeps what its jail mounts).
+A path the opener answers absent that names no root of the reach (as configured or resolved, nor
+the unit's `/tmp`) is refused as before (`OutsideReach`; the worker's refusal mints nothing); one
+inside the reach is answered as a missing file. A `SandboxToolProvider` given `receipts` and no
+`opener` raises `ValueError` at construction: its calls' inputs could not be hashed. `read_file` — the same one every role has, workers and the status monitor (host-side, its own ledger) included —
 reads **by line range** (`offset`/`limit`, default `_DEFAULT_LINE_LIMIT`=1000 lines and at most
 `_MAX_WINDOW_CHARS`=100,000 characters, each line capped to `_MAX_LINE_CHARS`=2000 with a marked
 cut) via `execute_read_file` / `_read_lines`, returning
@@ -76,7 +87,8 @@ layer that sees all of it. A document the provider cannot take comes back as a m
 naming the file and the reason, so the caller cites it from `text_search` metadata instead. Both
 tools are gated by
 `include_text_search` (default on; the §9.3 co-lead omits it and points `roots` at the
-toolkit worktree instead), plus the shared **web pair** `web_search` + `web_fetch`, present
+toolkit worktree instead, read through an opener over that tree alone, `sandbox.review`; `open_paper`
+also opens and hashes through the opener), plus the shared **web pair** `web_search` + `web_fetch`, present
 whenever a `web_source` (Tavily) is attached — standard on the reviewer, analyst lead, and
 co-lead (and, via `SandboxToolProvider`, the analyst worker); and, for the analyst lead only, the
 **catalog query** `catalog_query` (`catalog=`: store name → the lead's own reader-class login,
@@ -204,7 +216,7 @@ opens any receipt of the run (view is global, user ruling 2026-10-27), a paper a
 receipt); the files the human sends are the sender's receipts (`hitl.attachments`). The channel's
 hook (`guard.channel.ChannelGuard`, by tool name) also holds `turn_end` while a seat this one resumed is still in its turn, and in a resumed turn
 declares exactly the finished turn's tool set, refuses the tools that would re-file
-(`edit_report`, `file_edit`, the lead's cycle tools — the filed report is final) and accepts
+(`edit_report`, the lead's cycle tools — the filed report is final) and accepts
 `turn_end` without touching the report. The co-lead and the status monitor get no router, so
 their loops are exactly `_react_loop`. The providers themselves carry no human tool.
 
@@ -866,10 +878,16 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `_segment_cut`, taken once, then the compaction unless held; while an `authoring_session` is open
   only a forced or media-pressure compaction runs, and `_rebase_chain` re-anchors the chain driver
   on its record),
-  `Inbox` (drain at each boundary and after each call; a steer's summary "received a human steer"; `_note_inbox` when shown; `_requeue_unread`
-  at the end; `TurnOutcome.requeued_from` when filed), `CoderEvent`, `SameBatchRefusal`, `Receipts` (`guard.receipts.ReceiptLedger` bound to the role's store, B23: the result receipt
+  `Inbox` (drain at each boundary and after each call; a steer's summary "received a human steer"; `_note_inbox` when shown (not for a
+  `noted` entry); `_requeue_unread` at the end, passing `in_conversation`/`noted`; `TurnOutcome.requeued_from` when filed), `CoderEvent`,
+  `DoorHook` (step 3 DR3: the unit's calls answered by its door, `role_door`: `guard.server.Door` over the composed tools with the
+  turn's `TurnState`, the role's store, the seat's `Channel`, `OnResult` in its `wraps`; the exit refusal, the call's record and the
+  channel's rules are the door's, and the loop writes the calls' lines; `SameBatchRefusal`, `Receipts`, `OnResult` and the channel's
+  hook left the loop's list), formerly `SameBatchRefusal`, `Receipts` (`ReceiptLedger` bound to the role's store, B23: the call's record
+  `guard.receipts.call_record`, the same one the tool server's door writes: the result receipt
   on the result part and `history.result_receipt`, `call_context`/`call_id` on the `tool_result`
-  line, produced and paper pins), `OnResult`, `TerminalRequired` (only with `require_terminal`),
+  line, produced and paper pins; `result_receipt`/`paper_handle`/`grounds` moved to `guard.receipts`,
+  re-exported), `OnResult`, `TerminalRequired` (only with `require_terminal`),
   `RoleEnd` (a `guard.exit.Filing`: `last_filed_form` and `TurnOutcome.filed_form` when filed, both
   the call the loop's `guard.turn.TurnState` accepted, `guard_accepted` on a failed end after an
   acceptance,
@@ -1001,3 +1019,25 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-22 — T1 review: the context hook `loop_hooks.TurnState` renamed `ContextTurn` (the guard's
   `guard.turn.TurnState` keeps the name); `RoleEnd` passes a failed end to `Filing` after dropping the
   kept turn, so the fault record carries `guard_accepted`.
+- 2026-11-22 — Step 3 TS: `loop_hooks.ReceiptLedger` writes the call's record through
+  `guard.receipts.call_record` (the B23 ledger sink, shared with the tool server's door); its three
+  helpers moved to `guard.receipts`, re-exported here. Behaviour unchanged (B23 parity).
+- 2026-11-22 — Step 3 DR3: a unit's loop answers its calls through its door (`loop_hooks.role_door`,
+  `guard.server.DoorHook` in `role_hooks` where `SameBatchRefusal` sat; the loop writes the lines;
+  B23 and B1 parity and the oracle unchanged); `role_hooks(door=)` required for a unit;
+  `role_door(..., ledger=, link_tags=)` for a door that writes its own lines (a runtime driven over its
+  events: the lead's link tags through `CoderEvent` in its `wraps`); `_note_inbox` skips a `noted` entry.
+- 2026-11-22 — Step 3 L1d: `PathGuard` retired. `read_file`/`list_dir` of the reviewer and the lead
+  and the worker's `read_file` go through the unit's opener (`opener=` on both providers, carried by
+  `for_turn`; `Unit.execution_source` passes `unit.opener`; `graph.runtime` hands the read-only
+  tools theirs and names the resolved reach as `roots`); `OutsideReach`, `_outside_reach`,
+  `_open_in_reach`, `_list_in_reach`; `_read_lines`/`execute_read_file(opener=)`; the worker's
+  `list_dir` refusal and `_in_host_tmp` deleted (its `/tmp` is the unit's); the dead
+  `file_edit`/`editable_file`/`execute_file_edit` deleted (never declared); `open_paper` opens and
+  hashes through the opener; the co-lead and `drive_authoring` read through an opener of their own;
+  the reviewer's `read_paper` keeps only its papers-folder rule.
+- 2026-11-22 — Step 3 L1d (ruling): the worker's `list_dir` target is asked of its opener first and
+  refused outside the reach, as `read_file` is (B23 byte-equal); the co-lead's and `drive_authoring`'s
+  own openers accepted (the co-lead reads the worktree's `CLAUDE.md`/`AGENTS.md`).
+- 2026-11-22 — L1d review fixes: a minting `SandboxToolProvider` without an opener is refused at
+  construction; its `list_dir` pre-check (`refused`) runs off the loop (`guard_toolkit_call`).

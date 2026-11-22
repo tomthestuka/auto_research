@@ -116,7 +116,8 @@ def _wire(role: str, seat, tmp_path):
     elif role == "lead":
         runtime.attach_lead_runtime(seat, run_id="r", toolkit_root=tmp_path)
     else:
-        runtime.attach_worker_runtime([seat], run_id="r", registry=object(), toolkit_root=tmp_path)
+        runtime.attach_worker_runtime([seat], run_id="r", registry=object(), toolkit_root=tmp_path,
+                                      mcp_client=runtime.UnitProcesses())
 
 
 _SEATS = {"reviewer": ReviewerAgent, "librarian": LibrarianIOAgent, "lead": AnalystLeadAgent,

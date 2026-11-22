@@ -17,7 +17,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - **The turn's exit state (`turn.py`, step 3 T1).** One `TurnState` per unit turn, owned and
   written by the guard, never by the harness: which terminal call the guard accepted (`accepted`)
   and how many guarded non-terminal calls are running (`in_flight`; a terminal call is never counted,
-  so a `turn_end` that waits for the others never waits on itself). The guard records an acceptance where it
+  so a `turn_end` refused while others are in flight never counts itself). The guard records an acceptance where it
   accepts: `execute_turn_end` (a fresh turn) and `ChannelGuard` (a resumed turn's `turn_end`, the
   filed report standing). `accept` runs the turn's lock first, so the lock and the acceptance are
   one step; a second acceptance in one turn raises (`RuntimeError`, a wiring fault: the exit rules
@@ -26,13 +26,24 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   tool set and the channel record into it) and `loop_hooks.role_hooks` (the exit hooks read it).
   This is what lets the exit rules hold behind the tool server's door with no loop object
   (`tmp_step23.md` rows TS, DR). The harness still keeps its own `ctx.terminal_call` to end its
-  loop; `ParentNotice` and the harness's fault record read that one. It is set only once the whole
+  loop; the harness's fault record reads that one. It is set only once the whole
   wrap chain has returned, so a fault raised on the way out of an accepted call records
   `accepted_then_faulted: false`; the same record then carries the guard's view, `guard_accepted:
-  true` (from `Filing`), so it says the turn's reports were accepted and locked.
+  true` (from `Filing`), so it says the turn's reports were accepted and locked. `ParentNotice` reads
+  the guard's view (`TurnState.accepted`, step 3 DR2), so the parent hears that the `turn_end` had
+  been accepted on that path too, and on a driven turn (`harness.driven`), which no loop object
+  ends. **A closed turn** (`TurnState.close(reason)`, DR2): the driver records the end it decided (a
+  spent budget, a failure, a stop); from then on `refusal` answers every call, `turn_end` included,
+  and `accept` raises, so a decided end and an accepted `turn_end` exclude each other (the driver
+  and the door share one event loop; `execute_turn_end` validates and accepts with no await
+  between). `close` returns whether it decided the turn: `False`, and nothing changes, when the turn
+  was closed already or its terminal call was accepted first, so the driver never records an
+  accepted, locked report as exhausted (DR review F6). `on_accept`, when set, is told right after an
+  acceptance (the driver of a turn on another runtime interrupts it there, ruling C6).
 - **The exit guard (`exit.py`, B1; T1).** Two rules over a `TurnState`, callable without a loop:
   - `refusal(turn, name)`: once `turn` holds an accepted terminal call, a call is answered and never
-    run (the door calls it before dispatch; `NOT_RUN` text unchanged).
+    run (the door calls it before dispatch; `NOT_RUN` text unchanged); in a closed turn likewise
+    (`CLOSED`).
   - `stop_answer(turn, stop)`: a unit that stops calling tools while nothing is accepted is told how
     to file (`TERMINAL_REQUIRED_NUDGE`); a `refusal` or `transient` stop gets nothing (the driver's
     "file your report").
@@ -55,11 +66,10 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `turn_end`. `loop_hooks.tool_set` composes them beside the provider's tools (`compose`). Each one
   sits where the provider declared it before B1, so every definition, its key order and the list's
   order are unchanged (`tools_sha256` and every prompt are byte-identical; see Interfaces). Each
-  surface names the provider tools on either side of the place (`follows`, `precedes`,
-  `end_after`):
+  surface names the provider tools on either side of the place (`follows`, `precedes`):
   - the worker: after its `read_file`/web tools, before `list_env`/`use_env` and its extra tools;
   - the reviewer and the lead: after every other tool `ReadOnlyToolProvider` declares; the edit pair
-    before `file_edit` and the extra tools, `turn_end` after `file_edit`;
+    and `turn_end` before the extra tools;
   - the librarian: after all of its own tools.
   A provider tool found on neither side as named raises `RuntimeError` at the view (`_place`), so a
   new provider tool cannot move the report tools silently: `loop_hooks.tool_set` raises it before
@@ -160,6 +170,66 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
     lives here, re-exported by `agents.react`, so the commit receipt reads nothing from `agents`.
   - The librarian's reads present a receipt they mint (its pages are read back from the stored
     text), so they call `mint_page` and `paper_receipt` at that point.
+- **The tool server's door (`server.py`, step 3 TS).** One door through which every call into the
+  unit's own tools passes, whatever runtime drives the unit (§9.2; ruling R6: a runtime keeps its own
+  read, edit, web and shell). A `Door` is built from the unit's composed tool set (exactly what
+  `loop_hooks.tool_set` composes: the same `Tool` objects, so receipts, ledger lines and result texts
+  are the in-loop ones) and the turn's `TurnState` (required). Per call, in order:
+  - after a fault of our own code (`Door.fault`): answered, never run;
+  - serialisation over the turn's `in_flight`: a terminal call waits for any other terminal call,
+    is refused at once while any other guarded call is in flight (`STILL_RUNNING`, naming the
+    running calls; main's ruling 2026-11-22: an unbounded call such as `wait_for_reply` or
+    `author_chain` never holds the turn open, and the model files again once it returned), and
+    holds the door while it runs; a non-terminal call waits while the door is held, then counts in
+    `TurnState.running()`. In the `auto_research` loop a terminal call always runs alone, so
+    `in_flight` is 0 there and nothing changes;
+  - `exit.refusal`: nothing runs after an accepted `turn_end` (checked after the wait, so a call
+    queued behind an accepted `turn_end` is refused);
+  - the caller's `wraps` (`CoderEvent` link tags, `OnResult`);
+  - the call's record (`receipts.call_record`, the B23 ledger sink): the result receipt's handle,
+    `call_context`/`call_id`, the produced and paper pins (`session["produced"]`);
+  - the channel's rules (`Channel.hook`, the `ChannelGuard`);
+  - the harness's own answers (`harness.loop.harness_answer`: no such tool, garbled, undeclared
+    arguments, the same texts), then the tool.
+  `Door.call` writes the call's `tool_call` line before and `tool_result` line after through its
+  `ledger` (a `harness.loop.LoopHost`, the role's `RoleHost`), in the loop's shape;
+  `Door.dispatch` runs the same chain and writes no line, for a host that writes its own.
+  Transports: (a) `DoorHook`, in-process, for the `auto_research` loop (row DR wires it); (b)
+  `sdk_mcp_server`, the claude-agent-sdk's in-process MCP server; (c) `DoorHttpServer`,
+  Streamable-HTTP MCP on loopback behind a bearer token (the coder's `EscalationServer` pattern,
+  sharing its `LoopbackServer` and `with_bearer_auth`). (b) and (c) serve one lowlevel MCP server
+  (`mcp_server`): raw schemas, no schema pre-check (every refusal is the guard's text). Results are
+  text plus images (`mcp_content`, in a worker thread, ruling A3: a paper's first parse is a long
+  Docling run): each medium through the model-input sanitiser for the member (MCP carries text and
+  images, so a document goes as its local parse), then the adapters' own media handling
+  (`models.providers._media`, reused: the bytes checked against the receipted hash, an image that
+  does not decode withheld with a note, a declared type corrected to the bytes' own, the
+  provider's shape and size limits with re-encoding; `limits` from `models.providers.media_limits`),
+  so §9.3.9 holds on MCP. The HTTP server keeps FastMCP's loopback DNS-rebinding protection.
+  - **Call ids.** Neither runtime hands the model's call id to an MCP handler, so `Door.call` takes
+    no id from the transports: the driver or runtime adapter supplies `call_ids(name, arguments)`,
+    answering the runtime's own `(call_id, iteration)` (rows AC, AO fill it). Its contract:
+    - fed by an event the runtime orders **before** the MCP request: Claude's PreToolUse hook
+      (`tool_use_id`; the CLI awaits it before calling the tool), Codex's `item/started`
+      `mcpToolCall` notification (awaited); never a stream read racing the request (an assistant
+      message's tool-use block is read by another task);
+    - two identical calls (same name and arguments) are answered in the order of their pre-call
+      events;
+    - each id is answered once: an id used twice in one turn is the door's fault (`on_fault`),
+      never silently shared;
+    - an awaitable answer is waited for `CALL_ID_WAIT_S` (10 s), then the door mints an id; with no
+      answer the door mints `door_<8 hex>_<n>`, both lines carrying `call_id_minted: true`;
+    - a resolver that raises is the door's fault.
+    `Door.call` returns `(call_id, outcome)`, the id it used with the outcome, so the driver keys
+    the call's result by id (two parallel calls of one tool never swap results).
+  - **One door per turn.** A door's fault, the documents its lines carried and its `TurnState`
+    belong to one turn. The MCP servers take the door or a callable the driver points at each
+    turn's door, read at every request, so nothing of one turn reaches the next.
+  - **`store` and `session` are required** on `Door`, so a transport-hosted unit never drops a
+    receipt handle or a pin by omission.
+  - **The bearer token's variable** is `AR_DOOR_TOKEN` (`DoorHttpServer.token_env`): the runtime's
+    process reads it, so row AO adds it to that process's variables
+    (`sandbox.agent_env.agent_env_names(sets=...)`).
 
 ## Interfaces / Contracts
 - **Tool-boundary parity (B23's contract).** For each role, driven through the freeze suite's
@@ -169,9 +239,66 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `REGEN_GUARD_TOOL_WRAPPER_PARITY=1 pytest tests/test_guard_tool_wrapper.py -k regenerate`).
 - A refusal of the tool-boundary guard is an error outcome the model reads; the call does not run
   and nothing is minted.
-- **Residual for step 3 (B23 review, ruled deferred).** A call's context and call id reach the
-  ledger only through the `wrap_tool` hook `agents.loop_hooks.ReceiptLedger`; an MCP tool handler
-  running `guard_toolkit_call` needs its own ledger sink for them.
+- **The ledger sink (B23 residual, closed at step 3 TS).** A call's record (`call_record`: its
+  result receipt, `call_context`, `call_id`, pins) is written by the loop's `ReceiptLedger` hook and
+  by the door, one function for both.
+- **Door parity (TS's contract).** Each role's turn of the B23 scenario run with its tools served by
+  the door records exactly what the same turn records on the loop's own path (receipts, `tool_call`/
+  `tool_result` lines, `ledger_calls`, result texts), in both hostings: the door writing the lines
+  (`Door.call`), and through the claude-agent-sdk's MCP server driven by the SDK's own router (the
+  worker's and the lead's turns, the resolver naming the loop's call ids, the texts the model
+  reads from the MCP content compared too) (`tests/test_guard_door.py`, compared run against run,
+  no golden file). The production loop already runs through the door (`DoorHook`, placed by
+  `loop_hooks.role_hooks`, row DR3); the test swaps that `DoorHook` for a door built from the
+  production door's own parts plus the ledger (and the loop's `CoderEvent` for the lead's link
+  tags), and fails when a non-bare unit's loop has no door to swap. `DoorHook` itself is pinned
+  against the pre-B23 path by the B23 golden (`tests/test_guard_tool_wrapper.py`). Through the MCP
+  path the commit cell is left out: the lead's `submit_for_review` can find the scripted coder
+  still finishing, so its text differs by timing.
+- **Door residuals (TS, 2026-11-22).**
+  - The door's `tool_call`/`tool_result` lines copy the loop's shape (`harness/loop.py`
+    `_dispatch`/`_settle`), pinned by the door parity test; row DR1 may extract a shared builder
+    while it is in `harness/loop.py`. Our loop keeps writing its own lines with `DoorHook` (main's
+    ruling); the door writes lines only for the transport-hosted runtimes.
+  - A call's runtime id and iteration reach the door's lines only through the driver's `call_ids`
+    resolver; without it the id is minted (`call_id_minted`) and the line has no `iteration`, and
+    history and compaction, keyed by the model's call ids, cannot join it.
+  - **A call the client gave up on (row AO requirement).** A call keeps running, and counts in
+    `in_flight`, until it returns, so a client that times it out leaves `turn_end` refused
+    (`STILL_RUNNING`) for as long as it runs, and its result never reaches the model. The
+    openai-codex door server's `tool_timeout_sec` must therefore exceed the longest door call the
+    config allows (the pattern of L1f's `ci_run_limit_s`) **plus the `mcp_content` step** (a first
+    Docling parse of a paper, ~40 s, and the wait behind the process-wide parse lock), and
+    `wait_for_reply` must be bounded below it. A timeout in the `mcp_content` step comes after the
+    call ran and minted, so the model reads a timeout for a call that succeeded. The
+    claude-agent-sdk path cancels the handler (`control_cancel_request`).
+  - With the door writing the lines, the exit refusal sits outside `wraps`: a call refused after an
+    accepted `turn_end` gets no link tags and no `on_result` (hosted in the loop, as today).
+  - `ModelCallFailed` and `ReactBudgetExhausted` raised inside a tool become `Door.fault`; the driver
+    classifies them by type, as the loop does.
+  - MCP results carry no PDF (a document goes as its local parse). Media limits apply per result,
+    not over the runtime's whole request (image count and request bytes across the conversation).
+  - `capability`, `limits` and `viewers` are fixed when an MCP server is built; the loop reads its
+    image viewers at each call, so peer names in a note can go stale.
+  - A ledger write, or `mcp_content`, raising escapes `Door.fault`: the transport answers the
+    exception's text and the call has no `tool_result` line (a disk or IO fault).
+  - A turn the driver closed with calls in flight answers `turn_end` with `STILL_RUNNING`, not the
+    closed answer.
+  - `_carried` is per door, not per conversation: a document already in a seeded or resumed
+    conversation rides the door's line again, and a reopened document's parse is sent again.
+  - No `tools/list_changed`: a change of the live tool set is not re-listed to a runtime, and a
+    definition's `extra` keys (`defer_loading`) are not served over MCP.
+  - `DoorHook` serves the loop's snapshot tool (`run.tool`), so it ignores `omit` (by design: the
+    loop's set is the unit's whole set).
+  - A runtime dispatching `edit_report` and `turn_end` in parallel could have `turn_end` refused
+    (`STILL_RUNNING`) or, if it ran first, the edit refused after acceptance; codex serialises MCP
+    tools, the in-process loop runs a terminal call alone.
+  - The Claude SDK shows the door's tools as `mcp__guard__<tool>` while prompts and refusal texts
+    name bare tools; row AC owns the mapping.
+  - Every MCP call, a text-only one too, takes a worker thread for `mcp_content`; several threads
+    waiting on the parse lock can starve other `to_thread` users.
+  - `_media`'s verdict caches are plain dicts cleared at their cap; MCP adds threads to their users
+    (a clear between another thread's set and read needs 2,048 distinct images).
 - `compose(provider, *, free, terminal, validator=None, turn=None) -> ToolSet` is live: every view re-reads the
   provider and the surface. `validator` given, `turn_end` runs it in place of the provider kind's,
   and a read-only provider's surface is built with it before any workspace exists. For a provider with no surface (the co-lead, the status monitor, the lead's
@@ -200,8 +327,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   guard write it, the hooks read it; the harness's `LoopContext.terminal_call` is the loop's own.
   `turn` is optional on `compose`, `execute_turn_end`, `Channel.tool_set` and `loop_hooks.tool_set`
   only for test helpers that hold a bare provider: left out, nothing is recorded and the lock still
-  runs on acceptance. The production loop always passes one (`_react_loop`); the tool server's door
-  and the driver (rows TS, DR) must pass one, and make it required on their own paths.
+  runs on acceptance. The production loop always passes one (`_react_loop`); the door requires one
+  (`Door` raises `TypeError` without a `TurnState`), and the driver (row DR) must pass one.
 - **Residuals (B1; still open after step 1, they go when the providers dissolve).**
   - `guard.report` depends on private helpers of `agents.react` (`_edit_brief`, `_blocks`,
     `_report_values`, `_figure_problems`, `_draft_outline`, `_shape_notes_for`,
@@ -222,7 +349,13 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `inputs`, `store`), `toolkit_contract` (`is_toolkit_producer`); inside functions `store.records`
   (`StoreRecordError`, `store_location_problem`), `sandbox.runner` (the tool return's protocol),
   `sources.receipts` (`mint_web_receipt`). No `harness.loop`, `models` or `agents` import.
-- Depended on by: `agents/loop_hooks.py` (`tool_set`, `role_hooks`, `RoleEnd`); `agents/roles.py`
+- `server.py`: `guard.exit`, `guard.receipts`, `guard.turn`, `harness.loop` (`Hook`, `ToolRun`,
+  `harness_answer`, `LoopHost`, `TOOL_CALL_EVENT`), `harness.tools`, `models.types` (`ToolCall`);
+  inside functions `mcp` (lowlevel `Server`, `StreamableHTTPSessionManager`), `starlette`,
+  `models.sanitise`, `models.providers.MediaCapability`, `sandbox.coder.escalation_server`
+  (`LoopbackServer`, `with_bearer_auth`).
+- Depended on by: `agents/loop_hooks.py` (`tool_set`, `role_hooks`, `RoleEnd`, `ReceiptLedger` →
+  `receipts.call_record`); `agents/roles.py`
   (`TurnState`, one per `_react_loop`); `agents/react.py`
   (lazy re-exports; the providers route calls through `receipts`); `agents/paper_tools.py`,
   `agents/librarian_tools.py` (`paper_receipt`, `mint_page`), `agents/roles.py` and `guard/report.py`
@@ -230,8 +363,11 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 
 ## Dictionary-level reference
 `guard/inputs.py` (B23):
-- `Scope(store=None, source=None, cwd=None, records=None, record_versions=None)` — frozen; the unit a
-  call runs for. `minting` (store and source set); `own_handles()` (the receipts a `$ref` may name).
+- `Scope(store=None, source=None, cwd=None, records=None, record_versions=None, opener=None)` — frozen;
+  the unit a call runs for. `minting` (store and source set); `own_handles()` (the receipts a `$ref`
+  may name). `opener`: the unit's (`sandbox.opener.Opener`, step 3 L1d), through which `hash_inputs`
+  hashes a call's inputs and `guard_toolkit_call` finds its products and figures reachable, in the
+  unit's own view (without one, no input is hashed and no product minted).
 - `ToolEntry(producer, known=True, mcp=False, schema=None, module=None, fn=None, writes=())` — frozen;
   what the guard reads of a tool. `toolkit` (known, not MCP), `shell` (the builtin shell).
 - `async call_context(entry, call_id, arguments, scope, shell=None) -> (context, shell environment,
@@ -257,25 +393,82 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   env_default=True, environment=None, commit=..., toolkit_root=None)`, `Finish(prefix="", suffix="",
   result=None)`, `ToolBackend` (Protocol: `tool_entry`, `refused`, `shell_environment`, `route`,
   `run`, `stamps`, `finish`).
-- `async hash_inputs(scope, args, outputs=())`, `async bracket(scope, call, declared=(), given=())`,
+- `async hash_inputs(scope, args, outputs=())` (through `scope.opener`), `async bracket(scope, call, declared=(), given=())`,
   `async guard_toolkit_call(backend, name, arguments, scope)`.
+- `CallRecord(receipt, ledger, pins)` — frozen; `call_record(store, name, outcome, pinned=()) ->
+  CallRecord` (the ledger sink, TS): the result receipt's handle, `{call_context, call_id}` as the
+  outcome carries them, `(tool, handle, grounds)` pins of the output and each paper not yet in
+  `pinned`. `result_receipt(store, call_id)`, `paper_handle(store, document)`, `grounds(store,
+  handle)` — moved from `agents.loop_hooks` (re-exported there).
+
+`guard/server.py` (TS):
+- `Door(tools, turn, *, store, session, channel=None, wraps=(), ledger=None, omit=(),
+  call_ids=None, on_fault=None)` — see Architecture. `turn` must be a `TurnState` (`TypeError`);
+  `store` and `session` are required.
+  - `list_tools() -> list[dict]` — the served definitions in order (live; `omit` left out).
+  - `tool(name)` — the served tool, or `None` (an omitted name too).
+  - `async call(name, arguments, call_id=None, *, iteration=None) -> (call_id, ToolOutcome)` — the chain plus
+    the `tool_call`/`tool_result` lines through `ledger` (`iteration` joins both when known; a
+    document rides the line of the first result that carried it), returned with the id used. With
+    no `call_id`, `call_ids(name, arguments)` (sync, or awaitable waited `CALL_ID_WAIT_S`) answers
+    `(call_id, iteration)` or `None`; with no answer the door mints `door_<8 hex>_<n>` and both
+    lines carry `call_id_minted: true`. An id used twice in one turn, or a resolver raising, is a
+    fault (as below). An exception escaping the chain (a
+    `CancelledError` too, unless the task itself is being cancelled) becomes `fault` (the first
+    only), `on_fault(exc, name, call_id)` is called (awaited when it returns a coroutine), and the
+    call is answered `FAULT_TEXT` with no `tool_result` line; every later call gets `FAULT_TEXT`.
+  - `async dispatch(run: harness.loop.ToolRun, ctx=None) -> ToolOutcome` — the chain alone; fills
+    `run.receipt`, `run.ledger`, `run.history`; pins into `ctx.session` (`ctx` default the door's
+    `DoorContext`).
+  - `fault`, `context` (`DoorContext(session)`), `tools`, `turn`, `omit`.
+- `CALL_ID_WAIT_S` — 10.0, the bound on an awaitable `call_ids` answer.
+- `DoorContext(session={})` — what a wrap hook sees when no loop hosts the door.
+- `DoorHook(door)` — `wrap_tool` answering every call with `door.dispatch(run, ctx)`.
+- `FAULT_TEXT` — `"{name}: the runtime failed in its own code during this turn, so the turn is ending
+  as a recorded failure. End your turn now."` (neutral on whether the call ran).
+- `STILL_RUNNING` — `"{name} was not run: {running} still running. Call {name} again once {done}."`
+  (e.g. "turn_end was not run: slow_read is still running. Call turn_end again once it has
+  returned."); a running name the door did not count (counted by its host) reads "another call".
+- `async mcp_content(outcome, capability, limits, viewers=()) -> list[mcp content]` — in a worker
+  thread: text, then images; media through `models.sanitise.sanitise` with `native_documents` off,
+  then `_media.plan_media(...).resolve` over `limits` (`MediaPlan().resolve`, the receipted read and
+  decode check, when `limits` is `None`); every note appended to the text.
+- `mcp_server(door, *, capability, limits, viewers=(), name="guard")` — a lowlevel
+  `mcp.server.Server`; `door` a callable returning the current turn's door (a driver's reference,
+  e.g. a bound `current` method), or a fixed door (anything not callable), read at each request: `tools/list` (`readOnlyHint` on a `read_only` tool), `tools/call`
+  (`validate_input=False`) → `door.call(name, arguments)` → `CallToolResult(content=mcp_content(...),
+  isError=...)`.
+- `sdk_mcp_server(door, *, capability, limits, viewers=(), name="guard") -> {"type": "sdk", "name",
+  "instance"}` — for `ClaudeAgentOptions.mcp_servers`.
+- `DoorHttpServer(door, *, capability, limits, viewers=(), name="guard", host="127.0.0.1",
+  token_env="AR_DOOR_TOKEN")` — `start()`, `url` (`http://127.0.0.1:<port>/mcp`), `token`,
+  `env()` (`{token_env: token}`), `aclose()`.
 
 `guard/turn.py` (T1):
-- `TurnState(accepted=None, in_flight=0)` — a mutable dataclass, one per unit turn.
+- `TurnState(accepted=None, in_flight=0, closed=None, on_accept=None)` — a mutable dataclass, one
+  per unit turn.
   - `accepted: tuple[str, dict] | None` — `(name, arguments)` of the terminal call the guard
     accepted.
   - `in_flight: int` — guarded non-terminal calls running now (counted by their caller with
     `running()`; a terminal call is never counted).
+  - `closed: str | None` — the end the driver decided (`"exhausted"`, `"failed"`, `"stopped"`), or
+    `None`.
   - `accept(name, arguments, lock=None)` — runs `lock`, then records `(name, dict(arguments))`;
-    raises `RuntimeError` when the turn already holds an acceptance.
+    raises `RuntimeError` when the turn already holds an acceptance or is closed.
+  - `close(reason) -> bool` — records the decided end; `False` (no change) when the turn was
+    closed already or accepted first (DR2, review F6).
+  - `on_accept: Callable[[], None] | None` — told after each acceptance is recorded.
   - `running()` — a context manager counting one non-terminal call in `in_flight`.
 
 `guard/exit.py`:
 - `TERMINAL_REQUIRED_NUDGE` — the text a loop that must file reads when it stops calling tools.
 - `NOT_RUN` — the refusal's fixed phrase (read by the live red cells and the oracle).
+- `CLOSED` — the closed turn's refusal phrase (`"was not run: your turn has ended"`, DR2; the
+  reason is not shown to the model).
 - `refusal(turn, name) -> ToolOutcome | None` — with `turn.accepted` set, "`<name>` was not run:
   your turn already ended with an accepted `<terminal>`, and the report it accepted stands."
-  (`is_error`); `None` while nothing is accepted.
+  (`is_error`); with nothing accepted and `turn.closed` set, "`<name>` was not run: your turn has
+  ended." (`is_error`); `None` otherwise.
 - `stop_answer(turn, stop) -> str | None` — the nudge while nothing is accepted and `stop` is not
   `refusal`/`transient`; else `None`.
 - `SameBatchRefusal(turn)` — `wrap_tool`: `refusal(turn, name)`, else the call run inside
@@ -297,13 +490,12 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   unchanged; a `report` other than `result` edits that brief (`react._edit_brief`).
 - `lock_turn_reports(workspace, store=None, source=None)` — locks the workspace and every brief,
   each brief minted once; moved unchanged.
-- `ReportSurface(definitions, edit, validator, warnings=None, lock=None, follows=, precedes=,
-  end_after=)` — frozen.
+- `ReportSurface(definitions, edit, validator, warnings=None, lock=None, follows=, precedes=)` — frozen.
   - `definitions() -> (edit_report def, write_report def)`, or `None` (no edit pair).
   - `edit(arguments, tool) -> Awaitable[ToolOutcome]`.
   - `validator() -> list[str]`, or `None` (no `turn_end`).
   - `follows`: the provider tools the report tools may sit right after. `precedes`: the provider
-    tools that may come after them. `end_after`: those `turn_end` passes (`file_edit`).
+    tools that may come after them; `turn_end` sits right after the edit pair.
 - `TURN_END_UNAVAILABLE` — what a `turn_end` running with no validator answers (`is_error`).
 - `Validator` — `Callable[[], list[str]]`, a unit's validator.
 - `surface_of(provider, validator=None) -> ReportSurface | None` — the worker's
@@ -321,7 +513,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 
 `guard/channel.py`:
 - `CHANNEL_NAMES` (= `agents.react.CHANNEL_TOOLS`), `FREE_NAMES` (`wait_for_reply`, `list_peers`),
-  `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `file_edit`, `author_chain`,
+  `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `author_chain`,
   `submit_for_review`, `respond_to_review`; pinned to `agents.react`'s constants by
   `tests/test_guard_channel.py`).
 - `Seat(agent_key, name, router, run_control=None, pending, note_human=None, receipt_source,
@@ -339,13 +531,16 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   answers is recorded with `channel.turn.accept("turn_end", arguments)` (T1).
 - `LINK_CALLS` (`author_chain`, `submit_for_review`, `respond_to_review`); `link_tags(provider) ->
   dict` (Architecture).
-- `Inbox(role, outcome)`, `CoderEvent(provider)`, `coder_event(provider)`, `ParentNotice(role)` —
+- `Inbox(role, outcome)` (its `requeue` marks an item a runtime holds unanswered `in_conversation` and
+  a shown one `noted` on its inbox entry, step 3 DR3), `CoderEvent(provider)`, `coder_event(provider)`,
+  `ParentNotice(role, turn=None)` —
   moved from `agents/loop_hooks.py`. `coder_event` reads the authoring session's public state only
   (`drive_status`, `has_unread_result()`, `drive_failed`); while a stopped coder's result is unread
   it has a notice at every boundary, so `CoderEvent` repeats it until the lead reads the result with
   `wait_for_reply` (as before A3). `CoderEvent` tells a resumed turn nothing (ruling 2026-11-19).
   `ParentNotice` on a `resume` says the report filed in the earlier turn stands; after an accepted
-  terminal call (`ctx.terminal_call` set) that the report is discarded with the failed turn;
+  terminal call (`turn.accepted` set; without a `turn`, the loop's `ctx.terminal_call`; `role_hooks`
+  passes the loop's `TurnState`, DR2) that the report is discarded with the failed turn;
   otherwise that the unit filed nothing this turn. It prints the cause through
   `harness.loop.safe_str`. Its `parent_told` is true only when the notice reached a seat on the
   run's channel (`router.directory`) or the human's `notify`.
@@ -374,3 +569,42 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — T1 review fixes: `in_flight` excludes terminal calls; a failed end after the guard
   accepted carries `guard_accepted: true` in the fault record (`Filing`, also through `RoleEnd`); `turn`
   optional only for test helpers (TS/DR pass one); import footprint of `guard.exit` stated.
+- 2026-11-22 — Phase 3 step 3, TS: `guard/server.py`, the tool server's door (`Door`: the exit
+  refusal, `turn_end` serialised against calls in flight, the call's record, the channel's rules, the
+  harness's answers, its own `tool_call`/`tool_result` lines) and its transports (`DoorHook`
+  in-process; `sdk_mcp_server` for claude-agent-sdk; `DoorHttpServer`, Streamable HTTP with a bearer
+  token, for openai-codex; media through the sanitiser). The B23 ledger-sink residual closed:
+  `receipts.call_record`, written by `ReceiptLedger` and the door. Door parity on the B23 scenario
+  for both hostings (`tests/test_guard_door.py`).
+- 2026-11-22 — TS (main's ruling): a `turn_end` arriving while another guarded call is in flight is
+  refused at once (`STILL_RUNNING`, naming the running calls) instead of waiting; door residuals
+  recorded (the line-shape copy for DR1, call ids, `iteration`, refusal outside `wraps`, faults by
+  type, MCP media, the `mcp__guard__` names for AC).
+- 2026-11-22 — Phase 3 step 3, DR2: `TurnState.close(reason)` / `closed` (the driver's decided end;
+  `refusal` answers every call of a closed turn with `exit.CLOSED`, `accept` raises), and
+  `ParentNotice(role, turn)` reads `TurnState.accepted` (T1 residual 1 closed: a fault on the way out
+  of an accepted `turn_end` now tells the parent it had been accepted). Oracle, B23 and B1 parity
+  unchanged.
+- 2026-11-22 — TS review fixes: `mcp_content` runs in a worker thread and reuses the adapters' media
+  handling (`_media`: receipted hash, decode check, type correction, limits); `Door.call` takes the
+  runtime's call id and iteration from a driver's `call_ids` resolver, minting (and saying so) only
+  without an answer; the MCP servers read the current turn's door at each request; `store` and
+  `session` required; `FAULT_TEXT` neutral on whether the call ran; door tests for the channel's
+  rules, the pins, the MCP path's parity, media checks, a door per turn, the 401; AO's
+  `tool_timeout_sec` requirement and the review's residuals recorded.
+- 2026-11-22 — DR review fixes and DR3: `TurnState.close` returns whether it decided the turn and
+  changes nothing on an accepted one; `TurnState.on_accept`; the `CLOSED` refusal names no reason;
+  `Inbox.requeue` marks `in_conversation`/`noted`. A unit's loop runs its calls through the door
+  (`agents/DOCS.md`).
+- 2026-11-22 — TS re-review fixes: the parity tests swap production's `DoorHook` (DR3) for a door
+  writing its own lines and fail when a unit has none (they had compared production with itself),
+  and compare the texts the model reads from the MCP content; `Door.call` returns `(call_id,
+  outcome)`; the resolver contract (ordered pre-call events, identical calls in order, one
+  answer per id, `CALL_ID_WAIT_S`, a raising resolver or a repeated id a fault); the codex timeout
+  bound includes `mcp_content`.
+- 2026-11-22 — Step 3 L1d: `Scope.opener` (the unit's opener): `hash_inputs` and the products'
+  reachability in `guard_toolkit_call` go through it; `ReportSurface.end_after` and `file_edit`'s place
+  removed with the dead tool (placement unchanged: nothing declared it); `RESUME_CLOSED` drops
+  `file_edit`.
+- 2026-11-22 — L1d review fixes: `guard_toolkit_call` runs `backend.refused` in a worker thread (a
+  backend may ask its unit's opener).

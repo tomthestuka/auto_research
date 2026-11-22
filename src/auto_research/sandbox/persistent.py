@@ -104,7 +104,7 @@ _REPL_SCRIPT = SAFE_PATH_PRELUDE + \
 
     def _load_store_env():
         \"\"\"The unit's store credentials and stamp, from the file AR_STORE_ENV names in this REPL's
-        private /tmp (written by ``PersistentSandbox.start``), into this process's environment, then
+        own home (written by ``PersistentSandbox.start``), into this process's environment, then
         the file removed: they reach the tools this REPL runs, and nothing else. Absent: none.\"\"\"
         for _name in _STAMP_NAMES:
             os.environ.pop(_name, None)
@@ -267,8 +267,17 @@ class PersistentSandbox:
         environments: Any | None = None,
         label: str = "repl",
         store_env: dict[str, str] | None = None,
+        reach: Any,
+        tmp: Path | str | None = None,
     ) -> None:
         self._toolkit_root = Path(toolkit_root)
+        #: The unit's reach (``units.Reach``: ``read``, ``write``; required, so no caller gets a jail it
+        #: did not name), the roots this REPL's jail binds besides its toolkit and environment.
+        self._reach = reach
+        #: The unit's private ``/tmp``, shared with its shell and its other REPLs and made fresh by
+        #: whoever starts the unit (``graph.runtime.unit_tmp``); absent, this REPL's own, fresh at each
+        #: start and removed at its shutdown.
+        self._unit_tmp = Path(tmp) if tmp is not None else None
         #: The unit's store credentials (``store.keys.Credentials.env``): handed to each REPL start
         #: through a file in its private /tmp, to its pool REPLs too; never logged or shown.
         self._store_env = dict(store_env or {})
@@ -350,15 +359,26 @@ class PersistentSandbox:
         env["PYTHONNOUSERSITE"] = "1"  # the jail home persists; a user site there would run at boot
         # The working folder is kept off sys.path by the script's first statement (any Python version;
         # the REPL's own child processes keep their normal path rules).
-        # Fresh at every start (incl. a restart after a timeout): nothing the agent left in its /tmp
-        # survives into the next launch's mounts.
-        import shutil
+        if self._unit_tmp is not None:
+            # The unit's /tmp: made fresh when the unit started, never at a REPL's (re)start, since
+            # its shell and its other REPLs share it.
+            self._unit_tmp.mkdir(parents=True, exist_ok=True)
+            self._private_tmp = self._unit_tmp
+        else:
+            # Its own, fresh at every start (incl. a restart after a timeout): nothing the agent left
+            # in its /tmp survives into the next launch's mounts.
+            import shutil
 
-        shutil.rmtree(private_tmp(self._label, self._workdir), ignore_errors=True)
-        self._private_tmp = private_tmp(self._label, self._workdir)
+            shutil.rmtree(private_tmp(self._label, self._workdir), ignore_errors=True)
+            self._private_tmp = private_tmp(self._label, self._workdir)
+        # This REPL's own home, outside every agent-writable folder (a planted symlink there became a
+        # writable bind of its target), checked like the private /tmp. Never shared: the store keys
+        # pass through it (below), and its bytecode fallback lives there.
+        home = private_tmp(f"{self._label}-home", self._workdir)
         command = [python_exec, "-c", _REPL_SCRIPT]
         readonly: tuple[str, ...] = (
-            (str(self.environment.prefix), *(str(f) for f in owned)) if self.environment.owner == "pipeline" else ())
+            (str(self.environment.prefix), *(str(f) for f in owned)) if self.environment.owner == "pipeline"
+            else tuple(str(f) for f in (self.environment.prefix, activation, self.environment.boot) if f is not None))
         # The environment's own modules, compiled once per fingerprint by the runtime
         # (`envs.bytecode_cache`); the whole cache root read-only.
         from auto_research.env import runtime_data_dir
@@ -376,14 +396,11 @@ class PersistentSandbox:
                                     pass_args=True, keep=("AR_BOOT_PY", "PYTHONPYCACHEPREFIX", STORE_ENV_VARIABLE),
                                     quiet=True)
             command = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *command[1:]]
-        # Today's configured roots until the unit's reach replaces them (step 3, L1c).
-        read, write = jail.configured_roots(own=(str(self._workdir),), toolkit=self._toolkit_root)
+        # The unit's reach (step 3): what it reads and writes.
         policy = jail.unit_policy(
-            kind="repl", read=read, write=(*write, str(self._workdir)), toolkits=(str(self._toolkit_root),),
-            tmp=self._private_tmp, extra_ro=readonly, label=self._label,
-            # This worker's own home, outside every agent-writable folder (a planted symlink there
-            # became a writable bind of its target), checked like the private /tmp.
-            home=private_tmp(f"{self._label}-home", self._workdir),
+            kind="repl", read=tuple(map(str, self._reach.read)), write=tuple(map(str, self._reach.write)),
+            toolkits=(str(self._toolkit_root),),
+            tmp=self._private_tmp, extra_ro=readonly, label=self._label, home=home,
         )
         # Its own folder for each declared private variable (F23), in the jail's private /tmp.
         from auto_research.env import private_variables
@@ -395,12 +412,13 @@ class PersistentSandbox:
         # matching its source cannot replace reviewed code — and toolkit code compiles in memory (a
         # write the read-only folder refuses is skipped by Python). Without a cache, this REPL's
         # private /tmp, as before.
-        env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else "/tmp/ar-pycache"
+        # Without a cache, its home: never the unit's /tmp, where its shell's commands write.
+        env["PYTHONPYCACHEPREFIX"] = str(cache) if cache else f"{jail.JAIL_HOME_AT}/ar-pycache"
         # The environment state this REPL booted on (taken above): a call after it changes
         # restarts it first (env plan B2a); its receipts stamp it only once its lock is on disk.
         self.booted_lock_written = await asyncio.to_thread(self._lock_booted)
         # The unit's store credentials, with the commit this start runs at and the state its receipts
-        # stamp (a store write carries both): a file in this start's fresh private /tmp, never a
+        # stamp (a store write carries both): a file in this REPL's own home, never a
         # command line (the REPL reads and removes it at boot). Every start takes them afresh, so a
         # restart after a commit hands the new commit on.
         # The commit this start imports the toolkit at: its receipts stamp it (``call_commit``), never
@@ -416,8 +434,9 @@ class PersistentSandbox:
         if self._store_env:
             stamp = self.booted_fingerprint if self.booted_lock_written else None
             keyed = keyed_env(self._store_env, commit=self.booted_commit, fingerprint=stamp)
-            secrets_file = write_store_env(keyed, self._private_tmp)
-            env[STORE_ENV_VARIABLE] = f"/tmp/{secrets_file.name}"
+            # In this REPL's own home, never the unit's /tmp: its shell and its opener read that one.
+            secrets_file = write_store_env(keyed, home)
+            env[STORE_ENV_VARIABLE] = f"{jail.JAIL_HOME_AT}/{secrets_file.name}"
         argv, env = jail.command(policy, command, env=env)
         self._proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -596,6 +615,7 @@ class PersistentSandbox:
                     self._toolkit_root, self._workdir, environment=environment,
                     default_timeout_s=self._default_timeout_s,
                     label=f"repl-{environment.name}", store_env=self._store_env,
+                    reach=self._reach, tmp=self._unit_tmp,
                 )
                 self._pool[environment.name] = child
             self.call_environment = child.environment
@@ -713,7 +733,7 @@ class PersistentSandbox:
                 await self._proc.communicate()
             self._alive = False
             tmp = getattr(self, "_private_tmp", None)
-            if tmp is not None:
+            if tmp is not None and self._unit_tmp is None:  # the unit's /tmp is its starter's to remove
                 import shutil
 
                 shutil.rmtree(tmp, ignore_errors=True)  # the REPL's private /tmp dies with it

@@ -1,4 +1,5 @@
-"""One paged read for every role (no LLM): the worker's read_file through its real provider."""
+"""One paged read for every role (no LLM): the worker's read_file through its real provider, opened
+by a real opener (a jailed process) over its reach, with a ``/tmp`` of its own (step 3)."""
 
 import asyncio
 import os
@@ -16,16 +17,17 @@ from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 
 
 @pytest.fixture
-def worker(tmp_path, monkeypatch):
-    from auto_research.sandbox import fs_guard
+def worker(tmp_path):
+    from auto_research.sandbox.opener import Opener
 
     allowed = tmp_path / "allowed"
     (allowed / "w0").mkdir(parents=True)
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [allowed.resolve()])
+    opener = Opener.for_unit(read=(allowed,), tmp=tmp_path / "unit_tmp", label="opener-test")
     store = ReceiptStore(tmp_path / "receipts")
     provider = SandboxToolProvider(_FakeRegistry(known=set(), mcp=set()), _FakeSandbox(), cwd=allowed / "w0",
-                                   receipts=store, receipt_source="analyst_worker_0")
-    return provider, allowed, store
+                                   receipts=store, receipt_source="analyst_worker_0", opener=opener)
+    yield provider, allowed, store
+    opener.close()
 
 
 def _read(provider, **args):
@@ -70,15 +72,29 @@ def test_odd_offsets_are_clamped_or_answered(worker, args, first, error):
         assert "offset=2" in out.text  # one line, then the next offset
 
 
-def test_a_worker_cannot_read_outside_its_allow_list(worker, tmp_path):
-    provider, allowed, _ = worker
+def test_a_worker_cannot_read_outside_its_reach(worker, tmp_path):
+    provider, allowed, store = worker
     secret = tmp_path / "secret.txt"
     secret.write_text("key")
     os.symlink(secret, allowed / "w0" / "link.txt")
-    (allowed / "w0" / "CLAUDE.md").write_text("governance")
-    for path in (str(secret), "link.txt", "../../secret.txt", "CLAUDE.md", ""):
+    # The secret sits under the host's /tmp, so in the unit's view (its own /tmp) it is absent; a link
+    # out of the reach resolves to nothing there either. Never the secret's bytes.
+    for path in (str(secret), "../../secret.txt", "link.txt"):
+        out = _read(provider, path=path)
+        assert out.is_error and "does not exist" in out.text and "key" not in out.text, (path, out.text)
+    for path in ("/etc/passwd", ""):  # mounted for the interpreter or no path at all: refused
         out = _read(provider, path=path)
         assert out.is_error and "not permitted" in out.text, path
+    assert not any("key" == store.text(r.handle) for r in store.receipts())
+
+
+def test_a_file_named_like_a_governance_file_inside_the_reach_is_read(worker):
+    # The repository's own files are in no unit's reach (preflight reach_excludes_repo); inside the
+    # reach no name is refused (a toolkit's own CLAUDE.md is readable, ruling 2026-11-18).
+    provider, allowed, _ = worker
+    (allowed / "w0" / "CLAUDE.md").write_text("the toolkit's contract\n")
+    out = _read(provider, path="CLAUDE.md")
+    assert not out.is_error and "the toolkit's contract" in out.text, out.text
 
 
 def test_a_file_with_no_newline_is_read_in_bounded_chunks(worker):
@@ -97,14 +113,14 @@ def test_binary_files_and_fifos_are_answered_not_read(worker):
         assert out.is_error and ("binary" in out.text or "regular file" in out.text), out.text
 
 
-def test_a_worker_is_sent_to_its_shell_for_tmp(worker, monkeypatch):
-    from auto_research.sandbox import fs_guard
-
-    provider, allowed, _ = worker
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [allowed.resolve(), __import__("pathlib").Path("/tmp").resolve()])
-    provider._guard = fs_guard.PathGuard.from_config()
+def test_a_worker_reads_its_own_tmp_where_its_shell_wrote_it(worker, tmp_path):
+    # [F29] /tmp is the unit's own, as its shell and REPLs see it: the read finds the unit's file (the
+    # receipt half, a call's input named /tmp/x, is tests/test_opener_receipts.py).
+    provider, _, store = worker
+    (tmp_path / "unit_tmp").mkdir(exist_ok=True)
+    (tmp_path / "unit_tmp" / "anything.log").write_text("the unit's own tmp\n")
     out = _read(provider, path="/tmp/anything.log")
-    assert out.is_error and "bash_exec" in out.text
+    assert not out.is_error and "the unit's own tmp" in out.text, out.text
 
 
 def test_web_fetch_answers_a_malformed_offset():
@@ -128,21 +144,19 @@ def test_past_the_count_ahead_cap_the_footer_says_more_lines_follow(worker, monk
     assert "more lines follow" in out.text and "offset=2" in out.text
 
 
-def test_the_tmp_rule_holds_through_links(worker, monkeypatch, tmp_path):
+def test_the_hosts_tmp_is_not_the_units_even_through_links(worker, tmp_path):
     from pathlib import Path
 
-    from auto_research.sandbox import fs_guard
-
     provider, allowed, _ = worker
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [allowed.resolve(), Path("/tmp").resolve()])
-    provider._guard = fs_guard.PathGuard.from_config()
     outside = Path("/tmp") / f"ar-probe-{tmp_path.name}.log"
     outside.write_text("host tmp\n")
     try:
         (allowed / "w0" / "to_tmp.log").symlink_to(outside)
-        for path in (str(outside), "to_tmp.log", "/tmp"):
+        for path in (str(outside), "to_tmp.log"):
             out = _read(provider, path=path)
-            assert out.is_error and "bash_exec" in out.text, path
+            assert out.is_error and "host tmp" not in out.text, (path, out.text)
+        out = _read(provider, path="/tmp")
+        assert out.is_error and "folder" in out.text, out.text
     finally:
         outside.unlink()
 
@@ -152,3 +166,31 @@ def test_a_nul_in_a_read_only_roles_path_is_answered(tmp_path):
 
     out = asyncio.run(ReadOnlyToolProvider(roots=[tmp_path]).execute("read_file", {"path": "/x\x00y"}))
     assert out.is_error and "not permitted" in out.text
+
+
+def test_the_workers_listing_answers_the_same_reach_as_its_read(tmp_path):
+    """The builtin list_dir runs in the worker's shell, but its target is asked of the worker's opener
+    first: a path the reach does not answer is refused before anything runs (ruling 2026-11-22)."""
+    from auto_research.sandbox.opener import Opener
+
+    allowed = tmp_path / "allowed"
+    (allowed / "w0").mkdir(parents=True)
+    listed: list[str] = []
+    sandbox = _FakeSandbox(mcp_fn=lambda kind, args: listed.append(args["path"]) or
+                           {"exit_code": 0, "stdout": "[]", "stderr": ""})
+    registry = _FakeRegistry(known={"mcp.builtin.list_dir"}, mcp={"mcp.builtin.list_dir"})
+    opener = Opener.for_unit(read=(allowed,), tmp=tmp_path / "unit_tmp", label="opener-test")
+    try:
+        provider = SandboxToolProvider(registry, sandbox, cwd=allowed / "w0", opener=opener)
+        from auto_research.units.reach import repo_root
+
+        for path in ("/etc", str(repo_root()), "relative"):
+            out = asyncio.run(provider.execute("mcp.builtin.list_dir", {"path": path}))
+            assert out.is_error and "not permitted" in out.text, (path, out.text)
+        for path in (str(allowed / "w0"), str(allowed / "missing")):  # a missing one: the shell says so
+            assert not asyncio.run(provider.execute("mcp.builtin.list_dir", {"path": path})).is_error
+        assert listed == [str(allowed / "w0"), str(allowed / "missing")]
+        bare = SandboxToolProvider(registry, sandbox, cwd=allowed / "w0")  # no opener: nothing is listed
+        assert asyncio.run(bare.execute("mcp.builtin.list_dir", {"path": str(allowed / "w0")})).is_error
+    finally:
+        opener.close()

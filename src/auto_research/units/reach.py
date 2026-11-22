@@ -76,6 +76,12 @@ PLACES: Mapping[str, Callable[[ReachContext], tuple[Path, ...]]] = {
 #: The places a definition may name under ``write``: its own folder only.
 WRITE_PLACES: frozenset[str] = frozenset({"own"})
 
+#: The places whose folders the runtime owns, made before a unit's processes start
+#: (:func:`make_runtime_roots`): a jail binds a root only if it exists when the process starts, so one
+#: made later would stay invisible to that process. ``toolkits`` and ``software`` are not the
+#: runtime's: each must exist at launch (the preflight checks the toolkits).
+RUNTIME_PLACES: frozenset[str] = frozenset({"run", "runs", "papers", "own"})
+
 
 def reach_problems(spec: Any) -> list[str]:
     """Every place in ``spec`` (a ``ReachSpec``) that does not resolve or is not allowed where it
@@ -123,6 +129,16 @@ def resolve_reach(definition: Any, *, run_id: str, instance: str) -> Reach:
     return Reach(read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), stores=tuple(spec.stores))
 
 
+def make_runtime_roots(definition: Any, *, run_id: str, instance: str) -> None:
+    """Make every folder of ``definition``'s reach the runtime owns (:data:`RUNTIME_PLACES`) for
+    ``instance`` of run ``run_id``, so each is bound when the unit's processes start."""
+    context = ReachContext(run_id=run_id, instance=instance)
+    for name in (*definition.reach.read, *definition.reach.write):
+        if name in RUNTIME_PLACES:
+            for path in PLACES[name](context):
+                path.mkdir(parents=True, exist_ok=True)
+
+
 def repo_root() -> Path:
     """The repository holding this code (``auto_research``): in no unit's reach."""
     from auto_research.config_paths import repo_config_dir
@@ -130,16 +146,17 @@ def repo_root() -> Path:
     return repo_config_dir().parent.resolve()
 
 
-def _jail_roots() -> list[tuple[str, Path]]:
-    """The folders the jails bind from the configuration until each unit's reach replaces them (step 3,
-    L1c: ``sandbox.jail.configured_roots``): ``agent_fs_allow`` and ``agent_fs_readonly``, without the
-    host ``/tmp``, which every jailed process replaces with a private one."""
-    from auto_research.env import _orch_config
+#: The places whose folders do not depend on the run or the instance (``runs`` holds every ``run``
+#: and ``own``): what a jail outside any unit binds (``sandbox.jail.configured_roots``).
+STANDING_PLACES: tuple[str, ...] = ("runs", "papers", "toolkits", "software")
 
-    config = _orch_config()
-    host_tmp = Path("/tmp").resolve()
-    return [(key, Path(str(entry)).expanduser()) for key in ("agent_fs_allow", "agent_fs_readonly")
-            for entry in (config.get(key) or []) if Path(str(entry)).expanduser().resolve() != host_tmp]
+
+def standing_roots(places: tuple[str, ...] = STANDING_PLACES) -> list[tuple[str, Path]]:
+    """Every folder a place of ``places`` (default all of :data:`STANDING_PLACES`: the runs folder,
+    the papers, the toolkit checkouts, the analysis software) may resolve to for any run and
+    instance, as ``(place, folder)``."""
+    context = ReachContext(run_id="-", instance="-")
+    return [(name, path) for name in places for path in PLACES[name](context)]
 
 
 def check_reach_excludes_repo() -> None:
@@ -147,8 +164,8 @@ def check_reach_excludes_repo() -> None:
     contains or lies inside this repository, so its code and governance files (CLAUDE.md §2, §4) are
     absent from every unit's jail by construction. Checked: every definition's reach, resolved for a
     stand-in run (``preflight``; a run's folders all lie in the runs folder, which the check covers
-    whenever a definition names it), and the configured roots the jails bind until the reach replaces
-    them (:func:`_jail_roots`)."""
+    whenever a definition names it), and every folder a place may resolve to (:func:`standing_roots`,
+    which a jail outside any unit binds)."""
     from auto_research.units.definitions import load_definitions
 
     repo = repo_root()
@@ -156,7 +173,7 @@ def check_reach_excludes_repo() -> None:
     for name, definition in sorted(load_definitions().items()):
         reach = resolve_reach(definition, run_id="preflight", instance=name)
         named += [(name, path) for path in dict.fromkeys((*reach.read, *reach.write))]
-    named += _jail_roots()
+    named += [(f"place {name}", path) for name, path in standing_roots()]
     problems: list[str] = []
     for owner, path in named:
         folder = path.resolve()
@@ -168,17 +185,21 @@ def check_reach_excludes_repo() -> None:
             problems.append(f"{owner}: {path} lies inside this repository ({repo})")
     if problems:
         raise ValueError("a unit's reach would include the orchestration repository: " + "; ".join(problems)
-                         + ". Move the runtime dir, the papers folder, the toolkit or the agent_fs_allow / "
-                         "agent_fs_readonly entry outside it.")
+                         + ". Move the runtime dir, the papers folder, the toolkit or the agent_fs_readonly "
+                         "entry outside it.")
 
 
 __all__ = [
     "PLACES",
+    "RUNTIME_PLACES",
+    "STANDING_PLACES",
     "WRITE_PLACES",
     "Reach",
     "ReachContext",
     "check_reach_excludes_repo",
+    "make_runtime_roots",
     "reach_problems",
     "repo_root",
     "resolve_reach",
+    "standing_roots",
 ]

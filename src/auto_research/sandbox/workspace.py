@@ -22,9 +22,9 @@ def ledger_dir(run_id: str) -> Path:
 
     Holds ``monitor.jsonl``, ``monitor.md``, ``backend.log`` and ``checkpoint.sqlite`` — the
     event ledger, its rendering, the backend's stdout and the serialized graph state. Kept out
-    of :func:`run_dir` so that narrowing the allow-list to ``runs/`` removes them from BOTH
-    enforcement layers at once: `PathGuard` for the chat roles, and the bwrap mount plan for the
-    coder's subprocess, whose implicit reads a path rule cannot see.
+    of :func:`run_dir` so that no place a unit's reach names (``units.reach``: ``run``, ``runs``)
+    holds them: no jail mounts them, the units' openers included, and the coder's subprocess,
+    whose implicit reads a path rule cannot see, finds them absent.
 
     **Why this is separated at all.** A reviewer read 191 KB of this run's own ledger into the
     trajectory that then failed its compose (2026-09-14), and a coder grepped the run record 31

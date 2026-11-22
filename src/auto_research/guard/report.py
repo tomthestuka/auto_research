@@ -28,7 +28,6 @@ from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
     CATALOG_QUERY_TOOL,
     EDIT_REPORT_TOOL,
-    FILE_EDIT_TOOL,
     LIST_ENV_TOOL,
     READ_FILE_TOOL,
     RESPOND_TO_REVIEW_TOOL,
@@ -267,8 +266,7 @@ class ReportSurface:
     The placement among the provider's own definitions, where the provider declared the report
     tools before B1, is named by the provider's tools on each side: the edit pair goes right after
     a tool of ``follows`` (first when the provider declares none before it) and before the first
-    tool of ``precedes``; ``turn_end`` goes after the edit pair, past a leading tool of
-    ``end_after`` (the reviewer's ``file_edit``). A provider tool that sits on neither side as named
+    tool of ``precedes``; ``turn_end`` goes right after the edit pair. A provider tool that sits on neither side as named
     is a wiring fault, raised at the view (:func:`_place`), so a new provider tool never moves the
     report tools silently.
     """
@@ -280,15 +278,14 @@ class ReportSurface:
     lock: Callable[[], None] | None = None
     follows: frozenset[str] = frozenset()
     precedes: frozenset[str] = frozenset()
-    end_after: frozenset[str] = frozenset()
 
 
 def _place(defs: list[dict], surface: ReportSurface) -> tuple[int, int]:
-    """``(i, j)``: the edit pair goes before ``defs[i]`` and ``turn_end`` before ``defs[j]``
-    (``len(defs)`` is the end). Raises ``RuntimeError`` when the provider's tools around the place do
+    """``(i, i)``: the edit pair and ``turn_end`` go before ``defs[i]`` (``len(defs)`` is the end).
+    Raises ``RuntimeError`` when the provider's tools around the place do
     not match what ``surface`` names."""
     names = [d.get("name") for d in defs]
-    after = surface.precedes | surface.end_after
+    after = surface.precedes
     i = next((k for k, name in enumerate(names) if name in after), len(names))
     stray = [name for name in names[i:] if name not in after]
     if i > 0 and names[i - 1] not in surface.follows:
@@ -298,10 +295,7 @@ def _place(defs: list[dict], surface: ReportSurface) -> tuple[int, int]:
             f"the report tools' place among the provider's tools is not named for {', '.join(stray)}: "
             "add each to its report surface's follows or precedes (guard.report)"
         )
-    j = i
-    while j < len(names) and names[j] in surface.end_after:
-        j += 1
-    return i, j
+    return i, i
 
 
 def _extra_names(provider: Any) -> frozenset[str]:
@@ -326,7 +320,7 @@ def _workspace_edit(workspace: ReportWorkspace) -> Edit:
 #: (its toolkit tools come first, and precede these).
 _WORKER_FOLLOWS = frozenset({READ_FILE_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL})
 #: The reviewer's and the lead's own tools before the report tools: every tool
-#: `ReadOnlyToolProvider` declares, bar `file_edit` and the extra tools.
+#: `ReadOnlyToolProvider` declares, bar the extra tools.
 _READ_ONLY_FOLLOWS = frozenset({
     READ_FILE_TOOL, "list_dir", "text_search", "open_paper", WEB_SEARCH_TOOL, WEB_FETCH_TOOL,
     CATALOG_QUERY_TOOL, WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, AUTHOR_CHAIN_TOOL,
@@ -358,8 +352,7 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
     briefs while its cycle authors), ``turn_end`` with a validator, every brief of the turn locked
     and minted with the role's own report. The validator is ``validator`` (the unit's chain, which
     names the briefs' check), else the provider's ``turn_end_validator`` followed by every brief's
-    check (ruling Q3). The edit pair sits before ``file_edit`` and the extra tools, ``turn_end``
-    after ``file_edit``."""
+    check (ruling Q3). The edit pair and ``turn_end`` sit before the extra tools."""
     workspace = getattr(provider, "report_workspace", None)
     own = getattr(provider, "turn_end_validator", None)
     if validator is None and own is not None:
@@ -379,7 +372,6 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
             workspace, getattr(provider, "receipts", None), getattr(provider, "receipt_source", None)),
         follows=_READ_ONLY_FOLLOWS,
         precedes=_extra_names(provider),
-        end_after=frozenset({FILE_EDIT_TOOL}),
     )
 
 

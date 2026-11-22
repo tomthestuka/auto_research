@@ -17,6 +17,15 @@ from tests.fixtures.toolkit import RECORDED_COMMIT
 
 
 @pytest.fixture
+def openers():
+    """``tests.fixtures.reach.opener_for``: a real opener per set of roots, closed after the test."""
+    from tests.fixtures.reach import close_openers, opener_for
+
+    yield opener_for
+    close_openers()
+
+
+@pytest.fixture
 def store(tmp_path):
     return ReceiptStore(tmp_path / "receipts")
 
@@ -521,11 +530,11 @@ def test_what_counts_as_evidence(store):
     assert not is_evidence(brief) and not is_evidence(human_file)
 
 
-def test_a_file_resolving_outside_the_allow_list_is_never_receipted(store, tmp_path, monkeypatch):
+def test_a_file_resolving_outside_the_allow_list_is_never_receipted(store, tmp_path, openers):
     """F22: a tool's output -- or a symlink planted in a writable folder -- can name any host file;
-    receipting it would put its bytes behind a handle any role can view."""
+    receipting it would put its bytes behind a handle any role can view. Reachable is what the
+    unit's opener answers, a regular file and not itself a link (step 3)."""
     from auto_research.provenance import capture
-    from auto_research.sandbox import fs_guard
 
     allowed = tmp_path / "allowed"
     allowed.mkdir()
@@ -536,16 +545,16 @@ def test_a_file_resolving_outside_the_allow_list_is_never_receipted(store, tmp_p
     planted.symlink_to(secret)
     honest = allowed / "honest.csv"
     honest.write_text("a,b\n")
-    beyond = tmp_path / "outside" / "folder"  # a products folder the allow-list leaves out
+    beyond = tmp_path / "outside" / "folder"  # a products folder the unit's reach leaves out
     beyond.mkdir()
     (beyond / "t.csv").write_text("a\n")
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [allowed.resolve()])
 
     def mint(folder, *paths):
         declared, _ = capture.parse_products([{"path": str(p), "caption": p.name} for p in paths])
         return capture.receipt_call(
             store, source="analyst_worker_0", produced_by="research_toolkit.x_utils.t",
             args={}, text="wrote", failed=False, products=declared, products_dir=folder,
+            opener=openers(allowed),
         )
 
     out = mint(allowed, planted, honest)
@@ -553,15 +562,13 @@ def test_a_file_resolving_outside_the_allow_list_is_never_receipted(store, tmp_p
     assert receipted == {str(honest.resolve())}
     assert any("result.csv" in note and "through a link" in note for note in out.notes)
     out = mint(beyond, beyond / "t.csv")
-    assert out.products == [] and any("outside the allow-list" in note for note in out.notes)
+    assert out.products == [] and any("could not be read inside your reach" in note for note in out.notes)
 
 
-def test_a_figure_that_is_a_symlink_is_dropped_not_receipted(store, tmp_path, monkeypatch):
+def test_a_figure_that_is_a_symlink_is_dropped_not_receipted(store, tmp_path, openers):
     from auto_research.provenance import capture
-    from auto_research.sandbox import fs_guard
     from auto_research.schemas.figures import FigureRef
 
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
     real = tmp_path / "real.png"
     real.write_bytes(b"\x89PNG")
     link = tmp_path / "plot.png"
@@ -570,7 +577,8 @@ def test_a_figure_that_is_a_symlink_is_dropped_not_receipted(store, tmp_path, mo
                                     "produced_by": "t", "created_at": "2026-10-06T00:00:00Z",
                                     "sha256": "0" * 64})
     out = capture.receipt_call(store, source="w", produced_by="research_toolkit.x_utils.t",
-                               args={}, text="ok", failed=False, figures=[fig], products_dir=tmp_path)
+                               args={}, text="ok", failed=False, figures=[fig], products_dir=tmp_path,
+                               opener=openers(tmp_path))
     assert out.figures == [] and any("through a link" in n for n in out.notes)
 
 

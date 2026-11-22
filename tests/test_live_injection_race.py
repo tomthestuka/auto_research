@@ -107,7 +107,11 @@ def _worker(folder):
     toolkit_root = configured_toolkit_root()
     registry = ToolkitRegistry(toolkit_root)
     registry.load()
-    worker.tools = SandboxToolProvider(registry, sandbox=_RefusingSandbox(), cwd=folder)
+    from auto_research.sandbox.opener import Opener
+
+    # Its reads through an opener over its folder, as a unit's (step 3); started only if it reads.
+    worker.tools = SandboxToolProvider(registry, sandbox=_RefusingSandbox(), cwd=folder,
+                                       opener=Opener.for_unit(read=(folder,), tmp=None))
     deferred = sum(
         1 for d in worker.tools.tool_definitions() if d.get("defer_loading")
     )

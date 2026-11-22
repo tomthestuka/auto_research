@@ -2,7 +2,8 @@
 §9.3.1). The rules read the guard's own record of the turn (``guard.turn.TurnState``), never a loop
 object (Phase 3 step 3, T1), so the tool server's door and the driver call them as they are:
 
-- :func:`refusal` — a call after an accepted terminal call is answered, never run (2026-09-25);
+- :func:`refusal` — a call after an accepted terminal call, or in a turn the driver closed, is
+  answered, never run (2026-09-25; step 3 DR2);
 - :func:`stop_answer` — what a unit that stops calling tools is told while nothing is accepted.
 
 The hooks adapt them to the ``auto_research`` loop (Phase 3 step 1, B1; ``harness.loop.Hook``):
@@ -49,14 +50,22 @@ TERMINAL_REQUIRED_NUDGE = (
 #: "``<tool>`` was not run: your turn already ended with an accepted ``<terminal>``, ...".
 NOT_RUN = "was not run: your turn already ended with an accepted"
 
+#: How a call in a turn the driver closed is answered (:func:`refusal`): "``<tool>`` was not run:
+#: your turn has ended." Nothing the turn does after its end is decided can change it.
+CLOSED = "was not run: your turn has ended"
+
 
 def refusal(turn: TurnState, name: str) -> ToolOutcome | None:
-    """The answer to a call of ``name`` once ``turn`` holds an accepted terminal call, or ``None``
-    while nothing is accepted. Nothing runs after an accepted ``turn_end``, so nothing replaces the
-    report the validator accepted (found 2026-09-25: an ``edit_report`` after ``turn_end``
-    overwrote it)."""
+    """The answer to a call of ``name`` once ``turn`` holds an accepted terminal call or is closed
+    by its driver (``TurnState.close``), or ``None`` while neither. Nothing runs after an accepted
+    ``turn_end``, so nothing replaces the report the validator accepted (found 2026-09-25: an
+    ``edit_report`` after ``turn_end`` overwrote it); nothing runs in a closed turn, so no
+    ``turn_end`` is accepted after the driver decided the turn's end (an exhausted budget, a
+    failure)."""
     if turn.accepted is None:
-        return None
+        if turn.closed is None:
+            return None
+        return ToolOutcome(text=f"{name} {CLOSED}.", is_error=True)
     return ToolOutcome(
         text=f"{name} {NOT_RUN} {turn.accepted[0]}, and the report it accepted stands.",
         is_error=True,
@@ -141,6 +150,6 @@ class Filing(Hook):
 
 
 __all__ = [
-    "NOT_RUN", "TERMINAL_REQUIRED_NUDGE", "Filing", "SameBatchRefusal", "TerminalRequired", "refusal",
+    "CLOSED", "NOT_RUN", "TERMINAL_REQUIRED_NUDGE", "Filing", "SameBatchRefusal", "TerminalRequired", "refusal",
     "stop_answer",
 ]

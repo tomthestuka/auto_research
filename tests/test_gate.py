@@ -1785,7 +1785,7 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
     import yaml
 
     from auto_research.config_paths import config_dir
-    from auto_research.sandbox import fs_guard
+    from auto_research.units.reach import standing_roots
 
     cfg_dir = tmp_path / "config"
     shutil.copytree(config_dir(), cfg_dir)
@@ -1800,7 +1800,7 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
     worker = jail.unit_policy(kind="repl", read=read, write=(*write, str(tmp_path / "w")),
                               toolkits=(str(tmp_path / "tk"),), tmp=tmp_path / "t", home=tmp_path / "h")
     assert str(old_tree) not in (*worker.ro, *worker.rw, *read, *write)
-    assert old_tree.resolve() not in fs_guard.load_fs_allowlist()
+    assert old_tree.resolve() not in {path.resolve() for _, path in standing_roots()}
 
 
 # ── the gate as the toolkit's CI pipeline (Phase 3 step 0a W3, D18) ──────────────

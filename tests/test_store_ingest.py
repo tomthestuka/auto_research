@@ -259,9 +259,12 @@ def producing(make_store, tmp_path, monkeypatch):
     for bucket in made.buckets:
         s3.create_bucket(Bucket=bucket)
         s3.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
-    (tmp_path / "work").mkdir()
-    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_allow": [sys.prefix, str(tmp_path / "work")],
-                                                  "agent_fs_readonly": [sys.prefix]})
+    # The runs folder (a configured root the producer job reads, step 3 L1d: from the runtime dir).
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    (tmp_path / "rt" / "runs").mkdir(parents=True)
+    monkeypatch.setattr(jail, "_config", lambda: {"agent_fs_readonly": [sys.prefix]})
     monkeypatch.setattr(env, "env_catalogue", lambda config=None: [Environment(name="ar-host", prefix=Path(sys.prefix))])
     source = tmp_path / "source"
     source.mkdir()
@@ -344,15 +347,23 @@ def test_a_producer_job_that_fails_or_runs_past_its_timeout_keeps_its_output_and
     assert _live(made) == []
 
 
-def test_a_producer_job_refuses_a_read_only_folder_inside_a_writable_jail_root(producing, tmp_path):
+def test_a_producer_job_reads_a_configured_root_and_writes_none_of_it(producing, tmp_path, capsys):
+    """The producer job's jail (the probe policy, step 3) reads every configured root, a worker's
+    output under the runs folder among them, and writes none: a ``--readonly`` folder inside one is
+    accepted, and the job cannot write either."""
     made, _, _ = producing
-    inside = tmp_path / "work" / "sources"
+    runs = tmp_path / "rt" / "runs"
+    inside = runs / "sources"
     inside.mkdir()
-    with pytest.raises(SystemExit, match="meets a folder the jail binds writable"):
-        cli.main(["produce", "--store", "db", "--unit", "migration", "--env", "host", "--readonly", str(inside),
-                  "--", "/bin/true"])
+    (inside / "f.txt").write_text("a worker's output")
+    job = f"cat {inside}/f.txt && echo && touch {inside}/x || echo refused; touch {runs}/y || echo refused"
+    assert cli.main(["produce", "--store", "db", "--unit", "migration", "--env", "host", "--readonly", str(inside),
+                     "--", "/bin/sh", "-c", job]) == 0
+    out = capsys.readouterr().out
+    assert "a worker's output" in out and out.count("refused") == 2, out
+    assert not (inside / "x").exists() and not (runs / "y").exists()
     with psycopg.connect(made.admin_dsn()) as conn:
-        assert conn.execute("SELECT count(*) FROM catalog.credential").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM catalog.credential WHERE revoked_at IS NULL").fetchone() == (0,)
 
 
 def test_a_file_above_one_put_goes_up_in_parts_with_the_humans_settings_and_the_reconciler_verifies_it(

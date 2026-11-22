@@ -22,6 +22,7 @@ from auto_research.provenance.refs import CONSOLE_SEPARATOR, handles_named, retu
 from auto_research.sandbox.runner import normalize_tool_raw
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 EXTRACT = "research_toolkit.tk.extract"
 FIT = "research_toolkit.tk.fit"
@@ -31,10 +32,11 @@ BINS = [{"e_lo": 2.0, "q": 0.021510398015379906, "q_err": 0.0020782946477872952}
 
 
 @pytest.fixture(autouse=True)
-def _pinned(monkeypatch, tmp_path):
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
+def _pinned():
+    """Each provider's reads, input hashing and products go through a real opener reading the test's
+    folder (``tests.fixtures.reach.opener_for``), closed after the test."""
+    yield
+    close_openers()
 
 
 def _tool(module, fn, args):
@@ -66,7 +68,7 @@ def _provider(tmp_path, store, *, source="analyst_worker_0"):
                                      "required": ["cl"]})
     return SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool, mcp_fn=lambda k, a: {
         "exit_code": 0, "stdout": json.dumps({"bins": BINS}), "stderr": ""}, commit=RECORDED_COMMIT),
-        cwd=tmp_path / source, receipts=store, receipt_source=source)
+        cwd=tmp_path / source, receipts=store, receipt_source=source, opener=opener_for(tmp_path))
 
 
 def _run(tmp_path, calls, store):

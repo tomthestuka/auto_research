@@ -18,6 +18,7 @@ from auto_research.provenance import ReceiptStore
 from auto_research.provenance.calls import calls_by_receipt, ledger_calls, resolve_call_args
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
+from tests.fixtures.reach import close_openers, opener_for
 
 TOOL = "research_toolkit.tk.fit"
 BASH = "mcp.builtin.bash_exec"
@@ -25,10 +26,11 @@ LONG = "x" * 300_000
 
 
 @pytest.fixture(autouse=True)
-def _pinned(monkeypatch, tmp_path):
-    from auto_research.sandbox import fs_guard
-
-    monkeypatch.setattr(fs_guard, "load_fs_allowlist", lambda config=None: [tmp_path.resolve()])
+def _pinned():
+    """Each provider's reads, input hashing and products go through a real opener reading the test's
+    folder (``tests.fixtures.reach.opener_for``), closed after the test."""
+    yield
+    close_openers()
 
 
 class _ScriptedModel:
@@ -57,7 +59,8 @@ def _run(tmp_path, calls, sandbox=None, known=(TOOL, BASH), action="analyze", st
     registry = _FakeRegistry(known=set(known), mcp={BASH}, schema=schema)
     tools = SandboxToolProvider(registry, sandbox, cwd=tmp_path / "w0", receipts=store,
                                 receipt_source="analyst_worker_0",
-                                record_versions=lambda store, bucket, key: CURRENT[(store, bucket, key)])
+                                record_versions=lambda store, bucket, key: CURRENT[(store, bucket, key)],
+                                opener=opener_for(tmp_path))
     worker = AnalystWorkerAgent(model=_ScriptedModel(calls), prompt="p",
                                 monitor=RunMonitor(chatter=10, jsonl_path=ledger))
     worker.agent_key = "analyst_worker_0"

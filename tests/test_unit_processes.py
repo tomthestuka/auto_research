@@ -1,0 +1,225 @@
+"""Each unit's processes (Phase 3 step 3, L1c), wired by production's seams: one shell server per
+executing unit over that unit's reach, one opener per reading unit, one private ``/tmp`` per unit
+shared by its REPLs and its shell, read-only to its opener, made fresh when the unit starts.
+
+Built through ``graph.runtime.worker_mcp_client`` and ``attach_worker_runtime`` (``wire_seats`` calls
+both) on real ``bwrap``: the jail's answer is what is under test."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+from auto_research.sandbox import jail
+
+
+class _NoModel:
+    """A seat's model; nothing here calls it."""
+
+
+@pytest.fixture
+def host(monkeypatch, tmp_path):
+    """A human environment on this interpreter (it carries ``mcp``, which the shell server imports)."""
+    from auto_research import env as app_env
+    from auto_research.sandbox import runner
+    from auto_research.sandbox.envs import Environment
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
+    monkeypatch.setattr(runner, "_ini_env_cache", {})
+    ini = tmp_path / "activate.sh"
+    ini.write_text("export AR_TEST_ACTIVE=1\n")
+    return Environment(name="host", prefix=Path(sys.prefix), activate=ini)
+
+
+def _workers(count: int):
+    from auto_research.agents.roles import AnalystWorkerAgent
+
+    return [AnalystWorkerAgent(model=_NoModel(), prompt="p", worker_index=i) for i in range(count)]
+
+
+def _wired(host, tmp_path, run_id: str):
+    """Two workers' processes as the run path builds them: their shells and /tmps
+    (``worker_mcp_client``), their REPLs and openers (``attach_worker_runtime``)."""
+    from auto_research.graph.runtime import SandboxSettings, attach_worker_runtime, worker_mcp_client
+    from auto_research.sandbox.registry import ToolkitRegistry
+
+    from tests.fixtures.toolkit import commit_root
+
+    toolkit = tmp_path / "toolkit"
+    if not toolkit.exists():  # a package whose tool writes the unit's /tmp, committed (a REPL boots on a commit)
+        (toolkit / "tmpprobe").mkdir(parents=True)
+        (toolkit / "tmpprobe" / "__init__.py").write_text(
+            "def write(text):\n"
+            "    with open('/tmp/from_the_repl.txt', 'w') as handle:\n"
+            "        handle.write(text)\n"
+            "    return {'stdout': 'ok'}\n")
+        commit_root(toolkit)
+    workers = _workers(2)
+    settings = SandboxSettings(environment=host)
+    processes = worker_mcp_client(workers, run_id=run_id, toolkit_root=toolkit, sandbox_settings=settings)
+    sandboxes = attach_worker_runtime(workers, run_id=run_id, registry=ToolkitRegistry(toolkit),
+                                      toolkit_root=toolkit, sandbox_settings=settings, mcp_client=processes)
+    return workers, sandboxes, processes
+
+
+async def _bash(sandbox, command: str) -> dict:
+    return await sandbox.call_mcp_tool("mcp.builtin.bash_exec", {"command": command})
+
+
+@pytest.mark.slow
+def test_a_workers_shell_writes_its_own_folder_and_not_its_peers(host, tmp_path):
+    """One shell server per worker: worker 0's shell writes its folder, reads worker 1's (its reach
+    reads every run's workspace), and cannot write or replace it (one shared server could)."""
+    from auto_research.sandbox.workspace import agent_dir
+
+    run_id = "l1c-shells"
+    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
+    own, peer = agent_dir(run_id, "analyst_worker_0"), agent_dir(run_id, "analyst_worker_1")
+    (peer / "notes.txt").write_text("peer's\n")
+
+    async def go():
+        await processes.start()
+        try:
+            return [await _bash(sandboxes[0], command) for command in (
+                f"touch {own}/mine && echo ok", f"cat {peer}/notes.txt", f"touch {peer}/planted",
+                f"mv {peer} {own}/moved")]
+        finally:
+            await processes.shutdown()
+
+    mine, read, planted, moved = asyncio.run(go())
+    assert mine["exit_code"] == 0 and (own / "mine").exists(), mine
+    assert read["exit_code"] == 0 and read["stdout"] == "peer's\n", read
+    assert planted["exit_code"] != 0 and not (peer / "planted").exists(), planted
+    assert moved["exit_code"] != 0 and peer.is_dir(), moved
+    assert processes.shell("analyst_worker_0") is not processes.shell("analyst_worker_1")
+
+
+@pytest.mark.slow
+def test_a_units_tmp_is_shared_by_its_shell_and_opener_its_own_and_fresh_at_its_start(host, tmp_path):
+    """[F29], the opener half: a file the shell wrote to /tmp is the one ``/tmp/...`` opens for that
+    unit; the peer's /tmp is another; what an earlier start left is gone; the run's end removes it.
+    (That a call's input then names ``/tmp/...`` comes with L1d, which hashes inputs through the
+    opener.)"""
+    from auto_research.graph.runtime import unit_tmp
+
+    run_id = "l1c-tmp"
+    stale = unit_tmp(run_id, "analyst_worker_0") / "left-by-an-earlier-start"
+    stale.write_text("old\n")
+    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
+    assert not stale.exists(), "the unit's /tmp was not made fresh at its start"
+    tmps = [unit_tmp(run_id, f"analyst_worker_{i}") for i in range(2)]
+
+    async def go():
+        await processes.start()
+        try:
+            wrote = await _bash(sandboxes[0], "echo from-the-shell > /tmp/f29.txt && echo ok")
+            with workers[0].opener.open("/tmp/f29.txt") as handle:
+                seen = handle.read()
+            with pytest.raises(FileNotFoundError):
+                workers[1].opener.open("/tmp/f29.txt")
+            return wrote, seen
+        finally:
+            await processes.shutdown()
+
+    wrote, seen = asyncio.run(go())
+    assert wrote["exit_code"] == 0, wrote
+    assert seen == b"from-the-shell\n"
+    assert not any(tmp.exists() for tmp in tmps), "the run's end left a unit's /tmp behind"
+    assert not any(worker.opener.is_alive for worker in workers)
+
+
+@pytest.mark.slow
+def test_a_units_repl_and_shell_share_its_tmp_and_a_restart_keeps_it(host, tmp_path):
+    """The REPL writes the unit's /tmp, the shell reads it; a REPL restart (a failure, an environment
+    change, a commit) leaves it as it was: only the unit's start makes it fresh."""
+    run_id = "l1c-repl"
+    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
+
+    async def go():
+        await processes.start()
+        try:
+            wrote = await sandboxes[0].call_tool("tmpprobe", "write", {"text": "from the repl"})
+            seen = await _bash(sandboxes[0], "cat /tmp/from_the_repl.txt")
+            await sandboxes[0].restart()
+            after = await _bash(sandboxes[0], "cat /tmp/from_the_repl.txt")
+            peer = await _bash(sandboxes[1], "cat /tmp/from_the_repl.txt")
+            return wrote, seen, after, peer
+        finally:
+            for sandbox in sandboxes:
+                await sandbox.shutdown()
+            await processes.shutdown()
+
+    wrote, seen, after, peer = asyncio.run(go())
+    assert wrote["exit_code"] == 0, wrote
+    assert seen["stdout"] == "from the repl" and after["stdout"] == "from the repl", (seen, after)
+    assert peer["exit_code"] != 0, "a peer's shell sees this unit's /tmp"
+
+
+def _children() -> set[int]:
+    import psutil
+
+    return {p.pid for p in psutil.Process().children(recursive=True)}
+
+
+@pytest.mark.slow
+def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_every_tmp(host, tmp_path):
+    """A stop's bounded step (or an outer cancel) that cuts ``UnitProcesses.shutdown`` short still
+    closes every shell and every opener and removes each unit's /tmp; the openers and /tmps come from
+    ``attach_worker_runtime`` alone (no ``adopt``)."""
+    from auto_research.graph.runtime import unit_tmp
+
+    before = _children()
+    run_id = "l1c-cancel"
+    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
+    tmps = [unit_tmp(run_id, f"analyst_worker_{i}") for i in range(2)]
+    assert {id(w.opener) for w in workers} <= {id(o) for o in processes.openers}
+    assert set(tmps) <= set(processes.tmps)
+
+    async def go():
+        await processes.start()
+        processes.start_openers()
+        started = _children() - before
+        assert started and all(w.opener.is_alive for w in workers)
+        with pytest.raises((TimeoutError, asyncio.CancelledError)):
+            await asyncio.wait_for(processes.shutdown(), timeout=0.01)
+        return started
+
+    started = asyncio.run(go())
+    import psutil
+
+    alive = [pid for pid in started if psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE]
+    assert not alive, f"processes outlived the cancelled teardown: {alive}"
+    assert not any(w.opener.is_alive for w in workers)
+    assert not any(tmp.exists() for tmp in tmps), "a unit's /tmp outlived the cancelled teardown"
+
+
+def test_the_reviewers_reach_roots_are_made_before_its_opener_and_its_tmp_is_its_own(tmp_path, monkeypatch):
+    """A reach root the runtime owns and that does not exist yet (a fresh papers folder) is made as the
+    unit is wired, so its opener binds it; the reviewer's opener has a /tmp of its own, made at its start
+    and removed at its close, so an opener never started leaves nothing."""
+    from auto_research import env as app_env
+    from auto_research.agents.roles import ReviewerAgent
+    from auto_research.graph.runtime import attach_reviewer_runtime
+    from tests.seats import NoCallModel
+
+    papers = tmp_path / "papers-not-yet"
+    monkeypatch.setattr(app_env, "papers_dir", lambda: papers)
+    reviewer = ReviewerAgent(model=NoCallModel())
+    attach_reviewer_runtime(reviewer, run_id="l1c-roots", toolkit_root=tmp_path)
+    assert papers.is_dir(), "the papers folder was not made before the reviewer's opener"
+    assert str(papers.resolve()) in reviewer.opener.roots
+    assert reviewer.opener.owns_tmp and not Path(reviewer.opener.policy.tmp).exists()
+    reviewer.opener.close()
+
+
+def test_the_shells_bytecode_prefix_lies_in_its_own_home():
+    """``bash_exec``'s writable bytecode prefix is the shell's home, never the unit's shared /tmp, which
+    its REPLs' tools write too."""
+    from auto_research.sandbox.builtin_server import COMMAND_PYCACHE
+
+    assert COMMAND_PYCACHE.startswith(jail.JAIL_HOME_AT + "/")

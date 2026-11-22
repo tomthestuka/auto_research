@@ -145,17 +145,19 @@ async def demo_analysis(workers: list, *, run_id: str, root: Path, control: Any)
     demo toolkit: the reports a lead or a reviewer judges, every number a receipt production minted
     by running the toolkit's tools. Returns the reports (a worker's runtime failure record when its
     turn ended unfiled); the sandboxes are shut down."""
-    from auto_research.graph.runtime import attach_worker_runtime
+    from auto_research.graph.runtime import UnitProcesses, attach_worker_runtime
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.schemas import AnalysisTask
 
+    processes = UnitProcesses()  # no shell, as before; it ends each worker's opener and /tmp
     sandboxes = attach_worker_runtime(workers, run_id=run_id, registry=ToolkitRegistry(root),
-                                      toolkit_root=root, run_control=control)
+                                      toolkit_root=root, run_control=control, mcp_client=processes)
     try:
         return [await worker.analyze(AnalysisTask(question=DEMO_TASK)) for worker in workers]
     finally:
         for sandbox in sandboxes:
             await sandbox.shutdown()
+        await processes.shutdown()
 
 
 def demo_workers(monitor: Any, n: int = 2) -> list:

@@ -225,17 +225,25 @@ def make_review_hook(
                 )
 
         try:
+            from auto_research.sandbox.opener import Opener
+
+            # Its reads answered inside a jail mounting the working tree alone (step 3), as a unit's.
+            opener = Opener.for_unit(read=(Path(worktree),), tmp=None, label="opener-colead")
             tools = ReadOnlyToolProvider(
                 roots=[Path(worktree)],
                 web_source=web_source or WebSource(),
                 include_text_search=False,  # the papers KB is irrelevant to code review
+                opener=opener,
             )
         except Exception as exc:
             raise ReviewSetupError(f"building the co-lead's tools failed: {type(exc).__name__}: {exc}") from exc
-        diff = build_diff_bundle(Path(worktree))
-        return await agent.review_tool(
-            tool_spec, diff=diff, gate=gate, tools=tools,
-            prior_review=prior_review, lead_rebuttal=lead_rebuttal,
-        )
+        try:
+            diff = build_diff_bundle(Path(worktree))
+            return await agent.review_tool(
+                tool_spec, diff=diff, gate=gate, tools=tools,
+                prior_review=prior_review, lead_rebuttal=lead_rebuttal,
+            )
+        finally:
+            opener.close()
 
     return run_review

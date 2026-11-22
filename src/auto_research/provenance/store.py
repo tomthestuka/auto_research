@@ -19,6 +19,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from auto_research.schemas.artifacts import KIND_LETTER, InputFile, Receipt
 from auto_research.provenance.calls import args_digest
@@ -291,7 +292,7 @@ class ReceiptStore:
         self._receipts: dict[str, Receipt] = {}
         self._counts: dict[tuple[str, str], int] = {}
         self._by_sha: dict[str, str] = {}
-        self._input_cache: dict[tuple[str, int, int], InputFile] = {}
+        self._input_cache: dict[tuple, InputFile] = {}
         #: (store, bucket, key, version_id) -> the handle of the result receipt whose call wrote it.
         self._by_object: dict[tuple[str, str, str, str], str] = {}
         if self.ledger.is_file():
@@ -439,8 +440,14 @@ class ReceiptStore:
 
     # -- inputs ------------------------------------------------------------------------------
 
-    def hash_input(self, path: Path) -> InputFile:
-        """Hash one input once per run, keyed by (path, size, mtime); directories by listing."""
+    def hash_input(self, path: Path, opener: Any | None = None) -> InputFile:
+        """Hash one input once per run, keyed by (path, size, mtime); directories by listing. With
+        ``opener`` (the unit's, ``sandbox.opener.Opener``; every call a unit makes, step 3) the path
+        is resolved, listed and read in the unit's own view, and named as that view spells it (its
+        ``/tmp`` is the unit's own; the cache is the unit's own too, keyed by its view); a path it
+        does not answer raises ``OSError``."""
+        if opener is not None:
+            return self._hash_in_view(path, opener)
         target = Path(path).resolve()
         stat = target.stat()
         key = (str(target), stat.st_size, stat.st_mtime_ns)
@@ -452,6 +459,28 @@ class ReceiptStore:
         else:
             digest = sha256_file(target)
             entry = InputFile(path=target, sha256=digest, receipt=self._by_sha.get(digest))
+        self._input_cache[key] = entry
+        return entry
+
+    def _hash_in_view(self, path: Path, opener: Any) -> InputFile:
+        found = opener.stat(path)
+        # Keyed by the unit's view too: every unit spells its own /tmp as /tmp, so two units' /tmp/x
+        # of one size and mtime are different files (the opener's /tmp names the unit).
+        key = (str(opener.policy.tmp), found.path, found.size, found.mtime_ns)
+        cached = self._input_cache.get(key)
+        if cached is not None:
+            return cached
+        if found.kind == "dir":
+            entry = InputFile(path=Path(found.path), sha256=sha256_bytes(opener.listing(path)), basis="listing")
+        elif found.kind == "file":
+            digest = hashlib.sha256()
+            with opener.open(path) as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+            entry = InputFile(path=Path(found.path), sha256=digest.hexdigest(),
+                              receipt=self._by_sha.get(digest.hexdigest()))
+        else:
+            raise OSError(errno.EINVAL, "neither a file nor a folder", str(path))
         self._input_cache[key] = entry
         return entry
 

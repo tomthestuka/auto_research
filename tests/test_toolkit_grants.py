@@ -22,6 +22,7 @@ from auto_research import toolkit_contract
 from auto_research.config_paths import CONFIG_DIR_ENV
 from auto_research.env import RUNTIME_DIR_ENV
 from tests.fixtures import toolkit as fixture
+from tests.fixtures.reach import own_folder
 
 ANALYSIS_PREFIX = Path(sys.prefix)
 OTHER = "other_toolkit"  # the second fixture toolkit's name: registered for no unit
@@ -256,7 +257,7 @@ def test_a_repl_on_a_toolkit_whose_commit_does_not_read_does_not_boot(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
     box = PersistentSandbox(plain, tmp_path / "worker", environment=Environment(
-        name="host", prefix=ANALYSIS_PREFIX, activate=ini))
+        name="host", prefix=ANALYSIS_PREFIX, activate=ini), reach=own_folder(tmp_path / "worker"))
 
     async def go():
         try:

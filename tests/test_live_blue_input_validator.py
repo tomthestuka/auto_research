@@ -155,7 +155,7 @@ def _toolkit(root: Path) -> Path:
 
 def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason(tmp_path):
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import attach_channel, attach_worker_runtime
+    from auto_research.graph.runtime import UnitProcesses, attach_channel, attach_worker_runtime
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance.refs import call_arguments
@@ -177,8 +177,9 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
         worker = AnalystWorkerAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl()
+        processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
         sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                          toolkit_root=root, run_control=control)
+                                          toolkit_root=root, run_control=control, mcp_client=processes)
         attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
 
         async def main():
@@ -190,6 +191,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
             finally:
                 for sandbox in sandboxes:
                     await sandbox.shutdown()
+                await processes.shutdown()
 
         report = asyncio.run(main())
     store = worker.receipts

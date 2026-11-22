@@ -219,6 +219,15 @@ def _agent_conda_dir_in_tmp(tmp_path_factory: pytest.TempPathFactory, monkeypatc
 
 
 @pytest.fixture(autouse=True)
+def _test_openers_closed() -> Iterator[None]:
+    """The openers a test made through ``tests.fixtures.reach.opener_for`` end with it (jailed processes)."""
+    yield
+    from tests.fixtures.reach import close_openers
+
+    close_openers()
+
+
+@pytest.fixture(autouse=True)
 def _tracing_switch_read_fresh() -> Iterator[None]:
     """LangSmith caches what it reads from the environment (``utils.get_env_var``): clear it around
     each test, so ``TRACING_OFF`` holds for every test and a live test's own switch takes effect."""

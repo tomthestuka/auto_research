@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any
 
 # A check raises on failure (its exception message is surfaced) and returns None on success.
@@ -137,19 +136,13 @@ RETIRED_KEYS: dict[str, str] = {
 
 
 def check_config_keys() -> None:
-    """``orchestration.yaml`` holds no retired key (each named with what to do instead) and an
-    ``agent_fs_allow`` that lists roots narrower than the filesystem: the jail mounts that list and
-    the runtime's own reads are confined to it, so an empty list (read as allow-all) or one naming
-    ``/`` is refused."""
+    """``orchestration.yaml`` holds no retired key (each named with what to do instead). What a
+    process may reach is each unit's reach (``units.reach``), checked by ``reach_excludes_repo``; the
+    ``agent_fs_allow`` key the installer still writes is read by nothing (step 3, L1d)."""
     from auto_research.env import _orch_config
 
     config = _orch_config()
     problems = [f"`{key}` {RETIRED_KEYS[key]}" for key in RETIRED_KEYS if key in config]
-    allow = config.get("agent_fs_allow") or []
-    if not allow:
-        problems.append("list in `agent_fs_allow` the roots runtime processes may reach")
-    elif any(Path(str(entry)).expanduser().resolve() == Path("/") for entry in allow):
-        problems.append("name in `agent_fs_allow` the folders runtime processes need, in place of `/`")
     if problems:
         raise RuntimeError("orchestration.yaml: " + "; ".join(problems))
 
@@ -202,6 +195,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_os_jail_available,
         check_os_jail_harness,
     )
+    from auto_research.sandbox.opener import check_opener_available
     from auto_research.sandbox.registry import check_toolkit_manifests
     from auto_research.sandbox.review import check_author_reviewer_decorrelation
     from auto_research.sandbox.runner import check_analysis_probe
@@ -235,6 +229,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("coder_harness_supported", check_coder_harness_supported)
     preflight.register("coder_harness_available", check_coder_harness_available)
     preflight.register("os_jail_available", check_os_jail_available)
+    # Every unit's in-process reads run through its opener, a jailed process on the host's python3.
+    preflight.register("opener_available", check_opener_available)
     # The analysis probe (below) execs the default environment's interpreter; this execs the
     # author's own CLI. The first jailed sweep passed the probe and lost every trial to an unbound
     # harness binary (2026-08-20).

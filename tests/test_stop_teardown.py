@@ -46,7 +46,7 @@ class _Librarian:
         raise AssertionError("never routed to")
 
 
-def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | None = None):
+def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | None = None, worker: bool = False):
     from auto_research import run_research
     from auto_research.hitl.telegram import TelegramHandler
     from auto_research.schemas import ResearchRequest
@@ -58,7 +58,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     started = MCPToolClient.start
 
-    async def _start(self):  # the run's own client, kept so the test can call its shell
+    async def _start(self):  # the run's own client (a worker's shell), kept so the test can call it
         seen["client"] = self
         await started(self)
 
@@ -66,7 +66,8 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     class Reviewer:
         async def review(self, request, **_):
-            # What the run started: its MCP server (the builtin shell) and anything under it.
+            # What the run started: its units' processes (each worker's shell, each unit's opener:
+            # the lead's, with no worker) and anything under them.
             seen["servers"] = sorted(_children() - seen["before"])
             if shell_command is not None:
                 # A shell command in flight when the stop lands (the jail is off in this config).
@@ -87,11 +88,17 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
         async def run(self, workers, lead, task):
             raise AssertionError("never routed to")
 
+    # A shell runs per executing unit (step 3): a real worker on a model never called, when one is asked.
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from tests.seats import NoCallModel
+
+    workers = [AnalystWorkerAgent(model=NoCallModel(), worker_index=0)] if worker else []
+
     async def _main():
         try:
             await run_research(
                 ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-                retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
+                retrieval=None, workers=workers, lead=no_call_lead(), consensus=Consensus(),
                 max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
                 report_formats=[], human_handler=handler,
             )
@@ -110,8 +117,8 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     # The caller gets the interruption with its artifacts, nothing left cancelling.
     assert err.artifacts["ledger"].endswith("monitor.jsonl") and err.artifacts["run_dir"]
     assert seen["cancelling"] == 0
-    # The shell server the run started is gone.
-    assert seen["servers"], "the run started no MCP server process to check"
+    # The units' processes the run started are gone.
+    assert seen["servers"], "the run started no unit process to check"
     assert not [pid for pid in seen["servers"] if _alive(pid)]
 
     # Every step recorded, leaf to root; skipped ones with their reason; the channel last.
@@ -153,7 +160,7 @@ def test_a_second_stop_does_not_cancel_the_cleanup(tmp_path, monkeypatch):
 def test_a_shell_command_in_flight_dies_with_the_stop(tmp_path, monkeypatch):
     """`bash_exec` runs each command in its own session, outside the server's process group; the
     server kills them as it goes, so a command the stop interrupted does not outlive the run."""
-    _, _, _, seen = _stop_run(tmp_path, monkeypatch, shell_command="sleep 47.25")
+    _, _, _, seen = _stop_run(tmp_path, monkeypatch, shell_command="sleep 47.25", worker=True)
     assert seen["command"], "the shell command never started"
     assert not _matching("sleep 47.25")
 
@@ -540,9 +547,9 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
         )
 
     outcome = asyncio.run(caller(run, adapter.calling, seen))
-    # The whole teardown ran: the connector closed, the shell server gone, no close failed.
+    # The whole teardown ran: the connector closed, the units' processes (the openers) gone, no close failed.
     assert connector.closed == 1
-    assert seen["servers"], "the run started no MCP server process to check"
+    assert seen["servers"], "the run started no unit process to check"
     assert not [pid for pid in seen["servers"] if _alive(pid)]
     events = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
     assert not [e for e in events if e["event"].startswith("run.teardown.")]

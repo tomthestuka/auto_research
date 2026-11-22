@@ -40,7 +40,9 @@ the code can do; add the row together with the wiring, never before it.
 
 from __future__ import annotations
 
+
 import os
+from typing import Any
 
 from auto_research.models.types import RoleModelConfig
 
@@ -109,18 +111,38 @@ def check_coder_harness_supported() -> None:
     """
     from auto_research.models import load_registry
 
-    # Unit roles run on our harness; an SDK runtime for them arrives with Phase 3 step 3 (rows AC, AO).
+    # A unit's member may name a registered unit runtime (`units.runtime.RUNTIMES`, rows AC, AO;
+    # step 3 DR3); a unit granted the coding pipeline, and every role that is not a unit (the
+    # co-lead, the status monitor), runs on our own loop.
+    from auto_research.units.runtime import OWN_RUNTIME, RUNTIMES
+
+    units: dict[str, Any] | None = None
     for role, group in load_registry().config.roles.items():
         if role == "coder":
             continue
         for other in group.members:
-            if other.runtime != "auto_research":
+            if other.runtime == OWN_RUNTIME:
+                continue
+            if units is None:
+                from auto_research.units.definitions import load_definitions
+
+                units = {d.model: d for d in load_definitions().values()}
+            definition = units.get(role)
+            fix = "Remove `harness:` from it in `config/models.yaml`."
+            if definition is None:
                 raise ValueError(
                     f"the member {other.name!r} of role {role!r} names the runtime "
-                    f"{other.runtime!r}; a unit role runs on `auto_research` until the SDK "
-                    "runtimes arrive (Phase 3 step 3). Remove `harness:` from it in "
-                    "`config/models.yaml`."
-                )
+                    f"{other.runtime!r}; {role} is no unit and runs on `{OWN_RUNTIME}`. {fix}")
+            if definition.coding_pipeline:
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} names the runtime "
+                    f"{other.runtime!r}; a unit granted the coding pipeline ({definition.name}) "
+                    f"runs on `{OWN_RUNTIME}` until Phase 3 step 6. {fix}")
+            if other.runtime not in RUNTIMES:
+                raise ValueError(
+                    f"the member {other.name!r} of role {role!r} names the runtime "
+                    f"{other.runtime!r}, which no unit runtime serves yet (registered: "
+                    f"{', '.join(sorted(RUNTIMES)) or 'none'}). {fix}")
 
     member = coder_member()
     harness = member.runtime

@@ -10,7 +10,10 @@
 - ``guard.inputs`` — the input validator's tool half: a call's context, argument kinds, ``$ref``
   resolution against the unit's own receipts, record pins (B23);
 - ``guard.receipts`` — the runtime's receipts at the tool boundary: the in-process and backend
-  wrappers, inputs hashing, the store bracket, the commit, paper and page receipts (B23).
+  wrappers, inputs hashing, the store bracket, the commit, paper and page receipts (B23), and the
+  call's record on its ledger line (``call_record``);
+- ``guard.server`` — the tool server's door: every call into the unit's own tools, for any runtime
+  (in-process, the claude-agent-sdk's MCP server, Streamable-HTTP MCP; step 3, TS).
 
 Import from the submodules: this package imports nothing itself, so a submodule loads only what it
 needs (``guard.report`` reads ``agents.react``; ``agents`` imports the guard back).
