@@ -261,8 +261,7 @@ Phase 3 generalizes the agent unit inside this repository (CLAUDE.md §9). Done:
 through one contract (0a), the data store (0b), the invariant freeze (0), software environments (4),
 the test-suite speed-up (4a), and the harness, guard and unit with the four roles as definitions
 (step 1), and toolkits per unit (2: each receipt names its toolkit, a toolkit result grounds only at a
-recorded commit of a toolkit in the run's contract). Step 3, the membrane, is built and awaits its live
-grid: one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
+recorded commit of a toolkit in the run's contract). Step 3, the membrane, is done (live on both agent SDKs): one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
 the unit on `auto_research`, `claude-agent-sdk` or `openai-codex` (chosen by the model member's
 `harness:`), our compaction on every runtime, several toolkits per run (one per executing unit) and one
 config file per seat. Next: subagents (5),
