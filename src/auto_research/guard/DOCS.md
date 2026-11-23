@@ -110,8 +110,17 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `wait_for_reply` with no working coder is the channel's wait; `turn_end` is refused while a seat
   this one resumed is still in its turn, and in a resumed turn answered without running ("Turn
   ended. Your filed report stands as filed.", accepted); in a resumed turn a `RESUME_CLOSED` name is
-  refused. The channel reaches the seat and its coder only through `Seat` and `CoderLink`, built by
-  `agents.roles.seat_channel` / `_coder_link`. The boundary hooks `Inbox`, `CoderEvent` and
+  refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
+  `units.spawn.SpawnRight`, given when its definition holds a grant) declares `spawn(definition,
+  brief)` last, from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
+  is `<parent>/<call id>`), answered at once with the child's address or the refusal as an error;
+  `list_peers` adds the children table (`SpawnRight.table()`), and `wait_for_reply` counts working
+  children as outstanding. `_parent_of(seat)` reads a spawned instance's parent pointer
+  (`Unit.parent_instance`) before the role map, for `ParentNotice` and `SeatRouter._resume`.
+  The channel reaches the seat and its coder only through `Seat` and `CoderLink`, built by
+  `agents.roles.seat_channel` / `_coder_link`. `Inbox.delivered` records the texts shown
+  (`RunControl.shown`, an `inbox.shown` line naming their ids and the turn) before noting them, so a
+  resumed run's pending inbox is put − shown (step 5 R2c, `run_control.inbox_state`). The boundary hooks `Inbox`, `CoderEvent` and
   `ParentNotice` live here (re-exported by `agents.loop_hooks`, whose `role_hooks` places them).
   The module imports `auto_research.agents` only inside functions.
 - **Report text copies (B5c, user ruling 2026-11-20).** After every accepted `write_report` /
@@ -159,8 +168,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   - *Import footprint*: `inputs.py` and `receipts.py` load `harness.tools`, `provenance`,
     `schemas`, `toolkit_contract` and `config_paths`, never `harness.loop`, `models` or `agents`
     (pinned in a fresh interpreter by `tests/test_guard_tool_wrapper.py`). The package's own
-    `auto_research/__init__.py` imports the graph eagerly, so a plain `import auto_research.guard.…`
-    still loads everything; the measurement sets that `__init__` aside.
+    `auto_research/__init__.py` loads the graph lazily since step 5 (W1, PEP 562), so a plain
+    `import auto_research.guard.…` loads no pipeline; the measurement still sets that `__init__` aside.
   - *An unknown tool*: a name the backend does not know gets the harness's answer word for word
     (`NO_SUCH_TOOL`, the same text as `harness.loop`'s), before a call id is allocated; nothing runs or
     is minted.
@@ -187,7 +196,9 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
     queued behind an accepted `turn_end` is refused);
   - the caller's `wraps` (`CoderEvent` link tags, `OnResult`);
   - the call's record (`receipts.call_record`, the B23 ledger sink): the result receipt's handle,
-    `call_context`/`call_id`, the produced and paper pins (`session["produced"]`);
+    `call_context`/`call_id`, a failed call's own `stdout` where its text holds its stderr (the one
+    part of its `ToolResult` stored nowhere else, step 5 R2d), the produced and paper pins
+    (`session["produced"]`);
   - the channel's rules (`Channel.hook`, the `ChannelGuard`);
   - the harness's own answers (`harness.loop.harness_answer`: no such tool, garbled, undeclared
     arguments, the same texts), then the tool.
@@ -230,6 +241,60 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   - **The bearer token's variable** is `AR_DOOR_TOKEN` (`DoorHttpServer.token_env`): the runtime's
     process reads it, so row AO adds it to that process's variables
     (`sandbox.agent_env.agent_env_names(sets=...)`).
+- **The door's replay at a resume (step 5 R2b; design R1 §1, the door's row; CLAUDE.md §9.7
+  Resume).** The run's ledger is its checkpoint; the door owns two things a resumed turn needs, each
+  replayed from the ledger rows alone (`monitor.events.read_rows`), keyed by `(instance, turn id)`
+  (the rows' `actor` and the history turn). Both only read and return state; the run's resume
+  sequence (row R2h, through the driver's restore, R2d) picks the unfinished turns and acts.
+  - *Open calls* (`server.open_calls`): the calls of a turn's last model request (its last `model`
+    history part) with no `tool_result` line of the instance, in call order; a call of the
+    runtime's own tools counts as answered by its `runtime_tool_result` line (step 5 R2e: one still
+    running at a kill is answered on our record too; the SDK session shows its own answer). Each is
+    `started` (its `tool_call` or `runtime_tool_call` line is recorded) or not. `record_interrupted(host, call, rows)` answers it through the same line a
+    live result takes (`result_line`, the door's own `tool_result` writer, now a module function):
+    `is_error`, `interrupted: true`, with its history part, so the conversation rebuilt from the
+    ledger (`agents.history.rebuild`) reads exactly the answer the ledger holds, and a second replay
+    finds the call answered. The answer is the tool's own when its owner registered one
+    (`answer_interrupted(tool, answer)`, ruling 2026-11-23: an interrupted call is answered with what
+    was actually done; `answer(call, rows) -> text | None`), else "`<tool>` was interrupted when the
+    run stopped at `<time>`; its result was not recorded. Call it again if you still need it." (a
+    call that never started: "`<tool>` was not run: the run stopped at `<time>` before it started.
+    ..."); `<time>` is the last row's, in UTC. The report tools register theirs (`guard.report`):
+    a write whose own `report.saved` line (its call id) is recorded was saved, and the answer names
+    the version the draft restores to; a `turn_end` whose `turn.accepted` line is recorded is
+    answered as accepted (a `ToolOutcome`, not an error: the turn is filed, nothing to file again).
+    The spawn tool registers its own (row S1, `guard/channel.py`). A
+    tool's owner registers at import, so the resume sequence imports the unit wiring (which loads
+    `guard.report` and `guard.channel`) before it answers.
+  - *Report versions* (`report.py`): after each accepted write to a report of the turn (the calls of
+    `COPY_AFTER`, `_composed_execute`, right after the tool ran), `save_versions(provider, turn)`
+    writes every report whose bytes or state changed this turn as a create-once version file beside
+    its record, `<record stem>.v<k>.json` (a brief's `<record stem>_brief_<id>.v<k>.json`; `k` one
+    past the highest present, `O_EXCL`), and queues it on `TurnState.saved` tagged with the call
+    the door is running (`guard.turn.CALL`, a context variable `Door.dispatch` sets). A brief's
+    version carries its `state` (`locked_by`, `receipt`, `stranded`, `queued` in the cycle's
+    queue). The door writes, after each call's chain and before its `tool_result` line, only that
+    call's own `<role>.<action>.report.saved` lines `{turn, call, target, version, sha256, file[,
+    state]}` through its host (the loop's `ctx.host`, or the door's own ledger on a transport), so
+    two calls in flight at once never write each other's; then, for the `turn_end` the guard
+    accepted in that call, `<role>.<action>.turn.accepted {turn, call, tool}`, after the
+    acceptance's effects (the lock, the briefs' receipts) and their version lines: the acceptance's
+    own commit point. A version file without its line was never saved. The record file is
+    still rewritten at each write as the current copy every reader opens (the roles, the text
+    copies, the freeze suite's drivers); the versions sit beside it, out of every reach.
+    `report_drafts(rows)` returns each turn's latest version per target (first-saved order, the
+    briefs' filing order) and `filed` (a `turn.accepted` line, or a `turn_end` result not an
+    error); `restore_reports(provider, reports, turn=None)` puts every target back on the unit's
+    report surface or raises `RestoreError`, never skipping one: the result (its record rewritten to
+    the version); each brief re-created from its version on a fresh turn's surface (value, lock,
+    receipt handle, stranded flag; no link bound, a link in flight being reset at the incident),
+    into the workspace's and the cycle's briefs, and the cycle's queue as saved; a filed turn's
+    result locked (a brief of a filed turn saved unlocked raises); the text copies rewritten. Not
+    restored: the cycle's `brief` decision (its rationale), the chain driver's attempted links
+    (R2d/R2f and step 6 own the chain).
+  - *Residual:* a fault in the call's chain after a version was saved and before the door writes
+    its line (a wrap hook raising on the way out) leaves that version uncommitted (its file without
+    a line, ignored at a resume); the fault ends the unit's turn as its recorded failure anyway.
 
 ## Interfaces / Contracts
 - **Tool-boundary parity (B23's contract).** For each role, driven through the freeze suite's
@@ -343,7 +408,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `Tool`, `ToolOutcome`, `ToolSet`); `auto_research.models` (`ModelResponse`); `agents.react`
   (`ReportWorkspace`, the report definition builders, the editor's helpers, `worker_report_problems`,
   `turn_brief_problems`, `report_warnings`, `mint_brief`, the provider classes);
-  `agents.report_edit` (`change`, `reply_lines`, `WRITE_REPORT_TOOL`); `agents.librarian_tools`
+  `agents.report_edit` (`change`, `reply_lines`, `WRITE_REPORT_TOOL`); `guard.server`
+  (`answer_interrupted`, the report tools' answers registered at import, R2b); `agents.librarian_tools`
   (`LibrarianToolProvider`, `_report_tool_defs`); `schemas` (`FigureCitation`).
 - `inputs.py` / `receipts.py`: `harness.tools` (`ToolOutcome`), `provenance` (`calls`, `capture`,
   `inputs`, `store`), `toolkit_contract` (`is_toolkit_producer`); inside functions `store.records`
@@ -351,7 +417,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `sources.receipts` (`mint_web_receipt`). No `harness.loop`, `models` or `agents` import.
 - `server.py`: `guard.exit`, `guard.receipts`, `guard.turn`, `harness.loop` (`Hook`, `ToolRun`,
   `harness_answer`, `LoopHost`, `TOOL_CALL_EVENT`), `harness.tools`, `models.types` (`ToolCall`);
-  inside functions `mcp` (lowlevel `Server`, `StreamableHTTPSessionManager`), `starlette`,
+  inside functions `agents.history` (`HISTORY_KEY`, `decode_response`; the open-call replay),
+  `harness.runtime` (`RUNTIME_TOOL_CALL_EVENT`), `mcp` (lowlevel `Server`, `StreamableHTTPSessionManager`), `starlette`,
   `models.sanitise`, `models.providers.MediaCapability`, `sandbox.coder.escalation_server`
   (`LoopbackServer`, `with_bearer_auth`).
 - Depended on by: `agents/loop_hooks.py` (`tool_set`, `role_hooks`, `RoleEnd`, `ReceiptLedger` →
@@ -422,7 +489,19 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
     `DoorContext`).
   - `fault`, `context` (`DoorContext(session)`), `tools`, `turn`, `omit`.
 - `CALL_ID_WAIT_S` — 10.0, the bound on an awaitable `call_ids` answer.
-- `DoorContext(session={})` — what a wrap hook sees when no loop hosts the door.
+- `DoorContext(session={}, host=None, turn_id=None)` — what a wrap hook sees when no loop hosts the
+  door; `host` the door's `ledger`, `turn_id` its `turn_id` (a `RoleHost`'s), as a loop's context
+  offers them.
+- `async result_line(ledger, call, outcome, *, at={}, documents=(), history={})` — a call's
+  `tool_result` line in the loop's shape (`at` joins the data, `history` the history part); the
+  door's own lines and `record_interrupted` write through it (R2b).
+- `OpenCall(instance, turn, action, tool, call_id, arguments, started, sequence, iteration,
+  stopped_at)` — frozen; a call of a turn's last batch the ledger holds no result for (R2b).
+- `open_calls(rows) -> {(instance, turn): [OpenCall]}`; `interrupted_outcome(call, rows=()) ->
+  ToolOutcome`; `async record_interrupted(ledger, call, rows=()) -> ToolOutcome` (`ledger`:
+  `RoleHost(unit, call.action, call.turn)`).
+- `INTERRUPTED_TEXT`, `NOT_STARTED_TEXT` (`{tool}`, `{time}`); `InterruptedAnswer` (`(call, rows) ->
+  str | ToolOutcome | None`; a text is answered `is_error`, an outcome as it is), `INTERRUPTED_ANSWERS` (tool → answer), `answer_interrupted(tool, answer)`.
 - `DoorHook(door)` — `wrap_tool` answering every call with `door.dispatch(run, ctx)`.
 - `FAULT_TEXT` — `"{name}: the runtime failed in its own code during this turn, so the turn is ending
   as a recorded failure. End your turn now."` (neutral on whether the call ran).
@@ -459,6 +538,10 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
     closed already or accepted first (DR2, review F6).
   - `on_accept: Callable[[], None] | None` — told after each acceptance is recorded.
   - `running()` — a context manager counting one non-terminal call in `in_flight`.
+  - `saved: list[dict]` — report versions saved this turn whose `report.saved` line the door has
+    still to write, each tagged `call`; `versions: dict[str, str]` — each target's last saved
+    bytes' sha256 and state this turn (R2b).
+- `CALL` — a `ContextVar[str | None]`: the id of the call the door is running in this task (R2b).
 
 `guard/exit.py`:
 - `TERMINAL_REQUIRED_NUDGE` — the text a loop that must file reads when it stops calling tools.
@@ -510,14 +593,20 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   caller passes them; `turn` is the loop's `TurnState`, where `turn_end` records its acceptance.
 - `COPY_AFTER`; `write_report_copies(provider) -> Path | None` — the report text copies
   (Architecture).
+- `REPORT_SAVED` (`report.saved`), `TURN_ACCEPTED` (`turn.accepted`); `save_versions(provider,
+  turn)`; `RestoreError` (a `ValueError`); `SavedVersion(target, version, sha256, file, state=None)` (frozen; `load() -> dict`, `ValueError` when the file no longer holds the saved
+  bytes); `TurnReports(instance, turn, versions, filed=False)`; `report_drafts(rows) -> {(instance,
+  turn): TurnReports}`; `restore_reports(provider, reports, turn=None) -> list[str]` (the targets
+  restored) — R2b, Architecture.
 
 `guard/channel.py`:
 - `CHANNEL_NAMES` (= `agents.react.CHANNEL_TOOLS`), `FREE_NAMES` (`wait_for_reply`, `list_peers`),
-  `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `author_chain`,
+  `SPAWN` (= `agents.react.SPAWN_TOOL`, declared only with a spawn right, granted by
+  `Unit.granted_tools` with a grant), `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `author_chain`,
   `submit_for_review`, `respond_to_review`; pinned to `agents.react`'s constants by
   `tests/test_guard_channel.py`).
 - `Seat(agent_key, name, router, run_control=None, pending, note_human=None, receipt_source,
-  reply_dir, receipts=None, model_label, model)` — frozen; what the channel needs from its
+  reply_dir, receipts=None, model_label, model, spawn=None)` — frozen; what the channel needs from its
   seat: `pending()` the seats it resumed still in their turn, `note_human(direction, text)` its
   exchange with the human (C4), `receipt_source()` / `reply_dir()` / `model()` read at each send.
 - `CoderLink(session, declared, no_session_text)` — frozen; the lead's coder as callables.
@@ -526,7 +615,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `Channel.turn`), `definitions()` (the composed set's definitions now; kept with a filed turn),
   `hook`, and the tools' executors `message` (`to="coder"`: the lead's send to its coder, refused
   in a resumed turn or without the coder declared), `list_peers` (names the coder only in the
-  lead's own authoring turn, never in a resumed one), `view_receipt`, `wait_for_reply`.
+  lead's own authoring turn, never in a resumed one; with a spawn right, the children table),
+  `view_receipt`, `wait_for_reply`, `spawn(arguments, call_id)`.
 - `ChannelGuard(channel)` — the `wrap_tool` hook (see Architecture); a resumed turn's `turn_end` it
   answers is recorded with `channel.turn.accept("turn_end", arguments)` (T1).
 - `LINK_CALLS` (`author_chain`, `submit_for_review`, `respond_to_review`); `link_tags(provider) ->
@@ -608,3 +698,30 @@ Compacted 2026-11-21 (D1); detail in git history.
   `file_edit`.
 - 2026-11-22 — L1d review fixes: `guard_toolkit_call` runs `backend.refused` in a worker thread (a
   backend may ask its unit's opener).
+- 2026-11-23 — S1 (step 5): `spawn` in the quick channel (declared with `Seat.spawn`, run by
+  `ChannelGuard` with the call id), the children table in `list_peers`, working children outstanding for
+  `wait_for_reply`; `_parent_of(seat)` reads the instance's parent pointer first.
+- 2026-11-23 — R2b (step 5): the door's replay at a resume. `open_calls` / `record_interrupted`
+  answer a turn's open calls as interrupted (or not started) through `result_line`, the door's
+  `tool_result` writer made a module function, `interrupted: true`; a per-tool answer seam
+  (`answer_interrupted`; the report tools say a saved write was saved; spawn's is S1's). Report
+  versions: each accepted write saves create-once `<stem>.v<k>.json` files, committed by the door's
+  `<role>.<action>.report.saved` line; `report_drafts` / `restore_reports` replay them and a filed
+  turn. `TurnState.saved`/`versions`, `DoorContext.host`/`turn_id`.
+- 2026-11-23 — S1 review: `spawned_parent(seat)` (a failure's scope: a spawned unit's go to its parent);
+  `ParentNotice` silent for a spawned unit's fresh turn (its spawner reports once); `spawn`'s answer to
+  an interrupted call registered (`answer_interrupted`, ruling Q8).
+- 2026-11-23 — R2b review fixes: briefs re-created at restore (value, lock, receipt, stranded, the
+  cycle's queue; `RestoreError` for a target the surface cannot take, never skipped); the accepted
+  `turn_end` committed by its own `turn.accepted` line (read as filed, answered as accepted);
+  version lines tagged with their call (`guard.turn.CALL`) and written by that call alone; the
+  residual of a chain fault between a save and its line recorded.
+- 2026-11-23 — Step 5 R2c: `Inbox.delivered` records the texts shown (`inbox.shown`, through
+  `RunControl.shown`) before noting them.
+- 2026-11-23 — R2c review: `Inbox.requeue` hands the drained entry objects back (`RunControl.requeue`), replacing `Unit._requeue_unread`.
+- 2026-11-23 — Step 5 R2d: `call_record` adds `stdout` to a failed call's ledger line when its text holds
+  its stderr (the worker's `ToolResult` rebuilt from the record, `agents.roles.recorded_tool_results`).
+- 2026-11-23 — Step 5 R2e: `open_calls` counts a runtime tool's call started by its `runtime_tool_call`
+  line and answered by its `runtime_tool_result` line (was: answered by its call line), so an SDK
+  call still running at a kill gets an interrupted answer on our record and the rebuilt batch closes.
+- 2026-11-23 — DOC5: the import-footprint note says `auto_research/__init__` loads the graph lazily (step 5 W1).

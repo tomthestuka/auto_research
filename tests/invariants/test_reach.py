@@ -1,16 +1,17 @@
-"""Freezes CLAUDE.md §9.3.5 (reach is monotone down the tree) and §9.7 (subagents by grant).
+"""Freezes CLAUDE.md §9.3.5 (reach is bounded by the run) and §9.7 (subagents by grant).
 
-Nothing of it exists before Phase 3 step 5, so each cell is a strict xfail on the condition that
-``auto_research.units`` holds no ``Run`` yet: it fails today on the missing module, and when step 5
-builds the module the condition lifts and the cell must pass, unchanged in what it asserts (a module
-built in another shape fails the cell, a hard failure). The cells state the target through the API it
-implies (``auto_research.units``: ``Reach``, ``Grant``, ``UnitDefinition``, ``Run``, ``SpawnRefused``),
-reached only through the helpers below, which step 5 adapts in one place.
+Each cell was a strict xfail until Phase 3 step 5 built ``auto_research.units.Run``; each now passes,
+unmarked and unchanged in what it asserts, but the reach cell, rewritten by ruling (below). The cells state
+the target through the API it implies (``auto_research.units``: ``Grant``, ``UnitDefinition``,
+``Run``, ``RunScope``, ``SpawnRefused``), reached only through the helpers below, the one adaptation
+point: a definition is a full one (the shipped worker template with the cell's name, reach and grant),
+a reach names places (so ``tmp_path`` places nothing), and a run holds its scope beside its caps.
 
 Spawn rights are the GRANT alone (§9.7 "on/off by grant"): a definition with no grant has no spawn
-tool, and ``Reach`` holds the filesystem, network and environments. Reach, spawn rights and budgets
-of a child are a subset of its parent's (§9.3.5): a grant names only definitions its parent's grant
-names and may only lower the caps. The caps belong to the RUN (§9.7): ``Run(max_agents=, max_depth=)``;
+tool, and its ``reach`` holds the places, network and environments. A child's reach lies within the
+RUN's scope, not its parent's (§9.3.5, user ruling 2026-11-22, replacing "monotone down the tree":
+the reach cell was rewritten to it); its grant names only definitions its parent's grant names and may
+only lower the caps. The caps belong to the RUN (§9.7): ``Run(max_agents=, max_depth=, scope=)``;
 ``max_agents`` counts every unit instance the run creates, the starting unit included
 (``max_agents=2`` admits one child), and ``max_depth`` counts generations from the starting unit
 (depth 0); every unit of one run shares the count, and a second run counts afresh. The cells keep
@@ -20,11 +21,10 @@ each refusal beside its accepted counterpart.
 from __future__ import annotations
 
 import importlib
-import importlib.util
+import itertools
 
 import pytest
-
-STEP_5 = "built in Phase 3 step 5: subagents, kind A (grants, monotone reach, depth and count caps)"
+import yaml
 
 
 def _units():
@@ -32,77 +32,97 @@ def _units():
     return importlib.import_module("auto_research.units")
 
 
-def _built() -> bool:
-    """Whether step 5 has landed: the module exists and spawns."""
-    try:
-        return hasattr(_units(), "Run")
-    except ModuleNotFoundError:
-        return False
+#: The run's scope every cell's run holds (``units.RunScope``): two read places, ``own`` written, two
+#: environments; the network as the cell asks.
+SCOPE = {"read": frozenset({"toolkits", "papers"}), "write": frozenset({"own"}),
+         "environments": frozenset({"demo", "other"})}
 
-
-not_built = pytest.mark.xfail(condition=not _built(), strict=True, reason=STEP_5)
+#: Call ids: each spawn its own call (an instance is ``<parent>/<call>``).
+_CALLS = itertools.count()
 
 
 def _reach(tmp_path, **over):
-    """A reach: read-only toolkit, one writable folder, no network, one environment."""
-    base = {"read": (tmp_path / "toolkit",), "write": (tmp_path / "scratch",), "network": False,
-            "environments": ("demo",)}
-    return _units().Reach(**{**base, **over})
+    """A reach (a definition's, by place name): one read place, nothing written, no network, one
+    environment; narrower than :data:`SCOPE` in every field."""
+    base = {"read": ("toolkits",), "write": (), "stores": {}, "network": False, "environments": ("demo",)}
+    return {**base, **over}
 
 
-def _run(*, max_agents=3, max_depth=2):
-    """A run holding the caps every unit of it shares."""
-    return _units().Run(max_agents=max_agents, max_depth=max_depth)
+def _definition(name, reach, grant=None):
+    """A full definition ``name`` holding ``reach`` and ``grant`` (``None``: no grant): the shipped
+    worker template with those three replaced and its tool sets cut to ``read_file`` (a reach without
+    network holds no network tool set, as the loader requires), validated by the definition model."""
+    from auto_research.config_paths import repo_config_dir
+
+    units = _units()
+    template = yaml.safe_load((repo_config_dir() / "units" / "analyst_worker.yaml").read_text(encoding="utf-8"))
+    return units.UnitDefinition.model_validate(
+        {**template, "name": name, "reach": reach, "tool_sets": ["read_file"],  # no network tool: reach may lack it
+         "grant": None if grant is None else grant.model_dump(mode="json")})
+
+
+def _run(*, max_agents=3, max_depth=2, network=True):
+    """A run holding the caps every unit of it shares, and :data:`SCOPE` (``network``: whether the
+    run allows the network)."""
+    units = _units()
+    return units.Run(max_agents=max_agents, max_depth=max_depth, scope=units.RunScope(network=network, **SCOPE))
 
 
 def _parent(tmp_path, *, children=("child", "grandchild"), **caps):
     """A unit definition granted ``children`` (``caps``: a grant's own ``max_agents``, ``max_depth``)."""
-    units = _units()
-    return units.UnitDefinition(name="parent", reach=_reach(tmp_path),
-                                grant=units.Grant(children=children, **caps))
+    return _definition("parent", _reach(tmp_path), _units().Grant(children=children, **caps))
 
 
 def _child(parent, name="child", grant=None, **reach):
-    """A definition holding the parent's reach narrowed by ``reach`` (nothing narrowed by default)."""
-    units = _units()
-    extra = {} if grant is None else {"grant": grant}
-    return units.UnitDefinition(name=name, reach=parent.reach.narrowed(**reach), **extra)
+    """A definition holding the parent's reach with ``reach`` replaced (nothing by default)."""
+    return _definition(name, {**parent.reach.model_dump(mode="json"), **reach}, grant)
 
 
 def _start(run, definition):
     """The run's starting unit (depth 0, the first instance of the count)."""
-    return run.start(definition)
+    return run.start(definition, instance=definition.name)
 
 
 def _spawn(run, parent_unit, definition):
-    """``definition`` spawned by ``parent_unit`` inside ``run``: a unit, or ``SpawnRefused``."""
-    return run.spawn(parent_unit, definition)
+    """``definition`` spawned by ``parent_unit`` inside ``run``, by a call of its own: a unit, or ``SpawnRefused``."""
+    return run.spawn(parent_unit, definition, call=f"call{next(_CALLS)}")
 
 
 def _wider(tmp_path, field):
-    """The reach field ``field`` asking for more than ``_reach`` holds."""
+    """The reach field ``field`` asking for more than ``_reach`` holds, within :data:`SCOPE` (and the network
+    a run allows)."""
     return {"network": {"network": True},
             "environments": {"environments": ("demo", "other")},
-            "read": {"read": (tmp_path / "toolkit", tmp_path / "elsewhere")},
-            "write": {"write": (tmp_path / "scratch", tmp_path / "elsewhere")}}[field]
+            "read": {"read": ("toolkits", "papers")},
+            "write": {"write": ("own",)}}[field]
 
 
-@not_built
+def _beyond(field):
+    """The reach field ``field`` asking for more than the run holds: past :data:`SCOPE`, or the network a run
+    without it."""
+    return {"network": {"network": True},
+            "environments": {"environments": ("demo", "elsewhere")},
+            "read": {"read": ("toolkits", "runs")},
+            "write": {"write": ("run",)}}[field]
+
+
 @pytest.mark.parametrize("field", ["network", "environments", "read", "write"])
-def test_a_child_asking_for_more_reach_than_its_parent_is_refused_at_spawn(field, tmp_path):
-    # §9.3.5 a child's filesystem reach, network and environments are a subset of its parent's
+def test_a_child_asking_for_more_reach_than_the_run_holds_is_refused_at_spawn(field, tmp_path):
+    # §9.3.5 (ruling 2026-11-22) a spawned unit's filesystem reach, network and environments lie within the
+    # run's global scope, not its parent's
     units = _units()
     parent = _parent(tmp_path)
+    closed = _run(network=False)  # a run allowing no network: the network's "beyond"
+    beyond = _definition("child", _reach(tmp_path, **_beyond(field)))
+    with pytest.raises(units.SpawnRefused, match=rf"^reach: .*reach\.{field}"):
+        _spawn(closed, _start(closed, parent), beyond)
+    # The accepted counterpart: a child asking for more than its parent holds, within the run's scope, spawns.
     run = _run()
-    top = _start(run, parent)
-    wider = units.UnitDefinition(name="child", reach=_reach(tmp_path, **_wider(tmp_path, field)))
-    with pytest.raises(units.SpawnRefused, match="reach"):
-        _spawn(run, top, wider)
-    # The accepted counterpart: a child holding a subset of the parent's reach spawns.
-    assert _spawn(run, top, _child(parent, write=())).definition.name == "child"
+    wider = _definition("child", _reach(tmp_path, **_wider(tmp_path, field)))
+    assert wider.reach != parent.reach
+    assert _spawn(run, _start(run, parent), wider).definition.name == "child"
 
 
-@not_built
 @pytest.mark.parametrize("cap", ["max_agents", "max_depth"])
 def test_a_grant_asking_for_larger_budgets_than_the_run_holds_is_refused_at_spawn(cap, tmp_path):
     # §9.3.5 a child's budgets are a subset of its parent's; §9.7 a grant sets lower caps, never higher
@@ -119,7 +139,6 @@ def test_a_grant_asking_for_larger_budgets_than_the_run_holds_is_refused_at_spaw
     assert _spawn(run, top, _child(parent, grant=modest)).definition.name == "child"
 
 
-@not_built
 def test_a_child_cannot_be_granted_a_definition_its_parent_may_not_spawn(tmp_path):
     # §9.3.5 a child's spawn rights are a subset of its parent's
     units = _units()
@@ -134,12 +153,11 @@ def test_a_child_cannot_be_granted_a_definition_its_parent_may_not_spawn(tmp_pat
     assert _spawn(run, top, _child(parent, grant=within)).definition.name == "child"
 
 
-@not_built
 def test_a_unit_without_a_grant_has_no_spawn_right(tmp_path):
     # §9.7 on/off by grant: a definition with no grant spawns nothing
     units = _units()
     granted = _parent(tmp_path)
-    ungranted = units.UnitDefinition(name="parent", reach=_reach(tmp_path))
+    ungranted = _definition("parent", _reach(tmp_path))
     run = _run()
     with pytest.raises(units.SpawnRefused, match="grant"):
         _spawn(run, _start(run, ungranted), _child(granted))
@@ -148,7 +166,6 @@ def test_a_unit_without_a_grant_has_no_spawn_right(tmp_path):
     assert _spawn(other, _start(other, granted), _child(granted)).definition.name == "child"
 
 
-@not_built
 def test_a_definition_the_grant_does_not_name_is_refused_no_general_purpose_child(tmp_path):
     # §9.7 a grant names the definitions a unit may spawn; there is no general-purpose child
     units = _units()
@@ -160,7 +177,6 @@ def test_a_definition_the_grant_does_not_name_is_refused_no_general_purpose_chil
     assert _spawn(run, top, _child(parent)).definition.name == "child"  # the named definition spawns
 
 
-@not_built
 def test_the_agent_count_is_run_wide_counts_the_starting_unit_and_refuses_the_spawn_past_it(tmp_path):
     # §9.7 max_agents counts every unit instance the run creates, the starting unit included
     units = _units()
@@ -177,7 +193,6 @@ def test_the_agent_count_is_run_wide_counts_the_starting_unit_and_refuses_the_sp
     assert _spawn(other, _start(other, parent), _child(parent)).definition.name == "child"
 
 
-@not_built
 def test_the_depth_cap_refuses_a_grandchild_past_it(tmp_path):
     # §9.7 max_depth counts generations from the starting unit; a child spawns only if its own definition grants it
     units = _units()

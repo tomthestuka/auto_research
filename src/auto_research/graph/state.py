@@ -49,6 +49,11 @@ class ResearchState(TypedDict, total=False):
     lit_iterations: int
     analysis_iterations: int
     max_iterations: int
+    # The author credits the run's ended analysis passes spent (N11: per run, never refilled; step 5
+    # R2f: in the state, so a resume folds them back from the passes' `orch.node.end` lines).
+    author_credits_spent: int
+    # The node a resumed graph is entered at (`graph.position.replay`); absent on a fresh run.
+    resume_at: str | None
     # Report artifacts of the latest report to the human: .tex/PDF rendered inside the reviewer's
     # turn_end, JSONL and the rev:dN handles by compose_report
     research_report: ResearchReport | None

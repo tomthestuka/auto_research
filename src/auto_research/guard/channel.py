@@ -43,6 +43,10 @@ LIST_PEERS = "list_peers"
 VIEW_RECEIPT = "view_receipt"
 WAIT_FOR_REPLY = "wait_for_reply"
 TURN_END = "turn_end"
+#: Start a child unit (step 5): declared beside the channel's tools to a seat holding a spawn right
+#: (``Seat.spawn``, the run's ``units.spawn.SpawnRight``), run by :class:`ChannelGuard`, which reads
+#: the call's id (a child is ``<parent>/<call id>``).
+SPAWN = "spawn"
 #: The channel's own tools (``agents.react.CHANNEL_TOOLS``).
 CHANNEL_NAMES = frozenset({MESSAGE, LIST_PEERS, VIEW_RECEIPT, WAIT_FOR_REPLY})
 #: The channel tools that consume no loop budget.
@@ -83,6 +87,9 @@ class Seat:
     receipts: Any = None
     model_label: Callable[[Any], str | None] = lambda model: None
     model: Callable[[], Any] = lambda: None
+    #: The seat's right to spawn (``units.spawn.SpawnRight``: ``children``, ``spawn``, ``table``,
+    #: ``working``), or ``None``: no ``spawn`` is declared.
+    spawn: Any = None
 
 
 @dataclass(frozen=True)
@@ -181,6 +188,10 @@ class Channel:
         defs = [message_tool_def(self._directory()), list_peers_tool_def(), view_receipt_tool_def()]
         if WAIT_FOR_REPLY not in base:
             defs.append(wait_for_reply_tool_def())
+        if self.seat.spawn is not None:
+            from auto_research.agents.react import spawn_tool_def
+
+            defs.append(spawn_tool_def(self.seat.spawn.children))
         return defs
 
     def _coder_working(self) -> bool:
@@ -194,6 +205,8 @@ class Channel:
             return await self.list_peers(arguments)
         if name == VIEW_RECEIPT:
             return await self.view_receipt(arguments)
+        if name == SPAWN:  # every call passes ChannelGuard, which runs it with its call id
+            return ToolOutcome(text="spawn was not run: it runs only as a call of your turn.", is_error=True)
         if self._coder_working() and self._fallback is not None:
             return await self._fallback(name, arguments)  # the coder is working: its wait
         return await self.wait_for_reply(arguments)
@@ -247,6 +260,9 @@ class Channel:
         from auto_research.agents.react import execute_list_peers
 
         listed = execute_list_peers(self.seat.router, self.seat.agent_key, self.seat.model_label)
+        if self.seat.spawn is not None:
+            # The children table, kept by the run's spawn registry outside the conversation.
+            listed = ToolOutcome(text=listed.text + "\n\n" + self.seat.spawn.table())
         if self.resumed or not self._coder_declared():
             return listed
         assert self.coder is not None
@@ -271,8 +287,16 @@ class Channel:
         seat = self.seat
         return await execute_wait_for_reply(
             seat.run_control, seat.agent_key, arguments,
-            outstanding=lambda: seat.router.outstanding(seat.agent_key),
+            outstanding=lambda: seat.router.outstanding(seat.agent_key)
+            + (list(seat.spawn.working()) if seat.spawn is not None else []),
         )
+
+    async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
+        """Start a child unit of the seat's grant on a brief (step 5): answered at once with its
+        address, or with the run's refusal as an error."""
+        definition = str(arguments.get("definition") or "")
+        brief = str(arguments.get("brief") or "")
+        return await self.seat.spawn.spawn(definition, brief, call=call_id)
 
 
 class ChannelGuard(Hook):
@@ -288,6 +312,8 @@ class ChannelGuard(Hook):
         if harness_answer(run) is not None:
             return await proceed(run)
         channel, name = self.channel, run.call.name
+        if name == SPAWN and channel.seat.spawn is not None:
+            return await channel.spawn(run.arguments, run.call.id)
         if name == WAIT_FOR_REPLY and not channel._coder_working():
             return await channel.wait_for_reply(run.arguments)
         if name == TURN_END:
@@ -321,9 +347,23 @@ class ChannelGuard(Hook):
 # ── what reaches the seat at a boundary ───────────────────────────────────────────────────────
 
 
-def _parent_of(role: str) -> str | None:
-    """The key of the unit a role reports to, as the graph routes it until units get parents
-    (Phase 3 step 5); ``None`` for a role with no parent."""
+def spawned_parent(seat: Any) -> str | None:
+    """Where ``seat``'s own failures go when it is a spawned instance: its parent (its pointer, set by
+    the run's spawn registry); ``None`` for a starting unit. The one rule of a failure's scope (user
+    ruling 2026-11-23): a spawned unit's crash or exhausted turn is its recorded failure told to its
+    parent; a starting unit's follows the graph's rules (an exhausted resumed turn ends the run, D6)."""
+    parent = getattr(seat, "parent_instance", None)
+    return parent if isinstance(parent, str) and parent else None
+
+
+def _parent_of(seat: Any) -> str | None:
+    """The key of the unit ``seat`` reports to: a spawned instance's parent (its pointer, set by the
+    run's spawn registry, step 5); a starting unit's as the graph routes its role; ``None`` for a
+    role with no parent."""
+    parent = spawned_parent(seat)
+    if parent is not None:
+        return parent
+    role = getattr(seat, "role", "") or ""
     from auto_research.agents.roles import (
         LEAD_KEY,
         AnalystLeadAgent,
@@ -333,7 +373,7 @@ def _parent_of(role: str) -> str | None:
     )
     from auto_research.hitl.router import HUMAN
 
-    # The reviewer's key is its role (graph.runtime.attach_reviewer_runtime).
+    # The reviewer's key is its role (units.wiring.wire_unit names it by its instance).
     return {
         AnalystWorkerAgent.role: LEAD_KEY,
         AnalystLeadAgent.role: ReviewerAgent.role,
@@ -373,7 +413,8 @@ class Inbox(Hook):
     question, a runtime notice — arrives through its inbox (E12), drained at each boundary and
     after each call (a text never waits behind a whole batch, 2026-07-29). A text shown is kept in
     the exchange when the human sent it (C4); one never shown goes back to the inbox as it arrived
-    when the turn ends (D1, D5), and a turn that filed wakes the seat for it."""
+    when the turn ends (D1, D5), and a turn that filed wakes the seat for it. Each text shown is
+    recorded on the ledger (``RunControl.shown``), so a resumed run's pending inbox is put − shown."""
 
     def __init__(self, role: Any, outcome: Any) -> None:
         self.role = role
@@ -390,6 +431,11 @@ class Inbox(Hook):
                 for entry in control.drain_inbox(self.role.agent_key)]
 
     def delivered(self, ctx: LoopContext, items: Sequence[Injection]) -> None:
+        # Recorded shown first (``inbox.shown``, step 5 R2c), after the conversation's part: a fault
+        # noting a text leaves it shown, as the conversation holds it.
+        control = self.role.run_control
+        if control is not None:
+            control.shown(self.role.agent_key, [item.item for item in items], turn=ctx.turn_id)
         for item in items:
             self.role._note_inbox(item.item)
 
@@ -402,7 +448,16 @@ class Inbox(Hook):
             if item.shown or item.in_conversation:
                 # Shown already: the seat's exchange with the human holds it (C4), noted once.
                 item.item.noted = True
-        self._requeued = self.role._requeue_unread([item.item for item in items])
+        # The drained objects themselves go back (``RunControl.requeue``), in arrival order, so a
+        # later turn renders each once; ``(sender, kind)`` per entry decides whether the idle seat is
+        # woken (``SeatRouter.wake``).
+        control, key = self.role.run_control, self.role.agent_key
+        entries = [item.item for item in items]
+        if control is None or not key:
+            self._requeued = []
+            return 0
+        control.requeue(key, entries)
+        self._requeued = [(entry.sender, entry.kind) for entry in entries]
         return len(self._requeued)
 
     async def on_end(self, ctx: LoopContext, end: LoopEnd) -> None:
@@ -466,8 +521,9 @@ class ParentNotice(Hook):
         fault = end.error
         if end.kind != "failed" or not isinstance(fault, HarnessFault):
             return None
-        parent = _parent_of(getattr(self.role, "role", ""))
-        if parent is None:
+        parent = _parent_of(self.role)
+        if parent is None or (spawned_parent(self.role) is not None and ctx.action != "resume"):
+            # None, or a spawned unit's fresh turn: its spawner tells its parent once (its report).
             return None
         unit = fault.agent
         cause = (f"({type(fault.cause).__name__} while running {fault.tool or 'the loop'}: "
@@ -523,7 +579,39 @@ async def _tell(role: Any, parent: str, unit: str, text: str) -> bool:
     return True
 
 
+def _interrupted_spawn(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """A ``spawn`` the run stopped during (ruling Q8, 2026-11-23), answered with what was done, read
+    from the ledger (``guard.server.answer_interrupted``): the child its call opened (the last
+    ``unit.spawn`` of this parent naming the call's segment, ``units.spawn.call_segment``, or that
+    segment made unique with ``-<n>``), or none."""
+    from auto_research.units.spawn import call_segment
+
+    segment = call_segment(call.call_id)
+
+    def names_call(value: Any) -> bool:
+        value = str(value or "")
+        return value == segment or (value.startswith(f"{segment}-") and value[len(segment) + 1:].isdigit())
+
+    opened = [(row.get("data") or {}).get("instance") for row in rows
+              if row.get("event") == "unit.spawn" and (row.get("data") or {}).get("parent") == call.instance
+              and names_call((row.get("data") or {}).get("call"))]
+    if opened:
+        return (f"spawn was interrupted when the run stopped at {call.stopped_at}; child {opened[-1]} is "
+                "up and working on your brief.")
+    return (f"spawn was interrupted when the run stopped at {call.stopped_at}; no child was created. "
+            "Call spawn again if you still need it.")
+
+
+def _register_interrupted_answer() -> None:
+    from auto_research.guard.server import answer_interrupted
+
+    answer_interrupted(SPAWN, _interrupted_spawn)
+
+
+_register_interrupted_answer()
+
+
 __all__ = [
-    "CHANNEL_NAMES", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
+    "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
     "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event",
 ]

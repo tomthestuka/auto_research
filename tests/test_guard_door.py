@@ -551,7 +551,8 @@ def test_a_call_takes_the_runtimes_own_id_and_a_minted_one_says_so():
         await _outcome(door, "turn_end", {"text": "b"})
 
     asyncio.run(go())
-    ids = [(kind, data["tool_call_id"], data.get("iteration"), data.get("call_id_minted")) for kind, data in host.lines]
+    ids = [(kind, data["tool_call_id"], data.get("iteration"), data.get("call_id_minted")) for kind, data in host.lines
+           if kind in ("tool_call", "tool_result")]  # the call lines (an accepted turn_end adds its own)
     assert ids[:2] == [("tool_call", "toolu_9", 2, None), ("tool_result", "toolu_9", 2, None)]
     (minted,) = {line[1] for line in ids[2:]}
     assert minted.startswith("door_") and all(line[2:] == (None, True) for line in ids[2:])

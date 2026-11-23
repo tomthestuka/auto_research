@@ -56,9 +56,10 @@ def test_each_definition_resolves_to_todays_folders(pinned):
     t = pinned
     runs = t / "rt" / "runs"
     expected = {
-        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=()),
-        "analyst_lead": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),)),
-        "librarian_io": Reach(read=(), write=()),
+        "reviewer": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), environments=()),
+        "analyst_lead": Reach(read=(runs / RUN, t / "papers", t / "tk"), write=(), stores=(("db", "reader"),),
+                              environments=()),
+        "librarian_io": Reach(read=(), write=(), environments=()),
         # The host /tmp, in the retired agent_fs_allow, is no place: every jailed process has a private one.
         "analyst_worker": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
                                 stores=(("db", "producer"),)),
@@ -84,6 +85,11 @@ def test_the_definitions_place_names_are_todays():
         "librarian_io": ((), (), {}),
         "analyst_worker": (("runs", "software"), ("own",), {"db": "producer"}),
     }
+    # Step 5: every unit keeps the network; the worker keeps every environment its catalogue lists.
+    assert {n: (d.reach.network, d.reach.environments) for n, d in definitions.items()} == {
+        "reviewer": (True, ()), "analyst_lead": (True, ()), "librarian_io": (True, ()),
+        "analyst_worker": (True, "all"),
+    }
 
 
 def test_a_definition_and_its_reach_are_hashable():
@@ -101,20 +107,38 @@ def _units(tmp_path: Path) -> Path:
     return folder
 
 
+def _r(**fields):
+    """A reach mapping: the network on and no environment unless ``fields`` says otherwise."""
+    return {"network": True, "environments": [], **fields}
+
+
 REFUSALS = [
-    ("reviewer", {"read": ["run", "attic"], "write": [], "stores": {}}, "reach.read: unknown place 'attic'"),
-    ("reviewer", {"read": ["run"], "write": ["run"], "stores": {}}, "reach.write: 'run' is read-only"),
-    ("reviewer", {"read": ["own"], "write": [], "stores": {}}, "reach.read: 'own' is a folder the unit writes"),
-    ("reviewer", {"read": ["run", "run"], "write": [], "stores": {}}, "reach.read: run named more than once"),
-    ("analyst_lead", {"read": [], "write": [], "stores": {"archive": "reader"}}, "reach.stores: unknown name 'archive'"),
-    ("analyst_lead", {"read": [], "write": [], "stores": {"db": "owner"}}, "Input should be 'reader' or 'producer'"),
-    ("analyst_lead", {"read": [], "write": [], "stores": {"db": "reader", "other": "reader"}}, "at most 1 item"),
-    ("analyst_worker", {"read": ["runs"], "write": ["own"], "stores": {}, "network": True}, "Extra inputs are not permitted"),
-    ("librarian_io", {"read": [], "write": []}, "reach.stores: Field required"),
+    ("reviewer", _r(read=["run", "attic"], write=[], stores={}), "reach.read: unknown place 'attic'"),
+    ("reviewer", _r(read=["run"], write=["run"], stores={}), "reach.write: 'run' is read-only"),
+    ("reviewer", _r(read=["own"], write=[], stores={}), "reach.read: 'own' is a folder the unit writes"),
+    ("reviewer", _r(read=["run", "run"], write=[], stores={}), "reach.read: run named more than once"),
+    ("analyst_lead", _r(read=[], write=[], stores={"archive": "reader"}), "reach.stores: unknown name 'archive'"),
+    ("analyst_lead", _r(read=[], write=[], stores={"db": "owner"}), "Input should be 'reader' or 'producer'"),
+    ("analyst_lead", _r(read=[], write=[], stores={"db": "reader", "other": "reader"}), "at most 1 item"),
+    ("analyst_worker", _r(read=["runs"], write=["own"], stores={}, spawn=True), "Extra inputs are not permitted"),
+    ("librarian_io", {"read": [], "write": [], "network": True, "environments": []}, "reach.stores: Field required"),
     # Keys a unit holds reach only its REPLs (execution) or its catalog query: a store named for neither is refused.
-    ("reviewer", {"read": ["run"], "write": [], "stores": {"db": "reader"}}, "reach.stores: a store's keys are used only"),
-    ("librarian_io", {"read": [], "write": [], "stores": {"db": "producer"}}, "reach.stores: a store's keys are used only"),
+    ("reviewer", _r(read=["run"], write=[], stores={"db": "reader"}), "reach.stores: a store's keys are used only"),
+    ("librarian_io", _r(read=[], write=[], stores={"db": "producer"}), "reach.stores: a store's keys are used only"),
     ("librarian_io", None, "reach: Field required"),
+    # Step 5: the network and the environments are required fields of the reach.
+    ("librarian_io", {"read": [], "write": [], "stores": {}, "environments": []}, "reach.network: Field required"),
+    ("librarian_io", {"read": [], "write": [], "stores": {}, "network": True}, "reach.environments: Field required"),
+    ("analyst_worker", _r(read=["runs"], write=["own"], stores={}, network="yes"), "valid boolean"),
+    ("analyst_worker", _r(read=["runs"], write=["own"], stores={}, environments="every"), "reach.environments"),
+    ("analyst_worker", _r(read=["runs"], write=["own"], stores={}, environments=["all"]), "write environments: all (no list)"),
+    # An environment runs a REPL and a shell: a unit without execution names none.
+    ("reviewer", _r(read=["run"], write=[], stores={}, environments=["ar-analysis"]),
+     "reach.environments are named, so execution must be true"),
+    # The jail holds the REPL and shell only: a tool set or a store reaching the network outside it is refused.
+    ("reviewer", _r(read=["run"], write=[], stores={}, network=False), "reach.network: false, so name no tool set"),
+    ("analyst_worker", _r(read=["runs"], write=["own"], stores={"db": "producer"}, network=False, environments="all"),
+     "reach.network: false, so name no store"),
 ]
 
 
@@ -138,7 +162,7 @@ def test_a_reach_that_does_not_resolve_is_refused_naming_the_file_and_field(tmp_
 
 
 def test_a_store_is_checked_only_against_declared_stores(tmp_path, monkeypatch):
-    # A configuration with no `stores:` issues no keys (graph.runtime.issue_unit_keys), so a
+    # A configuration with no `stores:` issues no keys (units.wiring.issue_unit_keys), so a
     # definition's store name is then checked by nothing; the accepted counterpart of the refusal above.
     config = tmp_path / "config"
     config.mkdir()
@@ -152,6 +176,9 @@ def test_a_store_is_checked_only_against_declared_stores(tmp_path, monkeypatch):
 
 
 # -- issue_unit_keys reads the role from the definition ------------------------------------------
+
+
+from auto_research.units.wiring import issue_unit_keys  # noqa: E402
 
 
 class _Keys:
@@ -181,17 +208,18 @@ def test_each_unit_gets_the_role_its_definition_names_and_a_unit_naming_none_get
     definitions = load_definitions()
     runtime, _ = _bound(None)
     try:
-        assert asyncio.run(runtime.issue_unit_keys(_Keys(), {"analyst_lead": definitions["analyst_lead"]}, None)) == {}
+        assert asyncio.run(issue_unit_keys(_Keys(), {"analyst_lead": definitions["analyst_lead"]}, None,
+                                           stores=runtime.bound_stores())) == {}
     finally:
         runtime.release_run_stores(RUN)
     repo = yaml.safe_load((repo_config_dir() / "orchestration.yaml").read_text(encoding="utf-8"))
     runtime, _ = _bound(repo["stores"])
     keys = _Keys()
     try:
-        issued = asyncio.run(runtime.issue_unit_keys(keys, {
+        issued = asyncio.run(issue_unit_keys(keys, {
             "analyst_worker_0": definitions["analyst_worker"], "analyst_lead": definitions["analyst_lead"],
             "reviewer": definitions["reviewer"], "librarian_io": definitions["librarian_io"],
-        }, None))
+        }, None, stores=runtime.bound_stores()))
     finally:
         runtime.release_run_stores(RUN)
     assert keys.asked == [("db", "analyst_worker_0", "producer"), ("db", "analyst_lead", "reader")]
@@ -206,7 +234,7 @@ def test_a_store_the_run_does_not_bind_is_refused_naming_the_unit():
     runtime, _ = _bound(other)
     try:
         with pytest.raises(RuntimeError, match=r"include no store 'db', which analyst_worker_0's definition"):
-            asyncio.run(runtime.issue_unit_keys(_Keys(), {"analyst_worker_0": worker}, None))
+            asyncio.run(issue_unit_keys(_Keys(), {"analyst_worker_0": worker}, None, stores=runtime.bound_stores()))
     finally:
         runtime.release_run_stores(RUN)
 
@@ -262,3 +290,155 @@ def test_the_installers_allow_list_binds_nothing_so_it_fails_nothing(tmp_path, m
     # `agent_fs_allow` retired at step 3 (L1d): the frozen installer still writes it, nothing reads it.
     _config_with(tmp_path, monkeypatch, agent_fs_allow=[str(repo_root().parent), "/"])
     assert _check() is None
+
+
+# -- step 5: a child's folder, the network and the environments, enforced outside the model --------
+
+
+def test_a_childs_own_folder_is_its_instance_folder_under_its_parents(pinned):
+    # An instance spawned by analyst_lead's call c1 is ``analyst_lead/c1`` (units.Run); its own place is its folder.
+    child = resolve_reach(load_definitions()["analyst_worker"], run_id=RUN, instance="analyst_lead/c1")
+    assert child.write == (pinned / "rt" / "runs" / RUN / "analyst_lead" / "c1",)
+
+
+def test_a_reach_without_network_jails_the_repl_and_shell_without_it_and_an_agent_keeps_its_own(tmp_path, monkeypatch):
+    from auto_research.sandbox import jail
+
+    monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
+    for kind in ("repl", "shell"):
+        sealed = jail.unit_policy(kind=kind, read=(), tmp=tmp_path / "t", home=tmp_path / kind, network=False)
+        assert not sealed.network and "--unshare-net" in jail.jail_argv(sealed)
+        assert "--unshare-net" not in jail.jail_argv(jail.unit_policy(kind=kind, read=(), tmp=tmp_path / "t",
+                                                                       home=tmp_path / kind))
+    # An agent process talks to its model API; an opener never has the network.
+    with pytest.raises(ValueError, match="model API"):
+        jail.unit_policy(kind="agent", read=(), tmp=tmp_path / "t", home=tmp_path / "a", network=False)
+    opener = jail.unit_policy(kind="opener", read=(), tmp=tmp_path / "t", home=None, network=True)
+    assert not opener.network
+
+
+def _repl(tmp_path, reach, catalogue):
+    """A REPL (not started) whose default environment is ``ar-analysis`` and whose catalogue is ``catalogue``."""
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+
+    def environment(name):
+        return Environment(name=name, prefix=tmp_path / name, owner="human")
+
+    return PersistentSandbox(tmp_path / "tk", tmp_path / "w", environment=environment("ar-analysis"),
+                             environments=lambda: [environment(name) for name in catalogue], reach=reach)
+
+
+def test_list_env_and_use_env_offer_and_accept_only_the_reachs_environments(tmp_path):
+    from auto_research.agents.react import _available_environments, execute_list_env, execute_use_env
+
+    catalogue = ("ar-analysis", "ar-xspec", "astropy")
+    limited = _repl(tmp_path, Reach(read=(), write=(tmp_path / "w",), environments=("astropy",)), catalogue)
+    # Its own (default) environment always, then the catalogue's the reach names.
+    assert [env.name for env in _available_environments(limited)] == ["ar-analysis", "astropy"]
+    refused = execute_use_env(limited, {"env": "ar-xspec"})
+    assert refused.is_error and "available: ar-analysis, astropy" in refused.text and limited.shell_environment is None
+    assert execute_list_env(limited, {"env": "ar-xspec"}).is_error
+    assert not execute_use_env(limited, {"env": "astropy"}).is_error and limited.shell_environment == "astropy"
+    # An empty list: its default one only. "all" (every shipped executing definition): the whole catalogue.
+    alone = _repl(tmp_path, Reach(read=(), write=(tmp_path / "w",), environments=()), catalogue)
+    assert [env.name for env in _available_environments(alone)] == ["ar-analysis"]
+    every = _repl(tmp_path, Reach(read=(), write=(tmp_path / "w",)), catalogue)
+    assert [env.name for env in _available_environments(every)] == list(catalogue)
+
+
+@pytest.mark.slow
+def test_a_repl_whose_reach_has_no_network_runs_without_it(tmp_path):
+    """The REPL jailed from ``reach.network``: without it, its tools see the loopback interface alone."""
+    import sys
+
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from tests.fixtures.toolkit import commit_root
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    (tmp_path / "toolkit").mkdir()
+    (tmp_path / "toolkit" / "nettool.py").write_text(
+        "import socket\ndef interfaces():\n    return sorted(name for _, name in socket.if_nameindex())\n")
+    init = tmp_path / "init.sh"
+    init.write_text("export READY=1\n")
+    environment = Environment(name="here", prefix=Path(sys.prefix), activate=init)
+    root = commit_root(tmp_path / "toolkit")
+
+    def interfaces(network: bool) -> str:
+        work = tmp_path / f"w-{network}"
+        sandbox = PersistentSandbox(root, work, environment=environment,
+                                    reach=Reach(read=(), write=(work,), network=network))
+
+        async def go():
+            try:
+                return await sandbox.call_tool("nettool", "interfaces", {})
+            finally:
+                await sandbox.shutdown()
+
+        result = asyncio.run(go())
+        assert result["exit_code"] == 0, result
+        return result["stdout"]
+
+    assert interfaces(False) == "['lo']"
+    assert interfaces(True) != "['lo']"  # the host's interfaces, as before step 5
+
+
+def test_the_shell_jail_binds_only_the_environments_the_reach_names(tmp_path, monkeypatch):
+    """Step 5 (G1): the environments limit holds in the jail, not only at the tools. A reach naming
+    some environments gets the shell (and an SDK agent process, the same ``environment_binds``) only
+    those catalogue entries bound; ``all`` keeps the pipeline's whole build folders, so one built
+    later in the run is visible."""
+    import sys
+
+    from auto_research.env import RUNTIME_DIR_ENV, agent_conda_dir
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.envs import Environment
+    from auto_research.units.wiring import _builtin_server_config
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))
+    monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
+    init = tmp_path / "init.sh"
+    init.write_text("export READY=1\n")
+    own = Environment(name="here", prefix=Path(sys.prefix), activate=init)
+    others = {name: Environment(name=name, prefix=agent_conda_dir() / "envs" / name, owner="pipeline")
+              for name in ("ar-xspec", "ar-other")}
+    for env in others.values():
+        env.prefix.mkdir(parents=True)
+
+    def bound(environments) -> set[str]:
+        work = tmp_path / f"w-{environments}"
+        reach = Reach(read=(), write=(work,), environments=environments)
+        config = _builtin_server_config(own, tmp_path / "tk", cwd=tmp_path / "run", reach=reach,
+                                        tmp=tmp_path / f"t-{environments}", catalogue=lambda: list(others.values()))
+        args = config["args"]
+        return {args[i + 1] for i, token in enumerate(args) if token == "--ro-bind"}
+
+    limited = bound(("ar-xspec",))
+    assert str(others["ar-xspec"].prefix.resolve()) in limited
+    assert not {str(others["ar-other"].prefix.resolve()), str((agent_conda_dir() / "envs").resolve())} & limited
+    every = bound("all")
+    assert str((agent_conda_dir() / "envs").resolve()) in every
+
+
+def test_a_tested_environment_outside_the_reach_is_named_as_such(tmp_path):
+    """Step 5 (G1): routing a toolkit call to its tested environment when the reach names another
+    answers that the environment lies outside the unit's reach (never that it was not built)."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import SandboxToolProvider
+
+    catalogue = ("ar-analysis", "ar-xspec", "astropy")
+    sandbox = _repl(tmp_path, Reach(read=(), write=(tmp_path / "w",), environments=("astropy",)), catalogue)
+    registry = SimpleNamespace(tool_env=lambda kind: "xspec")
+    provider = SandboxToolProvider(registry, sandbox, cwd=tmp_path)
+    _, refused, _ = asyncio.run(provider._route_environment("research_toolkit.x_utils.fit", {}, {}))
+    assert refused.startswith("Environment ar-xspec lies outside your reach") and "not been built" not in refused
+    # A reach naming every environment: a tested one the catalogue lacks is answered as not built.
+    registry.tool_env = lambda kind: "missing"
+    every = _repl(tmp_path, Reach(read=(), write=(tmp_path / "w",)), catalogue)
+    _, unbuilt, _ = asyncio.run(SandboxToolProvider(registry, every, cwd=tmp_path)._route_environment(
+        "research_toolkit.x_utils.fit", {}, {}))
+    assert "has not been built" in unbuilt

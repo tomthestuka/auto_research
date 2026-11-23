@@ -106,12 +106,21 @@ def reach_problems(spec: Any) -> list[str]:
 @dataclass(frozen=True)
 class Reach:
     """One instance's reach: the folders it reads and writes (as configured, not resolved through
-    links: the jail binds each at its resolved location and recreates the spelling) and the store
-    role it holds in each store it names, as ``(store, role)`` pairs (hashable, like the definition)."""
+    links: the jail binds each at its resolved location and recreates the spelling), the store
+    role it holds in each store it names, as ``(store, role)`` pairs (hashable, like the definition),
+    whether its REPL and shell reach the network (``sandbox.jail.unit_policy``), and the environments
+    it may use besides its default one (``"all"``: every one its catalogue lists;
+    ``sandbox.persistent.PersistentSandbox``). The defaults are what a unit held before step 5."""
 
     read: tuple[Path, ...]
     write: tuple[Path, ...]
     stores: tuple[tuple[str, str], ...] = ()
+    network: bool = True
+    environments: tuple[str, ...] | str = "all"
+
+    def allows_environment(self, name: str) -> bool:
+        """Whether the unit may use the environment ``name`` (its default one is always its own)."""
+        return self.environments == "all" or name in self.environments
 
 
 def resolve_reach(definition: Any, *, run_id: str, instance: str) -> Reach:
@@ -126,7 +135,54 @@ def resolve_reach(definition: Any, *, run_id: str, instance: str) -> Reach:
     if declared:
         read += [contract.root for contract in toolkits() if contract.name in declared]
     write = [path for name in spec.write for path in PLACES[name](context)]
-    return Reach(read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), stores=tuple(spec.stores))
+    return Reach(read=tuple(dict.fromkeys(read)), write=tuple(dict.fromkeys(write)), stores=tuple(spec.stores),
+                 network=spec.network, environments=spec.environments)
+
+
+@dataclass(frozen=True)
+class RunScope:
+    """The run's global scope (CLAUDE.md §9.3.5, user ruling 2026-11-22): what any unit of the run,
+    starting or spawned, may name in its reach, whatever its parent holds. Places by name (each
+    resolved per instance, so a child's ``own`` is its own folder), the environments by name as the
+    catalogue lists them, and whether the run allows the network."""
+
+    read: frozenset[str]
+    write: frozenset[str]
+    network: bool
+    environments: frozenset[str]
+
+
+def run_scope(config: Mapping[str, Any] | None = None) -> RunScope:
+    """The run's scope from its configuration: every place (each resolves to what the run configures:
+    its workspace, the papers folder, the toolkit checkouts, ``agent_fs_readonly``), the environments
+    its declared toolkits define (``ar-<name>`` for each ``envs/<name>/``) and the human environments
+    (``human_envs``), and the network (nothing configures it off for a run today). ``config``: the
+    toolkits and human environments are read from it; default the process's bound contract and the
+    configured ``orchestration.yaml``. Today every place and the network are always in scope (no
+    configuration narrows them), so a reach can lie beyond the run only by its environments."""
+    from auto_research.env import _orch_config, human_environments
+    from auto_research.toolkit_contract import environment_names, toolkits
+
+    declared = toolkits(dict(config)) if config is not None else toolkits()
+    config = dict(config) if config is not None else _orch_config()
+    environments = {f"ar-{name}" for contract in declared for name in environment_names(contract)}
+    return RunScope(read=frozenset(PLACES) - WRITE_PLACES, write=WRITE_PLACES, network=True,
+                    environments=frozenset(environments | set(human_environments(config))))
+
+
+def reach_beyond(spec: Any, scope: RunScope) -> list[str]:
+    """Every part of ``spec`` (a ``ReachSpec``) beyond the run's ``scope``, each as ``reach.<field>: why``;
+    ``environments: all`` asks for the run's own, so lies within it."""
+    problems = [f"reach.{where}: {name!r} is beyond the run's scope ({', '.join(sorted(allowed)) or 'none'})"
+                for where, names, allowed in (("read", spec.read, scope.read), ("write", spec.write, scope.write))
+                for name in names if name not in allowed]
+    if spec.network and not scope.network:
+        problems.append("reach.network: the run allows no network")
+    if spec.environments != "all":
+        problems += [f"reach.environments: {name!r} is not an environment of the run "
+                     f"({', '.join(sorted(scope.environments)) or 'none'})"
+                     for name in spec.environments if name not in scope.environments]
+    return problems
 
 
 def make_runtime_roots(definition: Any, *, run_id: str, instance: str) -> None:
@@ -224,11 +280,14 @@ __all__ = [
     "WRITE_PLACES",
     "Reach",
     "ReachContext",
+    "RunScope",
     "check_reach_excludes_other_toolkits",
     "check_reach_excludes_repo",
     "make_runtime_roots",
+    "reach_beyond",
     "reach_problems",
     "repo_root",
     "resolve_reach",
+    "run_scope",
     "standing_roots",
 ]

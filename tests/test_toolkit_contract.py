@@ -859,18 +859,16 @@ def _handles(transcript: str, letter: str) -> list[str]:
 
 def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool = True):
     """One worker turn the way a run gives it: the launch reconciles the toolkit's environments
-    (``_reconcile_environments``, recorded on the ledger), ``attach_worker_runtime`` gives the worker
-    production's sandbox, registry and receipt store, and ``analyze`` runs its loop with the
+    (``_reconcile_environments``, recorded on the ledger), ``units.wiring.wire_unit`` gives the worker
+    production's shell, sandbox, registry and receipt store, and ``analyze`` runs its loop with the
     scripted model. Returns ``(report, store, source, ledger events)``."""
     import json
 
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import (
-        SandboxSettings, UnitProcesses, _reconcile_environments, attach_worker_runtime, stamp_run_environments,
-    )
+    from auto_research.graph.runtime import _reconcile_environments, stamp_run_environments
     from auto_research.monitor.events import RunMonitor
-    from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.schemas import AnalysisTask
+    from auto_research.units.wiring import RunContext, SandboxSettings, wire_unit
 
     ledger = tmp_path / "monitor.jsonl"
     asyncio.run(_reconcile_environments(root, RunMonitor(chatter=10, jsonl_path=ledger)))
@@ -878,19 +876,19 @@ def _worker_turn(root: Path, steps, run_id: str, tmp_path: Path, *, cite: bool =
     stamp_run_environments(run_id, analysis=SandboxSettings.from_config().environment)
     events = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
     worker = AnalystWorkerAgent(model=_ScriptedModel(steps, cite=cite), prompt="p")
-    processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
-    [sandbox] = attach_worker_runtime([worker], run_id=run_id, registry=ToolkitRegistry(root), toolkit_root=root,
-                                      mcp_client=processes)
-    product = worker.report_dir / "product.csv"
-    product.write_text(_PRODUCT_CSV, encoding="utf-8")
-    worker.model._product = str(product)
+    run = RunContext(run_id=run_id)
 
     async def go():
         try:
+            await wire_unit(worker, "analyst_worker_0", run)
+            product = worker.report_dir / "product.csv"
+            product.write_text(_PRODUCT_CSV, encoding="utf-8")
+            worker.model._product = str(product)
             return await worker.analyze(AnalysisTask(question="Tabulate and plot the band ratios."))
         finally:
-            await sandbox.shutdown()
-            await processes.shutdown()
+            for sandbox in run.sandboxes:
+                await sandbox.shutdown()
+            await run.processes.shutdown()
 
     return asyncio.run(go()), worker.receipts, worker.agent_key, events
 
@@ -936,6 +934,7 @@ def test_a_worker_turn_on_the_fixture_mints_its_toolkit_results_as_evidence(make
     assert store.text(count.handle).endswith("kept: 1") and not count.parents
 
 
+@pytest.mark.slow  # its worker's jailed shell and REPL start (units.wiring.wire_unit)
 def test_a_tool_of_a_toolkit_named_otherwise_is_minted_as_evidence(make_toolkit, tmp_path):
     from auto_research.provenance.store import is_evidence
 

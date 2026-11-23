@@ -275,7 +275,7 @@ class PersistentSandbox:
         #: did not name), the roots this REPL's jail binds besides its toolkit and environment.
         self._reach = reach
         #: The unit's private ``/tmp``, shared with its shell and its other REPLs and made fresh by
-        #: whoever starts the unit (``graph.runtime.unit_tmp``); absent, this REPL's own, fresh at each
+        #: whoever starts the unit (``units.wiring.unit_tmp``); absent, this REPL's own, fresh at each
         #: start and removed at its shutdown.
         self._unit_tmp = Path(tmp) if tmp is not None else None
         #: The unit's store credentials (``store.keys.Credentials.env``): handed to each REPL start
@@ -284,8 +284,11 @@ class PersistentSandbox:
         self._workdir = Path(workdir)
         #: The software environment this REPL runs in; its fingerprint stamps every receipt.
         self.environment = environment
-        #: ``() -> list[Environment]``: what this worker may list and point its shell at.
-        self.environments = environments
+        #: ``() -> list[Environment]``: what this worker may list and point its shell at, and route a
+        #: toolkit call to: the catalogue's environments its reach allows (``Reach.environments``, step 5;
+        #: its own environment is always its own).
+        self.environments = environments if environments is None or reach.environments == "all" else (
+            lambda: [env for env in environments() if reach.allows_environment(env.name)])
         #: The name of the environment this worker's shell (``bash_exec``) runs in when it chose
         #: another with ``use_env``; ``None`` is its own. Kept here, so the choice lasts across rounds.
         self.shell_environment: str | None = None
@@ -299,6 +302,11 @@ class PersistentSandbox:
         self._pool: dict[str, PersistentSandbox] = {}
         #: The environment the last ``call_tool`` ran in (this REPL's, or a pool REPL's).
         self.call_environment = self.environment
+
+    @property
+    def reach(self) -> Any:
+        """The unit's reach this REPL runs over (``units.Reach``)."""
+        return self._reach
 
     @property
     def is_alive(self) -> bool:
@@ -351,7 +359,8 @@ class PersistentSandbox:
         if self.environment.boot is not None:
             env["AR_BOOT_PY"] = str(self.environment.boot)
         # The OS jail (unconditional, D25): the REPL is where toolkit tools and ``bash_exec`` run.
-        # Network stays on — acquisition tools download observations. The toolkit is read-only and
+        # Network as the unit's reach says (on for every shipped definition: acquisition tools download
+        # observations). The toolkit is read-only and
         # /tmp private (``jail.unit_policy``, F20 review 2026-10-06).
         from auto_research.sandbox import jail
         from auto_research.sandbox.jail import private_tmp
@@ -400,7 +409,7 @@ class PersistentSandbox:
         policy = jail.unit_policy(
             kind="repl", read=tuple(map(str, self._reach.read)), write=tuple(map(str, self._reach.write)),
             toolkits=(str(self._toolkit_root),),
-            tmp=self._private_tmp, extra_ro=readonly, label=self._label, home=home,
+            tmp=self._private_tmp, extra_ro=readonly, label=self._label, home=home, network=self._reach.network,
         )
         # Its own folder for each declared private variable (F23), in the jail's private /tmp.
         from auto_research.env import private_variables

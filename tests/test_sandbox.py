@@ -390,7 +390,7 @@ class TestWorkerReactLoop:
             monitor=monitor,
         )
         # A report workspace is what `edit_report` writes into, and production always wires one
-        # (`graph/runtime.py` sets `worker.report_dir` for every worker).
+        # (`units.wiring.wire_unit` sets `report_dir` for every unit).
         w.report_dir = tmp_path / "worker0"
         report = asyncio.run(w.analyze(AnalysisTask(question="q")))
         assert sb.tool_calls  # a tool actually ran inside the loop
@@ -556,7 +556,7 @@ class TestBashExecInterpreterConsistency:
     def test_bash_exec_python_matches_the_default_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from auto_research.graph.runtime import _builtin_server_config
+        from auto_research.units.wiring import _builtin_server_config
         from auto_research.sandbox import jail
 
         if not jail.jail_available()[0]:
@@ -595,7 +595,7 @@ class TestShellServerJail:
         """This machine's configuration and its toolkit's default environment, resolved as the run
         path resolves it (``env.analysis_environment``, into the test's own conda folder)."""
         from auto_research.env import analysis_environment
-        from auto_research.graph.runtime import load_orchestration_config
+        from auto_research.config_paths import load_orchestration_config
 
         try:
             orch = load_orchestration_config()
@@ -609,7 +609,7 @@ class TestShellServerJail:
     @classmethod
     def _server(cls, orch: tuple[dict, Any], cwd: Path, toolkit_dir: Path | None = None) -> dict:
         from auto_research.env import default_definition
-        from auto_research.graph.runtime import _builtin_server_config
+        from auto_research.units.wiring import _builtin_server_config
 
         config, environment = orch
         return _builtin_server_config(
@@ -780,7 +780,7 @@ class TestShellServerJail:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A folder another process binds (a worker's) must not be replaceable by the shell."""
-        from auto_research.graph.runtime import _builtin_server_config
+        from auto_research.units.wiring import _builtin_server_config
         from auto_research.sandbox import jail
 
         if not jail.jail_available()[0]:
@@ -806,7 +806,7 @@ class TestShellServerJail:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
     ) -> None:
         """The worker REPL shares the shell's policy: toolkit read-only, private /tmp, no secrets."""
-        from auto_research.graph.runtime import SandboxSettings
+        from auto_research.units.wiring import SandboxSettings
         from auto_research.sandbox import jail, runner
 
         if not jail.jail_available()[0]:
@@ -1109,7 +1109,7 @@ def test_each_shell_command_gets_its_own_empty_parameter_folder(tmp_path, monkey
     import auto_research.sandbox.builtin_server as bs
 
     monkeypatch.setenv("PFILES", f"{tmp_path / 'shared'};/opt/heasoft/syspfiles")
-    # The declaration the server's launch records (graph.runtime._builtin_server_config).
+    # The declaration the server's launch records (units.wiring._builtin_server_config).
     monkeypatch.setenv("AR_PRIVATE_FOLDERS", json.dumps({"PFILES": ";"}))
     first = bs.bash_exec('echo "$PFILES"; echo learned > "${PFILES%%;*}/fit.par"; ls "${PFILES%%;*}"')
     second = bs.bash_exec('echo "$PFILES"; ls "${PFILES%%;*}"')

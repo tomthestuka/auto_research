@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.agents.prompts import load_prompt
-from auto_research.graph.runtime import load_orchestration_config
+from auto_research.config_paths import load_orchestration_config
 from auto_research.sandbox.merge_flow import (
     _author_env,
     _build_structure_context,

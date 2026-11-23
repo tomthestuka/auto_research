@@ -307,7 +307,7 @@ class RunKeys:
 
     async def issue(self, store, unit: str, role_class: str) -> Credentials:
         """``unit``'s keys to ``store``, of ``role_class`` (a unit's: its definition's
-        ``reach.stores``, ``graph.runtime.issue_unit_keys``). Held from before the issue starts, so one
+        ``reach.stores``, ``units.wiring.issue_unit_keys``). Held from before the issue starts, so one
         that fails or is cancelled part-way is revoked again with the rest."""
         self._held[(store.name, unit)] = (store, None)
         credentials = await issue(store, unit, role_class, self.run)

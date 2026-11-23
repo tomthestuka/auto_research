@@ -22,7 +22,6 @@ fallback, priced from `config/models.yaml` through the same litellm-first path a
 
 from __future__ import annotations
 
-import json
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -33,6 +32,7 @@ import matplotlib.pyplot as plt
 import yaml
 
 from auto_research.config_paths import models_yaml
+from auto_research.monitor.events import read_rows
 
 
 _TEAM_FOR_ROLE = {
@@ -204,12 +204,7 @@ def main() -> None:  # noqa: C901
         sys.exit(f"File not found: {log}")
     out = Path(sys.argv[2]) if len(sys.argv) >= 3 else Path(log.stem + ".viz.png")
 
-    events = []
-    with open(log) as handle:
-        for line in handle:
-            line = line.strip()
-            if line:
-                events.append(json.loads(line))
+    events = list(read_rows(log))
     if not events:
         sys.exit("Log file is empty.")
     events.sort(key=lambda e: e["sequence"])

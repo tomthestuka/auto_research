@@ -122,7 +122,7 @@ class World:
         for bucket in self.store.buckets:
             self.admin.create_bucket(Bucket=bucket)
             self.admin.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
-        from auto_research.graph.runtime import _store_records
+        from auto_research.units.wiring import store_records
 
         self.credentials = _issued(self.store, UNIT)
         self.mine = _client(self.store, self.credentials.access_key_id, self.credentials.secret_access_key)
@@ -134,8 +134,8 @@ class World:
         from auto_research.store import keys
 
         self.reconciler = asyncio.run(keys.issue(self.store, "reconciler", "reconciler", RUN))
-        # as `attach_worker_runtime` builds it, with the runtime's reconciler login (`run_reconciler`)
-        self.records = _store_records(self.credentials, self.reconciler)
+        # as `wire_unit` builds it, with the runtime's reconciler login (`run_reconciler`)
+        self.records = store_records(self.credentials, self.reconciler)
         self.during = None  # what another unit does while the call runs
         self.sandbox = _FakeSandbox(tool_fn=self._tool)
         work = tmp_path / "work"

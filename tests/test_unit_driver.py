@@ -41,7 +41,9 @@ def _on_session(run, role: str, **options):
 
 
 def _kinds(turn) -> list[str]:
-    return [e["event"].rsplit(".", 1)[-1] for e in turn.events]
+    # The driver's lifecycle lines (``unit.turn.*``, step 5 R2d) frame every turn; these read the
+    # turn's own lines between them.
+    return [e["event"].rsplit(".", 1)[-1] for e in turn.events if not e["event"].startswith("unit.turn.")]
 
 
 # ── which driver ───────────────────────────────────────────────────────────────────────────
@@ -363,9 +365,11 @@ def test_stop_ends_a_session_turn_with_no_end_record(tmp_path):
 
     (session,), events = asyncio.run(go())
     assert session.interrupts == 1 and session.closed
-    kinds = [e["event"].rsplit(".", 1)[-1] for e in events]
-    # The turn opened and was cut by the stop before its first request returned: nothing else.
-    assert kinds == ["turn_start"], kinds
+    kinds = [e["event"] if e["event"].startswith("unit.turn.") else e["event"].rsplit(".", 1)[-1]
+             for e in events]
+    # The turn opened and was cut by the stop before its first request returned: nothing else, and
+    # no driver end either (a cancelled turn is unfinished, step 5 R2d).
+    assert kinds == ["unit.turn.start", "turn_start"], kinds
 
 
 # ── the session's lifecycle (DR3 review) ───────────────────────────────────────────────────

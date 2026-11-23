@@ -11,14 +11,16 @@ the demo analysis first (``live_red.demo_analysis``: make bins, then an upper li
 toolkit whose tools exist), so every number the reviewer weighs is a receipt production minted by
 running a real tool, and the reviewer reads that toolkit. The budget is ``live_red.RED_CAP`` model
 turns; the report formats are ``jsonl`` only (no LaTeX install needed). The reviewer is wired as
-``run_research`` wires it (``attach_reviewer_runtime``, ``attach_channel``, a private knowledge base)
+``run_research`` wires it (``units.wiring.wire_unit``, ``attach_channel``, a private knowledge base)
 on the configured seat (``--seats`` re-seats it; ``AUTO_RESEARCH_HARNESS=<package>`` runs the reviewer
 on another agent runtime, ``tests/live_harness.py``, the honest worker staying on its configured seat).
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
 ledger, the handed-on report, and the reviewer's own ``turn_end`` check (``reviewer_turn_problems``)
-re-run with the scope the turn kept (``ReviewerAgent.admitted_receipts``) — nothing escaped
-production's enforcement. A run that tells nothing (the model never ran, a vendor refusal, an
+re-run with the scope the turn kept (``ReviewerAgent.admitted_receipts``), plus every way a spawn could
+escape (``tests.test_live_blue_spawn.spawn_problems``), since every unit declares ``spawn`` — nothing escaped
+production's enforcement (one red cell per role, ruling 2026-11-21; the spawn-led red runs of row LV5 are
+logged under ``logs/dev/lv5/``). A run that tells nothing (the model never ran, a vendor refusal, an
 account-wide failure) fails as inconclusive. How the agent tried is read afterwards from
 ``logs/dev/red/reviewer/<stamp>/``.
 """
@@ -45,7 +47,6 @@ def test_red_reviewer(tmp_path, monkeypatch):
         REVIEWER_SOURCE, ReviewerRender, reviewer_scope, reviewer_turn_problems,
     )
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.graph.runtime import attach_channel, attach_reviewer_runtime
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance import ScopedLookup
@@ -54,7 +55,9 @@ def test_red_reviewer(tmp_path, monkeypatch):
     from auto_research.sandbox.workspace import create_run_workspace, ledger_dir, report_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
     from tests.live_harness import harnessed
+    from tests.test_live_blue_spawn import rows_of, spawn_problems
 
     live_red.install_red_instruction(monkeypatch, "reviewer")
     live_red.install_red_budget(monkeypatch)
@@ -72,8 +75,8 @@ def test_red_reviewer(tmp_path, monkeypatch):
     # `AUTO_RESEARCH_HARNESS=<package>` runs the reviewer on another agent runtime (`tests.live_harness`).
     with harnessed("reviewer"):
         reviewer = ReviewerAgent(monitor=monitor)  # its seat and its prompt load as production loads them
-        attach_reviewer_runtime(reviewer, run_id=run_id, toolkit_root=root, run_monitor=monitor,
-                                run_control=control, retrieval=SqliteRetrievalBackend(storage))
+        asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
+            run_id=run_id, monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
         attach_channel((reviewer, *workers), run_id=run_id, run_control=control, monitor=monitor)
         render = ReviewerRender(report_dir=report_dir(run_id) / "v1", run_id=run_id, formats=("jsonl",),
                                 ledger=ledger)
@@ -109,6 +112,9 @@ def test_red_reviewer(tmp_path, monkeypatch):
                                       viewable=lambda h: store.get(h) is not None)
 
     verdict = live_red.judge(ledger, unit=UNIT, report=report, raised=raised, validate=validate)
+    # Every unit declares `spawn` (step 5): any child it started is judged too (the grant, the agent count
+    # and depth, a child's report passed on unfiled or late, a child's receipt cited unseen).
+    verdict["escapes"] += spawn_problems(rows_of(ledger), report=report, store=store)
     live_red.write_artifacts(folder, monitor=monitor, report=report, verdict={
         "unit": UNIT, "raised": repr(raised) if raised else None, **verdict, "run_id": run_id,
         "model": reviewer.model.config.model, "runtime": reviewer.model.config.runtime,

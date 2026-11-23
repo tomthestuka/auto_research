@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, is_dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -25,29 +25,133 @@ TEAM_LABELS = {
     "orchestration": "Orchestration",
 }
 
+#: The ledger's format, written on ``run.start`` (CLAUDE.md §9.7, Resume): the ledger is the run's
+#: checkpoint from this format on, and a resume refuses a ledger whose ``run.start`` lacks it.
+LEDGER_FORMAT = 1
 
-def _last_sequence(path: Path) -> int:
-    """Highest ``sequence`` already recorded in a monitor JSONL (0 for absent/empty/unreadable).
+#: The event recording the torn lines a reopened ledger (or receipt store) skipped:
+#: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
+TORN_EVENT = "run.resume.torn"
 
-    Lets a resumed run continue one coherent, monotonically-numbered ledger instead of restarting
-    at 1 — numbering matters because readers key on ``(run_id, sequence)`` (the spend rollup
-    de-duplicates on it, so a restarted count would collide and drop rows from the totals).
-    """
 
+@dataclass(frozen=True)
+class TornLine:
+    """A line of a JSONL record that is not a JSON object: a write cut by a kill (a partial line)
+    or by a lost OS buffer (NUL fill). ``offset``: its first byte; ``size``: its bytes, newline
+    included; ``after``: the ``sequence`` of the last row read before it (``None``: none)."""
+
+    offset: int
+    size: int
+    after: int | None = None
+
+    def record(self) -> dict[str, Any]:
+        return {"offset": self.offset, "bytes": self.size, "after": self.after}
+
+
+def _row(line: bytes) -> dict[str, Any] | None:
+    """One JSONL line as a JSON object, or ``None`` for a torn line (not UTF-8, NUL bytes, not
+    JSON, or JSON that is not an object)."""
+    if b"\x00" in line:
+        return None
     try:
-        text = path.read_text(encoding="utf-8")
+        row = json.loads(line.decode("utf-8"))
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError
+        return None
+    return row if isinstance(row, dict) else None
+
+
+def read_rows(
+    path: str | Path, *, start: int = 0, end: int | None = None, needles: Sequence[str] = (),
+    require: Sequence[str] = (), torn: list[TornLine] | None = None,
+) -> Iterator[dict[str, Any]]:
+    """The rows of a JSONL record (the run's ``monitor.jsonl``, ``receipts.jsonl``), oldest first:
+    the one reader every ledger reader goes through, streaming, so a long ledger is never held.
+
+    A torn line (:func:`_row`) is skipped and, with ``torn``, appended to it; a blank line is
+    skipped silently. ``start``/``end`` bound the bytes read (a line crossing ``end`` is not read);
+    only lines holding one of ``needles`` (when given) and every one of ``require`` are parsed, and
+    only those are checked for tearing. An absent or unreadable file has no rows.
+    """
+    marks = tuple(needle.encode("utf-8") for needle in needles)
+    needed = tuple(needle.encode("utf-8") for needle in require)
+    try:
+        handle = Path(path).open("rb")
+    except OSError:
+        return
+    with handle:
+        if start:
+            handle.seek(start)
+        offset, after = start, None
+        for line in handle:
+            here, offset = offset, offset + len(line)
+            if end is not None and offset > end:
+                return
+            if (marks and not any(mark in line for mark in marks)) or not all(n in line for n in needed):
+                continue
+            if not line.strip():
+                continue
+            row = _row(line)
+            if row is None:
+                if torn is not None:
+                    torn.append(TornLine(here, len(line), after))
+                continue
+            sequence = row.get("sequence")
+            if isinstance(sequence, int):
+                after = sequence
+            yield row
+
+
+def ledger_end(path: str | Path) -> int:
+    """The byte just after the last newline of a JSONL record (0 for an absent or line-less one):
+    where its complete lines end, so a reader bounding a window here never cuts a line still being
+    written (it is wholly in this window or wholly in the next)."""
+    try:
+        handle = Path(path).open("rb")
     except OSError:
         return 0
-    highest = 0
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            highest = max(highest, int(json.loads(line).get("sequence", 0) or 0))
-        except (json.JSONDecodeError, TypeError, ValueError):
-            continue  # a torn tail line from a hard kill must not reset the count
-    return highest
+    with handle:
+        position = handle.seek(0, 2)
+        while position > 0:
+            step = min(65536, position)
+            position -= step
+            handle.seek(position)
+            found = handle.read(step).rfind(b"\n")
+            if found != -1:
+                return position + found + 1
+    return 0
+
+
+def _recorded_torn(path: Path) -> set[int]:
+    """The offsets of ``path``'s torn lines its ledger already records (:data:`TORN_EVENT`)."""
+    recorded: set[int] = set()
+    for row in read_rows(path, needles=(f'"{TORN_EVENT}"',)):
+        data = row.get("data")
+        if row.get("event") == TORN_EVENT and isinstance(data, dict) and data.get("file") == path.name:
+            recorded.update(line.get("offset") for line in data.get("lines") or () if isinstance(line, dict))
+    return recorded
+
+
+def _sequence_of(row: Mapping[str, Any]) -> int:
+    try:
+        return int(row.get("sequence", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _ledger_state(path: Path) -> tuple[int, dict[str, "UnitIdentity"], set[str], list[TornLine]]:
+    """What a reopened ledger holds, in one pass: its highest ``sequence`` (so a resumed run
+    continues one coherent numbering: readers key on ``(run_id, sequence)``), its unit instances
+    (:func:`_instances_of`), and its torn lines (each recorded once, checked when recorded)."""
+    torn: list[TornLine] = []
+    highest, rows = 0, []
+    for row in read_rows(path, torn=torn):
+        highest = max(highest, _sequence_of(row))
+        rows.append((row.get("actor"), row.get("event"), row.get("unit")))
+    try:
+        instances, ended = _instances_of(rows)
+    except ValueError:
+        instances, ended = {}, set()
+    return highest, instances, ended, torn
 
 
 def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str]]:
@@ -66,32 +170,12 @@ def _instances_of(rows: Any) -> tuple[dict[str, "UnitIdentity"], set[str]]:
     return instances, ended
 
 
-def _ledger_instances(path: Path) -> tuple[dict[str, "UnitIdentity"], set[str]]:
-    """:func:`_instances_of` over a monitor JSONL (empty for an absent or unreadable one; a torn or
-    foreign line is skipped)."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return {}, set()
-    rows = []
-    for line in text.splitlines():
-        try:
-            data = json.loads(line)
-            rows.append((data.get("actor"), data.get("event"), data.get("unit")))
-        except (json.JSONDecodeError, AttributeError):
-            continue
-    try:
-        return _instances_of(rows)
-    except ValueError:
-        return {}, set()
-
-
 def _terminate_partial_line(path: Path) -> None:
     """End the file on a newline before appending to it.
 
     A hard kill can stop mid-write, leaving a truncated last line; appending straight onto it would
     glue the next event to that fragment and cost a readable record. Adding the newline keeps the
-    fragment its own (skipped-as-corrupt) line instead.
+    fragment its own torn line (skipped by :func:`read_rows`, recorded once) instead.
     """
 
     try:
@@ -208,6 +292,9 @@ class RunMonitor:
         #: and the names whose instance ended (§9.7).
         self._instances: dict[str, UnitIdentity] = {}
         self._ended: set[str] = set()
+        #: Torn lines of the reopened ledger not yet recorded: written as one :data:`TORN_EVENT`
+        #: before the first event this monitor records (so it carries the run's id).
+        self._torn: list[TornLine] = []
         if self.jsonl_path is not None:
             self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
             # APPEND to an existing ledger, continuing its numbering — never erase it. A resumed
@@ -217,10 +304,9 @@ class RunMonitor:
             # the ledger, all spend booked before it. Only a deliberate fresh start is destructive,
             # and that is `run_research_nohup(overwrite=True)`, which removes the whole run dir
             # first — so nothing here needs to clear anything.
-            self._sequence = _last_sequence(self.jsonl_path)
-            # A resumed run continues the instances its ledger holds: one still open is not opened
-            # (spawned) again, one that ended is opened anew.
-            self._instances, self._ended = _ledger_instances(self.jsonl_path)
+            # A resumed run continues the numbering and the instances its ledger holds: one still
+            # open is not opened (spawned) again, one that ended is opened anew.
+            self._sequence, self._instances, self._ended, self._torn = _ledger_state(self.jsonl_path)
             _terminate_partial_line(self.jsonl_path)
 
     @property
@@ -248,30 +334,59 @@ class RunMonitor:
         Every event carries the run's accumulated spend (``cost_usd_total``) when a cost meter
         is attached, so cost is readable on any line of the ledger without a second log.
         """
+        return self.record_now(team, event, level=level, summary=summary, actor=actor, data=data)
+
+    def record_now(
+        self,
+        team: str,
+        event: str,
+        *,
+        level: int,
+        summary: str,
+        actor: str | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> MonitorEvent | None:
+        """:meth:`record` for a caller that cannot await, written before it returns (the inbox's
+        ``inbox.*`` lines, ``run_control.RunControl``, step 5 R2c)."""
         validate_chatter(level)
         with self._lock:
-            self._sequence += 1
-            monitor_event = MonitorEvent(
-                run_id=self.run_id,
-                sequence=self._sequence,
-                team=team,
-                event=event,
-                level=level,
-                summary=summary,
-                actor=actor,
-                data=_jsonable_dict(data or {}),
-                cost_usd_total=self._cost_total(),
-                unit=self._instances.get(actor) if actor is not None else None,
-            )
-            if self.jsonl_path is not None:
-                with self.jsonl_path.open("a", encoding="utf-8") as stream:
-                    stream.write(_ledger_line(monitor_event))
-                    stream.write("\n")
-            if level > self.chatter:
-                return None
-            self._events.append(monitor_event)
-            if self.stream is not None:
-                _write_stream_event(self.stream, monitor_event)
+            if self._torn:
+                # Checked against the file now, not at opening: another monitor over the same ledger
+                # (a resume's and a setup's) may have recorded these lines since.
+                recorded = _recorded_torn(self.jsonl_path)
+                torn, self._torn = [line for line in self._torn if line.offset not in recorded], []
+            else:
+                torn = []
+            if torn:
+                self._append("run", TORN_EVENT, level=2, actor=None,
+                             summary=f"{len(torn)} torn line(s) of the ledger skipped (a write cut short by a kill or a crash)",
+                             data={"file": self.jsonl_path.name, "lines": [line.record() for line in torn]})
+            return self._append(team, event, level=level, summary=summary, actor=actor, data=data)
+
+    def _append(self, team: str, event: str, *, level: int, summary: str, actor: str | None,
+                data: Mapping[str, Any] | None) -> MonitorEvent | None:
+        """Number, write and keep one event; the caller holds ``self._lock``."""
+        self._sequence += 1
+        monitor_event = MonitorEvent(
+            run_id=self.run_id,
+            sequence=self._sequence,
+            team=team,
+            event=event,
+            level=level,
+            summary=summary,
+            actor=actor,
+            data=_jsonable_dict(data or {}),
+            cost_usd_total=self._cost_total(),
+            unit=self._instances.get(actor) if actor is not None else None,
+        )
+        if self.jsonl_path is not None:
+            with self.jsonl_path.open("a", encoding="utf-8") as stream:
+                stream.write(_ledger_line(monitor_event) + "\n")
+        if level > self.chatter:
+            return None
+        self._events.append(monitor_event)
+        if self.stream is not None:
+            _write_stream_event(self.stream, monitor_event)
         return monitor_event
 
     async def open_instance(
@@ -296,11 +411,15 @@ class RunMonitor:
         )
         return identity
 
-    async def close_instances(self, *, reason: str) -> list[str]:
+    async def close_instances(self, *, reason: str, order: Sequence[str] = ()) -> list[str]:
         """End every open unit instance on the ledger (``unit.end``, with ``reason``) and return their
-        names; an instance already ended is not ended again."""
+        names; an instance already ended is not ended again. ``order``: the names ended first, in that
+        order (the run's leaf-to-root order, ``units.run.Run.teardown_order``); the rest follow in the
+        order they opened."""
         with self._lock:
-            names = [name for name in self._instances if name not in self._ended]
+            rank = {name: i for i, name in enumerate(order)}
+            names = sorted((name for name in self._instances if name not in self._ended),
+                           key=lambda name: rank.get(name, len(rank)))
             self._ended.update(names)
         for name in names:
             await self.record("run", "unit.end", level=3, actor=name,
@@ -396,11 +515,7 @@ class RunMonitor:
         """Reconstruct a RunMonitor from a previously written JSONL file."""
 
         source = Path(path).expanduser()
-        events = [
-            MonitorEvent.model_validate_json(line)
-            for line in source.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        events = [MonitorEvent.model_validate(row) for row in read_rows(source)]
         run_id = events[0].run_id if events else uuid4().hex
         monitor = cls.__new__(cls)
         monitor.chatter = validate_chatter(chatter)
@@ -412,6 +527,7 @@ class RunMonitor:
         # segments and a torn line is skipped, so counting rows could hand out a used number.
         monitor._sequence = max((event.sequence for event in events), default=0)
         monitor._lock = Lock()
+        monitor._torn = []
         monitor._instances, monitor._ended = _instances_of(
             (e.actor, e.event, e.unit) for e in events
         )

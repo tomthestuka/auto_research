@@ -11,7 +11,7 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from auto_research.graph.runtime import SandboxSettings
+from auto_research.units.wiring import SandboxSettings
 from auto_research.sandbox.persistent import PersistentSandbox
 from tests.fixtures.reach import own_folder
 

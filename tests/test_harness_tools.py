@@ -43,7 +43,7 @@ def _lead_seat(tmp_path, monkeypatch):
     """A real lead seat on the run's quick channel, wired as `run_research` wires it."""
     from auto_research.agents.roles import AnalystLeadAgent
     from auto_research.env import RUNTIME_DIR_ENV
-    from auto_research.graph.runtime import attach_channel
+    from auto_research.units.wiring import attach_channel
     from auto_research.run_control import RunControl
 
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
@@ -54,11 +54,12 @@ def _lead_seat(tmp_path, monkeypatch):
 
 
 def _lead_provider(tmp_path):
-    from auto_research.graph.runtime import readonly_tools_for
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
 
     root = tmp_path / "ro"
     root.mkdir(exist_ok=True)
-    return readonly_tools_for("analyst_lead", roots=[root])
+    return readonly_tools_for(definition_of("analyst_lead"), roots=[root], catalog={})
 
 
 class _InProcessMcp:

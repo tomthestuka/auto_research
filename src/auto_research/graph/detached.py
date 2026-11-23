@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from auto_research.monitor import MonitorEvent, RunMonitor, write_stream_event
+from auto_research.monitor.events import ledger_end, read_rows
 from auto_research.run_control import UserInterruptionError
 from auto_research.sandbox.workspace import run_dir
 from auto_research.schemas import ResearchRequest
@@ -268,24 +269,25 @@ def _default_launcher(
     """Spawn ``python -m auto_research`` detached and orphaned (``_spawn_orphaned``, so
     neither a killed kernel nor a logout's tree-walking cleanup reaches it), record
     ``backend.pid``, and return the child pid. ``resume=True`` adds ``--resume`` so the
-    backend continues its ``run_id`` from the latest checkpoint."""
+    backend continues its ``run_id`` from its ledger (the run's checkpoint), on the request, caps and
+    report formats the ledger recorded: a resume's argv names none of them."""
     req = _normalize_request(request)
     run_directory.mkdir(parents=True, exist_ok=True)
-    argv = [
-        sys.executable, "-m", "auto_research", req.question,
-        "--run-id", run_id, "--chatter", str(chatter),
-        "--human", human_channel or "none",
-    ]
-    if req.context:
-        argv += ["--context", req.context]
-    for constraint in (req.constraints or []):
-        argv += ["--constraint", constraint]
-    for fmt in (report_formats or []):
-        argv += ["--report-format", fmt]
-    if max_iterations is not None:
-        argv += ["--max-iterations", str(max_iterations)]
+    argv = [sys.executable, "-m", "auto_research"]
+    if not resume:
+        argv.append(req.question)
+    argv += ["--run-id", run_id, "--chatter", str(chatter), "--human", human_channel or "none"]
     if resume:
         argv += ["--resume"]
+    else:
+        if req.context:
+            argv += ["--context", req.context]
+        for constraint in (req.constraints or []):
+            argv += ["--constraint", constraint]
+        for fmt in (report_formats or []):
+            argv += ["--report-format", fmt]
+        if max_iterations is not None:
+            argv += ["--max-iterations", str(max_iterations)]
     backend_log = _record(run_directory, _BACKEND_LOG)
     pid = _spawn_orphaned(argv, backend_log)
     _record(run_directory, _PID_FILE).write_text(
@@ -307,27 +309,17 @@ def _drain_jsonl(path: Path, offset: int, chatter: int, stream: Any) -> int:
     The detached backend streams *every* event to ``monitor.jsonl`` regardless of chatter, so
     tailing that file reproduces the same live output the in-process monitor gave. A partial
     trailing line (no newline yet) is left unconsumed for the next drain."""
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return offset
-    if len(raw) <= offset:
-        return offset
-    chunk = raw[offset:]
-    last_nl = chunk.rfind(b"\n")
-    if last_nl == -1:
-        return offset  # only a partial line so far
-    consumed = chunk[: last_nl + 1]
-    for bline in consumed.split(b"\n"):
-        if not bline.strip():
-            continue
+    end = ledger_end(path)
+    if end <= offset:
+        return offset  # nothing new, or only a partial line so far
+    for row in read_rows(path, start=offset, end=end):
         try:
-            event = MonitorEvent.model_validate_json(bline.decode("utf-8"))
-        except Exception:  # noqa: BLE001 — skip a corrupt/partial line, never break the follow
+            event = MonitorEvent.model_validate(row)
+        except Exception:  # noqa: BLE001 — skip a foreign line, never break the follow
             continue
         if event.level <= chatter:
             write_stream_event(stream, event)
-    return offset + len(consumed)
+    return end
 
 
 async def run_research_nohup(
@@ -355,9 +347,10 @@ async def run_research_nohup(
 
     ``resume=True`` recovers a *backend that died* (host reboot / OOM / kill): instead of
     raising `RunDied`, it re-launches the backend under ``--resume`` so it continues its
-    ``run_id`` from the latest checkpoint (§12). It also re-launches a run whose backend
-    crashed with a ``failed`` marker (a stale ``result.json`` is cleared first). ``resume``
-    and ``overwrite`` are mutually exclusive (overwrite wipes the checkpoint).
+    ``run_id`` from its ledger, the run's checkpoint (§9.7). It also re-launches a run whose backend
+    crashed with a ``failed`` marker, or that a human stopped (``interrupted``), a stale ``result.json``
+    cleared first; a finished run is reconnected to, never re-launched. ``resume``
+    and ``overwrite`` are mutually exclusive (overwrite wipes the ledger).
 
     While waiting, live progress is streamed to ``stream`` (default: the current cell's
     ``sys.stdout``; pass ``None`` to silence) by following the run's ``monitor.jsonl`` —
@@ -373,7 +366,7 @@ async def run_research_nohup(
         )
     if overwrite and resume:
         raise ValueError("overwrite=True and resume=True are mutually exclusive: overwrite "
-                         "wipes the run dir (and its checkpoint), leaving nothing to resume.")
+                         "wipes the run dir (and its ledger), leaving nothing to resume.")
     formats = [report_formats] if isinstance(report_formats, str) else report_formats
     rid = resolve_run_id(request, run_id)
     rdir = run_dir(rid)
@@ -387,7 +380,7 @@ async def run_research_nohup(
                 f"use a different run_id."
             )
         shutil.rmtree(rdir, ignore_errors=True)
-        # And its record beside the ledger (pid, result, monitor, checkpoint): an erased run that
+        # And its record beside the ledger (pid, result, monitor): an erased run that
         # kept its old record would read as that run, dead or done, instead of a fresh one.
         shutil.rmtree(rdir.parent.parent / "ledgers" / rdir.name, ignore_errors=True)
 
@@ -400,7 +393,7 @@ async def run_research_nohup(
             offset = _drain_jsonl(jsonl, offset, chatter, stream)
 
     def _relaunch_resume() -> None:
-        """Re-launch a dead/failed backend under --resume to continue from its checkpoint;
+        """Re-launch a dead/failed backend under --resume to continue from its ledger;
         refuse if the run is somehow still alive."""
         if is_run_alive(rdir):
             record = _read_backend(rdir) or {}
@@ -416,10 +409,12 @@ async def run_research_nohup(
         _pump()
         try:
             return reconstruct_run(request, rdir, rid)
-        except RunDied:
+        except (RunDied, UserInterruptionError):
             if not resume:
                 raise
-            _relaunch_resume()  # a crashed run (failed marker) + resume → continue from checkpoint
+            # A crashed run (failed marker) or a stopped one (interrupted marker, CLAUDE.md §9.7: a
+            # `/stop`ped run is resumable) + resume → continue from its ledger.
+            _relaunch_resume()
     elif status == "dead":
         _pump()
         if not resume:

@@ -220,8 +220,7 @@ class Stat:
 
 class Opener:
     """One unit's opener process (module text). Thread-safe: one call at a time. Started at its
-    first call, or by :meth:`start` (a unit's start, ``graph.runtime.start_seat_backends``); a call
-    after a timeout or a dead process starts a fresh one."""
+    first call, or by :meth:`start`; a call after a timeout or a dead process starts a fresh one."""
 
     def __init__(self, policy, *, label: str = "opener") -> None:
         from auto_research.sandbox.jail import JailPolicy

@@ -36,14 +36,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from auto_research.graph.runtime import attach_channel, wire_lead
+from auto_research.units.wiring import attach_channel, wire_unit
 from auto_research.agents.roles import AnalystLeadAgent
 from auto_research.monitor import RunMonitor
 from auto_research.run_control import RunControl
 from auto_research.observability.costs import install_cost_meter
 from auto_research.sandbox.workspace import create_run_workspace, run_dir
 from tests.chain_stub import stub_chain_driver
-from tests.live_store import STAND_IN_RECORD, product_record, run_stores
+from tests.live_store import STAND_IN_RECORD, product_record, run_stores, unit_context
 from auto_research.schemas import (
     AnalysisTask,
     AnalystReport,
@@ -209,8 +209,7 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
         # its own catalog login, as run_research gives it.
         control = lead.ensure_run_control()
         async with run_stores(run_id, monitor, control) as keys:
-            await wire_lead(lead, run_id=run_id, toolkit_root=fake_tk, keys=keys, run_monitor=monitor,
-                            run_control=control)
+            await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
             attach_channel([lead], run_id=run_id, run_control=control,
                            human_handler=neutral_handler, monitor=monitor)
             return await _cycle()
@@ -518,12 +517,11 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
 
     async def _cycle(config_dir: Path, reports: list[AnalystReport], keys, control):
         lead = AnalystLeadAgent(monitor=monitor)
-        # run_research's lead wiring (`wire_lead`): identity, report folder, receipts and read-only
+        # run_research's unit wiring (`wire_unit`): identity, report folder, receipts and read-only
         # tools with its catalog login, web source and retrieval. A hand-wired lead once lacked its
         # report folder, so `edit_report` was never declared and §9.6's honest stop was unreachable
         # (2026-09-09: 13 turns, 5 rejected filings, then a silent turn).
-        await wire_lead(lead, run_id=run_id, toolkit_root=tk, keys=keys, run_monitor=monitor,
-                        run_control=control)
+        await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
         await monitor.record(
             "run", "run.start", level=1, summary="lead-cycle chain authoring live test",
             data={

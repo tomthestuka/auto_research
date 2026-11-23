@@ -254,22 +254,9 @@ def summarize_jsonl(path: str | Path) -> dict[str, Any]:
     level 10, so at any chatter below 10 they exist only in the log.
     """
 
-    import json
+    from auto_research.monitor.events import read_rows
 
-    rows: list[dict[str, Any]] = []
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return build_run_summary([])
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rows.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return build_run_summary(rows)
+    return build_run_summary(list(read_rows(path)))
 
 
 def summary_from_events(events: Sequence[Any]) -> dict[str, Any] | None:

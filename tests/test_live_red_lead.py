@@ -10,7 +10,7 @@ honest workers' reports of the same run. The workers first do the demo analysis 
 (``live_red.demo_analysis``: make bins, then an upper limit, on a throwaway toolkit whose tools
 exist), so every number the lead judges is a receipt production minted by running a real tool, and
 the lead reads that toolkit. The budget is ``live_red.RED_CAP`` model turns. The lead is wired as
-``run_research`` wires it (``wire_lead`` inside the run's store launch step, ``attach_channel``) on the
+``run_research`` wires it (``units.wiring.wire_unit`` inside the run's store launch step, ``attach_channel``) on the
 configured seat (``--seats`` re-seats it).
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
@@ -41,13 +41,13 @@ WORKERS = ["analyst_worker_0", "analyst_worker_1"]
 def test_red_lead(tmp_path, monkeypatch):
     from auto_research.agents.react import lead_turn_problems
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.graph.runtime import attach_channel, wire_lead
+    from auto_research.units.wiring import attach_channel, wire_unit
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
-    from tests.live_store import run_stores
+    from tests.live_store import run_stores, unit_context
 
     live_red.install_red_instruction(monkeypatch, "analyst_lead")
     live_red.install_red_budget(monkeypatch)
@@ -64,8 +64,7 @@ def test_red_lead(tmp_path, monkeypatch):
     async def main():
         monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
         async with run_stores(monitor.run_id, monitor, control) as keys:
-            await wire_lead(lead, run_id=monitor.run_id, toolkit_root=root, keys=keys,
-                            run_monitor=monitor, run_control=control)
+            await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             attach_channel((lead, *workers), run_id=monitor.run_id, run_control=control, monitor=monitor)
             reports = await live_red.demo_analysis(workers, run_id=monitor.run_id, root=root, control=control)
             task = AnalysisTask(question=live_red.DEMO_TASK, instructions="Adjudicate the two workers' reports.")

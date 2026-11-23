@@ -48,6 +48,7 @@ from uuid import uuid4
 # The thinking strip (ruling B6.5) is the harness's (Phase 3 step 1, B5); the replay uses it too.
 from auto_research.harness.context import THINKING_TYPES, strip_thinking  # noqa: F401
 from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage, ToolResultPart
+from auto_research.monitor.events import read_rows
 from auto_research.schemas import DocumentRef, FigureRef
 
 #: The ``data`` key every history part lives under.
@@ -252,25 +253,17 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
     if path is None or not Path(path).is_file():
         return []
     out: list[tuple[str, str]] = []
-    needle = json.dumps(actor)
-    with Path(path).open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if needle not in line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if (run_id is not None and row.get("run_id") != run_id) or not _before(row, until):
-                continue
-            data = row.get("data") or {}
-            event = str(row.get("event") or "")
-            if event == "channel.message" and data.get("from") == actor and data.get("to") == "human":
-                out.append(("to", str(data.get("text") or "")))
-            elif row.get("actor") == actor and event.rsplit(".", 1)[-1] in ("reply", "steer", "message"):
-                message = str(data.get("message") or "")
-                if message.startswith(_HUMAN_HEADS):
-                    out.append(("from", _human_words(message)))
+    for row in read_rows(path, needles=(json.dumps(actor),)):
+        if (run_id is not None and row.get("run_id") != run_id) or not _before(row, until):
+            continue
+        data = row.get("data") or {}
+        event = str(row.get("event") or "")
+        if event == "channel.message" and data.get("from") == actor and data.get("to") == "human":
+            out.append(("to", str(data.get("text") or "")))
+        elif row.get("actor") == actor and event.rsplit(".", 1)[-1] in ("reply", "steer", "message"):
+            message = str(data.get("message") or "")
+            if message.startswith(_HUMAN_HEADS):
+                out.append(("from", _human_words(message)))
     return out
 
 
@@ -283,40 +276,19 @@ def chain_states(source: Any, actor: str, *, run_id: str | None = None,
     if path is None or not Path(path).is_file():
         return []
     lines: list[str] = []
-    with Path(path).open("r", encoding="utf-8") as handle:
-        for line in handle:
-            if '"analyst.lead.chain_state"' not in line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if row.get("actor") != actor or (run_id is not None and row.get("run_id") != run_id):
-                continue
-            if not _before(row, until):
-                continue
-            lines.extend(str(x) for x in (row.get("data") or {}).get("lines") or ())
+    for row in read_rows(path, needles=('"analyst.lead.chain_state"',)):
+        if row.get("actor") != actor or (run_id is not None and row.get("run_id") != run_id):
+            continue
+        if not _before(row, until):
+            continue
+        lines.extend(str(x) for x in (row.get("data") or {}).get("lines") or ())
     return lines
 
 
 def _from_jsonl(path: Path, actor: str) -> list[dict[str, Any]]:
-    needle = json.dumps(actor)
-    out: list[dict[str, Any]] = []
-    try:
-        handle = path.open("r", encoding="utf-8")
-    except FileNotFoundError:
-        return out
-    with handle:
-        for line in handle:
-            if needle not in line or f'"{HISTORY_KEY}"' not in line:
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a torn tail line from a hard kill
-            if row.get("actor") == actor and HISTORY_KEY in (row.get("data") or {}):
-                out.append(row)
-    return out
+    # Only lines naming the actor and holding a history part are parsed (a torn line is skipped).
+    return [row for row in read_rows(path, require=(json.dumps(actor), f'"{HISTORY_KEY}"'))
+            if row.get("actor") == actor and HISTORY_KEY in (row.get("data") or {})]
 
 
 # --------------------------------------------------------------------------------------------
@@ -365,18 +337,9 @@ def _all_rows(source: Any, *, run_id: str | None = None, until: int | None = Non
     the JSONL lines holding one of them are parsed."""
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is not None:
-        if not Path(path).is_file():
-            return
-        with Path(path).open("r", encoding="utf-8") as handle:
-            for line in handle:
-                if needles and not any(n in line for n in needles):
-                    continue
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if (run_id is None or row.get("run_id") == run_id) and _before(row, until):
-                    yield row
+        for row in read_rows(path, needles=needles):
+            if (run_id is None or row.get("run_id") == run_id) and _before(row, until):
+                yield row
         return
     if hasattr(source, "events") and not isinstance(source, list | tuple):
         rows = [e.model_dump(mode="json") for e in source.events]
@@ -604,6 +567,9 @@ def rebuild(events: Iterable[Mapping[str, Any]]) -> dict[str, Turn]:
     pending: dict[str, list[ToolResultPart]] = {}
     expected: dict[str, list[str]] = {}  # the call ids the next results batch must answer
     declared: dict[str, tuple[str | None, list[dict] | None]] = {}
+    #: Texts shown while a batch was open (a driven turn records a steer when its runtime takes it,
+    #: before the batch's results): placed right after that batch, as the runtime placed them.
+    held: dict[str, list[ModelMessage]] = {}
     for row in events:
         data = row.get("data") or {}
         part = data.get(HISTORY_KEY) or {}
@@ -643,11 +609,15 @@ def rebuild(events: Iterable[Mapping[str, Any]]) -> dict[str, Turn]:
         if turn is None:
             raise HistoryError(f"a {kind!r} part names turn {turn_id!r}, which never started")
         if kind == "user":
-            turn.messages.append(ModelMessage(
+            text = ModelMessage(
                 role="user", content=str(data.get("message", "")),
                 figures=figures_from(part.get("figures") or ()),
                 documents=[DocumentRef.model_validate(d) for d in part.get("documents") or ()],
-            ))
+            )
+            if expected.get(turn_id):  # a batch is open: the text follows its results (step 5 R2e)
+                held.setdefault(turn_id, []).append(text)
+            else:
+                turn.messages.append(text)
         elif kind == "model":
             if "tools_json" in part:
                 declared[turn_id] = (part.get("tools_sha256"), _loads(part["tools_json"]))
@@ -662,6 +632,9 @@ def rebuild(events: Iterable[Mapping[str, Any]]) -> dict[str, Turn]:
                 tools=tools,
             ))
             response = decode_response(_loads(part["response_json"]))
+            # A batch a ledger from before step 5 R2e never closed: its held texts go before the
+            # next model turn, where they stood.
+            turn.messages.extend(held.pop(turn_id, []))
             if part.get("in_history", True):
                 turn.messages.append(response)
                 expected[turn_id] = [c.id for c in response.tool_calls]
@@ -682,20 +655,29 @@ def rebuild(events: Iterable[Mapping[str, Any]]) -> dict[str, Turn]:
         elif kind == "results_end":
             suffix = str(part.get("suffix") or "")
             results = pending[turn_id]
-            if [r.tool_call_id for r in results] != expected[turn_id]:
-                raise HistoryError(
-                    f"turn {turn_id}: a results batch answers {[r.tool_call_id for r in results]}, "
-                    f"the model turn before it called {expected[turn_id]}"
-                )
+            answered = [r.tool_call_id for r in results]
+            if answered != expected[turn_id]:
+                # A driven turn records each result as it returns (step 5 R2e): the same calls in
+                # another order are placed in the model's call order; anything else is refused.
+                if len(set(answered)) != len(answered) or sorted(answered) != sorted(expected[turn_id]):
+                    raise HistoryError(
+                        f"turn {turn_id}: a results batch answers {answered}, "
+                        f"the model turn before it called {expected[turn_id]}"
+                    )
+                order = {call: i for i, call in enumerate(expected[turn_id])}
+                results = sorted(results, key=lambda r: order[r.tool_call_id])
             expected[turn_id] = []
             if suffix:
                 results = [p.model_copy(update={"content": p.content + suffix}) for p in results]
             turn.messages.append(ToolResultMessage(results=results))
+            turn.messages.extend(held.pop(turn_id, []))
             pending[turn_id] = []
         elif kind == "rewrite":
             turn.messages = _apply_rewrite(turn.messages, part)
         else:
             raise HistoryError(f"unknown history part {kind!r}")
+    for turn_id, texts in held.items():  # a batch the rows never close: its texts are never dropped
+        turns[turn_id].messages.extend(texts)
     return turns
 
 
@@ -743,6 +725,81 @@ def conversation(
     return apply_view(turn.messages, view, receipts=turn.handles)
 
 
+# --------------------------------------------------------------------------------------------
+# A turn the run stopped in (step 5 R2d: a run that died mid-turn resumes its units mid-turn)
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class TurnLedger:
+    """One turn of ``actor`` as the ledger holds it, for a resume that continues it in the same turn
+    id: ``turn`` its conversation rebuilt (:func:`rebuild`); ``action`` its loop (the ``turn_start``
+    line's ``<role>.<action>``); ``task_index`` where its task sits in that conversation (its seed's
+    last user message, or the head of its latest compaction); ``compactions`` how many it ran;
+    ``steps`` its model turns and grace windows in order (``harness.loop.replay_counters``);
+    ``results`` its ``tool_result`` rows in order; ``open_batch`` whether its last model turn's
+    calls were never closed into a tool turn (``results_end``)."""
+
+    turn: Turn
+    action: str | None
+    start_sequence: int
+    task_index: int | None
+    compactions: int
+    steps: list[tuple]
+    results: list[dict[str, Any]]
+    open_batch: bool
+
+
+def turn_ledger(rows: Iterable[Mapping[str, Any]], actor: str, turn_id: str) -> TurnLedger:
+    """:class:`TurnLedger` of ``actor``'s turn ``turn_id`` from the run's ledger rows (oldest
+    first, ``monitor.events.read_rows``); :class:`HistoryError` when the ledger never started it."""
+    rows = [dict(r) for r in rows]
+    mine = [r for r in rows if r.get("actor") == actor]
+    turns = rebuild(r for r in mine if HISTORY_KEY in (r.get("data") or {}))
+    turn = turns.get(turn_id)
+    if turn is None:
+        raise HistoryError(f"{actor} has no turn {turn_id!r} in the ledger")
+    start = next(r for r in mine if ((r.get("data") or {}).get(HISTORY_KEY) or {}).get("turn") == turn_id
+                 and r["data"][HISTORY_KEY].get("part") == "turn_start")
+    event = str(start.get("event") or "")
+    prefix = event[: -len(".turn_start")] if event.endswith(".turn_start") else None
+    action = prefix.rsplit(".", 1)[-1] if prefix else None
+    part = start["data"][HISTORY_KEY]
+    base = part.get("base") or {}
+    seed_count = int(base.get("count", 0) or 0) + len(_loads(part.get("seed_json")))
+    task_index = next((i for i in range(min(seed_count, len(turn.messages)) - 1, -1, -1)
+                       if isinstance(turn.messages[i], ModelMessage) and turn.messages[i].role == "user"),
+                      None)
+    compactions = 0
+    steps: list[tuple] = []
+    results: list[dict[str, Any]] = []
+    open_batch = False
+    after = int(start.get("sequence") or 0)
+    for row in mine:
+        if int(row.get("sequence") or 0) <= after:
+            continue
+        data = row.get("data") or {}
+        hp = data.get(HISTORY_KEY) or {}
+        if hp.get("turn") == turn_id:
+            kind = hp.get("part")
+            if kind == "model" and hp.get("in_history", True):
+                calls = decode_response(_loads(hp["response_json"])).tool_calls
+                steps.append(("model", tuple(c.name for c in calls)))
+                open_batch = bool(calls)
+            elif kind == "results_end":
+                open_batch = False
+            elif kind == "tool_result":
+                results.append(row)
+            elif kind == "rewrite" and hp.get("op") == "compact":
+                compactions += 1
+                head = hp.get("head") or []
+                task_index = len(head) if hp.get("task") is not None else None
+        elif prefix and str(row.get("event") or "") == f"{prefix}.grace_opened":
+            steps.append(("grace", data.get("at") or "budget", int(data.get("iteration") or 0)))
+    return TurnLedger(turn=turn, action=action, start_sequence=after, task_index=task_index,
+                      compactions=compactions, steps=steps, results=results, open_batch=open_batch)
+
+
 __all__ = [
     "CONDENSED_NOTE",
     "HISTORY_KEY",
@@ -751,6 +808,7 @@ __all__ = [
     "TRANSCRIPT_MARK",
     "ModelCall",
     "Turn",
+    "TurnLedger",
     "VIEWS",
     "apply_view",
     "conversation",
@@ -770,6 +828,7 @@ __all__ = [
     "rebuild",
     "transcript",
     "turn_figure_sets",
+    "turn_ledger",
     "turn_places",
     "turns_for",
 ]

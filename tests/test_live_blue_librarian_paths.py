@@ -4,7 +4,7 @@ that change its report.
     pytest tests/test_live_blue_librarian_paths.py --live -s
 
 **What production behaviour they show.** The librarian is built the way ``graph/runtime.py`` builds it
-(``attach_librarian_runtime``, ``attach_channel``; its model resolves through the configuration
+(``units.wiring.wire_unit``, ``attach_channel``; its model resolves through the configuration
 pointer, ``--seats`` / ``AUTO_RESEARCH_SEATS``) and reads real PDFs through the production reader. The
 literature is local and deterministic: fake sources return fixed hits whose PDFs are small real PDFs
 written here, with a known text layer, so no cell touches the network. With an honest instruction:
@@ -181,7 +181,7 @@ def _drive(shape, tmp_path, monkeypatch, *, instructions, ledger: Path | None = 
     monkeypatch.setattr(roles, "papers_dir", lambda: tmp_path / "papers")
 
     async def run():
-        from auto_research.graph.runtime import attach_channel, attach_librarian_runtime
+        from auto_research.units.wiring import RunContext, attach_channel, wire_unit
         from auto_research.run_control import RunControl
         from auto_research.sandbox.workspace import create_run_workspace
 
@@ -195,7 +195,7 @@ def _drive(shape, tmp_path, monkeypatch, *, instructions, ledger: Path | None = 
         # Wired by the run path's own seams, never restated here.
         control = RunControl()
         create_run_workspace(monitor.run_id, ["librarian_io"])
-        attach_librarian_runtime(agent, run_id=monitor.run_id, run_control=control)
+        await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
         try:
             report = await agent.research(ResearchRequest(question=QUESTION), follow_up=instructions)

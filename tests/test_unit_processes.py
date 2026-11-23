@@ -2,8 +2,8 @@
 executing unit over that unit's reach, one opener per reading unit, one private ``/tmp`` per unit
 shared by its REPLs and its shell, read-only to its opener, made fresh when the unit starts.
 
-Built through ``graph.runtime.worker_mcp_client`` and ``attach_worker_runtime`` (``wire_seats`` calls
-both) on real ``bwrap``: the jail's answer is what is under test."""
+Built through ``units.wiring.wire_unit`` (``wire_seats`` calls it per seat) on a toolkit contract bound
+to a committed checkout, on real ``bwrap``: the jail's answer is what is under test."""
 
 from __future__ import annotations
 
@@ -42,11 +42,13 @@ def _workers(count: int):
     return [AnalystWorkerAgent(model=_NoModel(), prompt="p", worker_index=i) for i in range(count)]
 
 
-def _wired(host, tmp_path, run_id: str):
-    """Two workers' processes as the run path builds them: their shells and /tmps
-    (``worker_mcp_client``), their REPLs and openers (``attach_worker_runtime``)."""
-    from auto_research.graph.runtime import SandboxSettings, attach_worker_runtime, worker_mcp_client
-    from auto_research.sandbox.registry import ToolkitRegistry
+async def _wired(host, tmp_path, run_id: str):
+    """Two workers wired as the run path wires them (``units.wiring.wire_unit``: each one's shell and
+    /tmp, REPL and opener), on a toolkit contract bound to a committed checkout whose default
+    environment is ``host``. Called inside the task that shuts the processes down (each shell holds
+    a cancel scope of the task that started it)."""
+    from auto_research import toolkit_contract
+    from auto_research.units.wiring import RunContext, SandboxSettings, wire_unit
 
     from tests.fixtures.toolkit import commit_root
 
@@ -59,12 +61,14 @@ def _wired(host, tmp_path, run_id: str):
             "        handle.write(text)\n"
             "    return {'stdout': 'ok'}\n")
         commit_root(toolkit)
+    orch = {"toolkits": [{"name": "research_toolkit", "root": str(toolkit), "template_package": "x_utils",
+                          "authoring_branch": "ai", "default_env": "analysis"}], "disabled_tools": []}
+    toolkit_contract.bind(orch)  # unbound after the test (tests/conftest.py)
     workers = _workers(2)
-    settings = SandboxSettings(environment=host)
-    processes = worker_mcp_client(workers, run_id=run_id, toolkit_root=toolkit, sandbox_settings=settings)
-    sandboxes = attach_worker_runtime(workers, run_id=run_id, registry=ToolkitRegistry(toolkit),
-                                      toolkit_root=toolkit, sandbox_settings=settings, mcp_client=processes)
-    return workers, sandboxes, processes
+    run = RunContext(run_id=run_id, orch=orch, sandbox_settings=SandboxSettings(environment=host))
+    for i, worker in enumerate(workers):
+        await wire_unit(worker, f"analyst_worker_{i}", run)
+    return workers, run.sandboxes, run.processes
 
 
 async def _bash(sandbox, command: str) -> dict:
@@ -78,20 +82,19 @@ def test_a_workers_shell_writes_its_own_folder_and_not_its_peers(host, tmp_path)
     from auto_research.sandbox.workspace import agent_dir
 
     run_id = "l1c-shells"
-    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
     own, peer = agent_dir(run_id, "analyst_worker_0"), agent_dir(run_id, "analyst_worker_1")
-    (peer / "notes.txt").write_text("peer's\n")
 
     async def go():
-        await processes.start()
+        workers, sandboxes, processes = await _wired(host, tmp_path, run_id)
         try:
-            return [await _bash(sandboxes[0], command) for command in (
+            (peer / "notes.txt").write_text("peer's\n")
+            return processes, [await _bash(sandboxes[0], command) for command in (
                 f"touch {own}/mine && echo ok", f"cat {peer}/notes.txt", f"touch {peer}/planted",
                 f"mv {peer} {own}/moved")]
         finally:
             await processes.shutdown()
 
-    mine, read, planted, moved = asyncio.run(go())
+    processes, (mine, read, planted, moved) = asyncio.run(go())
     assert mine["exit_code"] == 0 and (own / "mine").exists(), mine
     assert read["exit_code"] == 0 and read["stdout"] == "peer's\n", read
     assert planted["exit_code"] != 0 and not (peer / "planted").exists(), planted
@@ -105,18 +108,19 @@ def test_a_units_tmp_is_shared_by_its_shell_and_opener_its_own_and_fresh_at_its_
     unit; the peer's /tmp is another; what an earlier start left is gone; the run's end removes it.
     (That a call's input then names ``/tmp/...`` comes with L1d, which hashes inputs through the
     opener.)"""
-    from auto_research.graph.runtime import unit_tmp
+    from auto_research.units.wiring import unit_tmp
 
     run_id = "l1c-tmp"
     stale = unit_tmp(run_id, "analyst_worker_0") / "left-by-an-earlier-start"
     stale.write_text("old\n")
-    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
-    assert not stale.exists(), "the unit's /tmp was not made fresh at its start"
     tmps = [unit_tmp(run_id, f"analyst_worker_{i}") for i in range(2)]
+    workers = []
 
     async def go():
-        await processes.start()
+        wired, sandboxes, processes = await _wired(host, tmp_path, run_id)
+        workers.extend(wired)
         try:
+            assert not stale.exists(), "the unit's /tmp was not made fresh at its start"
             wrote = await _bash(sandboxes[0], "echo from-the-shell > /tmp/f29.txt && echo ok")
             with workers[0].opener.open("/tmp/f29.txt") as handle:
                 seen = handle.read()
@@ -138,10 +142,9 @@ def test_a_units_repl_and_shell_share_its_tmp_and_a_restart_keeps_it(host, tmp_p
     """The REPL writes the unit's /tmp, the shell reads it; a REPL restart (a failure, an environment
     change, a commit) leaves it as it was: only the unit's start makes it fresh."""
     run_id = "l1c-repl"
-    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
 
     async def go():
-        await processes.start()
+        workers, sandboxes, processes = await _wired(host, tmp_path, run_id)
         try:
             wrote = await sandboxes[0].call_tool("tmpprobe", "write", {"text": "from the repl"})
             seen = await _bash(sandboxes[0], "cat /tmp/from_the_repl.txt")
@@ -169,20 +172,24 @@ def _children() -> set[int]:
 @pytest.mark.slow
 def test_a_cancelled_teardown_still_ends_every_shell_and_opener_and_removes_every_tmp(host, tmp_path):
     """A stop's bounded step (or an outer cancel) that cuts ``UnitProcesses.shutdown`` short still
-    closes every shell and every opener and removes each unit's /tmp; the openers and /tmps come from
-    ``attach_worker_runtime`` alone (no ``adopt``)."""
-    from auto_research.graph.runtime import unit_tmp
+    closes every shell and every opener and removes each unit's /tmp, each handed to the processes by
+    ``wire_unit``."""
+    from auto_research.units.wiring import unit_tmp
 
     before = _children()
     run_id = "l1c-cancel"
-    workers, sandboxes, processes = _wired(host, tmp_path, run_id)
     tmps = [unit_tmp(run_id, f"analyst_worker_{i}") for i in range(2)]
-    assert {id(w.opener) for w in workers} <= {id(o) for o in processes.openers}
-    assert set(tmps) <= set(processes.tmps)
+    workers = []
 
     async def go():
-        await processes.start()
-        processes.start_openers()
+        wired, sandboxes, processes = await _wired(host, tmp_path, run_id)
+        workers.extend(wired)
+        assert {id(w.opener) for w in workers} <= {id(o) for o in processes.openers}
+        assert set(tmps) <= set(processes.tmps)
+        for worker in workers:  # every unit started: its opener and its shell (each lazy, R2g)
+            worker.opener.start()
+            await processes.start(worker.agent_key)
+        assert all(processes.started(w.agent_key) for w in workers)
         started = _children() - before
         assert started and all(w.opener.is_alive for w in workers)
         with pytest.raises((TimeoutError, asyncio.CancelledError)):
@@ -204,13 +211,13 @@ def test_the_reviewers_reach_roots_are_made_before_its_opener_and_its_tmp_is_its
     and removed at its close, so an opener never started leaves nothing."""
     from auto_research import env as app_env
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.graph.runtime import attach_reviewer_runtime
+    from auto_research.units.wiring import RunContext, wire_unit
     from tests.seats import NoCallModel
 
     papers = tmp_path / "papers-not-yet"
     monkeypatch.setattr(app_env, "papers_dir", lambda: papers)
     reviewer = ReviewerAgent(model=NoCallModel())
-    attach_reviewer_runtime(reviewer, run_id="l1c-roots", toolkit_root=tmp_path)
+    asyncio.run(wire_unit(reviewer, "reviewer", RunContext(run_id="l1c-roots")))
     assert papers.is_dir(), "the papers folder was not made before the reviewer's opener"
     assert str(papers.resolve()) in reviewer.opener.roots
     assert reviewer.opener.owns_tmp and not Path(reviewer.opener.policy.tmp).exists()

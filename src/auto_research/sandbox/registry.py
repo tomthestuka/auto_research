@@ -544,7 +544,7 @@ def check_toolkit_manifests(root: Path | None = None) -> None:
     """
     disabled: list[str] = []
     if root is None:
-        from auto_research.graph.runtime import load_orchestration_config
+        from auto_research.config_paths import load_orchestration_config
         from auto_research.toolkit_contract import toolkits
 
         source: Any = toolkits()

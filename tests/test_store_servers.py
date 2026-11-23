@@ -428,6 +428,7 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     names it declares, and a run that bound it anyway issues no unit a key silently."""
     from auto_research.graph import runtime
     from auto_research.store.keys import RunKeys
+    from auto_research.units.wiring import issue_unit_keys
     from auto_research.units.definitions import DefinitionError, definition_of
 
     # The lead's definition names the toolkit its coding pipeline authors into, which resolves against
@@ -445,7 +446,8 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     runtime.bind_run_stores(config, "run-nodefault")
     try:
         with pytest.raises(RuntimeError, match="include no store 'db', which analyst_lead's definition"):
-            asyncio.run(runtime.issue_unit_keys(RunKeys("run-nodefault"), {"analyst_lead": lead}, None))
+            asyncio.run(issue_unit_keys(RunKeys("run-nodefault"), {"analyst_lead": lead}, None,
+                                        stores=runtime.bound_stores()))
         # The launch refuses the same configuration earlier, at the definitions (unit_definitions).
         with pytest.raises(DefinitionError, match=r"reach\.stores: unknown name 'db' \(known: other\)"):
             definition_of("analyst_lead")

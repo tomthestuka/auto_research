@@ -1,6 +1,6 @@
 """Reaches and openers for a REPL, a shell server or a provider a test starts on its own, outside any unit.
 
-``PersistentSandbox`` and ``graph.runtime._builtin_server_config`` take a reach (``units.Reach``) and
+``PersistentSandbox`` and ``units.wiring._builtin_server_config`` take a reach (``units.Reach``) and
 have no default, so no caller gets a jail it did not name (step 3, L1c). A test of the process itself
 names the smallest one: its own folder written, nothing else read (the toolkit and the environment
 are bound by the process whatever the reach)."""

@@ -25,8 +25,9 @@ class WorkerLike(Protocol):
         task: AnalysisTask,
         *,
         peer_reports: Sequence[AnalystReport] = (),
+        key: str | None = None,
     ) -> AnalystReport:
-        """Produce or revise one analysis report."""
+        """Produce or revise one analysis report (``key``: the turn's key, step 5 R2f)."""
 
 
 class LeadLike(Protocol):
@@ -51,6 +52,7 @@ class LeadLike(Protocol):
         direct_branch: str | None = None,
         colead: Any | None = None,
         human_handler: Any | None = None,
+        key: str | None = None,
     ) -> Any:
         """Run one cycle and return its :class:`~auto_research.agents.react.LeadCycleOutcome`.
 
@@ -69,19 +71,94 @@ class ConsensusStrategy(Protocol):
         workers: Sequence[WorkerLike],
         lead: LeadLike,
         task: AnalysisTask,
+        *,
+        step: int | None = None,
+        credits: AuthorCredits | None = None,
     ) -> AnalystReport:
-        """Run consensus and return a final report."""
+        """Run consensus and return a final report (``step``: the graph's step, keying the pass's
+        turns; ``credits``: the run's author credits, charged by the pass; step 5 R2f)."""
 
 
 @dataclass
-class _AuthorCredits:
-    """How many authoring credits this analysis has already spent (N11).
+class AuthorCredits:
+    """How many authoring credits the run's analysis has already spent (N11: never refilled).
 
-    A mutable holder, because :class:`DebateToConverge` is frozen and the count has to survive
-    every re-entry of ``run()`` that a reviewer send-back causes.
+    A mutable holder, because :class:`DebateToConverge` is frozen. In a run the graph holds the
+    count (``ResearchState.author_credits_spent``, step 5 R2f) and hands each pass a holder seeded
+    from it; a caller outside the graph uses the strategy's own, which survives every re-entry of
+    ``run()`` that a reviewer send-back causes.
     """
 
     spent: int = 0
+
+
+class ResumeDiverged(RuntimeError):
+    """A resumed pass asked a unit for a turn under a key it never ran while it ran a later key of the
+    same pass: the re-execution took another path than the run it resumes (design R1, the
+    orchestration row; Temporal's non-determinism rule). The resume is refused."""
+
+
+@dataclass
+class _Pass:
+    """One analysis pass in progress (one ``run()``): its graph step (``None`` outside the graph:
+    no keys), the credits it charges, its worker rounds (each a key segment ``r<w>``) and lead cycles
+    (``lead/<n>``), each worker's tool results of the latest round (the peers' summary), and the keys
+    it issued (the divergence check)."""
+
+    step: int | None
+    credits: AuthorCredits
+    results: list[list[ToolResult]]
+    round: int = -1
+    cycles: int = 0
+    issued: set[str] = field(default_factory=set)
+
+    def worker_key(self, worker: Any, index: int, phase: str) -> str | None:
+        return None if self.step is None else f"analysis@{self.step}/r{self.round}/{_key_of(worker, index)}/{phase}"
+
+    def lead_key(self) -> str | None:
+        return None if self.step is None else f"analysis@{self.step}/lead/{self.cycles}"
+
+    def notice_id(self) -> str | None:
+        return None if self.step is None else f"notice/{self.step}/{self.round}"
+
+    def _ran(self, unit: Any) -> list[str]:
+        """The keys of this pass ``unit`` holds a turn of (its record, ``Unit.turns``), in order."""
+        turns = getattr(unit, "turns", None)
+        if self.step is None or not isinstance(turns, Mapping):
+            return []
+        prefix = f"analysis@{self.step}/"
+        return list(dict.fromkeys(r.key for r in turns.values()
+                                  if isinstance(getattr(r, "key", None), str) and r.key.startswith(prefix)))
+
+    async def issue(self, unit: Any, key: str | None, monitor: Any) -> None:
+        """Refuse a key ``unit`` never ran while it ran a key of this pass the pass has not re-issued
+        yet (:meth:`_diverged`); else note it issued."""
+        if key is None:
+            return
+        ran = self._ran(unit)
+        ahead = [k for k in ran if k not in self.issued]
+        if key not in ran and ahead:
+            await self._diverged(unit, monitor, ahead, key=key)
+        self.issued.add(key)
+
+    async def close(self, units: Sequence[Any], monitor: Any) -> None:
+        """At the pass's end: a key of this pass a unit ran and the pass never re-issued means the
+        re-execution took another path (:meth:`_diverged`), never a turn silently left behind."""
+        for unit in units:
+            left = [k for k in self._ran(unit) if k not in self.issued]
+            if left:
+                await self._diverged(unit, monitor, left)
+
+    async def _diverged(self, unit: Any, monitor: Any, ran: list[str], *, key: str | None = None) -> None:
+        """Record ``orch.resume.diverged {key, ran}`` and raise :class:`ResumeDiverged`."""
+        name = getattr(unit, "agent_key", None) or "unit"
+        what = (f"{name} was asked for {key}, which it never ran, while it ran {', '.join(ran)}" if key
+                else f"the pass ended without re-reaching what {name} ran: {', '.join(ran)}")
+        if monitor is not None:
+            await monitor.record("orchestration", "orch.resume.diverged", level=1,
+                                 summary=f"Resume refused: {what}", actor=getattr(unit, "agent_key", None),
+                                 data={"key": key, "ran": ran})
+        raise ResumeDiverged(f"the resumed pass diverged ({what}); the run took another path and cannot resume")
 
 
 @dataclass(frozen=True)
@@ -109,9 +186,11 @@ class DebateToConverge:
     # `run()` is re-entered on every reviewer send-back — so a send-back silently refilled it and
     # the real ceiling was `max_iterations x tool_author_cap` (36, not 12). Human ruling
     # 2026-09-09: per-analysis, never refilled. The strategy is built once per run
-    # (`graph/builder.py`, `graph/runtime.py`) and the node closes over it, so instance state is
-    # the right home — and it is a mutable holder because the strategy itself is frozen.
-    _credits: _AuthorCredits = field(default_factory=_AuthorCredits)
+    # (`graph/builder.py`, `graph/runtime.py`) and the node closes over it. In a run the graph's
+    # state holds the count and hands `run()` a holder of its own (`credits=`, step 5 R2f, so a
+    # resume folds it back); this one serves a caller outside the graph. A mutable holder because the
+    # strategy itself is frozen.
+    _credits: AuthorCredits = field(default_factory=AuthorCredits)
     toolkit_root: Path | None = None
     worktree_base: Path | None = None
     direct_branch: str | None = None  # runtime authoring branch (e.g. "ai"); None ⇒ worktree mode
@@ -126,6 +205,9 @@ class DebateToConverge:
         workers: Sequence[WorkerLike],
         lead: LeadLike,
         task: AnalysisTask,
+        *,
+        step: int | None = None,
+        credits: AuthorCredits | None = None,
     ) -> AnalystReport:
         """Run worker debate until the lead files a report, authoring tools as needed.
 
@@ -144,6 +226,12 @@ class DebateToConverge:
         ``tool_author_cap``, which does not consume debate rounds. The rerun is driven by the
         **commit count** as well as by the brief: a report filed while a chain had committed tools
         still needs those tools callable before any report is final.
+
+        ``step`` (the graph's step of this pass, step 5 R2f): every unit turn of the pass carries a
+        key, ``analysis@<step>/r<w>/<worker>/<phase>`` (``w`` the pass's worker round) and
+        ``analysis@<step>/lead/<n>``, and the lead's notice the id ``notice/<step>/<w>``, so a pass
+        re-executed on a resume re-spends no finished turn; it reads only what each call returned.
+        ``credits``: the holder the pass charges (the graph's count); default the strategy's own.
         """
 
         if not workers:
@@ -163,7 +251,9 @@ class DebateToConverge:
         # What ended each worker that filed nothing in the latest worker round (its cause, for the
         # lead's notice); refilled by every round, local to this analysis.
         failures: dict[str, UnitTurnFailed] = {}
-        reports = await self._initial_reports(workers, task, failures=failures)
+        pass_ = _Pass(step=step, credits=credits if credits is not None else self._credits,
+                      results=[[] for _ in workers])
+        reports = await self._initial_reports(workers, task, failures=failures, pass_=pass_)
 
         debate_round = 0
         # The worker round the lead was last told about: each worker round makes a new reports
@@ -177,7 +267,7 @@ class DebateToConverge:
             try:
                 outcome = await self.lead_cycle(
                     lead, workers, reports, task, debate_round=debate_round, failures=failures,
-                    notify=reports is not told,
+                    notify=reports is not told, pass_=pass_,
                 )
             except UnitTurnFailed:
                 # The lead's turn ended on a failed model call (A4b): the pass returns to the
@@ -197,6 +287,7 @@ class DebateToConverge:
                             f"{reload_exc!r}",
                             data={"error": repr(reload_exc)},
                         )
+                await pass_.close([*workers, lead], self.monitor)  # the pass ends here
                 raise
             told = reports
             author_budget = outcome.author_budget
@@ -235,7 +326,7 @@ class DebateToConverge:
                 # Terminates: each pass here needs ≥1 commit and every commit spends an author
                 # credit, so `tool_author_cap` bounds how often this branch can be taken.
                 reports, task = await self._resume_after_authoring(
-                    workers, task, outcome, reports, failures=failures
+                    workers, task, outcome, reports, failures=failures, pass_=pass_
                 )
                 continue
 
@@ -254,7 +345,7 @@ class DebateToConverge:
                 )
                 task = _augment_with_probe(task, outcome.report)
                 reports = await self._revision_round(workers, task, reports, debate_round,
-                                                     failures=failures)
+                                                     failures=failures, pass_=pass_)
                 continue
 
             if outcome.report is None:
@@ -277,14 +368,16 @@ class DebateToConverge:
                     "filed": outcome.filed,
                 },
             )
+            await pass_.close([*workers, lead], self.monitor)
             return outcome.report
 
-    def author_budget(self) -> int:
+    def author_budget(self, credits: AuthorCredits | None = None) -> int:
         """The author credits this analysis has left: none without a toolkit, else the cap minus what
-        earlier cycles of this analysis already spent (never refilled on re-entry, N11)."""
+        earlier cycles of this analysis already spent (never refilled on re-entry, N11); ``credits``
+        the holder counted (default the strategy's own)."""
         if self.toolkit_root is None:
             return 0
-        return max(0, self.tool_author_cap - self._credits.spent)
+        return max(0, self.tool_author_cap - (credits if credits is not None else self._credits).spent)
 
     async def lead_cycle(
         self,
@@ -296,6 +389,7 @@ class DebateToConverge:
         debate_round: int,
         failures: Mapping[str, BaseException] | None = None,
         notify: bool = True,
+        pass_: _Pass | None = None,
     ) -> Any:
         """One cycle of the lead on the reports of the workers that filed (D1), aligned with
         ``workers``. With ``notify`` (once per worker round) the lead is first told which workers
@@ -303,16 +397,24 @@ class DebateToConverge:
         rounds the cap still allows after this one (what ``rework`` is measured against), the author
         credits left (:meth:`author_budget`) and the coding pipeline's target; the credits it spent
         are charged to this analysis, whether it filed or failed (C3b; per analysis, never
-        refilled, N11)."""
+        refilled, N11). ``pass_`` (inside :meth:`run`): the pass's credits, the cycle's key and the
+        notice's id."""
+        credits = pass_.credits if pass_ is not None else self._credits
         if notify:
-            await self._notify_lead(lead, workers, reports, failures)
+            await self._notify_lead(lead, workers, reports, failures,
+                                    msg_id=pass_.notice_id() if pass_ is not None else None)
         task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
-        budget = self.author_budget()
+        budget = self.author_budget(credits)
         sources, filed = _filed(workers, reports)
+        key = pass_.lead_key() if pass_ is not None else None
+        if pass_ is not None:
+            await pass_.issue(lead, key, self.monitor)
+            pass_.cycles += 1
         try:
             outcome = await lead.run_cycle(
                 task,
                 filed,
+                key=key,
                 sources=sources,
                 # Rounds the cap still allows AFTER this cycle — what a rework report is measured
                 # against, so the lead's turn_end validator refuses rework with the cap named.
@@ -329,9 +431,9 @@ class DebateToConverge:
         except UnitTurnFailed as exc:
             spent = getattr(exc, "cycle_outcome", None)
             if spent is not None:
-                self._credits.spent += max(0, budget - spent.author_budget)
+                credits.spent += max(0, budget - spent.author_budget)
             raise
-        self._credits.spent += max(0, budget - outcome.author_budget)
+        credits.spent += max(0, budget - outcome.author_budget)
         return outcome
 
     def revision_task(
@@ -355,6 +457,7 @@ class DebateToConverge:
         reports_unchanged: list[AnalystReport | None],
         *,
         failures: dict[str, UnitTurnFailed] | None = None,
+        pass_: _Pass | None = None,
     ) -> tuple[list[AnalystReport | None], AnalysisTask]:
         """Rerun the workers once on whatever the chain committed (A8/A11).
 
@@ -404,7 +507,7 @@ class DebateToConverge:
             # worker round ran and tells the lead nothing twice.
             return reports_unchanged, task
         reports = await self._initial_reports(workers, task, phase="rerun", failures=failures,
-                                              authored=notes)
+                                              authored=notes, pass_=pass_)
         return reports, task
 
     async def _reload_toolkit(self, workers: Sequence[WorkerLike]) -> None:
@@ -478,6 +581,7 @@ class DebateToConverge:
         debate_round: int,
         *,
         failures: dict[str, UnitTurnFailed] | None = None,
+        pass_: _Pass | None = None,
     ) -> list[AnalystReport | None]:
         """One debate round: every worker revises with its peers' filed reports in view.
 
@@ -486,14 +590,16 @@ class DebateToConverge:
         revised: list[AnalystReport | None] = []
         if failures is not None:
             failures.clear()
+        pass_ = pass_ or _Pass(step=None, credits=self._credits, results=_tool_results(workers))
+        pass_.round += 1
         # Every worker sees its peers' results of the SAME round — the one their reports came
-        # from — so the snapshot is taken before any worker of this round runs.
-        last_round = _tool_results(workers)
+        # from: the results each call of that round returned with (`_run_worker`).
+        last_round = list(pass_.results)
         for index, worker in enumerate(workers):
             revision, peer_reports = self.revision_task(workers, task, index, reports, last_round)
             report = await self._run_worker(
                 worker, index, revision, debate_round, peer_reports=peer_reports, phase="revision",
-                failures=failures,
+                failures=failures, pass_=pass_,
             )
             revised.append(report)
             if report is None:
@@ -512,6 +618,7 @@ class DebateToConverge:
         self, workers: Sequence[WorkerLike], task: AnalysisTask, *, phase: str = "initial",
         failures: dict[str, UnitTurnFailed] | None = None,
         authored: Sequence[tuple[Any, Any]] = (),
+        pass_: _Pass | None = None,
     ) -> list[AnalystReport | None]:
         """Each worker produces an initial report via its own tool loop.
 
@@ -523,7 +630,9 @@ class DebateToConverge:
         reports: list[AnalystReport | None] = []
         if failures is not None:
             failures.clear()
-        last_round = _tool_results(workers)
+        pass_ = pass_ or _Pass(step=None, credits=self._credits, results=_tool_results(workers))
+        pass_.round += 1
+        last_round = list(pass_.results)
         for index, worker in enumerate(workers):
             # A rerun sees what its peers' tools returned in the round before; a first round has
             # no peers' round to see.
@@ -535,7 +644,7 @@ class DebateToConverge:
                 for spec, result in authored:
                     worker_task = _augment_with_authored_tool(worker_task, spec, result)
             report = await self._run_worker(worker, index, worker_task, 0, phase=phase,
-                                            failures=failures)
+                                            failures=failures, pass_=pass_)
             reports.append(report)
             if report is None:
                 continue
@@ -559,6 +668,7 @@ class DebateToConverge:
         peer_reports: Sequence[AnalystReport] | None = None,
         phase: str = "initial",
         failures: dict[str, UnitTurnFailed] | None = None,
+        pass_: _Pass | None = None,
     ) -> AnalystReport | None:
         """One worker's turn, or ``None`` when its recorded failure ended it unfiled (D1, A4, A2).
 
@@ -567,11 +677,23 @@ class DebateToConverge:
         (``analyst_worker.<action>.harness_fault``), each already in the ledger. The failure is put
         in ``failures`` under the worker's key, for the lead's notice. ``ReactBudgetExhausted`` and
         every other exception propagate unchanged.
+
+        With ``pass_`` the turn carries its key and the tool results it returned with are kept as
+        this round's (``pass_.results``; a turn answered from its record returns its recorded ones,
+        step 5 R2d; a turn that filed nothing returned none).
         """
+        key = pass_.worker_key(worker, index, phase) if pass_ is not None else None
+        if pass_ is not None:
+            await pass_.issue(worker, key, self.monitor)
+            pass_.results[index] = []
         try:
             if peer_reports is None:
-                return await worker.analyze(task)
-            return await worker.analyze(task, peer_reports=peer_reports)
+                report = await worker.analyze(task, key=key)
+            else:
+                report = await worker.analyze(task, peer_reports=peer_reports, key=key)
+            if pass_ is not None:
+                pass_.results[index] = list(getattr(worker, "last_tool_results", None) or [])
+            return report
         except UnitTurnFailed as exc:
             key = getattr(worker, "agent_key", None) or f"analyst_worker_{index}"
             if failures is not None:  # what ended it, for the lead's notice (`_notify_lead`)
@@ -604,13 +726,16 @@ class DebateToConverge:
         workers: Sequence[WorkerLike],
         reports: Sequence[AnalystReport | None],
         failures: Mapping[str, BaseException] | None = None,
+        *,
+        msg_id: str | None = None,
     ) -> None:
         """Tell the lead, through its inbox, which workers filed nothing this round (D1), and what
         ended each (``failures``, by worker key). A worker whose harness fault the unit itself
         already told the lead of (``HarnessFault.told``) is left out.
 
         A runtime notice (kind ``notice``): navigation, never a receipt. Delivered at the first
-        boundary of the lead's next loop. No-op when every worker filed.
+        boundary of the lead's next loop. No-op when every worker filed. ``msg_id``: the put's
+        deterministic id (``notice/<step>/<w>``), so a pass re-executed on a resume puts it once.
         """
         keys = _source_keys(workers)
         missing = [key for key, report in zip(keys, reports) if report is None]
@@ -642,7 +767,7 @@ class DebateToConverge:
             f"cycle come from: {', '.join(filed) if filed else 'no worker'}. Weigh the analysis "
             "as one with these workers missing."
         )
-        control.add_steer(lead_key, text, sender="runtime", kind="notice")
+        control.add_steer(lead_key, text, sender="runtime", kind="notice", msg_id=msg_id)
         await _record(
             self.monitor,
             "analyst.lead.notice",
@@ -763,13 +888,18 @@ def _augment_with_probe(task: AnalysisTask, verdict: Any) -> AnalysisTask:
     return task.model_copy(update={"instructions": new_instructions})
 
 
+def _key_of(worker: Any, index: int) -> str:
+    """One worker's source key (:func:`_source_keys`)."""
+    return getattr(worker, "agent_key", None) or f"analyst_worker_{index}"
+
+
 def _source_keys(workers: Sequence[Any]) -> list[str]:
     """Stable per-worker catalog source keys (V-4), aligned to the reports list by index.
 
     Uses each worker's ``agent_key`` (its working-folder name, set by runtime), falling back to a
     positional ``analyst_worker_<i>`` so a caller-supplied fake still keys cleanly.
     """
-    return [getattr(w, "agent_key", None) or f"analyst_worker_{i}" for i, w in enumerate(workers)]
+    return [_key_of(w, i) for i, w in enumerate(workers)]
 
 
 def _peers_for(reports: Sequence[AnalystReport | None], index: int) -> list[AnalystReport]:

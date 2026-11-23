@@ -131,8 +131,8 @@ carried by **reference** (`FigureRef`), never embedded
   bibliography field: references derive from the cited receipts' `title` + `ids`.
 
 - `UnitDefinition` (`unit.py`, not a message: configuration) is frozen, `extra="forbid"`, every field
-  required but `source`, so a definition naming a spawn grant or environments (step 5) is refused, and
-  so is a reach naming network.
+  required but `source`; step 5 (user rulings 2026-11-22) adds `grant` and the reach's `network` and
+  `environments`, each required (a field nobody names is refused, not defaulted).
   It checks shape only; every name it holds is resolved by `units.definitions.load_definitions`.
 
 ## Dependencies
@@ -328,14 +328,22 @@ carried by **reference** (`FigureRef`), never embedded
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
 - `UnitDefinition(name, source: str | None = None, model, prompt, report, validators: tuple[str, ...] (≥1), tool_sets:
   tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: str | None (a `toolkits:` name, `NAME_PATTERN`),
-  caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
+  grant: Grant | None, caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
   `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
-  part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits` requires `execution`. Field meanings
+  part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits`, and a
+  non-empty `reach.environments` or `all`, require `execution`. Field meanings
   and the roles each one separates: `units/DOCS.md`.
 - `UnitCaps(react_loop: str)` — the `orchestration.yaml` key holding the unit's tool budget.
 - `ReachSpec(read: tuple[str, ...], write: tuple[str, ...], stores: tuple[(str, "reader" | "producer"), ...]
-  (≤ 1 entry))` — frozen, `extra="forbid"`, every field required: the places the unit reads and writes
-  (names resolved per instance by `units.reach`) and the store role it holds in the one store it names.
+  (≤ 1 entry), network: bool (strict), environments: tuple[str, ...] | "all")` — frozen,
+  `extra="forbid"`, every field required: the places the unit reads and writes (names resolved per
+  instance by `units.reach`), the store role it holds in the one store it names, whether its REPL and
+  shell reach the network, and the environments it may use besides its default one (names as
+  `list_env` shows them, `ENVIRONMENT_PATTERN`; `all`: every one its catalogue lists, never inside a
+  list; `[]`: its default one only).
+- `Grant(children: tuple[str, ...] (≥ 1, each `NAME_PATTERN`), max_agents: int | None (≥ 1, strict),
+  max_depth: int | None (≥ 1, strict))` — frozen, `extra="forbid"`: the definitions a unit may spawn
+  and lower run-wide caps for the spawns it and its descendants make (`units.run.Run` enforces them).
   `stores` is written as a mapping (`{db: reader}`), held as pairs so the definition stays hashable,
   dumped as a mapping, and described as an object in the JSON Schema.
 
@@ -363,3 +371,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   the package.
 - 2026-11-22 — Step 3 L1g-b: `UnitDefinition.coding_pipeline` is the toolkit the unit's coding pipeline
   authors into (`str | None`, kind B's target, ruling 2026-11-22), replacing the bool.
+- 2026-11-22 — Step 5 row G1: `ReachSpec.network` and `ReachSpec.environments` (user rulings 2026-11-22:
+  role config items on the reach), `Grant` and `UnitDefinition.grant` (any unit may spawn any unit),
+  `ENVIRONMENT_PATTERN`; a non-empty `environments` requires `execution`.

@@ -45,10 +45,10 @@ def _run(tmp_path, connector):
     class Never:
         last_receipts: dict = {}
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             raise AssertionError("never routed to")
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     return asyncio.run(asyncio.wait_for(run_research(
@@ -91,10 +91,10 @@ def test_a_run_that_fails_still_closes_its_connector(tmp_path, monkeypatch):
     class Never:
         last_receipts: dict = {}
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             raise AssertionError("never routed to")
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     connector = _Connector()

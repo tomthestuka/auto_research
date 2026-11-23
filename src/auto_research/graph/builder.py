@@ -11,6 +11,8 @@ from langgraph.graph import END, START, StateGraph
 
 from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.consensus import ConsensusStrategy, DebateToConverge, LeadLike, WorkerLike
+from auto_research.consensus.strategy import AuthorCredits
+from auto_research.graph.position import Position
 from auto_research.graph.state import ResearchState
 from auto_research.harness.loop import safe_repr, safe_str
 from auto_research.monitor import RunMonitor
@@ -41,6 +43,7 @@ class IOAgentLike(Protocol):
         request: ResearchRequest,
         *,
         follow_up: str | None = None,
+        key: str | None = None,
     ) -> LiteratureReport:
         """Research the literature for ``request`` and return the report it filed."""
 
@@ -63,6 +66,7 @@ class ReviewerLike(Protocol):
         human_attended: bool = False,
         render: Any | None = None,
         failure: str | None = None,
+        key: str | None = None,
     ) -> ReviewerReport:
         """Run one reviewer turn and return the report it filed through ``turn_end``.
 
@@ -154,8 +158,8 @@ def build_graph(
     run_id: str | None = None,
     receipts: ReceiptStore | None = None,
     report_formats: list[str] | None = None,
-    checkpointer: Any | None = None,
     human_handler: Any | None = None,
+    position: Position | None = None,
 ) -> Any:
     """Compile the research graph: the reviewer is the sole I/O (human 2026-09-25).
 
@@ -168,6 +172,14 @@ def build_graph(
     The librarian and analysis edges are each capped at ``max_iterations`` passes per run; the
     reviewer's ``turn_end`` refuses an assignment past its cap. The human is an edge endpoint, not
     a unit: the human node runs no model, so resuming re-sends the report and waits again.
+
+    No checkpointer (step 5 R2f): each node writes its position on the run's ledger
+    (``position``, ``graph.position``) and the graph is entered at ``state["resume_at"]`` when a
+    resume gives one (the node :func:`graph.position.replay` names), else at the reviewer. Every unit
+    call inside a node carries a key built from the node's step (``review@<step>``,
+    ``literature@<step>``, the debate's ``analysis@<step>/…``), so a node re-run on a resume re-spends
+    no turn that finished: ``review``, ``research`` and the strategy's ``run`` take ``key=`` /
+    ``step=, credits=`` (the protocols below).
     """
 
     if max_iterations < 1:
@@ -185,6 +197,7 @@ def build_graph(
     )
     _run_id = run_id or uuid.uuid4().hex
     _report_formats: list[str] = report_formats if report_formats is not None else ["jsonl", "tex"]
+    _position = position if position is not None else Position(monitor)
 
     async def review_node(state: ResearchState) -> dict[str, Any]:
         """One reviewer turn; a report to the human is rendered inside its own ``turn_end``.
@@ -206,7 +219,7 @@ def build_graph(
             actor="reviewer",
             data={"arrived": arrived, "budgets": budgets},
         )
-        verdict = await reviewer.review(state["request"], **arguments)
+        verdict = await reviewer.review(state["request"], **arguments, key=f"review@{_position.current}")
         await _record(
             monitor,
             "reviewer.review.verdict",
@@ -245,19 +258,6 @@ def build_graph(
                 )
         return update
 
-    def after_review(state: ResearchState) -> str:
-        verdict = _latest_verdict(state)
-        target = verdict.assign_to if verdict is not None else None
-        # `turn_end` refuses a report with no assignee or one past its cap, so reaching either
-        # here is a harness defect, raised rather than routed somewhere the reviewer did not name.
-        if target == "librarian" and state.get("lit_iterations", 0) < max_iterations:
-            return "literature"
-        if target == "analysts" and state.get("analysis_iterations", 0) < max_iterations:
-            return "analysis"
-        if target == "human":
-            return "finalize_run"
-        raise RuntimeError(f"the reviewer's filed report cannot be routed (assign_to={target!r})")
-
     async def literature_node(state: ResearchState) -> dict[str, Any]:
         await _record(
             monitor,
@@ -270,7 +270,8 @@ def build_graph(
             },
         )
         try:
-            report = await io_agent.research(state["request"], **literature_arguments(state))
+            report = await io_agent.research(state["request"], **literature_arguments(state),
+                                             key=f"literature@{_position.current}")
         except UnitTurnFailed as exc:
             return await _failed_pass(
                 monitor, exc, team="librarian",
@@ -309,16 +310,21 @@ def build_graph(
                 "task": task,
             },
         )
+        # The run's author credits are the state's (N11, never refilled; step 5 R2f): what the
+        # ended passes spent, folded back on a resume; this pass charges its own and returns the sum.
+        credits = AuthorCredits(spent=state.get("author_credits_spent", 0))
         try:
-            report = await consensus_strategy.run(workers, lead, task)
+            report = await consensus_strategy.run(workers, lead, task, step=_position.current,
+                                                  credits=credits)
         except UnitTurnFailed as exc:
             # A worker's failure is contained inside the debate (D1); what reaches here is the
             # lead's, the one unit that files the analysis.
-            return await _failed_pass(
+            failed = await _failed_pass(
                 monitor, exc, team="analysts",
                 counter="analysis_iterations", passes=state.get("analysis_iterations", 0),
                 recipient=getattr(reviewer, "agent_key", None) or "reviewer",
             )
+            return {**failed, "author_credits_spent": credits.spent}
         await _record(
             monitor,
             "analyst.analysis.report",
@@ -331,6 +337,7 @@ def build_graph(
             "analysis_iterations": state.get("analysis_iterations", 0) + 1,
             "arrived": "analysts",
             "pass_failure": None,
+            "author_credits_spent": credits.spent,
         }
 
     async def finalize_run_node(state: ResearchState) -> dict[str, Any]:
@@ -420,10 +427,6 @@ def build_graph(
         )
         return result
 
-    def route_after_finalize(state: ResearchState) -> str:
-        # report_formats=[] writes no report files; the human still receives the report's text.
-        return "compose_report" if _report_formats else "human"
-
     async def human_node(state: ResearchState) -> dict[str, Any]:
         """Send the published report to the human and bring the reply back to the reviewer.
 
@@ -512,38 +515,61 @@ def build_graph(
             "arrived": "human",
         }
 
-    def route_after_human(state: ResearchState) -> str:
-        return "review" if state.get("arrived") == "human" else END
-
+    bodies = {
+        "review": review_node, "literature": literature_node, "analysis": analysis_node,
+        "finalize_run": finalize_run_node, "compose_report": compose_report_node, "human": human_node,
+    }
     builder = StateGraph(ResearchState)
-    builder.add_node("review", review_node)
-    builder.add_node("literature", literature_node)
-    builder.add_node("analysis", analysis_node)
-    builder.add_node("finalize_run", finalize_run_node)
-    builder.add_node("compose_report", compose_report_node)
-    builder.add_node("human", human_node)
+    for name, body in bodies.items():
+        builder.add_node(name, _position.wrap(name, body))
 
-    # The reviewer is the sole I/O: the run starts at it, and every team's work returns to it.
-    builder.add_edge(START, "review")
-    builder.add_conditional_edges(
-        "review",
-        after_review,
-        {"literature": "literature", "analysis": "analysis", "finalize_run": "finalize_run"},
-    )
-    builder.add_edge("literature", "review")
-    builder.add_edge("analysis", "review")
-    builder.add_conditional_edges(
-        "finalize_run",
-        route_after_finalize,
-        {"compose_report": "compose_report", "human": "human"},
-    )
-    builder.add_edge("compose_report", "human")
-    builder.add_conditional_edges("human", route_after_human, {"review": "review", END: END})
+    # The reviewer is the sole I/O: the run starts at it, and every team's work returns to it. A
+    # resume enters at the node its ledger names (`graph.position.replay`).
+    builder.add_conditional_edges(START, lambda state: state.get("resume_at") or "review",
+                                  {**{name: name for name in bodies}, END: END})
+    for name in bodies:
+        targets = ROUTES[name]
+        builder.add_conditional_edges(
+            name,
+            lambda state, name=name: route(name, state, max_iterations=max_iterations,
+                                           report_formats=_report_formats),
+            {target: target for target in targets},
+        )
+    return builder.compile()
 
-    # A checkpointer (when supplied) makes LangGraph snapshot ResearchState after every node,
-    # keyed by the invocation's thread_id — the basis for durable mid-run resume (§12). None
-    # keeps the Studio/test path (no persistence).
-    return builder.compile(checkpointer=checkpointer)
+
+#: Where each node may go next (:func:`route` chooses).
+ROUTES: dict[str, tuple[str, ...]] = {
+    "review": ("literature", "analysis", "finalize_run"),
+    "literature": ("review",),
+    "analysis": ("review",),
+    "finalize_run": ("compose_report", "human"),
+    "compose_report": ("human",),
+    "human": ("review", END),
+}
+
+
+def route(node: str, state: Mapping[str, Any], *, max_iterations: int, report_formats: Sequence[str]) -> str:
+    """The node the graph goes to after ``node`` on ``state``: the graph's edges, and the node a
+    resume enters after the last node that ended (``graph.position.replay``)."""
+    if node == "review":
+        verdict = _latest_verdict(state)
+        target = verdict.assign_to if verdict is not None else None
+        # `turn_end` refuses a report with no assignee or one past its cap, so reaching either
+        # here is a harness defect, raised rather than routed somewhere the reviewer did not name.
+        if target == "librarian" and state.get("lit_iterations", 0) < max_iterations:
+            return "literature"
+        if target == "analysts" and state.get("analysis_iterations", 0) < max_iterations:
+            return "analysis"
+        if target == "human":
+            return "finalize_run"
+        raise RuntimeError(f"the reviewer's filed report cannot be routed (assign_to={target!r})")
+    if node == "finalize_run":
+        # report_formats=[] writes no report files; the human still receives the report's text.
+        return "compose_report" if report_formats else "human"
+    if node == "human":
+        return "review" if state.get("arrived") == "human" else END
+    return ROUTES[node][0]
 
 
 #: The whole reply that ends the run. Plain text: a chat connector reads `/…` as a command.
@@ -696,7 +722,7 @@ def _account_wide(exc: UnitTurnFailed) -> bool:
     return exc.account_wide
 
 
-def _latest_verdict(state: ResearchState) -> ReviewerReport | None:
+def _latest_verdict(state: Mapping[str, Any]) -> ReviewerReport | None:
     verdicts = state.get("verdicts") or []
     if verdicts:
         return verdicts[-1]

@@ -543,6 +543,7 @@ async def run_loop(
     notices: Notices = Notices(),
     held: Callable[[list], bool] = last_turn_has_unresolved_server_tool,
     call_options: Callable[[], Mapping[str, Any]] | None = None,
+    counters: TurnCounters | None = None,
 ) -> LoopResult:
     """Run one turn's loop over ``messages`` (appended to in place) until it ends.
 
@@ -553,12 +554,16 @@ async def run_loop(
     ``grace_rounds`` (at the ceiling counted in model turns), whose end raises
     :class:`ReactBudgetExhausted`. A terminal tool's accepted call (no ``is_error``) ends the loop
     after its whole batch is appended. ``held`` is the injection hold rule; ``call_options()``
-    returns extra keyword arguments for each model call.
+    returns extra keyword arguments for each model call. ``counters`` continues a turn a run
+    resumed mid-turn (step 5 R2d): its iteration, spent budget and grace window as the ledger
+    recorded them (:func:`replay_counters`), so a crash grants no budget.
     """
     loop = _Loop(model=model, messages=messages, tools=tools, host=host, action=action,
                  turn_id=turn_id, cap=cap, absolute_cap=absolute_cap, grace_rounds=grace_rounds,
                  hooks=list(hooks), session=session if session is not None else {},
                  notices=notices, held=held, call_options=call_options)
+    if counters is not None:
+        counters.apply(loop.ctx, loop.budget)
     return await loop.run()
 
 
@@ -609,6 +614,55 @@ class Budget:
         if self.ceiling_grace_end is not None:
             left.append(self.ceiling_grace_end - ctx.iteration - 1)
         return max(0, min(left)) if left else 0
+
+
+@dataclass(frozen=True)
+class TurnCounters:
+    """A turn's counters as its record left them (step 5 R2d: a run that died mid-turn resumes the
+    turn with them, so a crash grants no budget): the model turns taken (``iteration``), the budget
+    spent, whether a grace window is open, the grace rounds spent in it, and where the ceiling's
+    window closes."""
+
+    iteration: int = 0
+    budget_used: int = 0
+    in_grace: bool = False
+    grace_used: int = 0
+    ceiling_grace_end: int | None = None
+
+    def apply(self, ctx: LoopContext, budget: Budget) -> None:
+        ctx.iteration, ctx.budget_used, ctx.in_grace = self.iteration, self.budget_used, self.in_grace
+        budget.grace_used, budget.ceiling_grace_end = self.grace_used, self.ceiling_grace_end
+
+
+#: One step of a turn's record, oldest first, as :func:`replay_counters` reads it: a model turn
+#: the loop appended (``("model", call names)``; a turn with no call: ``()``), or a grace window
+#: opened at the top of an iteration (``("grace", "budget" | "ceiling", iteration)``).
+CounterStep = tuple
+
+
+def replay_counters(steps: Sequence[CounterStep], *, free: frozenset[str] | set[str],
+                    grace_rounds: int) -> TurnCounters:
+    """The counters the loop held after ``steps`` (its own rules, :class:`Budget`): each model turn
+    it appended is one iteration; one whose calls are not all ``free`` spends a round, of the grace
+    window once one is open, else of the budget; a window opened at the ceiling closes
+    ``grace_rounds`` model turns after the iteration that opened it. The batch of the last model
+    turn counts as run: the resume answers its open calls before the loop goes on."""
+    iteration = budget_used = grace_used = 0
+    in_grace, ceiling_end = False, None
+    for step in steps:
+        if step[0] == "grace":
+            in_grace = True
+            if step[1] == "ceiling" and ceiling_end is None:
+                ceiling_end = int(step[2]) + grace_rounds
+            continue
+        names = step[1]
+        if names and any(name not in free for name in names):
+            if in_grace:
+                grace_used += 1
+            else:
+                budget_used += 1
+        iteration += 1
+    return TurnCounters(iteration, budget_used, in_grace, grace_used, ceiling_end)
 
 
 class TurnRun:

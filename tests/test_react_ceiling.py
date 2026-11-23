@@ -338,7 +338,7 @@ def _seated_pair(tmp_path, adapter, monitor, *, arrives):
     from auto_research.run_control import RunControl
 
     worker = _worker(tmp_path, adapter, monitor, missing_figure=False)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     worker.run_control = control
     router = SeatRouter(control, monitor=monitor)
     router.register(worker.agent_key, worker)
@@ -539,7 +539,7 @@ def test_two_idle_seats_never_wait_on_each_other(tmp_path):
     from auto_research.run_control import RunControl
 
     monitor = _monitor(tmp_path)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     router = SeatRouter(control, monitor=monitor)
     a_model = _AnswersAndAsks("analyst_worker_1", ask_in_batch=False)
     b_model = _AnswersAndAsks("analyst_worker_0", ask_in_batch=True)
@@ -663,7 +663,7 @@ def _hermetic_run(tmp_path, monkeypatch):
                           "authoring_branch": "ai", "default_env": "analysis"}],
             "human_envs": {"host": sys.prefix},
             "disabled_tools": []}
-    monkeypatch.setattr("auto_research.graph.runtime.load_orchestration_config",
+    monkeypatch.setattr("auto_research.config_paths.load_orchestration_config",
                         lambda *a, **k: orch)
     from auto_research import toolkit_contract
 
@@ -679,7 +679,7 @@ class _ExhaustedLibrarian:
 
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None):
+    async def research(self, request, *, follow_up=None, key=None):
         raise AssertionError("never routed to")
 
     def has_kept_turn(self):
@@ -694,7 +694,7 @@ def _research(tmp_path, reviewer):
     from auto_research.schemas import ResearchRequest
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     return asyncio.run(asyncio.wait_for(run_research(

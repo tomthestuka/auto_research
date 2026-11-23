@@ -457,7 +457,8 @@ def _make_ask_human_handler(
         if router is None or router.human_handler is None:
             from auto_research.run_control import RunControl
 
-            control = lead.ensure_run_control() if lead is not None else RunControl()
+            ledger = monitor if callable(getattr(monitor, "record_now", None)) else None
+            control = lead.ensure_run_control() if lead is not None else RunControl(ledger=ledger)
             router = SeatRouter(control, human_handler, monitor=monitor)
 
         async def deliver(text: str, _handles: tuple[str, ...], entry_kind: str) -> None:

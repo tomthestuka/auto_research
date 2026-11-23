@@ -184,7 +184,6 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     a run starts only if the human-response channel actually replies (§9.8).
     """
     from auto_research.env import check_human_envs, check_required_env
-    from auto_research.graph.checkpoint import check_checkpointer_available
     from auto_research.models.capabilities import check_member_capabilities
     from auto_research.models.media_probe import check_member_media
     from auto_research.models.keys import check_api_key_fallbacks
@@ -219,6 +218,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_toolkits_git_identity,
     )
     from auto_research.units.definitions import check_unit_definitions
+    from auto_research.units.wiring import check_shell_servers
     from auto_research.units.runtimes.claude_agent_sdk import check_pdf_pager
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
@@ -228,7 +228,6 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("api_key_fallbacks", check_api_key_fallbacks)
     preflight.register("member_capabilities", check_member_capabilities)
     preflight.register("document_parser_ready", check_document_parser_ready)
-    preflight.register("checkpointer_available", check_checkpointer_available)
     preflight.register("database_health", check_database_health)
     preflight.register("author_reviewer_decorrelation", check_author_reviewer_decorrelation)
     preflight.register("coder_harness_supported", check_coder_harness_supported)
@@ -268,6 +267,10 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("human_envs", check_human_envs)
     preflight.register("private_variables", check_private_variables)
     preflight.register("analysis_probe", check_analysis_probe)
+    # Each toolkit's shell server, started once in its default environment inside the jail: an
+    # environment a unit's shell cannot start in fails here (units start their processes at their
+    # first turn, step 5 R2g), and the tools it lists are the ones every unit's shell declares.
+    preflight.register("shell_server", check_shell_servers)
     # The one paid check (Z1e): one tiny image and one tiny PDF per distinct chat member, through the
     # real call. Last, so a launch that fails a free check spends nothing.
     preflight.register("member_media", check_member_media)

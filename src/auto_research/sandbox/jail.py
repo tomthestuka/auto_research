@@ -107,7 +107,7 @@ class JailPolicy:
 
 
 def _config() -> dict:
-    from auto_research.graph.runtime import load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
 
     try:
         return load_orchestration_config() or {}
@@ -221,7 +221,7 @@ UnitKind = Literal["opener", "repl", "shell", "agent"]
 def unit_policy(
     *, kind: UnitKind, read: Iterable[str], write: Iterable[str] = (), toolkits: Iterable[str] = (),
     tmp: Path | str, home: Path | str | None, extra_ro: Iterable[str] = (), extra_rw: Iterable[str] = (),
-    label: str = "",
+    label: str = "", network: bool = True,
 ) -> JailPolicy:
     """The jail for one process a unit starts: ``read`` and ``write`` are the unit's reach, ``toolkits``
     the checkouts it declares, ``extra_ro``/``extra_rw`` what this process needs beyond its reach (an
@@ -241,12 +241,16 @@ def unit_policy(
       host ``/tmp`` is dropped;
     * ``home`` is the process's own, seen at :data:`JAIL_HOME_AT`: a home holds state later runs would
       inherit (an ``Xspec.init``, a user ``site-packages``);
-    * the network is on (acquisition tools download, an agent talks to its model API), except for the
-      **opener**, which reads only: every bind read-only (``tmp`` too), no network, no home.
+    * the network is ``network``: the unit's ``reach.network`` for its REPL and shell (on by default:
+      acquisition tools download; off, ``--unshare-net``, step 5); always on for an **agent** process
+      (it talks to its model API), always off for the **opener**, which reads only: every bind
+      read-only (``tmp`` too), no network, no home.
     """
     write, extra_rw, toolkits = tuple(map(str, write)), tuple(map(str, extra_rw)), tuple(map(str, toolkits))
     if (kind == "opener") != (home is None):
         raise ValueError("an opener runs with no home" if home is not None else f"a {kind} process needs a home")
+    if kind == "agent" and not network:
+        raise ValueError("an agent process keeps the network: it talks to its model API")
     homes = (str(home),) if home is not None else ()
     for entry in (*write, *extra_rw, *homes):
         if Path(entry).is_symlink():
@@ -259,7 +263,7 @@ def unit_policy(
         return JailPolicy(ro=tuple(dict.fromkeys((*ro, *rw))), network=False, label=label or kind,
                           tmp=str(tmp), tmp_readonly=True)
     Path(home).mkdir(parents=True, exist_ok=True)
-    return JailPolicy(ro=ro, rw=(*rw, *homes), network=True, home=str(home), label=label or kind,
+    return JailPolicy(ro=ro, rw=(*rw, *homes), network=network, home=str(home), label=label or kind,
                       tmp=str(tmp), home_at=JAIL_HOME_AT)
 
 

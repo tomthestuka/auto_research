@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 
 from auto_research.agents.react import ReadOnlyToolProvider
 from auto_research.agents.roles import AnalystLeadAgent
-from auto_research.graph.runtime import load_orchestration_config
+from auto_research.config_paths import load_orchestration_config
 from auto_research.models import ModelMessage, load_registry
 
 pytestmark = pytest.mark.live

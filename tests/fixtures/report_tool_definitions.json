@@ -14,7 +14,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -77,7 +78,7 @@
     }
    }
   ],
-  "tools_sha256": "6c9281ea4809f35c71270ffd45fbacab08c04467b0cd0e4675fae340481006e3"
+  "tools_sha256": "157ba5cd64e5cf8d541ecb8f818ec41a3df417410ebd41f124888e3ebf3e259f"
  },
  "librarian": {
   "names": [
@@ -91,7 +92,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -154,7 +156,7 @@
     }
    }
   ],
-  "tools_sha256": "788dbf510b604acf505a2e8e7543f7197eefee4fea5b0cdb5a98da314d5fedd5"
+  "tools_sha256": "ad8fe88310c8ec04b9f9afbb836ad24aefe78c9ff6b9f9e52d9bf060db68e8bf"
  },
  "worker": {
   "names": [
@@ -178,7 +180,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -241,7 +244,7 @@
     }
    }
   ],
-  "tools_sha256": "779d0ca122a03751d5f8e49b24b8a81bdd00e45400db6c9d17e788c810e46f9a"
+  "tools_sha256": "ad9a664e34632a294dff91d24e645996275d52ceff090ab3eb0b2f994e02385d"
  },
  "lead": {
   "names": [
@@ -255,7 +258,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -318,7 +322,7 @@
     }
    }
   ],
-  "tools_sha256": "7be9256b7b4ae62eb8f9c55f8e56b7ccb5b023a1d78d7b48fafc151802f1f6b5"
+  "tools_sha256": "83391e4cbdc835c31e36333a5511eaef5cb16953ce2edab55e75e6f6449ea9d0"
  },
  "lead_pipeline": {
   "names": [
@@ -335,7 +339,8 @@
    "turn_end",
    "message",
    "list_peers",
-   "view_receipt"
+   "view_receipt",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -406,7 +411,7 @@
     }
    }
   ],
-  "tools_sha256": "7f2c4a2d559eab1fb99f51ed3663f270806d3b1587e96b0bcbeab578f841cdae"
+  "tools_sha256": "6895a29fbea206e6cd96746928d6a99ac7e31fe3847ee8d9ff19e1a16497add9"
  },
  "worker_no_env": {
   "names": [
@@ -428,7 +433,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -491,7 +497,7 @@
     }
    }
   ],
-  "tools_sha256": "edaebbce786d0e736d2effdfa27aeea974e28a1458183e28746a8d76ea222841"
+  "tools_sha256": "5fc832e9f1b6dae8de47a08bd82b3cdab27502830bbcaa79b6011d354ec93bdd"
  },
  "lead_catalog": {
   "names": [
@@ -506,7 +512,8 @@
    "message",
    "list_peers",
    "view_receipt",
-   "wait_for_reply"
+   "wait_for_reply",
+   "spawn"
   ],
   "report_tools": [
    {
@@ -569,6 +576,6 @@
     }
    }
   ],
-  "tools_sha256": "abe8118a52fd3770b23458caef692bed32d30b6d2ffdeef73b1f6f0c094b1f5a"
+  "tools_sha256": "6408d00c7ff72a0b2aa90d37410866d97dd1e058683e5c54f5f3796cea378765"
  }
 }

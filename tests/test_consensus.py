@@ -20,7 +20,7 @@ class FakeWorker:
         self.calls = 0
         self.peer_counts: list[int] = []
 
-    async def analyze(self, task: AnalysisTask, *, peer_reports=()):
+    async def analyze(self, task: AnalysisTask, *, peer_reports=(), key=None):
         self.calls += 1
         self.peer_counts.append(len(peer_reports))
         return AnalystReport(
@@ -150,7 +150,7 @@ class FakeWorkerWithTools(FakeWorker):
         self.is_alive = True
         self.last_tool_results: list = []
 
-    async def analyze(self, task: AnalysisTask, *, peer_reports=()):
+    async def analyze(self, task: AnalysisTask, *, peer_reports=(), key=None):
         from auto_research.schemas import ToolResult
 
         self.calls += 1

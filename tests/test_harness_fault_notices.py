@@ -103,7 +103,7 @@ class _Worker:
     def __init__(self, key: str, outcome):
         self.agent_key, self.outcome, self.last_tool_results = key, outcome, []
 
-    async def analyze(self, task, peer_reports=()):
+    async def analyze(self, task, peer_reports=(), key=None):
         if isinstance(self.outcome, BaseException):
             raise self.outcome
         return self.outcome
@@ -344,10 +344,10 @@ def test_a_reviewers_harness_fault_reaches_the_human_once_through_the_run(tmp_pa
     class Never:
         last_receipts: dict = {}
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             raise AssertionError("never routed to")
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     class Human(_Notify):

@@ -83,7 +83,7 @@ def _worker(tmp_path, model, store, monitor):
     worker.report_dir = tmp_path / "runs" / "r1" / KEY
     worker.report_dir.mkdir(parents=True)
     worker.receipts = store
-    worker.opener = opener_for(tmp_path)  # its unit's opener, as attach_worker_runtime gives it
+    worker.opener = opener_for(tmp_path)  # its unit's opener, as units.wiring.wire_unit gives it
     control = RunControl()
     worker.run_control = control
     worker.channel = SeatRouter(control)

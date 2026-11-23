@@ -11,7 +11,9 @@ points (the roles' turns run through the invariant drivers, which build every se
 - the definition is load-bearing: a turn whose source declares a tool the unit's definition does
   not grant is refused before any model call, and nothing of the turn reaches the ledger;
 - a definition that does not load fails at launch: the preflight item ``unit_definitions`` refuses
-  it, and so does each seat's wiring seam (``graph.runtime.attach_*``), before any turn.
+  it, and so does each seat's wiring (``units.wiring.wire_unit``), before any turn;
+- the unit is usable under any orchestrator (ruling 2026-11-22): nothing under ``units/``, ``guard/``
+  or ``harness/`` imports the pipeline's graph or its consensus (Phase 3 step 5, W1).
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -38,11 +41,146 @@ from tests.invariants.drivers import open_run
 
 @pytest.mark.parametrize("module", [
     "auto_research.units", "auto_research.units.unit", "auto_research.agents.roles",
-    "auto_research.guard.report", "auto_research.graph.runtime",
+    "auto_research.guard.report", "auto_research.graph.runtime", "auto_research.units.wiring",
+    "auto_research.units.runtimes",
 ])
 def test_each_module_of_the_import_cycle_imports_cold(module):
     done = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# ── wiring: a store the definition names is never silently absent (W1 review) ────────────────
+
+
+class _NoKeys:
+    """The run's key issuer (``store.keys.RunKeys``) that issues nothing for the unit."""
+
+    async def issue(self, store, unit, role_class):
+        return None
+
+
+@pytest.mark.parametrize("keys", [None, _NoKeys()], ids=["no-key-issuer", "no-credential"])
+def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(keys, tmp_path, monkeypatch):
+    """`wire_unit` refuses a unit whose definition names a store the run binds when the run holds no
+    key issuer or issues it no credential, naming the instance and the store; a run binding no store
+    wires it with none (no store, no keys)."""
+    from types import SimpleNamespace
+
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.units.wiring import RunContext, wire_unit
+    from tests.seats import no_call_lead
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    lead = no_call_lead()
+    assert dict(lead.definition.reach.stores) == {"db": "reader"}
+    run = RunContext(run_id="w1-keys", keys=keys, stores=(SimpleNamespace(name="db"),))
+    with pytest.raises(RuntimeError, match=r"analyst_lead: .*names store db in reach\.stores, which the run binds"):
+        asyncio.run(wire_unit(lead, "analyst_lead", run))
+    unbound = no_call_lead()
+    asyncio.run(wire_unit(unbound, "analyst_lead", RunContext(run_id="w1-keys", keys=keys)))
+    assert unbound.tools.catalog == {}
+
+
+# ── import boundary: the unit is usable under any orchestrator (W1) ─────────────────────────
+
+#: The packages that make up the unit (harness, membrane, unit), and the pipeline's packages none of
+#: them may import, in any form (a static import, a relative one, a dynamic ``import_module``).
+_UNIT_PACKAGES = ("units", "guard", "harness")
+_PIPELINE = ("auto_research.graph", "auto_research.consensus")
+
+
+def _pipeline_imports(path, package: str) -> list[str]:
+    """Every import of :data:`_PIPELINE` in ``path`` (a module of ``package``, dotted): ``import x``,
+    ``from x import y``, ``from auto_research import graph``, a relative ``from ..graph import y``,
+    and a string naming one passed to ``importlib.import_module`` or ``__import__``."""
+    import ast
+
+    def pipeline(name: str) -> bool:
+        return any(name == p or name.startswith(p + ".") for p in _PIPELINE)
+
+    found: list[str] = []
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = package.split(".")
+                base = ".".join(parts[: len(parts) - (node.level - 1)] + ([node.module] if node.module else []))
+            names = [base, *(f"{base}.{alias.name}" for alias in node.names)]
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in (
+                "import_module", "__import__"):
+            names = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+        found += [f"{path.name}:{node.lineno}: {name}" for name in names if pipeline(name)]
+    return found
+
+
+def test_the_units_guard_and_harness_never_import_the_pipeline():
+    from pathlib import Path
+
+    import auto_research
+
+    root = Path(auto_research.__file__).parent
+    breaches: list[str] = []
+    for package in _UNIT_PACKAGES:
+        files = sorted((root / package).rglob("*.py"))
+        assert files, f"no modules found under {package}/"
+        for path in files:
+            dotted = ".".join(("auto_research", *path.relative_to(root).with_suffix("").parts))
+            owner = dotted if path.name == "__init__.py" else dotted.rpartition(".")[0]
+            breaches += _pipeline_imports(path, owner.removesuffix(".__init__"))
+    assert breaches == []
+
+
+def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
+    """Decoupled at run time, not only in the source: a fresh process that imports the unit's
+    packages (``units.wiring``, ``guard``, ``harness``) and wires a reviewer through ``wire_unit``
+    (its definition, driver, opener and read-only tools) holds neither ``auto_research.graph`` nor
+    ``auto_research.consensus`` in ``sys.modules``."""
+    import os
+
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    script = (
+        "import asyncio, sys\n"
+        "import auto_research.units.wiring, auto_research.guard, auto_research.harness\n"
+        "from auto_research.agents.roles import ReviewerAgent\n"
+        "from auto_research.units.wiring import RunContext, wire_unit\n"
+        "from tests.seats import NoCallModel\n"
+        "reviewer = ReviewerAgent(model=NoCallModel())\n"
+        "run = RunContext(run_id='w1-boundary')\n"
+        "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
+        "assert reviewer.tools is not None and reviewer.opener is not None\n"
+        "reviewer.opener.close()\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[:2] in (['auto_research', 'graph'],"
+        " ['auto_research', 'consensus'])))\n"
+    )
+    env = {**os.environ, RUNTIME_DIR_ENV: str(tmp_path / "runtime")}
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env,
+                          cwd=Path(__file__).resolve().parents[1])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip().splitlines()[-1] == "[]", done.stdout
+
+
+def test_the_pipeline_boundary_check_sees_every_way_in(tmp_path):
+    bad = tmp_path / "bad.py"
+    bad.write_text(
+        "import auto_research.graph.runtime\n"
+        "from auto_research.consensus import strategy\n"
+        "from auto_research import graph\n"
+        "from ...graph import runtime\n"
+        "import importlib\n"
+        "importlib.import_module('auto_research.consensus.strategy')\n"
+        "__import__('auto_research.graph')\n"
+        "from auto_research import guard, models\n"
+        "from auto_research.graphs import x\n"
+    )
+    found = [line.split(": ", 1)[1] for line in _pipeline_imports(bad, "auto_research.units.runtimes")]
+    assert found == ["auto_research.graph.runtime", "auto_research.consensus", "auto_research.consensus.strategy",
+                     "auto_research.graph", "auto_research.graph", "auto_research.graph.runtime",
+                     "auto_research.consensus.strategy", "auto_research.graph"]
 
 
 def test_the_graph_roles_are_units_and_the_bare_actors_are_not():
@@ -109,18 +247,16 @@ def test_the_preflight_refuses_a_configuration_whose_definitions_do_not_load(tmp
         check_unit_definitions()
 
 
-def _wire(role: str, seat, tmp_path):
-    from auto_research.graph import runtime
+_INSTANCES = {"reviewer": "reviewer", "librarian": "librarian_io", "lead": "analyst_lead",
+              "worker": "analyst_worker_0"}
 
-    if role == "reviewer":
-        runtime.attach_reviewer_runtime(seat, run_id="r", toolkit_root=tmp_path)
-    elif role == "librarian":
-        runtime.attach_librarian_runtime(seat, run_id="r")
-    elif role == "lead":
-        runtime.attach_lead_runtime(seat, run_id="r", toolkit_root=tmp_path)
-    else:
-        runtime.attach_worker_runtime([seat], run_id="r", registry=object(), toolkit_root=tmp_path,
-                                      mcp_client=runtime.UnitProcesses())
+
+def _wire(role: str, seat, tmp_path):
+    import asyncio
+
+    from auto_research.units.wiring import RunContext, wire_unit
+
+    asyncio.run(wire_unit(seat, _INSTANCES[role], RunContext(run_id="r")))
 
 
 _SEATS = {"reviewer": ReviewerAgent, "librarian": LibrarianIOAgent, "lead": AnalystLeadAgent,

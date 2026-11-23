@@ -2,8 +2,8 @@
 
 ## Purpose
 Assembles the units into the run's graph (CLAUDE.md §8) and owns the run path: launch
-(`run_research`, `run_request`), each seat's wiring as production functions (`wire_seats`, the
-`attach_*_runtime` seams), unit instance identity on the ledger, teardown and `/stop`, and
+(`run_research`, `run_request`), the seats' wiring as a production function (`wire_seats`, each seat
+through `units.wiring.wire_unit`), unit instance identity on the ledger, teardown and `/stop`, and
 detached runs (`detached.py`).
 
 ## Architecture
@@ -23,7 +23,7 @@ START ─► review ─assign_to─┬─ librarian ─► literature ─► rev
 - **`review`** runs one reviewer turn (`ReviewerAgent.review`): told what `arrived` since its last
   turn (`request`, `librarian`, `analysts`, `human`), every literature report so far, the latest
   analysis report, its own earlier reports, the human's nudges and files, and the passes left per
-  team. Its `turn_end` refuses an assignment past its cap, so `after_review` never reroutes: a
+  team. Its `turn_end` refuses an assignment past its cap, so `route` never reroutes: a
   report it cannot route raises. A report to the human is rendered and compiled inside that
   `turn_end` (a `ReviewerRender` over the round's `report/v<k>/`), and the node records
   `report_latex`/`report_pdf` (with `tex`) and `report_html` (with `html`), each with a level-1
@@ -69,24 +69,51 @@ START ─► review ─assign_to─┬─ librarian ─► literature ─► rev
   turn sits in the seat's own agent folder for `read_file` (`guard/DOCS.md`, user ruling
   2026-11-20); a read of it is navigation.
 
+**The ledger is the run's checkpoint** (step 5 R2f; CLAUDE.md §9.7 Resume; LangGraph's checkpointer
+retired, not backwards compatible). Every node runs between `orch.node.start {step, node}` and
+`orch.node.end {step, node, update}` (team `orchestration`, level 6; `update` = the dict the node
+returned; a step is one node run, from 0), written by `graph.position.Position.wrap`. A resume folds
+the run's input with every recorded `update` through `ResearchState`'s own reducers
+(`position.replay`) and enters the graph at `state["resume_at"]` (a conditional edge from `START`):
+the node started and not ended, re-run under its own step, else the node `route` names after the last
+one that ended. Every unit call in a node carries a key built from its step (`review@<step>`,
+`literature@<step>`, the debate's `analysis@<step>/r<w>/<worker>/<phase>` and
+`analysis@<step>/lead/<n>`), so a finished turn returns from its unit's record (`units.unit.keyed_turn`)
+without a model call. The lines name nodes and steps, never LangGraph.
+
+```
+ run 1:  review@0 ─► analysis@1 [w0 r0 ✓, w1 r0 ✓, lead/0 ✓ rework, w0 r1 … killed]
+ ledger: orch.node.start{0,review} … end{0,update} · orch.node.start{1,analysis} (no end)
+ resume: state = input ⊕ updates ; resume_at = analysis, step 1
+         analysis@1 re-run: r0 and lead/0 answered from records, w0 r1 continued in its turn,
+         w1 r1, lead/1 fresh ─► review@2 …
+```
+
 **Tool execution inside `analysis_node`:** `analysis_node` calls
-`consensus_strategy.run(workers, lead, task)`. Each worker's
+`consensus_strategy.run(workers, lead, task, step=, credits=)`. Each worker's
 `AnalystWorkerAgent.analyze()` runs the inner ReAct loop over `SandboxToolProvider`
 when sandbox + registry are attached, continues its session from the run ledger
 (`agents/history.py`), and exposes `last_tool_results`. `DebateToConverge` injects a
-truncated cross-worker summary into `task.instructions` for the next round.
+truncated cross-worker summary into `task.instructions` for the next round. The run's author
+credits are the state's (`author_credits_spent`): the node seeds the pass's `AuthorCredits` holder
+from it and returns the sum, on a filed pass and a failed one (N11, never refilled, closes [A30] for
+resume).
 
 `ResearchState` carries: the request, the literature reports and their receipts, the latest analyst
 report, the reviewer's reports (`verdicts`, the latest in `verdict`), `arrived`, `pass_failure` (the
 notice of a pass that filed no report, A4b), the human's nudges
 (`human_nudges`) and file handles (`human_thread`), `human_rounds`, two pass counters, the cap, and
-the published artifact paths and handles (`report_artifacts`).
+the published artifact paths and handles (`report_artifacts`), the author credits the ended analysis
+passes spent (`author_credits_spent`), and on a resumed run the node it was entered at (`resume_at`).
 
 ## Interfaces / Contracts
 - `build_graph(*, reviewer, io_agent, retrieval=None, workers, lead,
   consensus=None, max_iterations=3, registry=None, monitor=None, run_id=None, receipts=None,
-  report_formats=None, checkpointer=None) -> CompiledStateGraph` —
-  pure constructor.  `retrieval` defaults to `SqliteRetrievalBackend()`.
+  report_formats=None, human_handler=None, position=None) -> CompiledStateGraph` —
+  pure constructor, compiled without a checkpointer. `position` (`graph.position.Position`) writes
+  the node lines on `monitor` and numbers the steps (default: a fresh one over `monitor`). Every unit
+  entry is given its key (`review(..., key=)`, `research(..., key=)`) and the strategy its pass's
+  `step=` and `credits=`: the protocols' shape, which every stand-in implements.  `retrieval` defaults to `SqliteRetrievalBackend()`.
   `consensus` defaults to `DebateToConverge(max_rounds=max_iterations, monitor=monitor, registry=registry)`.
   `registry` defaults to `ToolkitRegistry(toolkits())` (every declared toolkit), the default
   consensus's (its reload and the lead's catalogue); the analysis task names no tools (each worker
@@ -124,14 +151,15 @@ the published artifact paths and handles (`report_artifacts`).
   `run.error`, so a crashed run ends on the same digest as a finished one. A `HarnessFault` that
   ends the run untold (`told` unset: the reviewer's, whose parent is the human) is sent to the human
   on the connector's `notify` first (`_tell_human_of_fault`; `run.error` carries `human_told`).
-  The resolved handler reaches the seats through the quick channel: `attach_channel(seats, *,
-  run_id, run_control, human_handler, monitor)` builds one `hitl.router.SeatRouter` over the
-  reviewer, librarian, lead and workers (never the co-lead or status monitor), so any seat can
-  `message` any other or the human. **A stop tears down leaf to root, in the run task (ruling
+  The resolved handler reaches the seats through the quick channel: `wire_seats` builds one
+  `hitl.router.SeatRouter` (`units.wiring.channel_router`) and each seat joins it as it is wired
+  (`units.wiring.join_channel`): the reviewer, librarian, lead and workers (never the co-lead or
+  status monitor), so any seat can `message` any other or the human. **A stop tears down leaf to root, in the run task (ruling
   D8):** `_interrupt_cleanup` runs in the task that opened the MCP client (shielding it into
   another task failed the anyio close, left the shell server running and turned the stop into a
-  bare `CancelledError`). Order: agents (`run_control.cancel_resumed()`, resumed seats and awaited
-  human replies) → each sandbox (`kill_now`) → the authoring branch (`session.aclose()`, patch
+  bare `CancelledError`). Order: the spawned units, leaf to root (`Spawner.close`: the spawn door shut,
+  each child with its processes, deepest first; step 5 S1) → agents (`run_control.cancel_resumed()`,
+  resumed seats and awaited human replies) → each sandbox (`kill_now`) → the authoring branch (`session.aclose()`, patch
   saved) → the MCP client → `run.interrupted` + `run.summary` → the landing checklist through the
   connector's `notify` (`_stop_checklist`: every step in order — ✓, ✗ with the reason it failed, or
   "– skipped (reason)" — then each command still running that the close cancels, read from the
@@ -182,35 +210,54 @@ the published artifact paths and handles (`report_artifacts`).
   A setup step after the preflight that fails (or a stop landing mid-setup) closes what the
   setup opened, leaf to root, on one `contextlib.AsyncExitStack` (D1d): first the run task is
   unregistered and the signal handlers restored (a stop during the closes then cuts none short
-  and keeps the setup's error), then the checkpointer, each sandbox (a half-started one too),
+  and keeps the setup's error), then each sandbox (a half-started one too),
   the MCP client (a half-started one too), then the connector; once the graph is built the
   stack lets go and the teardown above owns them. A setup failure after `run.start` records
   `run.error` and `run.summary` before the closes, as a failure inside the graph does; a stop
-  landing mid-setup takes a stop's path (`_interrupt_cleanup` in the run task, the checkpointer
-  closed first; a tools server not yet made is a skipped step; the signal handlers restored after
+  landing mid-setup takes a stop's path (`_interrupt_cleanup` in the run task; a tools server not yet made is a skipped step; the signal handlers restored after
   it, as for a stop during the graph; `UserInterruptionError`), D1e. A `run.error` that cannot be
   written leaves the setup's error standing and the closes still run.
-  Every close in the setup teardown and the run's `finally` (sandboxes, MCP client,
-  checkpointer; the connector already was) goes through `_closed`: a close that raises is
+  Every close in the setup teardown and the run's `finally` (sandboxes, MCP client; the
+  connector already was) goes through `_closed`: a close that raises is
   recorded as `run.teardown.<what>_error` and never replaces the run's own outcome.
   Missing dependencies are constructed from `config/models.yaml`. Reads
   `tool_retry_cap` and the toolkit contract (`toolkits:`: its root, authoring branch and default
   environment) from `config/orchestration.yaml`, read once before the preflight and the contract bound
   then (`bind_run_contract`); the workers' REPL and shell run in the toolkit's default environment
   (`SandboxSettings.from_config`).  Creates per-run workspace
-  (`<runtime_dir>/runs/{run_id}/`; `runtime_dir` from `config/orchestration.yaml`), spawns one `PersistentSandbox`
-  per `AnalystWorkerAgent`, assigns each worker's `sandbox`,
-  then tears all sandboxes down after the graph completes or raises.
+  (`<runtime_dir>/runs/{run_id}/`; `runtime_dir` from `config/orchestration.yaml`), wires one `PersistentSandbox`
+  per executing unit (started at the unit's first turn, step 5 R2g: no process starts at launch),
+  then tears every started one down after the graph completes or raises.
   Returns the request, final verdict, final state, and `RunMonitor`. Optional `run_id` pins
   the workspace/report/JSONL dir (defaults to an auto-generated uuid) — used by the detached
   entry below; otherwise behavior is unchanged.
-  **Durable resume (§12):** the graph is always compiled with a per-run `AsyncSqliteSaver`
-  (`run_dir/checkpoint.sqlite`, `thread_id=run_id`, `durability="sync"`) so `ResearchState` is
-  snapshotted after every node. `resume=True` re-enters from the latest snapshot — continuing at
-  the last *completed* node (the in-flight node's transient ReAct history is not persisted, so it
-  re-runs); with no checkpoint it starts fresh. A missing `langgraph-checkpoint-sqlite` package
-  fails at the `checkpointer_available` preflight (no silent non-durable run). Resume needs a
-  stable `run_id`. **On `resume=True` it first heals a dirty authoring branch** (Stage 2 —
+  **Resume from the ledger (step 5 R2f):** `resume=True` first reads the run's ledger
+  (`position.resume_refusal`), once (every replay below filters its own events out of these rows): a
+  ledger whose first `run.start` carries no `ledger_format` (recorded before the ledger became the
+  checkpoint), a finished run (`run.finish`), or a ledger holding what only a started run writes (a
+  node, `unit.turn.*` or `spawn.*` line) but no `run.start` (R2h) is refused before anything is healed,
+  launched or wired, recorded `run.resume.refused` (level 1, `{run_id, error}`), the connector closed,
+  raised as `ResumeRefused` (a `PreflightError`; `_refuse_resume`); a stopped run resumes; a ledger
+  with no `run.start` and nothing else a run writes starts fresh (and needs its request). **A resume runs on what its launch
+  recorded:** the first `run.start`'s `request`, `max_iterations` and `report_formats` (recorded since
+  R2f; `position.recorded_launch`); `request=None` and the others unset take them, an explicit value
+  that differs is refused the same way, naming each (`position.launch_mismatch`). The CLI's `request`
+  is optional with `--resume`, and `run_research_nohup`'s resume argv names no request, cap or format. **The resume sequence (R2h; R1 §2)**, each step one mechanism's replay, none calling
+  another's, nothing running a model before step 8: (0) rows read once, refusals; (1) the launch
+  (heal, monitor, torn receipts, toolkits, seat files against their record, preflight); (2) receipts;
+  the graph seats wired (`wire_seats`, dormant: lazy start); then `_restore_run`: (3-4) the spawn
+  registry (`Spawner.restore`: instance table, children wired dormant), (6) every instance's turns
+  (`Unit.restore`, graph seats and children: turns by key, role state, received scope, kept turn,
+  the turn the run stopped in) and the graph's position (`position.replay`), (7) the channel
+  (`RunControl.restore_inbox(inbox_state(rows))`, before any child's report is re-put, so a put
+  recorded before the crash is deduped; `SeatRouter.tell_unanswered(open_queries(rows))`); the
+  door's replay (calls in flight answered as interrupted, drafts restored) runs where each stopped
+  turn goes on (`Unit._continuation`, before its conversation is rebuilt), so it has no step of its
+  own; `run.resume {run_id, resume_at, step, in_flight}`; (8) `_start_resumed`:
+  `Spawner.resume_children`, then `SeatRouter.restart` per instance (a resume of a kept turn the run
+  stopped in goes on in its own turn id, its senders waiting again; an idle seat with a kept turn and
+  a waking text is resumed; a seat stopped in a keyed turn is left to its caller); (9) the graph at
+  `resume_at`. Resume needs a stable `run_id`. **Before the launch (once not refused) it heals a dirty authoring branch** (Stage 2 —
   `merge_flow.heal_toolkit_branch_if_dirty`, run *before* the preflight so the clean-tree check
   passes) that a hard-kill during tool authoring may have left behind, recording a `run.resume.heal`
   monitor event; without this the preflight would refuse the resume and loop forever. Once the
@@ -236,14 +283,14 @@ the published artifact paths and handles (`report_artifacts`).
   detached child has no stdin). Raises `RunDied` (carrying the run_id, reason, log path, and
   reconstructed partial markdown) when the process died without writing a result — honest, no
   silent relaunch. **`resume=True`** turns that death into recovery instead: a dead backend (or
-  one that crashed with a `failed` marker) is **re-launched under `--resume`** to continue from
-  its checkpoint; `resume` and `overwrite` are mutually exclusive (overwrite wipes the checkpoint).
+  one that crashed with a `failed` marker, or one a human stopped, `interrupted`, R2h) is
+  **re-launched under `--resume`** to continue from its ledger (a finished run is reconnected to); `resume` and `overwrite` are mutually exclusive (overwrite wipes the ledger).
 - `RunDied(run_id, reason, *, log_path=None, partial='')` — a detached run ended without a
   usable result (process died mid-run, or the pipeline raised).
 - `ResearchState` — `TypedDict`; see the Architecture paragraph. `literature` and `verdicts`
   accumulate (`operator.add`), `literature_receipts` merges by handle, `human_nudges` and
-  `human_thread` accumulate. A checkpoint without `arrived` came from the graph before 2026-09-25
-  and `run_research(resume=True)` refuses it (`_refuse_pre_sole_io_checkpoint`).
+  `human_thread` accumulate; `author_credits_spent` and `resume_at` are replaced. A resume decodes
+  each recorded update by its annotations (`TypeAdapter(ResearchState)`) and folds it by its reducer.
 - Monitor events are optional. When a monitor is supplied, graph nodes record
   node starts, search strategy/results, local retrieval paths, analyst reports,
   worker tool-result summaries (via consensus/agents), reviewer verdicts, and report
@@ -269,7 +316,7 @@ the published artifact paths and handles (`report_artifacts`).
   Entry point: `src/auto_research/graph/serve.py:graph`.
 
 ## Dependencies
-- External: `langgraph`, `langgraph-checkpoint-sqlite`.
+- External: `langgraph` (no checkpointer package since step 5 R2f).
 - Internal: `auto_research.agents`, `auto_research.units`, `auto_research.consensus`,
   `auto_research.models`, `auto_research.retrieval`, `auto_research.schemas`,
   `auto_research.monitor`, `auto_research.hitl`, `auto_research.sandbox`, `auto_research.store`,
@@ -299,28 +346,43 @@ the published artifact paths and handles (`report_artifacts`).
 - `_version_dir(run_id, k)` — the k-th report-to-the-human folder `report/v<k>/` (with `figures/`).
 - `_report_message(report, *, attached)` — the human's message: title, abstract, how to reply;
   the sections too when no PDF is attached.
-- `_refuse_pre_sole_io_checkpoint(existing)` (runtime) — raises on a pre-2026-09-25 checkpoint.
-- `attach_reviewer_runtime(reviewer, *, run_id, toolkit_root, run_monitor=None, run_control=None,
-  retrieval=None, web_source=None)` — the reviewer's production wiring: its key
-  `reviewer` (its channel address; a pre-wired key stays), its stop channel when `run_control` is
-  given, tools via `readonly_tools_for("reviewer")` with `retrieval` defaulting to
-  `SqliteRetrievalBackend()` and `web_source` to `WebSource()` (a caller cannot leave the reviewer
-  without production's web tools; a pre-wired `tools` stays), `report_dir`, the run's
-  `ReceiptStore`. The human reaches it through `attach_channel`. Called by `run_research` and by
-  live cells so they drive the same reviewer.
+- `ROUTES` / `route(node, state, *, max_iterations, report_formats) -> str` (builder) — where each
+  node may go and where it goes: the graph's edges and a resume's next node after the last that ended.
+- `graph.position`: `NODE_START`/`NODE_END` (`orch.node.start`/`orch.node.end`; `NODE_EVENTS` both,
+  `TEAM` = `orchestration`; `RUN_START`/`RUN_FINISH` the run lines a refusal reads); `Position(monitor,
+  *, start=None)` (`wrap(name, body)`, `current` the running node's step, `next_step`);
+  `Replay(state, resume_at, step, in_flight)`; `replay(rows, *, initial, state_type, route) -> Replay`;
+  `resume_refusal(rows, run_id) -> str | None`; `recorded_launch(rows) -> dict | None` (the first
+  `run.start`'s data); `launch_mismatch(launched, *, request=None, max_iterations=None,
+  report_formats=None) -> str | None`.
+- **Resume residuals** (R2f review): `compose_report` re-run after a crash before its node end mints
+  its `rev:dN` receipts again (the first ones orphaned, as under the checkpointer); `human` re-run
+  after the reply's files were minted re-sends the report and the human replies again; a re-run
+  node's lines (and its units' events) are counted twice by ledger summaries; a ledger with node lines
+  but no `run.start` (only by hand editing) is refused (R2h). R2h review: a `/steer` arriving while
+  the restore steps run is queued ahead of the older pending texts `restore_inbox` then puts back; a
+  `/status` during the restore reads seats not yet restored; the liveness refusal sees a process only
+  once its launch recorded it (`RunLaunch.start`), so a resume started in the first instants of
+  another's launch is not refused.
+- `ResumeRefused(PreflightError)` (runtime) — a refused resume; nothing of the run was touched (the CLI
+  writes no `result.json` for it). Raised first, before anything is written, when the run's recorded
+  process (`runtime.json`, written by every launch through `RunLaunch.start`) is alive and is not this
+  process (`run_process_alive`), whatever entry started either. `_refuse_resume(run_id, monitor, refusal, human_handler)`,
+  `_restore_run(rows, seats, run_control, initial, *, max_iterations, report_formats) -> Replay` (steps
+  3-7), `_start_resumed(seats)` (step 8), `_instances(seats)` (graph seats, then restored children) —
+  the resume sequence (above). `position.RAN_PREFIXES` — event prefixes only a started run writes.
 - `stamp_run_environments(run_id, *, analysis=None) -> str` — the launch's environment stamp (env
   plan B1): the run's `ReceiptStore.default_env` takes the orchestrator's fingerprint
   (`host_environment`) with its lock written (`fingerprint_and_lock` into `env_lock_dir`); with
   `analysis` (an `Environment`), its lock is written too. Returns the fingerprint; raises when an
   environment cannot be read (`run_research` records `env.fingerprint.error` and runs on).
-- `SandboxSettings(environment, catalogue=None, probe=None)`; `.from_config(orch=None, contract=None)`
-  — a toolkit's (`contract`, default the first declared) default environment
-  (`env.analysis_environment`), the environments a unit on it may list (`env_catalogue`) and the
-  default environment's `env.yaml` probe (the `bash_exec` description's example). One definition per
-  toolkit: the REPL and the shell of every caller on that toolkit come from it.
-  `_worker_toolkits(workers, given, orch=None)` — each worker's toolkit (`toolkit_contract.unit_toolkit`
-  of its definition) and settings by index: `given` for the first declared toolkit, another's from the
-  configuration, built once per toolkit.
+- **Unit wiring lives in `units.wiring`** (Phase 3 step 5, W1; `units/DOCS.md`): `wire_unit` and its
+  `RunContext`, `UnitProcesses`, `unit_tmp`/`unit_reach`/`unit_opener`, `issue_unit_keys`,
+  `store_records`/`run_reconciler`/`RECONCILER_UNIT`, `bind_definition`, `run_on_seat`,
+  `readonly_tools_for`, `channel_router`/`join_channel`/`attach_channel`, `SandboxSettings`,
+  `_builtin_server_config`. This module imports what it uses of them (`RECONCILER_UNIT`, `RunContext`,
+  `SandboxSettings`, `UnitProcesses`, `channel_router`, `run_on_seat`, `wire_unit`); every seat, starting or
+  spawned, is wired by `wire_unit` (no role-specific seam).
 - `bind_run_stores(orch, run_id)` / `release_run_stores(run_id)` — the same for the `stores:` block
   (`store.config.bind`): bound before the preflight from the configuration the run read once, held for
   the run; a run declaring other stores (or an invalid block) while one holds them is refused; with none
@@ -332,7 +394,8 @@ the published artifact paths and handles (`report_artifacts`).
   (`sweep_dead_runs`); then reconciled (`store.reconcile.reconcile(store, run=, conn=, s3=)`, recorded
   `store.reconcile`) as the run's own reconciler login (`keys.issue(store, RECONCILER_UNIT, "reconciler")`,
   S3 reader policy, its key signing the pass). A failure is recorded (`store.launch.error`) and raised.
-  `RECONCILER_UNIT = "reconciler"`.
+  `RECONCILER_UNIT` (`units.wiring`). `bound_stores()` — the stores a run of this process bound (none
+  when none holds them), what `wire_seats` hands each unit's key issue (`RunContext.stores`).
 - `RunLaunch(run_id, monitor)` — the run's launch step and its end as one seam (S13a, main's ruling 4),
   used by `run_research` and by live cells driving roles outside the graph (`tests/live_store.run_stores`).
   `.keys` (`store.keys.RunKeys`), `.orch` (the configuration read once by `start`). `async start()` →
@@ -353,54 +416,32 @@ the published artifact paths and handles (`report_artifacts`).
   cells skip on it, and on a store absent from the host (admin variables unset, its folders
   missing), and fail on everything else, configuration defects first (`store.health.config_defects`;
   `tests/live_store.run_stores`, `require_store`).
-- `async wire_seats(seats: RunSeats, *, run_id, orch, keys, monitor, run_control, toolkit_root,
-  sandbox_settings, closing, human_handler=None, reviewer=None, io_agent=None, lead=None, workers=None,
-  retrieval=None, seat_edits=None, resume=False) -> RunSeats` — every graph seat wired as `run_research` wires it (Phase 3 step 1
-  C3), one function for the run path and for `tests/invariants/drivers.py`: a seat left out is built
-  from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members); each seat's own
-  file seeded with `seat_edits` (on a `resume`, read back) and the pipeline target bound
-  (`wire_seat_files`, `RunSeats.pipeline`); the run's
-  workspace folders; `attach_librarian_runtime`, `attach_reviewer_runtime`, `wire_lead`; monitor and
-  stop channel on every seat; the human's commands (`command_context`) on a connector with
+- `async wire_seats(seats: RunSeats, *, run_id, orch, keys, monitor, run_control, sandbox_settings,
+  closing, human_handler=None, reviewer=None, io_agent=None, lead=None, workers=None, retrieval=None,
+  seat_edits=None, resume=False) -> RunSeats` — every graph seat wired as `run_research` wires it
+  (Phase 3 step 1 C3), one function for the run path and for `tests/invariants/drivers.py`: a seat left
+  out is built from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members; a
+  caller's worker without one gets `human_handler`); each seat's own file seeded with `seat_edits` (on a
+  `resume`, read back) and the pipeline target bound (`wire_seat_files`, `RunSeats.pipeline`); the
+  run's workspace folders; the units' processes (`RunSeats.mcp_client`, a `units.wiring.UnitProcesses`)
+  and the REPLs' closes pushed on `closing`; the run's `units.wiring.RunContext` (monitor, stop
+  channel, processes, `keys` against `bound_stores()`, `orch`, `sandbox_settings`, `retrieval`, a
+  `WebSource()`, the quick channel's router, `RunSeats.router`); each seat wired by
+  `units.wiring.wire_unit` in seat order (reviewer, librarian, lead, workers: identity, store logins,
+  an executing unit's shell, registry and REPL, opener, read-only tools, the channel; the REPLs land in
+  `RunSeats.sandboxes`); the human's commands (`command_context`) on a connector with
   `attach_commands`; the run's registry over every declared toolkit (`RunSeats.registry`: the
-  analysis task's catalogue); the workers' shell servers, one per worker on its own toolkit
-  (`worker_mcp_client`, started, loaded); the workers' store keys, REPLs, openers and per-toolkit
-  registries (`attach_worker_runtime`); every
-  seat's opener handed to the units' processes (`UnitProcesses.adopt`); the quick channel
-  (`attach_channel`); each starting unit opened on the ledger (`open_unit_instances`). `seats` is
-  filled as it goes, so a stop landing part-way finds the started shells and REPLs. `closing` receives
-  the closes a later setup failure runs (the units' processes, REPLs, units' ends); once the run is under way the caller
-  drops it and ends the run with `end_run` or a stop's cleanup.
+  analysis task's catalogue), loaded with the shells' tools; each starting unit opened on the ledger
+  (`open_unit_instances`). `seats` is filled as it goes, so a stop landing part-way finds the started
+  shells and REPLs. `closing` receives the closes a later setup failure runs (the units' processes,
+  REPLs, units' ends); once the run is under way the caller drops it and ends the run with `end_run`
+  or a stop's cleanup. The ledger lines are those of the role seams it replaced, in the same order
+  (W1); the workers' shells now start one per worker as each is wired, not all before any key.
 - `RunSeats` — `reviewer`, `io_agent`, `lead`, `workers`, `retrieval`, `registry`, `mcp_client`
-  (the units' processes, `UnitProcesses`; the name is the shell client's it replaced, which the
-  teardowns close), `sandboxes`, `router`, `pipeline` (the lead seat's grant, or None); `all` = the reviewer, the librarian, the lead, then the
-  workers.
-- `UnitProcesses(shells=None, tmps=())` — the run's per-unit processes (step 3, L1c): `shells`
-  (instance → its `MCPToolClient`, one per executing unit, from `worker_mcp_client`), `openers` and
-  `tmps` (each executing unit's private `/tmp`), filled by `worker_mcp_client` (shells, fresh `/tmp`s),
-  `attach_worker_runtime` (each worker's opener and `/tmp`, whoever made the `UnitProcesses`) and
-  `wire_seats` (`adopt(seats, tmps=())`: the reviewer's and the lead's openers). `.shell(instance)`;
-  `async .start()` the shells in order; `.start_openers()` (each also starts at its first call);
-  `async .shutdown()`: every started shell, newest first (each holds an anyio cancel scope of the
-  task that started it), then every opener (synchronously), then each `/tmp`, each step in a
-  `finally`, so a failing shell, a stop's bounded step or an outer cancel still ends every shell and
-  opener and removes every `/tmp`; the first error (a cancel first) is raised at the end. An empty
-  one (`UnitProcesses()`) serves workers run without a shell (tests, live cells), so their teardown
-  still ends their openers and `/tmp`s. `list_kinds`/`describe`/`schema`: the tools the shells
-  declare (each runs the same server), for `ToolkitRegistry.load_mcp`.
-- `unit_tmp(run_id, instance, *, fresh=False) -> Path` — a unit's private `/tmp` (`jail.private_tmp`
-  label `unit`, workspace its own folder) of an executing unit: shared read-write by its REPLs and
-  shell, read-only by its opener; `fresh` empties it first, at the unit's start (`worker_mcp_client`),
-  never at a REPL's restart; removed by its `UnitProcesses`.
-- `unit_reach(unit, *, run_id, instance)` → `units.Reach | None` — the unit's resolved reach
-  (`units.resolve_reach` over its definition), the folders the runtime owns made first
-  (`units.make_runtime_roots`: a jail binds only a folder that exists when its process starts); `None`
-  for a seat that is no unit.
-- `unit_opener(unit, *, run_id, instance, tmp)` → `Opener | None` — the unit's opener
-  (`sandbox.opener.Opener.for_unit` over its reach), unstarted, set as `unit.opener` (an existing one
-  is kept); `tmp` the unit's `/tmp` (a worker's `unit_tmp`) or `None` (the reviewer's, the lead's: an
-  empty one of its own, made at its start, removed at its close). It reads only the reach. None for a
-  unit that reads nothing (the librarian) or a fake.
+  (the units' processes, `units.wiring.UnitProcesses`; the name is the shell client's it replaced, which the
+  teardowns close), `sandboxes`, `router`, `pipeline` (the lead seat's grant, or None), `spawner` (the run's spawn
+  registry, `units.spawn.Spawner`, step 5 S1; every unit seat started in it); `all` = the reviewer, the librarian, the
+  lead, then the workers (spawned children are the spawner's: `_instances`).
 - `async prepare_run_environments(run_id, orch, monitor) -> (SandboxSettings,
   Exception | None)` — the environments reconciled (`_reconcile_environments`, in every declared
   toolkit), the first declared toolkit's analysis settings, the store stamped
@@ -413,17 +454,19 @@ the published artifact paths and handles (`report_artifacts`).
 - `command_context(run_control, *, reviewer, io_agent, lead, workers, monitor, run_id)` — the
   human's slash-command context (`hitl.commands.CommandContext`: roster, ledger, status model,
   stop channel); the drivers send `/stop` through `dispatch_command` with it.
-- `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason)` —
+- `async open_unit_instances(seats, monitor)` / `async close_unit_instances(monitor, reason, spawner=None)` —
   `unit.spawn` for each starting unit (depth 0: instance = `agent_key`, definition =
   `definition_name`, no parent, no call; CLAUDE.md §9.7) and `unit.end` for every instance still
-  open (recorded, never raised, idempotent). Ends: `end_run` ("the run ended"), a stop's cleanup
+  open (recorded, never raised, idempotent), leaf to root in `spawner.teardown_order()` when given (else in
+  the order they opened). Ends: `end_run` ("the run ended"), a stop's cleanup
   after its first step ("the run was stopped" / "the run failed"), a run error before `run.error`,
   a setup failure before its `run.error`, and the run's last `finally` (whatever is still open).
 - `take_stop(task) -> bool` — the run task takes the cancel that delivered a stop or a channel
   failure and spends any other counted with it; returns whether an outer cancel came along. The
   three stop/D6 paths of `run_research` and the drivers' turn call it.
-- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor)` — the
-  run's own teardown when no stop's cleanup ran (D8, leaf to root): resumed seats (bounded), units'
+- `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor, spawner=None)` — the
+  run's own teardown when no stop's cleanup ran (D8, leaf to root): the spawned units with their
+  processes, deepest first (`end_units`), resumed seats (bounded), units'
   ends, REPLs, coding sessions left open (C2c), the units' processes (each shell, then each opener and
   each unit's `/tmp`: `UnitProcesses.shutdown`, the "MCP closed" step of a stop's cleanup too), the
   store keys, the human channel.
@@ -442,25 +485,16 @@ the published artifact paths and handles (`report_artifacts`).
   the run's seat record (edits refused in every branch; a resume whose launch wrote no files seeds them
   from the templates); each hash mirrored on the ledger (`unit.seat`); the lead seat's grant bound as
   the pipeline target (`bind_pipeline(shared=)`: another target while another run of the process holds
-  the contract is refused); each seat set on its unit (`_run_on_seat`: `seat`, `definition`, and a model
+  the contract is refused); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
   role or prompt the file changes against what the unit ran on: that role's first member, §6, and that
   prompt). `_resumed_pipeline(run_id)` — the target a resume heals: the lead seat file's grant, read
   against the record; the lead template's for a run without seat files.
 - `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none (each then runs from its seat file, `wire_seat_files`):
   one per member of the model role the worker's definition names, the first `DEFAULT_WORKER_COUNT`,
   each holding that definition (`wire_seats`, `_default_graph`).
-- `async end_units(run_control, monitor, reason)` — the resumed seats cancelled (bounded), then every
-  open instance ended (`close_unit_instances`): `end_run`, the error path and the setup-error path.
-- `async start_seat_backends(seats)` — each worker's REPL, then each unit's opener, started
-  (`run_research` after `run.start`; the drivers after wiring).
-- `async wire_lead(lead, *, run_id, toolkit_root, keys, run_monitor=None, run_control=None,
-  retrieval=None, web_source=None)` — the analyst lead's wiring as `run_research`
-  gives it, one call for the run path and for live cells driving a real lead: the lead's own login
-  to the store its definition names (`reach.stores`), issued into `keys` (`issue_unit_keys`), then `attach_lead_runtime` with that
-  catalog, `retrieval` (default `SqliteRetrievalBackend()`) and `web_source` (default `WebSource()`);
-  the lead reaches the human through the quick channel and `run_cycle(human_handler=)`, never this
-  wiring. `run_research` wires its
-  lead only through it. Tests: `tests/test_run_launch.py`.
+- `async end_units(run_control, monitor, reason, spawner=None)` — the spawned units closed leaf to root
+  (`spawner.close`), the resumed seats cancelled (bounded), then every open instance ended
+  (`close_unit_instances`): `end_run`, the error path and the setup-error path.
 - `record_run_process(run_id)` — writes `ledgers/<run>/runtime.json` (`RUN_PROCESS_FILE`: host, pid, the
   pid's start time), first thing in `run_research`'s launch; a resumed run overwrites it.
   `run_process_record(run_id)` → the record or None. `run_process_alive(run_id)` → True/False only for a
@@ -468,16 +502,6 @@ the published artifact paths and handles (`report_artifacts`).
   record in this runtime dir, a malformed one, another host); nothing reads None as dead. `async sweep_dead_runs(store, run_id, monitor)` → the runs
   revoked: every other run with live keys in the store whose process is known gone, liveness checked
   again before each principal (`store.credentials.sweep`; a failed revoke `store.credentials.sweep_error`, level 2, the launch goes on).
-- `async issue_unit_keys(keys, units, monitor) -> {unit: Credentials}` — `units` maps each instance
-  name to its `UnitDefinition`; each unit's keys to the store its definition's `reach.stores` names,
-  of the role named there (step 3, L1a), recorded per unit (`store.credentials.issue`: role,
-  principal, key id; never a secret); a unit naming no store gets none; `{}` when the run binds no
-  store; raises `RuntimeError` naming the unit and its definition when the run binds stores without
-  the one it names (the `unit_definitions` preflight refuses that configuration first). The loader
-  allows `reach.stores` only on a definition whose keys have a user (an execution backend or the
-  `catalog` tool set), so no named store is ignored. `run_research` issues the workers' (`producer`,
-  for their REPLs) and the lead's (`reader`: the runtime runs its catalog queries; it runs no tool
-  process, step 0b S9).
 - `bind_run_contract(orch, run_id)` / `release_run_contract(run_id)` — binds the process to `orch`'s
   toolkit contract (`toolkit_contract.bind`) and holds it for the run; `run_research` binds with the
   configuration it read once, before its preflight, and releases when it ends however it ends, so
@@ -487,72 +511,6 @@ the published artifact paths and handles (`report_artifacts`).
   run with the same contract shares it; once none holds it, a later run binds its own configuration's
   whole contract. With none holding it, an invalid block binds nothing; the preflight's contract
   check refuses it.
-- `_builtin_server_config(environment, toolkit_root, cwd=None, probe=None, *, reach, tmp=None)` — one
-  unit's builtin shell server (step 3, L1c) in `environment`, over the unit's reach (`units.Reach`,
-  required: no caller gets a jail it did not name), its home its unit's own (keyed by the reach's first
-  written folder) and its `/tmp` (`tmp`, left to the unit's starter; default its own, removed with it,
-  config key `private_tmp`): a pipeline one through `envs.in_environment` (activation
-  sourced inside the jail; `bash` the launched command, `-P -c <source>` passed through), a human one
-  from its activation script; `AR_ENV_PROBE` carries `probe`; the jail (unconditional, D25: the argv
-  starts with bwrap) and private folders as the REPL's. `PYTHONPYCACHEPREFIX` is the environment's
-  bytecode cache (`envs.bytecode_cache(environment, runtime_data_dir() / "pycache")`, made at the
-  first start of its fingerprint), its root bound read-only, so a start compiles none of the server's
-  imports; else the shell's own home (logged), never the unit's shared `/tmp`. Never an in-tree
-  `__pycache__`. The commands `bash_exec` runs keep a writable prefix in that home
-  (`builtin_server.COMMAND_PYCACHE`).
-- `worker_mcp_client(workers, *, run_id, toolkit_root=None, sandbox_settings=None)
-  -> UnitProcesses` — the workers' processes, unstarted: one shell server (`bash_exec`) per
-  `AnalystWorkerAgent` (`_builtin_server_config` on the worker's toolkit's checkout, in that toolkit's
-  default environment, `_worker_toolkits`; `toolkit_root` stands one checkout in for all, inside the
-  jail, the run folder as its cwd, over the worker's reach: its own folder written, the rest read)
-  with the worker's `/tmp`, made fresh here (the worker's start). Settings default to the configured
-  ones. The caller starts them, loads them into the registry and shuts them down; `run_research` and
-  the worker live cells build theirs here.
-- `attach_librarian_runtime(io_agent, *, run_id, run_control=None)` — the librarian's production
-  wiring (its key, its report folder, its stop channel, the run's one `ReceiptStore`; a pre-wired
-  field stays; a store that cannot open raises), called by `run_research` and by live cells so
-  they drive the same librarian (`tests/test_live_blue_librarian.py`).
-- `readonly_tools_for(role, *, roots, retrieval=None, web_source=None, catalog=None, opener=None) -> ReadOnlyToolProvider` — the read-only inspection loop production gives the
-  `reviewer` or the `analyst_lead`. The two differ on purpose: the lead gets the stores' catalogs
-  (`catalog`: store name → its own reader-class login; `catalog_query`) and is denied the paper
-  knowledge base (`text_search`), because it
-  investigates toolkit source and the data rather than literature; the reviewer is given no catalog
-  whatever `catalog` holds. Any other role raises rather than receiving a default loop.
-- `attach_lead_runtime(lead, *, run_id, toolkit_root, run_monitor=None, run_control=None,
-  retrieval=None, web_source=None, catalog=None)` — the lead's production wiring:
-  key, report folder, receipt store, monitor, stop channel, `readonly_tools_for("analyst_lead",
-  catalog=catalog)` over its reach (`roots` = the resolved reach's `read`, `_reach_read`; a pre-wired
-  `tools` stays) and its opener (`unit_opener`, an empty `/tmp` of its own), which answers every read
-  of those tools (`_give_opener` hands it to pre-wired ones too); `attach_reviewer_runtime` gives the
-  reviewer the same. `run_research` passes the lead's login to the
-  store its definition names (`issue_unit_keys`), revoked with the run's keys.
-- `_reach_read(unit, *, run_id, instance)` — the folders a unit reads (its resolved reach's `read`:
-  for the reviewer and the lead the run directory, the papers, the toolkit checkouts; report files
-  are not among them, they live beside the ledger); `()` for a seat that is no unit.
-  `readonly_roots_for` retired (step 3 L1d). `_give_opener(unit, opener)` — sets it on `unit.tools`
-  unless they hold one.
-- `attach_worker_runtime(workers, *, run_id, registry=None, toolkit_root=None, sandbox_settings=None,
-  mcp_client, run_control=None, credentials=None, reconciler=None) -> list[PersistentSandbox]` —
-  each worker runs its definition's one toolkit (step 3 L1g-a): its REPL on that checkout in that
-  toolkit's default environment (`_worker_toolkits`), its registry that toolkit's only (one
-  `ToolkitRegistry(contract)` per toolkit, shared by the workers on it, loaded with `mcp_client`'s
-  shell tools); `registry`/`toolkit_root` stand one registry and one checkout in for every worker's
-  (a caller's fixture), the run path passes neither;
-  `mcp_client` (a `UnitProcesses`, required) receives each worker's opener and `/tmp`, so its
-  `shutdown` ends them whoever made it; gives each `AnalystWorkerAgent` its stable key,
-  report directory, one persistent sandbox and the registry, and registers the sandbox's aborter
-  so a human stop cancels an in-flight tool call. Returns the sandboxes for the caller to shut
-  down. Each REPL runs over its worker's reach and `/tmp` (`PersistentSandbox(reach=, tmp=)`) and
-  calls its worker's own shell (`mcp_client.shell(key)`); each worker gets its opener
-  (`worker.opener`). With `credentials` (`issue_unit_keys`), each worker's REPLs get
-  its store keys (`PersistentSandbox(store_env=)`, never its shell) and the worker its view of the store's
-  records (`worker.store_records`, `store.records.StoreRecords` with its principal and run; writable: the
-  store's buckets for a producer, none for a reader), passed to its `SandboxToolProvider`.
-  **Without it a worker has no tool loop**: `analyze()` raises before any model call unless a
-  sandbox and a registry are both attached (ruling Q3, 2026-11-21).
-- `bind_definition(seat)` — loads a graph seat's unit definition (`units.unit.Unit.definition`: its seat's file once `wire_seat_files` ran);
-  each `attach_*` seam calls it first, so a definition that does not load fails as the seat is
-  wired, at launch; a duck-typed fake that is no unit is left alone.
 - `build_graph(..., human_handler=None)` — constructs and compiles the six-node state graph
   (`review`, `literature`, `analysis`, `finalize_run`, `compose_report`, `human`).
 - `run_request(request, ...)` — compatibility entry point; delegates to
@@ -563,19 +521,17 @@ the published artifact paths and handles (`report_artifacts`).
   `tests/invariants/drivers.py`.
 - `run_research(request, ...)` — monitored high-level entry point; returns
   `ResearchRun`. Reads `tool_retry_cap` and the toolkit contract from
-  `orchestration.yaml`, starts one
-  persistent sandbox per analyst worker, and shuts down sandboxes/MCP clients in
-  `finally`.
+  `orchestration.yaml`, wires one persistent sandbox per executing unit (started lazily at its first
+  turn), and shuts down sandboxes and the units' processes in `finally`.
 - `ResearchRun(request, verdict, final_state, monitor)` — result object with
   `.markdown()` for grouped monitor output and `.summary()` for the end-of-run digest block
   (renders the recorded `run.summary` event, so a reconnected/replayed run reports exactly what
   the run computed).
 - `_default_graph()` — synchronous; builds the compiled graph with all defaults from
   config. Called at import time by `serve.py` for LangGraph Studio.
-- `load_orchestration_config(path=None)` — loads the configured `orchestration.yaml`; returns a
-  dict. `None` asks `auto_research.config_paths`, resolved per call rather than captured as a
-  default argument (which would be evaluated at import and pin the answer before a caller could
-  point the process elsewhere).
+- `load_orchestration_config` moved to `config_paths` (step 5 W1); this module calls it as
+  `config_paths.load_orchestration_config()` (`RunLaunch.start`, `_default_graph`), so a test patches it
+  there.
 - `serve.py` — LangGraph Studio entry point; exposes `graph = _default_graph()` at
   module level so `langgraph dev` can import it. Referenced by `langgraph.json`.
 - `DEFAULT_WORKER_COUNT` — default analyst worker count (currently 2).
@@ -613,48 +569,30 @@ Compacted 2026-11-21 (D1); detail in git history.
   the blue/red convention (user ruling 2026-11-21): the human-reply cell is
   `tests/test_live_blue_reviewer.py::test_human_replies_return_to_the_reviewer_until_done` (an honest
   human; the hostile script retired), the librarian-edge cell in the same file (test only).
-- 2026-11-22 — Phase 3 step 3 (L1a): `issue_unit_keys(keys, {instance: definition}, monitor)` reads each
-  unit's store and role from its definition's `reach.stores` (the store config's `roles` patterns are
-  retired); `wire_lead` reads the lead's own definition (`Unit.definition`), so the lead passed is a
-  real `AnalystLeadAgent` (tests: `tests.seats.no_call_lead`).
-- 2026-11-22 — Phase 3 step 2 (S2): `run_research(resume=True)` refuses a resume under a renamed toolkit
-  before its preflight (`toolkit_contract.check_resumed_toolkits` over the run's stored receipts).
-- 2026-11-22 — S2 review fixes: the resume refusal is recorded (`run.resume.refused`) and raised as `PreflightError`; an unreadable contract is left to preflight `toolkit_contract`.
-- 2026-11-22 — Phase 3 step 3 (L1c): per-unit processes. `worker_mcp_client` returns `UnitProcesses`
-  (one shell server per worker over its reach; a worker's shell writes no peer's folder); new
-  `unit_tmp`, `unit_reach`, `unit_opener`; the reviewer's, the lead's and each worker's opener set by
-  their seams and closed with the shells; `start_seat_backends` starts the openers; `RunSeats.mcp_client`
-  holds the `UnitProcesses`, so `end_run` and a stop's cleanup close them at the shell's step.
-- 2026-11-22 — L1c review fixes: `UnitProcesses.shutdown` runs each step in a `finally` (a cancel still
-  ends every shell and opener and removes every `/tmp`); `attach_worker_runtime` requires the
-  `UnitProcesses` and hands it each worker's opener and `/tmp`; `unit_reach` makes the runtime's reach
-  folders first; the reviewer's and the lead's openers keep an empty `/tmp` of their own;
-  `_builtin_server_config(reach=)` required, its home per unit, its bytecode fallback in its home.
-- 2026-11-22 — Step 3 L1d: `readonly_roots_for` retired; the reviewer's and the lead's read tools name
-  their resolved reach (`_reach_read`) and read through their opener (`readonly_tools_for(opener=)`,
-  `_give_opener`), the opener now made before the tools.
-- 2026-11-22 — Step 3 L1g-b (rulings 2026-11-22: one config file per seat; kind B's target):
-  `run_research(seats=)` (the launch topology) → `wire_seats(seat_edits=, resume=)` →
-  `wire_seat_files` (seed or read each seat's file, `unit.seat` hashes on the ledger, the pipeline
-  target bound, each seat set from its file by `_run_on_seat`); `RunSeats.pipeline`;
-  `default_consensus(pipeline=)` replaces `toolkit_root=`; a resume heals the target's authoring
-  branch; `release_run_contract` unbinds the target. `run_research`'s local `RunSeats` is `wired`.
-- 2026-11-22 — Phase 3 step 3 (L1g-a): several toolkits, per unit. `attach_worker_runtime` and
-  `worker_mcp_client` give each worker its definition's toolkit (REPL, shell, environment, registry;
-  `registry`/`toolkit_root` optional overrides); `SandboxSettings.from_config(orch, contract)`;
-  `wire_seats`'s run registry serves every declared toolkit; `prepare_run_environments` reconciles and
-  locks every toolkit's environments; `build_graph`'s default registry covers every toolkit.
-- 2026-11-22 — Step 3 L1g-a (review): `_build_task` names no tools (each worker adds its own
-  toolkit's catalogue at its turn, the lead the run's); `attach_worker_runtime` refuses `registry`
-  without `toolkit_root` or the reverse; `_worker_toolkits` computed once in `wire_seats` and handed
-  to `worker_mcp_client` and `attach_worker_runtime` (`toolkits_of=`).
-- 2026-11-22 — L1g-b review fixes: `check_seat_topology` before the preflight; `_seat_classes`,
-  `_templates` (seeds from the role's template; holders = the lead's seat); `wire_seat_files` refuses
-  resume edits in every branch, reads against the run's seat record, binds the lead's target (refused
-  when another run holds another); `_resumed_pipeline` replaces `units.seats.written_pipeline`.
-- 2026-11-22 — L1g joint re-review: `prepare_run_environments(run_id, orch, monitor)` (the unused
-  `toolkit_root` dropped; every declared toolkit reconciled); `_check_target` in the topology check and
-  before seeding; seat classes passed to `seat_definitions` (report check).
-- 2026-11-22 — Row AC re-review item 4: `_run_on_seat` rebuilds the unit's prompt when its prompt
-  file, its member's runtime, or the tool sets/execution its runtime note is rendered for change.
-- 2026-11-22 — docs review fixes (step 3): the `command_context`, `open_unit_instances`/`close_unit_instances`, `take_stop`, `end_run`, `report_formats_for` entries restored.
+- 2026-11-22 — **Phase 3 steps 2–3** (rows S2, L1a, L1c, L1d, L1g-a/b, AC and their reviews; compacted 2026-11-23,
+  detail in git history): a resume under a renamed toolkit refused before the preflight (`run.resume.refused`,
+  `PreflightError`); unit store keys from each definition's `reach.stores`; per-unit processes (`UnitProcesses`: one
+  shell server per executing unit over its reach, an opener and `/tmp` per unit) and the reviewer's and lead's read
+  tools over their reach through their opener (`readonly_roots_for` retired); several toolkits per run, one per
+  executing unit (`SandboxSettings.from_config(orch, contract)`, the run registry over every toolkit, every toolkit's
+  environments reconciled); the launch topology (`run_research(seats=)`, `check_seat_topology` before the preflight,
+  `wire_seat_files`, `RunSeats.pipeline`, `default_consensus(pipeline=)`, `_resumed_pipeline`, `_check_target`); a
+  seat's prompt rebuilt when its prompt file, runtime or tool sets change. Rulings (user 11-22): one config file per
+  seat; kind B's target pointer.
+- 2026-11-22 → 11-23 — **Phase 3 step 5** (rows W1, S1, R2a, R2f, R2g, R2h and their reviews; compacted 2026-11-23,
+  detail in git history): unit wiring moved to `units.wiring` (`wire_unit` per seat through the run's `RunContext`;
+  the four role seams, `wire_lead`, `worker_mcp_client`, `_worker_toolkits`, `_run_on_seat`, `_attach_monitor`
+  deleted; `bound_stores` public; `load_orchestration_config` in `config_paths`; ledger lines and receipts unchanged);
+  the run's spawn registry (`RunSeats.spawner`) and tree teardown (`end_units`, `end_run`, `_interrupt_cleanup`,
+  `close_unit_instances` take the spawner, children first, leaf to root; `Spawner.close` the run's stop step); the
+  ledger as the run's checkpoint (`graph/position.py`: node lines, `replay`, `resume_refusal`, `recorded_launch`,
+  `launch_mismatch`; the graph compiled without a checkpointer and entered at `resume_at`; keys per node and per
+  debate turn; `author_credits_spent` in state; `graph/checkpoint.py`, `_refuse_pre_sole_io_checkpoint`, preflight
+  `checkpointer_available` and the `langgraph-checkpoint-sqlite` pin deleted; `accepted` removed, keys passed
+  unconditionally); lazy start (`start_seat_backends` deleted); one resume sequence (`_restore_run`,
+  `_start_resumed`, `_instances`; `ResumeRefused` for a live, old-format, finished or mismatched run, the CLI writing
+  no `result.json` for it; `run_research_nohup(resume=True)` re-launches a stopped run); residuals in Interfaces.
+  Rulings (user 11-22/23): the ledger is the checkpoint, not backwards compatible; one lazy start for every unit;
+  teardown leaf to root by the runtime's topology; a `/stop`ped run resumable, a finished one refused; (main) a resume
+  runs on what its launch recorded.
+- 2026-11-23 — DOC5 (step 5 docs pass): the stop order names the spawned units first; lazy start in the run path; `RunSeats.spawner`, the `spawner` argument of `end_run`/`end_units`/`close_unit_instances`, `graph.position` constants documented.

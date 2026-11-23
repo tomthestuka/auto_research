@@ -35,7 +35,7 @@ never as ``tool_call`` / ``tool_result``, and they mint nothing.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Union
 
@@ -113,6 +113,12 @@ class Failed:
 RuntimeEvent = Union[Request, ToolResult, TextSampled, Stopped, Failed, Usage]
 
 
+class SessionNotResumable(RuntimeError):
+    """A session an earlier process recorded cannot be reopened (its home or transcript is gone, the
+    runtime refused it, another process still holds it): the driver starts a new session seeded
+    from the ledger instead (step 5 R2e), recorded with this reason."""
+
+
 class Runtime(Protocol):
     """An agent runtime one unit's session runs on (package names: ``claude-agent-sdk``,
     ``openai-codex``; the oracle's ``scripted``)."""
@@ -154,10 +160,21 @@ class Runtime(Protocol):
         session's ``SessionSpec.history`` does. ``requests`` keeps counting (row CX)."""
 
     async def close(self) -> None:
-        """Take the session down, its process tree with it; idempotent."""
+        """Take the session down, its process tree with it; idempotent. The session's home is kept
+        (step 5 R2e: a later process may reopen it)."""
+
+    # Optional (step 5 R2e): a runtime without it is reseeded from the ledger instead.
+    async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
+        """Reopen the session an earlier process recorded instead of starting one (:meth:`start`'s
+        place): ``session`` is its recorded ``session.open`` data (``session_id``, ``home``) plus
+        ``answers`` (call id → the door's interrupted answer, for a call the session may still show
+        without its result) and ``unfinished`` (its SDK turn was running when that process died: what
+        it streamed since its last booking is booked now, read from the session's own record);
+        ``spec.history`` is empty (the session holds its conversation). Raises
+        :class:`SessionNotResumable` when it cannot."""
 
 
 __all__ = [
     "FORK_TIMEOUT_S", "RUNTIME_TOOL_CALL_EVENT", "RUNTIME_TOOL_RESULT_EVENT", "Failed", "Request", "Runtime",
-    "RuntimeEvent", "Stopped", "TextSampled", "ToolResult", "Usage",
+    "RuntimeEvent", "SessionNotResumable", "Stopped", "TextSampled", "ToolResult", "Usage",
 ]

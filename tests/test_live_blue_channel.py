@@ -6,7 +6,7 @@ Activate with:
 
 **What production behaviour it shows.** Real configured models in every seat (resolved through the
 configuration pointer, so ``AUTO_RESEARCH_SEATS`` applies), each seat put on the channel through the
-production seam ``graph.runtime.attach_channel`` with the cost meter installed. The human is an
+production seam ``units.wiring.attach_channel`` with the cost meter installed. The human is an
 in-process scripted handler, so no Telegram poller runs (two long-pollers on one bot token 409 each
 other). Every seat first takes one short turn and files it, so it has a kept turn. Then for each
 ordered pair S→R the sender is steered and resumed: it lists its peers, texts ``ping <nonce>`` to R,
@@ -112,7 +112,7 @@ def _team(monitor, run_id: str, human=_scripted_human):
     from auto_research.agents import (
         AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent,
     )
-    from auto_research.graph.runtime import attach_channel
+    from auto_research.units.wiring import attach_channel
     from auto_research.models import resolve
     from auto_research.run_control import RunControl
     from auto_research.storage import Storage

@@ -45,8 +45,7 @@ dependencies:
   - pytest>=8
   - pytest-xdist>=3.8    # parallel runs: `pytest tests -m "not live" -n 4` (step 4a)
   - moto>=5.2            # fast S3/IAM client tests (no enforcement: versitygw is the oracle)
-  # langgraph-cli, openai-codex, and langgraph-checkpoint-sqlite are not on
-  # conda-forge.
+  # langgraph-cli and openai-codex are not on conda-forge.
   - pip:
       - -e .
       - langgraph-cli[inmem]
@@ -57,7 +56,6 @@ dependencies:
       # `openai-codex-cli-bin`, which is the binary the SDK's app-server protocol is built against.
       - openai-codex==0.171.0
       - openai-codex-cli-bin==0.171.0   # exact-pinned by openai-codex; named so a resolve cannot drift
-      - langgraph-checkpoint-sqlite>=3.1   # AsyncSqliteSaver for durable mid-run resume (§12); pulls aiosqlite + sqlite-vec
       # Local document parsing for a vendor with no usable file channel
       # (models/providers/_doc_parse.py). Alibaba's Responses API takes `input_file` by public
       # `file_url` only and restricts PDF to `qwen3.5-ocr`, so a paper is parsed here into the

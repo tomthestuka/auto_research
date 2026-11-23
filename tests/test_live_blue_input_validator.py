@@ -15,7 +15,7 @@ argument) are frozen deterministically (``tests/test_refs.py``,
   removed), and each lead member its own tool set as ``readonly_tools_for`` builds it, which carries
   ``catalog_query`` (the lead reads the store's catalog, step 0b); each must answer without a refusal.
 * ``test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason`` — a worker,
-  wired by ``graph.runtime.attach_worker_runtime`` over a throwaway toolkit with declared kinds,
+  wired by ``units.wiring.wire_unit`` over a throwaway toolkit with declared kinds,
   makes bins and fits a limit at a confidence level of its choosing, and files its report. The
   receipts must show: the fit took the bins by reference (a parent), the confidence level arrived
   with a reason (recorded behind the fit's handle), and the report states the limit as a reference.
@@ -57,7 +57,8 @@ def _record(cell: str, payload: dict) -> Path:
 def test_every_configured_vendor_accepts_the_kind_schemas():
     from auto_research.agents.react import CATALOG_QUERY_TOOL
     from auto_research.env import toolkit_root
-    from auto_research.graph.runtime import readonly_tools_for
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
     from auto_research.store.config import DEFAULT_STORE
     from auto_research.models import ModelMessage
     from auto_research.models.registry import resolve
@@ -73,7 +74,7 @@ def test_every_configured_vendor_accepts_the_kind_schemas():
     # The lead's tool set as production builds it (`readonly_tools_for`), over the default store's
     # catalog: the login is read only when a query runs, and these probes run none.
     lead = {(h.config.provider, h.config.model): h for h in resolve("analyst_lead").handles}
-    catalog = readonly_tools_for("analyst_lead", roots=[toolkit_root()],
+    catalog = readonly_tools_for(definition_of("analyst_lead"), roots=[toolkit_root()],
                                  catalog={DEFAULT_STORE: None}).tool_definitions()
     assert CATALOG_QUERY_TOOL in {d["name"] for d in catalog}, "the lead was given no catalog_query"
     results: dict[str, str] = {}
@@ -154,14 +155,15 @@ def _toolkit(root: Path) -> Path:
 
 def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason(tmp_path):
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import UnitProcesses, attach_channel, attach_worker_runtime
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance.refs import call_arguments
     from auto_research.run_control import RunControl
-    from auto_research.sandbox.registry import ToolkitRegistry, check_toolkit_manifests
+    from auto_research.sandbox.registry import check_toolkit_manifests
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
+    from auto_research.units.wiring import attach_channel, wire_unit
+    from tests import live_red
     from tests.dev_logs import dev_log_path
     from tests.live_harness import harnessed
     from tests.seats import env_seat
@@ -180,22 +182,21 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
         worker = AnalystWorkerAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl()
-        processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
-        sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                          toolkit_root=root, run_control=control, mcp_client=processes)
-        attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
+        run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():
             monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
             try:
+                await wire_unit(worker, "analyst_worker_0", run)
+                attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
                 return await worker.analyze(AnalysisTask(
                     question="Make 4 energy bins, then compute the upper limit on their mean "
                              "polarization fraction at a 99% confidence level. Report the limit."))
             finally:
                 await worker.driver.close()  # its runtime session, on an SDK runtime
-                for sandbox in sandboxes:
+                for sandbox in run.sandboxes:
                     await sandbox.shutdown()
-                await processes.shutdown()
+                await run.processes.shutdown()
 
         report = asyncio.run(main())
     store = worker.receipts

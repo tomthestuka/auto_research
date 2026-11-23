@@ -63,6 +63,7 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -87,8 +88,8 @@ PERMISSION_PROFILE = "unit"
 #: ``auth.json``. Off since Codex 0.171 (each on by default there): the sleep tool, a steer pre-empting
 #: the response in flight (``instant_interrupt``: a steer is read at the next request, E13), and a turn
 #: kept alive until a lost connection recovers (``unbounded_connection_retries``: the turn fails, the
-#: unit's recorded failure). On: the hosted web search (the unit's web) and unified exec as shipped
-#: (ruling S2). Codex's own compaction waits for its window-derived threshold (spike P2.5: it cannot
+#: unit's recorded failure). On: unified exec as shipped (ruling S2); the hosted web search only for a
+#: unit holding the ``web`` tool set with network in its reach (:func:`_web_search`; ``disabled`` here). Codex's own compaction waits for its window-derived threshold (spike P2.5: it cannot
 #: be switched off).
 CONFIG: dict[str, Any] = {
     "preferred_auth_method": "apikey",
@@ -100,7 +101,7 @@ CONFIG: dict[str, Any] = {
     "tools": {"update_plan": {"enabled": False}, "experimental_request_user_input": {"enabled": False}},
     "skills": {"bundled": {"enabled": False}},
     "include_environment_context": False,
-    "web_search": "live",
+    "web_search": "disabled",
     "model_auto_compact_token_limit": 10**12,
     # The shell's commands run without network (LV2 ruling 4): a permission profile writing
     # everywhere (the unit's jail bounds that) with network off, which Codex enforces with its seccomp
@@ -120,6 +121,14 @@ CATALOG_FIELDS: dict[str, Any] = {
     "tool_mode": None, "use_responses_lite": False, "multi_agent_version": None,
     "supports_search_tool": False, "apply_patch_tool_type": None, "experimental_supported_tools": [],
 }
+
+def rollouts(home: Path, relative: Path) -> bool:
+    """What a session's kept home keeps from one app-server to the next (step 5 R2e,
+    ``units.runtimes.prune_home``): the threads' rollouts (``.codex/sessions/**/rollout-*.jsonl``),
+    which a resume reads; the rest (a ``config.toml``, ``AGENTS.md``, hooks, rules, memories and
+    Codex's own state) is removed at each start, as on a fresh home."""
+    return relative.parts[:2] == (".codex", "sessions") and len(relative.parts) > 2 \
+        and relative.name.startswith("rollout-") and relative.name.endswith(".jsonl")
 
 #: How long the app-server may take to start, sign in and open a thread before the session's start
 #: fails (a hung start is the unit's recorded fault, never a hung turn).
@@ -370,8 +379,10 @@ class CodexRuntime:
         self.member = unit.model.config
         definition = getattr(unit, "definition", None)
         self.omit: frozenset[str] = basic_tools(definition) if definition is not None else BASIC_TOOLS
-        #: Codex's own tools, as its calls are logged (the ledger's record of what the agent held).
-        self.definitions: tuple[dict, ...] = NATIVE_DEFINITIONS
+        #: Codex's own tools, as its calls are logged (the ledger's record of what the agent held): its
+        #: hosted web search only when the unit gets it (:func:`_web_search`).
+        self.definitions: tuple[dict, ...] = tuple(
+            d for d in NATIVE_DEFINITIONS if d["name"] != "webSearch" or _web_search(definition))
         self.requests = 0
         self.spec: Any = None
         self._client: Any = None
@@ -408,7 +419,10 @@ class CodexRuntime:
         self.own_compactions = 0
         self._window: int | None = None  # the context window Codex last reported
         self._pump: asyncio.Task | None = None
-        self._home: Path | None = None  # the session's home (its CODEX_HOME inside), removed at close
+        self._home: Path | None = None  # the session's home (its CODEX_HOME inside), kept at close
+        #: The thread's responses whose usage Codex reported and the meter booked (step 5 R2e): what
+        #: the session's close line records, so a resume books only the rollout's later responses.
+        self.booked_through = 0
         self._launch: Path | None = None  # the launcher's folder, outside the jail
 
     @property
@@ -422,12 +436,80 @@ class CodexRuntime:
 
     # -- the contract --
 
+    @property
+    def home(self) -> Path | None:
+        """The session's home on the host (``units.runtimes.session_home``; its ``CODEX_HOME`` is
+        ``.codex`` inside), kept at close."""
+        return self._home
+
+    @property
+    def session_id(self) -> str | None:
+        """The session's Codex thread id (its rollout's name)."""
+        return self._thread
+
     async def start(self, spec: Any) -> None:
+        await self._begin(spec)
+        await asyncio.wait_for(self._seed_thread(spec.history, spec.reason), START_TIMEOUT_S)
+
+    async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
+        """Reopen a thread an earlier process recorded (``Runtime.resume``; step 5 R2e, probe P12) as a
+        NEW thread of a new app-server over the same home, its conversation the old thread's: every
+        Responses item the old rollout recorded (messages, reasoning, calls and their outputs; Codex's
+        own developer message left to the new thread, which writes its own), injected with
+        ``thread/inject_items``. With ``tail`` (a turn the run stopped in) they are first made the
+        conversation the ledger holds (:func:`_ledger_tail`: cut after the ledger's last request, every
+        call of it answered as the ledger answers it, the texts shown after it); else each call the
+        rollout shows without its output takes the door's interrupted answer. Not ``thread/resume``: Codex 0.171 takes ``experimentalRawEvents``
+        only on ``thread/start``, and a resumed thread without them loses the request framing (ruling,
+        main 2026-11-23). The old thread is left as it ended. With ``unfinished``, the responses never
+        booked are booked from the rollout (past ``booked_through``, the count its close booked, else
+        those whose calls the dead process never drained: Codex reports a usage only then). A missing rollout or items Codex refuses is :class:`SessionNotResumable`."""
+        from auto_research.harness.runtime import SessionNotResumable
+        from auto_research.units.runtimes import session_home
+
+        thread = str(session.get("session_id") or "")
+        unit = self.unit
+        home = session_home(unit.monitor.run_id, unit.agent_key or unit.role)
+        found = sorted((home / ".codex" / "sessions").rglob(f"rollout-*{thread}.jsonl")) if thread else []
+        if not found:
+            raise SessionNotResumable(f"its rollout ({thread}) is not in its home {home}")
+        dangling, unbooked = await asyncio.to_thread(
+            _rollout_state, found[-1], session.get("booked_through"))
+        items = await asyncio.to_thread(_rollout_items, found[-1])
+        answers = dict(session.get("answers") or {})
+        if session.get("tail") is not None:
+            # A turn the run stopped in: the conversation the ledger holds, no more (``_ledger_tail``).
+            items, injected = _ledger_tail(items, session["tail"], answers)
+        else:
+            injected = [call for call in dangling if call in answers]
+            items += [{"type": "function_call_output", "call_id": call, "output": answers[call]}
+                      for call in injected]
+        await self._begin(spec)
+        try:
+            self._thread = (await asyncio.wait_for(asyncio.to_thread(
+                self._client.thread_start, self._params), START_TIMEOUT_S)).thread.id
+            await asyncio.to_thread(self._client._request_raw, "thread/inject_items",
+                                    {"threadId": self._thread, "items": items})
+        except Exception as exc:  # noqa: BLE001 — Codex would not take the conversation up
+            await self.close()
+            self._thread = None
+            raise SessionNotResumable(f"Codex did not take thread {thread}'s items: {exc}") from exc
+        booked = unbooked if session.get("unfinished") else []
+        for usage in booked:
+            await self._book(usage)
+        self.booked_through = 0  # the new thread's usage reports, none yet
+        await spec.on_session({"session_id": self._thread, "reason": "resume", "resumed_from": thread,
+                               "items": len(items), "injected": injected, "booked": len(booked)})
+
+    async def _begin(self, spec: Any) -> None:
+        """The session's process, before its thread: the door's server, the jail and launcher, the
+        app-server signed in, and the thread parameters (:meth:`start`, :meth:`resume`)."""
         from auto_research.guard.server import DoorHttpServer
         from auto_research.sandbox import jail
-        from auto_research.units.runtimes import agent_jail, agent_launcher
+        from auto_research.units.runtimes import agent_jail, agent_launcher, prune_home
 
         self.spec = spec
+        self._closed = False  # a resume refused closed it; the session then starts anew
         self._cond = asyncio.Condition()
         member, unit = self.member, self.unit
         self._gate = _Gate(self)
@@ -435,13 +517,14 @@ class CodexRuntime:
                                       limits=_limits(member), viewers=_viewers(unit), name=SERVER)
         await self._server.start()
         cell = agent_jail(unit, label="codex")
+        prune_home(cell.home, rollouts)  # a fresh home but for the threads' rollouts
         inside = cell.policy.home_at or str(cell.home)
         env = {"CODEX_HOME": f"{inside}/.codex", **self._server.env(), **_key(member)}
         (cell.home / ".codex").mkdir(parents=True, exist_ok=True)
         from auto_research.sandbox.coder.codex_bin import resolve_codex_bin
 
-        # The launcher sits outside the jail (the home is the agent's to write); both folders go at
-        # close, so no session starts on what an earlier one left in its home.
+        # The launcher sits outside the jail (the home is the agent's to write) and goes at close;
+        # the home stays (step 5 R2e: a later process may resume the thread from its rollout).
         from auto_research.sandbox.workspace import agent_dir
 
         self._home = cell.home
@@ -451,7 +534,7 @@ class CodexRuntime:
         launcher, env = agent_launcher(unit, member, resolve_codex_bin(), cell.policy, self._launch, env,
                                        name="codex-jailed")
         config = _config(member, url=self._server.url, token_env=self._server.token_env,
-                         timeout_s=door_timeout_s(unit))
+                         timeout_s=door_timeout_s(unit), web=_web_search(getattr(unit, "definition", None)))
         found = await asyncio.to_thread(catalog, launcher, env, member.model, cell.home / "catalog.json")
         if found is not None:
             config["model_catalog_json"] = f"{inside}/catalog.json"
@@ -472,13 +555,17 @@ class CodexRuntime:
         if member.provider != "openai":
             params["modelProvider"] = member.provider
         self._params = params
-        await asyncio.wait_for(self._seed_thread(spec.history), START_TIMEOUT_S)
 
-    async def _seed_thread(self, history: Any) -> None:
+    async def _seed_thread(self, history: Any, reason: str) -> None:
         """A new thread of the session's process on the unit's prompt (:meth:`start`'s parameters),
         ``history`` injected before the next ``send`` as Responses items (``thread/inject_items``):
-        a new session's history, or a reseed's."""
+        a new session's history, or a reseed's. Its id goes on the ledger at once
+        (``SessionSpec.on_session``, ``reason``), so a run that stops can resume it."""
         self._thread = (await asyncio.to_thread(self._client.thread_start, self._params)).thread.id
+        self.booked_through = 0
+        report = getattr(self.spec, "on_session", None)  # a spec with no driver records nothing
+        if report is not None:
+            await report({"session_id": self._thread, "reason": reason})
         # Its media go with the next opening message, through the sanitiser (§9.3.9; row AO).
         self._media = _media(history)
         items = history_items(list(history))
@@ -676,7 +763,7 @@ class CodexRuntime:
             self._events.get_nowait()
             self._returned += 1
         self._started.clear()  # calls of the old thread no door call will claim
-        await self._seed_thread(history)
+        await self._seed_thread(history, "compaction")
 
     async def close(self) -> None:
         self._closed = True
@@ -704,9 +791,8 @@ class CodexRuntime:
                 if server is not None:
                     await server.aclose()
             finally:
-                for folder in (self._home, self._launch):
-                    if folder is not None:
-                        shutil.rmtree(folder, ignore_errors=True)
+                if self._launch is not None:
+                    shutil.rmtree(self._launch, ignore_errors=True)
 
     # -- the door's calls --
 
@@ -827,6 +913,7 @@ class CodexRuntime:
             self._sampled()
             self._window = getattr(getattr(payload, "token_usage", None), "model_context_window", None) or self._window
             await self._book(_usage(getattr(payload, "token_usage", None)))
+            self.booked_through += 1  # one report per response, in the rollout's order
         elif method == "turn/completed":
             await self._completed(getattr(payload, "turn", None))
             return True
@@ -1097,10 +1184,18 @@ def _key(member: Any) -> dict[str, str]:
     return {name: value} if value else {}
 
 
-def _config(member: Any, *, url: str, token_env: str, timeout_s: int) -> dict[str, Any]:
-    """:data:`CONFIG`, the door's server, the member's endpoint and reasoning effort, and the shell's
-    environment without the door's token and the model key (the app-server itself reads both)."""
+def _web_search(definition: Any) -> bool:
+    """Whether a unit of ``definition`` gets Codex's hosted web search: it holds the ``web`` tool set
+    (the search stands for its ``web_search``) and its reach has network (step 5, G1)."""
+    return definition is not None and "web" in definition.tool_sets and definition.reach.network
+
+
+def _config(member: Any, *, url: str, token_env: str, timeout_s: int, web: bool) -> dict[str, Any]:
+    """:data:`CONFIG`, the door's server, the member's endpoint and reasoning effort, the hosted web
+    search when ``web`` (:func:`_web_search`), and the shell's environment without the door's token
+    and the model key (the app-server itself reads both)."""
     config = json.loads(json.dumps(CONFIG))
+    config["web_search"] = "live" if web else "disabled"
     config["mcp_servers"] = {SERVER: {"url": url, "bearer_token_env_var": token_env,
                                       "tool_timeout_sec": timeout_s}}
     config["shell_environment_policy"] = {"exclude": [token_env, _key_env(member)]}
@@ -1130,6 +1225,99 @@ def _usage(usage: Any) -> ModelUsage | None:
         output_tokens=int(getattr(last, "output_tokens", 0) or 0),
         reasoning_tokens=int(getattr(last, "reasoning_output_tokens", 0) or 0),
     )
+
+
+def _rollout_state(rollout: Path, booked: int | None = None) -> tuple[list[str], list[ModelUsage]]:
+    """What a thread's rollout shows of its dead process (step 5 R2e): the calls with no output
+    recorded (in order), and the usage of the responses never booked: those past the first
+    ``booked`` when its close recorded how many it booked, else each response holding a call with
+    no output (Codex records a response's usage in the rollout at its end, but reports it to us
+    only once its calls drained). A torn last line is skipped."""
+    from types import SimpleNamespace
+
+    open_calls: dict[str, None] = {}
+    responses: list[tuple[Any, list[str]]] = []
+    since: list[str] = []
+    for raw in rollout.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        payload = row.get("payload") if isinstance(row, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if row.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
+            open_calls[str(payload.get("call_id"))] = None
+            since.append(str(payload.get("call_id")))
+        elif row.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
+            open_calls.pop(str(payload.get("call_id")), None)
+        elif row.get("type") == "token_usage_record" and isinstance(payload.get("usage"), dict):
+            responses.append((payload["usage"], since))
+            since = []
+    dangling = list(open_calls)
+    unbooked = [_usage(SimpleNamespace(last=SimpleNamespace(**usage))) for i, (usage, calls) in enumerate(responses)
+                if (i >= booked if booked is not None else bool(set(calls) & set(dangling)))]
+    return dangling, [u for u in unbooked if u is not None]
+
+
+#: The Responses item types a rollout records that make up the conversation a resume carries over.
+_CONVERSATION_ITEMS = ("message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
+                       "custom_tool_call_output", "web_search_call")
+
+
+def _rollout_items(rollout: Path) -> list[dict[str, Any]]:
+    """The conversation a thread's rollout recorded, as the Responses items it holds, in order (a
+    resume carries it into a new thread, :meth:`CodexRuntime.resume`): Codex's own developer
+    messages left out (the new thread writes its own); a torn last line skipped."""
+    items: list[dict[str, Any]] = []
+    for raw in rollout.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        payload = row.get("payload") if isinstance(row, dict) and row.get("type") == "response_item" else None
+        if not isinstance(payload, dict) or payload.get("type") not in _CONVERSATION_ITEMS:
+            continue
+        if payload.get("type") == "message" and payload.get("role") in ("developer", "system"):
+            continue
+        items.append(payload)
+    return items
+
+
+def _ledger_tail(items: list[dict[str, Any]], tail: Mapping[str, Any],
+                 answers: Mapping[str, str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The old thread's items as the ledger's turn ends (step 5 R2e): kept through the last call item
+    of the ledger's last request, everything after dropped (a response the ledger never recorded,
+    texts and outputs after it); then each of its calls answered in call order (Codex's own output
+    when the call returned and the ledger's answer is no interrupted one, else the ledger's text),
+    then the texts the ledger showed after the batch. Returns the items and the calls answered with
+    the ledger's text. :class:`SessionNotResumable` when the rollout does not hold every call."""
+    from auto_research.harness.runtime import SessionNotResumable
+
+    calls = [str(c) for c in tail.get("calls") or ()]
+    found = {i: str(item.get("call_id")) for i, item in enumerate(items)
+             if item.get("type") in ("function_call", "custom_tool_call") and str(item.get("call_id")) in calls}
+    if not calls or set(found.values()) != set(calls):
+        raise SessionNotResumable("its rollout does not hold the ledger's last request")
+    cut = max(found)
+    outputs = {str(item.get("call_id")): item for item in items[cut + 1:]
+               if item.get("type") in ("function_call_output", "custom_tool_call_output")}
+    kept = [item for item in items[: cut + 1]
+            if not (item.get("type") in ("function_call_output", "custom_tool_call_output")
+                    and str(item.get("call_id")) in calls)]
+    results = tail.get("results") or {}
+    ours: list[str] = []
+    for call in calls:
+        if call in outputs and call not in answers:
+            kept.append(outputs[call])
+            continue
+        kept.append({"type": "function_call_output", "call_id": call,
+                     "output": str(answers.get(call, (results.get(call) or {}).get("text", "")))})
+        ours.append(call)
+    kept += [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": str(text)}]}
+             for text in tail.get("texts") or ()]
+    return kept, ours
 
 
 def _output_text(output: Any) -> str:

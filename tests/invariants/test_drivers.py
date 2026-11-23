@@ -422,7 +422,7 @@ def test_a_resumed_turn_that_rewrites_the_filed_report_shows_the_rewrite(tmp_pat
 
 #: Per role, the declared tools that are no harness navigation tool: the report and channel
 #: tools, and what produces evidence or mints nothing (the librarian's search tools).
-_NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply",
+_NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply", "spawn",
                 "list_peers", "read_paper", "search_literature"}
 _NOT_HARNESS_BY_ROLE = {"librarian": {"text_search"}}
 
@@ -627,12 +627,19 @@ def _bad_request():
                                      response=httpx.Response(400, request=request, json=body), body=body)
 
 
+#: The cell's turn-boundary floor (``compaction_cold_min_tokens``): its lead runs five turns, and the
+#: seed of the last sat at ~20k estimated tokens, on production's 20k floor, so ordinary prompt or tool
+#: growth flipped its compaction to a fork (an extra model call past the script; S1, 2026-11-23). The
+#: cell judges hand-offs, not compaction, so every seed it makes is compacted by code alone.
+_CONSUME_CONFIG = {"compaction_cold_min_tokens": 10_000_000}
+
+
 def test_consume_hands_each_outcome_to_the_unit_the_graph_or_the_debate_hands_it_to(tmp_path):
     prose = "The ratios settle the question, in my view."
     probe = "Recount the brighter row of the product."
 
     async def go():
-        async with open_run(tmp_path) as run:
+        async with open_run(tmp_path, config=_CONSUME_CONFIG) as run:
             seen = {}
             # An unfiled worker: the lead reads the runtime's failure record, never the prose.
             worker = await run.turn("worker", [prose, STOP])

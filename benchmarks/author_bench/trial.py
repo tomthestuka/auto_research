@@ -374,7 +374,7 @@ async def run_trial(index: int, cfg: TrialConfig) -> dict:
         # The lead steers its coder with `message(to="coder")` (E12), so it is put on a quick
         # channel through production's seam: a one-seat channel, no human (unattended), keyed by
         # the opaque token so no path names the arm.
-        from auto_research.graph.runtime import attach_channel
+        from auto_research.units.wiring import attach_channel
 
         lead.agent_key = "analyst_lead"
         attach_channel([lead], run_id=f"ar_{opaque}", run_control=lead.ensure_run_control(),

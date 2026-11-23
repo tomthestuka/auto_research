@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from langgraph.graph import END
@@ -32,7 +31,7 @@ class FakeIOAgent:
         self.follow_ups: list[str | None] = []
         self.last_receipts: dict = {}
 
-    async def research(self, request: ResearchRequest, *, follow_up=None) -> LiteratureReport:
+    async def research(self, request: ResearchRequest, *, follow_up=None, key=None) -> LiteratureReport:
         self.research_calls += 1
         self.follow_ups.append(follow_up)
         n = self.research_calls
@@ -84,7 +83,7 @@ class FakeReviewer:
 
     async def review(self, request, *, arrived="request", literature=(), literature_receipts=None,
                      report=None, previous=(), human_nudges=(), human_files=(), budgets=None,
-                     human_attended=False, render=None):
+                     human_attended=False, render=None, key=None):
         n = len(self.turns)
         self.turns.append({
             "arrived": arrived, "budgets": dict(budgets or {}), "literature": len(literature),
@@ -111,7 +110,7 @@ class FakeWorker:
         self.name = name
         self.calls = 0
 
-    async def analyze(self, task: AnalysisTask, *, peer_reports=()):
+    async def analyze(self, task: AnalysisTask, *, peer_reports=(), key=None):
         self.calls += 1
         return AnalystReport(summary=f"{self.name} round {self.calls}", findings=["f"])
 
@@ -231,7 +230,7 @@ class FailConsensus:
     def __init__(self, status: str = "failed"):
         self.status = status
 
-    async def run(self, workers, lead, task):
+    async def run(self, workers, lead, task, *, step=None, credits=None):
         return AnalystReport(
             summary="blocked on missing data", status=self.status, uncertainty="needs ObsID"
         )
@@ -305,16 +304,6 @@ def test_build_graph_rejects_zero_max_iterations():
             lead=FakeLead(),
             max_iterations=0,
         )
-
-
-def test_a_checkpoint_from_the_graph_before_sole_io_is_refused_not_resumed():
-    from auto_research.graph.runtime import _refuse_pre_sole_io_checkpoint
-
-    old = SimpleNamespace(checkpoint={"channel_values": {"request": "q", "lit_iterations": 1}})
-    with pytest.raises(RuntimeError, match="cannot resume"):
-        _refuse_pre_sole_io_checkpoint(old)
-    _refuse_pre_sole_io_checkpoint(SimpleNamespace(checkpoint={"channel_values": {"arrived": "librarian"}}))
-    _refuse_pre_sole_io_checkpoint(SimpleNamespace(checkpoint={"channel_values": {}}))
 
 
 def test_an_html_only_report_is_sent_to_the_human_as_the_page(tmp_path, monkeypatch):

@@ -11,6 +11,7 @@ from typing import Sequence
 
 from auto_research.graph import run_research
 from auto_research.graph.detached import jsonable
+from auto_research.graph.runtime import ResumeRefused
 from auto_research.monitor import RunMonitor, default_monitor_jsonl_path, validate_chatter
 from auto_research.run_control import UserInterruptionError
 from auto_research.sandbox.workspace import resolve_record, run_dir
@@ -21,7 +22,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the CLI parser."""
 
     parser = argparse.ArgumentParser(prog="python -m auto_research")
-    parser.add_argument("request", help="Research question to run through the Phase 1 graph.")
+    parser.add_argument("request", nargs="?", default=None,
+                        help="Research question to run through the graph (a --resume takes the run's own).")
     parser.add_argument("--context", help="Optional context for the research request.")
     parser.add_argument(
         "--constraint",
@@ -90,20 +92,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--resume",
         action="store_true",
         help=(
-            "Resume a prior run of this --run-id from its latest checkpoint (continues from "
-            "the last completed node; the in-flight node re-runs). Requires a pinned --run-id."
+            "Resume a prior run of this --run-id from its ledger (the node it stopped in re-runs; "
+            "each finished turn returns from its record) on the request, --max-iterations and "
+            "--report-format its ledger recorded; a value given that differs is refused. Requires a "
+            "pinned --run-id."
         ),
     )
     return parser
 
 
+def _result_path(run_id: str) -> Path:
+    """The detached run's terminal ``result.json``, beside its ledger."""
+    from auto_research.sandbox.workspace import record_beside
+
+    return record_beside(run_dir(run_id), "result.json")
+
+
 def _write_result(run_id: str, payload: dict) -> None:
     """Write the detached run's terminal ``result.json`` (the marker run_research_nohup
     tails for). ``run_id`` is auto/path-safe by the time it reaches here."""
-    from auto_research.sandbox.workspace import record_beside
-
     # Beside the ledger: the run folder is writable to the jailed shell (F22 review, 2026-10-06).
-    target = record_beside(run_dir(run_id), "result.json")
+    target = _result_path(run_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, default=jsonable), encoding="utf-8")
 
@@ -126,8 +135,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         jsonl_path = default_monitor_jsonl_path("cli_run")
     md_path = args.monitor_md or jsonl_path.with_suffix(".md")
+    if args.request is None and not args.resume:
+        parser.error("a research question is required (a --resume takes the run's own)")
     monitor = RunMonitor(chatter=chatter, jsonl_path=jsonl_path, stream=sys.stderr)
-    request = ResearchRequest(
+    # A resume given no question runs on the one its ledger recorded (run_research reads it).
+    request = None if args.request is None else ResearchRequest(
         question=args.request,
         context=args.context,
         constraints=args.constraint,
@@ -155,6 +167,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             _write_result(args.run_id, {"status": "interrupted", "error": str(exc)})
         print(str(exc), file=sys.stderr)
         return 130  # conventional shell status for terminated-by-Ctrl-C
+    except ResumeRefused:
+        # A refused resume touched nothing of the run (step 5 R2h), its terminal marker included: a
+        # finished run stays `done`, and a run still running keeps going with none.
+        raise
     except Exception as exc:  # noqa: BLE001 — record an honest terminal marker, then re-raise
         # A caught crash → a `failed` result.json so the detached client raises RunDied with
         # the reason (a hard kill writes nothing → the client detects a dead process instead).

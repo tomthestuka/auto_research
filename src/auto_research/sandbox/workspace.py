@@ -20,8 +20,8 @@ def run_dir(run_id: str) -> Path:
 def ledger_dir(run_id: str) -> Path:
     """The run's RECORD: what the harness writes *about* the run, deliberately out of reach.
 
-    Holds ``monitor.jsonl``, ``monitor.md``, ``backend.log`` and ``checkpoint.sqlite`` — the
-    event ledger, its rendering, the backend's stdout and the serialized graph state. Kept out
+    Holds ``monitor.jsonl``, ``monitor.md`` and ``backend.log`` — the event ledger (the run's
+    checkpoint, CLAUDE.md §9.7), its rendering and the backend's stdout. Kept out
     of :func:`run_dir` so that no place a unit's reach names (``units.reach``: ``run``, ``runs``)
     holds them: no jail mounts them, the units' openers included, and the coder's subprocess,
     whose implicit reads a path rule cannot see, finds them absent.

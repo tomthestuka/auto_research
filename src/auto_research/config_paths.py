@@ -61,6 +61,27 @@ def orchestration_yaml() -> Path:
     return config_dir() / "orchestration.yaml"
 
 
+def load_orchestration_config(path: str | Path | None = None) -> dict:
+    """Load the configured ``orchestration.yaml`` (moved from ``graph.runtime``, step 5 W1: the units
+    and the sandbox read it without importing the pipeline).
+
+    ``path=None`` asks :func:`orchestration_yaml`, which answers with the repository's own
+    configuration unless this process was launched against another one. Resolved per call rather
+    than captured as a default argument, since a default argument is evaluated at import and would
+    pin the answer before a caller could set it.
+    """
+    import yaml
+
+    path = Path(path) if path is not None else orchestration_yaml()
+    if not path.exists():
+        raise RuntimeError(
+            f"Config not found: {path}. Run `bash install.sh` from the repo root, or copy "
+            f"{path.name}.example to {path.name} and edit it."
+        )
+    with path.open("r", encoding="utf-8") as stream:
+        return yaml.safe_load(stream) or {}
+
+
 def models_yaml() -> Path:
     """Role → model members: which model sits in which seat."""
     return config_dir() / "models.yaml"

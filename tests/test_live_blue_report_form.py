@@ -311,8 +311,7 @@ def _lead_reports(store, run_id: str):
 def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
     from auto_research.agents.prompts import load_prompt
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import wire_lead
+    from auto_research.units.wiring import wire_unit
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -320,7 +319,7 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
     from auto_research.sandbox.workspace import create_run_workspace, run_dir
     from auto_research.schemas import AnalysisTask
     from auto_research.run_control import RunControl
-    from tests.live_store import run_stores
+    from tests.live_store import run_stores, unit_context
     from tests.seats import seated
 
     log: list[dict] = []
@@ -332,7 +331,7 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
         monitor = RunMonitor(jsonl_path=tmp_path / "monitor.jsonl")
         run_id = monitor.run_id
         create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
-        store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_lead gives the lead
+        store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_unit gives the lead
         reports = _lead_reports(store, run_id)
         lead = AnalystLeadAgent(model=handle, prompt=load_prompt("analyst_lead"), monitor=monitor)
         control = RunControl()
@@ -342,10 +341,9 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
             nonlocal meter
             meter = install_cost_meter(run_id=run_id, monitor=monitor)
             # The run's stores (the real store, made by migration item S11) and run_research's lead
-            # wiring (`wire_lead`: its catalog login, web source and retrieval, the run's receipts).
+            # wiring (`wire_unit`: its catalog login, web source and retrieval, the run's receipts).
             async with run_stores(run_id, monitor, control) as keys:
-                await wire_lead(lead, run_id=run_id, toolkit_root=configured_toolkit_root(), keys=keys,
-                                run_monitor=monitor, run_control=control)
+                await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
                 return await lead.run_cycle(
                     task, reports, sources=["analyst_worker_0", "analyst_worker_1"], rounds_left=0,
                 )

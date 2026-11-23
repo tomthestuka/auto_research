@@ -53,7 +53,7 @@ def _write_log(data: dict) -> Path:
 
 def _production_reach(index: int, run_id: str):
     """Worker ``index``'s reach in run ``run_id`` and its folder, as the run path resolves them
-    (``graph.runtime.unit_reach``: the runtime's folders made, then ``units.resolve_reach``), so a cell
+    (``units.wiring.unit_reach``: the runtime's folders made, then ``units.resolve_reach``), so a cell
     here tests production's mounts."""
     from auto_research.sandbox.workspace import agent_dir
     from auto_research.units import resolve_reach
@@ -75,7 +75,7 @@ def test_persistent_sandbox_sets_xspec_policy_in_each_subprocess(tmp_path: Path)
     """Both real HEASoft subprocesses boot with non-interactive XSPEC settings: the boot file of the
     environment the XSPEC tools run in (``envs/xspec/boot.py``, built as ``ar-xspec``)."""
 
-    from auto_research.graph.runtime import SandboxSettings
+    from auto_research.units.wiring import SandboxSettings
     from auto_research.sandbox.persistent import PersistentSandbox
 
     probe = tmp_path / "xspec_policy_probe.py"
@@ -139,7 +139,7 @@ def status():
 def test_sandbox_restarts_after_timeout(tmp_path: Path) -> None:
     """A timed-out REPL subprocess is killed and replaced; subsequent calls succeed."""
 
-    from auto_research.graph.runtime import SandboxSettings
+    from auto_research.units.wiring import SandboxSettings
     from auto_research.sandbox.persistent import PersistentSandbox
 
     (tmp_path / "slow_tool.py").write_text(
@@ -182,7 +182,8 @@ def test_mcp_bash_env_xspec_and_toolkit(tmp_path: Path) -> None:
     environment), probed through the real MCP client's ``bash_exec``. Also confirms fit_tbabs_hss is
     absent from the tool catalogue and fit_tbfeo_hss is present.
     """
-    from auto_research.graph.runtime import SandboxSettings, _builtin_server_config, load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.units.wiring import SandboxSettings, _builtin_server_config
     from auto_research.sandbox.mcp_client import MCPToolClient
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.toolkit_contract import toolkit

@@ -206,7 +206,7 @@ def _seeded_reports(run_id: str):
     from auto_research.toolkit_contract import toolkit
     from tests.live_store import STAND_IN_RECORD
 
-    # Each worker's measurement, minted in the run's one receipt store (the store `wire_lead` gives
+    # Each worker's measurement, minted in the run's one receipt store (the store `wire_unit` gives
     # the lead) as a toolkit result, so every number the reports state is its own citation.
     store = ReceiptStore.for_run(run_dir(run_id))
     producer = f"{toolkit().name}.xspec_utils.pcube_broadband"
@@ -276,19 +276,19 @@ def _pinned_toolkit(folder):
 async def _lead_on(provider_name: str, model: str, parameters: dict, run_id: str, toolkit_root, keys,
                    monitor, control):
     """The production lead, seated on one vendor through the configuration pointer's own shape and
-    wired as `run_research` wires it (`wire_lead`: identity, folder, receipts, read-only tools with
+    wired as `run_research` wires it (`wire_unit`: identity, folder, receipts, read-only tools with
     its catalog login issued into the run's ``keys``, web source and retrieval)."""
     from auto_research.agents.prompts import load_prompt
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.graph.runtime import wire_lead
     from auto_research.sandbox.workspace import create_run_workspace
+    from auto_research.units.wiring import wire_unit
+    from tests.live_store import unit_context
 
     lead = AnalystLeadAgent(
         model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst_lead")
     )
     create_run_workspace(run_id, ["analyst_lead"])
-    await wire_lead(lead, run_id=run_id, toolkit_root=toolkit_root, keys=keys, run_monitor=monitor,
-                    run_control=control)
+    await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
     return lead
 
 

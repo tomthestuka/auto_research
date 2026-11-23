@@ -4,19 +4,19 @@ A :class:`Run` builds the four graph seats the way ``graph.runtime.run_research`
 the minimal fixture toolkit (``tests/fixtures/toolkit.py``) configured through
 ``AUTO_RESEARCH_CONFIG_DIR``, in a runtime dir of its own: the run's launch step (``RunLaunch``:
 contract and stores bound), the preflight's database step, the environment reconcile and stamp, the
-cost meter and drift alert, each role's class and its ``attach_*`` seam (``wire_lead`` for the
-lead), the registry, the workers' jailed shell server, the worker's jailed REPL
-(``attach_worker_runtime``) and the quick channel (``attach_channel``). :meth:`Run.turn` runs one
-turn of a role through its own entry point, with the arguments the graph and the debate pass:
+cost meter and drift alert, each role's class wired by ``graph.runtime.wire_seats`` (each seat
+through ``units.wiring.wire_unit``: the registry, the workers' jailed shell server, the worker's
+jailed REPL and the quick channel). :meth:`Run.turn` runs one turn of a role through its own entry
+point, with the arguments the graph and the debate pass:
 
-=========  =================================  ==========================================
-role       entry point                        built by
-=========  =================================  ==========================================
-reviewer   ``ReviewerAgent.review``           ``attach_reviewer_runtime``
-librarian  ``LibrarianIOAgent.research``      ``attach_librarian_runtime``
-worker     ``AnalystWorkerAgent.analyze``     ``attach_worker_runtime``
-lead       ``AnalystLeadAgent.run_cycle``     ``wire_lead``
-=========  =================================  ==========================================
+=========  =================================
+role       entry point
+=========  =================================
+reviewer   ``ReviewerAgent.review``
+librarian  ``LibrarianIOAgent.research``
+worker     ``AnalystWorkerAgent.analyze``
+lead       ``AnalystLeadAgent.run_cycle``
+=========  =================================
 
 What is faked lies outside the code under test: the model's provider network (a
 :class:`ScriptedProvider` adapter beneath a real ``ModelHandle``, so the sanitiser, the retry and
@@ -29,7 +29,7 @@ run authenticates with stand-in provider keys in a key pool of its own (W4).
 Two options add what ``run_research`` adds:
 
 - ``human=``: the person at the human channel (:class:`ScriptedHuman`), wired as ``run_research``
-  wires a ``human_handler``: ``attach_channel``, the workers, the lead's cycle and the reviewer's
+  wires a ``human_handler``: the quick channel (``units.wiring.join_channel``), the workers, the lead's cycle and the reviewer's
   attended flag. A seat's ``message(to="human")`` reaches it through the real ``SeatRouter``; the
   reply comes back as a nudge, and its files are minted by ``mint_reply_attachments``.
 - ``pipeline=True``: the lead's coding pipeline. A ``models.yaml`` names stand-in members (the
@@ -1129,8 +1129,7 @@ class Run:
         from auto_research.config_paths import CONFIG_DIR_ENV
         from auto_research.env import RUNTIME_DIR_ENV
         from auto_research.graph.runtime import (
-            RunLaunch, RunSeats, default_consensus, end_run, prepare_run_environments, start_seat_backends,
-            wire_seats,
+            RunLaunch, RunSeats, default_consensus, end_run, prepare_run_environments, wire_seats,
         )
         from auto_research.models.types import ModelHandle
         from auto_research.monitor import RunMonitor
@@ -1202,7 +1201,7 @@ class Run:
         settings, env_error = await prepare_run_environments(self.run_id, orch, monitor)
         if env_error is not None:
             raise env_error  # production runs on with receipts unstamped; a freeze run needs them stamped
-        control = RunControl()
+        control = RunControl(ledger=monitor)  # the inbox recorded on the run's ledger, as run_research binds it
         launch.hold(control)
         control.register_run_task(asyncio.current_task())
         stack.callback(control.register_run_task, None)
@@ -1223,7 +1222,7 @@ class Run:
         try:
             await wire_seats(
                 seats, run_id=self.run_id, orch=orch, keys=launch.keys, monitor=monitor,
-                run_control=control, toolkit_root=self.toolkit_root, sandbox_settings=settings,
+                run_control=control, sandbox_settings=settings,
                 closing=setup, human_handler=self.human,
                 reviewer=ReviewerAgent(model=handle(ReviewerAgent, "reviewer"), monitor=monitor),
                 io_agent=LibrarianIOAgent(sources=_sources(), storage=Storage(),
@@ -1241,9 +1240,8 @@ class Run:
         setup.pop_all()
         stack.push_async_callback(
             end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-            human_handler=self.human, monitor=monitor,
+            human_handler=self.human, monitor=monitor, spawner=seats.spawner,
         )
-        await start_seat_backends(seats)  # as run_research starts them before the graph runs
         self.workers = seats.workers
         self.sandboxes = seats.sandboxes
         self.registry = seats.registry

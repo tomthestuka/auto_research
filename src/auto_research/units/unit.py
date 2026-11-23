@@ -21,9 +21,13 @@ so it reads those at the top and everything else of ``agents`` inside the method
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
+import inspect
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from auto_research.agents.roles import AgentRole, TurnOutcome, _one_turn_at_a_time
 from auto_research.models import ModelMessage
@@ -67,6 +71,10 @@ class TurnTask:
     task_receipt: str | None = None
     share_messages: bool = False
     turn_id: str | None = None
+    #: A turn the run stopped in, continued (set by ``Unit.run_turn`` from a re-issued key's record,
+    #: step 5 R2d): its counters and drafts, and its session as the ledger left it.
+    continuing: Continuation | None = None
+    session: dict[str, Any] | None = None
 
 
 @dataclass
@@ -79,6 +87,314 @@ class TurnEnd:
     figures: list[FigureRef] = field(default_factory=list)
     documents: list[DocumentRef] = field(default_factory=list)
     outcome: TurnOutcome = field(default_factory=TurnOutcome)
+    #: The turn came from its record (step 5 R2d): answered from it, or continued after the run
+    #: stopped in it, so what its source holds covers only this process's calls; ``turn`` its id.
+    restored: bool = False
+    turn: str | None = None
+
+
+# ── a unit's turns on the ledger, by key (step 5 R2d; CLAUDE.md §9.7 Resume) ──────────────────
+
+#: The driver's lifecycle lines of every unit turn (``Unit._react``): ``unit.turn.start {key, turn,
+#: action, task_receipt, base}`` before the turn's history opens; ``unit.turn.end {key, turn,
+#: action, outcome, error_type, …}`` once it returned or raised (after the loop's end hooks); and the
+#: role's own record of a turn entry (:func:`keyed_turn`), ``unit.turn.result {key, turn, entry,
+#: outcome, result | raised}``, written after the role adapter: the commit point of a keyed call.
+TURN_START = "unit.turn.start"
+TURN_END = "unit.turn.end"
+TURN_RESULT = "unit.turn.result"
+TURN_EVENTS = (TURN_START, TURN_END, TURN_RESULT)
+#: A key re-issued with arguments other than its turn's: ``{key, turn, recorded, given}`` (the hashes).
+TURN_DIVERGED = "unit.turn.diverged"
+
+
+class KeyDiverged(RuntimeError):
+    """A turn entry re-issued with its key and arguments other than those its recorded turn ran
+    with: the caller's replay left the path its record holds (raised, recorded, never answered)."""
+
+
+def _canonical(value: Any) -> Any:
+    """An entry's argument as its hash reads it: a model by its JSON, a path by its text, mappings and
+    sequences item by item, a plain value as itself, anything else (a handler, a co-lead, a render
+    holder) by its type alone."""
+    from pathlib import PurePath
+
+    dump = getattr(value, "model_dump", None)
+    if dump is not None:
+        return dump(mode="json")
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, PurePath):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {str(k): _canonical(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_canonical(v) for v in value]
+    return f"<{type(value).__name__}>"
+
+
+def arguments_sha256(args: Sequence[Any], kwargs: Mapping[str, Any]) -> str:
+    """The SHA-256 of a turn entry's arguments (:func:`_canonical`), recorded with its key."""
+    import hashlib
+    import json
+
+    text = json.dumps({"args": _canonical(list(args)), "kwargs": _canonical(dict(kwargs))},
+                      sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+#: The ends a re-issued key answers by raising the recorded failure again (ruling 2026-11-23: an
+#: agent that itself crashed stays a recorded failure, not retried); ``filed`` and ``unfiled`` (a
+#: returned end with no accepted ``turn_end``) are returned.
+RAISED_OUTCOMES = ("failed", "exhausted", "fault")
+#: The text a turn the run stopped in is shown when it goes on (one user message, R1 §3).
+RESTARTED_TEXT = "The run restarted at {time}; your turn goes on from where it stopped."
+RESTARTED_BACKEND = " Your REPL and shell started fresh: earlier variables and background jobs are gone."
+
+
+@dataclass
+class TurnRecord:
+    """One unit turn as its lines hold it: ``start``, ``end`` and ``result`` are the lines' data
+    (``None`` until written). ``key`` is the caller's (``None`` for a call without one)."""
+
+    turn: str
+    key: str | None
+    action: str
+    start: dict[str, Any]
+    end: dict[str, Any] | None = None
+    result: dict[str, Any] | None = None
+
+
+class Unfinished(NamedTuple):
+    """The turn a unit's run stopped in (:meth:`Unit.unfinished_turn`): whether it is a resume of the
+    kept turn, its id, and who sent the texts that resume was shown."""
+
+    resume: bool
+    turn: str
+    senders: tuple[str, ...] = ()
+
+
+@dataclass
+class Continuation:
+    """A turn the run stopped in, continued in the same turn id (``AgentRole._react_loop``): its
+    model turns and grace windows (``harness.loop.replay_counters``) and the versions of the drafts
+    already restored on its source (``guard.turn.TurnState.versions``)."""
+
+    steps: list[tuple]
+    versions: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class _Call:
+    """A turn entry in progress (:func:`keyed_turn`): its key, the earlier record of that key (a
+    re-issued call), whether its first turn took that record, and the turn it ran and its end."""
+
+    key: str | None
+    unit: Any = None
+    record: TurnRecord | None = None
+    taken: bool = False
+    turn: str | None = None
+    end: dict[str, Any] | None = None
+    #: The turn's citable scope (a ``ScopedLookup``), whose admitted receipts a kept turn rebuilt in
+    #: a new process admits again (:meth:`Unit._restore_kept`).
+    scope: Any = None
+    #: The hash of the entry's arguments (:func:`arguments_sha256`), recorded with its key.
+    args_sha256: str | None = None
+
+    def pending(self) -> TurnRecord | None:
+        """The earlier record a re-issued call's first turn continues, until that turn takes it."""
+        return self.record if self.record is not None and not self.taken else None
+
+
+_CALL: contextvars.ContextVar[_Call | None] = contextvars.ContextVar("unit_turn_call", default=None)
+
+
+class RecordedCause(Exception):
+    """The cause of a recorded failure raised again from the ledger (its type and words)."""
+
+    def __init__(self, text: str, *, type_name: str = "", status_code: int | None = None) -> None:
+        super().__init__(text)
+        self.type_name = type_name
+        self.status_code = status_code
+
+    def __repr__(self) -> str:
+        return str(self)
+
+
+class RecordedFailure(RuntimeError):
+    """A turn entry's recorded failure of a type the ledger cannot rebuild, raised again
+    (``error_type`` names the original)."""
+
+    def __init__(self, message: str, *, error_type: str) -> None:
+        super().__init__(message)
+        self.error_type = error_type
+
+
+def failure_data(exc: BaseException) -> dict[str, Any]:
+    """What a turn's end or result records of the exception that ended it, enough to raise it again
+    (:func:`recorded_failure`)."""
+    from auto_research.harness.loop import HarnessFault, UnitTurnFailed, safe_repr, safe_str
+
+    data: dict[str, Any] = {"error_type": type(exc).__name__, "message": safe_str(exc)}
+    if isinstance(exc, UnitTurnFailed):
+        data.update(agent=exc.agent, action=exc.action, provider=exc.provider,
+                    status_code=exc.status_code, account_wide=bool(exc.account_wide),
+                    cause_type=type(exc.cause).__name__, cause=safe_repr(exc.cause))
+        if isinstance(exc, HarnessFault):
+            data["tool"] = exc.tool
+    return data
+
+
+def recorded_failure(data: Mapping[str, Any]) -> BaseException:
+    """The recorded failure (:func:`failure_data`) as an exception of its own class, its words
+    unchanged; another class reads as a :class:`RecordedFailure`."""
+    from auto_research.harness.loop import HarnessFault, ModelCallFailed, ReactBudgetExhausted
+
+    kind, message = str(data.get("error_type") or ""), str(data.get("message") or "")
+    cause = RecordedCause(str(data.get("cause") or message), type_name=str(data.get("cause_type") or ""),
+                          status_code=data.get("status_code"))
+    exc: BaseException
+    if kind == "ModelCallFailed":
+        exc = ModelCallFailed(agent=str(data.get("agent") or ""), action=str(data.get("action") or ""),
+                              cause=cause, provider=str(data.get("provider") or ""))
+        exc.status_code = data.get("status_code")
+    elif kind == "HarnessFault":
+        exc = HarnessFault(agent=str(data.get("agent") or ""), action=str(data.get("action") or ""),
+                           cause=cause, tool=str(data.get("tool") or ""))
+    elif kind == "ReactBudgetExhausted":
+        exc = ReactBudgetExhausted(message)
+    else:
+        return RecordedFailure(message, error_type=kind)
+    exc.args = (message,)
+    return exc
+
+
+def end_outcome(*, filed: bool, error: BaseException | None) -> str:
+    """A turn's outcome: ``filed``; ``unfiled`` (returned without an accepted ``turn_end``);
+    ``exhausted`` (its caps and grace spent); ``failed`` (its model call, or a failure it passed);
+    ``fault`` (our own code raised)."""
+    from auto_research.harness.loop import HarnessFault, ReactBudgetExhausted, UnitTurnFailed
+
+    if error is None:
+        return "filed" if filed else "unfiled"
+    if isinstance(error, ReactBudgetExhausted):
+        return "exhausted"
+    if isinstance(error, HarnessFault):
+        return "fault"
+    if isinstance(error, UnitTurnFailed):
+        return "failed"
+    return "fault"
+
+
+def _incident(data: Mapping[str, Any] | None) -> bool:
+    """A recorded end the run, not the agent, owns (ruling 2026-11-23, two failure scopes): an
+    account-wide model failure is resumed, never raised again."""
+    return bool(data) and bool((data.get("raised") or data).get("account_wide"))
+
+
+def _align_record(source: Any, drafts: Any) -> None:
+    """Point a rebuilt turn source's result record at the record its filed turn wrote (the file its
+    saved versions sit beside, ``guard.report``), so restoring the report rewrites that record."""
+    import re
+    from pathlib import Path
+
+    saved = drafts.versions.get("result")
+    holder = getattr(source, "report_workspace", None) or source
+    current = getattr(holder, "report_path", None)
+    if saved is None or current is None:
+        return
+    version = Path(saved.file)
+    base = re.sub(r"\.v\d+\.json$", "", version.name)
+    holder.report_path = version.with_name(base + Path(current).suffix)
+
+
+def _scope_of(checks: Any) -> Any:
+    """A turn's citable scope, as its validators read it: the reviewer's ``lookup``, a report
+    workspace's ``receipts``, the librarian's provider's ``scope``."""
+    for found in (getattr(checks, "lookup", None), getattr(getattr(checks, "report", None), "receipts", None),
+                  getattr(getattr(checks, "report", None), "scope", None)):
+        if found is not None and hasattr(found, "admit"):
+            return found
+    return None
+
+
+def keyed_turn(method: Callable) -> Callable:
+    """A turn entry of a unit (``review``, ``research``, ``analyze``, ``run_cycle``, ``run_brief``)
+    taking ``key=`` (step 5 R2d; design R1 §0: re-issue by key, the performer dedups from its own
+    record). Outside ``_one_turn_at_a_time``. Without a key the entry runs as before. With one, the
+    unit's own record of it decides (:meth:`Unit.turn_of_key`):
+
+    - its ``unit.turn.result``: the result rebuilt from the record (no model call), or the recorded
+      failure raised again (an account-wide one is an incident: the turn goes on);
+    - a turn started and never ended: the entry runs again, its turn continued in the same turn id
+      (:meth:`Unit.run_turn`), the call in flight answered as interrupted;
+    - a turn ended with no result line: a recorded failure is raised again; a filed or unfiled end
+      is answered from the record (:meth:`Unit.run_turn`) and the entry's tail runs;
+    - nothing: a fresh turn.
+
+    A second caller of a key whose call runs awaits that call. Every entry writes its
+    ``unit.turn.result`` once a turn ran (:meth:`Unit._record_result`)."""
+
+    @functools.wraps(method)
+    async def wrapper(self: Unit, *args: Any, key: str | None = None, **kwargs: Any) -> Any:
+        if key is not None:
+            running = self._running_keys.get(key)
+            if running is not None:
+                return await asyncio.shield(running)
+        record = self.turn_of_key(key) if key is not None else None
+        digest = arguments_sha256(args, kwargs)
+        if record is not None and record.start.get("args_sha256") not in (None, digest):
+            # The caller re-issued its key with other arguments: its record answers another call
+            # (Temporal's non-determinism rule), so nothing is answered from it.
+            await self._turn_line(TURN_DIVERGED, f"{self.agent_key or self.role}: key {key} re-issued "
+                                  "with other arguments", {"key": key, "turn": record.turn,
+                                                           "recorded": record.start.get("args_sha256"),
+                                                           "given": digest})
+            raise KeyDiverged(f"{self.agent_key or self.role}: key {key!r} was re-issued with arguments "
+                              f"other than those its turn {record.turn} ran with")
+        if record is not None and record.result is not None and not _incident(record.result):
+            return self._from_result(record.result, kwargs)
+        if (record is not None and record.result is None and record.end is not None
+                and record.end.get("outcome") in RAISED_OUTCOMES and not _incident(record.end)):
+            failure = recorded_failure(record.end)
+            carried = self._carried_by(record, kwargs)
+            if carried is not None:
+                failure.cycle_outcome = carried
+            self._result_raised(method.__name__)
+            raise failure
+        if record is not None:
+            self._reissued(record.turn)
+        future: asyncio.Future | None = None
+        if key is not None:
+            future = asyncio.get_running_loop().create_future()
+            # Read once whatever happens, so a call nobody else awaited leaves no warning.
+            future.add_done_callback(lambda f: f.cancelled() or f.exception())
+            self._running_keys[key] = future
+        call = _Call(key=key, unit=self, record=record, args_sha256=digest)
+        token = _CALL.set(call)
+        try:
+            try:
+                result = await method(self, *args, **kwargs)
+            except Exception as exc:
+                from auto_research.units.runtime import TurnNotResumable
+
+                if not isinstance(exc, TurnNotResumable):  # a run incident, never the agent's end
+                    await self._record_result(call, method.__name__, raised=exc, kwargs=kwargs)
+                if future is not None:
+                    future.set_exception(exc)
+                raise
+            except BaseException:
+                if future is not None:
+                    future.cancel()
+                raise
+            await self._record_result(call, method.__name__, result=result, kwargs=kwargs)
+            if future is not None:
+                future.set_result(result)
+            return result
+        finally:
+            _CALL.reset(token)
+            if key is not None and self._running_keys.get(key) is future:
+                del self._running_keys[key]
+
+    return wrapper
 
 
 class Unit(AgentRole):
@@ -93,18 +409,29 @@ class Unit(AgentRole):
     #: The report classes this role's task adapter files (its report workspace or editor reads
     #: them back); its definition's ``report`` must name one (:meth:`report_problem`).
     report_models: tuple[type, ...] = ()
-    #: The seat's own file (``units.seats.Seat``, CLAUDE.md §9.4), set by the run's wiring
-    #: (``graph.runtime.wire_seats``): the unit runs from it, and reads it again at each fresh turn.
+    #: The seat's own file (``units.seats.Seat``, CLAUDE.md §9.4), set by its run
+    #: (``units.wiring.run_on_seat``): the unit runs from it, and reads it again at each fresh turn.
     seat: Any | None = None
     #: The run's receipt store and the unit's work folder; the runtime sets both.
     receipts: Any | None = None
     report_dir: Any | None = None
     #: The execution backend (``definition.execution``): the jailed REPL and the toolkit registry,
-    #: set by the runtime (``graph.runtime.attach_worker_runtime``); ``store_records`` its view of the
+    #: set by the runtime (``units.wiring.wire_unit``); ``store_records`` its view of the
     #: stores' records, set with its store keys.
     sandbox: Any | None = None
     registry: Any | None = None
     store_records: Any | None = None
+    #: Starts the unit's shell server (``units.wiring.UnitProcesses.start``), set by its wiring for
+    #: an executing unit; called as each turn starts (:meth:`_start_processes`).
+    shell_start: Any | None = None
+    #: A spawned instance's parent (its instance name) and its own receipt source, set by the run's
+    #: spawn registry (``units.spawn``, step 5); ``None`` for a starting unit, whose parent is the
+    #: graph's (``guard.channel._parent_of``) and whose source is its definition's or its name.
+    parent_instance: str | None = None
+    instance_source: str | None = None
+    #: The unit's right to spawn (``units.spawn.SpawnRight``), given by the run's spawn registry when
+    #: its definition holds a grant; the quick channel declares ``spawn`` with it.
+    spawn_right: Any | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -112,8 +439,15 @@ class Unit(AgentRole):
         # the last finished turn kept so a message can resume it.
         self.channel: Any | None = None
         self._kept_turn: dict[str, Any] | None = None
+        # The form its last loop filed (set as each loop opens, guard.exit): None before any, so a
+        # kept turn restored from the ledger resumes before this process ran a turn (R2g).
+        self.last_filed_form: Any | None = None
         # (sender, kind) of texts the last turn put back when it filed, woken for when it ends (D5).
         self._pending_wake: list[tuple[str, str]] = []
+        # The receipts the reports of its child units cite (step 5), admitted to every citable
+        # scope the unit builds (:meth:`citable`), its open turn's included.
+        self._received: list[str] = []
+        self._citing: weakref.WeakSet = weakref.WeakSet()
 
     # ── the definition ──────────────────────────────────────────────────────────────────────
 
@@ -194,10 +528,11 @@ class Unit(AgentRole):
 
     @property
     def source(self) -> str:
-        """The receipt source the unit mints under: the definition's ``source``, else the instance's
-        name (its ``agent_key``; a unit run outside a run is named by its role, as its ledger lines
-        and ``ensure_run_control`` name it)."""
-        return self.definition.source or self.agent_key or self.role
+        """The receipt source the unit mints under: a spawned instance's own (``instance_source``, so
+        it never shares a starting unit's ``rev`` or ``lib``), else the definition's ``source``, else
+        the instance's name (its ``agent_key``; a unit run outside a run is named by its role, as its
+        ledger lines and ``ensure_run_control`` name it)."""
+        return self.instance_source or self.definition.source or self.agent_key or self.role
 
     @property
     def is_alive(self) -> bool:
@@ -206,9 +541,253 @@ class Unit(AgentRole):
             return True
         return bool(self.sandbox.is_alive)
 
+    # ── its turns on the ledger (step 5 R2d) ───────────────────────────────────────────────────
+
+    @property
+    def turns(self) -> dict[str, TurnRecord]:
+        """Its turns as their lines hold them, by turn id, in recording order."""
+        return self.__dict__.setdefault("_turns", {})
+
+    @property
+    def _turn_keys(self) -> dict[str, str]:
+        """The latest turn of each key."""
+        return self.__dict__.setdefault("_keys", {})
+
+    @property
+    def _running_keys(self) -> dict[str, asyncio.Future]:
+        """The keyed calls running now (a second caller awaits the first)."""
+        return self.__dict__.setdefault("_running", {})
+
+    def turn_of_key(self, key: str) -> TurnRecord | None:
+        """The latest turn the unit ran for ``key``, as its lines hold it, or ``None``."""
+        turn = self._turn_keys.get(key)
+        return self.turns.get(turn) if turn is not None else None
+
+    def _note_turn(self, event: str, data: Mapping[str, Any]) -> None:
+        """Fold one of the unit's turn lines (:data:`TURN_EVENTS`) into :attr:`turns`."""
+        turn = str(data.get("turn") or "")
+        if not turn:
+            return
+        if event == TURN_START:
+            record = self.turns[turn] = TurnRecord(turn=turn, key=data.get("key"),
+                                                   action=str(data.get("action") or ""), start=dict(data))
+            if record.key is not None:
+                self._turn_keys[record.key] = turn
+            return
+        record = self.turns.get(turn)
+        if record is None:
+            return
+        if event == TURN_END:
+            record.end = dict(data)
+        elif event == TURN_RESULT:
+            record.result = dict(data)
+
+    async def _turn_line(self, event: str, summary: str, data: Mapping[str, Any]) -> None:
+        await self._record(event, level=4, summary=summary, data=dict(data))
+        self._note_turn(event, data)
+
+    def restore(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Read the unit's own turn lines from the run's ledger rows (``monitor.events.read_rows``):
+        its turns by key (:meth:`turn_of_key`), its role state as each recorded result left it
+        (:meth:`_restore_turn`), what the child reports it was shown cite (:meth:`_restore_received`)
+        and its kept turn (:meth:`_restore_kept`). Reads only; the run's
+        resume sequence calls it (R1 §2 step 6)."""
+        actor = self.agent_key or self.role
+        for row in rows:
+            if row.get("actor") == actor and row.get("event") in TURN_EVENTS:
+                self._note_turn(str(row["event"]), row.get("data") or {})
+        for record in self.turns.values():
+            if record.result is not None and record.result.get("state") is not None:
+                self._restore_turn(record.result["state"], record.result, rows)
+        self._restore_received(rows)
+        self._restore_kept(rows)
+
+    def _restore_received(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Admit again what the reports of its child units cite that it was shown before the run
+        stopped (R2g review): each ``report`` put in its inbox (``inbox.put``) whose id an
+        ``inbox.shown`` to it names, as :meth:`_note_inbox` admitted it when shown."""
+        from auto_research.run_control import INBOX_PUT, INBOX_SHOWN
+
+        actor = self.agent_key or self.role
+        reports: dict[str, Sequence[str]] = {}
+        for row in rows:
+            data = row.get("data") or {}
+            if not isinstance(data, Mapping) or data.get("to") != actor:
+                continue
+            if row.get("event") == INBOX_PUT and data.get("kind") == "report" and data.get("msg_id"):
+                reports[str(data["msg_id"])] = tuple(str(h) for h in data.get("handles") or ())
+            elif row.get("event") == INBOX_SHOWN:
+                for msg_id in data.get("msg_ids") or ():
+                    if str(msg_id) in reports:
+                        self.admit_received(reports[str(msg_id)])
+
+    # -- the role's record of a turn entry: what its caller reads --
+
+    def _turn_result(self, entry: str, value: Any, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+        """What a caller reads of entry ``entry``'s returned ``value``, as the ledger keeps it: the
+        filed report (a role adds its side outputs). ``kwargs`` are the entry's."""
+        dump = getattr(value, "model_dump", None)
+        return {"report": dump(mode="json")} if dump is not None else {}
+
+    def _result_value(self, entry: str, data: Mapping[str, Any], kwargs: Mapping[str, Any], *,
+                      turn: str | None = None) -> Any:
+        """Entry ``entry``'s returned value rebuilt from its :meth:`_turn_result` (no model call);
+        a role restores its side outputs here, as the entry left them."""
+        report = data.get("report")
+        return None if report is None else self.report_kind.model.model_validate(report)
+
+    def _turn_state(self) -> dict[str, Any] | None:
+        """The role's state a later turn reads (its counters, catalogs), recorded with each result."""
+        return None
+
+    def _restore_turn(self, state: Mapping[str, Any], result: Mapping[str, Any],
+                      rows: Sequence[Mapping[str, Any]] = ()) -> None:
+        """Put back the role's state as a recorded result row left it (:meth:`_turn_state`; ``rows``
+        the run's ledger rows, for what a role rebuilds from its turn's record)."""
+        return None
+
+    async def _record_result(self, call: _Call, entry: str, *, result: Any = None,
+                             raised: BaseException | None = None, kwargs: Mapping[str, Any]) -> None:
+        """Write ``unit.turn.result`` for a turn entry once a turn ran (the commit point of a keyed
+        call): the entry's outcome, its result (:meth:`_turn_result`; for a failure, what the
+        failure carried, a lead cycle's outcome) or the recorded failure, and the role's state."""
+        if call.turn is None:
+            return
+        outcome = (call.end or {}).get("outcome") or end_outcome(filed=False, error=raised)
+        data: dict[str, Any] = {"key": call.key, "turn": call.turn, "entry": entry, "outcome": outcome,
+                                "state": self._turn_state()}
+        admitted = getattr(call.scope, "_admitted", None)
+        if outcome == "filed" and admitted is not None:
+            data["admitted"] = sorted(admitted)
+        try:
+            if raised is None:
+                data["result"] = self._turn_result(entry, result, kwargs)
+            else:
+                data["raised"] = failure_data(raised)
+                carried = getattr(raised, "cycle_outcome", None)
+                if carried is not None:
+                    data["result"] = self._turn_result(entry, carried, kwargs)
+            await self._turn_line(TURN_RESULT, f"{self.agent_key or self.role}'s {entry} ended "
+                                  f"({outcome})", data)
+        except Exception as exc:  # noqa: BLE001 — the turn's own end stands; its record is noted
+            if raised is not None:
+                raised.add_note(f"recording its result then raised: {exc!r}")
+                return
+            raise
+
+    def _from_result(self, data: Mapping[str, Any], kwargs: Mapping[str, Any]) -> Any:
+        """A re-issued key's answer from its ``unit.turn.result``: the value rebuilt, or the
+        recorded failure raised again (with a lead cycle's outcome, as it carried it)."""
+        entry = str(data.get("entry") or "")
+        if data.get("raised"):
+            failure = recorded_failure(data["raised"])
+            if data.get("result") is not None:
+                failure.cycle_outcome = self._result_value(entry, data["result"], kwargs,
+                                                           turn=data.get("turn"))
+            self._result_raised(entry)
+            raise failure
+        return self._result_value(entry, data.get("result") or {}, kwargs, turn=data.get("turn"))
+
+    def _result_raised(self, entry: str) -> None:
+        """A re-issued entry raises its recorded failure: the role's side outputs as the live entry
+        left them when it raised (the worker's tool results: none)."""
+        return None
+
+    def _carried_by(self, record: TurnRecord, kwargs: Mapping[str, Any]) -> Any:
+        """What a recorded failure carried, rebuilt for a turn whose result line was never written
+        (the lead's cycle outcome, so its spent credits are charged, N11), or ``None``."""
+        return None
+
+    def _entry_call(self) -> _Call | None:
+        """The turn entry of THIS unit in progress (a task another unit's turn started inherits
+        that turn's context, never its call)."""
+        call = _CALL.get()
+        return call if call is not None and call.unit is self else None
+
+    def resumed_turn_id(self) -> str | None:
+        """The turn id a re-issued call's turn continues (its earlier record's), or ``None``: an
+        entry that fixes its turn's id before the loop (the lead's chain driver) takes it."""
+        call = self._entry_call()
+        pending = call.pending() if call is not None else None
+        return pending.turn if pending is not None else None
+
+    def _ledger_rows(self) -> list[dict[str, Any]]:
+        """This run's ledger rows (the unit's monitor's file)."""
+        from auto_research.agents.history import HistoryError
+        from auto_research.monitor.events import read_rows
+
+        path = getattr(self.monitor, "jsonl_path", None)
+        if path is None:
+            raise HistoryError(f"{self.agent_key or self.role}: no ledger file to resume a turn from")
+        run_id = getattr(self.monitor, "run_id", None)
+        return [r for r in read_rows(path) if run_id is None or r.get("run_id") == run_id]
+
     # ── the seat: the quick channel, the kept turn, one turn at a time ─────────────────────────
 
-    async def _react(
+    async def _react(self, *, tools: Any, resumed: bool = False, **kwargs: Any
+                     ) -> tuple[list, list[FigureRef], list[DocumentRef]]:
+        """One unit turn between its lifecycle lines (step 5 R2d): ``unit.turn.start`` before it
+        (not for a turn continued in its own id, ``continuing=``, whose start is on the ledger) and
+        ``unit.turn.end`` once it returned or raised (a cancel writes none: the turn is unfinished).
+        The key is the entry's (:func:`keyed_turn`), on its first turn only."""
+        from auto_research.agents.history import new_turn_id
+
+        continuing = kwargs.get("continuing")
+        if continuing is not None and not getattr(self.driver, "resumes", False):
+            from auto_research.units.runtime import TurnNotResumable
+
+            raise TurnNotResumable(f"{self.agent_key or self.role}: its runtime cannot continue a turn "
+                                   "the run stopped in yet (step 5 R2e)")
+        kwargs.setdefault("turn_id", new_turn_id(getattr(self, "agent_key", None) or self.role))
+        outcome: TurnOutcome = kwargs.setdefault("outcome", TurnOutcome())
+        call = self._entry_call()
+        # The entry's own turn: its first, or the turn of its record it continues (same id).
+        mine = call is not None and not resumed and (
+            call.turn is None or (continuing is not None and call.turn == kwargs["turn_id"]))
+        key = call.key if mine else None
+        if mine:
+            call.turn = kwargs["turn_id"]
+        line = {"key": key, "turn": kwargs["turn_id"], "action": kwargs.get("action")}
+        if continuing is None:
+            await self._turn_line(TURN_START, f"{self.agent_key or self.role} started a "
+                                  f"{kwargs.get('action')} turn", {
+                                      **line, "args_sha256": call.args_sha256 if mine else None,
+                                      "task_receipt": kwargs.get("task_receipt"),
+                                      "base": dict(kwargs["history_base"]) if kwargs.get("history_base")
+                                      else None})
+        try:
+            await self._start_processes(tools)
+            result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)
+        except Exception as exc:
+            end = {**line, "outcome": end_outcome(filed=False, error=exc), **failure_data(exc)}
+            try:
+                await self._turn_line(TURN_END, f"{line['turn']} ended ({end['outcome']})", end)
+            except Exception as ledger:  # noqa: BLE001 — the turn's own failure is the news
+                exc.add_note(f"recording its end then raised: {ledger!r}")
+            if mine:
+                call.end = end
+            raise
+        end = {**line, "outcome": end_outcome(filed=outcome.filed_form is not None, error=None),
+               "error_type": None}
+        await self._turn_line(TURN_END, f"{line['turn']} ended ({end['outcome']})", end)
+        if mine:
+            call.end = end
+        return result
+
+    async def _start_processes(self, tools: Any) -> None:
+        """The unit's processes, started at its first turn and held after (step 5 R2g, user ruling
+        Q7: one lazy start for every unit, starting units included): its shell server
+        (:attr:`shell_start`, set by its wiring), then its REPL (``sandbox``, the turn's tools' own
+        when they hold another); a REPL that died since is started again. Inside the turn, so a start
+        that fails is the turn's recorded failure. An agent runtime's process starts in its driver's
+        loop; an opener at its first read."""
+        if self.shell_start is not None:
+            await self.shell_start()
+        for sandbox in dict.fromkeys(s for s in (self.sandbox, getattr(tools, "sandbox", None)) if s is not None):
+            if hasattr(sandbox, "is_alive") and not sandbox.is_alive:
+                await sandbox.start()
+
+    async def _seat_react(
         self,
         *,
         tools: Any,
@@ -312,8 +891,11 @@ class Unit(AgentRole):
         kept = getattr(self, "_kept_turn", None)
         if kept is None:
             return
+        # A resume the run stopped in (step 5 R2h): it goes on in its own turn id whatever waits.
+        unfinished = self.unfinished_turn()
+        continued = unfinished.turn if unfinished is not None and unfinished.resume else None
         control = getattr(self, "run_control", None)
-        if control is not None and not any(
+        if continued is None and control is not None and not any(
             entry.kind in WAKING_KINDS for entry in control.peek_inbox(self.agent_key)
         ):
             # A fresh turn that ran first (the seat's turns run one at a time) already read what
@@ -324,18 +906,68 @@ class Unit(AgentRole):
         if control is not None:
             control.set_live(self.agent_key, True)
         try:
-            await self._resume_kept(kept)
+            if "pending" in kept:  # restored from the ledger (step 5 R2d): built now, at its first use
+                kept = await self._materialize_kept(kept)
+            if continued is not None:
+                self._unfinished = None
+                await self._continue_resume(kept, continued)
+            else:
+                await self._resume_kept(kept)
         finally:
             if control is not None:
                 control.set_live(self.agent_key, False)
 
+    def unfinished_turn(self) -> "Unfinished | None":
+        """The turn the run stopped in, as :meth:`restore` read it (:class:`Unfinished`): a resume of
+        the kept turn that had begun (its texts shown, its calls made), which :meth:`resume` goes on
+        with in its own turn id, or any other, which its caller re-issues by key; ``None`` when the
+        unit's last turn ended (or a resume was killed before anything of it ran: the texts it was
+        woken for are still in its inbox)."""
+        return self.__dict__.get("_unfinished")
+
+    def _reissued(self, turn: str) -> None:
+        """Its caller re-issued the turn the run stopped in (:func:`keyed_turn`, R2h): the seat is no
+        longer held busy for it (``SeatRouter._busy``), and once the entry is over it is woken for
+        what still waits in its inbox (a turn answered from its record shows none of it), as a turn
+        that filed is (``_pending_wake``, D5)."""
+        unfinished = self.unfinished_turn()
+        if unfinished is None or unfinished.resume or unfinished.turn != turn:
+            return
+        self._unfinished = None
+        control = getattr(self, "run_control", None)
+        if control is not None and self.agent_key:
+            self.__dict__.setdefault("_pending_wake", []).extend(
+                (entry.sender, entry.kind) for entry in control.peek_inbox(self.agent_key))
+
+    async def _continue_resume(self, kept: dict[str, Any], turn: str) -> None:
+        """Go on with a resume of the kept turn the run stopped in (step 5 R2h; user ruling: a unit
+        the run stopped mid-turn resumes mid-turn): the door's replay of that turn (its calls in
+        flight answered as interrupted, its batch closed, the restart said: :meth:`_continuation`),
+        then the loop on its conversation rebuilt from the ledger, in the same turn id, with its
+        counters and the set its last call declared; the texts it was shown are in that
+        conversation. Like :meth:`_resume_kept`, the kept turn moves to it."""
+        from auto_research.guard.report import report_drafts
+
+        actor = self.agent_key or self.role
+        rows = self._ledger_rows()
+        drafts = report_drafts(rows).get((actor, turn))
+        ledger, session, continuing = await self._continuation(rows, self.turns[turn], kept["tools"], drafts)
+        messages = ledger.turn.messages
+        declared = next((c.tools for c in reversed(ledger.turn.calls) if c.tools is not None), kept["declared"])
+        saved_form, saved_response = self.last_filed_form, self.last_response
+        try:
+            await self._react(turn_id=turn, seed_messages=messages, share_messages=True, tools=kept["tools"],
+                              action="resume", resumed=True, declared=declared, require_terminal=True,
+                              session=session, continuing=continuing, **kept["kwargs"])
+        finally:
+            self.last_filed_form, self.last_response = saved_form, saved_response
+            if self._kept_turn is kept:
+                kept["messages"], kept["turn_id"] = messages, turn
+
     async def _resume_kept(self, kept: dict[str, Any]) -> None:
         from auto_research.agents.history import new_turn_id
 
-        tools = kept["tools"]
-        sandbox = getattr(tools, "sandbox", None)
-        if sandbox is not None and hasattr(sandbox, "is_alive") and not sandbox.is_alive:
-            await sandbox.start()
+        tools = kept["tools"]  # its REPL started again, if it died, as the turn starts (_start_processes)
         saved_form, saved_response = self.last_filed_form, self.last_response
         turn_id = new_turn_id(getattr(self, "agent_key", None) or self.role)
         # B8: the kept turn is resumed from its rebuild in the run ledger — the record, not the
@@ -417,34 +1049,46 @@ class Unit(AgentRole):
 
     def ensure_run_control(self) -> Any:
         """This seat's RunControl, creating one when the role runs without a run (a benchmark's
-        lead), so the coder's messages still reach its inbox."""
-        if self.run_control is None:
-            from auto_research.run_control import RunControl
+        lead), so the coder's messages still reach its inbox; its inbox recorded on the unit's
+        ledger when its monitor keeps one and the control records on none yet (step 5 R2c: a run
+        binds its own where it builds it)."""
+        from auto_research.run_control import RunControl
 
-            self.run_control = RunControl()
+        ledger = self.monitor if callable(getattr(self.monitor, "record_now", None)) else None
+        if self.run_control is None:
+            self.run_control = RunControl(ledger=ledger)
+        elif ledger is not None and getattr(self.run_control, "ledger", ledger) is None:
+            self.run_control.bind_ledger(ledger)
         if not self.agent_key:
             self.agent_key = self.role
         return self.run_control
 
-    def _requeue_unread(self, entries: Sequence[Any]) -> list[tuple[str, str]]:
-        """Put inbox entries this turn drained but never showed back in the seat's inbox (D1, D5).
+    # ── the citable scope: what the reports it received cite ──────────────────────────────────
 
-        ``entries`` are the ``InboxEntry`` objects in arrival order, re-queued as they arrived
-        (sender, kind, handles), so a later turn renders each once. A grace countdown, coder event
-        or compaction pin is not an inbox entry and stays with its turn. Returns ``(sender,
-        kind)`` per entry, which decides whether the idle seat is woken (``SeatRouter.wake``).
-        """
-        control = self.run_control
-        if control is None or not self.agent_key:
-            return []
-        for entry in entries:
-            control.add_steer(
-                self.agent_key, entry.text, sender=entry.sender, kind=entry.kind,
-                handles=entry.handles,
-                in_conversation=getattr(entry, "in_conversation", False),
-                noted=getattr(entry, "noted", False),
-            )
-        return [(entry.sender, entry.kind) for entry in entries]
+    def citable(self, lookup: Any) -> Any:
+        """``lookup`` (a turn's ``ScopedLookup``; ``None`` passes) widened by what the reports of the
+        unit's child units cite, now and as later ones are shown to it (:meth:`admit_received`): the
+        one mechanism by which a received report's receipts become citable, as the lead's are its
+        workers' (``agents.roles._receipt_scope``)."""
+        if lookup is not None:
+            lookup.admit(self._received)
+            self._citing.add(lookup)
+        return lookup
+
+    def admit_received(self, handles: Sequence[str]) -> None:
+        """Admit ``handles`` (the receipts a child's filed report cites) to the unit's citable scope:
+        every scope it built (:meth:`citable`) and every one it builds later."""
+        fresh = [h for h in handles if h not in self._received]
+        self._received.extend(fresh)
+        for lookup in list(self._citing):
+            lookup.admit(fresh)
+
+    def _note_inbox(self, entry: Any) -> None:
+        """A text the seat is shown (``AgentRole._note_inbox``); a child's report (``report``, put
+        only by the run's spawn registry) admits the receipts it cites (:meth:`admit_received`)."""
+        super()._note_inbox(entry)
+        if getattr(entry, "kind", None) == "report":
+            self.admit_received(tuple(getattr(entry, "handles", ()) or ()))
 
     async def _history_seed(self) -> tuple[list, dict | None]:
         """This seat's opening messages for its next turn, and the base to record (B2).
@@ -469,6 +1113,10 @@ class Unit(AgentRole):
         from auto_research.agents import compaction
         from auto_research.harness import context
 
+        call = self._entry_call()
+        if call is not None and call.pending() is not None:
+            # A re-issued call's turn is the ledger's (``run_turn``): no seed, no fork.
+            return [], None
         return await context.history_seed(
             compaction.context_host(self), prompt=self.prompt,
             earlier=await compaction.earlier_turns(self),
@@ -584,6 +1232,10 @@ class Unit(AgentRole):
             granted |= set(EXECUTION_TOOLS)
         if definition.coding_pipeline:
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
+        if definition.grant is not None:
+            from auto_research.guard.channel import SPAWN
+
+            granted.add(SPAWN)
         registry = getattr(source, "registry", None)
         if definition.toolkits and registry is not None:
             # Every tool but another declared toolkit's (`toolkit_contract.owner`: the declared
@@ -608,6 +1260,58 @@ class Unit(AgentRole):
                 f"its definition ({self.definition_name}) does not grant"
             )
 
+    # ── a turn from a brief (a spawned unit's, step 5) ────────────────────────────────────────
+
+    def mint_brief(self, brief: str) -> str | None:
+        """The brief a unit was handed as its input receipt (``input:hN``, a dispatched brief, which
+        grounds nothing; idempotent per text), or ``None`` without a store or text."""
+        if self.receipts is None or not str(brief or "").strip():
+            return None
+        return self.receipts.mint_input(str(brief)).handle
+
+    @keyed_turn
+    @_one_turn_at_a_time
+    async def run_brief(self, brief: str, *, sender: str) -> Any:
+        """One fresh turn from ``brief``, the task ``sender`` (its parent's instance) handed it: the
+        one entry every definition shares (user ruling Q3, 2026-11-22). The brief is minted as the
+        turn's input receipt (:meth:`mint_brief`); the turn runs through :meth:`run_turn` on the
+        source, report and validator inputs the unit's report kind takes (:meth:`_brief_turn`), so
+        its prompt, tools, report and validators are its definition's. Returns the filed report;
+        raises when the turn ends without an accepted ``turn_end`` (nothing is composed for it)."""
+        task_receipt = self.mint_brief(brief)
+        payload: dict[str, Any] = {
+            "brief": brief,
+            "brief_receipt": task_receipt,
+            "from": sender,
+            "your_turn": (
+                f"{sender} started you with this brief. Do the work it asks with your tools, write "
+                "your report with write_report and edit_report, then call turn_end: your filed report "
+                f"and the receipts it cites go to {sender}. Rest every number on a receipt you "
+                "produced or one a report you received cites."
+            ),
+        }
+        history, base = await self._history_seed()
+        source, checks, filed = await self._brief_turn(payload)
+        end = await self.run_turn(TurnTask(
+            action="brief", messages=self.seed(history, payload), base=base, source=source,
+            checks=checks, task_receipt=task_receipt,
+        ))
+        report = filed() if end.filed else None
+        if inspect.isawaitable(report):  # the librarian's read-back records and lays down its filing
+            report = await report
+        if end.restored:
+            self._after_restored(end)
+        if report is None:
+            raise RuntimeError(f"{self.agent_key or self.role}'s turn from its brief ended without an "
+                               "accepted turn_end")
+        return report
+
+    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Callable[[], Any]]:
+        """``(source, checks, filed)`` of a turn from a brief: the turn's tools, what its validators
+        read, and how its filed report is read back; ``payload`` (the turn's task) may gain what the
+        source names (its environment). Each role class supplies its own, by its report kind."""
+        raise NotImplementedError(f"{type(self).__name__} runs no turn from a brief")
+
     async def run_turn(self, task: TurnTask) -> TurnEnd:
         """Run one fresh turn: the loop over ``task.source`` with the report tools and the channel,
         its caps, free and terminal tools and validator chain from the definition; the only exit is
@@ -627,6 +1331,18 @@ class Unit(AgentRole):
         self.check_granted(task.source)
         outcome = TurnOutcome()
         options: dict[str, Any] = {}
+        call = self._entry_call()
+        if call is not None and call.turn is None:
+            call.scope = _scope_of(task.checks)
+        record = call.pending() if call is not None else None
+        if record is not None:
+            call.taken = True
+            ended = await self._from_record(task, record, call, outcome)
+            if ended is not None:
+                return ended
+            if task.continuing is not None:
+                options["continuing"] = task.continuing
+                options["session"] = task.session
         if task.share_messages:
             options["share_messages"] = True
         if task.turn_id is not None:
@@ -648,4 +1364,234 @@ class Unit(AgentRole):
             **options,
         )
         return TurnEnd(filed=outcome.filed_form is not None, messages=messages, figures=figures,
-                       documents=documents, outcome=outcome)
+                       documents=documents, outcome=outcome, restored=record is not None,
+                       turn=record.turn if record is not None else None)
+
+    async def _restored_source(self, source: Any, ledger: Any) -> None:
+        """A turn source rebuilt for a turn from its record (answered or continued) takes back what
+        its calls before the run stopped left on it; a role whose source keeps such state (the
+        worker's figure catalog, the librarian's opened documents) restores it from ``ledger``
+        (``agents.history.TurnLedger``)."""
+        return None
+
+    def _after_restored(self, end: TurnEnd) -> None:
+        """After a turn from its record (``end.restored``) and the entry's own tail: what the tail
+        read off this process's source is read off the whole turn's record instead (the worker's
+        tool results)."""
+        return None
+
+    async def _from_record(self, task: TurnTask, record: TurnRecord, call: _Call,
+                           outcome: TurnOutcome) -> TurnEnd | None:
+        """A re-issued call's turn from its record (step 5 R2d). A turn that ended filed or unfiled
+        (its end line, or its accepted ``turn_end`` on the ledger) is answered as it ended, its
+        reports put back on ``task.source`` (a filed turn's locked) and kept for a text to resume;
+        returns its :class:`TurnEnd`. A turn the run stopped in returns ``None`` with ``task`` made
+        its continuation: its open calls answered as interrupted (``guard.server``), its batch
+        closed, one text saying the run restarted, its conversation rebuilt from the ledger into
+        ``task.messages``, the same turn id, its session and counters (:class:`Continuation`)."""
+        from auto_research.agents.history import turn_ledger
+        from auto_research.guard.report import TURN_END_TOOL, report_drafts, restore_reports
+
+        actor = self.agent_key or self.role
+        rows = self._ledger_rows()
+        drafts = report_drafts(rows).get((actor, record.turn))
+        end = record.end
+        if end is None and not any(
+                ((r.get("data") or {}).get("history") or {}).get("turn") == record.turn
+                for r in rows if r.get("actor") == actor):
+            # Killed between its start line and its history: nothing of the turn ran, so it starts
+            # afresh under the key (its seed without the earlier turns' record, which a re-issued
+            # call does not fork).
+            return None
+        filed = bool((end or {}).get("outcome") == "filed" or (drafts is not None and drafts.filed))
+        ended = filed or (end or {}).get("outcome") == "unfiled"
+        if not ended and not getattr(self.driver, "resumes", False):
+            # Checked before anything is written: the turn stays as the run left it, for a runtime
+            # that can continue it (row R2e); a run incident, never the unit's recorded end.
+            from auto_research.units.runtime import TurnNotResumable
+
+            raise TurnNotResumable(f"{self.agent_key or self.role}: its runtime cannot continue the "
+                                   f"turn {record.turn} the run stopped in")
+        call.turn = record.turn
+        if ended:
+            ledger = turn_ledger(rows, actor, record.turn)
+            if drafts is not None:
+                restore_reports(task.source, drafts)
+            if filed:
+                outcome.filed_form = (TURN_END_TOOL, {})
+            self.last_filed_form = outcome.filed_form
+            line = {"key": record.key, "turn": record.turn, "action": record.action}
+            call.end = end or {**line, "outcome": "filed" if filed else "unfiled", "error_type": None}
+            if end is None:
+                await self._turn_line(TURN_END, f"{record.turn} ended ({call.end['outcome']})", call.end)
+            if filed and self.channel is not None:
+                self._keep_from_record(task.source, ledger, record, checks=task.checks)
+            await self._restored_source(task.source, ledger)
+            return TurnEnd(filed=filed, messages=ledger.turn.messages, outcome=outcome, restored=True,
+                           turn=record.turn)
+        ledger, task.session, task.continuing = await self._continuation(rows, record, task.source, drafts)
+        task.messages[:] = ledger.turn.messages
+        task.share_messages, task.turn_id, task.images, task.base = True, record.turn, (), None
+        await self._restored_source(task.source, ledger)
+        return None
+
+    async def _continuation(self, rows: Sequence[Mapping[str, Any]], record: TurnRecord, source: Any,
+                            drafts: Any) -> tuple[Any, dict[str, Any], Continuation]:
+        """The door's replay of a turn the run stopped in, where it goes on (step 5 R2d; R1 §2 steps
+        5-6): its calls in flight answered as interrupted (``guard.server.open_calls``,
+        ``record_interrupted``) and its open batch closed on the ledger first, then one text saying
+        the run restarted, so the conversation rebuilt from the ledger (``agents.history.turn_ledger``)
+        is the one the model continues; its drafts restored on ``source`` (``guard.report``), their
+        versions seeding the turn's state. Returns ``(the turn's ledger, its session, its
+        Continuation)``."""
+        from datetime import UTC, datetime
+
+        from auto_research.agents.history import turn_ledger
+        from auto_research.agents.loop_hooks import RoleHost
+        from auto_research.guard.report import restore_reports
+        from auto_research.guard.server import open_calls, record_interrupted
+        from auto_research.guard.turn import TurnState
+
+        actor = self.agent_key or self.role
+        before = turn_ledger(rows, actor, record.turn)
+        host = RoleHost(self, before.action or record.action, record.turn)
+        answered = [await record_interrupted(host, c, rows)
+                    for c in open_calls(rows).get((actor, record.turn), [])]
+        if before.open_batch:
+            await host.record("tools", level=7,
+                              summary=f"{host.label}'s batch closed at the restart "
+                                      f"({len(answered)} call(s) interrupted)",
+                              data={"restarted": True, **host.part("results_end")})
+        text = RESTARTED_TEXT.format(time=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"))
+        if self.definition.execution:
+            text += RESTARTED_BACKEND
+        await host.record("restarted", level=3, summary=f"{actor} resumed its turn {record.turn}",
+                          data={"message": text, **host.part("user")})
+        ledger = turn_ledger(self._ledger_rows(), actor, record.turn)
+        session = {"task_index": ledger.task_index, "task_receipt": record.start.get("task_receipt"),
+                   "produced": self._pins(ledger), **({"compactions": ledger.compactions}
+                                                      if ledger.compactions else {})}
+        # Its drafts back on the source before its role reads the source's state back; the versions
+        # they are seed the turn's own state (an unchanged report is not saved again).
+        restored = TurnState()
+        if drafts is not None:
+            restore_reports(source, drafts, restored)
+        return ledger, session, Continuation(steps=ledger.steps, versions=dict(restored.versions))
+
+    def _pins(self, ledger: Any) -> list[tuple[str, str, bool]]:
+        """The receipts a continued turn's calls produced before the run stopped, pinned for its
+        compaction as the calls pinned them (``guard.receipts.call_record``)."""
+        from auto_research.guard.receipts import grounds, paper_handle
+
+        store = self._history_store()
+        pins: list[tuple[str, str, bool]] = []
+        for row in ledger.results:
+            data = row.get("data") or {}
+            name, part = str(data.get("tool") or ""), (data.get("history") or {})
+            handles = [part.get("result_receipt")]
+            for doc in part.get("documents") or ():
+                handles.append(paper_handle(store, DocumentRef.model_validate(doc)))
+            for handle in handles:
+                if handle and all(p[1] != handle for p in pins):
+                    pins.append((name, handle, grounds(store, handle)))
+        return pins
+
+    # -- the kept turn from the record (step 5 R2d: a restored unit answers a text out of turn) --
+
+    def _kept_kwargs(self, checks: UnitTurn) -> dict[str, Any]:
+        """The loop arguments a kept turn resumes with, as ``run_turn`` and ``_seat_react`` gave its
+        fresh turn (the channel's free tools included)."""
+        from auto_research.agents import roles
+        from auto_research.agents.react import LIST_PEERS_TOOL, TURN_END_TOOL, WAIT_FOR_REPLY_TOOL
+        from auto_research.units.definitions import CAP_KEYS
+
+        return {"cap": CAP_KEYS[self.definition.caps.react_loop](),
+                "free_tools": self.free_tools() | {WAIT_FOR_REPLY_TOOL, LIST_PEERS_TOOL},
+                "absolute_cap": roles._react_loop_absolute_cap(),
+                "terminal_tools": frozenset({TURN_END_TOOL}),
+                "validator": lambda: self.validate(checks)}
+
+    def _keep_from_record(self, source: Any, ledger: Any, record: TurnRecord, *, checks: UnitTurn,
+                          turn_id: str | None = None, task_index: int | None = None) -> None:
+        """Keep a filed turn read from the ledger for a text to resume (E12): its conversation as
+        the ledger holds it (``ledger``, of ``turn_id``: the latest resume of it), the source its
+        reports were restored on, the set its last call declared, its session and loop arguments."""
+        declared = next((c.tools for c in reversed(ledger.turn.calls) if c.tools is not None), None)
+        self._kept_turn = {
+            "messages": ledger.turn.messages, "turn_id": turn_id or record.turn, "tools": source,
+            "declared": declared,
+            "session": {"task_index": ledger.task_index if task_index is None else task_index,
+                        "task_receipt": record.start.get("task_receipt"), "produced": self._pins(ledger)},
+            "kwargs": self._kept_kwargs(checks),
+        }
+
+    def _restore_kept(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """The kept turn as the unit's turn lines leave it (:meth:`restore`): its last fresh turn,
+        kept when filed and dropped when a later fresh turn ended otherwise; a resume of it moves it
+        to the resume's conversation, and a resume that failed drops it (``_seat_react``,
+        ``loop_hooks.RoleEnd``). Kept as a stub: its source is built when a text resumes it
+        (:meth:`_materialize_kept`), so a restored unit starts no process before it is reached."""
+        kept: tuple[TurnRecord, str] | None = None
+        for record in self.turns.values():
+            outcome = (record.end or {}).get("outcome")
+            if record.action == "resume":
+                if kept is not None and record.end is not None:
+                    kept = None if outcome in RAISED_OUTCOMES else (kept[0], record.turn)
+                continue
+            if record.action == "drive_authoring" or record.end is None:
+                continue
+            kept = (record, record.turn) if outcome == "filed" else None
+        self._kept_turn = None if kept is None else {"pending": kept[0].turn, "turn_id": kept[1]}
+        # The turn the run stopped in (:meth:`unfinished_turn`): the unit's last, never ended. A resume
+        # of the kept turn counts once something of it ran (its history); its texts were shown then.
+        last = next(reversed(self.turns.values()), None)
+        self._unfinished = None
+        if last is not None and last.end is None:
+            resume = last.action == "resume"
+            actor = self.agent_key or self.role
+            if not resume or (kept is not None and any(
+                    ((r.get("data") or {}).get("history") or {}).get("turn") == last.turn
+                    for r in rows if r.get("actor") == actor)):
+                # Who sent the texts that resume was shown (``inbox.shown`` of its turn): they wait
+                # for it again as they did (``SeatRouter.restart``).
+                shown = {str(i) for r in rows if r.get("event") == "inbox.shown" and r.get("actor") == actor
+                         and (r.get("data") or {}).get("turn") == last.turn
+                         for i in (r.get("data") or {}).get("msg_ids") or ()}
+                senders = tuple(dict.fromkeys(
+                    str((r.get("data") or {}).get("from") or "") for r in rows
+                    if r.get("event") == "inbox.put" and str((r.get("data") or {}).get("msg_id")) in shown))
+                self._unfinished = Unfinished(resume, last.turn, senders if resume else ())
+
+    async def _materialize_kept(self, kept: dict[str, Any]) -> dict[str, Any]:
+        """A kept turn restored from the ledger made resumable: the source of its role's turn
+        (``_brief_turn``; its counters left as they were), its filed reports restored and locked on
+        it (``guard.report.restore_reports``), its scope admitting what it admitted, then kept as a
+        turn filed in this process is (:meth:`_keep_from_record`)."""
+        from auto_research.agents.history import turn_ledger
+        from auto_research.guard.report import report_drafts, restore_reports
+
+        actor = self.agent_key or self.role
+        rows = self._ledger_rows()
+        origin = self.turns[kept["pending"]]
+        # Building a turn's source moves no state a caller reads: the counters and the side outputs
+        # stay as the restore left them (a brief turn's preparation resets the worker's results).
+        held = {a: self.__dict__[a] for a in ("_round", "_reviews", "_pass", "last_tool_results",
+                                               "last_receipts") if a in self.__dict__}
+        try:
+            source, checks, _ = await self._brief_turn({})
+        finally:
+            self.__dict__.update(held)
+        if isinstance(getattr(source, "results", None), list) and isinstance(held.get("last_tool_results"), list):
+            # As live: the results a caller reads are the kept turn's source's own list.
+            source.results = held["last_tool_results"]
+        drafts = report_drafts(rows).get((actor, origin.turn))
+        if drafts is not None:
+            _align_record(source, drafts)
+            restore_reports(source, drafts)
+        scope = _scope_of(checks)
+        if scope is not None and origin.result is not None:
+            scope.admit(origin.result.get("admitted") or ())
+        task_index = turn_ledger(rows, actor, origin.turn).task_index
+        self._keep_from_record(source, turn_ledger(rows, actor, kept["turn_id"]), origin,
+                               checks=checks, turn_id=kept["turn_id"], task_index=task_index)
+        return self._kept_turn

@@ -1,17 +1,22 @@
 """D1d/D1e — a `run_research` setup step that fails, after the preflight, closes what the setup
-had opened, leaf to root: the checkpointer, the worker sandboxes, the tools server, then the
+had opened, leaf to root: the worker sandboxes, the tools server, then the
 human-channel connector (the signal handlers and run-task registration first). A failure after
 `run.start` is the run's `run.error`; a stop mid-setup takes a stop's path; a close that raises is
 recorded and never replaces the run's own outcome.
 
 Runs the real `run_research` on the hermetic wiring the stop tests use (`tests.test_react_ceiling`);
 each resource's own close is wrapped to record its order and then runs. No model is called.
+
+Step 5 R2g (user ruling Q7): the setup starts no unit process (a unit's REPL and shell start at its
+first turn), so a setup closes its REPL objects (a no-op for one never started) and no shell; the one
+server the setup starts is the launch probe that lists a shell's tools (`units.wiring.shell_listing`,
+run at the wiring here since the preflight is left out), which closes itself: its close is the first
+`mcp` in each order below.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 
 import pytest
 
@@ -48,7 +53,6 @@ def _spy_teardown(monkeypatch, order):
     real_mcp_shutdown = MCPToolClient.shutdown
     real_sandbox_shutdown = PersistentSandbox.shutdown
     real_signals = runtime._install_interrupt_signals
-    real_checkpointer = runtime.open_checkpointer
 
     async def mcp_shutdown(self):
         order.append("mcp")
@@ -67,18 +71,13 @@ def _spy_teardown(monkeypatch, order):
 
         return recorded
 
-    @contextlib.asynccontextmanager
-    async def checkpointer(path):
-        async with real_checkpointer(path) as saver:
-            try:
-                yield saver
-            finally:
-                order.append("checkpointer")
-
     monkeypatch.setattr(MCPToolClient, "shutdown", mcp_shutdown)
     monkeypatch.setattr(PersistentSandbox, "shutdown", sandbox_shutdown)
     monkeypatch.setattr(runtime, "_install_interrupt_signals", signals)
-    monkeypatch.setattr(runtime, "open_checkpointer", checkpointer)
+    # Each run's launch probe runs (the process keeps its listing otherwise, `units.wiring.shell_listing`).
+    from auto_research.units import wiring
+
+    monkeypatch.setattr(wiring, "_LISTINGS", {})
 
 
 def _worker():
@@ -109,10 +108,10 @@ def _run(tmp_path, order, worker=None, **options):
         async def review(self, request, **_):
             raise RuntimeError("the reviewer was reached")
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             raise AssertionError("never routed to")
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     worker = worker or _worker()
@@ -141,7 +140,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["sandbox.start", "signals", "checkpointer", "sandbox", "mcp", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]
     names = [e["event"] for e in _ledger(tmp_path)]
     # After `run.start`, the setup's failure is the run's (D1e), recorded before the closes.
     assert "run.start" in names and names[-2:] == ["run.error", "run.summary"]
@@ -151,7 +150,9 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     assert names.index("unit.end") < names.index("run.error")
 
 
-def test_a_sandbox_that_fails_to_start_closes_what_came_before(tmp_path, monkeypatch):
+def test_the_setup_starts_no_repl_so_one_that_cannot_start_fails_nothing_at_the_launch(tmp_path, monkeypatch):
+    """Step 5 R2g: a REPL starts at its unit's first turn, never in the setup; the run reaches its
+    graph (here a reviewer that raises) with the worker's REPL never started."""
     from auto_research.sandbox.persistent import PersistentSandbox
 
     _hermetic_run(tmp_path, monkeypatch)
@@ -159,13 +160,13 @@ def test_a_sandbox_that_fails_to_start_closes_what_came_before(tmp_path, monkeyp
     _spy_teardown(monkeypatch, order)
 
     async def refused(self):
+        order.append("sandbox.start")
         raise RuntimeError("the REPL did not boot")
 
     monkeypatch.setattr(PersistentSandbox, "start", refused)
-    with pytest.raises(RuntimeError, match="did not boot"):
+    with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    # The half-started sandbox is shut down too; no checkpointer was opened yet.
-    assert order == ["signals", "sandbox", "mcp", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]
 
 
 def test_a_tools_server_that_fails_to_start_is_closed(tmp_path, monkeypatch):
@@ -181,7 +182,8 @@ def test_a_tools_server_that_fails_to_start_is_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(MCPToolClient, "start", refused)
     with pytest.raises(RuntimeError, match="did not start"):
         _run(tmp_path, order)
-    assert order == ["signals", "mcp", "connector"]
+    # The launch probe's server (the one the setup starts) is closed by the probe, half-started.
+    assert order == ["mcp", "signals", "connector"]
     # Before `run.start` the run never began: nothing claims it did (no ledger line at all here).
     names = [e["event"] for e in _ledger(tmp_path)] if (tmp_path / "monitor.jsonl").exists() else []
     assert "run.start" not in names and "run.error" not in names
@@ -189,8 +191,7 @@ def test_a_tools_server_that_fails_to_start_is_closed(tmp_path, monkeypatch):
 
 def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path, monkeypatch):
     """The success path is unchanged: the graph's failure is torn down once, by the run's own
-    `finally` (the channel tasks, sandboxes, coding sessions, tools server, connector), and the
-    checkpointer closes as the run returns."""
+    `finally` (the channel tasks, sandboxes, coding sessions, tools server, connector)."""
     from auto_research.sandbox.persistent import PersistentSandbox
 
     _hermetic_run(tmp_path, monkeypatch)
@@ -203,7 +204,7 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     monkeypatch.setattr(PersistentSandbox, "start", started)
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    assert order == ["sandbox.start", "signals", "sandbox", "mcp", "connector", "checkpointer"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]
     # The run's error path: the unit ends once, before the run's closing record.
     events = _ledger(tmp_path)
     _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead"})
@@ -239,12 +240,12 @@ def test_a_stop_during_the_setups_closes_keeps_the_setups_error(tmp_path, monkey
     monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order, worker)
-    assert order == ["sandbox.start", "signals", "checkpointer", "sandbox.closed", "sandbox", "mcp",
-                     "connector"]
+    assert order == ["mcp", "signals", "sandbox.closed", "sandbox", "connector"]
 
 
 def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
-    """D1e ruling (3): a /stop landing while a sandbox starts is a stop like one during the graph:
+    """D1e ruling (3): a /stop landing mid-setup (here as the units open on the ledger, the setup's last
+    awaited step since no process starts in it, step 5 R2g) is a stop like one during the graph:
     the cleanup runs leaf to root, `run.interrupted` and `run.summary` are recorded, the landing
     checklist reaches the human, the connector closes last, and the caller gets
     `UserInterruptionError`."""
@@ -257,7 +258,12 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
     worker = _worker()
     real_kill = PersistentSandbox.kill_now
 
-    async def stopped_while_starting(self):
+    from auto_research.graph import runtime
+
+    real_open = runtime.open_unit_instances
+
+    async def stopped_while_opening(seats, monitor):
+        await real_open(seats, monitor)
         worker.run_control.interrupt("stop mid-setup", by="human")
         await asyncio.sleep(5)  # the stop's cancel lands here
 
@@ -265,13 +271,13 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
         order.append("sandbox.kill")
         await real_kill(self)
 
-    monkeypatch.setattr(PersistentSandbox, "start", stopped_while_starting)
+    monkeypatch.setattr(runtime, "open_unit_instances", stopped_while_opening)
     monkeypatch.setattr(PersistentSandbox, "kill_now", killed)
     with pytest.raises(UserInterruptionError, match="stop mid-setup") as caught:
         _run(tmp_path, order, worker)
     assert caught.value.by == "human" and caught.value.artifacts["run_dir"]
     # The signal handlers last, as for a stop during the graph: a second signal is a no-op.
-    assert order == ["sandbox.kill", "mcp", "checklist", "connector", "signals"]
+    assert order == ["mcp", "sandbox.kill", "checklist", "connector", "signals"]
     names = [e["event"] for e in _ledger(tmp_path)]
     assert "run.interrupted" in names and "run.summary" in names and "run.error" not in names
     # The stop's cleanup ends the unit after its seats are interrupted, before the run's record.
@@ -282,45 +288,38 @@ def test_a_stop_mid_setup_takes_a_stops_path(tmp_path, monkeypatch):
 
 
 def test_a_close_that_raises_is_recorded_and_the_setups_error_stands(tmp_path, monkeypatch):
-    """D1e ruling (defect 2), setup path: every later close still runs."""
-    from auto_research.sandbox.mcp_client import MCPToolClient
+    """D1e ruling (defect 2), setup path: every later close still runs (a REPL's close that raises; no
+    shell is open at the setup's end, step 5 R2g)."""
     from auto_research.sandbox.persistent import PersistentSandbox
 
     _hermetic_run(tmp_path, monkeypatch)
     order: list[str] = []
     _spy_teardown(monkeypatch, order)
-    spied_mcp = MCPToolClient.shutdown
 
-    async def started(self):
-        order.append("sandbox.start")
-
-    async def mcp_raises(self):
-        await spied_mcp(self)
-        raise RuntimeError("the tools server close broke")
+    async def sandbox_raises(self):
+        order.append("sandbox")
+        raise RuntimeError("the sandbox close broke")
 
     def broken_build(**_):
         raise RuntimeError("the graph did not build")
 
-    monkeypatch.setattr(PersistentSandbox, "start", started)
-    monkeypatch.setattr(MCPToolClient, "shutdown", mcp_raises)
+    monkeypatch.setattr(PersistentSandbox, "shutdown", sandbox_raises)
     monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["sandbox.start", "signals", "checkpointer", "sandbox", "mcp", "connector"]
-    (teardown,) = [e for e in _ledger(tmp_path) if e["event"] == "run.teardown.mcp_error"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]
+    (teardown,) = [e for e in _ledger(tmp_path) if e["event"] == "run.teardown.sandbox_error"]
     assert "close broke" in teardown["data"]["error"]
 
 
 def test_a_close_that_raises_at_the_runs_end_leaves_its_error_standing(tmp_path, monkeypatch):
-    """D1e ruling (defect 2), the run's own `finally`: a sandbox and the checkpointer that fail to
-    close are recorded; the run's error stands and the connector still closes."""
-    from auto_research.graph import runtime
+    """D1e ruling (defect 2), the run's own `finally`: a sandbox that fails to close is recorded;
+    the run's error stands and the connector still closes."""
     from auto_research.sandbox.persistent import PersistentSandbox
 
     _hermetic_run(tmp_path, monkeypatch)
     order: list[str] = []
     _spy_teardown(monkeypatch, order)
-    spied_checkpointer = runtime.open_checkpointer
 
     async def started(self):
         order.append("sandbox.start")
@@ -329,43 +328,13 @@ def test_a_close_that_raises_at_the_runs_end_leaves_its_error_standing(tmp_path,
         order.append("sandbox")
         raise RuntimeError("the sandbox close broke")
 
-    @contextlib.asynccontextmanager
-    async def checkpointer_raises(path):
-        async with spied_checkpointer(path) as saver:
-            yield saver
-        raise RuntimeError("the checkpointer close broke")
-
     monkeypatch.setattr(PersistentSandbox, "start", started)
     monkeypatch.setattr(PersistentSandbox, "shutdown", sandbox_raises)
-    monkeypatch.setattr(runtime, "open_checkpointer", checkpointer_raises)
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
         _run(tmp_path, order)
-    assert order == ["sandbox.start", "signals", "sandbox", "mcp", "connector", "checkpointer"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]
     names = [e["event"] for e in _ledger(tmp_path)]
-    assert "run.teardown.sandbox_error" in names and "run.teardown.checkpointer_error" in names
-
-
-def test_a_checkpointer_that_fails_to_close_leaves_a_finished_run_finished(tmp_path, monkeypatch):
-    """Review finding: under `async with` the close's raise failed a finished run; now recorded."""
-    from tests.test_connector_close import _Connector as _Answering, _run as _finished_run
-
-    from auto_research.graph import runtime
-
-    _hermetic_run(tmp_path, monkeypatch)
-    spied_checkpointer = runtime.open_checkpointer
-
-    @contextlib.asynccontextmanager
-    async def checkpointer_raises(path):
-        async with spied_checkpointer(path) as saver:
-            yield saver
-        raise RuntimeError("the checkpointer close broke")
-
-    monkeypatch.setattr(runtime, "open_checkpointer", checkpointer_raises)
-    connector = _Answering()
-    result = _finished_run(tmp_path, connector)
-    assert result.verdict is not None and connector.closed == 1
-    names = [e["event"] for e in _ledger(tmp_path)]
-    assert "run.finish" in names and "run.teardown.checkpointer_error" in names
+    assert "run.teardown.sandbox_error" in names
 
 
 def test_a_ledger_that_cannot_record_the_setups_error_still_closes_everything(tmp_path, monkeypatch):
@@ -394,4 +363,4 @@ def test_a_ledger_that_cannot_record_the_setups_error_still_closes_everything(tm
     monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
     with pytest.raises(RuntimeError, match="did not build"):
         _run(tmp_path, order)
-    assert order == ["sandbox.start", "signals", "checkpointer", "sandbox", "mcp", "connector"]
+    assert order == ["mcp", "signals", "sandbox", "connector"]

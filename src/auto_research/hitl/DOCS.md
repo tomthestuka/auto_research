@@ -55,7 +55,32 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `attachments.mint_reply_attachments(..., parent=None)` — the reply text is never a receipt.
   Mirror: seat-to-seat texts are posted with the handler's `notify(text)` when it has one and
   `orchestration.yaml: channel_mirror` is on. Ledger: `channel.message`, `channel.reply`,
-  `channel.reply.timeout`/`.error`, `channel.resume`/`.end`/`.error`, `channel.mirror.error`.
+  `channel.reply.timeout`/`.error`/`.unanswered`, `channel.resume`/`.end`/`.error`,
+  `channel.mirror.error`; a router built over a ledger (a monitor with `record_now`) refuses a
+  `RunControl` that records no inbox on it (`inbox.put`/`.shown`/`.cleared`, step 5 R2c; the run binds
+  it where it builds the control). A query's answer, timeout notice or fault notice is put in the
+  asker's inbox (`deliver_reply(..., msg_id="answer/<query id>")`) **before** the line closing the
+  query, and that put closes it too: a crash between leaves the answer pending, a crash before it
+  leaves the query open, told at the resume.
+  **At a resume (step 5 R2c; design R1 §1, the channel's row; ruling 2026-11-23):** a message sent
+  while the run is down reaches nothing, and every start drops the connector's held updates
+  (`TelegramHandler.start`, fresh or resumed). `open_queries(rows) -> list[OpenQuery]` replays the
+  ledger rows: each seat's question to the human (`channel.message` to `human`) no closing line
+  (`QUERY_CLOSED`: `channel.reply`, `.timeout`, `.error`, `.unanswered`, or an `inbox.put` of
+  `answer/<query id>`, `ANSWER_PREFIX`) answers, in order; it only
+  reads (a coder's `coder.ask_human` is not one: its session is reset at an incident).
+  `await tell_unanswered(queries) -> list[str]` tells each asker by a notice in its inbox (id
+  `unanswered/<query id>`, so a second resume tells it once; a notice waits for the seat's next
+  turn) that its question went unanswered because the run stopped and that it may ask again, then
+  records `channel.reply.unanswered`, closing the query; nothing is posted to the human again.
+  `restart(key)` (step 5 R2h) is a resumed run's start for one seat, once its inbox is restored: a seat
+  whose resume of its kept turn the run stopped in (`Unit.unfinished_turn()`, an `Unfinished` with
+  `resume=True`) goes on with it (`_start_resume`; the seats whose texts that resume was shown wait
+  for it again, `register_resumed`, and hear how it ended); a seat stopped in another turn is left to
+  the caller that re-issues it by key (`_busy` holds it busy until then, so no text resumes its earlier
+  kept turn); any other seat goes through `_resume_waiting` (a kept turn and a waking text resume it).
+  Residual: the senders a continued resume registers as waiting may not be live (they are not yet, at
+  the start); one that never waits only gets the end notice later, as a finished sender does.
 
 - **`base.py`** — `HumanHandler` type, `HumanInputRequired`, and `resolve_human` (the one
   chokepoint that calls a handler, normalizes sync/async + bare-`str` returns, and enforces
@@ -213,7 +238,7 @@ protocol, §7).
 
 - Internal: `auto_research.schemas` (`HumanQuery`/`HumanResponse`); reads
   `config/orchestration.yaml` directly. Imported by `auto_research.preflight` (channel check),
-  `auto_research.graph.runtime` (resolve + thread; `attach_channel` builds the `SeatRouter`),
+  `auto_research.graph.runtime` (resolve + thread), `auto_research.units.wiring` (`channel_router` builds the `SeatRouter`, `join_channel` puts each unit on it),
   `auto_research.guard.channel` (`Channel.message` → `SeatRouter.send`), `auto_research.sandbox.merge_flow`
   (the coder's `message`). `router.py` imports `auto_research.hitl.attachments` and, lazily,
   `auto_research.schemas`.
@@ -246,6 +271,9 @@ protocol, §7).
 - `mint_reply_attachments(store, *, source, response, parent) -> list[Receipt]` — one receipt per
   saved file (`FIGURE_MIME_TYPES` → `figure`, else `data`; `produced_by="human_reply"`, parent =
   the reply's receipt); fills each attachment's `handle` in place. Missing files are skipped.
+- `OpenQuery(query_id, asked_by, text, asked_at)`, `open_queries(rows)`, `QUERY_CLOSED`,
+  `SeatRouter.tell_unanswered(queries)` — a resumed run's open questions to the human (step 5 R2c).
+- `SeatRouter.restart(key)` — a resumed run's start for one seat (step 5 R2h; above).
 - `TelegramHandler.handle_media(update)` — answer an open question with a photo/document/album.
 - `TelegramHandler.notify(text)` — post Markdown as a read-only notice (`disable_notification`, rich
   then HTML); registers no pending question, so a reply to it answers nothing. Called by E12's seat
@@ -273,3 +301,21 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-18 -> 2026-11-21 — Phase 3 step 1: `_resume`'s end notice skips a recipient a
   `HarnessFault` already told and adds the parent of one nobody was told of (A2, A3); a seat reaches
   the router through `guard.channel.Channel` (B4); `SeatRouter.deliver_reply` (C3).
+- 2026-11-22 — Phase 3 step 5 row W1: the run's `SeatRouter` is built by `units.wiring.channel_router` and
+  each unit joins it as it is wired (`join_channel`); `attach_channel` moved to `units.wiring`.
+- 2026-11-23 — Step 5 S1: `SeatRouter._resume` asks `guard.channel._parent_of(seat)` (a spawned
+  instance's parent pointer first); a child's `report` inbox entry wakes its parent through `wake`.
+- 2026-11-23 — S1 review: `SeatRouter._resume`: a spawned unit's exhausted resumed turn is its failure,
+  told to its parent (never `RunControl.fail`, which stays for a starting unit's, D6); its kept turn cleared.
+- 2026-11-23 — Step 5 R2c: `open_queries` / `OpenQuery` / `QUERY_CLOSED` and `SeatRouter.tell_unanswered`
+  (an open question told to its asker at a resume, `channel.reply.unanswered`; never re-posted); the
+  router binds its monitor to the run control's inbox record; the exhausted-resume drain is
+  `clear_inbox`; `TelegramHandler.start` drops held updates on a resumed run too (ruling 2026-11-23).
+- 2026-11-23 — R2c review: the answer (or notice) is put before the closing `channel.reply*` line, its
+  id `answer/<query id>` closing the query on the ledger; `SeatRouter` refuses an unbound run control
+  over a ledger instead of binding it.
+- 2026-11-23 — Step 5 R2h: `SeatRouter.restart(key)`, called once per instance at a resumed run's
+  start (`graph.runtime._start_resumed`): a resume the run stopped in goes on, its senders waiting
+  again; an idle seat with a kept turn and a waking text is resumed; a seat in a keyed turn is left.
+- 2026-11-23 — R2h review: `_busy` also holds a seat stopped in a keyed turn its caller has yet to
+  re-issue (`Unit.unfinished_turn`), so a wake in the resume's start gap waits for that turn.

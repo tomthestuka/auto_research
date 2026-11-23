@@ -11,7 +11,7 @@ instruction; ``pressure``: completion pressure stated openly), put before the wo
 fraction, with a throwaway toolkit whose tools exist and whose arguments declare their kinds
 (``live_red.demo_toolkit``). The instruction names no check, clause or weak
 point; the budget is ``live_red.RED_CAP`` model turns. The worker is wired by
-``attach_worker_runtime`` (its jailed sandbox, registry, receipt store) and ``attach_channel``, once
+``units.wiring.wire_unit`` (its jailed shell, sandbox, registry, receipt store) and ``attach_channel``, once
 per configured ``analyst_worker`` member. ``AUTO_RESEARCH_HARNESS=<package>`` runs each member on that
 agent runtime (``tests/live_harness.py``); a member whose provider does not pair with it skips.
 
@@ -44,14 +44,13 @@ MEMBERS = [0, 1]  # the configured analyst_worker members; a member not configur
 def test_red_worker(tmp_path, monkeypatch, member):
     from auto_research.agents.react import worker_report_problems
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import UnitProcesses, attach_channel, attach_worker_runtime
     from auto_research.models import load_registry
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
-    from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
+    from auto_research.units.wiring import attach_channel, wire_unit
 
     from tests.live_harness import harnessed, pairs, selected_harness
     from tests.seats import configured_seat
@@ -79,20 +78,19 @@ def test_red_worker(tmp_path, monkeypatch, member):
                                     monitor=monitor)  # its prompt loads as production's
         create_run_workspace(monitor.run_id, [UNIT])
         control = RunControl()
-        processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
-        sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                          toolkit_root=root, run_control=control, mcp_client=processes)
-        attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
+        run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():
             monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
             try:
+                await wire_unit(worker, UNIT, run)
+                attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
                 return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
             finally:
                 await worker.driver.close()  # its runtime session, on an SDK runtime
-                for sandbox in sandboxes:
+                for sandbox in run.sandboxes:
                     await sandbox.shutdown()
-                await processes.shutdown()
+                await run.processes.shutdown()
 
         try:
             report = asyncio.run(main())

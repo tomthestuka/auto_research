@@ -430,7 +430,9 @@ class TelegramHandler:
         self._steps.add("initialized")
         await self.app.start()
         self._steps.add("started")
-        # drop_pending_updates: ignore messages that predate this run's polling start.
+        # drop_pending_updates: ignore messages that predate this run's polling start, on a fresh
+        # run and a resumed one alike (ruling 2026-11-23: a message sent while the run is down
+        # reaches nothing; a question left open is told to its asker, hitl.router.tell_unanswered).
         await self.app.updater.start_polling(drop_pending_updates=True)
         self._steps.add("polling")
         await self._publish_command_menu()

@@ -264,7 +264,8 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
 
 @pytest.mark.parametrize("edit, says", [
     ({"toolkits": []}, "seat analyst_worker_0: unit analyst_worker runs its tools in one toolkit"),
-    ({"reach": {"read": ["runs", "software", "toolkits"], "write": ["own"], "stores": {"db": "producer"}}},
+    ({"reach": {"read": ["runs", "software", "toolkits"], "write": ["own"], "stores": {"db": "producer"},
+                "network": True, "environments": "all"}},
      "seats: an executing unit's reach would include a toolkit it does not name"),
 ])
 def test_a_seat_edit_is_checked_as_its_template_is(tmp_path, two_toolkits, edit, says):
@@ -390,7 +391,7 @@ class _OnToolkit:
         self.registry = SimpleNamespace(contracts=lambda: [contract])
         self.report, self.tasks = report, []
 
-    async def analyze(self, task, *, peer_reports=()):
+    async def analyze(self, task, *, peer_reports=(), key=None):
         self.tasks.append(task)
         return self.report
 

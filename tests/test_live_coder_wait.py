@@ -24,7 +24,7 @@ arrive on their own clock, and a real lead choosing what to do with the time.
   timeout is raised to the floor and times out while the coder works · a plain message is queued
   and becomes the next turn while `mid_turn` steers the running one · a submit waits for the coder
   to stop before the gate runs;
-* lead cells — a REAL analyst lead (`wire_lead` + `run_cycle`, model from the config
+* lead cells — a REAL analyst lead (`wire_unit` + `run_cycle`, model from the config
   pointer) authoring a real link: it waits instead of polling, and a human `/steer` wakes its wait;
   and a `/stop` landing while the lead is parked in the wait cancels it and leaves a clean tree.
 
@@ -625,11 +625,12 @@ def _lead_run(cell: str, on_parked):
     """A real lead cycle; ``on_parked(control, lead, observed)`` fires once the lead has been
     parked in wait_coder for PARKED_FOR_S with its coder working. Returns (observed, clone, base)."""
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.graph.runtime import _interrupt_cleanup, wire_lead
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.units.wiring import wire_unit
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
     from auto_research.schemas import AnalysisTask
-    from tests.live_store import product_record, run_stores
+    from tests.live_store import product_record, run_stores, unit_context
 
     clone, base = _clone()
     monitor = _monitor(cell)
@@ -646,8 +647,7 @@ def _lead_run(cell: str, on_parked):
         # carries the accumulated spend.
         monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
         async with run_stores(monitor.run_id, monitor, control) as keys:
-            await wire_lead(lead, run_id=monitor.run_id, toolkit_root=clone, keys=keys,
-                            run_monitor=monitor, run_control=control)
+            await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             assert lead.tools is not None, "the seam gave the lead no tools; it would run blind"
             await _cycle(_lead_request_reports(await product_record(*VALIDATION)))
 

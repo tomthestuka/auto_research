@@ -468,6 +468,7 @@ class AgentRole:
         session: dict[str, Any] | None = None,
         channel: Any = None,
         validator: Any = None,
+        continuing: Any = None,
     ) -> tuple[list, list[FigureRef], list[DocumentRef]]:
         """Run one turn on the harness loop (``auto_research.harness.loop.run_loop``), with the
         roles' hooks (``agents.loop_hooks``).
@@ -487,7 +488,12 @@ class AgentRole:
         (a ``guard.channel.Channel``, from :meth:`_react`) composes the seat's quick channel beside
         ``tools`` and adds its hook as the innermost tool wrapper. ``validator`` (a unit's validator
         chain, ``units.unit.Unit.validate``) is what ``turn_end`` runs; ``None`` keeps the one the
-        provider kind supplies (``guard.report.surface_of``).
+        provider kind supplies (``guard.report.surface_of``). ``continuing`` (a
+        ``units.unit.Continuation``) continues a turn the run stopped in, in the same turn id (step
+        5 R2d): ``seed_messages`` is its conversation rebuilt from the ledger, its drafts are on
+        ``tools``' report surface already (``Unit._from_record``; their versions seed the turn's
+        state) and the loop starts with its counters (``harness.loop.replay_counters``), so a crash
+        grants no budget.
 
         Returns ``(messages, figures, documents)``: the whole trajectory, the figures tools
         produced, and the documents a tool attached (each once).
@@ -502,8 +508,16 @@ class AgentRole:
         opened = await loop_hooks.open_turn(
             self, seed_messages=seed_messages, share_messages=share_messages, images=images,
             action=action, turn_id=turn_id, history_base=history_base,
-            task_receipt=task_receipt, session=session,
+            task_receipt=task_receipt, session=session, continuing=continuing is not None,
         )
+        counters = None
+        if continuing is not None:
+            from auto_research.harness.loop import replay_counters
+
+            turn.versions.update(continuing.versions)  # its drafts are on ``tools`` already
+            counters = replay_counters(
+                continuing.steps, free=tool_set.snapshot().free_names(),
+                grace_rounds=react_grace_rounds() if terminal_tools else 0)
         # A unit's calls go through its door (step 3 DR3; guard.server): the exit rule, the
         # call's record, `on_result` and the channel's rules are the door's, and the loop writes
         # the lines. A bare actor (the co-lead, the status monitor) has no door.
@@ -528,6 +542,7 @@ class AgentRole:
             # Read from this module at each call (tests replace the hold rule here).
             held=lambda messages: _last_turn_has_unresolved_server_tool(messages),
             call_options=lambda: _image_viewers(self),
+            counters=counters,
         )
         return result.messages, result.figures, result.documents
 
@@ -698,7 +713,7 @@ class AgentRole:
 
 
 # The unit subclasses AgentRole, so it is imported once AgentRole and TurnOutcome exist.
-from auto_research.units.unit import TurnTask, Unit, UnitTurn  # noqa: E402
+from auto_research.units.unit import TurnTask, Unit, UnitTurn, keyed_turn  # noqa: E402
 
 
 class ReviewerAgent(Unit):
@@ -721,6 +736,7 @@ class ReviewerAgent(Unit):
     #: What the latest turn admitted to its scope (``reviewer_admitted_receipts``); set by ``review``.
     admitted_receipts: list[str] | None = None
 
+    @keyed_turn
     @_one_turn_at_a_time
     async def review(
         self,
@@ -752,13 +768,7 @@ class ReviewerAgent(Unit):
         the lead's report cites with their ancestors, and — only where it cites them — its inputs
         (the request and the human's files).
         """
-        from auto_research.agents.reviewer_tools import (
-            REVIEWER_EDIT_DESCRIPTION,
-            reviewer_claims,
-            reviewer_scope,
-        )
-        from auto_research.agents.paper_tools import PaperReader
-        from auto_research.provenance import ScopedLookup, check_report_fields
+        from auto_research.provenance import ScopedLookup
 
         if self.tools is None or self.receipts is None or self.report_dir is None:
             raise RuntimeError(
@@ -775,25 +785,10 @@ class ReviewerAgent(Unit):
         self.admitted_receipts = admitted  # the scope this turn had, for a check outside it
         budgets = dict(budgets or {})
         source = self.source
-        lookup = ScopedLookup(store, own_source=source, admitted=admitted)
+        # What its child units' reports cite is citable too (step 5, ``Unit.citable``).
+        lookup = self.citable(ScopedLookup(store, own_source=source, admitted=admitted))
         self._reviews = getattr(self, "_reviews", 0) + 1
-        kind = self.report_kind
-        workspace = ReportWorkspace(
-            report_path=report_record_path(Path(self.report_dir), f"review{self._reviews}.jsonl"),
-            report_model=kind.model,
-            catalog={},
-            own_source=source,
-            prose_fields=kind.fields,
-            status_values=kind.status_values,
-            receipts=lookup,
-            receipt_source=source,
-            itemised=(),
-            provenance_check=lambda r: check_report_fields(
-                reviewer_claims(r), lookup, own_source=source, itemised=(),
-                scope=reviewer_scope(lookup),
-            ).problems,
-            edit_description=REVIEWER_EDIT_DESCRIPTION,
-        )
+        workspace = self._review_workspace(lookup, f"review{self._reviews}.jsonl")
 
         # A continuing session (B2) already holds the earlier turns, so the payload carries only
         # what arrived for this turn (human ruling, board B7: "attach only this turn's report").
@@ -822,24 +817,7 @@ class ReviewerAgent(Unit):
                 {"handle": h, "caption": store.get(h).caption} for h in figure_handles
             ],
         }
-        configured = self.tools
-        # The knowledge base the reader takes titles and identifiers from: the provider's, or the
-        # default database `text_search` itself falls back to, so the two never disagree.
-        storage = getattr(getattr(configured, "retrieval", None), "storage", None) or Storage()
-        from auto_research.env import papers_dir as _papers_dir
-
-        papers = _papers_dir().resolve()
-        reader = PaperReader(
-            # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
-            # a run wrote (a worker's scratch PDF had read as a paper).
-            store, lookup, source=source,
-            allowed=lambda p: Path(p).resolve().is_relative_to(papers),
-            storage=storage,
-            unreadable_action="state it as a limitation if the review depended on it",
-        )
-        # The turn's own source (its `papers` set carries this turn's reader); the configured
-        # provider is never changed.
-        provider = self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
+        provider = self._review_source(lookup, workspace)
         end = await self.run_turn(TurnTask(
             action="review", messages=self.seed(history, payload), base=history_base,
             source=provider, images=report.figures if report else (), task_receipt=request_handle,
@@ -857,6 +835,132 @@ class ReviewerAgent(Unit):
             data={"report": filed.model_dump(mode="json"), "path": str(workspace.report_path)},
         )
         return filed
+
+    def _review_workspace(self, lookup: Any, name: str) -> ReportWorkspace:
+        """A reviewer turn's report workspace, ``name`` its record file: the report kind's class and
+        surface, checked against ``lookup`` (the turn's citable scope) by the reviewer's own walk of
+        its nested prose."""
+        from auto_research.agents.reviewer_tools import REVIEWER_EDIT_DESCRIPTION, reviewer_claims, reviewer_scope
+        from auto_research.provenance import check_report_fields
+
+        source, kind = self.source, self.report_kind
+        return ReportWorkspace(
+            report_path=report_record_path(Path(self.report_dir), name),
+            report_model=kind.model,
+            catalog={},
+            own_source=source,
+            prose_fields=kind.fields,
+            status_values=kind.status_values,
+            receipts=lookup,
+            receipt_source=source,
+            itemised=(),
+            provenance_check=lambda r: check_report_fields(
+                reviewer_claims(r), lookup, own_source=source, itemised=(),
+                scope=reviewer_scope(lookup),
+            ).problems,
+            edit_description=REVIEWER_EDIT_DESCRIPTION,
+        )
+
+    def _review_source(self, lookup: Any, workspace: ReportWorkspace) -> Any:
+        """A reviewer turn's tools: its read-only set with this turn's paper reader (its ``papers``
+        set), the configured provider never changed."""
+        from auto_research.agents.paper_tools import PaperReader
+        from auto_research.env import papers_dir as _papers_dir
+
+        # The knowledge base the reader takes titles and identifiers from: the provider's, or the
+        # default database `text_search` itself falls back to, so the two never disagree.
+        storage = getattr(getattr(self.tools, "retrieval", None), "storage", None) or Storage()
+        papers = _papers_dir().resolve()
+        reader = PaperReader(
+            # A paper receipt is evidence: only a PDF in the papers folder becomes one, never a file
+            # a run wrote (a worker's scratch PDF had read as a paper).
+            self.receipts, lookup, source=self.source,
+            allowed=lambda p: Path(p).resolve().is_relative_to(papers),
+            storage=storage,
+            unreadable_action="state it as a limitation if the review depended on it",
+        )
+        return self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
+
+    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+        """A spawned reviewer's turn (step 5): the reviewer's tools, report and validators; its scope
+        its own receipts, the brief and what its children's reports cite. It assigns no team (no
+        passes are its), so its report reaches its parent; no format is rendered."""
+        from auto_research.provenance import ScopedLookup
+
+        if self.tools is None or self.receipts is None or self.report_dir is None:
+            raise RuntimeError("a reviewer needs its tools, the run's receipt store and a report folder; "
+                               "the runtime wires all three (units.wiring.wire_unit)")
+        admitted = [payload["brief_receipt"]] if payload.get("brief_receipt") else []
+        lookup = self.citable(ScopedLookup(self.receipts, own_source=self.source, admitted=admitted))
+        self._reviews = getattr(self, "_reviews", 0) + 1
+        workspace = self._review_workspace(lookup, f"brief{self._reviews}.jsonl")
+        checks = UnitTurn(report=workspace, lookup=lookup, budgets={}, render=None,
+                          viewable=self._viewable_by_message)
+        return self._review_source(lookup, workspace), checks, lambda: workspace.written_report
+
+    # -- its record of a turn (step 5 R2d): the report, and the render the graph reads after it --
+
+    def _turn_result(self, entry: str, value: Any, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+        data = super()._turn_result(entry, value, kwargs)
+        render = kwargs.get("render")
+        if render is not None:
+            data["render"] = _render_record(render)
+        return data
+
+    def _result_value(self, entry: str, data: Mapping[str, Any], kwargs: Mapping[str, Any], *,
+                      turn: str | None = None) -> Any:
+        render = kwargs.get("render")
+        if render is not None and data.get("render") is not None:
+            _render_restore(render, data["render"])
+        return super()._result_value(entry, data, kwargs, turn=turn)
+
+    def _turn_state(self) -> dict[str, Any]:
+        return {"reviews": getattr(self, "_reviews", 0)}
+
+    def _restore_turn(self, state: Mapping[str, Any], result: Mapping[str, Any],
+                      rows: Sequence[Mapping[str, Any]] = ()) -> None:
+        self._reviews = int(state.get("reviews") or 0)
+
+
+def _render_record(render: Any) -> dict[str, Any]:
+    """What the graph reads of a reviewer turn's ``ReviewerRender`` after it: each format's file and
+    the problems and renderer errors of its last attempt."""
+    def path(value: Any) -> str | None:
+        return str(value) if value is not None else None
+
+    out: dict[str, Any] = {"attempts": render.attempts}
+    if render.render is not None:
+        out["render"] = {"tex_path": path(render.render.tex_path), "problems": list(render.render.problems)}
+    if render.compile is not None:
+        out["compile"] = {"pdf_path": path(render.compile.pdf_path),
+                          "glyph_problems": list(render.compile.glyph_problems),
+                          "errors": list(render.compile.errors)}
+    if render.html is not None:
+        out["html"] = {"html_path": path(render.html.html_path), "problems": list(render.html.problems),
+                       "errors": list(render.html.errors)}
+    return out
+
+
+def _render_restore(render: Any, data: Mapping[str, Any]) -> None:
+    """Put a recorded render (:func:`_render_record`) on the caller's ``ReviewerRender``."""
+    from auto_research.report.html import HtmlResult
+    from auto_research.report.render import CompileResult, RenderResult
+
+    def path(value: Any) -> Path | None:
+        return Path(value) if value else None
+
+    render.attempts = int(data.get("attempts") or 0)
+    if data.get("render") is not None:
+        render.render = RenderResult(tex_path=path(data["render"]["tex_path"]),
+                                     problems=list(data["render"]["problems"]))
+    if data.get("compile") is not None:
+        c = data["compile"]
+        render.compile = CompileResult(pdf_path=path(c["pdf_path"]), glyph_problems=list(c["glyph_problems"]),
+                                       errors=list(c["errors"]))
+    if data.get("html") is not None:
+        h = data["html"]
+        render.html = HtmlResult(html_path=path(h["html_path"]), problems=list(h["problems"]),
+                                 errors=list(h["errors"]))
 
 
 def _request_receipt(store: Any, request: ResearchRequest) -> str:
@@ -968,7 +1072,7 @@ def _receipt_handles_for_figures(store: Any, figures: Sequence[FigureRef]) -> li
     return list(dict.fromkeys(by_sha[f.sha256] for f in figures if f.sha256 in by_sha))
 
 
-#: The analyst lead's agent key and receipt source (set by ``graph.runtime.attach_lead_runtime``).
+#: The analyst lead's agent key and receipt source (set by ``units.wiring.wire_unit``).
 LEAD_KEY = "analyst_lead"
 
 
@@ -1033,6 +1137,7 @@ class LibrarianIOAgent(Unit):
         # filed report cites: `graph.builder._literature_cited`).
         self.last_receipts: dict[str, Receipt] = {}
 
+    @keyed_turn
     @_one_turn_at_a_time
     async def research(
         self,
@@ -1046,25 +1151,8 @@ class LibrarianIOAgent(Unit):
         either files a report through ``turn_end`` or raises ``ReactBudgetExhausted``; nothing is
         composed on the librarian's behalf.
         """
-        import tempfile
-
-        from auto_research.agents.librarian_tools import LibrarianToolProvider
-
         self._pass += 1
-        work_dir = self.report_dir or Path(tempfile.mkdtemp(prefix="librarian_"))
-        if self.receipts is None:
-            self.receipts = ReceiptStore.for_run(work_dir)
-        # The turn's source is its `literature` tool set and its report (its own editor, the
-        # literature report's: `report_models`), minting under the unit's source.
-        provider = LibrarianToolProvider(
-            self.sources,
-            storage=self.storage,
-            store=self.receipts,
-            report_path=report_record_path(work_dir, f"literature_pass{self._pass}.jsonl"),
-            papers_dir=papers_dir(),
-            source_key=self.source,
-            record=self._record,
-        )
+        provider = self._literature_provider(f"literature_pass{self._pass}.jsonl")
         payload = {
             "research_request": request.model_dump(mode="json"),
             "follow_up": follow_up,
@@ -1079,6 +1167,89 @@ class LibrarianIOAgent(Unit):
         report = provider.written_report if end.filed else None
         if report is None:
             raise RuntimeError("librarian loop returned without a filed report")
+        return await self._literature_filed(provider, report)
+
+    def _literature_provider(self, name: str) -> Any:
+        """A librarian turn's source: its ``literature`` tool set and its report (its own editor, the
+        literature report's: ``report_models``), minting under the unit's source; its citable scope
+        widened by what its children's reports cite (``Unit.citable``). ``name``: the report record's
+        file."""
+        import tempfile
+
+        from auto_research.agents.librarian_tools import LibrarianToolProvider
+
+        work_dir = self.report_dir or Path(tempfile.mkdtemp(prefix="librarian_"))
+        if self.receipts is None:
+            self.receipts = ReceiptStore.for_run(work_dir)
+        provider = LibrarianToolProvider(
+            self.sources,
+            storage=self.storage,
+            store=self.receipts,
+            report_path=report_record_path(work_dir, name),
+            papers_dir=papers_dir(),
+            source_key=self.source,
+            record=self._record,
+        )
+        self.citable(provider.scope)
+        return provider
+
+    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+        """A spawned librarian's turn (step 5): its literature tools and report, filed as a pass is."""
+        self._pass += 1
+        provider = self._literature_provider(f"literature_brief{self._pass}.jsonl")
+
+        async def filed() -> LiteratureReport | None:
+            report = provider.written_report
+            return None if report is None else await self._literature_filed(provider, report)
+
+        return provider, UnitTurn(report=provider), filed
+
+    # -- its record of a turn (step 5 R2d): the report, and the documents the pass opened --
+
+    def _turn_result(self, entry: str, value: Any, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+        return {**super()._turn_result(entry, value, kwargs), "opened": sorted(self.last_receipts)}
+
+    def _result_value(self, entry: str, data: Mapping[str, Any], kwargs: Mapping[str, Any], *,
+                      turn: str | None = None) -> Any:
+        self._reopen(data)
+        return super()._result_value(entry, data, kwargs, turn=turn)
+
+    def _reopen(self, data: Mapping[str, Any]) -> None:
+        """``last_receipts`` as a recorded pass left it: its opened documents, by handle, from the
+        run's receipt store."""
+        store = self.receipts
+        found = {h: store.get(h) for h in data.get("opened") or ()} if store is not None else {}
+        self.last_receipts = {h: r for h, r in found.items() if r is not None}
+
+    async def _restored_source(self, source: Any, ledger: Any) -> None:
+        """The documents the pass opened before the run stopped are opened on the rebuilt provider
+        again (its ``captures``: what its report may support a finding with): each paper or page
+        whose reading began the result of a call that opened it, ``[<handle>] …``."""
+        captures, store = getattr(source, "captures", None), self.receipts
+        if captures is None or store is None:
+            return
+        own = f"[{self.source}:"
+        for row in ledger.results:
+            data = row.get("data") or {}
+            text = str(data.get("text") or "")
+            if data.get("is_error") or not text.startswith(own) or "]" not in text:
+                continue
+            receipt = store.get(text[1:text.index("]")])
+            if receipt is not None and receipt.kind in ("paper", "web"):
+                captures.setdefault(receipt.handle, receipt)
+
+    def _turn_state(self) -> dict[str, Any]:
+        return {"pass": self._pass}
+
+    def _restore_turn(self, state: Mapping[str, Any], result: Mapping[str, Any],
+                      rows: Sequence[Mapping[str, Any]] = ()) -> None:
+        self._pass = int(state.get("pass") or 0)
+        if result.get("result") is not None:
+            self._reopen(result["result"])
+
+    async def _literature_filed(self, provider: Any, report: LiteratureReport) -> LiteratureReport:
+        """A filed literature report as the run keeps it: its attributed values listed, its record
+        rewritten, the documents opened kept, the filing recorded and the memory laid down."""
         # The verify-against-the-PDF list: every value the report attributes to a paper, collected by
         # the runtime so a person can check each one (papers are cited, never text-matched).
         report = report.model_copy(update={"attributed_values": provider.attributed_values(report)})
@@ -1184,6 +1355,7 @@ class AnalystWorkerAgent(Unit):
         self._round = 0
         self._last_report: AnalystReport | None = None
 
+    @keyed_turn
     @_one_turn_at_a_time
     async def analyze(self, task: AnalysisTask, *, peer_reports: Sequence[AnalystReport] = ()) -> AnalystReport:
         """Investigate the task with tools (ReAct), then file an AnalystReport through ``turn_end``.
@@ -1196,7 +1368,7 @@ class AnalystWorkerAgent(Unit):
         if self.sandbox is None or self.registry is None:
             raise RuntimeError(
                 "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
-                "the runtime wires both (graph.runtime.attach_worker_runtime)"
+                "the runtime wires both (units.wiring.wire_unit)"
             )
         task = with_catalogue(task, self.registry)  # its own toolkit's tools, as its registry serves them
         self.last_tool_results = []
@@ -1214,13 +1386,10 @@ class AnalystWorkerAgent(Unit):
             payload["your_figures"] = _figure_labels("self", self._figure_catalog["self"])
         peer_figures = [figure for report in peer_reports for figure in report.figures]
 
-        if not self.sandbox.is_alive:
-            await self.sandbox.start()
-
         self._round += 1
         task_receipt = _mint_task_input(self.receipts, task)
         workspace = self._make_report_workspace(peer_reports)
-        # The store's records (S5) come with the worker's keys (S4, attach_worker_runtime); None:
+        # The store's records (S5) come with the worker's keys (S4, units.wiring.wire_unit); None:
         # it holds no store keys.
         provider = self.execution_source(figure_sink=self._figure_catalog["self"],
                                          report_workspace=workspace)
@@ -1241,6 +1410,8 @@ class AnalystWorkerAgent(Unit):
             task_receipt=task_receipt,
         ))
         self.last_tool_results = provider.results
+        if end.restored:  # a turn from its record: its results are the whole turn's (step 5 R2d)
+            self._after_restored(end)
 
         # V-4: the report is what the worker persisted via edit_report this round (figures cited by
         # index from its catalog, resolved by the runtime).
@@ -1311,9 +1482,174 @@ class AnalystWorkerAgent(Unit):
             prior_report=self._last_report,
             prose_fields=kind.fields,
             status_values=kind.status_values,
-            receipts=_receipt_scope(self.receipts, self.agent_key, peer_reports),
-            receipt_source=self.agent_key,
+            # Keyed by its receipt source (a spawned worker's own, step 5); what its peers' and its
+            # children's reports cite is citable too (``Unit.citable``).
+            receipts=self.citable(_receipt_scope(self.receipts, self.agent_key and self.source, peer_reports)),
+            receipt_source=self.agent_key and self.source,
         )
+
+    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+        """A spawned worker's turn (step 5): its execution source in its backend (started as the turn
+        starts, ``Unit._start_processes``) and its report; the brief is its task."""
+        if self.sandbox is None or self.registry is None:
+            raise RuntimeError(
+                "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
+                "the runtime wires both (units.wiring.wire_unit)"
+            )
+        payload["environment"] = _environment_brief(self.sandbox)
+        self.last_tool_results = []
+        self._round += 1
+        workspace = self._make_report_workspace(())
+        provider = self.execution_source(figure_sink=self._figure_catalog.setdefault("self", []),
+                                         report_workspace=workspace)
+
+        def filed() -> AnalystReport | None:
+            self.last_tool_results = provider.results
+            report = workspace.written_report if workspace is not None else None
+            if report is not None:
+                self._last_report = report
+            return report
+
+        return provider, UnitTurn(report=workspace), filed
+
+    # -- its record of a turn (step 5 R2d): the report; its tool results rebuilt from the turn's --
+
+    def _result_value(self, entry: str, data: Mapping[str, Any], kwargs: Mapping[str, Any], *,
+                      turn: str | None = None) -> Any:
+        report = super()._result_value(entry, data, kwargs, turn=turn)
+        if turn is not None:
+            self.last_tool_results = recorded_tool_results(self._ledger_rows(), self.agent_key or self.role,
+                                                           turn, self.receipts)
+        if report is not None:
+            self._last_report = report
+        return report
+
+    def _after_restored(self, end: Any) -> None:
+        self.last_tool_results = recorded_tool_results(self._ledger_rows(), self.agent_key or self.role,
+                                                       end.turn, self.receipts)
+
+    def _result_raised(self, entry: str) -> None:
+        self.last_tool_results = []  # a raised entry leaves none, as the live one does
+
+    async def _restored_source(self, source: Any, ledger: Any) -> None:
+        """The figures the turn's toolkit and shell calls made before the run stopped join the
+        figure catalog as the calls' own results put them there (``SandboxToolProvider.finish``:
+        in call order, once per file and hash), so their ``[self:k]`` labels stay what they were."""
+        from auto_research.agents.history import HISTORY_KEY, figures_from
+
+        sink = getattr(source, "figure_sink", None)
+        if sink is None:
+            return
+        for row in ledger.results:
+            data = row.get("data") or {}
+            if data.get("call_context") is None:
+                continue
+            for figure in figures_from((data.get(HISTORY_KEY) or {}).get("figures") or ()):
+                if all((str(f.path), f.sha256) != (str(figure.path), figure.sha256) for f in sink):
+                    sink.append(figure)
+
+    def _turn_state(self) -> dict[str, Any]:
+        return {"round": self._round,
+                "figures": [f.model_dump(mode="json") for f in self._figure_catalog.get("self", [])]}
+
+    def _restore_turn(self, state: Mapping[str, Any], result: Mapping[str, Any],
+                      rows: Sequence[Mapping[str, Any]] = ()) -> None:
+        self._round = int(state.get("round") or 0)
+        self._figure_catalog.setdefault("self", [])[:] = [
+            FigureRef.model_validate(f) for f in state.get("figures") or ()]
+        report = (result.get("result") or {}).get("report")
+        if report is not None:
+            self._last_report = AnalystReport.model_validate(report)
+        if result.get("raised"):
+            self.last_tool_results = []  # a raised entry leaves none, as the live one does
+        elif rows and result.get("turn"):
+            self.last_tool_results = recorded_tool_results(rows, self.agent_key or self.role,
+                                                           str(result["turn"]), self.receipts)
+
+
+#: Why a coding link the run stopped in ended (step 5 R2d; ruling 2026-11-23: reset to its base,
+#: patch saved, closed as interrupted, until step 6).
+INTERRUPTED_LINK = ("the run stopped while its coding session ran; its work was reset to its base "
+                    "at the restart, its patch saved")
+
+
+def recorded_chain(rows: Sequence[Mapping[str, Any]], actor: str,
+                   turn: str) -> tuple[int, list[MergeFlowResult], str | None]:
+    """What the lead's turn ``turn`` did with its coding chain, from the run's ledger rows between
+    its ``unit.turn.start`` and its ``unit.turn.end`` (or the ledger's end): how many links it
+    opened (each spent one author credit; a link's rows carry its number, ``LinkTagged``, and a link
+    that never opened still recorded its result), each closed link's result
+    (``analyst.tool.authored``, in order), and the rationale of its last accepted ``author_chain``
+    (``None`` when it filed none)."""
+    from auto_research.agents.react import AUTHOR_CHAIN_TOOL
+
+    start = end = None
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("actor") == actor and data.get("turn") == turn:
+            if row.get("event") == "unit.turn.start" and start is None:
+                start = int(row.get("sequence") or 0)
+            elif row.get("event") == "unit.turn.end":
+                end = int(row.get("sequence") or 0)
+    links: set[int] = set()
+    authored: list[MergeFlowResult] = []
+    calls: dict[str, str] = {}
+    rationale: str | None = None
+    for row in rows:
+        sequence = int(row.get("sequence") or 0)
+        if start is None or sequence <= start or (end is not None and sequence > end):
+            continue
+        data, event = row.get("data") or {}, str(row.get("event") or "")
+        if row.get("actor") == actor:
+            if event == "analyst.tool.authored":
+                authored.append(MergeFlowResult.model_validate(data["result"]))
+            elif event.endswith(".tool_call") and data.get("tool") == AUTHOR_CHAIN_TOOL:
+                calls[str(data.get("tool_call_id"))] = str(data.get("args") or "{}")
+            elif (event.endswith(".tool_result") and data.get("tool") == AUTHOR_CHAIN_TOOL
+                  and not data.get("is_error")):
+                arguments = json.loads(calls.get(str(data.get("tool_call_id")), "{}"))
+                rationale = str(arguments.get("rationale") or "").strip()
+        link = data.get("link")
+        if "brief_id" in data and isinstance(link, int) and not isinstance(link, bool) and link > 0:
+            links.add(link)
+    return max([len(authored), *links]), authored, rationale
+
+
+def recorded_tool_results(rows: Sequence[Mapping[str, Any]], actor: str, turn: str,
+                          store: ReceiptStore | None) -> list[ToolResult]:
+    """The ``ToolResult`` of each toolkit and shell call of ``actor``'s turn ``turn``, in call order,
+    rebuilt from what is stored (step 5 R2d): the call's ``tool_result`` line (a call the runtime
+    completed carries its ``call_context``; its figures; a failed call's own stdout, ``stdout``, where
+    its text holds its stderr) and its result receipt (the producer, the text ``sandbox.runner.tool_text``
+    made: the stdout, or ``[exit N]`` and the error detail). ``elapsed_s`` is not kept (0.0), nor a
+    successful call's stderr: neither reaches the model or a peer."""
+    from auto_research.agents.history import HISTORY_KEY, figures_from
+    from auto_research.guard.receipts import result_receipt
+
+    out: list[ToolResult] = []
+    for row in rows:
+        data = row.get("data") or {}
+        part = data.get(HISTORY_KEY) or {}
+        if (row.get("actor") != actor or not str(row.get("event") or "").endswith(".tool_result")
+                or part.get("turn") != turn or data.get("call_context") is None):
+            continue
+        handle = result_receipt(store, data.get("call_id"))
+        receipt = store.get(handle) if handle and store is not None else None
+        if receipt is None:
+            continue
+        text = Path(receipt.path).read_bytes().decode("utf-8")  # byte for byte: no newline translation
+        exit_code, stdout, stderr = 0, ("" if text == "(tool returned no output)" else text), ""
+        if text.startswith("[exit ") and "]\n" in text:
+            head, body = text.split("]\n", 1)
+            exit_code = int(head[len("[exit "):])
+            if "stdout" in data:
+                stdout, stderr = str(data["stdout"]), body
+            else:
+                stdout = "" if body == "(no error detail)" else body
+        out.append(ToolResult(tool_name=receipt.produced_by, stdout=stdout, stderr=stderr,
+                              exit_code=exit_code, figures=figures_from(part.get("figures") or ()),
+                              elapsed_s=0.0))
+    return out
 
 
 def _mint_task_input(store: ReceiptStore | None, task: Any) -> str | None:
@@ -1391,14 +1727,44 @@ def _receipt_scope(
     """
     if store is None or not own_source:
         return None
-    cited: list[str] = []
-    for report in reports:
-        texts = [getattr(report, "summary", "") or "", getattr(report, "uncertainty", "") or ""]
-        texts.extend(getattr(report, "findings", None) or [])
-        for text in texts:
-            cited.extend(b.handle for b in parse_bindings(text))
-        cited.extend(_receipt_handles_for_figures(store, getattr(report, "figures", None) or ()))
+    cited = [h for report in reports for h in cited_receipts(report, store=store)]
     return ScopedLookup(store, own_source=own_source, admitted=cited)
+
+
+def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str | None = None) -> list[str]:
+    """The receipts a filed report cites in its claims, never in a brief, each once, ``self:`` read
+    as ``own_source`` (unresolved without one): what a unit receiving the report may cite
+    (:func:`_receipt_scope`, the lead over its workers' reports; a parent over its child's, step 5).
+
+    A literature report: its findings' ``support`` and the citations in their claims, its summary
+    and gaps (as ``graph.builder._literature_cited`` reads them). A reviewer report: the citations
+    in its prose but ``follow_up`` (``reviewer_claims``) and its placed figures' handles. An analyst
+    report: the citations in its summary, uncertainty and findings and its figures' receipts.
+    """
+    from auto_research.schemas import ReviewerReport
+
+    texts: list[str] = []
+    named: list[str] = []
+    if isinstance(report, LiteratureReport):
+        for finding in report.findings or []:
+            named.extend(f"{own_source}:{h.split(':', 1)[1]}" if h.startswith("self:") and own_source else h
+                         for h in getattr(finding, "support", None) or [])
+            texts.append(getattr(finding, "claim", "") or "")
+        texts.append(report.summary or "")
+        texts.extend(getattr(report, "gaps", None) or [])
+    elif isinstance(report, ReviewerReport):
+        from auto_research.agents.reviewer_tools import reviewer_claims
+
+        for value in reviewer_claims(report).values():
+            texts.extend([value] if isinstance(value, str) else list(value or []))
+        named.extend(report.figures or [])
+    else:
+        texts = [getattr(report, "summary", "") or "", getattr(report, "uncertainty", "") or "",
+                 *(getattr(report, "findings", None) or [])]
+        if store is not None:
+            named.extend(_receipt_handles_for_figures(store, getattr(report, "figures", None) or ()))
+    cited = [b.handle for text in texts for b in parse_bindings(text, own_source=own_source)]
+    return list(dict.fromkeys([*cited, *named]))
 
 
 def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: int,
@@ -2243,11 +2609,120 @@ class AnalystLeadAgent(Unit):
             # prose." Read off the unit's definition, so the two builders cannot disagree.
             prose_fields=kind.fields,
             status_values=kind.status_values,
-            receipts=_receipt_scope(
-                self.receipts, self.agent_key or "analyst_lead", source_reports.values()
-            ),
-            receipt_source=self.agent_key or "analyst_lead",
+            receipts=self.citable(_receipt_scope(
+                self.receipts, (self.agent_key and self.source) or "analyst_lead", source_reports.values()
+            )),
+            receipt_source=(self.agent_key and self.source) or "analyst_lead",
         )
+
+    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+        """A spawned lead's turn (step 5): its read tools and its report, which is its judgement of
+        what the brief names; no debate round is its to grant (a rework is refused) and no coding
+        pipeline (its seat holds none until step 6)."""
+        from auto_research.agents.react import _brief_viewable
+
+        if self.tools is None:
+            raise RuntimeError("the analyst lead needs its read tools; the runtime wires them "
+                               "(units.wiring.wire_unit)")
+        self._round += 1
+        workspace = self._make_report_workspace({})
+        cycle = LeadCycle(authoring_enabled=False, rounds_left=0)
+        provider = self.read_only_source(report_workspace=workspace, cycle=cycle)
+        if workspace is not None:
+            workspace.briefs, workspace.viewable = cycle.briefs, self._viewable_by_message
+            cycle.brief_viewable = _brief_viewable(workspace)
+
+        def filed() -> AnalystReport | None:
+            report = workspace.written_report if workspace is not None else None
+            if report is not None:
+                self._last_report = report
+            return report
+
+        return provider, UnitTurn(report=workspace, cycle=cycle, viewable=self._viewable_by_message), filed
+
+    # -- its record of a turn (step 5 R2d): a cycle's outcome, what the debate acts on --
+
+    def _turn_result(self, entry: str, value: Any, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+        if not isinstance(value, LeadCycleOutcome):
+            return super()._turn_result(entry, value, kwargs)
+
+        def dump(item: Any) -> Any:
+            return item.model_dump(mode="json") if item is not None else None
+
+        return {"cycle": {"filed": value.filed, "report": dump(value.report), "decision": dump(value.decision),
+                          "authored": [dump(a) for a in value.authored], "committed": value.committed,
+                          "author_budget": value.author_budget}}
+
+    def _result_value(self, entry: str, data: Mapping[str, Any], kwargs: Mapping[str, Any], *,
+                      turn: str | None = None) -> Any:
+        cycle = data.get("cycle")
+        if cycle is None:
+            return super()._result_value(entry, data, kwargs, turn=turn)
+        return LeadCycleOutcome(
+            filed=cycle["filed"],
+            report=AnalystReport.model_validate(cycle["report"]) if cycle["report"] is not None else None,
+            decision=(AuthoringDecision.model_validate(cycle["decision"])
+                      if cycle["decision"] is not None else None),
+            authored=[MergeFlowResult.model_validate(a) for a in cycle["authored"]],
+            committed=int(cycle["committed"]), author_budget=int(cycle["author_budget"]),
+        )
+
+    async def _restored_source(self, source: Any, ledger: Any) -> None:
+        """A cycle rebuilt for its turn from the record keeps what its chain did before the run
+        stopped (no credit regained, no closed link lost): the links opened, oldest first, are its
+        first briefs in filing order (the chain opens them in that order); their spent credits, the
+        results of the closed ones and the decision its last chain filed come back; a link the run
+        stopped in closes as interrupted, recorded as closed links are (its work reset at the
+        incident, its patch saved by the launch's heal)."""
+        driver = getattr(self, "_chain_driver", None)
+        if driver is None:
+            return
+        opened, authored, rationale = recorded_chain(self._ledger_rows(), self.agent_key or self.role,
+                                                     ledger.turn.id)
+        cycle, outcome = driver.cycle, driver.outcome
+        driver.attempted = list(cycle.briefs)[:opened]
+        cycle.queue[:] = [b for b in cycle.queue if b not in driver.attempted]
+        outcome.authored = list(authored)
+        outcome.committed = sum(r.status == "committed" for r in authored)
+        outcome.author_budget -= opened
+        if rationale is not None and cycle.briefs:
+            cycle.brief = AuthoringDecision(should_author=True, rationale=rationale,
+                                            tool_specs=[b.value for b in cycle.briefs.values()])
+        for brief_id in driver.attempted[len(authored):]:
+            brief = cycle.briefs[brief_id]
+            if brief.locked_by is None:
+                brief.lock("link_end")
+            result = MergeFlowResult(
+                tool_spec_id=getattr(brief.value, "id", None) or brief.value.proposed_tool_name,
+                status="failed", reason=INTERRUPTED_LINK)
+            outcome.authored.append(result)
+            await self._record("analyst.tool.authored", level=5,
+                               summary=f"Tool authoring interrupted: {brief.value.proposed_tool_name}",
+                               data={"result": result.model_dump(mode="json"), "interrupted": True})
+
+    def _carried_by(self, record: Any, kwargs: Mapping[str, Any]) -> Any:
+        """A cycle that raised before its result line was written still charges what its chain
+        spent (N11): its outcome rebuilt from the record."""
+        if record.action != "run_cycle":
+            return None
+        opened, authored, _ = recorded_chain(self._ledger_rows(), self.agent_key or self.role, record.turn)
+        return LeadCycleOutcome(filed=None, author_budget=int(kwargs.get("author_budget", 0) or 0) - opened,
+                                authored=list(authored),
+                                committed=sum(r.status == "committed" for r in authored))
+
+    def _turn_state(self) -> dict[str, Any]:
+        return {"round": self._round, "figures": {
+            key: [f.model_dump(mode="json") for f in slot] for key, slot in self._figure_catalog.items()}}
+
+    def _restore_turn(self, state: Mapping[str, Any], result: Mapping[str, Any],
+                      rows: Sequence[Mapping[str, Any]] = ()) -> None:
+        self._round = int(state.get("round") or 0)
+        self._figure_catalog = {key: [FigureRef.model_validate(f) for f in slot]
+                                for key, slot in (state.get("figures") or {}).items()}
+        recorded = result.get("result") or {}
+        report = (recorded.get("cycle") or recorded).get("report")
+        if report is not None and not result.get("raised"):
+            self._last_report = AnalystReport.model_validate(report)
 
     # ------------------------------------------------------------------
     # The cycle: ONE ReAct loop, ONE conversation, decisions filed as forms (§9.3).
@@ -2281,6 +2756,7 @@ class AnalystLeadAgent(Unit):
         all_figures = [fig for slot in self._figure_catalog.values() for fig in slot]
         return source_keys, source_reports, all_figures
 
+    @keyed_turn
     @_one_turn_at_a_time
     async def run_cycle(
         self,
@@ -2419,7 +2895,8 @@ class AnalystLeadAgent(Unit):
         )
         cycle.advance_chain = driver.advance
         self._chain_driver = driver  # its state is restated after every cut (C4)
-        driver.turn_id = turn_id = new_turn_id(self.agent_key or self.role)
+        # A re-issued cycle continues its turn in the same id (step 5 R2d).
+        driver.turn_id = turn_id = self.resumed_turn_id() or new_turn_id(self.agent_key or self.role)
 
         try:
             end = await self.run_turn(TurnTask(
@@ -2834,6 +3311,7 @@ def seat_channel(
         receipts=getattr(role, "receipts", None),
         model_label=_model_label,
         model=lambda: getattr(role, "model", None),
+        spawn=getattr(role, "spawn_right", None),
     )
     return Channel(seat, coder=_coder_link(tools), resumed=resumed, declared=declared)
 
@@ -2963,3 +3441,11 @@ def _environment_brief(sandbox) -> dict | None:
         return describe(environment)
     except Exception:  # noqa: BLE001 — an unreadable env leaves the brief out, never the turn
         return {"name": environment.name}
+
+
+#: Each unit class by the definition it runs (``definition_name``): the one lookup from a definition to
+#: the class whose turns run it (``units.spawn``, step 5).
+UNIT_CLASSES: dict[str, type] = {
+    cls.definition_name: cls
+    for cls in (ReviewerAgent, LibrarianIOAgent, AnalystWorkerAgent, AnalystLeadAgent)
+}

@@ -6,7 +6,7 @@ bound to what it read (the librarian's canonical seat cell).
 **What production behaviour it shows.** Opt-in (``--live``) because it spends provider tokens and
 downloads real papers. The librarian is built the way ``graph/runtime.py`` builds it — no model passed, so its
 seat resolves through the configuration pointer (``--seats`` / ``AUTO_RESEARCH_SEATS``), the run's
-workspace (``create_run_workspace``), ``attach_librarian_runtime`` (key, report folder, the run's one
+workspace (``create_run_workspace``), ``units.wiring.wire_unit`` (key, report folder, the run's one
 receipt store, stop channel) and the quick channel (``attach_channel``) — with its real prompt, real
 sources, the real Docling parse.
 
@@ -49,7 +49,6 @@ QUESTION = (
 def test_live_librarian_researches_and_files_a_bound_report():
     from auto_research.agents.librarian_tools import LibrarianToolProvider
     from auto_research.agents.roles import LibrarianIOAgent
-    from auto_research.graph.runtime import attach_channel, attach_librarian_runtime
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance import ReceiptStore
@@ -58,6 +57,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
     from auto_research.sources.downloads import papers_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
     from tests.live_harness import harnessed
 
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -74,7 +74,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
         # Wired by the run path's own seams, never restated here.
         control = RunControl()
         create_run_workspace(monitor.run_id, ["librarian_io"])
-        attach_librarian_runtime(agent, run_id=monitor.run_id, run_control=control)
+        await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
         try:
             report = await agent.research(ResearchRequest(question=QUESTION))

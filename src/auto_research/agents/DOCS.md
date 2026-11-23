@@ -202,7 +202,7 @@ no-findings refusal offers `rework` only while a round remains; the figure refus
 in this pass (`captures` is per pass) with `read_paper` or `web_fetch`.
 
 **The quick channel (`message`, E12, 2026-09-25).** Every graph seat — reviewer, librarian, lead,
-workers — is on one `hitl.router.SeatRouter` (`graph.runtime.attach_channel`), and `Unit._react`
+workers — is on one `hitl.router.SeatRouter` (`units.wiring.attach_channel`), and `Unit._react`
 composes the seat's channel (`guard.channel.Channel`, built by `roles.seat_channel`) beside its
 provider's tools, adding: `message(to, text, attachments, kind)`
 (`message_tool_def`; the `to` enum is the directory — every other seat, then `human` only when a
@@ -510,7 +510,7 @@ Role wrappers:
   (`input:`), the librarian's receipts across passes, every handle the lead's report cites and the
   lead's figures (matched to receipts by hash), with their ancestors; what it admits beside its own
   comes from `reviewer_admitted_receipts`. Requires `tools`, `receipts`
-  and `report_dir` (the runtime sets all three, `graph/runtime.attach_reviewer_runtime`); raises
+  and `report_dir` (the runtime sets all three, `units.wiring.wire_unit`); raises
   if the loop ends without an accepted `turn_end`. One JSONL per turn, `review{n}.jsonl`, beside
   the ledger (`sandbox.workspace.report_record_path`), out of every role's reach.
 - `LibrarianIOAgent(*, sources=None, storage=None, model=None, ...)`. `sources` defaults to
@@ -805,7 +805,10 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 - `agents/history.py` (B1/B2): `HISTORY_KEY`; `HistoryError`; `new_turn_id(actor)`; `dumps`;
   `encode_message` / `decode_message`, `encode_response` / `decode_response`; `figure_entries(figures,
   store, prefer=)` / `figures_from`, `document_entries`; `ledger_events(source, actor, run_id=)`;
-  `rebuild(events) -> {turn_id: Turn}`; `turns_for`, `latest_turn`, `conversation`; `apply_view`
+  `rebuild(events) -> {turn_id: Turn}`; `turns_for`, `latest_turn`, `conversation`;
+  `turn_ledger(rows, actor, turn_id) -> TurnLedger` (step 5 R2d: one turn for a resume that continues
+  it: its rebuilt `turn`, `action`, `start_sequence`, `task_index` (its seed's last user message, or
+  its latest compaction's head), `compactions`, counter `steps`, `results` rows, `open_batch`); `apply_view`
   (`verbatim`, `indexed`), `index_outputs`, `transcript(messages, figure_handles)`,
   `turn_figure_sets`, `strip_thinking`; constants
   `INDEX_MARK`, `INDEX_KEEP_CHARS`, `INDEX_HEAD_CHARS`, `INDEX_ARGS_CHARS`, `TRANSCRIPT_MARK`,
@@ -887,7 +890,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   only a forced or media-pressure compaction runs, and `_rebase_chain` re-anchors the chain driver
   on its record),
   `Inbox` (drain at each boundary and after each call; a steer's summary "received a human steer"; `_note_inbox` when shown (not for a
-  `noted` entry); `_requeue_unread` at the end, passing `in_conversation`/`noted`; `TurnOutcome.requeued_from` when filed), `CoderEvent`,
+  `noted` entry); the drained entries themselves handed back at the end (`RunControl.requeue`, with the `in_conversation`/`noted` the turn set; step 5 R2c); `TurnOutcome.requeued_from` when filed), `CoderEvent`,
   `DoorHook` (step 3 DR3: the unit's calls answered by its door, `role_door`: `guard.server.Door` over the composed tools with the
   turn's `TurnState`, the role's store, the seat's `Channel`, `OnResult` in its `wraps`; the exit refusal, the call's record and the
   channel's rules are the door's, and the loop writes the calls' lines; `SameBatchRefusal`, `Receipts`, `OnResult` and the channel's
@@ -904,7 +907,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `guard.exit`'s, B1, each given the loop's `guard.turn.TurnState`, T1),
   `ParentNotice` (a `HarnessFault` is told to the unit's parent: a `notice` from the unit in the
   parent seat's inbox — worker → `LEAD_KEY`, lead and librarian → the reviewer's key (its role),
-  read from the role classes by `_parent_of` — or, for the
+  read from the role classes by `guard.channel._parent_of`, a spawned instance's own parent pointer
+  first (step 5 S1) — or, for the
   reviewer, `notify` on the human channel; `parent`, `parent_told` join the fault's record, and
   `HarnessFault.told` names the parent told, so the debate's own notice to the lead skips that worker;
   on a `resume` the notice says the report filed in the earlier turn stands).
@@ -941,8 +945,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 - **Texts never shown (D1, D5).** The loop keeps the inbox entries it drained (the `Inbox` hook) but
   has not yet shown the model (arrival order; cleared when they are injected). When the turn ends —
   a failed model call or a harness fault (D1, A4), an accepted terminal (D5), an unfiled stop —
-  `_requeue_unread(entries)` puts
-  them back in the inbox as they arrived (sender, kind, handles), so a later turn renders each once;
+  `Inbox.requeue` hands the drained objects back (`RunControl.requeue`, step 5 R2c) in arrival
+  order, so a later turn renders each once;
   grace countdowns, coder events and compaction pins are not inbox entries and stay with their
   turn. `*.filed` records `requeued_texts`.
 - `_one_turn_at_a_time` — decorator on `analyze`, `run_cycle`, `research`, `review`, `resume` and
@@ -1069,3 +1073,36 @@ Rulings in force (detail in the body where it states current behaviour):
   runtime note's `- [<tool>] ...` lines are kept for a unit holding that tool (`- [any]` when any is).
 - 2026-11-22 — docs review fixes (step 3): `load_prompt(tools=)` and `render_note` in the dictionary.
 - 2026-11-22 — `render_note`: a `- [any]` line counts only the tool lines of its own paragraph.
+- 2026-11-22 — Phase 3 step 5 row W1: references to the retired role seams point to `units.wiring.wire_unit`.
+- 2026-11-23 — Step 5 S1: the four role classes' `_brief_turn` (a spawned unit's turn from a brief:
+  the role's source, report and validator inputs; a spawned reviewer assigns no team, a spawned lead
+  grants no round and holds no pipeline); `UNIT_CLASSES` (definition name → class); `cited_receipts`
+  (what a filed report cites, per report type; `_receipt_scope` uses it); the reviewer's workspace and
+  source as `_review_workspace` / `_review_source`, the librarian's as `_literature_provider` /
+  `_literature_filed` (behaviour unchanged); each role's citable scope through `Unit.citable`, the
+  worker's and lead's keyed by `Unit.source`; `seat_channel` hands the seat's spawn right;
+  `react.SPAWN_TOOL` / `spawn_tool_def(children)`; `execute_wait_for_reply` names child units.
+- 2026-11-23 — S1 review: `reviewer_tools._own_source(lookup)`: a reviewer's `self:` is its lookup's own
+  source (a spawned reviewer's), in its validator and both renderers.
+- 2026-11-23 — Step 5 R2d: `history.turn_ledger` / `TurnLedger` (one turn read back for a resume);
+  `loop_hooks.open_turn(continuing=)` writes no second `turn_start`; `AgentRole._react_loop(continuing=)`
+  restores the turn's drafts and counters; `keyed_turn` on `review`/`research`/`analyze`/`run_cycle`
+  (the lead's turn id from `resumed_turn_id()`); per role, its record of a turn and its state
+  (`_turn_result`, `_result_value`, `_turn_state`, `_restore_turn`): the reviewer's render
+  (`_render_record` / `_render_restore`), the librarian's opened documents and pass, the worker's tool
+  results rebuilt from the turn (`recorded_tool_results`), round and figure catalog, the lead's
+  `LeadCycleOutcome`, round and catalog; `_restored_source` (the worker's catalog, the librarian's
+  captures from the turn's results) and `_after_restored` (the worker's results).
+- 2026-11-23 — R2d review: `roles.recorded_chain(rows, actor, turn)` and `INTERRUPTED_LINK`; the lead's
+  `_restored_source` (spent credits, closed links, decision, an in-flight link closed as interrupted)
+  and `_carried_by`; the worker's `_result_raised`; `recorded_tool_results` reads stored text byte for
+  byte; `_restored_source` is async.
+- 2026-11-23 — Step 5 R2e (main-approved, `rebuild` only): a batch's results in another order than
+  the calls (an SDK turn records each as it returns) are placed in call order when they answer
+  exactly the calls (else `HistoryError` as before); a `user` part recorded while a batch is open (a
+  steer an SDK took mid-batch) is placed right after that batch closes (before the next model turn on
+  a ledger with no close; at the turn's end when never closed, never dropped). Our loop's rebuilds
+  are unchanged.
+- 2026-11-23 — R2g: the worker's `analyze` and `_brief_turn` no longer start the REPL themselves; it starts as
+  the turn starts (`units.Unit._start_processes`, inside `_react`'s try, with the unit's shell).
+- 2026-11-23 — DOC5: `ParentNotice` reads a spawned instance's parent pointer first (step 5 S1).

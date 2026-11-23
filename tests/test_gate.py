@@ -289,7 +289,7 @@ def test_toolkit_plotters_are_clean():
     """The real template plotters (`plot_fit`, `plot_iqu`) pass, when the toolkit is on this host."""
     from pathlib import Path
 
-    from auto_research.graph.runtime import load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
 
     from auto_research.toolkit_contract import toolkit
 
@@ -1793,7 +1793,7 @@ def test_the_gates_test_data_reaches_its_test_run_only(tmp_path, monkeypatch):
     orch.update(test_data={"old": str(old_tree)})
     (cfg_dir / "orchestration.yaml").write_text(yaml.safe_dump(orch))
     monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(cfg_dir))
-    from auto_research.graph.runtime import load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
 
     assert load_orchestration_config().get("test_data") == {"old": str(old_tree)}  # the config is read
     read, write = jail.configured_roots(own=(str(tmp_path / "w"),), toolkit=tmp_path / "tk")

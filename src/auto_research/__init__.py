@@ -21,8 +21,22 @@ try:  # pragma: no cover - depends on installed pydantic version
 except Exception:  # noqa: BLE001 - never let a warning filter break import
     pass
 
-from auto_research.graph import RunDied, ResearchRun, run_research, run_request, run_research_nohup
 from auto_research.monitor import RunMonitor
+
+#: The run entry points, imported from ``auto_research.graph`` on first access (PEP 562), so importing
+#: a unit, the guard or the harness loads no pipeline (Phase 3 step 5, W1: a unit usable under any
+#: orchestrator).
+_GRAPH_EXPORTS = frozenset({"ResearchRun", "RunDied", "run_request", "run_research", "run_research_nohup"})
+
+
+def __getattr__(name: str):
+    if name in _GRAPH_EXPORTS:
+        from auto_research import graph
+
+        value = getattr(graph, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "ResearchRun",

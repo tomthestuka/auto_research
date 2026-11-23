@@ -8,9 +8,13 @@ tool_sets: [read_file, web]           # list_dir comes with execution (the shell
 execution: true
 toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names
 coding_pipeline: null
+grant:                           # the definitions it may spawn as child units (CLAUDE.md §9.7); null: none
+  children: [analyst_lead, analyst_worker, librarian_io, reviewer]
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py); its toolkits are read too
   read: [runs, software]         # every run's workspace (runtime dir readable), the analysis software
   write: [own]                   # its own folder
   stores: {db: producer}         # its own producer keys (its REPLs only)
+  network: true                  # its processes and tools reach the network (false: REPL and shell jailed without it)
+  environments: all              # every environment its toolkit's catalogue lists (list_env), as built during the run

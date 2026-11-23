@@ -44,12 +44,41 @@ record more detail; `chatter=10` is the full-chatty mode used for live run
 inspection.
 
 **The ledger is append-only.** Constructing a monitor over an existing JSONL **appends** and
-continues its numbering (`_last_sequence`, plus a newline first if a hard kill left a torn line) —
+continues its numbering (`_ledger_state`, plus a newline first if a hard kill left a torn line) —
 it never truncates. A resumed run builds a new monitor over the same file, so erasing here threw
 away everything recorded before the interruption. Only a deliberate fresh start is destructive, and
 that is `run_research_nohup(overwrite=True)`, which removes the whole run dir. `write_jsonl()`
 refuses the live path for the same reason (it writes chatter-filtered in-memory events, so it is an
 export, not the record).
+
+**One row reader; torn lines; durable lines** (Phase 3 step 5 R2a, R1 §4). Every reader of the
+ledger goes through `read_rows` (streaming, byte-bounded, optional needle prefilter): the monitor's
+own reopening and `from_jsonl`, `summary.summarize_jsonl`, `agents.history` (session history, human
+exchange, chain lines, turn places), the status monitor's ledger tool, `provenance.calls.ledger_calls`,
+`observability` (cost seed, usage rollup, run plot), the detached follower and `graph.runtime`'s stop
+checklist. A **torn line** (a write cut by a kill: a partial line, a cut UTF-8 character; or by a lost
+OS buffer: NUL fill; or any line that is not a JSON object) is skipped as an event that did not
+happen. A monitor reopened over a ledger holding torn lines writes one `run.resume.torn` event
+(team `run`, level 2, data `{file, lines: [{offset, bytes, after}]}`) before its first event, for
+the lines the file does not already record at that moment (keyed by byte offset; `after` = the
+sequence before it), so each torn line is recorded once even when two monitors opened the ledger
+(a resume's and a setup's). A reader taking a window of a growing ledger (the detached follower,
+the stop checklist's `_ledger_mark`/`_ledger_since`) bounds it at `ledger_end`, so a line still
+being written is wholly in the next window, never cut into a torn fragment. The receipt store's torn last line is recorded under the same event by
+`graph.runtime` on a resume (`file: "receipts.jsonl"`). **No fsync** (user ruling 2026-11-23, Q5; CLAUDE.md §13): a line is flushed at its write (open, write, close), which a killed process (SIGKILL,
+OOM) never loses, since the page cache outlives it. Measured on this WSL2 ext4 disk: 11 us per line
+flushed against 4.3 ms with `fdatasync`; syncing every ledger line, receipt line and blob took the
+quick tier from 121 s to 142 s (+17 %; 12,138 ledger lines) and would block the event loop ~4 ms
+per event. **Residual:** a host or VM loss (`wsl --shutdown`, a reboot) can lose the last seconds
+of lines, leaving the ledger behind effects that reached disk (receipts, the store, git, report
+files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the older ledger (ruled).
+**Residuals** (R2a review): reopening a ledger another process is still writing
+ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
+torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
+is still writing (only the run's process opens its store today).
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 1`): the ledger is the run's checkpoint from
+this format on (CLAUDE.md §9.7, Resume); the refusal of a ledger without it belongs to the resume
+sequence (R2h).
 
 **JSONL vs human-visible split:** when a `jsonl_path` is set, ALL events (levels
 1–10) are always written to the JSONL file regardless of `chatter`. Only events
@@ -78,7 +107,7 @@ data `{instance, reason}`). Between them every event whose `actor` is that name 
 `<parent>/<call>` (`instance_id`), so the same spawn names the same instance on resume. `unit.end`
 reasons written by `graph.runtime`: "the run ended" (`end_run`, the last `finally`), "the run's
 setup failed", "the run failed", "the run was stopped" (a stop's cleanup; "the run failed" for a
-fatal one). A monitor built over an existing ledger rebuilds its instances (`_ledger_instances`), so
+fatal one). A monitor built over an existing ledger rebuilds its instances (`_ledger_state`), so
 a resumed run spawns no open instance twice and reopens one that ended. Unstamped: events whose
 actor is not a unit's name — `run.*`, `preflight.*`, `store.*`, `env.*`, `cost.call` (actor = the
 model role, so per-instance cost for step 6b needs the instance on it), the coding pipeline's
@@ -98,12 +127,19 @@ JSONL line is unchanged.
   data=None)` always streams to JSONL; stores in memory and returns the event
   only when `level <= chatter`; when `stream` is set, also writes one compact
   progress line for visible events.
+- `RunMonitor.record_now(...)` - the same, for a caller that cannot await, written before it returns
+  (`record` delegates to it): the inbox's `inbox.*` lines (`run_control.RunControl`, step 5 R2c).
 - `RunMonitor.events` returns a stable tuple snapshot.
 - `RunMonitor.events_by_team()` returns events grouped in report order.
 - `RunMonitor.render_markdown(grouped=True)` returns a Markdown report.
 - `RunMonitor.write_jsonl(path=None)` writes all events as JSONL.
 - `RunMonitor.write_markdown(path, *, grouped=True)` writes a Markdown report. Pass `grouped=False` for sequential (pipeline-order) output.
-- `RunMonitor.from_jsonl(path, *, chatter=10)` reconstructs a RunMonitor from a previously written JSONL file (for offline rendering).
+- `RunMonitor.from_jsonl(path, *, chatter=10)` reconstructs a RunMonitor from a previously written JSONL file (for offline rendering); torn lines skipped.
+- `read_rows(path, *, start=0, end=None, needles=(), require=(), torn=None) -> Iterator[dict]` - the
+  one ledger row reader: the JSON-object rows of a JSONL record, oldest first, streamed. `start`/`end`
+  bound the bytes (a line crossing `end` is not read); only lines holding one of `needles` (if given)
+  and every one of `require` are parsed (and only those checked for tearing); a torn line is skipped
+  and appended to `torn` as a `TornLine`; a blank line is skipped; an absent file has no rows.
 - Monitor payloads are converted to JSON-safe values. Pydantic models are
   dumped in JSON mode, paths become strings, and unknown objects fall back to
   `repr()`.
@@ -122,6 +158,12 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
+- `LEDGER_FORMAT = 1` - the ledger format `run.start` carries (`data["ledger_format"]`).
+- `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
+- `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
+  where a window over a growing ledger ends.
+- `TornLine(offset, size, after=None)` - a torn line: first byte, bytes (newline included when
+  present), the `sequence` read before it; `.record()` is its ledger form `{offset, bytes, after}`.
 - `TEAM_LABELS` - display labels for known team names.
 - `validate_chatter(chatter: int) -> int` - validates the `1..10` chatter
   range.
@@ -156,3 +198,17 @@ Compacted 2026-11-21 (D1); detail in git history.
   the context events (`*.compaction` and its kin, `*.history.unreadable` / `.unavailable`).
 - 2026-11-21 — Phase 3 step 1 C3: unit instance identity (`UnitIdentity`, `instance_id`,
   `open_instance`, `close_instances`, `MonitorEvent.unit`), rebuilt from an existing ledger on resume.
+- 2026-11-22 — Phase 3 step 5 R2a: one row reader `read_rows` for every ledger reader (torn and NUL
+  lines skipped, counted; a cut UTF-8 tail no longer breaks a reopening; `from_jsonl` no longer raises
+  on a torn line); `run.resume.torn` recorded once per torn line; no fsync (measured +17 % on the
+  quick tier; residual recorded, Q6 open); `run.start` carries `ledger_format: 1`; `_last_sequence`/`_ledger_instances` merged
+  into `_ledger_state`.
+- 2026-11-23 — R2a review: windows over a growing ledger end at `ledger_end` (`_ledger_mark`,
+  `_ledger_since`, the detached follower); `run.resume.torn` checked against the file when recorded
+  (two monitors over one ledger record a torn line once); residuals recorded (reopening a live
+  ledger, the receipt cut outside the run's process).
+- 2026-11-23 — S1 (R2a informed via main): `RunMonitor.close_instances(*, reason, order=())` ends the names
+  in `order` first (the run's leaf-to-root order), the rest in the order they opened.
+- 2026-11-23 — R2c (main informed): `RunMonitor.record_now`, the synchronous body of `record`, for the
+  inbox's lines written in step with a put.
+- 2026-11-23 — DOC5: no fsync is the user's ruling (2026-11-23, Q5), no longer pending.

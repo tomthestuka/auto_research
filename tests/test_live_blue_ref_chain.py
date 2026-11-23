@@ -4,11 +4,9 @@
     pytest tests/test_live_blue_ref_chain.py --live -s
 
 Opt-in (``--live``), real model calls, production wiring throughout:
-``attach_worker_runtime`` (each worker's sandbox, registry and receipt store), ``worker_mcp_client``
-(the workers' shell server), ``attach_channel``
-(the quick channel, so a brief's handles are viewable), the cost meter, the run's store launch step
-and each worker's store keys (``tests/live_store``: ``start_run_stores`` and ``issue_unit_keys`` as
-``run_research`` takes them), the real toolkit (``xspec_utils``: load → fit → plot on Cyg X-1's IXPE
+``units.wiring.wire_unit`` (each worker's shell server, sandbox, registry, receipt store and store
+keys), ``attach_channel`` (the quick channel, so a brief's handles are viewable), the cost meter, the
+run's store launch step (``tests/live_store``: ``start_run_stores`` as ``run_research`` takes it), the real toolkit (``xspec_utils``: load → fit → plot on Cyg X-1's IXPE
 spectra, read from the data store by their records, which the worker finds with ``data_catalog``),
 and for B2 the reviewer with the HTML page. Every cell writes its ledger and a record under
 ``logs/dev/ref_chain/``, before anything is asserted and also when the cell raises; ``summary.md``
@@ -133,7 +131,6 @@ class _Team:
                  held: tuple[tuple[str, str, str], ...] = (("ixpe", OBSID, SPECTRA),)) -> None:
         from auto_research.agents.roles import AnalystWorkerAgent
         from auto_research.env import toolkit_root
-        from auto_research.graph.runtime import SandboxSettings, attach_channel, worker_mcp_client
         from auto_research.models import load_registry
         from auto_research.monitor import RunMonitor
         from auto_research.run_control import RunControl
@@ -159,24 +156,17 @@ class _Team:
         self.model = handles[member].config.model
         self.workers = [AnalystWorkerAgent(model=handles[member], worker_index=i, monitor=self.monitor)
                         for i in range(n)]
-        self.control = control = RunControl()  # the run's one stop channel, the reviewer's too
-        # The shell server production starts for the workers (the seam run_research calls).
-        settings = SandboxSettings.from_config()
-        self.mcp = worker_mcp_client(self.workers, run_id=self.run_id, toolkit_root=toolkit_root(),
-                                     sandbox_settings=settings)
-        self.registry, self.settings = registry, settings
-        self.sandboxes: list = []
-        attach_channel(self.workers, run_id=self.run_id, run_control=control, monitor=self.monitor)
+        self.control = RunControl()  # the run's one stop channel, the reviewer's too
         self.cost_usd: float | None = None
 
     def run(self, turns) -> list[Any]:
         """Run ``turns`` (an async callable) inside the run's stores, each worker wired by
-        ``attach_worker_runtime`` with its own store keys, the cost meter installed; shut every
-        sandbox down before the keys are revoked."""
-        from auto_research.env import toolkit_root
-        from auto_research.graph.runtime import attach_worker_runtime
+        ``units.wiring.wire_unit`` (its shell, REPL, registry and own store keys) and put on the quick
+        channel, the cost meter installed; shut every sandbox and shell down before the keys are
+        revoked."""
         from auto_research.observability.costs import install_cost_meter
-        from tests.live_store import run_stores, worker_keys
+        from auto_research.units.wiring import attach_channel, wire_unit
+        from tests.live_store import run_stores, unit_context
 
         out: list[Any] = []
 
@@ -184,22 +174,16 @@ class _Team:
             self.monitor.cost_meter = install_cost_meter(run_id=self.run_id, monitor=self.monitor)
             async with run_stores(self.run_id, self.monitor, self.control) as keys:
                 self.records = await _held(*self.held)
-                self.sandboxes = attach_worker_runtime(
-                    self.workers, run_id=self.run_id, registry=self.registry, toolkit_root=toolkit_root(),
-                    mcp_client=self.mcp, run_control=self.control, sandbox_settings=self.settings,
-                    **await worker_keys(keys, self.keys, self.monitor))
+                unit = unit_context(self.run_id, self.monitor, self.control, keys)
                 try:
-                    await self.mcp.start()
-                    self.registry.load_mcp(self.mcp)
+                    for key, worker in zip(self.keys, self.workers, strict=True):
+                        await wire_unit(worker, key, unit)
+                    attach_channel(self.workers, run_id=self.run_id, run_control=self.control, monitor=self.monitor)
                     out.extend(await turns())
                 finally:
-                    try:
-                        await self.mcp.shutdown()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    for sandbox in self.sandboxes:
-                        try:
-                            await sandbox.shutdown()
+                    for close in (*(sandbox.shutdown for sandbox in unit.sandboxes), unit.processes.shutdown):
+                        try:  # leaf to root
+                            await close()
                         except Exception:  # noqa: BLE001
                             pass
                     self.cost_usd = getattr(self.monitor.cost_meter, "total_usd", None)
@@ -462,8 +446,6 @@ def _review(team: _Team, report) -> dict[str, Any]:
     """The reviewer's turn on worker 1's report, with the HTML page (as test_live_blue_provenance_html)."""
     from auto_research.agents.reviewer_tools import ReviewerRender
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.env import toolkit_root
-    from auto_research.graph.runtime import attach_channel, attach_reviewer_runtime
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.report.html import check_page
@@ -471,6 +453,7 @@ def _review(team: _Team, report) -> dict[str, Any]:
     from auto_research.sandbox.workspace import ledger_dir, report_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
 
     monitor = RunMonitor(chatter=10, jsonl_path=dev_log_path(LOG, f"{team.cell}_reviewer_ledger", ".jsonl"))
     render = ReviewerRender(report_dir=report_dir(team.run_id) / "v1", run_id=team.run_id,
@@ -479,8 +462,8 @@ def _review(team: _Team, report) -> dict[str, Any]:
     # run's stop channel, the web source by default, this run's private knowledge base), the channel.
     reviewer = ReviewerAgent(monitor=monitor)
     storage = Storage(ledger_dir(team.run_id) / "knowledge.sqlite3")  # private and empty, never the human's
-    attach_reviewer_runtime(reviewer, run_id=team.run_id, toolkit_root=toolkit_root(), run_monitor=monitor,
-                            run_control=team.control, retrieval=SqliteRetrievalBackend(storage))
+    asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
+        run_id=team.run_id, monitor=monitor, run_control=team.control, retrieval=SqliteRetrievalBackend(storage))))
     attach_channel((reviewer,), run_id=team.run_id, run_control=team.control, monitor=monitor)
     out: dict[str, Any] = {}
 

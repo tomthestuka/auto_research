@@ -17,13 +17,13 @@ The estimate is against **list prices**; it cannot reconcile to an org's actual 
 from __future__ import annotations
 
 import argparse
-import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from auto_research.monitor.events import read_rows
 from auto_research.observability.costs import runtime_data_dir
 
 
@@ -64,18 +64,7 @@ def load_cost_records(
     rows: list[dict[str, Any]] = []
     seen: set[tuple[str, int]] = set()
     for path in paths:
-        try:
-            text = Path(path).read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+        for event in read_rows(path, needles=('"cost.call"',)):
             if event.get("event") != "cost.call":
                 continue
             key = (str(event.get("run_id", "")), int(event.get("sequence", 0) or 0))

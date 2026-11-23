@@ -5,7 +5,7 @@ unambiguous alongside TOOL_MANIFEST kinds in ToolkitRegistry.
 
 Usage::
 
-    client = MCPToolClient(servers=[graph.runtime._builtin_server_config(...)])  # jailed builtin
+    client = MCPToolClient(servers=[units.wiring._builtin_server_config(...)])  # jailed builtin
     await client.start()
     result = await client.call_tool("mcp.builtin.bash_exec", {"command": "ls /"})
     await client.shutdown()

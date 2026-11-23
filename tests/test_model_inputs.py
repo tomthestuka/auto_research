@@ -393,8 +393,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
     worker.agent_key = "analyst_worker_0"
     worker.report_dir = tmp_path / "w0"
     worker.receipts = store
-    worker.opener = opener_for(tmp_path)  # its unit's opener, as attach_worker_runtime gives it
-    worker.run_control = RunControl()
+    worker.opener = opener_for(tmp_path)  # its unit's opener, as units.wiring.wire_unit gives it
+    worker.run_control = RunControl(ledger=monitor)
     worker.channel = SeatRouter(worker.run_control, monitor=monitor, store=store)
     worker.channel.register(worker.agent_key, worker)
     peer = SimpleNamespace(model=_handle("anthropic", "claude-opus-5"),

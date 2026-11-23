@@ -60,12 +60,11 @@ class AgentJail:
 def agent_jail(unit: Any, *, label: str) -> AgentJail:
     """The jail of the runtime process of ``unit`` (``jail.unit_policy(kind="agent")``): the unit's
     reach read (its writable folders and its toolkits included) and its ``write`` places writable
-    (``graph.runtime.unit_reach``, which makes the runtime-owned folders first), its unit's ``/tmp``
-    (``graph.runtime.unit_tmp``, shared with its REPL and shell), a home of its own on local disk
-    (an SDK keeps a SQLite state there), network on (the model API). The working folder is the
-    unit's own folder when it writes one, else its home. The run is the unit's monitor's, the
-    instance its ``agent_key``."""
-    from auto_research.graph.runtime import unit_reach, unit_tmp
+    (``units.wiring.unit_reach``, which makes the runtime-owned folders first), its unit's ``/tmp``
+    (``units.wiring.unit_tmp``, shared with its REPL and shell), a home of its own kept in the run
+    folder (:func:`session_home`; an SDK keeps its transcript and state there), network on (the
+    model API). The working folder is the unit's own folder when it writes one, else its home. The run is the unit's monitor's, the instance its ``agent_key``."""
+    from auto_research.units.wiring import unit_reach, unit_tmp
     from auto_research.sandbox import jail
     from auto_research.sandbox.workspace import agent_dir
     from auto_research.toolkit_contract import toolkits
@@ -79,13 +78,54 @@ def agent_jail(unit: Any, *, label: str) -> AgentJail:
         raise RuntimeError(f"{instance}: only a unit has a reach to jail its runtime in")
     declared = set(unit.definition.toolkits)
     roots = tuple(str(c.root) for c in toolkits() if c.name in declared) if declared else ()
-    home = jail.private_tmp("agent-home", agent_dir(run_id, instance))
+    home = session_home(run_id, instance)
     policy = jail.unit_policy(
         kind="agent", read=(*map(str, reach.read), *map(str, reach.write)), write=tuple(map(str, reach.write)),
         toolkits=roots, tmp=unit_tmp(run_id, instance), home=home, label=f"{label}-{instance}",
     )
     cwd = str(reach.write[0]) if reach.write else (policy.home_at or str(home))
     return AgentJail(policy=policy, home=home, cwd=cwd)
+
+
+def prune_home(home: Path, keep: Any) -> None:
+    """Empty ``home`` of everything but what ``keep(home, relative path) -> bool`` keeps (a kept folder
+    whole), before a session's process starts there: what an earlier process of the unit wrote in
+    its home (a runtime's settings, hooks, instructions, memories) never reaches the next one, which
+    starts as on a fresh home; only the session records a resume reads stay (step 5 R2e). A folder
+    left empty goes; a link is removed, never followed."""
+    def visit(folder: Path) -> None:
+        for entry in list(folder.iterdir()):
+            if keep(home, entry.relative_to(home)):
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                visit(entry)
+                if not any(entry.iterdir()):
+                    entry.rmdir()
+            else:
+                entry.unlink()
+
+    if home.is_dir() and not home.is_symlink():
+        visit(home)
+
+
+#: The run folder's sub-folder holding the SDK sessions' homes (step 5 R2e, ruling 2026-11-23: the run
+#: folder). Its name starts with a dot, which no instance's path segment may (``units.run``), so it
+#: lies in no unit's own folder, the only place a unit writes.
+SESSIONS_FOLDER = ".sessions"
+
+
+def session_home(run_id: str, instance: str) -> Path:
+    """The home of ``instance``'s SDK sessions (``<run folder>/.sessions/<instance>``, mode 0700):
+    every session of the instance runs in it, and it is kept when a session closes, so a run that
+    stopped resumes the session from what it left there (Claude's transcript, Codex's rollout and
+    state). Inside the run folder, so the reach of a unit reading ``run`` or ``runs`` shows it
+    read-only (ruling 2026-11-23); in no unit's write place."""
+    from auto_research.sandbox.workspace import run_dir
+
+    home = run_dir(run_id) / SESSIONS_FOLDER / instance
+    home.mkdir(parents=True, exist_ok=True)
+    home.chmod(0o700)
+    return home
 
 
 def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Path,
@@ -114,12 +154,12 @@ def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Pat
     environment = getattr(sandbox, "environment", None)
     if environment is None:
         return jail.launcher(folder / name, binary, policy, pass_env=agent_env_names(member, sets=env)), env
-    from auto_research.env import agent_conda_dir
+    from auto_research.units.wiring import environment_binds
 
     root = Path(sandbox._toolkit_root)
-    built = [agent_conda_dir() / "envs", agent_conda_dir() / "activation"]
-    for built_folder in built:
-        built_folder.mkdir(parents=True, exist_ok=True)
+    # The other environments its shell may switch to: those its reach names (``environment_binds``;
+    # the sandbox's catalogue is already limited to them).
+    built = environment_binds(sandbox.reach, environment, sandbox.environments)
     resolved = str(Path(binary).resolve())
     ro = (*(str(f) for f in (environment.prefix, environment.activate, environment.boot) if f is not None),
           *map(str, built), str(Path(resolved).parent))
@@ -145,4 +185,5 @@ def agent_launcher(unit: Any, member: Any, binary: str, policy: Any, folder: Pat
     return jail.launcher(folder / name, str(wrapper), policy, pass_env=keep), env
 
 
-__all__ = ["AgentJail", "BASIC_SETS", "BASIC_TOOLS", "agent_jail", "agent_launcher", "basic_tools", "note_tools"]
+__all__ = ["AgentJail", "BASIC_SETS", "BASIC_TOOLS", "SESSIONS_FOLDER", "agent_jail", "agent_launcher", "basic_tools",
+           "note_tools", "prune_home", "session_home"]

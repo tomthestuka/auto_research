@@ -25,6 +25,11 @@ the run, and prints the final `ReviewVerdict`.
   the JSONL file.
 - `--format text|json`: print human text or a JSON object with verdict and
   monitor paths. Live progress uses stderr so JSON stdout stays machine-readable.
+- `--run-id ID`, `--resume`: pin the run's id (its ledger and `result.json` beside it); resume that run
+  from its ledger (the question optional: a resume runs on the one its launch recorded). The terminal
+  marker `result.json`: `done`, `interrupted` (exit 130), `failed` (a crash, re-raised); a refused
+  resume (`graph.runtime.ResumeRefused`: the run's process still alive, an old-format ledger, a
+  finished run, a launch mismatch) writes none: a finished run stays `done`, a live run keeps going (R2h).
 - `--human {auto,cli,none,slack,whatsapp}` (default `auto`): the raise-to-human channel a
   blocked agent uses, passed as `run_research(human_channel=…)`. `auto` picks the terminal
   (stdin) when interactive, else the configured connector; `none` runs headless.
@@ -43,6 +48,7 @@ the run, and prints the final `ReviewVerdict`.
   — with live stderr progress, writes monitor artifacts, and prints the end-of-run summary block
   (`ResearchRun.summary()`: cost, wall clock, tools authored, report paths) followed by the final
   verdict fields.
+- `_result_path(run_id) -> Path` — the terminal `result.json`, beside the run's ledger; `_write_result`.
 - `auto_research.__main__` — module entry point for `python -m auto_research`.
 
 ## Changelog
@@ -53,3 +59,6 @@ the run, and prints the final `ReviewVerdict`.
   route through `RunControl.interrupt` (`install_signal_handlers=True`); `UserInterruptionError`
   writes `result.json` status `interrupted` and exits 130.
 - 2026-09-25 — [R1] Text output prints `Assigned to:` in place of the two removed verdict flags.
+- 2026-11-23 — R2h (step 5): a refused resume (`ResumeRefused`) keeps an existing `result.json` (a
+  finished run's `done` was overwritten with `failed`, which made the detached client read it as failed).
+- 2026-11-23 — R2h review: a refused resume writes no `result.json` at all (a run still running had none).

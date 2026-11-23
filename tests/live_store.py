@@ -6,9 +6,8 @@ binds the toolkit contract and the configured ``stores:`` block, starts and reco
 store, hands the run's keys to its stop channel (so a stop's cleanup revokes them, as in a run), and
 revokes every key it issued when the cell ends, the store left running for the next run (servers
 outlive runs).
-Inside it the cell issues each worker's keys with ``graph.runtime.issue_unit_keys`` and hands them to
-``attach_worker_runtime``, and wires a lead with ``graph.runtime.wire_lead``, as ``run_research``
-does. A store that is not ready skips the cell with the store's own refusal (:func:`require_store`).
+Inside it the cell wires each unit with ``units.wiring.wire_unit`` in the run's context
+(:func:`unit_context`), which issues each unit's keys as ``run_research`` does. A store that is not ready skips the cell with the store's own refusal (:func:`require_store`).
 
 The configured store is the real one (``/xray02/fzhou_db``): the launch step refuses until the
 migration (plan item S11) has made it. A cell that needs a real input looks its record up with
@@ -22,7 +21,7 @@ cell until that commit is pinned here.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -120,17 +119,17 @@ async def run_stores(run_id: str, monitor: Any, control: Any | None = None) -> A
         await launch.__aexit__(None, None, None)
 
 
-async def worker_keys(keys: Any, units: Sequence[str], monitor: Any) -> dict[str, Any]:
-    """``attach_worker_runtime``'s store arguments for ``units``, as ``run_research`` passes them:
-    each worker's own keys (``credentials``) and the runtime's reconciler login (``reconciler``)."""
-    from auto_research.graph.runtime import issue_unit_keys, run_reconciler
+def unit_context(run_id: str, monitor: Any, control: Any, keys: Any = None, **fields: Any) -> Any:
+    """The run's context for the units a cell wires (``units.wiring.RunContext``, as ``wire_seats``
+    builds it): its monitor, stop channel, the run's keys (from :func:`run_stores`) against the stores
+    the run bound (``graph.runtime.bound_stores``); ``fields``: the rest (``orch``,
+    ``sandbox_settings``, ``retrieval``, ``web_source``). A cell wires each unit with
+    ``units.wiring.wire_unit(unit, instance, context)``, which issues its store keys itself."""
+    from auto_research.graph.runtime import bound_stores
+    from auto_research.units.wiring import RunContext
 
-    from auto_research.units.definitions import definition_of
-
-    worker = definition_of("analyst_worker")  # each worker's definition, as default_workers gives it
-    credentials = await issue_unit_keys(keys, {unit: worker for unit in units}, monitor)
-    return {"credentials": credentials,
-            "reconciler": next((run_reconciler(keys, c.store) for c in credentials.values()), None)}
+    return RunContext(run_id=run_id, monitor=monitor, run_control=control, keys=keys,
+                      stores=bound_stores() if keys is not None else (), **fields)
 
 
 async def product_record(bucket: str, subject: str, kind: str | None = None) -> dict[str, str]:

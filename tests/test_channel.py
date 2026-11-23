@@ -339,7 +339,7 @@ def test_a_seat_without_a_router_runs_the_bare_loop():
 
 def test_a_lead_built_without_a_channel_can_still_reach_its_coder():
     """The coder is a `message` address, so a seat whose loop can author gets a one-seat channel
-    from `_react` itself when nothing put it on the team's (a lead built by attach_lead_runtime)."""
+    from `_react` itself when nothing put it on the team's (a lead wired by units.wiring.wire_unit)."""
     seen: dict = {}
 
     from auto_research.agents.react import ReadOnlyToolProvider

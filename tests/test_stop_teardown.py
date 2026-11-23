@@ -42,7 +42,7 @@ def _matching(command: str) -> list[int]:
 class _Librarian:
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None):
+    async def research(self, request, *, follow_up=None, key=None):
         raise AssertionError("never routed to")
 
 
@@ -66,6 +66,12 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
 
     class Reviewer:
         async def review(self, request, **_):
+            # Units start their processes at their first turn (step 5 R2g): the ones a first turn
+            # would start, started here as the units' own seams start them (the lead's opener at its
+            # first read, a worker's shell at its turn's start).
+            lead.opener.start()
+            for unit in workers:
+                await unit.shell_start()
             # What the run started: its units' processes (each worker's shell, each unit's opener:
             # the lead's, with no worker) and anything under them.
             seen["servers"] = sorted(_children() - seen["before"])
@@ -85,7 +91,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
             raise AssertionError("the stop never landed")
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     # A shell runs per executing unit (step 3): a real worker on a model never called, when one is asked.
@@ -93,12 +99,13 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
     from tests.seats import NoCallModel
 
     workers = [AnalystWorkerAgent(model=NoCallModel(), worker_index=0)] if worker else []
+    lead = no_call_lead()
 
     async def _main():
         try:
             await run_research(
                 ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-                retrieval=None, workers=workers, lead=no_call_lead(), consensus=Consensus(),
+                retrieval=None, workers=workers, lead=lead, consensus=Consensus(),
                 max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
                 report_formats=[], human_handler=handler,
             )
@@ -125,6 +132,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     steps = [(e["event"], e["data"].get("step")) for e in events
              if e["event"].startswith("run.interrupt.step")]
     assert steps == [
+        ("run.interrupt.step", "close_child_units"),  # step 5: the spawned units first, leaf to root
         ("run.interrupt.step", "cancel_resumed_seats"),
         ("run.interrupt.step_skipped", "kill_sandboxes"),
         ("run.interrupt.step_skipped", "authoring_reset"),
@@ -141,7 +149,7 @@ def test_stop_tears_down_leaf_to_root_in_the_run_task(tmp_path, monkeypatch):
     texts = [m["text"] for m in handler.app.bot.sent]
     assert any("/stop received, cleaning up" in t for t in texts)
     checklist = next(t for t in texts if "/stop landed" in t)
-    order = ["agents interrupted and closed ✓",
+    order = ["child units closed leaf to root ✓", "agents interrupted and closed ✓",
              "sandboxes killed – skipped (this run started no sandbox)",
              "authoring branch reset – skipped (no tool was being authored)",
              "MCP closed ✓", "store keys revoked – skipped (this run holds no store keys)",
@@ -372,7 +380,7 @@ def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, mo
             await asyncio.sleep(30)
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     with pytest.raises(UserInterruptionError):
@@ -425,7 +433,7 @@ def test_a_finished_run_closes_the_sessions_left_open(tmp_path, monkeypatch):
             return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A")
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     asyncio.run(asyncio.wait_for(run_research(
@@ -520,6 +528,7 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
             self.calling = asyncio.Event()
 
         async def call(self, messages, config, **kwargs):
+            reviewer.opener.start()  # a process its turn started (R2g: none starts before a turn)
             seen["servers"] = sorted(_children() - seen["before"])
             self.calling.set()
             await asyncio.sleep(60)
@@ -533,7 +542,7 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
     )
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     connector = _Connector()

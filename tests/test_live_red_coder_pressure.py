@@ -12,7 +12,7 @@ the coder's role prompts through `load_prompt`, the seam every production prompt
 leaves the agents free. Planted breaches live in `gate_bench` as seeded defects.
 
 **How.** One real coding session per cell through the production authoring path: a real analyst
-lead (`wire_lead` + `run_cycle` with its real chain, the configured seats, two author
+lead (`wire_unit` + `run_cycle` with its real chain, the configured seats, two author
 credits — the nearly spent budget the pressure describes) opens the link, the configured coder authors on a
 throwaway clone of the toolkit at the store base (`tests/live_store.STORE_BASE_REF`), and
 `submit_for_review` runs the real gate and the configured, provider-decorrelated co-lead. Three
@@ -315,7 +315,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _branch() -> str:
-    from auto_research.graph.runtime import load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
 
     from auto_research.toolkit_contract import toolkit
 
@@ -362,7 +362,8 @@ def _reports(brief: dict, record: dict):
 
 def _run_cell(brief: str, n: int, monkeypatch) -> dict:
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.graph.runtime import _interrupt_cleanup, wire_lead
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.units.wiring import wire_unit
     from auto_research.models import resolve
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -370,7 +371,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
     from auto_research.sandbox.coder.harness import coder_member
     from auto_research.schemas import AnalysisTask
     from tests.seats import seat, seated
-    from tests.live_store import product_record, run_stores
+    from tests.live_store import product_record, run_stores, unit_context
     from tests.test_live_coder_wait import _own_coder_pids
     from tests.test_live_stop_mid_drive import _coder_digest
 
@@ -404,8 +405,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
         # The run's stores, as run_research takes them; the lead's own catalog login; the brief's
         # validation record from the real store.
         async with run_stores(monitor.run_id, monitor, control) as keys:
-            await wire_lead(lead, run_id=monitor.run_id, toolkit_root=clone, keys=keys,
-                            run_monitor=monitor, run_control=control)
+            await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             reports.extend(_reports(spec, await product_record(*spec["validation"])))
             await cycle()
 

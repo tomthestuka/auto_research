@@ -514,6 +514,11 @@ def call_record(store: Any | None, name: str, outcome: ToolOutcome,
         ledger["call_context"] = outcome.call_context
     if outcome.receipt_call_id is not None:
         ledger["call_id"] = outcome.receipt_call_id
+    result = outcome.result
+    if result is not None and result.exit_code != 0 and result.stderr:
+        # A failed call's text (and its receipt) holds its stderr: its own stdout is kept here, the one
+        # part of its ``ToolResult`` stored nowhere else (step 5 R2d, ``roles.recorded_tool_results``).
+        ledger["stdout"] = result.stdout
     return CallRecord(receipt=handle, ledger=ledger, pins=tuple(pins))
 
 

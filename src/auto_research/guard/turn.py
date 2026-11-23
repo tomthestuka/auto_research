@@ -10,6 +10,9 @@ rules hold behind the tool server's door with no harness loop (rows TS, DR of ``
 - ``running`` counts a guarded call for its duration (``in_flight``), what the door serialises a
   ``turn_end`` against (refused while any call is in flight); a terminal call is never counted, so
   it never counts against itself;
+- ``saved`` and ``versions`` carry the report versions saved this turn to the door, which
+  writes each call's own ``report.saved`` lines before its result (step 5 R2b, ``guard.report``);
+  :data:`CALL` names the call the door is running, so a version is tagged with the call that saved it;
 - ``close`` records the end the driver decided (an exhausted budget, a failure; step 3 DR2): from
   then on every call is refused (``guard.exit.refusal``) and ``accept`` raises, so a decided end and
   an accepted ``turn_end`` exclude each other. The driver and the door run on one event loop and
@@ -23,8 +26,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+
+
+#: The id of the call the door is running in this task (``guard.server.Door.dispatch``), or ``None``.
+CALL: ContextVar[str | None] = ContextVar("guard_call", default=None)
 
 
 @dataclass
@@ -41,6 +49,12 @@ class TurnState:
     #: Told right after an acceptance is recorded (the driver of a turn on another runtime
     #: interrupts it there, step 3 DR3); ``None`` on our own loop.
     on_accept: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+    #: Report versions saved this turn whose ``report.saved`` line the door has still to write, each
+    #: tagged ``call`` with the call that saved it (``guard.report.save_versions``; step 5 R2b).
+    saved: list[dict[str, Any]] = field(default_factory=list, repr=False, compare=False)
+    #: What each report's last version saved this turn holds (its bytes' sha256 and its state), by
+    #: target (``result``, a brief id).
+    versions: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     def accept(self, name: str, arguments: Mapping[str, Any],
                lock: Callable[[], None] | None = None) -> None:
@@ -84,4 +98,4 @@ class TurnState:
             self.in_flight -= 1
 
 
-__all__ = ["TurnState"]
+__all__ = ["CALL", "TurnState"]

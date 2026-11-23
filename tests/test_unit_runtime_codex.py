@@ -996,3 +996,57 @@ def test_the_codex_gate_lists_the_librarians_own_web_fetch():
             assert "web_fetch" not in _Gate(runtime).omit
         else:
             assert "read_file" in _Gate(runtime).omit
+
+
+def test_codexs_hosted_web_search_is_held_only_by_a_unit_with_web_and_network():
+    """Step 5 (G1): the hosted search stands for the ``web`` tool set, so a unit gets it only when it
+    holds that set and its reach has network; the session's config and the tools the ledger records
+    follow."""
+    from auto_research.models.types import RoleModelConfig
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.runtimes.openai_codex import CodexRuntime, _config, _web_search
+
+    worker = definition_of("analyst_worker")
+    sealed = worker.model_copy(update={"reach": worker.reach.model_copy(update={"network": False})})
+    held = {"analyst_worker": True, "librarian_io": False, "sealed": False}
+    for name, definition in (("analyst_worker", worker), ("librarian_io", definition_of("librarian_io")),
+                             ("sealed", sealed)):
+        assert _web_search(definition) is held[name], name
+
+        class Unit:
+            agent_key, monitor = name, None
+            model = type("Handle", (), {"config": RoleModelConfig(
+                name="m", provider="openai", model=_gpt_worker_model()), "role": name})()
+
+        Unit.definition = definition
+        names = {d["name"] for d in CodexRuntime(Unit()).definitions}
+        assert ("webSearch" in names) is held[name], name
+        config = _config(Unit.model.config, url="http://x", token_env="T", timeout_s=1, web=_web_search(definition))
+        assert config["web_search"] == ("live" if held[name] else "disabled")
+
+
+@pytest.mark.slow
+def test_a_librarian_on_codex_is_sent_no_hosted_web_search(tmp_path):
+    """The librarian holds no ``web`` tool set (its literature tools are its web): the request Codex
+    sends for it carries no hosted ``web_search`` tool, while the worker's does (above)."""
+    script = [*filing("librarian")]
+
+    async def body(run, fake, driver):
+        return await run.turn("librarian", []), list(fake.requests)
+
+    async def go():
+        fake = FakeResponses(script)
+        url = await fake.start()
+        try:
+            async with open_run(tmp_path) as run:
+                driver = on_codex(run, url, role="librarian")
+                try:
+                    return await body(run, fake, driver)
+                finally:
+                    await driver.close()
+        finally:
+            await fake.aclose()
+
+    turn, requests = asyncio.run(go())
+    assert requests, turn.error
+    assert not [t for t in requests[0]["tools"] if t["type"] == "web_search"], requests[0]["tools"]

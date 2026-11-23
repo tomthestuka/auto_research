@@ -2,7 +2,7 @@
 
 Run as a subprocess by MCPToolClient, from the analysis env's interpreter (which carries ``mcp``),
 with the environment the analyst init script produces so HEADAS/CALDB are available to bash_exec
-commands. Launched inside the OS jail when it is on (``graph.runtime._builtin_server_config``), its
+commands. Launched inside the OS jail when it is on (``units.wiring._builtin_server_config``), its
 source passed with ``-c``: keep this module stdlib + ``mcp`` only, since nothing else is importable
 from inside the jail.
 """

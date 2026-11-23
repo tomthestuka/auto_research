@@ -31,6 +31,7 @@ What ``turn_end`` refuses, and why each is here:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,6 +75,12 @@ def reviewer_scope(lookup: ReceiptLookup) -> list[str]:
 BRIEF_FIELDS = frozenset({"follow_up"})
 
 
+def _own_source(lookup: Any) -> str:
+    """The source ``self:`` stands for in a reviewer's report: its lookup's own (a spawned reviewer's
+    is its instance's, step 5), else the starting reviewer's (:data:`REVIEWER_SOURCE`)."""
+    return getattr(lookup, "own_source", None) or REVIEWER_SOURCE
+
+
 def reviewer_claims(report: ReviewerReport) -> dict[str, str | list[str]]:
     """The report's prose the grounding check reads: every field but the brief."""
     return {k: v for k, v in report.prose_fields().items() if k not in BRIEF_FIELDS}
@@ -113,7 +120,7 @@ class ReviewerRender:
             self.compile = None
             try:
                 self.render = render_report(report, lookup, self.report_dir, run_id=self.run_id,
-                                            own_source=REVIEWER_SOURCE)
+                                            own_source=_own_source(lookup))
                 if self.render.problems:
                     problems.extend(self.render.problems)
                 else:
@@ -126,13 +133,13 @@ class ReviewerRender:
             try:
                 if numbers is None:
                     numbers = check_report_fields(
-                        reviewer_claims(report), lookup, own_source=REVIEWER_SOURCE, itemised=(),
+                        reviewer_claims(report), lookup, own_source=_own_source(lookup), itemised=(),
                         scope=scope, sources=True,
                     ).numbers
                 # Written only when no format has a problem this attempt: a page is never left for
                 # a report the turn has not accepted.
                 self.html = render_html(report, lookup, self.report_dir, run_id=self.run_id,
-                                        numbers=numbers, ledger=self.ledger, own_source=REVIEWER_SOURCE,
+                                        numbers=numbers, ledger=self.ledger, own_source=_own_source(lookup),
                                         write=not problems)
                 problems.extend(self.html.problems)
             except Exception as exc:  # noqa: BLE001 — a renderer fault is recorded, never the model's
@@ -211,7 +218,7 @@ def reviewer_turn_problems(
 
     page = render is not None and "html" in render.formats
     checked = check_report_fields(
-        reviewer_claims(report), lookup, own_source=REVIEWER_SOURCE, itemised=(), scope=scope,
+        reviewer_claims(report), lookup, own_source=_own_source(lookup), itemised=(), scope=scope,
         sources=to_human and page,
     )
     problems.extend(checked.problems)

@@ -113,12 +113,12 @@ class _Reviewer:
 class _IO:
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None):
+    async def research(self, request, *, follow_up=None, key=None):
         return LiteratureReport(summary="s", status="succeeded")
 
 
 class _Worker:
-    async def analyze(self, task, *, peer_reports=()):
+    async def analyze(self, task, *, peer_reports=(), key=None):
         return AnalystReport(summary="w", findings=["f"])
 
 

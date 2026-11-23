@@ -363,7 +363,6 @@ def test_a_units_repl_holds_its_keys_and_uses_them(store, monkeypatch, tmp_path,
 
 
 def test_a_one_shot_jailed_process_holds_the_keys_and_the_shell_never_does(store, monkeypatch, tmp_path):
-    from auto_research.graph.runtime import _builtin_server_config
     from auto_research.sandbox import jail
     from auto_research.sandbox.envs import Environment
     from auto_research.sandbox.runner import run_in_environment
@@ -404,6 +403,8 @@ def test_a_one_shot_jailed_process_holds_the_keys_and_the_shell_never_does(store
     # when the orchestrator's own environment holds some.
     for name, value in credentials.env().items():
         monkeypatch.setenv(name, value)
+    from auto_research.units.wiring import _builtin_server_config
+
     server = _builtin_server_config(environment, toolkit, cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
     assert not [k for k in server["env"] if k.startswith(("AWS_", "PG")) or k == keys.STORE_NAME_VARIABLE]
     assert credentials.secret_access_key not in json.dumps(server)
@@ -419,7 +420,7 @@ class _Model:
 
 def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store, monkeypatch, tmp_path):
     """``start_run_stores`` starts the store and reconciles it as the run's reconciler login;
-    ``issue_unit_keys`` gives each unit the role its definition names; ``attach_worker_runtime`` hands each
+    ``wire_unit`` issues each unit the role its definition names (``issue_unit_keys``) and hands the
     worker's REPL its keys and the worker its view of the store's records; ``revoke_all`` ends them.
     No secret reaches the ledger."""
     import yaml
@@ -469,26 +470,31 @@ def test_the_launch_step_starts_reconciles_and_issues_each_units_keys(make_store
         assert [c.unit for c in held.held()] == [runtime.RECONCILER_UNIT]
         assert held.held()[0].role_class == "reconciler"
 
-        from auto_research.units.definitions import definition_of
+        from auto_research.units.wiring import RunContext, SandboxSettings, wire_unit
+        from tests.seats import no_call_lead
 
-        unit_keys = asyncio.run(runtime.issue_unit_keys(
-            held, {"analyst_worker_0": definition_of("analyst_worker"), "analyst_lead": definition_of("analyst_lead")},
-            monitor))
-        assert {u: c.role_class for u, c in unit_keys.items()} == {"analyst_worker_0": "producer",
-                                                                    "analyst_lead": "reader"}
         worker = AnalystWorkerAgent(model=_Model(), prompt="w")
         ini = tmp_path / "activate.sh"
         ini.write_text("export AR_TEST_ACTIVE=1\n")
-        settings = runtime.SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
-        processes = runtime.UnitProcesses()  # no shell; it ends the worker's opener and /tmp
-        sandboxes = runtime.attach_worker_runtime([worker], run_id=RUN, registry=object(), toolkit_root=tmp_path,
-                                                  sandbox_settings=settings, credentials=unit_keys,
-                                                  mcp_client=processes)
+        settings = SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini))
+        run = RunContext(run_id=RUN, monitor=monitor, keys=held, stores=runtime.bound_stores(), orch=orch,
+                         sandbox_settings=settings)
+
+        async def wire() -> None:
+            try:
+                await wire_unit(worker, "analyst_worker_0", run)
+                await wire_unit(no_call_lead(), "analyst_lead", run)
+            finally:
+                await run.processes.shutdown()
+
+        asyncio.run(wire())
+        unit_keys = {c.unit: c for c in held.held() if c.unit != runtime.RECONCILER_UNIT}
+        assert {u: c.role_class for u, c in unit_keys.items()} == {"analyst_worker_0": "producer",
+                                                                    "analyst_lead": "reader"}
         mine = unit_keys["analyst_worker_0"]
-        assert sandboxes[0]._store_env == mine.env()
+        assert run.sandboxes == [worker.sandbox] and worker.sandbox._store_env == mine.env()
         assert worker.store_records.agent == mine.principal and worker.store_records.run == RUN
         assert {(a.store, a.bucket) for a in worker.store_records.writable} == {("db", b) for b in made.buckets}
-        asyncio.run(processes.shutdown())
     finally:
         asyncio.run(held.revoke_all())
         runtime.release_run_stores(RUN)
@@ -551,14 +557,16 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, mo
     """The real ``run_research`` on the hermetic wiring (``tests.test_setup_teardown``) with a store
     declared: the launch step reconciles it, the worker is issued its keys, and the run's teardown
     revokes them after the tools server and before the channel, when the setup fails and when the
-    graph fails."""
+    graph fails. (Step 5 R2g: no REPL starts in the setup, so the keys its worker's REPL holds are read
+    off the REPL wired for it, and the revocation follows the units' closes, the REPL's last.)"""
     from auto_research.graph import runtime
-    from auto_research.sandbox.persistent import PersistentSandbox
     from tests.test_react_ceiling import _hermetic_run, _ledger
-    from tests.test_setup_teardown import _run, _spy_teardown
+    from tests.test_setup_teardown import _run, _spy_teardown, _worker
 
     _hermetic_run(tmp_path, monkeypatch)
-    orch = runtime.load_orchestration_config()
+    from auto_research.config_paths import load_orchestration_config
+
+    orch = load_orchestration_config()
     # The configured file declares the hermetic run's toolkit too: each seat's unit definition names it.
     store = _started(make_store(extra_config={"toolkits": orch["toolkits"]}))
     orch["stores"] = [store.model_dump(mode="json")]
@@ -571,23 +579,19 @@ def test_run_research_revokes_every_key_it_issued_however_it_ends(make_store, mo
             order.append("credentials")
         await real_revoke_all(self)
 
-    async def started(self):  # the REPL is outside this test; the keys it was handed are checked
-        order.append("sandbox.start")
-        order.append(sorted(self._store_env))
-
     monkeypatch.setattr(keys.RunKeys, "revoke_all", revoke_all)
-    monkeypatch.setattr(PersistentSandbox, "start", started)
+    worker = _worker()
     if failure == "setup":
         def broken_build(**_):
             raise RuntimeError("the graph did not build")
 
         monkeypatch.setattr("auto_research.graph.runtime.build_graph", broken_build)
     with pytest.raises(RuntimeError, match="did not build" if failure == "setup" else "the reviewer was reached"):
-        _run(tmp_path, order)
-    assert order[:2] == ["sandbox.start", sorted(keys.ENV_NAMES)]
+        _run(tmp_path, order, worker)
+    assert sorted(worker.sandbox._store_env) == sorted(keys.ENV_NAMES)
     assert order.count("credentials") == 1, order
     at = order.index("credentials")
-    assert order[at - 1:at + 2] == ["mcp", "credentials", "connector"], order
+    assert order[at - 1:at + 2] == ["sandbox", "credentials", "connector"], order
     events = _ledger(tmp_path)
     issued = [e["data"] for e in events if e["event"] == "store.credentials.issue"]
     # The lead holds a reader login of its own (S9); the worker its producer keys.

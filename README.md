@@ -44,7 +44,9 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   call into its tools passing one door that holds the MTA rules (the guard), its lifecycle (budgets
   with a grace window, fault containment, compaction) owned by a driver outside the agent. A unit writes one report inside its loop and leaves only through
   `turn_end`, whose validator checks the schema, the role's conditions and that every number is its
-  own citation of a receipt. No step composes a report on a model's behalf.
+  own citation of a receipt. No step composes a report on a model's behalf. A unit may `spawn` another unit from a
+  brief (any definition, within the run's scope, at most 20 agents and 5 generations per run); the child's filed
+  report returns to its parent's inbox, and the parent may cite what it cites.
 - **Receipts.** Every tool call's output, every product and figure it declares, every paper or page
   read and every task handed in is hashed and stamped by the runtime (producer, toolkit commit,
   environment, inputs, parents). Only what a toolkit tool produced (plus a coding-pipeline commit, a
@@ -145,6 +147,7 @@ python -m auto_research "your research question" --chatter 10
 # --context TEXT  --constraint TEXT (repeatable)  --report-format {jsonl,tex,html} (repeatable)
 # --human {auto,cli,none,slack,telegram,whatsapp}  --max-iterations N
 # --run-id ID [--resume]  --format {text,json}  --monitor-jsonl PATH  --monitor-md PATH
+python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on the question its ledger recorded
 ```
 
 **Library**:
@@ -168,7 +171,10 @@ run = await run_research_nohup("...", human_channel="telegram", resume=True)  # 
 ```
 
 `overwrite=True` starts fresh (refused while the run is alive); a dead run raises `RunDied`;
-`resume=True` continues from the last completed node of the run's checkpoint.
+`resume=True` resumes from the run's ledger (its checkpoint): every unit, spawned children included, goes on in the
+turn it stopped in (a call in flight answered as interrupted), every finished turn returns from its record, and the
+graph re-enters the node it stopped in; a run still alive, finished, or recorded before this ledger format is refused.
+A resume starts from the shell or a notebook, never from the chat channel.
 
 **Also:** `notebooks/usage_example.ipynb`; LangGraph Studio (`langgraph dev`, `langgraph.json` →
 `graph/serve.py`); a spend rollup over every run (`python -m auto_research.observability.usage
@@ -178,14 +184,15 @@ run = await run_research_nohup("...", human_channel="telegram", resume=True)  # 
 **Talking to a run.** Over Telegram (recommended) or Slack: `/help` (commands and the numbered
 roster), `/status [question]` (a reporter reads the run's ledger and answers), `/steer <id>
 <message>` (a nudge at that role's next step; `all` broadcasts) and `/stop`. `/stop` is Ctrl-C for a
-run with no terminal: it cancels the run, cleans up leaf to root (agents, sandboxes, the authoring
+run with no terminal: it cancels the run, cleans up leaf to root (spawned children deepest first, agents, sandboxes, the authoring
 branch with its discarded work saved as a patch, the tools server, store keys, the connector),
-posts a landing checklist, composes no report and calls no model; `resume=True` continues from the
-last completed step. With `channel_mirror: true` the agents' texts to each other are copied to your
+posts a landing checklist, composes no report and calls no model; a stopped run can be resumed
+(`--resume`, `resume=True`) from where it stopped. With `channel_mirror: true` the agents' texts to each other are copied to your
 chat, read-only.
 
 **What a run leaves.** Under `runtime_dir` (outside both repos): `runs/<run_id>/` (each agent's
-folder, figures, products, the reports) and `ledgers/<run_id>/` (the run ledger `monitor.jsonl`, the
+folder, figures, products, the reports, each seat's config file under `seats/`, an SDK unit's kept session under
+`.sessions/`) and `ledgers/<run_id>/` (the run ledger `monitor.jsonl`, the
 receipts, the report records, out of every agent's reach). The ledger is the run's whole record:
 every field written whole, every turn of every seat (each seat's next turn is rebuilt from it), and
 every priced call with the run's accumulated spend on each line (litellm prices first,
@@ -264,8 +271,10 @@ the test-suite speed-up (4a), and the harness, guard and unit with the four role
 recorded commit of a toolkit in the run's contract). Step 3, the membrane, is done (live on both agent SDKs): one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
 the unit on `auto_research`, `claude-agent-sdk` or `openai-codex` (chosen by the model member's
 `harness:`), our compaction on every runtime, several toolkits per run (one per executing unit) and one
-config file per seat. Next: subagents (5),
-the coding pipeline as a grant (6), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
+config file per seat. Step 5 is done (its live cells pending): any unit may spawn any unit (kind A), unit wiring lives in `units/`, every
+unit starts its processes at its first turn, and the run's ledger is its checkpoint (LangGraph runs without a
+checkpointer; a run killed mid-turn resumes its units and their children mid-turn). Next: the coding pipeline as a
+grant (6), topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 
 ---

@@ -43,10 +43,17 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
 - Package exports its version as `auto_research.__version__`.
 - Package exports monitored library entry points: `run_research()` returns a
   `ResearchRun` with final state and monitor; `run_request()` remains the
-  verdict-only compatibility entry.
+  verdict-only compatibility entry. They (with `run_research_nohup`, `RunDied`) are imported from
+  `auto_research.graph` on first access (module `__getattr__`, PEP 562; step 5 W1), so importing a
+  unit, the guard or the harness loads no pipeline.
 - Package exports `RunMonitor` for notebook and test instrumentation.
 - Each submodule documents its own interface in its `DOCS.md`. Cross-module
   contracts go through `auto_research.schemas`.
+- `auto_research.config_paths.load_orchestration_config(path=None) -> dict` — the configured
+  `orchestration.yaml` read per call (a missing file raises, naming how to make it); moved from
+  `graph.runtime` (step 5 W1) so units and the sandbox read it without importing the pipeline. A
+  test standing a configuration in patches it here (`graph.runtime`, `units.wiring`, `sandbox.jail`
+  and `sandbox.registry` read it through this module's attribute).
 - `auto_research.config_paths.config_dir()` / `orchestration_yaml()` / `models_yaml()` /
   `code_gate_yaml()` / `model_capabilities_yaml()` — the configuration
   directory and the four files in it, resolved **per call** (the capability table, Z1d, describes
@@ -122,7 +129,10 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   separator, by each declared toolkit's default environment's activation, read back by
   `runner.analysis_activation_env`),
   `sandbox.runner.check_analysis_probe` (runs each declared toolkit's default environment's `env.yaml`
-  `probe` as a unit's REPL on it starts, inside the jail; no probe, nothing runs), and — when a channel is
+  `probe` as a unit's REPL on it starts, inside the jail; no probe, nothing runs),
+  `units.wiring.check_shell_servers` (`shell_server`: each declared toolkit's shell server started once in
+  its default environment inside the jail, listed and closed; the listing is what every unit's shell
+  declares, since units start their processes at their first turn), and — when a channel is
   resolved — `hitl.make_human_channel_check` (pings the channel, green only on a reply). `run_research()`
   resolves the handler then awaits this before any LLM; aggregates every failure into one
   `PreflightError`.
@@ -169,10 +179,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `in_conversation` marks a text put back that the seat's agent runtime already holds unanswered,
   rendered as a short pointer to it, never repeated, while the session `conversation` names (stamped
   by the unit's driver) is open; `noted` a text put back that the seat was shown already, which
-  `roles._note_inbox` does not note twice)
-  and drained once by `drain_inbox(key)` (`drain_steer` returns the texts); `render()` is the user
+  `roles._note_inbox` does not note twice; step 5 S1: `msg_id`, the put's deterministic id where the
+  runtime re-issues it, `report/<child>/<key>`, kept on a re-queue, and kind `report`, a child unit's
+  filed report or recorded failure put only by the run's spawn registry, its handles the receipts the
+  report cites, rendered `[Report from <child>]`)
+  and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
-  `WAKING_KINDS` (`message`, `reply`, `steer`) are the kinds a seat is resumed to read (D5;
+  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `fail(exc)` (ruling D6) ends the run with
   a failure raised in a channel task nobody awaits: it sets `fatal` and cancels the registered run
   task, and `run_research` raises `fatal` instead of treating the cancel as a stop. A second
@@ -185,6 +198,32 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   graph has returned and unregistered it) and never cancels a task twice. `set_live`/`is_live` mark a running loop; `register_resumed(sender, seat,
   task)` / `resumed_by(sender)` track seats a message resumed; `register_background(task)` holds
   awaited human replies; `cancel_resumed()` cancels both (the interrupt cleanup's first step).
+  **The inbox on the ledger (step 5 R2c; design R1 §1, the channel's row):** the run binds its
+  ledger where it builds its run control (`RunControl(ledger=run_monitor)` in `run_research`;
+  `bind_ledger(monitor)`, refusing a monitor without `RunMonitor.record_now` and a second, different
+  one; a `SeatRouter` over a ledger refuses an unbound control; a unit run without a run binds its
+  own in `Unit.ensure_run_control`), so every put is an `inbox.put` line (team
+  `channel`, actor the recipient, `{to, msg_id, from, kind, text, handles, noted}`), every batch the
+  `guard.channel.Inbox` hook shows its seat an `inbox.shown` line (`shown(key, entries, turn=)`,
+  `{to, msg_ids, turn}`, after the conversation's `user` part: a crash between the two shows a text
+  twice at the resume, never loses one) and every batch cleared unshown an `inbox.cleared` line
+  (`clear_inbox(key, reason=)`: the `/steer` clear, a seat whose resumed turn ended the run).
+  `add_steer` returns whether it queued: every put has an id (`msg_id`, else a uuid); a put whose id
+  the run recorded and did not clear (this process, or restored) is **dropped**, so a re-issued put
+  reaches its seat once; an id names one delivery (a child's `report/<child>/<key>/<n>`, a query's
+  `answer/<query id>`), a cleared id is forgotten (put again, a new put). A turn hands back the very
+  entries it drained through `requeue(key, entries)` (an entry this process did not drain is
+  refused): one never shown queued again with no line, one shown and handed back unread (E13) put
+  again, `requeued: true`.
+  `inbox_state(rows) -> InboxState(pending, known)` replays the ledger rows: each seat's entries
+  put and neither shown nor cleared, in the order they became pending (a pointer into a runtime's
+  conversation comes back as a whole text), and every id put and not cleared; it only reads.
+  `restore_inbox(state)` queues them unrecorded and learns the ids (the resume sequence, R1 §2 step 7,
+  before any unit runs). A text drained by a turn the stop cancelled stays pending on the ledger.
+  Residuals (R2c review): after a replay, a handed-back entry that was never shown keeps its original
+  put position, while live it went after newer puts; order only, no text lost or doubled.
+  `RunControl.add_steer`, `_drained` and `_shown` are unsynchronised: call them only from the event
+  loop's thread; `record_now` writes synchronously under the monitor's lock.
 - `run_control.UserInterruptionError` — raised in place of the `CancelledError` that carried a
   human stop. Carries `reason`/`by`/`where` and the paths that exist (`artifacts`); no report is
   composed on that path, and `resume=True` continues from the last completed node.
@@ -350,5 +389,22 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 3 L1g-a (review): `check_private_variables` loops over the toolkits;
   `toolkit_contract.shared_folders` public (the gate's `structural.toolkits_apart` reads it).
 - 2026-11-22 — L1g-b review: `bind_pipeline(shared=)` refuses another target while another run holds the contract.
+- 2026-11-22 — Phase 3 step 5 row W1 (review): `load_orchestration_config` moved from `graph.runtime` to
+  `config_paths`; the package's run entry points load `graph` lazily (PEP 562), so a unit's packages import no pipeline.
 - 2026-11-23 — Preflight `pdf_pager` (row AC; user ruling: the host's `poppler-utils`): refused when a unit
   holding `read_paper` on claude-agent-sdk finds no `pdftoppm` inside an agent jail.
+- 2026-11-23 — Step 5 S1: `run_control` inbox kind `report` (waking; a child's report, its cited receipts
+  admitted to the parent's citable scope when shown) and `InboxEntry.msg_id` / `add_steer(msg_id=)`.
+- 2026-11-23 — Step 5 S1: `RunControl.add_stop_step(step)`: awaited, in order, before a stop or a channel
+  failure cancels the run task (the spawn registry's close: children end before the starting units'
+  turns, user ruling 2026-11-23); with none registered the cancel is scheduled as before.
+- 2026-11-23 — Step 5 R2c: the inbox on the ledger (`inbox.put` / `inbox.shown` / `inbox.cleared`,
+  `bind_ledger`, `shown`, `clear_inbox`), dedupe by `msg_id` (every put has one), the replay
+  `inbox_state` / `InboxState` and `restore_inbox`; `add_steer` returns whether it queued.
+- 2026-11-23 — R2c review: the run binds its ledger where it builds its run control
+  (`RunControl(ledger=)`, strict `bind_ledger`, `ledger`); `requeue(key, entries)` hands back the
+  drained objects (a hand-back is never detected by id); a cleared id is forgotten; ids are per
+  delivery.
+- 2026-11-23 — R2c review: residuals recorded (replayed hand-back order; the inbox is event-loop-thread only).
+- 2026-11-23 — R2g: preflight `shell_server` (`units.wiring.check_shell_servers`), an environment check
+  after `analysis_probe`.

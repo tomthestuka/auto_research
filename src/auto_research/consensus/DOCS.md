@@ -46,20 +46,40 @@ reviewer, A4b) after `lead_cycle` charges the credits its cycle spent (`cycle_ou
 when authoring could have run, the toolkit is reloaded and the workers' backends restarted (A4b
 ruling (b)). `ReactBudgetExhausted` and any other exception propagate.
 
+**Re-executed on a resume, never restored** (step 5 R2f; design R1, the orchestration row). Given
+the graph's `step`, every unit turn of a pass carries a key: worker turns
+`analysis@<step>/r<w>/<worker>/<phase>` (`w` the pass's worker round: the initial round 0, each
+revision or rerun +1; `phase` `initial|revision|rerun`), lead cycles `analysis@<step>/lead/<n>` (`n`
+from 0); a unit answers a key it finished from its own record (`units.unit.keyed_turn`), so a pass
+re-run after a crash re-spends nothing finished and re-reaches its round. The pass reads only what
+its calls returned: each worker's tool results are taken as its call returns (`_Pass.results`; a call
+answered from its record restores them first, R2d), never re-read off the units at a round's start.
+The lead's notice has the id `notice/<step>/<w>`, so a re-executed pass puts it once (the inbox
+dedupes by id, R2c). Before each keyed call `_Pass.issue` checks the path: a key its unit never ran
+while the unit ran a key of this pass not yet re-issued is a **divergence**; so is a pass that ends
+(the lead filed its result, or its failure ends the pass) with a key of the pass a unit ran left
+un-reissued (`_Pass.close`): recorded `orch.resume.diverged` (team `orchestration`, level 1,
+`{key, ran}`, `key` `null` at the pass's end) and raised `ResumeDiverged`, so the resume is refused
+(Temporal's non-determinism rule). The author credits a pass charges are its
+`credits` holder (`AuthorCredits`, seeded by the graph from `ResearchState.author_credits_spent`;
+each cycle charges `granted − outcome.author_budget` once, when it returns or fails; the lead's own
+continued turn recounts what it spent before the crash, R2d), so a resume never refills them ([A30]).
+
 ## Interfaces / Contracts
-- `ConsensusStrategy` protocol: `async run(workers, lead, task) -> AnalystReport`.
-- Worker objects provide `analyze(task, *, peer_reports=()) -> AnalystReport`.
+- `ConsensusStrategy` protocol: `async run(workers, lead, task, *, step=None, credits=None) ->
+  AnalystReport` (the graph passes both).
+- Worker objects provide `analyze(task, *, peer_reports=(), key=None) -> AnalystReport`.
 - Lead objects provide one method: `run_cycle(task, reports, *, sources=None, rounds_left=0,
   author_budget=0, toolkit_root=None, worktree_base=None, direct_branch=None, colead=None,
-  human_handler=None) -> LeadCycleOutcome`. `sources` names each report's worker, so the lead keys
+  human_handler=None, key=None) -> LeadCycleOutcome`. `sources` names each report's worker, so the lead keys
   its per-worker figure catalog (V-4).
 - The production strategy is built by `graph.runtime.default_consensus` (Phase 3 step 1 C3), and the
   invariant drivers call the same methods the run does: `lead_cycle`, `revision_task`,
   `author_budget`.
 - Monitor events (optional `monitor`): `analyst.consensus.start`, `analyst.worker.failed` (level 2),
   `analyst.lead.notice`, `analyst.lead.cycle`, `analyst.lead.convergence`,
-  `analyst.lead.adjudication`, `analyst.toolkit.reload_error`; a worker's events name it by its
-  `agent_key` (C3).
+  `analyst.lead.adjudication`, `analyst.toolkit.reload_error`, `orch.resume.diverged`; a worker's
+  events name it by its `agent_key` (C3). A re-executed pass records its events again.
 - Live verification is opt-in (`--live`): a full run drives `DebateToConverge`
   (`tests/test_live_b_run.py`).
 
@@ -74,11 +94,13 @@ ruling (b)). `ReactBudgetExhausted` and any other exception propagate.
   tool_author_cap=3, toolkit_root=None, worktree_base=None, direct_branch=None,
   human_handler=None, colead=None, run_control=None)` (frozen dataclass; `tool_retry_cap` accepted,
   unused). Methods:
-  - `run(workers, lead, task) -> AnalystReport` — the pass (Architecture);
-  - `author_budget() -> int` — credits left this analysis (0 without a toolkit);
-  - `lead_cycle(lead, workers, reports, task, *, debate_round, failures=None, notify=True)` — one
-    lead cycle on the filed reports, notice first when `notify`, credits charged on return or
-    failure;
+  - `run(workers, lead, task, *, step=None, credits=None) -> AnalystReport` — the pass
+    (Architecture); `step` keys its turns, `credits` the holder it charges (default the strategy's
+    own `_credits`, for a caller outside the graph);
+  - `author_budget(credits=None) -> int` — credits left this analysis (0 without a toolkit);
+  - `lead_cycle(lead, workers, reports, task, *, debate_round, failures=None, notify=True,
+    pass_=None)` — one lead cycle on the filed reports, notice first when `notify`, credits charged
+    on return or failure (to the pass's holder inside `run`);
   - `revision_task(workers, task, index, reports, last_round=None) -> (task, peer_reports)` — worker
     `index`'s revision turn;
   - internals: `_initial_reports`, `_revision_round`, `_run_worker` (`None` on a
@@ -87,7 +109,11 @@ ruling (b)). `ReactBudgetExhausted` and any other exception propagate.
 - Module functions: `_augment_with_authored_tool`, `_augment_with_failed_tool`,
   `_augment_with_probe` (the lead's `what_to_probe`, or a reviewer's `follow_up`, handed to every
   worker verbatim), `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
-  `_peer_tool_summary`, `_source_keys`, `_failure_cause`.
+  `_peer_tool_summary`, `_source_keys`, `_key_of`, `_failure_cause`, `_tool_results` (the units'
+  attribute snapshot, kept for `revision_task` without `last_round` and the drivers).
+- `AuthorCredits(spent=0)` — the mutable credit holder; `ResumeDiverged(RuntimeError)`;
+  `_Pass(step, credits, results, round, cycles, issued)` — a pass in progress (`worker_key`,
+  `lead_key`, `notice_id`, `issue`, `close`).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -112,3 +138,10 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — L1g joint re-review: the lead is offered the coding pipeline (`toolkit_root`) only when a
   worker on the target toolkit files a tool request (`_requested_on_target`); a committed tool is noted
   only on the rerun tasks of the workers on the target (`_initial_reports(authored=)`).
+- 2026-11-23 — Step 5 R2f: the pass is re-executed on a resume: `run(step=, credits=)` keys every
+  worker and lead turn (`analysis@<step>/r<w>/<worker>/<phase>`, `analysis@<step>/lead/<n>`), takes
+  each worker's tool results as its call returns, puts the lead's notice as `notice/<step>/<w>`, refuses
+  a diverged path (`orch.resume.diverged`, `ResumeDiverged`), and charges a holder the graph seeds from
+  `ResearchState.author_credits_spent` (`_AuthorCredits` → `AuthorCredits`; closes [A30] for resume).
+- 2026-11-23 — R2f review fixes: `key`/`step`/`credits` in the protocols and passed unconditionally
+  (`accepted` removed); `_Pass.close`: a pass ending before re-reaching a recorded key is a divergence.

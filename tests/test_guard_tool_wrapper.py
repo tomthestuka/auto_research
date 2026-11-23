@@ -616,7 +616,7 @@ def test_a_tool_the_backend_does_not_know_is_no_such_tool(tmp_path):
 def test_the_guard_loads_neither_the_loop_nor_a_provider(tmp_path):
     """``guard.inputs`` and ``guard.receipts`` import no ``harness.loop``, no ``models.providers`` and
     no ``agents`` module (step 3 runs them in an MCP tool handler). Measured in a fresh interpreter
-    with the package's own eager ``__init__`` (which imports the graph) set aside."""
+    with the package's own ``__init__`` (which loads the graph lazily) set aside."""
     import subprocess
     import sys
 

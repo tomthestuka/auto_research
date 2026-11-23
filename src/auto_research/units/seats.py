@@ -11,7 +11,8 @@ launch's checks of the templates would refuse (an unknown seat or field, a value
 or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
 toolkit, a model role on a runtime the seat cannot run on, a coding pipeline on a seat that cannot
 drive one); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
-checkpoint, out of every unit's reach); :func:`read_seats` reads them back on a resume, refusing a seat
+checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5);
+:func:`read_seats` reads them back on a resume, refusing a seat
 whose file is missing from the record or whose bytes differ from it; :func:`read_seat` reads one (at
 each fresh turn too, against the hash its unit holds). Only the runtime writes a seat's file; the
 writes during a run (a parent's grant, the human's command) are step 5's.
@@ -183,6 +184,28 @@ def seed(run_id: str, definitions: Mapping[str, UnitDefinition]) -> dict[str, Se
     return seats
 
 
+def add_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
+    """Write the file of a seat the runtime creates during the run (a spawned unit, CLAUDE.md §9.7:
+    ``<instance>.yaml`` in :func:`seats_dir`, nested as its instance ``<parent>/<call>`` is) and add its
+    hash to the run's seat record; returns the seat. Refused (:class:`SeatError`) for an instance the
+    record already holds: a seat's file is written once, and only by the runtime."""
+    record = record_path(run_id)
+    try:
+        hashes = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
+    except (OSError, ValueError) as exc:
+        raise SeatError(f"{record}: the run's seat record cannot be read ({exc})") from exc
+    if instance in hashes:
+        raise SeatError(f"seat {instance}: the run's seat record holds it already; a seat's file is written once")
+    data = _text(definition).encode("utf-8")
+    path = seats_dir(run_id) / f"{instance}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(path, data)
+    seat = Seat(instance, path, definition, hashlib.sha256(data).hexdigest())
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(record, json.dumps({**hashes, instance: seat.sha256}, indent=1).encode("utf-8"))
+    return seat
+
+
 def read_seats(run_id: str, instances: Any) -> dict[str, Seat]:
     """Read back the seats ``instances`` of a run (a resume): each file against the hash the run's
     seat record holds for it. Raises :class:`SeatError` when the record is missing or unreadable, holds
@@ -243,6 +266,7 @@ __all__ = [
     "SEAT_EVENT",
     "Seat",
     "SeatError",
+    "add_seat",
     "pipeline_target",
     "read_seat",
     "read_seats",

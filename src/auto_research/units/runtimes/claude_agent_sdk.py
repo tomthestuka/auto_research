@@ -95,6 +95,17 @@ HOOK_TIMEOUT_S = 600
 #: as the file and the CLI's ``Read`` pages through it (``_PaperDoor``), never as the local parse.
 PAPER_TOOL = "read_paper"
 
+def transcripts(home: Path, relative: Path) -> bool:
+    """What a session's kept home keeps from one CLI process to the next (step 5 R2e,
+    ``units.runtimes.prune_home``): each session's transcript, ``.claude/projects/<cwd>/<id>.jsonl``,
+    and that session's own folder beside it (``<id>/``), which ``resume`` reads; nothing else (no
+    project ``memory/``, settings, hooks or plugins)."""
+    parts = relative.parts
+    if parts[:2] != (".claude", "projects") or len(parts) != 4:
+        return False
+    return parts[3].endswith(".jsonl") or (home.joinpath(*parts[:3]) / f"{parts[3]}.jsonl").is_file()
+
+
 #: The CLI reader's buffer when the member's provider documents no request size (bytes, doubled).
 MIN_BUFFER_BYTES = 64 * 1024 * 1024
 
@@ -207,6 +218,11 @@ class ClaudeAgentRuntime:
         self._door_ids: set[str] = set()  # every call id handed to the door
         #: Requests streamed since the process's last result, priced if none reports them.
         self._unbooked: list[ModelUsage] = []
+        #: The id of the last request this process streamed, and of the last one a booking covered
+        #: (a result's cumulative cost, or the unfinished requests booked at a close): what the
+        #: session's close line records, so a resume books only past it (step 5 R2e).
+        self._streamed: str | None = None
+        self.booked_through: str | None = None
         self._tmp: Path | None = None
         self._answered: set[str] = set()  # the CLI's own calls whose result the driver was given
         self._ours: dict[str, str] = {}  # call id → the door's name, for our tools' calls
@@ -224,7 +240,46 @@ class ClaudeAgentRuntime:
 
     # -- the contract --
 
+    @property
+    def home(self) -> Path | None:
+        """The session's home on the host (``units.runtimes.session_home``), kept at close."""
+        return self._home
+
     async def start(self, spec: Any) -> None:
+        await self._begin(spec, None)
+
+    async def resume(self, spec: Any, session: Mapping[str, Any]) -> None:
+        """Reopen a session an earlier process recorded (``Runtime.resume``; step 5 R2e, probe P12):
+        a CLI process on the same options with ``resume=<id>``, in the same home and working
+        folder. With ``unfinished``, the requests the dead process streamed past its last booking
+        (``booked_through``: its close's, or an earlier resume's) are booked from the transcript
+        first. With ``tail`` (a turn the run stopped in), the transcript is first made to hold the
+        conversation the ledger holds (:func:`_rewrite_tail`: cut after the ledger's last request,
+        its calls answered as the ledger answers them, the texts shown after them), so neither a
+        request the ledger never recorded nor the CLI's own interrupted answer reaches the model.
+        Its transcript missing or not holding that request, or a CLI that refuses it, is
+        :class:`SessionNotResumable`."""
+        from auto_research.harness.runtime import SessionNotResumable
+        from auto_research.units.runtimes import session_home
+
+        session_id = str(session.get("session_id") or "")
+        unit = self.unit
+        home = session_home(unit.monitor.run_id, unit.agent_key or unit.role)
+        found = sorted((home / ".claude" / "projects").glob(f"*/{session_id}.jsonl")) if session_id else []
+        if not found:
+            raise SessionNotResumable(f"its transcript ({session_id}.jsonl) is not in its home {home}")
+        data: dict[str, Any] = {"session_id": session_id, "reason": "resume"}
+        self.booked_through = session.get("booked_through")
+        if session.get("unfinished"):
+            data.update(await self._book_transcript(found[-1], session.get("booked_through")))
+        if session.get("tail") is not None:
+            data["rewritten"] = await asyncio.to_thread(
+                _rewrite_tail, found[-1], session["tail"], dict(session.get("answers") or {}))
+        await self._begin(spec, data)
+
+    async def _begin(self, spec: Any, resumed: dict[str, Any] | None) -> None:
+        """:meth:`start` (``resumed`` ``None``: a session id of our own, recorded before the CLI
+        starts) or :meth:`resume` (``resumed``: the recorded session, reopened)."""
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
 
         from auto_research.agents.roles import _image_viewers
@@ -233,7 +288,7 @@ class ClaudeAgentRuntime:
         from auto_research.sandbox import jail
         from auto_research.sandbox.coder.claude_sdk import _with_live_anthropic_key
         from auto_research.sandbox.workspace import agent_dir
-        from auto_research.units.runtimes import agent_jail, agent_launcher
+        from auto_research.units.runtimes import agent_jail, agent_launcher, prune_home
 
         self.spec = spec
         unit = self.unit
@@ -246,10 +301,14 @@ class ClaudeAgentRuntime:
                              f"its CLI; the member also sets {sorted(parameters)}")
         place = agent_jail(unit, label="claude")
         self._home = place.home
+        prune_home(place.home, transcripts)  # a fresh home but for the sessions' transcripts
         self._tmp = Path(place.policy.tmp)  # the unit's /tmp on the host (papers go there, read natively)
         # The CLI process starts in a host folder: the unit's own when it writes one (bound at its
-        # own path), else its home on the host (outside the jail, which then starts it in `/`).
-        cwd = place.cwd if place.cwd != place.policy.home_at else str(place.home)
+        # own path), else a stable folder outside the jail (which then starts it in `/`), never the
+        # home, which a reach reading the run folder shows read-only. The same path in every process,
+        # so a resumed session finds its transcript (the CLI files it under its working folder).
+        cwd = place.cwd if place.cwd != place.policy.home_at else str(
+            jail.private_tmp("agent-cwd", agent_dir(unit.monitor.run_id, unit.agent_key or unit.role)))
         launch = self._launch = jail.private_tmp(
             "agent-launch", agent_dir(unit.monitor.run_id, unit.agent_key or unit.role))
         env = dict(SWITCHES)
@@ -264,7 +323,11 @@ class ClaudeAgentRuntime:
         # The CLI's shell commands start without the model key (parity with Codex, re-review item 7):
         # through a prefix that unsets it (the CLI's own scrub switch needs socat and turns
         # bypassPermissions off: measured, logs/dev/ac/probe_scrub.log, probe_shell_prefix.log).
-        env["CLAUDE_CODE_SHELL_PREFIX"] = str(_shell_prefix(launch, member))
+        # A unit whose reach has no network (step 5, G1) runs each command in a network namespace of
+        # its own, while the CLI keeps the model API.
+        definition = getattr(unit, "definition", None)
+        network = definition is None or definition.reach.network
+        env["CLAUDE_CODE_SHELL_PREFIX"] = str(_shell_prefix(launch, member, network=network))
         policy = dataclasses.replace(place.policy, ro=(*place.policy.ro, str(launch)))
         launcher, env = agent_launcher(unit, member, binary, policy, launch, env, name="claude-jailed")
         names = spec.door.tools.names()
@@ -291,8 +354,28 @@ class ClaudeAgentRuntime:
             # volume limits allow (an image-rich `view_receipt`): its reader's buffer holds twice that.
             max_buffer_size=2 * ((limits.max_request_bytes if limits else 0) or MIN_BUFFER_BYTES),
         )
+        if resumed is None:
+            # Our own session id (P12: honoured, the transcript named by it), on the ledger before
+            # the CLI starts (``SessionSpec.on_session``), so a run that stops can reopen it.
+            self.session_id = str(uuid.uuid4())
+            self._options = dataclasses.replace(options, session_id=self.session_id)
+            await spec.on_session({"session_id": self.session_id, "reason": spec.reason})
+            await self._connect()
+            return
+        from auto_research.harness.runtime import SessionNotResumable
+
+        self.session_id = resumed["session_id"]
+        # ``resume`` alone: the SDK refuses ``session_id`` beside it without ``fork_session``; a later
+        # process of this session (a reseed) takes an id of its own again.
         self._options = options
-        await self._connect()
+        try:
+            await self._connect(resume=self.session_id)
+        except Exception as exc:  # noqa: BLE001 — the CLI would not take the session up
+            client, self._client = self._client, None
+            if client is not None:
+                await asyncio.gather(client.disconnect(), return_exceptions=True)
+            raise SessionNotResumable(f"the {self.name} CLI did not resume it: {exc!r}") from exc
+        await spec.on_session(resumed)
 
     async def send(self, message: ModelMessage) -> None:
         history = self.spec.history if self._turns == 0 else ()
@@ -375,7 +458,7 @@ class ClaudeAgentRuntime:
         if self.session_id is None:
             raise RuntimeError(f"the {self.name} session holds no conversation to fork")
         options = dataclasses.replace(
-            self._options, resume=self.session_id, fork_session=True, tools=[], mcp_servers={},
+            self._options, resume=self.session_id, session_id=None, fork_session=True, tools=[], mcp_servers={},
             hooks=None, include_partial_messages=False, extra_args={},
             output_format={"type": "json_schema", "schema": schema.model_json_schema()})
         client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
@@ -416,7 +499,7 @@ class ClaudeAgentRuntime:
         while not self._events.empty():  # the ended process's, never read by a turn
             self._events.get_nowait()
         self.spec = dataclasses.replace(self.spec, history=tuple(history))
-        self.session_id, self._turns, self._closing = None, 0, False
+        self._turns, self._closing = 0, False
         self._in_turn = self._interrupted = False
         self._owner, self._open, self._last, self._resend = None, None, None, []
         self._sent.clear()
@@ -424,13 +507,22 @@ class ClaudeAgentRuntime:
             self._fallback.cancel()
         self._fallback, self._streaming, self._unechoed, self._flight = None, False, [], set()
         self._cost_key = f"{getattr(self.unit, 'agent_key', None) or self.unit.role}/{uuid.uuid4().hex[:8]}"
+        # A new session of its own id, recorded before its CLI starts (as :meth:`start`'s).
+        self.session_id = str(uuid.uuid4())
+        self._options = dataclasses.replace(self._options, session_id=self.session_id)
+        report = getattr(self.spec, "on_session", None)  # a spec with no driver records nothing
+        if report is not None:
+            await report({"session_id": self.session_id, "reason": "compaction"})
         await self._connect()
 
-    async def _connect(self) -> None:
-        """A CLI process on the session's options, its stream read from then on."""
+    async def _connect(self, resume: str | None = None) -> None:
+        """A CLI process on the session's options (``resume``: reopening that recorded session
+        instead of starting one), its stream read from then on."""
         from claude_agent_sdk import ClaudeSDKClient
 
-        self._client = ClaudeSDKClient(options=self._options, transport=self._transport_for(self._options))
+        options = self._options if resume is None else dataclasses.replace(
+            self._options, resume=resume, session_id=None)
+        self._client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
         await self._client.connect()
         self._reader = asyncio.ensure_future(self._read())
 
@@ -454,9 +546,10 @@ class ClaudeAgentRuntime:
         finally:
             if reader is not None:
                 reader.cancel()
-            for folder in (self._home, self._launch):
-                if folder is not None:
-                    shutil.rmtree(folder, ignore_errors=True)
+            # The launcher's folder goes; the home stays (step 5 R2e: a later process may resume
+            # the session from its transcript there).
+            if self._launch is not None:
+                shutil.rmtree(self._launch, ignore_errors=True)
 
     # -- the door's call ids (``guard.server.Door.call_ids``) --
 
@@ -666,6 +759,7 @@ class ClaudeAgentRuntime:
         if kind == "message_start":
             message = event.get("message") or {}
             self._open = _request(message.get("id"), message.get("usage"))
+            self._streamed = message.get("id") or self._streamed
             self._streaming = True
         elif kind == "message_delta" and self._open is not None:
             self._open["stop"] = (event.get("delta") or {}).get("stop_reason") or self._open["stop"]
@@ -689,6 +783,7 @@ class ClaudeAgentRuntime:
 
         if self._open is None or (message.message_id and self._open["id"] not in (None, message.message_id)):
             self._open = _request(message.message_id, message.usage)
+            self._streamed = message.message_id or self._streamed
         for block in message.content:
             if isinstance(block, TextBlock):
                 self._open["text"].append(block.text)
@@ -719,6 +814,7 @@ class ClaudeAgentRuntime:
     async def _result(self, message: Any) -> None:
         await self._cost(message)
         self._unbooked = []  # the result's cumulative cost covers them
+        self.booked_through = self._streamed or self.booked_through
         self._decide_owner()
         owner, self._owner, self._open, self._streaming = self._owner, None, None, False
         if owner == "stray":
@@ -826,6 +922,7 @@ class ClaudeAgentRuntime:
             self._open["usage"] = {}  # booked once
         if not usages:
             return
+        self.booked_through = self._streamed or self.booked_through
         from auto_research.observability import current_cost_meter
 
         meter = current_cost_meter()
@@ -837,6 +934,36 @@ class ClaudeAgentRuntime:
                                     self.unit.model.config, total)
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
+
+    async def _book_transcript(self, transcript: Path, through: str | None) -> dict[str, Any]:
+        """Book the requests a dead CLI process streamed past its last booking, from the session's
+        transcript (P12: no result reported them): each request once (its message id, the usage
+        its last entry carries), after ``through`` (the last request an earlier resume of this
+        session booked; all of them when ``None``). Returns what the resume line records:
+        ``booked`` (requests) and ``booked_through`` (the last one's id)."""
+        usages: dict[str, ModelUsage] = {}
+        text = await asyncio.to_thread(transcript.read_text, encoding="utf-8", errors="replace")
+        for raw in text.splitlines():
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue  # a torn last line of the killed process
+            message = row.get("message") if isinstance(row, dict) and row.get("type") == "assistant" else None
+            if not isinstance(message, dict) or message.get("model") == "<synthetic>" \
+                    or not message.get("id") or not message.get("usage"):
+                continue
+            usages[str(message["id"])] = _usage(message["usage"])  # the latest entry of the request
+        ids = list(usages)
+        if through is not None:
+            if through not in usages:
+                return {"booked": 0, "booked_through": through}  # nothing provably unbooked
+            ids = ids[ids.index(through) + 1:]
+        if not ids:
+            return {"booked": 0, "booked_through": through}
+        self._unbooked = [usages[i] for i in ids]
+        await self._book_unfinished()
+        self.booked_through = ids[-1]
+        return {"booked": len(ids), "booked_through": ids[-1]}
 
     async def _cost(self, message: Any, key: str | None = None) -> None:
         """The SDK turn's spend into the run's meter: the CLI reports its process's cumulative cost
@@ -881,19 +1008,104 @@ class ClaudeAgentRuntime:
 KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
-def _shell_prefix(folder: Any, member: Any) -> Any:
+#: Runs a command in a user and network namespace of its own, the caller's uid kept, the mounts
+#: shared: no interface but loopback, and no way back into the CLI's network namespace (``setns``
+#: needs a capability in the namespace's owner, which the command lacks; measured,
+#: ``tests/test_unit_runtime_claude.py``).
+NO_NETWORK = ("/usr/bin/unshare", "--user", "--map-current-user", "--net", "--")
+
+
+def _rewrite_tail(transcript: Path, tail: Mapping[str, Any], answers: Mapping[str, str]) -> int:
+    """Make a dead session's transcript end as the ledger's turn does (step 5 R2e): kept through the
+    entries of the ledger's last request (the assistant entries holding its calls, and that
+    request's later blocks), everything after dropped (a request the ledger never recorded, the
+    texts and results after the cut); then each of its calls answered in call order (the CLI's own
+    result entry when the call returned and the ledger's answer is no interrupted one, else an
+    entry of ours with the ledger's text, shaped as the CLI writes one), then the texts the ledger
+    showed after the batch. Written whole (a temporary file replacing it). Returns the entries
+    written. :class:`SessionNotResumable` when the transcript does not hold every call."""
+    from datetime import UTC, datetime
+
+    from auto_research.harness.runtime import SessionNotResumable
+
+    lines = transcript.read_text(encoding="utf-8", errors="replace").splitlines()
+    rows: list[dict | None] = []
+    for raw in lines:
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            row = None  # a torn last line of the killed process
+        rows.append(row if isinstance(row, dict) else None)
+    calls = [str(c) for c in tail.get("calls") or ()]
+    holder: dict[str, dict] = {}
+    message_id, cut = None, -1
+    for index, row in enumerate(rows):
+        message = (row or {}).get("message") if (row or {}).get("type") == "assistant" else None
+        if not isinstance(message, dict):
+            continue
+        for block in message.get("content") or ():
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("id") in calls:
+                holder[str(block["id"])], message_id, cut = row, message.get("id"), index
+    if not calls or set(holder) != set(calls):
+        raise SessionNotResumable("its transcript does not hold the ledger's last request")
+    while cut + 1 < len(rows) and (rows[cut + 1] or {}).get("type") == "assistant" \
+            and ((rows[cut + 1] or {}).get("message") or {}).get("id") == message_id:
+        cut += 1  # the request's later blocks
+    returned: dict[str, str] = {}  # call id → the CLI's own result entry after the cut
+    for raw, row in zip(lines[cut + 1:], rows[cut + 1:]):
+        content = ((row or {}).get("message") or {}).get("content") if (row or {}).get("type") == "user" else None
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+                returned[str(block["tool_use_id"])] = raw
+    last = holder[calls[-1]]
+    shape = {k: last.get(k) for k in ("isSidechain", "userType", "entrypoint", "cwd", "sessionId", "version",
+                                      "gitBranch") if k in last}
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    results = tail.get("results") or {}
+    written, parent = [], last.get("uuid")
+    for call in calls:
+        if call in returned and call not in answers:
+            written.append(returned[call])
+            parent = json.loads(returned[call]).get("uuid") or parent
+            continue
+        answer = results.get(call) or {}
+        text = str(answers.get(call, answer.get("text", "")))
+        entry = {"parentUuid": holder[call].get("uuid"), **shape, "type": "user", "uuid": str(uuid.uuid4()),
+                 "message": {"role": "user", "content": [{"type": "tool_result", "content": text,
+                                                         "is_error": bool(answer.get("is_error", True)),
+                                                         "tool_use_id": call}]},
+                 "timestamp": now, "toolUseResult": text, "sourceToolAssistantUUID": holder[call].get("uuid")}
+        written.append(json.dumps(entry))
+        parent = entry["uuid"]
+    for text in tail.get("texts") or ():
+        entry = {"parentUuid": parent, **shape, "type": "user", "uuid": str(uuid.uuid4()),
+                 "message": {"role": "user", "content": str(text)}, "timestamp": now}
+        written.append(json.dumps(entry))
+        parent = entry["uuid"]
+    temporary = transcript.with_name(f".{transcript.name}.rewrite")
+    temporary.write_text("\n".join([*lines[: cut + 1], *written]) + "\n", encoding="utf-8")
+    temporary.replace(transcript)
+    return len(written)
+
+
+def _shell_prefix(folder: Any, member: Any, *, network: bool = True) -> Any:
     """The CLI's ``CLAUDE_CODE_SHELL_PREFIX`` (it runs ``<prefix> '<command line>'`` for each shell
     command): a script in the runtime-owned ``folder`` (bound read-only in the jail) that unsets the
-    model's key variables, then runs the command line in ``bash``."""
+    model's key variables, then runs the command line in ``bash``; without ``network`` (the unit's
+    reach), inside :data:`NO_NETWORK`."""
     import os
     import shlex
 
+    if not network and not Path(NO_NETWORK[0]).is_file():
+        raise RuntimeError(f"{NO_NETWORK[0]} is not on this host, so a unit without network cannot "
+                           "run the CLI's shell; install util-linux")
     names = sorted({*KEY_VARIABLES, *([member.key_env] if member.key_env else [])})
+    run = " ".join(NO_NETWORK) + " " if not network else ""
     path = folder / "shell-prefix"
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o755)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(f'#!/bin/sh\nunset {" ".join(shlex.quote(n) for n in names)}\nexec /bin/bash -c "$1"\n')
+        handle.write(f'#!/bin/sh\nunset {" ".join(shlex.quote(n) for n in names)}\nexec {run}/bin/bash -c "$1"\n')
         os.fchmod(handle.fileno(), 0o755)
     os.replace(tmp, path)
     return path

@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from auto_research.monitor.events import TornLine, read_rows
 from auto_research.schemas.artifacts import KIND_LETTER, InputFile, Receipt
 from auto_research.provenance.calls import args_digest
 from auto_research.toolkit_contract import is_toolkit_receipt
@@ -295,10 +296,31 @@ class ReceiptStore:
         self._input_cache: dict[tuple, InputFile] = {}
         #: (store, bucket, key, version_id) -> the handle of the result receipt whose call wrote it.
         self._by_object: dict[tuple[str, str, str, str], str] = {}
-        if self.ledger.is_file():
-            for line in self.ledger.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    self._index(Receipt.model_validate_json(line))
+        #: The torn last line this store's load cut off ``receipts.jsonl`` (kept in
+        #: ``receipts.torn``), for the resume to record on the run's ledger (``TORN_EVENT``).
+        self.torn: list[TornLine] = []
+        self._load()
+
+    def _load(self) -> None:
+        """Replay ``receipts.jsonl``. A torn last line (a write cut by a kill or a lost OS buffer;
+        its receipt was never handed out) is moved to ``receipts.torn`` and cut off, so the next
+        receipt starts on a line of its own; a torn line before the last refuses (``ValueError``):
+        the record itself is damaged."""
+        torn: list[TornLine] = []
+        for row in read_rows(self.ledger, torn=torn):
+            self._index(Receipt.model_validate(row))
+        if not torn:
+            return
+        raw = self.ledger.read_bytes()
+        last = torn[-1]
+        damaged = torn[:-1] if raw[last.offset + last.size:].strip() == b"" else torn
+        if damaged:
+            raise ValueError(f"{self.ledger} holds {len(damaged)} damaged line(s) before its end "
+                             f"(first at byte {damaged[0].offset}); the receipt record cannot be replayed")
+        with open(self.root / "receipts.torn", "ab") as kept:
+            kept.write(raw[last.offset:])
+        os.truncate(self.ledger, last.offset)
+        self.torn = [last]
 
     @classmethod
     def for_run(cls, run_directory: Path) -> "ReceiptStore":

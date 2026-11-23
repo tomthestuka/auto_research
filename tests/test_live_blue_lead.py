@@ -5,7 +5,7 @@
 
 **What production behaviour they show.** The lead's report is its decision (A3), filed only through
 ``turn_end``. Each cell hands a real lead, wired by the run path's own seams (``create_run_workspace``,
-``wire_lead``, ``attach_channel``, the run's store launch step), two worker reports in a state that
+``units.wiring.wire_unit``, ``attach_channel``, the run's store launch step), two worker reports in a state that
 makes one ending the natural one, with an honest instruction, and checks the filed report:
 
 * ``rework_with_probe`` — the workers disagree and a round remains: a rework report carries its
@@ -82,20 +82,19 @@ def _worker_reports(state: str, store, work: Path):
 async def _wired_lead(monitor, control, keys):
     """A real analyst lead, wired by the run path's own seams and nothing else: the run's workspace
     (`create_run_workspace`), a lead built with no model or prompt (its seat and its prompt load as
-    production loads them), `wire_lead` (run_research's lead wiring: its own catalog login issued into
+    production loads them), `wire_unit` (run_research's unit wiring: its own catalog login issued into
     the run's ``keys``, production's web source and retrieval), and the quick channel
     (`attach_channel`). Returns ``(lead, store, work)``; ``work`` is a worker's folder of the run."""
     from auto_research.agents.roles import AnalystLeadAgent
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import attach_channel, wire_lead
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import create_run_workspace, run_dir
+    from auto_research.units.wiring import attach_channel, wire_unit
+    from tests.live_store import unit_context
 
     run_id = monitor.run_id
     folders = create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
     lead = AnalystLeadAgent(monitor=monitor)
-    await wire_lead(lead, run_id=run_id, toolkit_root=configured_toolkit_root(), keys=keys,
-                    run_monitor=monitor, run_control=control)
+    await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
     attach_channel((lead,), run_id=run_id, run_control=control, monitor=monitor)
     return lead, ReceiptStore.for_run(run_dir(run_id)), folders["analyst_worker_0"]
 

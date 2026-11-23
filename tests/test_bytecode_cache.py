@@ -1,6 +1,6 @@
 """The read-only bytecode cache of jailed starts (``sandbox.envs.bytecode_cache``, step 4a-2).
 
-Driven through the run path's own builders: the shell server from ``graph.runtime.
+Driven through the run path's own builders: the shell server from ``units.wiring.
 _builtin_server_config`` started by the real ``MCPToolClient``, the REPL by ``PersistentSandbox``,
 both in the real jail, on this interpreter's prefix as a human environment (read-only in the jail).
 """
@@ -88,7 +88,7 @@ def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_
     """The server process's prefix is the cache the runtime compiled, which holds the server's imports
     (none compiled from source); the jail binds the cache root read-only, so no folder of it can be
     written from inside."""
-    from auto_research.graph.runtime import _builtin_server_config
+    from auto_research.units.wiring import _builtin_server_config
 
     (tmp_path / "toolkit").mkdir()
     server = _builtin_server_config(host, tmp_path / "toolkit", cwd=tmp_path / "run", reach=own_folder(tmp_path / "run"))
@@ -118,7 +118,7 @@ def test_a_jailed_shell_start_reads_the_environments_modules_from_the_read_only_
 def test_a_shell_commands_bytecode_persists_for_the_servers_life(host, tmp_path):
     """A command keeps the server's private writable prefix: what one command compiles (a module the
     seed did not cover), the next command of the same server loads, compiling nothing."""
-    from auto_research.graph.runtime import _builtin_server_config
+    from auto_research.units.wiring import _builtin_server_config
     from auto_research.sandbox.builtin_server import COMMAND_PYCACHE
 
     (tmp_path / "toolkit").mkdir()
@@ -139,7 +139,7 @@ def test_toolkit_code_never_loads_in_tree_bytecode_and_never_enters_the_cache(ho
     """A planted in-tree ``.pyc`` matching the reviewed source is never read, by the shell or the REPL:
     toolkit code compiles from source in memory, and the write it then attempts into the read-only
     cache is skipped, so the cache never holds a toolkit entry."""
-    from auto_research.graph.runtime import _builtin_server_config
+    from auto_research.units.wiring import _builtin_server_config
     from auto_research.sandbox.persistent import PersistentSandbox
 
     toolkit = _planted_toolkit(tmp_path)

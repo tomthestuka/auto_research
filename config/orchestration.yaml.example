@@ -23,6 +23,10 @@ max_iterations: 3            # reviewer→work send-backs per feedback edge (lit
 debate_max_rounds: 3         # analyst debate rounds before the lead adjudicates
 tool_retry_cap: 3            # legacy, unused (the ReAct loop self-corrects)
 
+# ── Spawn caps (run-wide, CLAUDE.md §9.7; a unit's grant may lower them, never raise them) ──
+max_agents: 20               # unit instances one run creates, starting units included
+max_depth: 5                 # generations of spawned units below the starting units (depth 0)
+
 # ── ReAct loop caps (per-role step-count backstops; a token/cost budget is the intended future primary guard) ──
 react_loop_cap: 100            # budget-consuming tool iterations per agent loop
 react_loop_absolute_cap: 200   # hard ceiling incl. budget-free iterations (lead's §5.5 plan_and_debate rounds count only here)

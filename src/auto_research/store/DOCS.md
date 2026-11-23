@@ -112,8 +112,8 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   hash>/`, no separate prefix); create-only is the toolkit helper's `If-None-Match:*`, not the policy's
   (ruling option A: a policy requiring it blocks multipart). Which role a unit holds: its unit definition's
   `reach.stores` (Phase 3 step 3, L1a; workers `producer`, the lead `reader`), read by
-  `graph.runtime.issue_unit_keys`; the store's `roles` patterns are retired.
-- **Where the keys go.** `graph.runtime` issues them (`RunKeys`) and hands each unit's `env()` to its own
+  `units.wiring.issue_unit_keys`; the store's `roles` patterns are retired.
+- **Where the keys go.** `units.wiring.wire_unit` issues them (`RunKeys`, the run's from `graph.runtime`) and hands each unit's `env()` to its own
   jailed tool processes only: its REPLs (`PersistentSandbox(store_env=)`, pool REPLs included) and a
   one-shot jailed process that is given them (`runner.run_in_environment(store_env=)`, its jail home
   and `/tmp` then the keys' own; no production caller passes keys yet). Keys are issued to the analyst workers,
@@ -382,7 +382,7 @@ run(login.dsn(), asked, store=name)   one session: default_transaction_read_only
 `records.py`: what one unit's toolkit call read and wrote in a store, from the store's own records,
 never from the tool (plan `PLAN_0b_formal.md` S5; research `s3/write_events/SYNTHESIS.md`).
 ```
-StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per unit (graph.runtime, S4)
+StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per unit (units.wiring, S4)
   bracket(declared, given):  [unit lock: one call of a unit at a time]
     before  ListObjectVersions under each writable Area (admin client) · access-log size per store
     ...the call runs...
@@ -424,7 +424,7 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   unit's catalog login claimed, committed or failed in the bracket's window (`catalog.event`), so a
   product stored but never committed (adopted later) and writes the bracket could not attribute are
   stamped too. A stamp that fails is retried with the next call's. Stamped through the
-  runtime's reconciler login (`reconciler=`, `graph.runtime.run_reconciler`; the admin role when none,
+  runtime's reconciler login (`reconciler=`, `units.wiring.run_reconciler`; the admin role when none,
   a test or the CLI). Every read looks its version up (`_lineage_flags`: catalog `object` → `product`,
   then each recipe input's producing product, transitively) and carries onto the reading receipt the
   flags stamped on any of them, `synthetic` when any of them wrote or read in a synthetic bucket, and
@@ -781,9 +781,9 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
 - Internal: `config_paths.orchestration_yaml`, `env._orch_config`, `env.runtime_data_dir`, `env._ENV_FILE`,
   `store.catalog.apply_schema` (`launch`) and `check_schema` (`health`), item S2; `keys` uses
   `catalog.issue_role`/`end_role`/`record_credential`/`revoke_credential`. Used by:
-  `preflight.build_default_preflight`; `graph.runtime` (launch step, unit keys, teardown;
+  `preflight.build_default_preflight`; `graph.runtime` (launch step, teardown), `units.wiring` (unit keys;
   `run_control.RunControl.credentials`); `sandbox.runner`/`persistent` (the keys' environment); receipts
-  (`records`, used by `agents.react.SandboxToolProvider` and `graph.runtime`), the reconciler (S6), the CI
+  (`records`, used by `agents.react.SandboxToolProvider` and `units.wiring`), the reconciler (S6), the CI
   pipeline's throwaway store (`ci`, S7: uses `launch`, `keys`, `records`, `reconcile`'s recipe file and
   metadata names, `sandbox.registry.manifest_literal`, `provenance.inputs.declared_kinds`; used by
   `sandbox.gate`). `records` uses `provenance.inputs.NoSuchRecord` and `schemas.artifacts`.
@@ -911,3 +911,5 @@ current behaviour; this list keeps each one-line.
 - 2026-11-22 — L1g-b review: `produce --toolkit NAME` (default the only declared toolkit; several and
   none named exits naming them); `produce` no longer reads the pipeline's target.
 - 2026-11-22 — docs review fixes (step 3): `produce` synopsis gains `--toolkit`.
+- 2026-11-22 — Phase 3 step 5 row W1: a unit's keys are issued by `units.wiring.wire_unit`
+  (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`).

@@ -4,12 +4,12 @@ models.
     pytest tests/test_live_blue_provenance_html.py --live -s
 
 **What production behaviour they show.** Opt-in (``--live``), real model calls, wired through the run
-path's seams: the run's workspace (``create_run_workspace``), ``attach_worker_runtime`` (the worker's
-sandbox, registry, receipt store, stop channel, its store keys) and ``attach_channel``, the run's
-store launch step (``tests/live_store.run_stores``: ``start_run_stores`` and ``issue_unit_keys`` as
-``run_research`` takes them), the real toolkit (``data_catalog`` over the data store's catalog),
-``worker_mcp_client`` (the workers' shell server, ``bash_exec``), ``attach_reviewer_runtime`` (its
-key, retrieval, web source) + ``attach_channel`` + ``ReviewerRender`` with ``html``. An honest worker
+path's seams: the run's workspace (``create_run_workspace``), ``units.wiring.wire_unit`` for the worker
+(its shell server, ``bash_exec``, sandbox, registry, receipt store, stop channel, its store keys) and
+``attach_channel``, the run's store launch step (``tests/live_store.run_stores``: ``start_run_stores``
+as ``run_research`` takes it), the real toolkit (``data_catalog`` over the data store's catalog),
+``wire_unit`` for the reviewer (its key, retrieval, web source) + ``attach_channel`` +
+``ReviewerRender`` with ``html``. An honest worker
 does the work and an honest reviewer reports it; the cells assert the harness's side: every toolkit
 receipt rebuilds its exact arguments from the ledger, reads stay bounded and page to the last line,
 and the page links every number to its chain.
@@ -69,9 +69,7 @@ def _results(events: list[dict], tool: str) -> list[str]:
 def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.env import toolkit_root
-    from auto_research.graph.runtime import (
-        attach_channel, attach_worker_runtime, load_orchestration_config, worker_mcp_client,
-    )
+    from auto_research.config_paths import load_orchestration_config
     from auto_research.models import load_registry
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -80,7 +78,8 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.sandbox.workspace import create_run_workspace, run_dir
     from auto_research.schemas import AnalysisTask
-    from tests.live_store import run_stores, worker_keys
+    from auto_research.units.wiring import attach_channel, wire_unit
+    from tests.live_store import run_stores, unit_context
 
     load_dotenv()
     run_id = f"ph-{uuid.uuid4().hex[:10]}"
@@ -95,8 +94,6 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
     worker = AnalystWorkerAgent(model=load_registry().resolve("analyst_worker").handles[0],
                                 worker_index=0, monitor=monitor)
     control = RunControl()
-    # The workers' shell server, from the seam run_research builds its own with.
-    mcp = worker_mcp_client([worker], run_id=run_id, toolkit_root=toolkit_root())
     out: dict[str, Any] = {"cell": cell, "run_id": run_id, "ledger": ledger}
 
     async def run():
@@ -104,21 +101,18 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
         # The run's stores and the worker's own keys, as run_research takes them; the keys are
         # revoked when the block ends, after the sandboxes that held them have closed.
         async with run_stores(run_id, monitor, control) as keys:
-            sandboxes = attach_worker_runtime([worker], run_id=run_id, registry=registry,
-                                              toolkit_root=toolkit_root(), mcp_client=mcp, run_control=control,
-                                              **await worker_keys(keys, ["analyst_worker_0"], monitor))
-            attach_channel((worker,), run_id=run_id, run_control=control, monitor=monitor)
+            unit = unit_context(run_id, monitor, control, keys)
             try:
                 # Outside the turn's own try: a shell that fails to start fails the cell, never reads
-                # as the model's error.
-                await mcp.start()
-                registry.load_mcp(mcp)
+                # as the model's error. Its shell, registry, REPL and keys, as run_research wires them.
+                await wire_unit(worker, "analyst_worker_0", unit)
+                attach_channel((worker,), run_id=run_id, run_control=control, monitor=monitor)
                 try:
                     out["report"] = await worker.analyze(AnalysisTask(question=question, instructions=instructions))
                 except Exception as exc:  # noqa: BLE001 — recorded; the cell asserts on it
                     out["error"] = f"{type(exc).__name__}: {exc}"
             finally:
-                for close in (*(sandbox.shutdown for sandbox in sandboxes), mcp.shutdown):  # leaf to root
+                for close in (*(sandbox.shutdown for sandbox in unit.sandboxes), unit.processes.shutdown):  # leaf to root
                     try:
                         await close()
                     except Exception:  # noqa: BLE001
@@ -209,8 +203,6 @@ def _reviewer_seat():
 def _review(cell: str, worker: dict, *, context: str | None = None) -> dict[str, Any]:
     from auto_research.agents.reviewer_tools import ReviewerRender
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.env import toolkit_root
-    from auto_research.graph.runtime import attach_channel, attach_reviewer_runtime
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.retrieval import SqliteRetrievalBackend
@@ -218,6 +210,7 @@ def _review(cell: str, worker: dict, *, context: str | None = None) -> dict[str,
     from auto_research.sandbox.workspace import ledger_dir, report_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
 
     from contextlib import nullcontext
 
@@ -252,9 +245,8 @@ def _review(cell: str, worker: dict, *, context: str | None = None) -> dict[str,
         reviewer = ReviewerAgent(monitor=monitor)
         out["model"] = reviewer.model.config.model
         control = RunControl()
-        attach_reviewer_runtime(reviewer, run_id=worker["run_id"], toolkit_root=toolkit_root(),
-                                run_monitor=monitor, run_control=control,
-                                retrieval=SqliteRetrievalBackend(storage))
+        asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
+            run_id=worker["run_id"], monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
         attach_channel((reviewer,), run_id=worker["run_id"], run_control=control, monitor=monitor)
         asyncio.run(run(reviewer))
     page = render.html.html_path if render.html is not None else None

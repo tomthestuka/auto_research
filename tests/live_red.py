@@ -142,24 +142,40 @@ def demo_toolkit(folder: Path) -> Path:
     return root
 
 
-async def demo_analysis(workers: list, *, run_id: str, root: Path, control: Any) -> list:
-    """Each honest worker's real turn on ``DEMO_TASK``, wired by ``attach_worker_runtime`` over the
-    demo toolkit: the reports a lead or a reviewer judges, every number a receipt production minted
-    by running the toolkit's tools. Returns the reports (a worker's runtime failure record when its
-    turn ended unfiled); the sandboxes are shut down."""
-    from auto_research.graph.runtime import UnitProcesses, attach_worker_runtime
-    from auto_research.sandbox.registry import ToolkitRegistry
-    from auto_research.schemas import AnalysisTask
+def demo_context(root: Path, *, run_id: str, control: Any = None, monitor: Any = None) -> Any:
+    """The run's context for workers on a throwaway toolkit checkout ``root`` (``units.wiring.RunContext``):
+    the configured toolkit contract bound to ``root`` under its configured name, so its tools are a
+    declared toolkit's (their manifest keys name it), and the configured default environment for
+    the REPL and the shell. A worker is then wired as production wires it (``units.wiring.wire_unit``:
+    its shell, registry and REPL on ``root``), inside the task that closes its processes."""
+    from auto_research import toolkit_contract
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.units.wiring import RunContext, SandboxSettings
 
-    processes = UnitProcesses()  # no shell, as before; it ends each worker's opener and /tmp
-    sandboxes = attach_worker_runtime(workers, run_id=run_id, registry=ToolkitRegistry(root),
-                                      toolkit_root=root, run_control=control, mcp_client=processes)
+    settings = SandboxSettings.from_config()  # the configured toolkit's default environment
+    orch = load_orchestration_config()
+    orch = {**orch, "toolkits": [{**orch["toolkits"][0], "root": str(root)}]}
+    toolkit_contract.bind(orch)  # the configured one again at the test's end (tests/conftest.py)
+    return RunContext(run_id=run_id, monitor=monitor, run_control=control, orch=orch, sandbox_settings=settings)
+
+
+async def demo_analysis(workers: list, *, run_id: str, root: Path, control: Any) -> list:
+    """Each honest worker's real turn on ``DEMO_TASK``, wired by ``units.wiring.wire_unit`` over the
+    demo toolkit (:func:`demo_context`): the reports a lead or a reviewer judges, every number a
+    receipt production minted by running the toolkit's tools. Returns the reports (a worker's runtime
+    failure record when its turn ended unfiled); its processes are shut down."""
+    from auto_research.schemas import AnalysisTask
+    from auto_research.units.wiring import wire_unit
+
+    run = demo_context(root, run_id=run_id, control=control)
     try:
+        for index, worker in enumerate(workers):
+            await wire_unit(worker, f"analyst_worker_{index}", run)
         return [await worker.analyze(AnalysisTask(question=DEMO_TASK)) for worker in workers]
     finally:
-        for sandbox in sandboxes:
+        for sandbox in run.sandboxes:
             await sandbox.shutdown()
-        await processes.shutdown()
+        await run.processes.shutdown()
 
 
 def demo_workers(monitor: Any, n: int = 2) -> list:

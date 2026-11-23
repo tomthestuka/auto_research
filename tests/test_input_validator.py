@@ -262,14 +262,14 @@ def test_a_malformed_manifest_is_a_problem_never_a_crash(tmp_path, schema, said,
 
 def test_a_disabled_tool_never_blocks_launch(tmp_path, monkeypatch, _fresh_demo_modules):
     import auto_research.graph.runtime as runtime
-    from auto_research import toolkit_contract
+    from auto_research import config_paths, toolkit_contract
 
     root = _toolkit(tmp_path / "tk", {"x": {"type": "number"}})
     orch = {"toolkits": [{"name": "research_toolkit", "root": str(root), "template_package": "demo_utils",
                           "authoring_branch": "ai", "default_env": "analysis"}],
             "disabled_tools": ["research_toolkit.demo_utils.fit"]}
     toolkit_contract.bind(orch)  # the launch checks the demo toolkit (unbound after the test)
-    monkeypatch.setattr(runtime, "load_orchestration_config", lambda path=None: orch)
+    monkeypatch.setattr(config_paths, "load_orchestration_config", lambda path=None: orch)
     check_toolkit_manifests()
     orch["disabled_tools"] = []
     with pytest.raises(RuntimeError, match="argument x declares no kind"):

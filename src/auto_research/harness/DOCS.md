@@ -189,7 +189,11 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   tools only: the door's results never come on the stream), `TextSampled` (before the `Request` that
   read it), `Stopped` (`interrupted` is a stop, never a failure), `Failed` (`provider` set: the
   unit's `ModelCallFailed`; else its `HarnessFault`); an interrupt with no SDK turn running emits
-  nothing. `DrivenTurn` maps them onto the loop's moments:
+  nothing. `DrivenTurn` maps them onto the loop's moments (and records each batch it places in its
+  shadow transcript as our loop does, step 5 R2e: a `tool_result` line with its history part for a
+  call that never returned or a result under a minted id, the runtime's own results carrying their
+  part on their `runtime_tool_result` line, then a `tools` line with `results_end`, its suffix the
+  countdown the door added; so `agents.history.rebuild` of an SDK turn equals its shadow transcript):
   - the caps check our loop makes before a model call runs as soon as the counted request's last
     result is in, of any kind (an accepted terminal call wins over a spent window): the door
     result that answered its last call is held back from the runtime (`result_held`, awaited by
@@ -496,7 +500,12 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   close()` (idempotent); optional `compacts_at: int | None` (where the runtime compacts on its own),
   `own_compactions: int` (compactions it made on its own), `definitions` (its own tools'), `async
   settle(call_ids)` (wait until the runtime recorded these calls' results, before a compaction's
-  interrupt; bounded by the runtime).
+  interrupt; bounded by the runtime), `async resume(spec, session)` (step 5 R2e: reopen a session an
+  earlier process recorded in `start`'s place; `session` its `session.open` data plus `answers` and
+  `unfinished`; raises `SessionNotResumable`; a runtime without it is reseeded by the driver). `close`
+  keeps the session's home.
+  `SessionNotResumable` (RuntimeError) — a recorded session that cannot be reopened (its record gone,
+  a refusal); the driver records `session.reseed` and starts one on the ledger's rebuild.
   `FORK_TIMEOUT_S` (600).
 - Events (frozen): `Usage(usage)` (the latest `Request`'s usage reported after it: Codex's request
   at its call's start), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
@@ -545,6 +554,13 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
 - `Budget(cap, budget_cap, ceiling, grace_total, grace_used=0, ceiling_grace_end=None)` —
   `Budget.of(cap, absolute_cap, grace_rounds, *, terminal)`, `spend(ctx, consumed)`,
   `remaining(ctx)`.
+- `TurnCounters(iteration, budget_used, in_grace, grace_used, ceiling_grace_end)` (`apply(ctx,
+  budget)`) and `replay_counters(steps, *, free, grace_rounds) -> TurnCounters` (step 5 R2d): a turn's
+  counters from its record, by the loop's own rules (each appended model turn one iteration; one whose
+  calls are not all `free` spends a round, of the grace window once one is open; a ceiling window
+  closes `grace_rounds` model turns after it opened; the batch the run stopped in counts as run).
+  `steps`: `("model", call names)` and `("grace", "budget" | "ceiling", iteration)`, oldest first.
+  `run_loop(counters=)` starts a turn the run stopped in with them, so a crash grants no budget.
 - `LoopContext` — what hooks see: `action`, `turn_id`, `messages`, `session` (the host's dict,
   unread by the loop), `host`, `tools` (the current snapshot), `iteration`, `budget_used`,
   `in_grace`, `terminal_call` (`(name, arguments)` of the accepted terminal call); `held()`;
@@ -662,3 +678,10 @@ the body (fault routing and the cancel rule, compaction).
   its interrupt, or has none to send, or ended); `compaction_dropped` and `after_accept` lines say the
   door ran none of the request's calls and the runtime's own may have run, each logged
   (`_runtime_calls`; its results as they arrive).
+- 2026-11-23 — Step 5 R2d: `TurnCounters`, `replay_counters`, `run_loop(counters=)`: a turn the run
+  stopped in goes on with the counters its record left (no budget granted by a crash).
+- 2026-11-23 — Step 5 R2e: `Runtime.resume` (optional) and `SessionNotResumable`; `close` keeps the
+  home. `DrivenTurn` records each placed batch (`_record_placed`: placed `tool_result` lines for a
+  call that never returned, `results_end` on a `tools` line) and the runtime's own placed results
+  carry their history part: before, an SDK turn's ledger rebuilt with no tool result at all (a step-3
+  gap: the kept turn's rebuild, the SDK turn-boundary record, R2d's continuation).

@@ -245,13 +245,14 @@ def test_every_unit_reads_the_data_store_conventions() -> None:
 
 def test_the_prompts_name_catalog_query_only_where_production_declares_it(tmp_path) -> None:
     """The lead's catalog read is the runtime tool ``catalog_query`` (step 0b S9): its prompt names
-    the tool production declares to it (``graph.runtime.readonly_tools_for``), and the reviewer's
+    the tool production declares to it (``units.wiring.readonly_tools_for``), and the reviewer's
     prompt, whose loop has no catalog, names none."""
     from auto_research.agents.react import CATALOG_QUERY_TOOL
-    from auto_research.graph.runtime import readonly_tools_for
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
 
     def declared(role: str) -> set[str]:
-        provider = readonly_tools_for(role, roots=[tmp_path], catalog={"db": object()})
+        provider = readonly_tools_for(definition_of(role), roots=[tmp_path], catalog={"db": object()})
         return {tool["name"] for tool in provider.tool_definitions()}
 
     assert CATALOG_QUERY_TOOL in declared("analyst_lead")

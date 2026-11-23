@@ -4,7 +4,7 @@ Each definition must hold exactly today's values. The tests read those values fr
 role classes the graph builds; real turns of each seat through the invariant drivers
 (``tests/invariants/drivers.py``, every seat built as ``run_research`` builds it), which show the
 validators ``turn_end`` calls and the cap key the budget reads; the read-only tool loop production
-gives the lead (``graph.runtime.readonly_tools_for``); and the tools each seat offers its model,
+gives the lead (``units.wiring.readonly_tools_for``); and the tools each seat offers its model,
 recorded from the drivers by ``tests/test_guard_exit.py`` in ``tests/fixtures/report_tool_definitions.json``
 (that test fails when production offers anything else).
 """
@@ -29,10 +29,10 @@ from auto_research.agents.reviewer_tools import REVIEWER_SOURCE
 from auto_research.agents.report_edit import ANALYST_BLOCKS, LIBRARIAN_BLOCKS, REVIEWER_BLOCKS
 from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
 from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
-from auto_research.graph.runtime import readonly_tools_for
 from auto_research.guard.report import REPORT_TOOLS
 from auto_research.schemas import AnalystReport, ReviewerReport, UnitDefinition
 from auto_research.schemas.artifacts import HANDLE_PATTERN
+from auto_research.units.wiring import readonly_tools_for
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.toolkit_contract import toolkits
 from auto_research.units import DefinitionError, definition_json_schema, load_definitions
@@ -127,7 +127,13 @@ REFUSALS = [
     ("analyst_worker", "toolkits", ["other_toolkit"], "unknown name 'other_toolkit'"),
     ("reviewer", "caps.react_loop", "react_loop_absolute_cap", "unknown name 'react_loop_absolute_cap'"),
     ("reviewer", "name", "reviewer2", "differs from the file's stem"),
-    ("reviewer", "reach", {"network": False}, "Extra inputs are not permitted"),
+    ("reviewer", "reach.network", "no", "valid boolean"),
+    ("analyst_lead", "grant", _DROP, "Field required"),
+    ("analyst_lead", "grant.children", [], "at least 1 item"),
+    ("analyst_lead", "grant.children", ["Analyst-Worker"], "should match pattern"),
+    ("reviewer", "grant.max_agents", 0, "greater than or equal to 1"),
+    ("reviewer", "grant.max_depth", "5", "valid integer"),
+    ("reviewer", "grant.spawn", ["analyst_worker"], "Extra inputs are not permitted"),
     ("analyst_lead", "spawn", ["analyst_worker"], "Extra inputs are not permitted"),
     ("analyst_worker", "environments", ["analysis"], "Extra inputs are not permitted"),
     ("librarian_io", "caps", _DROP, "Field required"),
@@ -274,6 +280,9 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     seat = FIXTURE_SEAT[name]
     names = offered[seat]["names"]
     own = set(names) - REPORT_TOOLS - CHANNEL_TOOLS
+    # Step 5: a grant declares the channel's spawn tool, and only a grant.
+    assert ("spawn" in own) == (definition.grant is not None)
+    own -= {"spawn"}
     toolkit_tools = {n for n in own if any(n.startswith(f"{t.name}_") for t in toolkits())}
     assert bool(toolkit_tools) == bool(definition.toolkits)
     assert all(any(n.startswith(f"{t}_") for t in definition.toolkits) for n in toolkit_tools)
@@ -289,7 +298,7 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
 
 
 def test_only_the_lead_queries_the_catalog_and_it_does_with_a_store(definitions, tmp_path):
-    lead = readonly_tools_for("analyst_lead", roots=[tmp_path], catalog={"db": object()})
+    lead = readonly_tools_for(definitions["analyst_lead"], roots=[tmp_path], catalog={"db": object()})
     assert "catalog" in definitions["analyst_lead"].tool_sets
     assert set(TOOL_SETS["catalog"]) <= {d["name"] for d in lead.tool_definitions()}
     assert [n for n, d in definitions.items() if "catalog" in d.tool_sets] == ["analyst_lead"]

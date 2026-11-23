@@ -186,17 +186,19 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
     lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
-    # As `runtime.readonly_tools_for` and `attach_lead_runtime` wire it: each commit becomes a
+    # As `units.wiring.wire_unit` wires it (`readonly_tools_for`): each commit becomes a
     # receipt of the lead's, minted under the unit's store (its turn's tools mint there, C2).
     lead.tools.receipts = store = ReceiptStore(tmp_path / "receipts")
     lead.tools.receipt_source = "analyst_lead"
     lead.receipts = store
     model.store = store
-    if seat:  # the lead as the runtime seats it: its key and the run's store (`attach_lead_runtime`)
+    if seat:  # the lead as the runtime seats it: its key and the run's store (`units.wiring.wire_unit`)
         lead.agent_key, lead.receipts = "analyst_lead", store
     if human is not None:  # the run's channel, as `run_research` seats the team on it
         from auto_research.hitl.router import SeatRouter
 
+        if run_control is not None and monitor is not None and run_control.ledger is None:
+            run_control.bind_ledger(monitor)  # as run_research builds the run's control
         lead.channel = SeatRouter(run_control, human_handler=human, monitor=monitor)
         lead.channel.register(lead.agent_key, lead)
     return lead, model, built, queries, reviews, repo, store

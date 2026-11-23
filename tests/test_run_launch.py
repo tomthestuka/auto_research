@@ -313,25 +313,27 @@ def test_the_live_cells_skip_on_a_store_that_is_not_ready_and_fail_on_anything_e
     assert RUN not in runtime._STORE_RUNS and RUN not in runtime._CONTRACT_RUNS
 
 
-def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
-    """``wire_lead`` issues the lead's own login into the run's keys and hands it to
-    ``attach_lead_runtime`` with production's web source and retrieval (that ``run_research`` wires
-    its lead through it is driven in ``tests/test_role_wiring_seams.py``)."""
+def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(monkeypatch, tmp_path):
+    """``units.wiring.wire_unit`` issues the lead's own login into the run's keys (its definition's
+    ``reach.stores``, against the run's bound stores) and builds its read-only tools with that catalog,
+    production's web source and retrieval (that ``run_research`` wires its lead through it is driven
+    in ``tests/test_role_wiring_seams.py``)."""
 
     from auto_research.agents.react import CATALOG_QUERY_TOOL
     from auto_research.retrieval import SqliteRetrievalBackend
     from auto_research.sources import WebSource
+    from auto_research.units import wiring
 
     class _Login:
         store = "db"
 
     issued: list[tuple] = []
 
-    async def issue(keys, units, monitor):
-        issued.append((keys, tuple(units), tuple(d.name for d in units.values())))
+    async def issue(keys, units, monitor, *, stores):
+        issued.append((keys, tuple(units), tuple(d.name for d in units.values()), stores))
         return {next(iter(units)): _Login()}
 
-    monkeypatch.setattr(runtime, "issue_unit_keys", issue)
+    monkeypatch.setattr(wiring, "issue_unit_keys", issue)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
 
     from auto_research.agents.roles import AnalystLeadAgent
@@ -340,9 +342,10 @@ def test_wire_lead_is_run_researchs_lead_wiring(monkeypatch, tmp_path):
         provider = "anthropic"
         model = "stand-in"
 
-    lead, held = AnalystLeadAgent(model=_NoModel()), object()
-    asyncio.run(runtime.wire_lead(lead, run_id="r1", toolkit_root=tmp_path, keys=held))
-    assert issued == [(held, (runtime.LEAD_KEY,), ("analyst_lead",))]
+    lead, held, bound = AnalystLeadAgent(model=_NoModel()), object(), ("the run's stores",)
+    run = wiring.RunContext(run_id="r1", keys=held, stores=bound)
+    asyncio.run(wiring.wire_unit(lead, runtime.LEAD_KEY, run))
+    assert issued == [(held, (runtime.LEAD_KEY,), ("analyst_lead",), bound)]
     assert lead.agent_key == runtime.LEAD_KEY
     assert isinstance(lead.tools.catalog["db"], _Login)
     assert isinstance(lead.tools.web_source, WebSource)
@@ -361,10 +364,10 @@ _LEAD_SHELLS = {
 _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source", "monitor", "run_control"}
 
 
-def test_every_live_lead_is_wired_by_wire_lead():
+def test_every_live_lead_is_wired_by_wire_unit():
     """Main's ruling (S13a): a live cell that drives a real analyst lead gets exactly run_research's
-    lead wiring, through `graph.runtime.wire_lead`, and restates none of it (no `attach_lead_runtime`,
-    `readonly_tools_for` or `issue_unit_keys` of its own, no seam-owned field set on the lead)."""
+    lead wiring, through `units.wiring.wire_unit`, and restates none of it (no `readonly_tools_for` or
+    `issue_unit_keys` of its own, no seam-owned field set on the lead)."""
     import ast
     from pathlib import Path
 
@@ -384,10 +387,10 @@ def test_every_live_lead_is_wired_by_wire_lead():
                 continue
             seen += 1
             where = f"{path.name}:{fn.name}"
-            if "wire_lead" not in calls:
-                problems.append(f"{where} builds a lead and never calls wire_lead")
+            if "wire_unit" not in calls:
+                problems.append(f"{where} builds a lead and never calls wire_unit")
             problems += [f"{where} calls {name}" for name in
-                         sorted(calls & {"attach_lead_runtime", "readonly_tools_for", "issue_unit_keys"})]
+                         sorted(calls & {"readonly_tools_for", "issue_unit_keys"})]
             for node in ast.walk(fn):
                 targets = node.targets if isinstance(node, ast.Assign) else \
                     [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []

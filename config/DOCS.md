@@ -65,7 +65,9 @@ uninstalled configuration rather than silently falling back here.
   step 1): `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each names its model role,
   prompt file, report type, validators, tool sets, execution, toolkits, coding pipeline and the
   `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
-  and its store role); the unit runs on its `model`, `prompt` and `report` (C3).
+  and its store role; step 5: `network`, true for all four, and `environments`, the worker `all`, the
+  others `[]`), and its `grant` (step 5: the definitions it may spawn; every shipped one names all
+  four); the unit runs on its `model`, `prompt` and `report` (C3).
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
   refuse a definition that does not load. An `AUTO_RESEARCH_CONFIG_DIR` override needs its own
@@ -151,6 +153,11 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.librarian_react_loop_cap` — tool budget (model turns) for the librarian's
   research loop; config 40. Reading is paged (24k characters per page), so a paper read in full
   costs several turns; report authoring and `turn_end` are budget-free.
+- `orchestration.yaml.max_agents` / `max_depth` — the run-wide spawn caps (CLAUDE.md §9.7, ruling
+  2026-11-18; step 5): unit instances one run creates, starting units included (20), and generations
+  below the starting units, which are depth 0 (5). A unit's `grant` may lower either for the spawns it
+  and its descendants make, never raise it. Read by `units.run.Run.from_config` (defaults 20 and 5
+  when absent).
 - `orchestration.yaml.status_react_loop_cap` — cap for the `/status` reporter's ledger
   investigation. Defaults to 6, deliberately tight: a human is waiting on a phone, and the
   ledger it reads runs to thousands of events.
@@ -436,3 +443,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   written under `<DATA_DIR>/runs/<run_id>/seats/` from these templates (`units/seats.py`).
 - 2026-11-22 — Step 3 L1g-a: `orchestration.yaml{,.example}` `toolkits:` comment: one or more toolkits,
   each unit runs the ones its definition names.
+- 2026-11-22 — Step 5 row G1: `orchestration.yaml{,.example}` `max_agents: 20`, `max_depth: 5`; every
+  `units/*.yaml` gains `grant` (all four definitions) and `reach.network` (true), `reach.environments`
+  (the worker `all`, the others `[]`), today's behaviour.

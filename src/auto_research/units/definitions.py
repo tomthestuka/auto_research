@@ -144,6 +144,10 @@ TOOL_SETS: Mapping[str, tuple[str, ...]] = {
     "catalog": (CATALOG_QUERY_TOOL,),
 }
 
+#: The tool sets whose tools reach the network from the orchestrator's process, which no jail holds:
+#: a definition whose reach has no network names none of them.
+NETWORK_TOOL_SETS: frozenset[str] = frozenset({"web", "literature"})
+
 #: The tools ``execution: true`` brings, by the names the model is offered: the builtin shell
 #: server's ``bash_exec`` and ``list_dir`` (served jailed, as ``mcp.builtin.<tool>``), and the
 #: environment tools of the unit's REPL.
@@ -216,7 +220,7 @@ def _toolkit_names() -> frozenset[str]:
 def _store_names() -> frozenset[str] | None:
     """The declared stores' names (``store.config.stores()``, the process's bound block), or ``None``
     when the configuration declares none: a run without stores issues no keys, so a definition's
-    store is then checked by nothing (``graph.runtime.issue_unit_keys``)."""
+    store is then checked by nothing (``units.wiring.issue_unit_keys``)."""
     from auto_research.store.config import stores
 
     try:
@@ -276,11 +280,20 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
             if declared_stores is not None and name not in declared_stores:
                 unknown("reach.stores", name, declared_stores)
         # A store's keys reach only what uses them: the unit's REPLs (execution) and the lead's catalog
-        # query (graph.runtime.issue_unit_keys feeds those two); a store named for anything else would
+        # query (units.wiring.issue_unit_keys feeds those two); a store named for anything else would
         # be issued to nothing, so it is refused rather than ignored.
         if not definition.execution and "catalog" not in definition.tool_sets:
             problems.append("reach.stores: a store's keys are used only by an execution backend "
                             "(execution: true) or the catalog tool set; this definition has neither")
+    if not definition.reach.network:
+        # The jail holds the REPL and shell; the network a tool set or a store reaches stays outside it.
+        fetching = sorted(set(definition.tool_sets) & NETWORK_TOOL_SETS)
+        if fetching:
+            problems.append(f"reach.network: false, so name no tool set that reaches the network "
+                            f"({', '.join(fetching)}), or set network: true")
+        if definition.execution and definition.reach.stores:
+            problems.append("reach.network: false, so name no store (the REPL reaches its store over the "
+                            "network), or set network: true")
     tools = [tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())]
     tools += list(EXECUTION_TOOLS) if definition.execution else []
     tools += list(CODING_PIPELINE_TOOLS) if definition.coding_pipeline else []
@@ -339,7 +352,8 @@ def load_definitions(directory: Path | None = None) -> dict[str, UnitDefinition]
 def check_unit_definitions() -> None:
     """Launch preflight ``unit_definitions``: every definition in the configuration's ``units/`` loads
     and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
-    folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends."""
+    folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends;
+    likewise a grant naming a definition the folder lacks and an environment the run does not define."""
     from auto_research.agents.roles import (
         AnalystLeadAgent,
         AnalystWorkerAgent,
@@ -357,6 +371,19 @@ def check_unit_definitions() -> None:
     # Each role files its report through its own workspace or editor: a definition naming a report
     # of another class would fail at the role's first turn, so it fails here.
     problems = [problem for role in roles if (problem := role.report_problem(definitions[role.definition_name]))]
+    # Step 5: a grant names definitions of this folder, and a named environment is one of the run's
+    # (``units.reach.run_scope``), so a misspelt name fails here instead of narrowing the unit silently.
+    from auto_research.units.reach import run_scope
+
+    scope = run_scope().environments
+    for name, definition in sorted(definitions.items()):
+        if definition.grant is not None:
+            problems += [f"{name}: grant.children: no definition {child!r} in this folder"
+                         for child in definition.grant.children if child not in definitions]
+        if definition.reach.environments != "all":
+            problems += [f"{name}: reach.environments: {env!r} is not an environment of the run "
+                         f"({', '.join(sorted(scope)) or 'none'})"
+                         for env in definition.reach.environments if env not in scope]
     if problems:
         raise DefinitionError(f"{units_dir()}: " + "; ".join(problems))
 
@@ -371,6 +398,7 @@ __all__ = [
     "CODING_PIPELINE_TOOLS",
     "DefinitionError",
     "EXECUTION_TOOLS",
+    "NETWORK_TOOL_SETS",
     "PLACES",
     "REPORTS",
     "ReportKind",

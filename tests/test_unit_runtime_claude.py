@@ -860,7 +860,7 @@ def test_a_seat_moving_the_unit_to_another_runtime_rebuilds_its_note():
     """Re-review item 4: a seat whose model role is on another runtime (or holds other tools) gets a
     prompt with that runtime's note, though its prompt file is the same."""
     from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import _run_on_seat
+    from auto_research.units.wiring import run_on_seat
     from tests.seats import seat, seated
 
     with seated(analyst_worker=seat("anthropic", "claude-sonnet-5"),
@@ -868,7 +868,7 @@ def test_a_seat_moving_the_unit_to_another_runtime_rebuilds_its_note():
         worker = AnalystWorkerAgent()
         before = worker.prompt
         moved = worker.definition.model_copy(update={"model": "reviewer"})
-        _run_on_seat(worker, SimpleNamespace(definition=moved))
+        run_on_seat(worker, SimpleNamespace(definition=moved))
     assert "## Your tools on this runtime" not in before
     assert "## Your tools on this runtime" in worker.prompt and "`Bash`" in worker.prompt
 
@@ -1019,6 +1019,65 @@ def test_the_session_hands_the_cli_its_shell_prefix_bound_in_the_jail(tmp_path):
     runtime, prefix, script, launcher = _run(go())
     assert prefix.parent == runtime._launch and "unset" in script and "ANTHROPIC_API_KEY" in script
     assert f"--ro-bind {prefix.parent.resolve()} {prefix.parent.resolve()}" in launcher
+
+
+def test_a_unit_without_network_gets_a_shell_prefix_that_cuts_it(tmp_path):
+    """Step 5 (G1): the session's prefix follows the unit's ``reach.network``; the shipped worker keeps
+    the network, a worker whose reach has none runs each command in a network namespace of its own."""
+    from pathlib import Path
+
+    async def go(network: bool):
+        async with open_run(tmp_path / str(network)) as run:
+            unit = run.seats["worker"]
+            if not network:
+                # The runtime reads the unit's definition. Set here without its seat file: a seat's
+                # file holding no network beside the worker's wired web tools is refused at the fresh
+                # turn (tests/test_unit_reach.py), and rewiring the tools is not this test's subject.
+                unit.seat = None
+                unit.definition = unit.definition.model_copy(update={
+                    "reach": unit.definition.reach.model_copy(update={"network": False})})
+            sessions = _on_claude(run)
+            await run.turn("worker", run.file_script("worker"))
+            (runtime, _), = sessions
+            return Path(runtime._options.env["CLAUDE_CODE_SHELL_PREFIX"]).read_text()
+
+    assert "unshare" not in _run(go(True))
+    assert "/usr/bin/unshare --user --map-current-user --net -- /bin/bash" in _run(go(False))
+
+
+@pytest.mark.slow
+def test_a_command_through_the_no_network_prefix_in_the_agent_jail_has_no_network(tmp_path):
+    """The prefix as the CLI runs it, inside the unit's agent jail (which keeps the network for the
+    model API): without network the command sees only loopback, writes its files as before, and
+    cannot enter the jail's network namespace again; with network it sees the host's interfaces."""
+    import subprocess
+
+    from auto_research.sandbox import jail
+    from auto_research.units.runtimes.claude_agent_sdk import _shell_prefix
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    own = tmp_path / "own"
+    own.mkdir()
+    listing = "import socket; print(sorted(n for _, n in socket.if_nameindex()))"
+
+    def run(network: bool) -> str:
+        folder = tmp_path / f"launch-{network}"
+        folder.mkdir()
+        (tmp_path / f"t{network}").mkdir()
+        prefix = _shell_prefix(folder, SimpleNamespace(key_env=None), network=network)
+        policy = jail.unit_policy(kind="agent", read=(str(folder),), write=(str(own),), tmp=tmp_path / f"t{network}",
+                                  home=tmp_path / f"h{network}", label="prefix")
+        line = (f"python3 -c '{listing}'; echo w > {own}/f{network} && cat {own}/f{network}; "
+                "nsenter --net=/proc/1/ns/net -- true 2>/dev/null; echo setns=$?")
+        argv, env = jail.command(policy, [str(prefix), line], env={"PATH": "/usr/bin:/bin"})
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    sealed, open_ = run(False), run(True)
+    assert sealed.splitlines()[:2] == ["['lo']", "w"] and "setns=0" not in sealed
+    assert open_.splitlines()[0] != "['lo']" and "w" in open_.splitlines()
 
 
 def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up():
@@ -1387,13 +1446,12 @@ def test_a_paged_reads_page_images_are_figures_of_its_result_counted_by_media_pr
                                           "outputDir": inside, "count": 2}}
 
     async def go():
-        from auto_research.sandbox.jail import private_tmp
-        from auto_research.sandbox.workspace import agent_dir
+        from auto_research.units.runtimes import session_home
 
         async with open_run(tmp_path) as run:
             worker = run.seats["worker"]
             # The session's home on the host, as ``units.runtimes.agent_jail`` makes it.
-            homes.append(private_tmp("agent-home", agent_dir(worker.monitor.run_id, worker.agent_key)))
+            homes.append(session_home(worker.monitor.run_id, worker.agent_key))
             sessions = _on_claude(run, native=read)
             original = ClaudeAgentRuntime._emit
 

@@ -173,6 +173,15 @@ class DrivenTurn(TurnRun):
         #: back, then the texts shown since; placed when the next request arrives or the turn ends.
         self._calls: list[Any] = []
         self._results: dict[str, ToolResultPart] = {}
+        #: The grace countdown the door added to the counted request's results (its batch's
+        #: ``results_end`` suffix: the door's lines hold each result without it).
+        self._calls_suffix = ""
+        #: Batches placed in the shadow transcript whose ledger record is owed (:meth:`_record_placed`):
+        #: ``(the batch, the call ids no line records yet, the suffix)``.
+        self._placed: list[tuple[list[ToolResultPart], set[str], str]] = []
+        #: Call ids of the counted request whose result a line with a history part records (the
+        #: door's lines; the runtime's own results the turn placed).
+        self._lined: set[str] = set()
         self._users: list[ModelMessage] = []
         #: Calls of requests made after the acceptance: no place in the shadow transcript.
         self._dropped: set[str] = set()
@@ -207,6 +216,8 @@ class DrivenTurn(TurnRun):
             (c for c in open_calls if c.name == name and call_id not in self._known_ids()), None)
         if call is None:
             return
+        if call.id == call_id:
+            self._lined.add(call.id)  # the door's line records it (an id the door minted does not)
         self._results[call.id] = ToolResultPart(
             tool_call_id=call.id, name=name, content=outcome.text, is_error=outcome.is_error,
             figures=list(outcome.figures), documents=list(outcome.documents), receipt=receipt)
@@ -337,6 +348,10 @@ class DrivenTurn(TurnRun):
             # The turn's end is decided whatever ended it (a cancel too): the door refuses every
             # call from now on, and the runtime is stopped. The shadow transcript is completed.
             self._flush()
+            try:
+                await self._record_placed()
+            except Exception as late:  # noqa: BLE001 — the turn's own failure is the one raised
+                _note_ledger_error(exc, late)
             if not self._closed:
                 self._decided("stopped" if isinstance(exc, asyncio.CancelledError) else "failed")
             try:
@@ -447,6 +462,7 @@ class DrivenTurn(TurnRun):
                 await self._door_check()
                 if self._observe_acceptance():
                     self._flush()
+                    await self._record_placed()
                     self._handback()
                     await self._filed()
                     break
@@ -474,6 +490,7 @@ class DrivenTurn(TurnRun):
                     self._in_flight = False
         await self._door_check()
         self._flush()
+        await self._record_placed()
         if not self._observe_acceptance():
             self._decided("unfiled")  # a call arriving after this end is refused
             self._handback()
@@ -509,6 +526,7 @@ class DrivenTurn(TurnRun):
         # The loop's countdown for this request: computed before it spends (``Budget.remaining``).
         self._suffix = self._grace_suffix()
         self._flush()
+        await self._record_placed()
         ctx.tools = snapshot
         # The tools the agent held for this request: the door's (less what the runtime omits) and
         # the runtime's own (its ``definitions``, for the record).
@@ -516,7 +534,7 @@ class DrivenTurn(TurnRun):
         definitions = [d for d in snapshot.definitions() if d["name"] not in omitted] + list(
             getattr(self.runtime, "definitions", ()))
         ctx.messages.append(response)
-        self._calls = list(response.tool_calls)
+        self._calls, self._calls_suffix, self._lined = list(response.tool_calls), self._suffix, set()
         self._issued.update(call.id for call in self._calls)
         self._last_response = response
         await self.host.model_turn(response, ctx.iteration, in_history=True,
@@ -561,13 +579,21 @@ class DrivenTurn(TurnRun):
 
     async def _native_result(self, event: ToolResult) -> None:
         """A result of the runtime's own tool: logged; into the shadow transcript unless its request
-        came after the acceptance."""
+        came after the acceptance. One that answers a call of the counted request carries the
+        history part its place in the shadow transcript needs (step 5 R2e: the ledger's rebuild
+        equals it, and a run that stops mid-batch has it on the record)."""
+        placed = event.call_id not in self._dropped and any(c.id == event.call_id for c in self._calls) \
+            and event.call_id not in self._results
         await self._record(
             RUNTIME_TOOL_RESULT_EVENT, 7,
             f"{self.host.label} runtime tool {event.name} {'failed' if event.is_error else 'returned'}",
             {"iteration": self.ctx.iteration, "tool": event.name, "tool_call_id": event.call_id,
-             "is_error": event.is_error, "chars": len(event.text), "text": event.text},
+             "is_error": event.is_error, "chars": len(event.text), "text": event.text,
+             **(self.host.part("tool_result", figures=list(event.figures), documents=list(event.documents))
+                if placed else {})},
         )
+        if placed:
+            self._lined.add(event.call_id)
         check = self._check_for(event.call_id)
         if event.call_id in self._dropped:
             if not check.done():
@@ -624,6 +650,7 @@ class DrivenTurn(TurnRun):
             return False
         answered = [call.id for call in self._calls]  # the counted request's calls, before the flush
         self._flush()
+        await self._record_placed()
         definitions, due = self._due()
         own = int(getattr(self.runtime, "own_compactions", 0) or 0)
         if own > self._own_compactions:
@@ -647,6 +674,7 @@ class DrivenTurn(TurnRun):
             await self._interrupt()
             stopped = await self._to_stop()
             self._flush()
+            await self._record_placed()
             await compact_turn(host if stopped else dataclasses.replace(host, fork=None),
                                self.action, ctx.turn_id, ctx.messages, ctx.session,
                                definitions=definitions, due=due)
@@ -846,16 +874,44 @@ class DrivenTurn(TurnRun):
     def _flush(self) -> None:
         """Place the shadow transcript's tail: the counted request's results in call order (a call
         that never returned answered as not run, so no call is left without a result), then the
-        texts shown since."""
+        texts shown since. The batch's ledger record is owed (:meth:`_record_placed`)."""
         if self._calls:
-            self.ctx.messages.append(ToolResultMessage(results=[
-                self._results.get(call.id) or ToolResultPart(
-                    tool_call_id=call.id, name=call.name, is_error=True,
-                    content=NOT_RETURNED.format(name=call.name))
-                for call in self._calls]))
-            self._calls, self._results = [], {}
+            batch = [self._results.get(call.id) or ToolResultPart(
+                tool_call_id=call.id, name=call.name, is_error=True,
+                content=NOT_RETURNED.format(name=call.name))
+                for call in self._calls]
+            self.ctx.messages.append(ToolResultMessage(results=batch))
+            self._placed.append((batch, {p.tool_call_id for p in batch} - self._lined, self._calls_suffix))
+            self._calls, self._results, self._lined = [], {}, set()
         self.ctx.messages.extend(self._users)
         self._users = []
+
+    async def _record_placed(self) -> None:
+        """Record each batch :meth:`_flush` placed, as our loop records one (step 5 R2e: the
+        conversation rebuilt from the ledger equals the shadow transcript): a ``tool_result`` line
+        with its history part for each result no line records yet (a call that never returned, a
+        result under an id the door minted), then the batch's ``tools`` line closing it
+        (``results_end``, with the countdown the door added to its results; a rebuild adds it to
+        the runtime's own results too, which the agent read without it)."""
+        placed, self._placed = self._placed, []
+        for batch, unlined, suffix in placed:
+            for part in batch:
+                if part.tool_call_id not in unlined:
+                    continue
+                await self._record(
+                    "tool_result", 7, f"{self.host.label} tool {part.name} "
+                    f"{'failed' if part.is_error else 'returned'} (placed by the turn)",
+                    {"iteration": self.ctx.iteration, "tool": part.name, "tool_call_id": part.tool_call_id,
+                     "is_error": part.is_error, "chars": len(part.content), "text": part.content,
+                     "placed": True, **self.host.part("tool_result", figures=list(part.figures),
+                                                       documents=list(part.documents))})
+            await self._record(
+                "tools", 7, f"{self.host.label} placed {len(batch)} tool result(s) (iteration "
+                f"{self.ctx.iteration})",
+                {"iteration": self.ctx.iteration, "cap": self.budget.cap,
+                 "budget_used": self.ctx.budget_used,
+                 "calls": [{"name": p.name, "is_error": p.is_error, "chars": len(p.content)} for p in batch],
+                 **self.host.part("results_end", suffix=suffix)})
 
     def _handback(self) -> None:
         """E13: a shown text no request read before the acceptance (or at all, for an unfiled turn)

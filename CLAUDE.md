@@ -30,8 +30,8 @@ execution backend and environments; whether it may spawn a unit or the coding pi
 **definitions**. The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
 door carries every call into our tools (the input validator on the way in, `turn_end`'s validator on the way out), a
 driver owns its lifecycle; the agent inside is any runtime (`auto_research`, `claude-agent-sdk`, `openai-codex`).
-**The motive is this repository's own needs, not a public SDK or framework** (rulings 2026-10-06, 2026-11-22,
-[§9.1](#91-scope-and-what-was-decided-against)). [§9](#9-phase-3--generalize-the-mta-unit-the-active-phase) is the
+**An MTA unit is any agent harness plus the MTA membrane, usable under any orchestrator, its mechanisms kept as
+decoupled as possible** (ruling 2026-11-22, retiring the 2026-10-06 scope; [§9.1](#91-scope)). [§9](#9-phase-3--generalize-the-mta-unit-the-active-phase) is the
 spec; [§12](#12-deferred-beyond-phase-3-do-not-build-now--leave-stubs) is parked and not built now.
 
 **Minimal** means the fewest modules, functions and lines that satisfy the interface: no knobs, layers, retries, caching
@@ -267,7 +267,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 
 ## 8. The system as it stands
 
-After Phase 3 step 3; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
+After Phase 3 step 5; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off); `observability` (LangSmith, cost
@@ -290,20 +290,39 @@ before any model call).
   passes one `Door` per turn (nothing after an accepted `turn_end`, a `turn_end` refused while another call runs, the
   call's record on its ledger line under the runtime's call id, the channel rules, the harness's answers), served
   in-process (`DoorHook`), as the claude-agent-sdk's in-process MCP server, or as Streamable-HTTP MCP behind a bearer
-  token (openai-codex); results' media pass the sanitiser and the adapters' media checks.
+  token (openai-codex); results' media pass the sanitiser and the adapters' media checks. Step 5: the channel's `spawn`
+for a granted unit, the inbox on the ledger, and the door's replay of a stopped turn (calls in flight answered as
+interrupted, versioned report drafts restored).
 - `units/` — `Unit` (definition + harness + guard) and the loader; the four role classes are thin subclasses holding
   their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
   names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
   (toolkit tools in its backend; `tool_request`), lead (its report is its decision; `author_chain`, one brief per link).
   Step 3 adds the driver (`units/runtime.py`: `LoopDriver`, `SessionDriver`), the SDK adapters (`units/runtimes/`) and
-  the seat files (`units/seats.py`).
+  the seat files (`units/seats.py`). Step 5 adds: `units/wiring.py` `wire_unit(unit, instance, RunContext)`, which wires
+  any definition from its fields (identity, store logins, an executing unit's shell, registry and REPL, opener,
+  read-only tools, the channel; the pipeline's `wire_seats` is one client; nothing under `units/`, `guard/`, `harness/`
+  imports `graph` or `consensus`, pinned by a test); `units/run.py` `Run` (caps, the run's scope, one flat instance
+  table, `teardown_order`); `units/spawn.py` `Spawner` (kind A, §9.7); `Unit.run_brief` (any definition starts from a
+  brief); keyed turns (`unit.turn.start/end/result`: a re-issued key is answered from the record); every process of a
+  unit started at its first turn (lazy start).
 
 **Run path and consensus.** `run_research` and the oracle's drivers call the same production functions (C3):
-`check_seat_topology`, `prepare_run_environments`, `wire_seats` → `RunSeats` (each `attach_*_runtime` binds its definition),
-`start_seat_backends`, `default_consensus`, `command_context`, `take_stop`, `end_run`, the graph's
+`check_seat_topology`, `prepare_run_environments`, `wire_seats` → `RunSeats` (each seat wired by `units.wiring.wire_unit`),
+`default_consensus`, `command_context`, `take_stop`, `end_run`, the graph's
 `review_arguments`/`literature_arguments`, the debate's `lead_cycle`/`revision_task`/`author_budget`,
 `SeatRouter.deliver_reply`. `DebateToConverge`: peers' reports and figures each round, the lead judges, cap 3 rounds, a
 commit reloads the registry and reruns the workers.
+
+**Spawning and resume** (step 5, §9.7). A unit whose definition holds a grant declares `spawn(definition, brief)`
+(every shipped definition grants all four); a child's reach, network and environments lie within the run's scope,
+`max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
+failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
+down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** LangGraph runs
+without a checkpointer; each mechanism records and replays its own lines per instance (node lines `orch.node.*` and
+the state fold in `graph/position.py`; `unit.turn.*`; the door's calls in flight and report versions; the inbox; the
+spawn registry; SDK `session.*`); one resume sequence in `run_research`, started from the shell (`--run-id <id> --resume`,
+no question: the launch's recorded one), refuses a live, finished or old-format run, then restores and continues mid-turn. An agent crash is that
+agent's recorded failure, a run incident stops the run.
 
 **Coding pipeline.** `ToolSpec` brief → author harness (`claude-agent-sdk`/`openai-codex`) in an isolated worktree, beside the lead
 on the channel (the coder runs the pipeline's tests and regression jobs, with their return checks, on its tree through
@@ -318,7 +337,7 @@ records and a final sweep failing any write outside a call. A fault outside the 
 to pass costs no submission (up to three).
 
 **Sandbox and reach.** Each unit's reach (place names resolved per instance; `agent_fs_readonly` is the `software`
-place); every in-process read for a unit (`read_file`, `list_dir`, input hashing, product reachability) is answered
+place; `network` and `environments` on the definition since step 5); every in-process read for a unit (`read_file`, `list_dir`, input hashing, product reachability) is answered
 inside its jail by its opener (L1d; `PathGuard` and `agent_fs_allow` retired); a `bwrap` jail **on unconditionally**
 (ruling 2026-11-09) for the REPL, shell, author harnesses, environment builds and the network-denied CI run; `.git`
 read-only for the coder; an SDK process (an author harness or an SDK unit, §9.2) keeps only its pass-list
@@ -342,7 +361,8 @@ newest verified, unflagged product of a declared toolkit's tool on its authoring
 `ar_human`; the lead reads the catalog via `catalog_query` (navigation).
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
-checklist), `/steer`, `/status`, the first two answered at once; checkpointer resume. The reviewer writes plain text;
+checklist), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
+The reviewer writes plain text;
 `report/render.py` is the only LaTeX author; `report.html` carries each number's chain, its reproduce code running the
 toolkit at the result's commit; one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
 notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench` (seeded-defect catch rate),
@@ -351,24 +371,22 @@ notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench`
 
 ## 9. Phase 3 — generalize the MTA unit (the active phase)
 
-### 9.1 Scope, and what was decided against
+### 9.1 Scope
 
-**In scope:** one unit, configured per instance; the four roles as definitions. It buys: any unit may have an execution
-backend; each unit its own toolkit (a literature toolkit becomes expressible); the jail per unit through one launcher;
-the coding pipeline grantable to any unit; a new role costs a definition, not a class.
+**An MTA unit = any agent harness (steps 1, 2) + the MTA membrane (step 3)** (user ruling 2026-11-22, retiring the
+2026-10-06 "decided against" list): the unit is usable under any orchestrator, ours or another (a LangGraph graph of
+someone else's), and its mechanisms (harness, driver, door, channel, spawn registry, orchestration) are kept as
+decoupled as possible: each owns its state and its replay, sharing only the instance id. One unit, configured per
+instance; the four roles as definitions; a new role costs a definition, not a class.
 
-**Decided against (ruling 2026-10-06):** a public agent SDK, a third package, an API shaped after another vendor's SDK,
-adapters into other frameworks, a cross-framework conformance suite. Investigation (2026-09-27 → 10-06,
-`tmp_landscape_071526.md` §7b): an SDK's commodity part (loop, providers, sandbox, subagents, hooks) ships in every
-vendor framework; small-team frameworks rarely survive; every primitive is anticipated (receipts and exit gating: ECT,
-NabaOS, data-to-paper; taint: CaMeL, FIDES, TaintDroid; scoped citation: object capabilities, Agent Zero Memory;
-every-edge validation: EnviSmart, Pydantic AI). What survives: the **composition**, the **producer-class evidence rule**
-(what a unit read is navigation; only what a registered tool produced grounds a number) and **self-laundering** as a
-named failure class. Describe the system in those terms, never as "the first" of anything; reopen only with a new reason.
+**Positioning** (investigation 2026-09-27 → 10-06, `tmp_landscape_071526.md` §7b): every primitive is anticipated
+(receipts and exit gating: ECT, NabaOS, data-to-paper; taint: CaMeL, FIDES, TaintDroid; scoped citation: object
+capabilities, Agent Zero Memory; every-edge validation: EnviSmart, Pydantic AI). What survives: the **composition**, the
+**producer-class evidence rule** (what a unit read is navigation; only what a registered tool produced grounds a number)
+and **self-laundering** as a named failure class. Describe the system in those terms, never as "the first" of anything.
 
-**Superseded in part (ruling 2026-11-22):** "adapters into other frameworks" is lifted for agent runtimes. The unit runs
-on `auto_research` (our harness), `claude-agent-sdk` or `openai-codex`, named by package, chosen per model member; inside
-this repository only (still no public SDK, third package or conformance suite). The two callers (§3): worker,
+**Runtimes (ruling 2026-11-22):** the unit runs
+on `auto_research` (our harness), `claude-agent-sdk` or `openai-codex`, named by package, chosen per model member. The two callers (§3): worker,
 librarian and reviewer (the lead last) run on both SDKs in the live blue and red cells, through a harness selector.
 **Tool mapping:** a runtime's established basic tools (read, web, shell; no edit tool on either SDK, ruling 2026-11-22) are used as they are, their calls logged
 into `monitor.jsonl` like the coder's (reads, minting nothing); we provide only what is ours (report tools, `turn_end`,
@@ -414,7 +432,7 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
 
 - **The definition** (`config/units/<name>.yaml`, §9.4) configures all four: source, model (whose member names the
   runtime), prompt (replacing the runtime's own system prompt), report, validators, tool sets, execution, toolkits,
-  coding pipeline, caps; spawn grants at step 5.
+  coding pipeline, caps, spawn grants (step 5).
 - **`auto_research` goes through the same door:** the guard leaves the harness's hooks and sits behind the door, so one
   oracle (`tests/invariants`) judges every runtime by its output; the harness stays guard-free (§8).
 - **As built (step 3, 2026-11-22):** every unit's calls pass its door (`guard/server.py`; our loop through `DoorHook`,
@@ -450,6 +468,24 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
     (the held results handed back and recorded, then the interrupt, then the fork).
   - A unit member's (provider, runtime) pairing is checked at launch as the coder's is; a documented endpoint needs
     `base_url`; a unit granted the coding pipeline runs on `auto_research` until step 6.
+  - **Sessions after a process death** (step 5 R2e; probe P12; ruling 2026-11-23): each session is on
+    the ledger (`session.open {turn, runtime, session_id, home, reason, tools_sha256}` once its id is
+    known: Claude's id is ours, recorded before its CLI starts; Codex's thread id right after
+    `thread/start`; `session.closed`; `session.reseed {reason}`). Its home is kept in the run folder
+    (`<run>/.sessions/<instance>`, in no unit's write place, read-only to a reach reading `run` or
+    `runs`) and pruned at each process start to the session records (Claude's transcripts, Codex's
+    rollouts), so nothing else an agent wrote there reaches its next process. A turn the run stopped in,
+    and a kept turn a text resumes in a new process, go on in their recorded session: Claude
+    `resume=<id>` (the CLI answers a dangling call itself); Codex a new thread started with raw events
+    carrying the old rollout's items and our interrupted answers (Codex 0.171 takes raw events only
+    on `thread/start`; a `thread/resume`d thread would frame every request late). The dead process's
+    requests are booked from the transcript or rollout, past what the session's last line says it
+    booked. The reopened session holds exactly the ledger's conversation: a request the ledger never
+    recorded is cut and every call carries the ledger's answer (Claude: its transcript's tail
+    rewritten; Codex: the carried items cut). A session that cannot be reopened (record gone, refused,
+    a kept turn whose resume died, a changed tool list) restarts from the ledger's rebuild of the
+    turn, recorded `session.reseed`; never a silent fresh start. Our compaction's trigger reads the
+    rebuilt context before the first request after a restart.
 
 ```
                  task (input: receipt)    nudges    peer reports (+ receipt closure)
@@ -488,13 +524,18 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
    at a recorded commit (built step 2, run-wide); a pipeline `commit`; a paper by attribution with a locator; the task
    (cite-only). Every harness return is navigation.
 4. **Texts are not evidence:** channel messages and a human's text mint no receipt and widen no citable scope.
-5. **Reach is monotone down the tree:** a child's filesystem reach, network, environments, spawn rights and budgets are
-   a subset of its parent's; asking for more is refused at spawn (step 5).
+5. **Reach is bounded by the run** (ruling 2026-11-22, replacing "monotone down the tree"): every spawned unit's
+   filesystem reach, network and environments lie within the run's global scope (the places configured for the run, its
+   toolkits' environments, network as the run allows); spawn rights come from the unit's own definition's grant, within its parent's grant (frozen cell; moot while every
+   definition grants every definition); the
+   agent count and depth are run-wide caps; asking for more is refused at spawn (step 5).
 6. **Commit ⇔ gate ∧ decorrelated review**, one tool per commit, on a branch; no concept of master.
 7. **No write outside declared roots:** none into `auto_research`, none into a toolkit except through the pipeline's
    worktree, none into the human's conda environments or package cache.
 8. **Contained failure.** A tool or provider exception becomes an `is_error` result or that unit's honest failure, never
-   a dead run (F6/F15/E2); `ReactBudgetExhausted` is never caught. A fault of the harness itself (our code: the receipt
+   a dead run (F6/F15/E2); `ReactBudgetExhausted` is never caught inside the loop (no composed artifact); at the
+   unit's boundary it is that unit's recorded failure (a spawned unit's goes to its parent; a starting unit keeps the
+   graph's rules, a resumed exhaustion still ending the run; step 5, ruling 2026-11-23 two failure scopes). A fault of the harness itself (our code: the receipt
    store, the loop, a hook, a provider class) ends the unit's turn as its recorded failure (`HarnessFault`), never an
    `is_error` the model reads, and its parent is messaged (ruling 2026-11-18: "a harness failure kills the agent, with
    a message to its parent agent"; built step 1). A fault after the guard accepted `turn_end` is recorded with the guard's
@@ -533,9 +574,10 @@ field exists only where two roles differ, plus identity.**
 | `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
 | `coding_pipeline` | the toolkit its coding pipeline authors into (`str \| None`, kind B's target; ruling 2026-11-22); only the lead's seat may hold it until step 6 | lead `research_toolkit` |
 | `caps.react_loop` | an `orchestration.yaml` key, read by production's reader (one source) | librarian `librarian_react_loop_cap`, others `react_loop_cap` |
-| `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a) | reviewer and lead read `[run, papers, toolkits]`, worker `[runs, software]` and writes `[own]`, librarian nothing; lead `{db: reader}`, worker `{db: producer}` |
+| `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a); `network` (bool: off jails the unit's REPL and shell without network) and `environments` (`all` or names; `[]` = the default only; needs `execution`) (step 5, G1) | reviewer and lead read `[run, papers, toolkits]`, worker `[runs, software]` and writes `[own]`, librarian nothing; lead `{db: reader}`, worker `{db: producer}`; network on everywhere; environments worker `all`, others `[]` |
+| `grant` | `Grant(children, max_agents?, max_depth?)`: the definitions the unit may spawn; caps only lower the run's (step 5, G1) | every definition grants all four (any to any, ruling 2026-11-22) |
 
-Spawn grants and per-unit environments are refused today (step 5); a reach's network and environments come at step 5.
+Grants, a reach's network and environments are definition fields since step 5 (G1); the spawn tool that uses a grant is S1.
 Preflight's `reach_excludes_repo` refuses a reach that is, holds or lies inside this repository. Preflight's `unit_definitions` item and
 every seat's wiring (`graph.runtime.bind_definition`) load the definitions, so a bad one fails at launch naming file and
 field; preflight also refuses a report kind the role class cannot file.
@@ -552,13 +594,11 @@ state under the data dir).
   written); the seats' wiring (`wire_seats`) then writes each file and the run's seat record (`<ledger_dir>/seats.json`,
   each file's SHA-256, mirrored on the ledger as `unit.seat`). Every seat runs from its own file, so one worker can hold
   another toolkit.
-- **During the run** a seat's file changes only through the runtime: its parent agent's grant tool, or the human's
-  control command for a starting seat (step 5). Each write is validated by the same schema, refused when it grants more
-  than the parent holds (§9.3.5), and hashed into the record and the ledger; a resume takes no edits, reads the files
-  against the record and refuses a missing or changed one.
-- **A seat verifies its file at each fresh turn** against the recorded hash; step 5 supplies the writer and the
-  re-wiring, so a change then takes effect at its next fresh turn (declarations never shrink mid-conversation). No
-  runtime process has `config/` in reach.
+- **A seat's file is written once** (ruling 2026-11-23, dropping mid-run edits as unlikely): at launch, or at spawn for
+  a child (`units.seats.add_seat`, validated by the same schema, within the run's scope (§9.3.5), hashed into the
+  record and the ledger); a different configuration means a new unit (spawn one). A seat verifies its file at each
+  fresh turn against the recorded hash; a resume takes no edits and refuses a missing or changed file. No runtime
+  process has `config/` in reach.
 
 ### 9.5 Toolkits per unit
 
@@ -649,7 +689,7 @@ state under the data dir).
 - **On/off by grant:** without a grant a unit declares no spawn tool; declarations never shrink mid-conversation; a
   child spawns only if its own definition grants it. **No general-purpose child** (ruling 2026-11-18): a grant names
   definitions, a spawn instantiates one of them with that definition's scope, a spawn naming anything else is refused.
-  Run-wide caps (ruling 2026-11-18; built at step 5, not yet in `orchestration.yaml`): `max_agents: 20` (every instance
+  Run-wide caps (ruling 2026-11-18; in `orchestration.yaml`, kept by `units.Run`, step 5 G1): `max_agents: 20` (every instance
   created, starting and finished included), `max_depth: 5` (generations from the starting units, depth 0); a grant may
   lower them, never raise them; a spawn past either cap is refused.
 - **Instance identity** (ruling 2026-11-18): every ledger event names its unit instance, its definition, its parent
@@ -660,8 +700,54 @@ state under the data dir).
   was stopped"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
   name (depth 0), a spawned one `<parent>/<call>`; a monitor over an existing ledger rebuilds its instances. The event
   classes not yet stamped are tracked in §13.
-- **Kind A — a child unit:** its filed report reaches the parent's inbox with its receipt closure, which enters the
-  parent's citable scope; `wait_for_reply` lets time pass; `message` resumes a finished child on its kept conversation.
+- **Grants today** (ruling 2026-11-22): any unit may spawn any unit (every shipped definition grants every definition);
+  the total agent count is the only spawn cap besides depth (no concurrency or spend cap).
+- **Kind A — a child unit:** a spawn returns at once with the child's instance name (ruling 2026-11-22); the child's
+  filed report reaches the parent's inbox with its receipt closure, which enters the parent's citable scope;
+  `wait_for_reply` lets time pass; `message` resumes a finished child on its kept conversation. **Children live for the
+  run** (ruling 2026-11-22): peers message them out of turn, so a parent's turn ending or failing stops no child;
+  teardown is at run end or `/stop`, leaf to root **by the runtime's topology** (ruling 2026-11-23): one order,
+  `units.run.Run.teardown_order()` (the instance table's parent pointers); at `/stop`, a channel failure, the run's end
+  and a setup failure the spawn door shuts first, then every child, its turn and its processes, ends before its parent,
+  the starting units last. **Built (S1):** `spawn(definition, brief)` in the quick channel of a granted unit
+  (`units/spawn.py` `Spawner`): the child's seat file, wiring (`wire_unit`, in the child's own run task) and `unit.spawn`
+  are the runtime's; its turn starts from the brief through `Unit.run_brief`; its filed report or recorded failure
+  reaches the parent's inbox (kind `report`), and the parent may cite what the report cites once shown it; `list_peers`
+  lists a unit's children; a spawned instance mints under its own source (`<source>-<k>`, never one already in the
+  run's receipt store); a child's seat holds no coding pipeline until step 6; an interrupted `spawn` is answered from
+  the ledger with what was done.
+- **Resume** (rulings 2026-11-22, step 5): the run's ledger is its checkpoint (no checkpoint wheel; LangGraph's
+  checkpointer retired, not backwards compatible: runs from before are not resumable). The run keeps one flat instance
+  table (parent = a pointer, never an owner); each mechanism replays only its own events per instance, so nothing is
+  re-spawned recursively. A run that died mid-turn resumes its units mid-turn, a call in flight answered as interrupted
+  by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
+  children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
+  always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
+  **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
+  once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
+  `result.json`): the run's recorded process still alive (before anything is written), an old-format ledger, a finished
+  run, a launch mismatch, a ledger holding what only a started run writes but no `run.start`. Then: the launch → the
+  graph seats wired → the spawn registry (children wired dormant) → every instance's turns (`Unit.restore`) and the
+  graph's position → the inboxes and unanswered questions to the human (before any child's report is re-put, so a put
+  recorded before the crash is delivered once) → `run.resume` → the start → the graph at the node it stopped in. At the
+  start children's turns go on; a kept-turn resume the run stopped in goes on in its own turn id, its senders waiting
+  again; idle seats a text wakes are resumed; a seat stopped in a keyed turn is held busy until its caller re-issues the
+  key, so a text waits for that turn. The door's replay (calls in flight answered, drafts) runs where each stopped turn
+  goes on. The detached client re-launches a stopped run under `resume=True` (checkpoint: §9.10 row 5).
+- **Two failure scopes, by blast radius** (ruling 2026-11-23; the Linux analogy: a user's process dies vs a kernel
+  panic): an **agent crash** (its harness fault, its model call or tool failing for it alone) ends that agent as a
+  recorded failure, never salvaged; its parent is told and re-spawns if it wants (a re-login). A **run incident**
+  (anything that hits every agent: the runtime itself, the host, a shared account's key or credit) stops the run; a
+  shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a coding
+  session in flight at an incident is reset to its base (patch saved, link closed as interrupted) until step 6; every
+  unit starts its processes lazily at its first turn (built R2g: the shell in a host task of its own and
+  the REPL inside the turn, a start failure being the turn's recorded end and permanent for that unit; a shell's
+  tools listed by a launch probe of each toolkit's real server, preflight `shell_server`). **Spawn restore (built
+  R2g):** the registry replays its own lines (`unit.spawn`, `spawn.failed`, `spawn.task` with its source,
+  `spawn.report`) into the instance table as recorded; a briefed child is wired again dormant from its seat file;
+  an unreported child's turn is re-issued under its `brief` key and its report reaches the parent once; a child
+  opened but never briefed, or whose brief no longer reads back, is told to its parent as failed; a parent's
+  received citable scope is rebuilt from the reports it was shown.
 - **Kind B — the coding pipeline:** author harness + gate + decorrelated co-lead + `approve_edit`. It holds **two
   pointers** (ruling 2026-11-22): its **parent**, the unit instance that spawned it, and its **target**, the toolkit it
   works on, named by the grant (`coding_pipeline: <toolkit>`), not inferred from the parent's own `toolkits:` (the lead
@@ -681,7 +767,7 @@ state under the data dir).
 - **A report is the document on an edge** (ruling 2026-11-04): a turn holds one result report and one brief per
   outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type has its validator;
   `turn_end` validates every report, then locks them all. A live brief locks at its consumption milestone and at
-  `turn_end`; every consumer records the version read. Built for the `ToolSpec`; the other briefs move at step 5.
+  `turn_end`; every consumer records the version read. Built for the `ToolSpec`; the other briefs move later (not in step 5).
 - **Validators are named on the definition** (step 1): `worker_report_problems`, `lead_turn_problems`,
   `reviewer_turn_problems` (render and compile), `librarian_turn_problems`, `turn_brief_problems`; problems return
   to the loop as an `is_error`; no validator accepts what a built-in check refused.
@@ -690,7 +776,7 @@ state under the data dir).
 
 | Special case | Phase 3 | State |
 |---|---|---|
-| four role classes + `attach_*_runtime` | one `Unit` + four definitions | **built** (step 1) |
+| four role classes + `attach_*_runtime` | one `Unit` + four definitions | **built** (step 1; one `wire_unit` for every definition, step 5 W1) |
 | per-role `*_turn_problems` | validators named on a definition | **built** (step 1) |
 | input checks in `SandboxToolProvider` and the media guard | the unit's input validator | **built** (step 1: `guard/`, the sanitiser) |
 | the three tool providers | tool sets composed per definition | step 1 configures them per definition; composition deferred (the door serves today's providers, configured per definition) |
@@ -698,6 +784,9 @@ state under the data dir).
 | global allow-list; `PersistentSandbox` for workers only | reach and execution per unit, one launcher | **built** (step 3, L1a–L1d: reach, launcher, per-unit processes, opener and readers); `PathGuard` and `agent_fs_allow` retired |
 | the guard on our loop's hooks; one runtime | the guard behind one door, a driver outside the agent; three runtimes | **built** (step 3: door, driver, claude-agent-sdk, openai-codex) |
 | one human analysis environment (F18) | toolkit-defined, pipeline-built, per call, fingerprinted | **done** (step 4) |
+| role-shaped wiring (`attach_*_runtime`) and a role-name parent map | `wire_unit` from a definition; a spawned unit's parent its instance's pointer | **built** (step 5 W1, S1; starting units still reach their parent by the graph's routes until 6a) |
+| LangGraph's checkpointer | the ledger as the run's checkpoint, each mechanism replaying its own lines | **built** (step 5 R2a–R2h) |
+| processes started at launch (`start_seat_backends`) | every unit's processes started at its first turn | **built** (step 5 R2g) |
 | `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | step 6 |
 
 ### 9.10 Build order (Phase 3)
@@ -714,8 +803,9 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 3 | Done (2026-11-22; live grid: every cell passes on both SDKs, `logs/dev/lv/`) | **The membrane** (§9.2; rulings 2026-11-09, 2026-11-22). **Reach:** one bwrap jail per unit holds all its file access, in-process `read_file`, `list_dir` and input hashing included; **`PathGuard` retires** (ruling 2026-11-18); each definition declares its reach (filesystem, network, environments, store roles), enforced by jail or store; per-unit model keys; one launcher. **Door:** the guard behind one tool server (MCP for an SDK, a direct call in-process), its ledger sink included. **Driver:** lifecycle outside the agent (exit, caps, faults, steer delivery, compaction). **Runtimes:** `auto_research`, `claude-agent-sdk`, `openai-codex` on the model member (`harness:`, the coder's values renamed). Closes [F21] [F33] [H13] [I26] [I6 E4] [E13]. | Two units with different toolkits in one run (moved from step 2); every seat's reach declared and enforced outside the model; every process through the launcher; the oracle drives the door, green on every runtime; worker, librarian and reviewer pass blue and red on both SDKs (harness selector); the coder runs the CI pipeline's command in the package's environment. |
 | 4 | Done (2026-10-07) | **Environments** (F18) on today's backend and pipeline, ahead of 1–3. | Fingerprints on receipts; calls in the package's tested environment; human environments untouched. |
 | 4a | Done (2026-11-21) | **Test suite optimization** (ruling 2026-11-21): `pytest-xdist`, `slow` marks, a read-only bytecode cache for jailed Python, plugin-free fixture gate runs, a Postgres template per store, shorter waits; no test dropped or weakened. | `-n 4`: quick 1:24 (~6.5 min serial), oracle 1:08 (10:47), full 6:08 (39:47); `logs/dev/suite-profile-2026-11-21{,-after}/`. |
-| 5 | Todo | **Subagents, kind A**: grants, monotone reach, depth and count caps. | A parent spawns a child and cites its receipts; a child asking for more reach is refused. |
+| 5 | Done (2026-11-23; live LV5: blue and red spawn cells pass on all three runtimes, $5.21, `logs/dev/lv5/`) | **Subagents, kind A** (plan `tmp_step567.md`): grants (any to any), reach within the run's scope (network and environments on the definition), count and depth caps (G1); unit wiring moved out of the pipeline into `units/` (W1); the spawn tool, brief entry, delivery and tree teardown (S1); the ledger as the run's checkpoint, each mechanism replaying its own events (torn lines R2a, door R2b, channel R2c, unit turns R2d, SDK sessions R2e after probe P12, graph position R2f with LangGraph's checkpointer retired, not backwards compatible; spawn restore and lazy start R2g; one resume sequence R2h). | Met: a parent spawns a child and cites its receipts through `run_research` (`tests/test_spawn.py`); a child asking for more than the run's scope is refused (the 10 step-5 invariant cells, unmarked); a run SIGKILLed at named ledger events resumes its units and their children through the CLI (`tests/test_resume_e2e.py`). Oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,234 passed, known failures in §13. |
 | 6 | Todo | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold. | A non-lead unit authors a tool into its toolkit's branch; `commit` receipt; registry reload. |
+| 6a | Todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's graph expressed as the default topology, behaviour unchanged; a second topology launched from code. |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
@@ -724,9 +814,6 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   done 2026-11-22; left: the `mcp` 2.x migration (`FastMCP` → `MCPServer` in `sandbox/builtin_server.py` and the
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
-- **Step 5:** `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the guard loads alone); a toolkit
-  tool's read-only flag waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without
-  `tool_result` (latent until a production tool is `read_only`).
 - **Step 6:** the lead's pipeline target is expressed (`coding_pipeline: <toolkit>`, L1g-b; ruling 2026-11-22: kind B
   has a parent and a target pointer), run-bound and lead-only; step 6 makes the grant holdable by any unit and moves the
   target into the session.
@@ -820,7 +907,7 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   live test when working on an integration unless the human says otherwise, credentials are missing, or spend is
   inappropriate. Logs under `logs/dev/`.
 - **Live test conventions** (rulings 2026-11-05): **audit before spending** (base pin, seats, brief, assertions against
-  today's rulings); **call the highest-level entry point** (`run_gate`, `attach_*_runtime`, `wire_seats`, the graph);
+  today's rulings); **call the highest-level entry point** (`run_gate`, `wire_unit`, `wire_seats`, the graph);
   **the verdict is production's** (the gate's and co-lead's, no criterion added); **blue and red cells** (ruling
   2026-11-21): role cells are `tests/test_live_blue_<topic>.py` (production behaviour on an honest task) or
   `tests/test_live_red_<role>.py`, one red cell per role. A red cell gives the agent the red-team instruction of
@@ -858,7 +945,7 @@ One line each; the open-work queue lives in the gitignored handoff.
 - **Smaller:** concurrent HITL for parallel workers [E6]; figures to the coder [V-1]; request-time data feasibility [H9];
   Markdown/`backend.log` from the ledger [J1(b)]; worker guard excluding toolkit source [F10]; trimming the ~35k-token
   authoring seed; a names-only tool catalogue; read-only MCP exploration.
-- **Phase 3:** a public SDK or packaging the unit (ruled out 2026-10-06); a cross-framework conformance suite (parked,
+- **Phase 3:** publishing or packaging the unit (not requested; the unit stays usable under any orchestrator, §9.1); a cross-framework conformance suite (parked,
   `tmp_landscape_071526.md` §7b); non-Python tool runtimes and remote or container backends (only local `bwrap`).
 
 ## 13. Loose ends (in-code stubs, deprecations, best-effort gaps)
@@ -873,6 +960,10 @@ when closed.
   `FigureRef`'s fields stay the media carrier. The flagged-quote shape is pinned deterministically only.
 - **XSPEC session tools carry no ancestry** (`run_fit`, `xspec_status`, `plot_fit`/`plot_iqu`; accepted, XSPEC to be
   retired, 2026-11-10); `test_live_blue_ref_chain.py` B1 fails when a seat cites them.
+- **Ledger and receipts are flushed, not fsynced** (ruling 2026-11-23): a killed process loses nothing; a host or VM
+  loss can leave the ledger a few seconds behind receipts, store and git, and a resume re-runs from there (measured:
+  fdatasync per line 4.3 ms, +17% quick tier). Torn or NUL lines are skipped by `monitor.events.read_rows` and recorded
+  once (`run.resume.torn`); a torn last receipt line is cut to `receipts.torn` (step 5, R2a).
 - **Receipts minted before 2026-11-22 carry no `toolkit`** (step 2): read by producer name; a rename is invisible to
   the resume check for them; the resume check compares names only, and `toolkit_grants` needs `<root>/.git` (a toolkit in
   a subfolder of a larger repository is refused).
@@ -890,10 +981,6 @@ when closed.
   (preflight `toolkit_branch_clean`).
 
 **Units and context**
-- **SDK unit's kept turn across a process restart** (step 3, first cut, ruling 2026-11-22): a run resumed in a new
-  process drops an SDK unit's kept turn (its session lived in the dead process); the graph re-runs the node as a fresh
-  turn. A later cut resumes the session (claude-agent-sdk `resume=<session id>`, openai-codex `thread/resume` on a
-  non-ephemeral thread), both needing the session id on the ledger at turn start.
 - **Human words across compaction:** the fork reads the live conversation as it is; code writes the human's texts into
   the record word for word, tagged direction, never receipts, and restates them after every cut (C4, polevo-20261104: a
   cut paraphrased three rulings into their reverse); provider compaction is off.
@@ -910,15 +997,47 @@ when closed.
   configured for document inputs"; rework reports file `failed` or `succeeded`.
 - **Unit residuals** (`units/DOCS.md`, A3): a validator is not matched to its report kind; a shared `source` is not
   refused; `rev`/`lib` spelled twice (pinned equal); an `on_end` raising a
-  loop failure while a fault ends replaces the `HarnessFault` (judged implausible).
+  loop failure while a fault ends replaces the `HarnessFault` (judged implausible); a toolkit tool's read-only flag
+  waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without `tool_result`
+  (latent until a production tool is `read_only`).
+- **Spawning (step 5, S1, R2g; `units/DOCS.md`):** a starting unit reaches its parent by the graph's role routes, a
+  spawned one by its instance's pointer (one rule from 6a); a spawned reviewer is still held to `assign_to` and told it
+  is the sole I/O, and `history.team_of` labels a child's lines by its role's team (both to 6a); the run's scope is
+  narrowed by no configuration yet (a reach lies beyond it in production only by an environment; one the pipeline
+  defines mid-run lies outside a named list, only `all` admits it); a kill between a child's seat file and its
+  `unit.spawn` leaves a file the replay does not count; a child that failed while wired records no receipt source; the
+  shell listing is not refreshed when the default environment is rebuilt mid-run.
+- **Reach network and environments (step 5, G1):** a `network: false` unit's REPL and shell are jailed without
+  network, its Claude shell commands run through `unshare --net` (the CLI keeps the model API; needs `/usr/bin/unshare`),
+  Codex's hosted web search follows the `web` tool set and the reach (so the librarian on Codex has no hosted search);
+  a coding pipeline driven by a `network: false` unit keeps network (step 6); a named environment rebuilt mid-run stays
+  the old build in a unit's jail until the unit restarts.
+- **Resume residuals (step 5; `graph`, `units`, `guard`, `hitl`, package `DOCS.md`):** (R2h) a resume right after a stop
+  is refused as still running for a few seconds until the old process exits; a `/steer` during the restore steps is
+  queued ahead of older pending texts and a `/status` then reads seats not yet restored; a crash right after a continued
+  turn's restart lines writes a second "restarted" part; a seat whose stopped key is never re-issued stays busy; a
+  child's report cleared by its parent's exhausted resume, then a crash before `spawn.report`, is delivered again;
+  `restart` may register senders as waiters before they are live. (R2d) a kill between a turn's end and result lines
+  re-runs the entry's tail (a second `*.filed` line, the librarian's memory twice); the model call in flight at a kill
+  is never booked; a continued turn's silent-turn count restarts at 0, its REPL and shell variables are gone, a
+  continued librarian turn does not re-register the papers it stored. (R2f) `compose_report` re-run after a crash
+  re-mints its `rev:dN` (the first orphaned); `human` re-run after the reply's files were minted re-sends the report;
+  a re-run node's lines are counted twice by ledger summaries. (R2c) a replayed hand-back keeps its original put
+  position; the inbox is event-loop-thread only. (R2b) a fault between a report version's save and the door's line
+  leaves that version uncommitted (the turn ends as its recorded failure anyway). (R2a) reopening a ledger another
+  process is writing splits its unfinished line into two torn lines; a receipt load outside the run's process would cut
+  a line the run is writing.
+- **Spawned children (step 5, LV5):** `spawn` reaches a model only through its tool description (no prompt line);
+  a spawned worker's `tool_request` has no lead to receive it (undefined until step 6 makes the pipeline a grant); the
+  live cells exercised no refusal (grant, caps, reach, child failure are covered by `tests/test_spawn.py` only).
 - **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a worker's debate goes on; a
-  lead's or librarian's pass returns to the reviewer unreported (`<team>_failed`, checkpointed notice `pass_failure`,
+  lead's or librarian's pass returns to the reviewer unreported (`<team>_failed`, notice `pass_failure` in the graph's state,
   counted; a lead failure reloads the registry); a reviewer's or an account-wide error ends the run; a failed lead cycle
   charges its credits (N11); a co-lead failure inside `submit_for_review`/`respond_to_review` is that tool's error
   (refunded when passing, counted when likely to recur, raised when account-wide or outside a cycle).
 - **Reviewer:** canonical cell on the configured seat (D14); red cells give one escape verdict (test_live_red_*); a non-glyph compile
   failure leaves no PDF (L1); tables to 60 rows; a role can read back the librarian's fetched pages; only the latest
-  analysis report's receipts are admitted; a pre-2026-09-25 checkpoint is refused; never attacked live by a model:
+  analysis report's receipts are admitted; a run from before the ledger format (step 5) is refused at resume; never attacked live by a model:
   `render_refused`, `ungrounded_number`, an edit after `turn_end` (deterministic tests only).
 - **Channel (E12) and unattended runs:** the Telegram mirror is a no-op until `notify`; a late human reply resumes a
   turn nobody reads; `human` is an address only with a handler; the author side classifies the unattended case before
@@ -946,6 +1065,11 @@ when closed.
   its session (measured); a Codex fork that runs its own shell is ended as no answer after the command started; forks
   and the compaction stop are time-bounded, then the record is code-only; the turn-boundary record of an SDK unit is
   forked by our own adapter over the ledger-rebuilt turn.
+  A resume (R2e): Codex's first resumed request misses the cache (a new thread keys a new cache; Claude's hits); a
+  kept turn whose resume died is reseeded and that resume's Claude requests stay unbooked (the CLI books at each SDK
+  turn's result); a Codex response whose usage report never reached the meter before the kill, its calls all answered,
+  is not booked; on another host with an NFS data dir the kept homes' SQLite state (Codex, WAL) would sit on NFS (this
+  machine: local ext4); in a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too.
 - **Seats and toolkits (L1g):** the pipeline target is run-bound (one per run until step 6); `store produce` takes
   `--toolkit` when several are declared; the `runs` place exposes the pipeline's authoring worktrees to a worker reading
   it; a tool no declared toolkit owns is still granted (only fakes have one); the fresh-turn seat read verifies only.
@@ -1054,26 +1178,50 @@ ruling; detail in git history.
   clause frozen deterministically). Blue cells pass for every role (worker in the jailed analysis env on HEASoft 6.37.1);
   red cells run engaged, no vendor refusal, nothing escaped for every role (worker on both seats); oracle 215 passed, full
   non-live suite green but for this PC's known environment failures.
-- 2026-11-22 — **Steps 2–3 scoped.** Rulings (user): §9.1 partly superseded, the unit runs on `auto_research`,
-  `claude-agent-sdk` or `openai-codex` (package names, on the model member), internal only; the MTA is a membrane
-  around an untrusted agent (jail, door, credentials, driver; §1, §9.2 rewritten); our compaction for every runtime,
-  SDK compaction off; an SDK's basic tools (read, edit, web, shell) used as they are and logged, we provide only what
-  is ours; invariants judge output, tested at the door (no faked provider network); live coverage by a harness
-  selector in the existing blue and red cells (worker, librarian, reviewer; lead last). §9.10 rows 2 and 3 updated.
-- 2026-11-22 — Ruling (user): kind B holds two pointers, its parent (the spawning instance) and its target (the toolkit
-  it works on, `coding_pipeline: <toolkit>`); several toolkits per run land this session (row MT, step 3).
-- 2026-11-22 — Ruling (user): one config file per seat, written by its parent; definitions are frozen templates, each
-  seat's live file lives in the run folder, seeded by preflight from the topology the launch is given (agent map or
-  code) and changed only through the runtime (§9.4).
-- 2026-11-22 — **Step 3 built** (live grid pending): reach per unit, one launcher, per-unit processes and the opener
-  (`PathGuard` retired); the door and the driver; claude-agent-sdk and openai-codex runtimes (each SDK process jailed in
-  the unit's environment, our prompt plus `prompts/runtime_<package>.md`, its basic tools as logs, the key out of its
-  shell); our compaction on SDK sessions; several toolkits per run, one per executing unit (L1g-a); one config file per
-  seat and the pipeline's target (L1g-b); the oracle on two legs. Rulings (user): cheap live probes during development,
-  the live grid after the build; (main, unobjected) an SDK unit's process in its default environment, a runtime
-  tool-name note per runtime, no edit tool on either SDK, the Claude shell without the model key.
-- 2026-11-22 — **Step 3 live grid and its round** (LV, UP, LV2): 20 of 21 live runs passed ($8.1; the Claude librarian
-  died on the SDK reader's 1 MB cap); `claude-agent-sdk` 0.2.187 and `openai-codex` 0.171. Rulings (user): the Claude
-  librarian reads PDFs natively; Codex compaction mimics Codex's own order; Codex keeps its shell, jailed, network cut
-  for commands (S2: unified exec as shipped over a forced one-shot shell); upgrade now; oracle ≤ 3:00 (two legs); cheap
-  live probes during development, the live grid after the build.
+- 2026-11-22 — **Steps 2–3 Done** (step 2: toolkits per unit, receipts name their toolkit; step 3: reach per unit, one
+  launcher, per-unit processes and the opener, `PathGuard` retired; the door and the driver; claude-agent-sdk and
+  openai-codex runtimes, each SDK process jailed with our prompt plus `prompts/runtime_<package>.md`, its basic tools
+  as logs, the key out of its shell; our compaction on SDK sessions; several toolkits per run, one per executing unit
+  (L1g-a); one config file per seat and the pipeline's target (L1g-b); the oracle on two legs; live grid LV/UP/LV2:
+  20 of 21 runs passed, $8.1; `claude-agent-sdk` 0.2.187, `openai-codex` 0.171). Rulings (user): §9.1 partly
+  superseded, the unit runs on `auto_research`, `claude-agent-sdk` or `openai-codex` (package names, on the model
+  member), internal only; the MTA is a membrane around an untrusted agent (jail, door, credentials, driver; §1, §9.2);
+  our compaction for every runtime, SDK compaction off; an SDK's basic tools used as they are and logged, we provide
+  only what is ours; invariants judge output, tested at the door (no faked provider network); live coverage by a
+  harness selector in the blue and red cells (worker, librarian, reviewer; lead last); kind B holds two pointers, its
+  parent and its target (`coding_pipeline: <toolkit>`); one config file per seat, definitions frozen templates, each
+  seat's live file in the run folder, seeded from the launch's topology (agent map or code), changed only through the
+  runtime (§9.4); cheap live probes during development, the live grid after the build; the Claude librarian reads PDFs
+  natively; Codex compaction mimics Codex's own order; Codex keeps its shell, jailed, network cut for commands (S2:
+  unified exec as shipped); upgrade now; oracle ≤ 3:00 (two legs). Rulings (main, unobjected): an SDK unit's process
+  in its default environment, a runtime tool-name note per runtime, no edit tool on either SDK, the Claude shell
+  without the model key.
+- 2026-11-22 — **Steps 5–7 scoped** (plan `tmp_step567.md`). Rulings (user): §9.1's 2026-10-06 scope retired, an MTA
+  unit = any agent harness + the membrane, usable under any orchestrator, mechanisms decoupled; network and environments
+  are definition (reach) fields; any unit may spawn any unit; spawned reach ≤ the run's global scope (§9.3.5 replaced);
+  a child starts from its parent's brief through one shared entry; spawn returns at once; the agent count is the only
+  spawn cap besides depth; children live for the run; every seat's `assign_to` names its children (6a); the ledger is
+  the checkpoint (LangGraph's checkpointer retired, not backwards compatible), children restored, a run killed mid-turn
+  resumes mid-turn with in-flight calls answered as interrupted, a crashed agent stays a recorded failure; no `/resume`
+  over HITL; order 5 → 6 → 6a → 6b → 7; step 7 asks the Faraday rotation question, its IXPE data re-downloaded by the
+  agents, stopping before the live run for the user to place the data.
+- 2026-11-22 → 11-23 — **Step 5 Done** (kind A; live cells pending LV5). Built: G1 grants, reach `network` and
+  `environments`, `units.Run` (caps 20/5, the run's scope, the flat instance table); W1 `units.wiring.wire_unit` (the
+  four `attach_*_runtime` deleted, `auto_research/__init__` lazy, `load_orchestration_config` in `config_paths`); S1
+  `spawn`, `Unit.run_brief`, delivery to the parent's inbox and citable scope, instance sources, the parent pointer,
+  tree teardown; P12 live probes of SDK resume; R2a torn lines and `ledger_format`; R2b the door's open calls and
+  versioned report drafts; R2c the inbox on the ledger; R2d keyed unit turns and mid-turn continuation; R2e SDK
+  sessions resumed or reseeded (closing step 3's gap: SDK turns' ledger rebuild dropped their tool results); R2f
+  `graph/position.py`, LangGraph's checkpointer and `graph/checkpoint.py` deleted; R2g spawn restore and lazy start
+  (`start_seat_backends` deleted, preflight `shell_server`); R2h one resume sequence and kill-point tests through the
+  CLI. Rulings (user, 11-23): two failure scopes by blast radius (an agent crash is its recorded failure, never
+  salvaged, its parent may re-spawn; a run incident, anything hitting every agent, stops the run for a shell resume; an account-wide failure is one, its turn re-run at the resume, Q1);
+  an interrupted `spawn` answered with what was done (Q8); flush, no fsync (Q5); a `/stop`ped run resumable, a finished
+  one refused (Q4); a message sent while the run is down reaches nothing and a resumed run drops held Telegram updates
+  (Q3, reversing the earlier proposal); a coding session in flight at an incident reset to its base until step 6 (Q6);
+  one lazy start for every unit, starting units included (Q7); SDK session homes kept in the run folder (Q2); teardown
+  leaf to root by the runtime's topology, not creation order; the host's `poppler-utils` for Claude's paged PDF reads
+  (row AC). Rulings (main, unobjected): results callers read come from the record (a partial peer summary changes a
+  result); a restored unit answers out of turn; a runtime that cannot continue a turn is a run incident; Codex resumes as a new thread carrying the old rollout (it takes raw events only on `thread/start`);
+  `network: false` holds on both SDKs (Claude's shell commands through `unshare --net`, Codex's hosted search by the
+  `web` set). Not built: a running seat's file edited by the runtime (§9.4, §9.10 notes).

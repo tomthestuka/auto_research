@@ -41,12 +41,45 @@ definition.
 | `reach.read` | place names | reviewer and lead `[run, papers, toolkits]` vs worker `[runs, software]` vs librarian `[]` |
 | `reach.write` | place names (`own` only) | worker `[own]` vs the other three `[]` |
 | `reach.stores` | `{store: reader\|producer}`, ≤ 1 entry | lead `{db: reader}` vs worker `{db: producer}` vs reviewer and librarian `{}` |
+| `reach.network` | strict bool (step 5, ruling 2026-11-22) | `true` for all four today (a field by ruling: network is role config) |
+| `reach.environments` | environment names (as `list_env` shows them) or `all` (step 5, ruling 2026-11-22) | worker `all` vs the other three `[]` |
+| `grant` | `{children: [definition names], max_agents?, max_depth?}` or null (step 5, ruling 2026-11-22) | every shipped definition grants all four, no caps (any unit may spawn any unit) |
 
   Left out because no two roles differ today: the absolute cap and the grace window (same keys for
-  all four), the report and channel tools (every unit has them), and a reach's network and
-  environments (every jailed unit process has network today; environments follow from `execution`).
-  Left out by scope: spawn grants for child units, environments per unit (step 5); a definition
-  naming one is refused.
+  all four), the report and channel tools (every unit has them).
+- **Network and environments** (step 5, user ruling 2026-11-22: role config items, on the reach). Both
+  are enforced outside the model. `network: false` jails the unit's REPL and shell without the
+  network (`sandbox.jail.unit_policy(network=)`, bwrap `--unshare-net`); its agent runtime's process
+  keeps the network (its model API) and its opener never has it. On claude-agent-sdk the CLI's shell
+  commands run through `CLAUDE_CODE_SHELL_PREFIX` inside a user and network namespace of their own
+  (`claude_agent_sdk.NO_NETWORK`, `/usr/bin/unshare`: only loopback, the uid and mounts kept, no
+  `setns` back into the CLI's namespace; measured); on openai-codex the shell's commands never had
+  the network (its permission profile), and its hosted web search is on only for a unit holding the
+  `web` tool set with network (`openai_codex._web_search`; the librarian, whose web is its
+  `literature` set, no longer gets it). The loader refuses `network: false`
+  beside a tool set that reaches the network from the orchestrator (`NETWORK_TOOL_SETS`: `web`,
+  `literature`) or a store held by an execution backend (the REPL reaches its store over the
+  network), since no jail holds those. `environments` names what the unit may list (`list_env`),
+  point its shell at (`use_env`) and route a toolkit call to, besides its own default environment
+  (the one its REPL runs in, always its own): `all` is every environment its toolkit's catalogue
+  lists, built ones included as they appear during the run (the worker's, today's behaviour); `[]`
+  is its default one only (and, without `execution`, none: a non-empty list or `all` needs
+  `execution: true`; `all` stands alone, never in a list). Enforced at the tools by
+  `sandbox.persistent.PersistentSandbox`, which filters the catalogue through
+  `Reach.allows_environment`, so `list_env`, `use_env` and a routed toolkit call see only those (a
+  tested environment outside the reach is answered as lying outside it,
+  `agents.react._route_environment`), and in the jail: the shell server and an SDK agent process bind
+  only those environments (`units.wiring.environment_binds`; `all` binds the pipeline's whole build
+  folders, so one built later is visible); each REPL binds only its own environment. A named
+  environment is bound as the catalogue lists it at the unit's start (one rebuilt mid-run is the old
+  build until the unit restarts). The bytecode cache root stays bound read-only: it holds `.pyc`
+  files only, runnable by no interpreter the jail lacks.
+- **Grants** (step 5, CLAUDE.md §9.7, user ruling 2026-11-22: any unit may spawn any unit). A
+  definition's `grant` names the definitions it may spawn; without one it spawns nothing. Loading a
+  definition checks the names' shape only (a folder holding a subset of the definitions still loads);
+  the launch preflight `unit_definitions` refuses a grant child the folder lacks and a named
+  environment the run does not define (`run_scope`). The rules a spawn is held to are
+  `units.run.Run`'s (below).
 - **Reach by place name** (step 3, L1a; design rulings 2026-11-22). A definition names places, never
   paths, so it is one data file on any machine; `units.reach.resolve_reach(definition, run_id=,
   instance=)` resolves them per instance (`PLACES`): `run` (`runs/<run_id>/`), `runs` (every run's
@@ -56,8 +89,8 @@ definition.
   write place). A unit also reads its declared toolkits' checkouts without naming a place. Paths stay
   as configured (the jail binds each resolved and recreates the spelling). The jail binds what the
   `Reach` lists (step 3, L1b/L1c: each unit's opener, REPLs and shell server run over it,
-  `graph.runtime.unit_reach`); this module decides no mount. The store a unit holds keys to and its
-  role there are `reach.stores`, read by `graph.runtime.issue_unit_keys` (the store config's
+  `units.wiring.unit_reach`); this module decides no mount. The store a unit holds keys to and its
+  role there are `reach.stores`, read by `units.wiring.issue_unit_keys` (the store config's
   `roles: {producer: [patterns]}` is retired: an instance-name pattern cannot match a spawned
   instance's name).
 - **Caps by reference** (C1 decision; C2 keeps the reference as the definition's form). A definition
@@ -83,6 +116,155 @@ definition.
   order and concatenates; `turn_end` runs it in place of the provider kind's
   (`guard.report.compose(validator=)`).
 
+### The run's spawn registry (`units/run.py`, step 5 G1; CLAUDE.md §9.3.5, §9.7)
+- **A rule-keeper, no wiring.** `Run(max_agents, max_depth, scope)` holds the run-wide caps (`max_agents`:
+  every instance the run creates, starting units counted; `max_depth`: generations, starting units at
+  depth 0; `orchestration.yaml`, defaults 20 and 5, `Run.from_config`), the run's scope
+  (`units.reach.RunScope`) and one flat table of instances (`Run.instances`, name → `Instance`, each
+  pointing at its parent by name). `start(definition, *, instance)` records a starting unit;
+  `spawn(parent, definition, *, call)` records the child `<parent>/<call>`. Each returns the record or
+  raises `SpawnRefused` (`rule` and message prefix: `grant`, `reach`, `max_agents`, `max_depth`); a
+  refusal leaves the table unchanged. It starts no process and writes no file or ledger line: the
+  caller wires the record it returns (seat file, processes, channel seat, `unit.spawn`), keyed by
+  the instance's name (row S1). A repeated request (the same parent and call, or the same starting
+  instance) returns the recorded instance, so replaying the run's `unit.spawn` lines in order rebuilds
+  the table (row R1 designs the replay); a repeat naming another definition, a call or instance that
+  is not one path segment, and a parent the run does not hold are the caller's errors (`ValueError`).
+- **The rules of a spawn**, in order: the parent's grant names the child's definition, and the child's
+  own grant names only definitions the parent's names (`grant`); the child's grant caps are at most
+  what the parent holds (`max_agents`/`max_depth`: a grant lowers, never raises); the child's reach
+  lies within the run's scope, not its parent's (`reach`: ruling 2026-11-22, replacing "monotone down
+  the tree"); the child's generation is at most the parent's depth cap (`max_depth`); the run's count
+  after it is at most the parent's count cap (`max_agents`). A starting unit is held to the reach,
+  grant-cap and count rules against the run's own caps. An instance's caps are its spawner's, lowered
+  by its own grant, so every ancestor's grant binds its descendants.
+- **The run's scope** (`run_scope(config=None)`): every place (each resolves to what the run
+  configures; a child's `own` is its own folder, `runs/<run>/<parent>/<call>/`), the environments its
+  declared toolkits define (`ar-<name>` per `envs/<name>/`) and the human ones (`human_envs`), and the
+  network (on: nothing configures it off for a run today). `reach_beyond(spec, scope)` lists what a
+  definition's reach asks beyond it; `environments: all` asks for the run's own. Today no
+  configuration narrows the places or the network, so in production a reach lies beyond the run only
+  by an environment (the place and network clauses bind once a run's scope can be narrowed, e.g. by
+  the topology of step 6a). The environments are read when the `Run` is built: one the pipeline
+  defines later is outside a named list (only `all` admits it); another toolkit's environments and the
+  human bases pass the check though the unit's catalogue never offers them.
+
+### Child units at runtime (`units/spawn.py`, step 5 S1; CLAUDE.md §9.7; rulings 2026-11-22/23)
+- **`Spawner(run, context)`**: the run's spawn registry at runtime, built by `graph.runtime.wire_seats`
+  (`RunSeats.spawner`) over `Run.from_config(orch)` and the run's `RunContext`. `start(instance, unit)`
+  records each starting unit (`Run.start`: counted, reach within the run's scope) and gives a unit
+  whose definition holds a grant its `SpawnRight` (`unit.spawn_right`), with which the quick channel
+  declares `spawn` (`guard.channel`). A duck-typed seat is left out.
+- **A spawn** (`Spawner.spawn(parent, name, brief, *, call)`, from the channel's `spawn(definition,
+  brief)` with the call's id): an empty brief is answered; a repeated (parent, call) answers the child
+  it started; the grant, then the template (`definition_of(name)` with `coding_pipeline: null`, the
+  lead seat's alone until step 6), then `Run.spawn` (reach within the run's scope, caps); a refusal is
+  answered as an error and recorded (`spawn.refused`). Then the child's seat file (`seats.add_seat`,
+  `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
+  parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: the definition's
+  source or name and the first free `-<k>` in spawn order, `rev-1`, `analyst_worker-2`; starting units
+  unchanged), `run_on_seat`, `wiring.wire_unit(child, "<parent>/<call>", context)`, its own spawn
+  right, `unit.spawn` with parent and call; its brief minted (`Unit.mint_brief`, an `input` receipt of
+  producer `dispatch`, grounding nothing) and recorded (`spawn.task {instance, key: "brief",
+  task_receipt, parent, definition, source}`); its turn (`Unit.run_brief(..., key="brief")`, keyed so a
+  resumed run re-issues it, R2g). All of this runs in the child's own task, which owns its life: wired
+  over processes of its own (`dataclasses.replace(context, processes=UnitProcesses(), sandboxes=[])`;
+  none starts at wiring, each at the child's first turn), the turn, then a wait for the run's end, when
+  its REPL, driver, shell, opener and `/tmp` close in its `finally` (`spawn.close_error` recorded,
+  never raised). The answer returns once the child is wired:
+  its address and receipt source; a child that fails to wire is answered as an error and recorded
+  (`spawn.failed`); it stays counted. A call id reused across turns, or none, still starts a new child
+  (`<segment>-<n>`; `call_segment` gives `spawn` for none); the receipt source skips every source the
+  run's receipt store holds, so a resumed run never reuses one.
+- **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
+  (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
+  `report`, id `report/<child>/brief/<n>` (its n-th delivery, `Child.deliveries`, counted after its `spawn.report` line; R2c review); a recorded failure (a harness fault, a model call failing, an
+  unfiled end, an exhausted budget): its notice, same kind and id. Recorded `spawn.report {instance,
+  parent, key, msg_id, filed, handles[, error]}`; the parent woken (`SeatRouter.wake`). An account-wide
+  model failure (`UnitTurnFailed.account_wide`) is the run's incident (user ruling 2026-11-23): the run
+  ends through `RunControl.fail`, nothing reaches the parent. Shown the report, the parent admits what
+  it cites to its citable scope (`Unit._note_inbox` → `admit_received`).
+- **Children live for the run**: a parent's turn ending or failing stops none; `message` to a child
+  that filed resumes its kept turn. **Teardown is leaf to root** (user ruling 2026-11-23):
+  `Run.teardown_order()` is the run's one order (every spawned instance deepest first, newest first
+  within a depth, then the starting units as they started); `Spawner.close()` shuts the spawn door
+  (`SpawnRefused` `stopping`) and cancels and awaits each child in that order (bounded, `CLOSE_WAIT_S`;
+  `spawn.close_timeout`), each closing its processes in its own task. It runs as the run's stop step
+  (`RunControl.add_stop_step`: at `/stop` and a channel failure, before the run task's cancel ends the
+  starting units' turns), first in `graph.runtime.end_units` (run end, a failed run) and in a stop's
+  cleanup, and on the setup's close; the `unit.end` lines follow the same order
+  (`RunMonitor.close_instances(order=)`).
+- **A resumed run** (step 5 R2g; R1 §1 the spawn registry's row, §2 steps 3, 4, 8): `Spawner.restore(rows)`
+  after the starting units are wired (the run's resume sequence, `graph.runtime._restore_run`, R2h)
+  rebuilds the registry from its own lines only: `Run.restore(rows, definitions)` replays every created
+  child (`units.run.spawned_instances`: each `unit.spawn` with a parent and each `spawn.failed`, once,
+  in line order) as recorded, no rule checked again (the caps are a live rule at spawn time; two
+  parents' lines may land in another order than their spawns were counted; a resume never refuses a
+  run that was valid), so the count (every instance ever created), parents, depths and each
+  instance's caps are the run's as it stopped; each child's definition is its
+  seat file read against the run's seat record (a child that failed before its file: its template);
+  each child's state from `spawn.task` (briefed, its receipt source, which joins the sources in use),
+  `spawn.report` (`Child.deliveries` = their count; filed or failed by the last) and `spawn.failed`
+  without a brief (failed). Every `unit.end` today is the run's, so every instance is open again; a
+  child that filed or failed stays so (never re-run). Each briefed child is wired again in its own run
+  task (`_restored_life`: its seat file read back, class, parent pointer, source, `wire_unit`, its
+  spawn right, `unit.spawn` again), dormant: no process starts; its turns are read back by the run's
+  next step, as every instance's are (`Unit.restore`; R2h: no restore calls another's).
+  Every unit's `Unit.restore` also admits again what the child reports it was shown cite
+  (`_restore_received`: each `report` `inbox.put` to it that an `inbox.shown` names), so a parent cites
+  a child's receipt after the resume as before.
+  `Spawner.resume_children()` (the run's start step, after every instance's restore and the channel's)
+  re-issues each unreported child's turn under its `spawn.task` key (the brief read back from its
+  `input` receipt's bytes, so the arguments match the record; a brief missing or changed since is the
+  child's failure, told to its parent): its record answers a turn that ended,
+  or the turn goes on in its own id (R2d), and its report reaches the parent once (its delivery id,
+  R2c). A child opened but never briefed (killed between its `unit.spawn` and its `spawn.task`) is told
+  to its parent as failed. A runtime that cannot continue the turn (`TurnNotResumable`) is a run
+  incident (`RunControl.fail`), as an account-wide failure is.
+- **Failure scopes** (user ruling 2026-11-23): a spawned unit's own failure (a crash, an unfiled end, an
+  exhausted budget on a fresh or a resumed turn) is its recorded failure told once to its parent (its
+  fresh turn by the spawner's `report`, `ParentNotice` stays silent; a resumed turn by the router's
+  notice, `guard.channel.spawned_parent`); a starting unit's follows the graph (an exhausted resumed
+  turn ends the run, D6); an account-wide failure is the run's incident (`RunControl.fail`).
+- **An interrupted spawn** (ruling Q8) is answered from the ledger (`guard.channel._interrupted_spawn`,
+  registered with `guard.server.answer_interrupted`): the child its call opened is up, or none was. The children table, outside
+  the conversation: `SpawnRight.table()` in `list_peers`; `SpawnRight.working()` counts as outstanding
+  for `wait_for_reply`.
+
+### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
+An MTA unit is any agent harness inside the membrane, usable under any orchestrator (ruling
+2026-11-22), so one instance is set up by one function of this package, from its definition (its
+seat's file once the run wrote one) and what its run gives every unit, and the pipeline's run path
+(`graph.runtime.wire_seats`) is one client of it. Step 5's spawn (row S1) calls the same function for
+a child (`<parent>/<call>`), then opens the instance on the ledger itself
+(`RunMonitor.open_instance(parent=, call=)`).
+
+```
+ RunContext (one per run)                      wire_unit(unit, instance, run)
+ run_id · monitor · run_control                1 bind_definition: definition (its seat file) + driver
+ processes: UnitProcesses ◄──── adopt ──────── 2 identity: agent_key = instance, report_dir, receipts,
+ keys + stores (the run's bound ones)              run_control, monitor
+ orch · sandbox_settings (first toolkit)       3 reach.stores → issue_unit_keys (store.credentials.issue)
+ retrieval · web_source · router               4 execution → fresh /tmp, its shell (not started), its toolkit's
+ registries {toolkit} · sandboxes [REPL]           registry, its REPL, store_records, aborter; every
+                                                  process starts at the unit's first turn (R2g)
+                                               5 unit_opener over its reach
+                                               6 no execution, a read-only set → readonly_tools_for
+                                               7 processes.adopt (driver, opener, /tmp)
+                                               8 join_channel (router)
+```
+
+Every decision reads the definition's fields (`execution`, `tool_sets`, `reach`, `toolkits`), never a
+role's name: the lead's catalog login is `reach.stores` with the `catalog` set, the worker's REPL is
+`execution`, the reviewer's paper search the `papers` set. A duck-typed seat that is no unit gets its
+identity and the channel only. No role-specific seam remains; tests and live cells wire through
+`wire_unit` (a worker always with its shell, on its contract-bound toolkit). A definition naming a store the run binds (`run.stores`) is
+refused at wiring, naming the instance and the store, when the run holds no key issuer or issues it no
+credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_research.graph` or
+`auto_research.consensus`, and a process that imports them and wires a unit holds neither in
+`sys.modules` (`auto_research/__init__` loads `graph` lazily; `load_orchestration_config` lives in
+`config_paths`; `tests/test_unit.py`).
+
 ### Seat files (`units/seats.py`, step 3 L1g-b; CLAUDE.md §9.4, ruling 2026-11-22)
 - **Definitions are templates; each seat runs from its own file**, `<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml`
   (instances `reviewer`, `librarian_io`, `analyst_lead`, `analyst_worker_<n>`): its role's template
@@ -105,14 +287,15 @@ definition.
   the files (`seed`) before anything reads a seat's definition. A resume takes no edits (refused in every
   branch); one whose files exist reads them back (`read_seats`), one whose launch wrote none seeds them
   from the templates.
-- **The run's seat record** (`record_path`: `<ledger_dir>/seats.json`, beside the checkpoint, out of
+- **The run's seat record** (`record_path`: `<ledger_dir>/seats.json`, beside the ledger, out of
   every unit's reach, kept whether or not the run writes a ledger): each file's SHA-256 by instance,
   written by `seed`, read by a resume, which refuses a missing record, a seat with no recorded hash, or a
   file whose bytes differ. The ledger mirrors each hash (`unit.seat`: `instance`, `definition`, `path`,
   `sha256`, `how` = `seeded` | `read`). Only the runtime writes a seat's file.
 - **Fresh turn:** `Unit.run_turn` reads the seat's file again first and verifies it against the hash
   the unit holds (`read_seat`), so a hand edit is refused there. That is all it does today: the writer
-  (a runtime write during the run) and the re-wiring a changed file needs are step 5's. The folder is inside the `run`/`runs` places (read-only
+  (a runtime write during the run) and the re-wiring a changed file needs are not built (step 5 writes only a
+  spawned child's file, `add_seat`; Open items). The folder is inside the `run`/`runs` places (read-only
   to units: navigation).
 - **The coding pipeline's target** (kind B, ruling 2026-11-22): the lead seat's grant (`pipeline_target(
   definitions, holders)`; `RunSeats.pipeline`), bound for the run (`toolkit_contract.bind_pipeline`;
@@ -146,7 +329,7 @@ definition.
   its own source and validator, so a resume reinstalls nothing.
 - **The seat machinery** moved from `AgentRole` onto `Unit`: the quick channel (`_react`), the kept
   turn (`has_kept_turn`, `resume`, `_resume_kept`, `_kept_turn_rebuild`), one turn at a time, the
-  wake (`_requeue_unread`), `ensure_run_control`, `_viewable_by_message`, `_history_seed`,
+  wake (`guard.channel.Inbox.requeue`, R2c), `ensure_run_control` (its fallback run control bound to the unit's ledger, R2c), `_viewable_by_message`, `_history_seed`,
   `_task_figures`. `AgentRole` stays the bare loop host of the co-lead and the status monitor.
 - **The execution backend** (`sandbox`, `registry`, `store_records`, `is_alive`) is a `Unit`
   attribute, set by the runtime on a unit with `execution: true`; a worker without one refuses its
@@ -156,10 +339,96 @@ definition.
   `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
   longer imports `agents.roles`. `tests/test_unit.py` imports each module of the cycle cold.
 
+### A unit's turns by key, and its resume (`units/unit.py`, step 5 R2d; CLAUDE.md §9.7 Resume)
+
+Design R1 §0: a caller that lost its place re-issues the same entry with the same key; the unit
+answers from its own lines. Three lines, actor = the instance:
+
+| Line | Written by | Data |
+|---|---|---|
+| `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, base` |
+| `unit.turn.diverged` | `keyed_turn`, a key re-issued with other arguments (`KeyDiverged` raised) | `key, turn, recorded, given` |
+| `unit.turn.end` | `Unit._react`, once the driver returned or raised (after the loop's end hooks; a cancel writes none: unfinished) | `key, turn, action, outcome, error_type` + `failure_data` |
+| `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` |
+
+`outcome`: `filed`, `unfiled` (returned without an accepted `turn_end`: the harness's own `LoopEnd`
+kind, the worker returns a failed report on it), `failed` (a `UnitTurnFailed`), `exhausted`, `fault`
+(a `HarnessFault` or any other exception of our code). `key=` on `review`, `research`, `analyze`,
+`run_cycle`, `run_brief` (one decorator, `keyed_turn`, outside `_one_turn_at_a_time`); `None` runs as
+before (its lines carry `key: null`). A key's latest record decides:
+
+```
+ other arguments          → a divergence (arguments_sha256 differs from the start's): recorded, raised
+ unit.turn.result         → the result rebuilt (Unit._from_result: the role's _result_value), or the
+                            recorded failure raised again (recorded_failure: same class and words)
+ start, no end            → unfinished: the entry runs again; run_turn continues the SAME turn id
+ end, no result           → failed/exhausted/fault raised again (a lead cycle's spent credits carried,
+                            _carried_by, N11); filed/unfiled answered from the record (reports
+                            restored, locked when filed) and the entry's tail runs
+ nothing                  → a fresh turn
+ an account-wide failure  → an incident (ruling 2026-11-23): never raised again, the turn goes on
+ a second caller          → awaits the first call's future
+```
+
+**Continuing a turn** (`Unit._from_record`; the door's replay in `Unit._continuation`, shared with a
+continued resume, R2h): the turn's open calls answered through the
+door's replay (`guard.server.open_calls` / `record_interrupted`), its open batch closed (`results_end`),
+one user text (`RESTARTED_TEXT`, `+ RESTARTED_BACKEND` for an executing unit) recorded as
+`<role>.<action>.restarted`; then the conversation rebuilt (`agents.history.turn_ledger`) into
+`task.messages`, the session (task index from its seed or latest compaction, compactions, the produced
+pins `_pins`), the drafts restored on the source (`guard.report.restore_reports`) and a
+`Continuation` (counter steps, the drafts' versions) handed to `AgentRole._react_loop`, which seeds
+the turn's state with those versions and starts the loop with `harness.loop.replay_counters`, so a
+crash grants no budget. The continued turn's end and result carry its key and real outcome.
+`_history_seed` returns nothing for a re-issued call (no fork); the lead's chain driver takes
+`resumed_turn_id()`, and its cycle takes back what its chain did (`roles.recorded_chain`: links
+opened = credits spent, closed links' results, the last chain's rationale; a link in flight closes as
+interrupted, `INTERRUPTED_LINK`). A driver whose `resumes` is false raises
+`units.runtime.TurnNotResumable` before anything is written, and no result is recorded for it (a run
+incident, not the unit's end).
+
+**What callers read comes from the record** (main's ruling: a partial peer summary changes a result):
+the worker's `last_tool_results` are rebuilt for the whole turn by `roles.recorded_tool_results` (the
+call's `tool_result` line with its `call_context`, the result receipt's text, and a failed call's own
+`stdout`, the one field `guard.receipts.call_record` adds); its figure catalog takes the turn's
+pre-crash figures (`_restored_source`); the librarian's `captures` take the documents the turn opened
+(`_restored_source`), its `last_receipts` the result's `opened`; the reviewer's render is put back on
+the caller's `ReviewerRender`; the lead's `LeadCycleOutcome` is the result's `cycle`. Each role records
+its state (`_turn_state`: counters, catalogs) with every result; `Unit.restore(rows)` replays them.
+
+**The kept turn from the record** (main's ruling: a restored unit answers out of turn): `restore`
+reads it off the turn lines (`_restore_kept`: the last fresh filed turn, moved by its resumes, dropped
+by a later unfiled fresh turn or a failed resume) as a stub; the first text that resumes it builds its
+source (`_materialize_kept`: the role's `_brief_turn`, counters untouched, the record path aligned to
+the filed turn's versions, its reports restored and locked, its scope admitting the result's
+`admitted`), so a restored unit starts no process before it is reached.
+
+**A resume the run stopped in** (R2h; user ruling: a unit the run stopped mid-turn resumes mid-turn):
+`_restore_kept` also notes the unit's last turn when it never ended (`unfinished_turn()` →
+`Unfinished(resume, turn, senders)`): a resume of the kept turn counts once its history began (the
+texts it was shown are in it; `senders`: who sent them, from the `inbox.shown` of its turn and their
+`inbox.put`s); a resume killed before anything ran is not one (its texts are still pending). Any other
+unfinished turn is its caller's to re-issue by key. At the run's start `SeatRouter.restart` calls
+`resume()`, which goes on with that resume whatever waits in the inbox (`_continue_resume`: the kept
+turn materialized, `_continuation` on the resume's own turn (calls in flight answered, batch closed,
+the restart said, drafts), the loop on its rebuilt conversation in the same turn id with its counters
+and the set its last call declared; the kept turn moves to it as `_resume_kept` moves it). An SDK
+unit's continued resume reopens the kept turn's session (`SessionDriver` looks the recorded session
+up along the kept-turn chain, `_chain`). A seat stopped in any other turn is held busy
+(`SeatRouter._busy`) until its caller re-issues that key (`keyed_turn` → `_reissued` clears it and
+wakes the seat afterwards for what still waits, `_pending_wake`): a text reaching it meanwhile (a
+restored child's re-delivery, a peer's message) waits in its inbox for the re-issued turn, never
+resuming the earlier kept turn. Residuals (R2h review): a crash right after `_continuation` wrote its
+lines writes a second "restarted" part on the next resume; a key re-issued in the gap between a turn's
+end line and its result line runs the entry's tail again from the record (`_from_record`), resetting
+what that tail resets; a seat whose stopped turn's key is never re-issued (a divergent pass is refused)
+stays busy; a child's report put, then cleared by its parent's exhausted resume, then a crash before
+`spawn.report` is delivered again (the cleared id is forgotten).
+
 ### The driver (`units/runtime.py`, step 3 DR3)
 
 A unit's turns run on its driver, chosen by its model member's runtime (`RoleModelConfig.runtime`;
-`Unit.driver`, built at wiring by `graph.runtime.bind_definition`, closed with the unit processes,
+`Unit.driver`, built at wiring by `units.wiring.bind_definition`, closed with the unit processes,
 `UnitProcesses.shutdown`). `Unit._react` calls `driver.loop(...)` with the loop's own arguments where it
 called `_react_loop`, so the channel, the kept turn, the wake and the turn's outcome stay the unit's.
 
@@ -184,6 +453,38 @@ called `_react_loop`, so the channel, the kept turn, the wake and the turn's out
   from the ledger (`Driver.replays` is `False`: the session holds its conversation). A resume that
   finds its session closed ends at once, recorded (`<role>.resume.no_session`, level 3), the kept
   turn dropped and its texts left in the inbox for the seat's next turn.
+- **Sessions on the ledger, and after a process death** (step 5 R2e; R1 §3; probe P12). The driver
+  writes `session.open {turn, runtime, session_id, home, reason, tools_sha256}` (`SESSION_OPEN`)
+  once the runtime reports a session's id through `SessionSpec.on_session` (Claude: the id it chose,
+  before its CLI starts; Codex: the thread's, right after `thread/start`; `reason` `fresh`,
+  `compaction` for a compaction's reseed, `resume`, `reseed`; a resume adds `booked`,
+  `booked_through`, `injected`), and `session.closed {session_id, home, home_bytes}` when it closed
+  one. A session's home is kept (`units.runtimes.session_home`, below). `SessionDriver.resumes` is
+  true: a turn the run stopped in (`continuing=`, R2d's `Unit._from_record`) goes on in the last
+  session the ledger records for that turn (`Runtime.resume`, its counters replayed and its drafts'
+  versions taken as our loop takes them), opening on the restart text with no history; a kept turn
+  a text resumes in a new process (the unit restored, its session not opened by this process) goes on
+  in the last session recorded for its line of turns (the fresh turn that filed it and each resume
+  of it, read off `unit.turn.start`'s `base.through`) and opens on the text. A session that cannot be
+  reopened (none recorded, the runtime now another, a runtime without `resume`, or
+  `SessionNotResumable`: its home or record gone, a refusal, an active writer) is recorded
+  `session.reseed {turn, reason, session_id}` and a new session starts on the ledger's rebuild of the
+  turn (`SessionSpec.history`, the restart text or the woken text opening it), `reason: reseed`:
+  never a silent fresh start. `resume.no_session` stays for a kept session this process opened and
+  closed. The resume passes the recorded line plus `answers` (call id → the interrupted answer on our
+  record, every `tool_result` line marked `interrupted`), `unfinished` (book what the dead process
+  streamed), `booked_through` (what the session booked by its last line: a resume's, or its close's,
+  `session.closed` recording the runtime's mark, so a /stop then a resume books nothing twice) and,
+  for a turn the run stopped in, `tail` (`_tail`: the ledger's last request's calls, their answers,
+  the texts shown after them), so the reopened session holds exactly the ledger's conversation (a
+  request the ledger never recorded is cut; every call carries the ledger's answer). Also reseeded,
+  recorded: a turn whose last request holds no call; a kept turn whose resume died mid-way
+  (`_stale`: its session holds a turn the ledger's kept conversation does not); a door tool list whose
+  hash differs from the session's (`tools_sha256`, the door's list). Before the first request after a
+  restart our compaction's trigger reads the rebuilt context (`_compacted`; a death mid-batch skipped
+  the check our loop makes at an iteration's top): when due, the conversation is compacted in place
+  (our adapter's fork, no session up yet) and a session starts anew on the record (`session.reseed`).
+  The SDK's own compaction stays off or deferred (§9.12).
 - **The kept turn after an unfiled fresh turn** (DR3 review F1, every driver): a fresh turn that ends
   unfiled drops the kept turn, as one that raised does, so a text reaches the seat's next turn and
   never resumes a conversation the seat has moved past (our loop's old stale resume is gone; the
@@ -219,6 +520,28 @@ the switches `SWITCHES`: its own compaction off (`DISABLE_COMPACT`), non-essenti
 non-streaming fallback off, the MCP result cap lifted (`MAX_MCP_OUTPUT_TOKENS`; the door's media and
 volume limits bound a result); a member's `base_url` goes in as `ANTHROPIC_BASE_URL`. `transport`
 replaces the CLI process for a test (`ClaudeSDKClient(transport=)`).
+
+**Sessions across processes** (step 5 R2e; probe P12, live `logs/dev/r2e/`). The session id is ours
+(`uuid4`, `ClaudeAgentOptions.session_id`), reported through `SessionSpec.on_session` before the CLI
+starts (a compaction's reseed takes a new one, `reason: compaction`); a fork clears it
+(`session_id=None` beside `resume` + `fork_session`). The CLI starts in a stable host folder (the
+unit's own when it writes one, else `jail.private_tmp("agent-cwd", ...)`, outside the jail), so the
+transcript `<home>/.claude/projects/<cwd>/<id>.jsonl` is found again. `resume(spec, session)`: the
+transcript missing is `SessionNotResumable`; with `unfinished`, the requests the dead process streamed
+past the last booking (`booked_through` of an earlier resume of the session; each request once by
+message id, the CLI's synthetic answer skipped) are priced and booked (`_book_transcript`); then a CLI
+process with `resume=<id>` and no `session_id` (the SDK refuses both), which pairs a dangling call
+with its own interrupted answer at load (P12); a CLI that does not start is `SessionNotResumable`.
+With `tail`, the transcript is first made to end as the ledger's turn does (`_rewrite_tail`: cut after
+the entries of the ledger's last request; each of its calls answered in call order, the CLI's own
+result entry when the call returned and the ledger's answer is no interrupted one, else an entry of
+ours shaped as the CLI writes one with the ledger's text, a tool's own answer included; then the texts
+the ledger showed after the batch), so the CLI's generic interrupted answer never replaces ours and a
+request the ledger never recorded never reaches the model. `booked_through` (the last request a result
+or a close booked) is what `session.closed` records. `close` keeps the home (the launcher's folder
+goes); each start prunes it to the transcripts (`transcripts`: `.claude/projects/<cwd>/<id>.jsonl` and
+its `<id>/` folder, no project `memory/`; `units.runtimes.prune_home`), so a new process starts as on
+a fresh home.
 
 ```
  DrivenTurn ──send/steer/interrupt──► ClaudeSDKClient ──stream-json──► CLI (jailed)
@@ -298,12 +621,19 @@ replaces the CLI process for a test (`ClaudeSDKClient(transport=)`).
   `list_dir`, `web_search`, `web_fetch`, `mcp_builtin_bash_exec`, `mcp_builtin_list_dir` (read from
   `TOOL_SETS` and `EXECUTION_TOOLS`). Each runtime's `omit`; the door omits those the unit holds through its basic sets (`basic_tools`).
 - `agent_jail(unit, *, label) -> AgentJail(policy, home, cwd)`: the runtime process's jail,
-  `jail.unit_policy(kind="agent")` over the unit's reach (`graph.runtime.unit_reach`, which makes the
+  `jail.unit_policy(kind="agent")` over the unit's reach (`units.wiring.unit_reach`, which makes the
   runtime-owned folders first: its `read` and `write` read, its `write` writable, its declared
-  toolkits read-only on top), its unit's `/tmp` (`graph.runtime.unit_tmp`, shared with its REPL and
-  shell), a home of its own on local disk (`jail.private_tmp("agent-home", <its run folder>)`, seen
-  at `/home/ar`), network on. `cwd` (a path inside the jail): its own folder when it writes one, else
-  its home. The run is `unit.monitor.run_id`, the instance `unit.agent_key`; outside a run it raises.
+  toolkits read-only on top), its unit's `/tmp` (`units.wiring.unit_tmp`, shared with its REPL and
+  shell), its home (`session_home`, seen at `/home/ar`), network on. `cwd` (a path inside the jail):
+  its own folder when it writes one, else its home. The run is `unit.monitor.run_id`, the instance
+  `unit.agent_key`; outside a run it raises.
+- `session_home(run_id, instance) -> Path` (step 5 R2e, ruling 2026-11-23: the run folder):
+  `<run folder>/.sessions/<instance>`, mode 0700, every session of the instance runs in it and it is
+  kept at close (Claude's transcript, Codex's rollout and state). `SESSIONS_FOLDER = ".sessions"`: no
+  instance path segment may start with a dot (`units.run`), so it lies in no unit's own folder, a
+  unit's only write place; a reach reading `run` or `runs` (reviewer, lead, worker) shows it
+  read-only. Measured per session (R2e probe): Codex 2.6 MB (SQLite state, logs and thread history
+  with WAL files, the rollout), Claude 0.24 MB.
 
 ### The openai-codex runtime (`units/runtimes/openai_codex.py`, step 3 row AO)
 
@@ -323,6 +653,25 @@ and documents sent with the next opening message through the sanitiser (`_media`
         (emitted at rawResponse/completed), then calls the door under the item id (the model's call id)
 ```
 
+- **Sessions across processes** (step 5 R2e; ruling main 2026-11-23). The thread id is reported
+  through `SessionSpec.on_session` right after `thread/start` (`reason` the spec's, `compaction` for a
+  reseed's new thread). `resume(spec, session)` reopens a recorded thread as a NEW thread started with
+  raw events: Codex 0.171 takes `experimentalRawEvents` only on `thread/start`, and a thread reopened
+  with `thread/resume` frames every request late (measured: +5 s per door call, a response's calls
+  counted apart). The new thread carries the old rollout's Responses items in order (`_rollout_items`:
+  messages, reasoning, calls and outputs; Codex's own developer message left to the new thread), then
+  for a turn the run stopped in, cut to the ledger's turn (`_ledger_tail`: through the last call item
+  of the ledger's last request; each of its calls answered as the ledger answers it, Codex's own
+  output kept only for a call that returned and was not interrupted; the texts shown after it), else
+  the door's interrupted answer for each call the rollout shows without its output; injected with
+  `thread/inject_items`; the old thread is left as it ended. With `unfinished`, the responses past
+  `booked_through` (the usage reports its close booked) are booked from the rollout's
+  `token_usage_record`, else each response whose calls never drained (Codex reports its usage only
+  then). A missing rollout or refused items is
+  `SessionNotResumable`. Measured: the items read as the same conversation, framing intact, the first
+  resumed request a cache miss (Codex keys the cache by thread), later ones hits. `close` keeps the
+  home (the launcher's folder goes); each start prunes it to the rollouts (`rollouts`), so an
+  agent-written `config.toml`, `AGENTS.md`, hooks, rules or memories never reach the next process.
 - **Process.** `agent_jail(unit, label="codex")`; `agent_launcher` (ruling (a): an executing unit's
   app-server, and so its `exec_command`, runs in the unit's default environment, its REPL's) keeps the member's pass-list
   (`agent_env_names`, with `CODEX_HOME`, `AR_DOOR_TOKEN` and the member's key variable, the pool's
@@ -333,8 +682,9 @@ and documents sent with the next opening message through the sanitiser (`_media`
   (codex-rs `linux-sandbox/src/linux_run_main.rs`: full disk write and no managed proxy); approvals
   `never`, so a command asking for escalated permissions is refused. The app-server's own traffic
   (the model, the door, the hosted web search) is untouched. The launcher is written outside the jail (`jail.private_tmp("agent-launch",
-  ...)`); `close` removes it and the session's home (its `CODEX_HOME` inside), so no session starts on
-  what an earlier one wrote there (a `config.toml`, hooks). Login with the API key, held in memory
+  ...)`); `close` removes it and keeps the session's home (its `CODEX_HOME` inside), pruned at the
+  next start to the rollouts, so no session starts on what an earlier one wrote there (a
+  `config.toml`, hooks). Login with the API key, held in memory
   (`cli_auth_credentials_store="ephemeral"`: no `auth.json`); the shell's environment excludes the
   door's token and the key (`shell_environment_policy`, the shell snapshot off: it replayed the
   process's environment past the policy); start, sign-in and the first thread are bounded by
@@ -438,7 +788,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
   (default `units_dir()`), keyed by name. Raises `DefinitionError` for an empty folder or any file
   that fails; the message starts with the file's path and names each failing field
-  (`validators: unknown name 'x' (known: …)`, `reach: Extra inputs are not permitted`,
+  (`validators: unknown name 'x' (known: …)`, `reach.spawn: Extra inputs are not permitted`,
   `caps: Field required`). The declared toolkits are the bound toolkit contract's
   (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit.
 - `load_definition(path) -> UnitDefinition`: one file at any path, same checks (its `name` is its
@@ -448,13 +798,25 @@ and documents sent with the next opening message through the sanitiser (`_media`
   (checked only when the configuration declares stores: a run without stores issues no keys), more
   than one store, a role other than `reader`/`producer`, and a store on a definition with neither
   `execution` nor the `catalog` tool set (its keys would reach nothing: only a unit's REPLs and the
-  lead's catalog query use them, so a named store is never silently ignored).
-- `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores)` (`units.reach`):
-  the instance's folders, each once, in place order, then its own toolkits' checkouts; `stores` as
-  `(store, role)` pairs, as the definition holds them (hashable).
+  lead's catalog query use them, so a named store is never silently ignored); `network: false` beside
+  a `NETWORK_TOOL_SETS` set or a store on an executing unit; `environments` (non-empty or `all`)
+  without `execution`.
+- `resolve_reach(definition, *, run_id, instance) -> Reach(read, write, stores, network, environments)`
+  (`units.reach`): the instance's folders, each once, in place order, then its own toolkits'
+  checkouts; `stores` as `(store, role)` pairs, as the definition holds them (hashable); `network` and
+  `environments` as the definition holds them (`Reach`'s defaults, `True` and `"all"`, are what a unit
+  held before step 5, so a test's hand-built reach keeps today's behaviour). An instance named
+  `<parent>/<call>` resolves `own` to `runs/<run>/<parent>/<call>/`.
+- `units.run`: `Run(max_agents, max_depth, scope)`, `Run.from_config(config=None)`,
+  `Run.start(definition, *, instance) -> Instance`, `Run.spawn(parent, definition, *, call) -> Instance`
+  (`parent` an `Instance` of this run or its name), `Run.restore(rows, definitions) -> list[Instance]`
+  (step 5 R2g: the spawned instances replayed from the ledger), `spawned_instances(rows)`, `Run.instances`; `Instance(instance, definition,
+  parent, call, depth, max_agents, max_depth)` (frozen); `SpawnRefused(rule, message)` (`.rule`).
+  `units.reach`: `RunScope(read, write, network, environments)` (frozen; place and environment names),
+  `run_scope(config=None)`, `reach_beyond(spec, scope) -> list[str]`.
 - `RUNTIME_PLACES` (`run`, `runs`, `papers`, `own`) and `make_runtime_roots(definition, *, run_id,
   instance)` (`units.reach`): the reach folders the runtime owns, made before a unit's processes start
-  (`graph.runtime.unit_reach`), since a jail binds a root only if it exists when the process starts.
+  (`units.wiring.unit_reach`), since a jail binds a root only if it exists when the process starts.
   The others (`toolkits`, `software`) are not the runtime's: each must exist at launch (the preflight
   checks the toolkits); one made later stays unbound in a process already running.
 - `check_reach_excludes_other_toolkits()`: the launch preflight item `reach_excludes_other_toolkits`
@@ -476,7 +838,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   a process outside any unit.
 - `check_unit_definitions()`: the launch preflight item `unit_definitions` (after the toolkit
   contract): `load_definitions()` and a definition for each graph role, else `DefinitionError`.
-  Each seat's wiring seam (`graph.runtime.bind_definition`, called by every `attach_*`) loads its
+  Each unit's wiring (`units.wiring.bind_definition`, called first by `wire_unit`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `units.seats`: `seats_dir(run_id) -> Path`; `record_path(run_id) -> Path`; `seat_definitions(templates,
   edits=None, *, holders=frozenset(), classes=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
@@ -490,8 +852,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `definition_json_schema() -> dict`: `UnitDefinition.model_json_schema()` (`additionalProperties:
   false`, every field required but `source`). Name membership is the loader's, not the schema's.
 - Invariants: a definition's `name` equals its file stem; `reach.write` holds only `own`; `toolkits` non-empty requires
-  `execution: true` (§9.6: a toolkit's tools run in the unit's backend); `validators` holds at least
-  one name.
+  `execution: true` (§9.6: a toolkit's tools run in the unit's backend), as does a non-empty
+  `reach.environments`; `validators` holds at least one name; a `grant` names at least one definition.
 - `Unit` (`units/unit.py`), subclassed by `agents.roles.{ReviewerAgent, LibrarianIOAgent,
   AnalystWorkerAgent, AnalystLeadAgent}`:
   - `definition_name` (class attribute; the file stem), `definition` (loaded at first use from
@@ -560,6 +922,17 @@ and documents sent with the next opening message through the sanitiser (`_media`
   documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
 
 ## Residuals (accepted)
+- (R2e) A kept turn whose resume died mid-way is reseeded (its session holds more than the ledger);
+  that resume's Claude requests stay unbooked (the CLI books at each SDK turn's result).
+- (R2e) A Codex resume's first request misses the provider cache (a new thread keys a new cache);
+  Claude's hits (same session id).
+- (R2e) A Codex response that completed but whose usage report never reached the meter before the
+  kill, with all its calls answered, is not booked (the window between drain and report).
+- (R2e, other hosts) Homes live in the run folder: on an NFS data dir Codex's SQLite state (WAL)
+  would sit on NFS (this machine's data dir is local ext4).
+- (R2e) In a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too
+  (the agent read them without it); a door result under an id the door minted is placed by the
+  turn's own line.
 - (DR3 review) A seat with no channel keeps its filed session though `Unit` keeps no turn for it: an
   idle process until the next fresh turn or the run's end.
 - (DR3 review) A fresh turn is told apart from a resume by the action (`resume`) and the session
@@ -592,11 +965,11 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `worker_report`).
 - The resolved reach binds each unit's processes (L1c: opener, REPLs, shell) and, through its opener,
   every in-process read for it (L1d); its `read` is what the reviewer's and the lead's read tools name
-  (`graph.runtime._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
+  (`units.wiring._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
 - A store named in `reach.stores` is checked at load only against a configuration that declares
   stores; one declaring none issues no keys at all.
 - `read_only_source` mints under the unit's `receipts`, not the configured provider's; a lead wired
-  without `receipts` mints nothing in its turn (`attach_lead_runtime` sets both to the run's store).
+  without `receipts` mints nothing in its turn (`units.wiring.wire_unit` sets both to the run's store).
 - Two spellings of `rev`/`lib` remain: the definition's `source`, and `REVIEWER_SOURCE` inside
   `reviewer_turn_problems` / `LIBRARIAN_SOURCE` as `LibrarianToolProvider`'s default. The units pass
   `Unit.source` wherever a role passed the constant; equality is pinned by
@@ -635,16 +1008,49 @@ and documents sent with the next opening message through the sanitiser (`_media`
   back in full (a text already in the thread may reach the model twice); a compaction of Codex's own
   (near 90% of the window, before row CX) counts as one request with no call; `agent_jail`'s unit `/tmp`
   of a unit with no execution backend is not among the `/tmp`s `UnitProcesses` removes.
+- **Turns by key and resume (step 5 R2d).** A kill between a turn's `unit.turn.end` and its entry's
+  `unit.turn.result` re-runs the entry's tail on the re-issue (a second `*.filed` line, the librarian's
+  memory laid down twice, the lead's `chain_state` twice); a kill between `unit.turn.start` and the
+  history's `turn_start` starts the turn afresh under the key, its seed without the earlier turns'
+  record; the model call in flight at a kill is never booked (its cost is lost from the ledger); a
+  rebuilt `ToolResult` keeps no `elapsed_s` (0.0) nor a successful call's stderr (neither reaches the
+  model or a peer); a continued librarian turn does not re-register the papers it stored in the
+  knowledge base before the kill (their memory is not laid down); a continued lead turn restarts its
+  chain driver empty (a coding link in flight is reset at the incident, step 6 / R2f); the turn's
+  REPL and shell variables are gone (the restart text says so).
+- **R2d review round.** A kept turn rebuilt from the ledger takes a spawned unit's checks
+  (`_brief_turn`); harmless because a resumed turn's `turn_end` is the channel's (its filed report
+  stands, never checked again; finding (1) not reproduced, pinned by a test). A continued lead cycle's
+  link that was in flight closes as interrupted on the ledger; resetting its work and saving its patch
+  is the launch's heal (R2h), a commit that landed without its record is step 6's
+  (`pipeline.commit.intent`), and its saved-patch note (`patches`) is not restored. The argument hash
+  reads a model by its JSON, a path by its text and any other object (a handler, a co-lead, a
+  render holder) by its type only, so a change inside such an object is no divergence. A rebuilt
+  `ToolResult` reads its text byte for byte.
+- **R2d residuals (review, 2026-11-23).** (a) A continued turn's silent-turn count is not replayed
+  (it restarts at 0; the absolute ceiling still bounds the turn). (b) `history.turn_ledger` takes a
+  turn's `grace_opened` lines by event prefix and sequence, not turn id: right only while a unit runs
+  one turn at a time (its turn lock). (c) Every worker result records its whole figure catalog, and
+  each re-issue re-reads the whole ledger (once per result row in `restore`): cost, not correctness.
+  (d) A kill between `unit.turn.end` and the result line re-runs the entry's tail (a second `*.filed`
+  line, the librarian's memory laid down twice; above). (e) `RESTARTED_TEXT` stamps UTC, while the
+  record's tags elsewhere use local time.
 
 ## Open items for later steps
 - Step 6: the pipeline grant becomes holdable by any unit; its target then travels with the session
   (today it is run-bound: `toolkit_contract.bind_pipeline`, one pipeline per run).
-- Step 5: the runtime's writes of a seat's file during the run (a parent's grant, the human's
-  command), each validated as `seat_definitions` validates, its hash adopted on the unit, in the run's
-  seat record and on the ledger; a write re-applies what the seat's wiring derived from the old file
-  (model member, prompt, driver: `graph.runtime._run_on_seat` and `bind_definition`); and the fresh
-  turn's re-read moves before the turn's tool source is built (today it runs after, harmless while
-  nothing writes during a run).
+- Step 6: a unit granted the coding pipeline whose reach has no network still drives an author
+  harness whose shell has the network (`network: false` binds the unit's own processes only).
+- R2g residuals: a kill between a child's `add_seat` and its `unit.spawn` leaves a seat file the replay
+  does not count (its spawn call is answered "no child was created"); a child that failed while it was
+  wired has no recorded receipt source (it minted nothing, so a later child may take its name); the
+  shell listing (`_LISTINGS`) is not refreshed when the default environment is rebuilt mid-run (a new
+  `mcp` in it would keep the old listing until the next process).
+- S1 residuals: `agents.history.team_of` labels a child's ledger lines by its
+  role's team, not its tree; a spawned reviewer is still held to `assign_to` and told by its prompt it is
+  the sole I/O (to settle with 6a's per-seat `assign_to`).
+- Dropped (user ruling 2026-11-23, unlikely): mid-run edits of a seat's file. A seat's file is written once, at launch
+  or at spawn (`add_seat`); a different configuration means a new unit.
 
 ## Rulings
 - **Identity** (user, 2026-11-19, option A): the librarian's definition is `librarian_io`, matching its
@@ -657,17 +1063,53 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `store.config` (declared store names), `sandbox.registry` (served tool names), `agents.react`, `agents.reviewer_tools`,
   `agents.librarian_tools`, `agents.paper_tools`, `agents.report_edit`, `agents.prompts`,
   `agents.roles` (cap readers), `config_paths`, `models.registry`, `toolkit_contract`.
+- `units.wiring` (W1) also imports `sandbox` (`mcp_client`, `persistent`, `registry`, `jail`, `envs`,
+  `opener`, `runner`, `builtin_server`), `provenance` (the run's receipt store), `hitl.router`
+  (`SeatRouter`), `store.records`, `retrieval`, `sources` (defaults), `models` (`resolve`), most of
+  them inside its functions; never `graph` or `consensus`.
 - External: `pydantic>=2`, `PyYAML`; `claude-agent-sdk` (`units.runtimes.claude_agent_sdk`); `openai-codex` (its `CodexClient` and bundled app-server; `units.runtimes.openai_codex`).
-- Used by: `agents.roles` (the four graph roles subclass `Unit`), `tests/test_unit_definitions.py`,
+- Used by: `agents.roles` (the four graph roles subclass `Unit`), `graph.runtime` (`wire_seats` wires
+  each seat through `units.wiring.wire_unit`), `tests/test_unit_definitions.py`,
   `tests/test_unit.py`; the agent map (step 6b).
 
 ## Dictionary-level reference
-- `UnitDefinition` / `UnitCaps` / `ReachSpec` — from `schemas.unit` (see `schemas/DOCS.md`).
+- `UnitDefinition` / `UnitCaps` / `ReachSpec` / `Grant` — from `schemas.unit` (see `schemas/DOCS.md`;
+  all four exported from `auto_research.units`).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
-  `WRITE_PLACES` (`{"own"}`), `reach_problems(spec) -> list[str]`, `Reach(read, write, stores)`
-  (frozen; exported as `auto_research.units.Reach`, the class step 5 extends with network,
-  environments and `narrowed()`), `resolve_reach(definition, *, run_id, instance)`, `repo_root()`,
-  `check_reach_excludes_repo()`.
+  `WRITE_PLACES` (`{"own"}`), `reach_problems(spec) -> list[str]`, `Reach(read, write, stores,
+  network=True, environments="all")` (frozen; exported as `auto_research.units.Reach`;
+  `allows_environment(name) -> bool`), `resolve_reach(definition, *, run_id, instance)`, `repo_root()`,
+  `check_reach_excludes_repo()`; `RunScope`, `run_scope`, `reach_beyond` (step 5).
+- `units.run`: `Run` (`teardown_order()`: the run's leaf-to-root order), `Instance`, `SpawnRefused`, `DEFAULT_MAX_AGENTS` (20), `DEFAULT_MAX_DEPTH` (5)
+  (step 5; all but the defaults exported from `auto_research.units`).
+- `units.spawn` (step 5 S1): `Spawner(run, context)` (`start`, `spawn`, `children`; R2g: `async restore(rows)`,
+  `async resume_children()`), `SpawnRight(spawner,
+  instance, children)` (`spawn`, `mine`, `working`, `table`), `Child` (instance, parent, definition,
+  source, unit, status `working|filed|failed|stopped|unbriefed`, task, deliveries, go), `BRIEF_KEY = "brief"`, `call_segment(call_id)`
+  (a call id as one path segment, deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+- On `Unit` (step 5 S1): `parent_instance`, `instance_source`, `spawn_right`; `mint_brief(brief)`,
+  `run_brief(brief, *, sender)` (the one entry from a brief), `_brief_turn(payload)` (per role class:
+  source, `UnitTurn`, read-back), `citable(lookup)` and `admit_received(handles)` (the citable scope
+  widened by children's reports). `units.seats.add_seat(run_id, instance, definition)`.
+- `units.unit` (step 5 R2d): `TURN_START`, `TURN_END`, `TURN_RESULT`, `TURN_EVENTS`, `TURN_DIVERGED`,
+  `RAISED_OUTCOMES`, `RESTARTED_TEXT`, `RESTARTED_BACKEND`; `TurnRecord(turn, key, action, start, end,
+  result)`, `Continuation(steps, versions)`, `Unfinished(resume, turn, senders)` (R2h),
+  `keyed_turn(method)`, `KeyDiverged`,
+  `arguments_sha256(args, kwargs)`, `failure_data(exc)`, `recorded_failure(data)`,
+  `RecordedCause`, `RecordedFailure(message, error_type=)`, `end_outcome(filed=, error=)`;
+  `TurnTask.continuing` / `.session`, `TurnEnd.restored` / `.turn`. On `Unit`: `turns`,
+  `turn_of_key(key)`, `restore(rows)`, `resumed_turn_id()`, `unfinished_turn()` and the internal
+  `_continuation`, `_continue_resume` (R2h); role hooks `_turn_result`,
+  `_result_value`, `_turn_state`, `_restore_turn`, `_restored_source` (async), `_after_restored`,
+  `_result_raised`, `_carried_by`.
+- `units.runtime`: `Driver.resumes` (`LoopDriver` and `SessionDriver` true, step 5 R2e), `TurnNotResumable`;
+  `SESSION_OPEN`, `SESSION_CLOSED`, `SESSION_RESEED` (the session lines); `SessionSpec.reason`,
+  `SessionSpec.on_session(data)`. `units.runtimes`: `session_home`, `SESSIONS_FOLDER`, `prune_home`.
+  `claude_agent_sdk`: `ClaudeAgentRuntime.resume`, `.home`, `.booked_through`, `transcripts`, `_rewrite_tail`.
+  `openai_codex`: `CodexRuntime.resume`, `.home`, `.session_id`, `.booked_through`, `rollouts`,
+  `_rollout_items`, `_rollout_state`, `_ledger_tail`. `units.runtime`: `_tail`.
+- `units.definitions.NETWORK_TOOL_SETS` (`{"web", "literature"}`): the tool sets that reach the network
+  from the orchestrator's process, refused beside `reach.network: false`.
 - `DefinitionError(ValueError)` — a definition file that does not load. `units.seats.SeatError(DefinitionError)`
   — a seat's configuration the launch refuses. `units.seats.Seat(instance, path, definition, sha256)`
   (frozen); `SEAT_EVENT = "unit.seat"`. On `Unit`: `seat` (its `Seat`, set by the run's wiring).
@@ -698,6 +1140,57 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `definition_of(name) -> UnitDefinition` — one definition by name from `units_dir()` (`Unit.definition`,
   `graph.runtime.default_workers`).
 - `check_unit_definitions()` — the preflight item (Interfaces).
+- `units.wiring` (W1):
+  - `async wire_unit(unit, instance, run)` — the steps above, in that order; raises what a step raises
+    (a definition that does not load, a runtime with no adapter, a store the run does not bind or one
+    it binds left without the unit's keys, a shell listing the launch probe cannot read; no process of the unit starts here); the caller closes `run.processes` and `run.sandboxes`.
+  - `RunContext(run_id, monitor=None, run_control=None, processes=UnitProcesses(), keys=None,
+    stores=(), orch=None, sandbox_settings=None, retrieval=None, web_source=None, router=None)`, filled
+    as units are wired: `registries` (toolkit name → `ToolkitRegistry`, one per toolkit, loaded with the
+    shells' tools), `sandboxes` (each executing unit's REPL); `config()` (`orch`, else the configured
+    `orchestration.yaml`), `settings_for(contract) -> SandboxSettings` (the prepared settings for the
+    first declared toolkit, another's from the configuration, once per toolkit).
+  - `UnitProcesses()` — each executing unit's shell (`add_shell(instance, client, tmp, listing) -> handle`:
+    held unstarted, its `/tmp` kept; the handle, its REPL's `mcp_client`, starts it at a first call
+    outside a turn), `async start(instance)` (once, every caller awaiting the one start; the server runs
+    in a host task of its own, which closes it, since an MCP client's anyio scope is left by the task
+    that entered it; a failed start raises again for every caller), `started(instance)`, every unit's
+    driver and opener (`adopt(seats, tmps=())`), `shell(instance)`, `list_kinds`/`describe`/`schema`
+    (the first shell's listing, for `ToolkitRegistry.load_mcp`), `async shutdown()` (drivers, started
+    shells newest first, openers, `/tmp`s, each step whatever the one before did; the first error
+    raised at the end, a cancel first; a start still under way, a hung server, is cancelled and closed in
+    its host task). Step 5 R2g (user ruling Q7): nothing starts at wiring; a unit's shell and REPL start
+    at its first turn (`Unit._start_processes`), an opener at its first read. A start is bounded
+    (`SHELL_START_TIMEOUT_S`, 120 s) and one after `shutdown` raises (`closed`), each the turn's recorded
+    end. **A shell that failed to start stays failed for that unit** (an agent's crash is not salvaged,
+    user ruling 2026-11-23; its parent may spawn another); the REPL's restart inside a turn (a crash, a
+    timeout, a changed environment, a commit) is a tool-level restart of a live agent, not a new start.
+  - `async shell_listing(settings, contract, *, fresh=False) -> ShellListing` — the tools a unit's shell
+    declares, from the real server started once as a launch probe (jailed over `jail.configured_roots`'
+    read roots, a folder of its own `<data>/probes/shell`, no network), listed and closed; kept per
+    process by (toolkit, interpreter, probe), each toolkit's registry loaded with its own toolkit's listing (main's ruling 2026-11-23: never an in-process reconstruction).
+    `async check_shell_servers()` — preflight `shell_server` (an environment check): each declared
+    toolkit's shell started fresh in its default environment, so an environment a shell cannot start in
+    fails the launch.
+  - `unit_tmp(run_id, instance, *, fresh=False)`, `unit_reach(unit, *, run_id, instance)`,
+    `unit_opener(unit, *, run_id, instance, tmp)`, `_reach_read`, `_give_opener` — as their docstrings;
+    moved unchanged from `graph.runtime`.
+  - `_builtin_server_config(environment, toolkit_root, cwd=None, probe=None, *, reach, tmp=None, catalogue=None)` (`catalogue`: the toolkit's environment listing, read for a reach naming some environments; `environment_binds`) — one
+    unit's jailed builtin shell server config (moved unchanged; `sandbox/DOCS.md`).
+  - `SandboxSettings(environment, catalogue=None, probe=None)`; `.from_config(orch=None, contract=None)`
+    (`orch` default the configured `orchestration.yaml`).
+  - `async issue_unit_keys(keys, units, monitor, *, stores) -> {instance: Credentials}` — `stores`: the
+    run's bound stores (the run path's `graph.runtime.bound_stores()`); otherwise as before.
+  - `store_records(credentials, reconciler=None)`, `run_reconciler(keys, store)`, `RECONCILER_UNIT`.
+  - `bind_definition(unit)` — its definition loaded and its driver built at wiring; `run_on_seat(unit, seat)` — the
+    unit runs from its seat file (the definition, and a changed model role's first member or prompt).
+  - `readonly_tools_for(definition, *, roots, retrieval=None, web_source=None, catalog=None,
+    opener=None)` — by the definition's tool sets (`papers` → `text_search`; `catalog` → the catalog
+    query; never `open_paper`); `ValueError` for an executing definition or one with no read-only set
+    (`READ_ONLY_SETS`).
+  - `channel_router(*, run_id, run_control, human_handler=None, monitor=None, orch=None)`,
+    `join_channel(seat, router, run_control)`, `attach_channel(seats, *, run_id, run_control,
+    human_handler=None, monitor=None)` (a new router with `seats` on it).
 - On `Unit`: `report_models` (class attribute: the report classes the role files) and
   `report_problem(definition) -> str | None` (a definition naming another report class; the
   `definition` setter raises it as `DefinitionError`).
@@ -713,168 +1206,38 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`graph.runtime.bind_definition`). C3: the definition's `model`, `prompt` and `report` are what the unit runs on;
   toolkit names from the bound contract; each role's report class checked at load and at launch
   (`report_models`, `report_problem`); `definition_of`.
-- 2026-11-22 — Step 3 L1a: `reach` (`ReachSpec`: `read`, `write`, `stores`) on every definition with
-  today's values; `units/reach.py` (`PLACES`, `resolve_reach`, `Reach`, preflight
-  `reach_excludes_repo`); store roles move from the store config's name patterns into
-  `reach.stores` (`graph.runtime.issue_unit_keys` takes `{instance: definition}`). Rulings (2026-11-22, main/user): worker keeps
-  `runs`; `agent_fs_allow` retires, `agent_fs_readonly` is the `software` place; no `network` or
-  `environments` field until step 5; per-seat files go to the run folder (L1g), so the loader keeps
-  `load_definition(path)` for one file at a path.
-- 2026-11-22 — L1a review: `reach.stores` held as `(store, role)` pairs (written and dumped as a
-  mapping, JSON Schema an object) so definitions stay hashable; `Reach.stores` likewise; a store on a
-  definition with neither `execution` nor `catalog` is refused; `reach_excludes_repo` also covers
-  `agent_fs_allow` and `agent_fs_readonly`; parity tests pinned to fixed paths.
-- 2026-11-22 — L1a item 3 (option b, main): `seat_definition` deleted; `wire_lead` reads the lead's own
-  definition, and tests pass a real lead (`tests.seats.no_call_lead`).
-- 2026-11-22 — Step 3 L1c: the resolved `Reach` is what each unit's processes bind (opener, REPLs, one
-  shell server per executing unit; `graph.runtime.unit_reach`); no change in this package.
-- 2026-11-22 — L1c review fixes: `RUNTIME_PLACES`, `make_runtime_roots` (additive).
-- 2026-11-22 — Step 3 DR3: `units/runtime.py` (the driver: `LoopDriver`, `SessionDriver`,
-  `SessionDoor`, `SessionSpec`, `RUNTIMES`, `driver_for`); `Unit.driver`; `Unit._react` runs
-  `driver.loop`; `_resume_kept` rebuilds from the ledger only for a driver that replays;
-  `_requeue_unread` carries `in_conversation`/`noted`. Our loop unchanged (oracle, B23, B1 parity).
-- 2026-11-22 — Step 3 L1d: `standing_roots()`/`STANDING_PLACES` replace `_jail_roots` (no
-  `agent_fs_allow`); `check_reach_excludes_repo` checks every standing place; `Unit.execution_source`
-  hands the worker's provider its opener (`unit.opener`); the reach is what every in-process read
-  answers (`PathGuard` retired).
-- 2026-11-22 — DR3 review: an unfiled fresh turn drops the kept turn (every driver); a resume with
-  no session ends recorded (`resume.no_session`); sessions listed before they start and until their
-  close completes; E13 pointers stamped with their session and cleared at its close.
-- 2026-11-22 — DR3 re-review: session start and the earlier session's close inside the turn's
-  fault routing (`DrivenTurn.prepare`); unstamped pointers cleared at any close; `close()` closes
-  every session whatever one raised; residuals added.
-- 2026-11-22 — Step 3 L1g-b (rulings 2026-11-22: one config file per seat; kind B's target): `units/seats.py`
-  (seat files seeded or read by `graph.runtime.wire_seat_files`, hashed on the ledger as `unit.seat`,
-  a resume refusing a file changed outside the runtime); `Unit.seat` and a fresh turn's read of it;
-  `resolve_problems` (the loader's name checks without the stem check); `coding_pipeline` is a
-  toolkit name or null (the lead's `research_toolkit`), checked against the contract; the run's
-  pipeline target is bound from the seats (`toolkit_contract.bind_pipeline`).
-- 2026-11-22 — Step 3 row AC: `units/runtimes/claude_agent_sdk.py` (`ClaudeAgentRuntime`, registered as
-  `RUNTIMES["claude-agent-sdk"]`): the CLI jailed over the unit's reach, the door as its in-process MCP
-  server, PreToolUse-gated calls feeding the door's call ids, the Stop hook asking the driver's stop
-  policy, requests framed by the partial stream events, steers sampled by their echo, stray CLI turns
-  interrupted and dropped, cost per turn to the meter; `SessionDriver.loop` sets each turn's door
-  `call_ids`/`omit` from its runtime. Tests: `tests/test_unit_runtime_claude.py` (real SDK client over a
-  faked CLI transport).
-- 2026-11-22 — Step 3 row AO: `units/runtimes/__init__.py` (`BASIC_TOOLS`, `agent_jail`, shared with AC)
-  and `units/runtimes/openai_codex.py` (`CodexRuntime`, registered as `RUNTIMES["openai-codex"]`): the
-  app-server jailed over the unit's reach, our prompt as `baseInstructions`, a rewritten catalog entry
-  (direct tools, no tool-search hop, one call per request), the door as Streamable-HTTP MCP behind a
-  gate that runs each call under its item id once the driver read its request, requests framed by the
-  usage updates, steers sampled at the first sign of the next request, a steer dropped at an interrupt
-  reported through `keeps_unsampled`, background shells cleaned after an interrupt, failed turns
-  classified provider or runtime (`turn_failure`), cost per request to the meter. Tests:
-  `tests/test_unit_runtime_codex.py` (real app-server, jailed, against a scripted Responses API; the
-  E13 mapping on Codex's own notification shapes). Live: the worker blue cell
-  (`test_live_blue_input_validator.py`, `AUTO_RESEARCH_HARNESS=openai-codex`) passed on the GPT member.
-- 2026-11-22 — Step 3 L1g-a (review): `Unit.granted_tools` refuses another declared toolkit's tools;
-  preflight `reach_excludes_other_toolkits` (`units.reach.check_reach_excludes_other_toolkits`).
-- 2026-11-22 — OR: `SessionDoor.call` awaits `DrivenTurn.result_held()` before returning (no request
-  past a spent window; `harness/DOCS.md`).
-- 2026-11-22 — L1g-b review fixes: the topology checked before the preflight (`graph.runtime.check_seat_topology`,
-  recorded `unit.seat.refused`); seats checked as the templates (`_launch_problems`: `unit_toolkit`, the
-  reach checks and `check_unit_runtimes` over the seats); a pipeline grant only on the lead's seat, the
-  lead authoring only with it; the run's seat record (`record_path`, beside the checkpoint) replaces the
-  ledger as what a resume checks (`read_seats`; `recorded_hashes` and `written_pipeline` removed); seeds
-  from the role's template; `pipeline_target(definitions, holders)`.
-- 2026-11-22 — Row CX (our compaction for SDK units, ruling R2): `units.runtime.session_context`
-  (the unit's context host with the runtime's fork and window) passed to each `DrivenTurn`;
-  `SessionDoor.call` refuses while compacting (`COMPACTING`) and carries each result's receipt;
-  claude-agent-sdk `fork` (a forked CLI process, structured output) and `reseed` (a new CLI process,
-  `_connect`, `_transport_for`), openai-codex `fork` (an ephemeral forked thread, strict
-  `outputSchema`), `reseed` (`_seed_thread`, shared with `start`), `compacts_at`; `transcript`
-  removed from both. Tests: `tests/test_session_compaction.py`.
-- 2026-11-22 — Row AC stateless review fixes: every call denied once the turn is ending (no id fed);
-  a door call in flight ends the turn through its PostToolUse (`continue: false`, the result recorded,
-  measured) instead of an interrupt; non-streaming fallback off and a whole message closes its request;
-  MCP result cap lifted; never-echoed steers handed back in full (`keeps_unsampled = False`); no re-send
-  after our interrupt; the owner never reset at `init`; native results from PostToolUse, held on
-  `SessionSpec.checked`; an unknown door name answered; `base_url` passed; runtime `definitions`.
-  Rulings (a) `units.runtimes.agent_launcher` (the SDK process in the unit's default environment) and
-  (b) the runtime's tool-name note (`agents.prompts.load_prompt(..., runtime=)`,
-  `prompts/runtime_<package>.md`, read when present; `Unit._default_prompt` passes the member's runtime).
-- 2026-11-22 — Row AO review fixes: the interactive shell, `apply_patch` (ruling), `request_user_input`,
-  plugins/apps and the shell snapshot off by settings (each verified in the request body, the shell's
-  environment or the session's home); the MCP resource tools logged as `codex.<tool>`; the shell's
-  environment without the door's token and the key, the key in memory only; start bounded; one
-  `Request` per request; started calls scoped to their Codex turn and the gate's wait ending with it;
-  an interrupt's failed cleanup recorded and the turn still stopped; the seeded history's media sent
-  with the next opening (`_seed_thread`, CX's reseed included); `definitions` of Codex's own tools.
-- 2026-11-22 — OR review fixes: `SessionSpec.checked(call_id)` (default: nothing to wait for), bound to
-  `SessionDriver._checked` → `DrivenTurn.native_checked`: a runtime with a post-tool hook
-  (claude-agent-sdk, row AC) awaits it before its own tool's result goes back to its model;
-  openai-codex has no such hook (residual in `harness/DOCS.md`).
-- 2026-11-22 — L1g joint re-review: seats checked for a report their role files (`classes`) and for a
-  pipeline target an executing seat runs; the concurrent-target check before any file; the fresh-turn
-  read described as the hash verification it is (writer and re-wiring are step 5's).
-- 2026-11-22 — Row AO, rulings (a)/(b): the Codex app-server starts through `agent_launcher` (an
-  executing unit's shell runs in its default environment: interpreter and activation, tested);
-  `prompts/runtime_openai-codex.md` names Codex's real tools (`shell_command`, its web search, the
-  `guard` server's names) and reaches a Codex unit's `baseInstructions` (tested).
-- 2026-11-22 — Row CX review fixes: forks return `None` for no structured answer (asked once more),
-  bounded by `FORK_TIMEOUT_S`; Codex's fork lets our refused calls answer and ends on its own shell
-  call as no answer; `own_compactions` from `contextCompaction`; Codex `reseed` ends an old turn
-  still running; the `COMPACTING` refusal recorded; the Claude fork's cache measured live.
-- 2026-11-22 — Row CX joint SDK re-review: `SessionDoor.call` parses a result's papers before the
-  turn and its hold see it; Codex emits `Usage` for a request emitted at its call's start and cleans
-  an abandoned turn's shell commands in `reseed`.
-- 2026-11-22 — Row AC, SDK re-review items 2, 4, 5, 7, 11: `units.runtimes.basic_tools(definition)`
-  (the omit set from the definition's basic tool sets `BASIC_SETS` and its execution tools, never a bare
-  name: the librarian keeps its literature `web_fetch`), met by `SessionDriver.loop` with each runtime's
-  `omit`; `note_tools(definition)` (what its runtime note is rendered for, `use_env` for an executing
-  unit); the Claude CLI's shell commands run through `CLAUDE_CODE_SHELL_PREFIX` (a session script that
-  unsets the model's key variables; its scrub switch needs socat and turns bypassPermissions off:
-  `logs/dev/ac/probe_scrub.log`, `probe_shell_prefix.log`); `INTERRUPT_FALLBACK_S` is half the driver's
-  `INTERRUPT_TIMEOUT_S`, both from our interrupt.
-- 2026-11-22 — docs review fixes (step 3): the Codex omit and shell environment, the toolkit grant of an unowned tool, `claude-agent-sdk` dependency, `units.runtimes` helpers, `seat_definitions(classes=)`, launch check, the 15 s fallback.
-- 2026-11-22 — Upgrade (subagent up): Codex 0.147.0 → 0.171.0, claude-agent-sdk 0.2.99 → 0.2.187.
-  Codex: one `Request` per model response, framed by the raw events (`rawResponseItem/completed`,
-  `rawResponse/completed`; parallel calls are always on since 0.148, #38499); the shell is the
-  one-shot `exec_command` (`shell_command` is gone), its `write_stdin` kept off by `REQUIREMENTS` in
-  the jail's `/etc/codex` (only a managed requirement can, 0.171); `sleep_tool`, `instant_interrupt`,
-  `unbounded_connection_retries` off; catalog `experimental_supported_tools` emptied,
-  `supports_parallel_tool_calls` dropped; the base instructions now reach the provider as the first
-  developer message (0.162, #51156); an ephemeral `thread/fork` (the compaction fork) passes
-  `excludeTurns`, which 0.171 requires. `prompts/runtime_openai-codex.md` names `exec_command`.
-  claude-agent-sdk: no runtime change; `tests/test_unit_runtime_claude.py`'s faked CLI now sends the
-  MCP `initialize` handshake the real CLI sends (in-process servers run over mcp's own transport
-  since 0.2.140, #1218).
-- 2026-11-22 — Row AC, LV2 item 1: on claude-agent-sdk a paper is read natively: the door's
-  `read_paper` mints its receipt as everywhere, and the CLI's MCP server (`_PaperDoor`) hands the CLI
-  the PDF copied into the unit's `/tmp` (`/tmp/papers/<handle>.pdf`) with a note that `Read` pages
-  through it, in place of the parse with crops (`PAPER_TOOL`; the agent holds `Read` when its door serves
-  `read_paper`); the CLI reader's `max_buffer_size` is twice the member's request limit
-  (`MIN_BUFFER_BYTES` when none is documented); a process that dies or is closed before its turn's result
-  books the requests it streamed from their stream usage (`_book_unfinished`, `record_call`), once.
-  `note_tools` adds `read_paper` for a unit holding it.
-- 2026-11-22 — LV2 for Codex (subagent up; user rulings): S2 over S1, the managed requirements file
-  and `jail.JailPolicy.etc_files` removed, unified exec as shipped (`exec_command`, `write_stdin`,
-  background sessions), each call logged and counted, results from the call outputs Codex recorded,
-  a background command's end a result of its own, background commands cleaned at interrupt, reseed
-  and close; compaction in Codex's order (`settle`, held results recorded before the interrupt;
-  measured: the fork read `list_peers`' real answer where it read "aborted by user" before); the
-  fork's cost booked from its usage (tested); the shell's commands without network
-  (`PERMISSION_PROFILE`, free probe on the scripted provider: `curl` cannot resolve, `socket()` is
-  refused, files read and written, the door files, an escalation refused).
-- 2026-11-23 — Row AC, review UP+LV2 3a/3b/3c/5: `ClaudeAgentRuntime.native_documents = True`, copied
-  each turn onto the session's door (`SessionDoor.native_documents`, `SessionDriver.loop`), whose result
-  is then neither parsed nor counted at the door call (the transport hands the PDF itself); a native
-  `Read` of a PDF hands the driver that file as a document of its `ToolResult` (`_read_documents`, the
-  unit's `/tmp` mapped back), so media pressure and the size triggers count it where the CLI sends it;
-  `_PaperDoor` words a `read_paper` result as "the paper" (`/tmp/papers/`) and any other document as
-  "the attached document" (`/tmp/documents/`); `close` and `reseed` stop the reader, then book what no
-  result reported, before the process ends (`_stopped`, `_book_unfinished`).
-- 2026-11-22 — LV2 review fixes (subagent up): a door call's request framed at the call after
-  `RESPONSE_GRACE_S` when its response never ends (a dropped stream); `settle` waits only on calls
-  that record an output (not a hosted web search); the accepted `turn_end`'s result held in
-  `SessionDoor.call` until the interrupt is sent (`pre_tool_hook = False`); `compaction_dropped` and
-  `after_accept` say the runtime's own calls may have run, and `after_accept` logs them.
-- 2026-11-23 — Row AC: `check_pdf_pager` (`pdf_pager` launch item; `PDF_PAGER`, `PDF_PAGER_PACKAGE`,
-  `_pager_in_jail`: `command -v pdftoppm` in an agent jail with the launcher's `PATH`): a unit holding
-  `read_paper` whose model role has a claude-agent-sdk member needs the host's `pdftoppm` (user ruling
-  2026-11-23: `poppler-utils`, mounted through `/usr`).
-- 2026-11-23 — Row AC, review UP+LV2 3b closed: a paged native `Read` (`type: "parts"`: `count` pages rendered
-  by `pdftoppm -jpeg` under `outputDir` in the CLI's home) hands the driver those page images as figures of
-  its `ToolResult` (`_read_pages`; `/home/ar` mapped back to the session's home on the host,
-  `produced_by="read_file"`, the basic read `Read` stands for), so media pressure counts what the CLI sends; the ledger line keeps
-  the response's JSON (no image bytes). Measured live: 8 paged Reads, `logs/dev/ac/live_blue_librarian_claude_2.md`.
+- 2026-11-22 → 11-23 — **Phase 3 step 3** (rows L1a, L1c, L1d, L1g-a/b, DR3, AC, AO, OR, CX, the upgrade, LV2 and
+  their reviews; compacted 2026-11-23, detail in git history): `reach` on every definition (`ReachSpec`,
+  `units/reach.py`: `PLACES`, `resolve_reach`, `Reach`, standing places, preflight `reach_excludes_repo` and
+  `reach_excludes_other_toolkits`), store roles on `reach.stores`; the resolved reach binds every unit's processes and
+  in-process reads (`PathGuard` retired); the driver (`units/runtime.py`: `LoopDriver`, `SessionDriver`, `SessionDoor`,
+  `SessionSpec`, `RUNTIMES`, `driver_for`); seat files (`units/seats.py`, the run's seat record, `resolve_problems`,
+  `coding_pipeline` a toolkit name, `pipeline_target`); the claude-agent-sdk runtime (the CLI jailed, the door as its
+  in-process MCP server, PreToolUse-gated calls, native and paged PDF reads, `check_pdf_pager`) and the openai-codex
+  runtime (the app-server jailed, the door as Streamable-HTTP MCP behind a gate, requests framed by raw events, unified
+  exec, shell commands without network, compaction in Codex's order); `units/runtimes/__init__.py` (`BASIC_TOOLS`,
+  `agent_jail`, `agent_launcher`, `basic_tools`, `note_tools`); our compaction on SDK sessions (`session_context`,
+  forks, reseeds); Codex 0.171, claude-agent-sdk 0.2.187. Rulings: (main/user 11-22) the worker keeps `runs`;
+  `agent_fs_allow` retires and `agent_fs_readonly` is the `software` place; per-seat files in the run folder;
+  `seat_definition` deleted, tests pass a real lead (option b, main); one config file per seat; kind B's target;
+  our compaction for SDK units (R2); an SDK process in the unit's default environment (a); a runtime tool-name note per
+  runtime (b); Codex's `apply_patch` off; unified exec as shipped (S2 over S1); (user 11-23) the host's
+  `poppler-utils` for paged PDF reads.
+- 2026-11-22 → 11-23 — **Phase 3 step 5** (rows G1, W1, S1, R2c–R2h and their reviews; compacted 2026-11-23, detail
+  in git history): G1 `reach.network`, `reach.environments` and `grant` on every definition, `units/run.py` (`Run`,
+  `Instance`, `SpawnRefused`; later `teardown_order`, `restore`, `spawned_instances`), `units.reach` `RunScope`,
+  `run_scope`, `reach_beyond`; `network: false` held on both SDK runtimes and the environments limit in the jail
+  (`environment_binds`); W1 `units/wiring.py` (`wire_unit`, `RunContext`, the seams moved from `graph.runtime`, the
+  four role seams, `wire_lead` and `worker_mcp_client` deleted, an import-boundary test, a store-naming unit refused
+  without keys); S1 `units/spawn.py` (`Spawner`, `SpawnRight`, `call_segment`), `Unit.run_brief`, the parent pointer
+  and the instance's receipt source, the citable scope widened by a child's shown report, `seats.add_seat`, tree
+  teardown; R2c per-delivery inbox ids (`_requeue_unread` removed); R2d keyed turns (`unit.turn.*`, `keyed_turn`,
+  `KeyDiverged`, `Unit.restore`, mid-turn continuation, `TurnNotResumable`); R2e SDK session lines, kept homes,
+  resume or reseed; R2g spawn restore and lazy start (`UnitProcesses.start`, `shell_listing`, `check_shell_servers`,
+  `_restore_received`); R2h a resume the run stopped in continued in its own turn id, a seat busy until its stopped
+  key is re-issued. Rulings: (user 11-22) network and environments are role config; any unit may spawn any unit; a
+  unit usable under any orchestrator; (user 11-23) a child's crash is its failure delivered to its parent; an
+  account-wide failure is the run's incident; teardown leaf to root by the runtime's topology; (main 11-23) Codex
+  resumes as a new raw-events thread; what callers read comes from the record.
+- 2026-11-23 — DOC5 (step 5 docs pass): the wiring diagram shows no process started at wiring; the seat record sits beside the ledger; the running-seat writer marked as not built (Open items).
+- 2026-11-23 — Mid-run seat-file edits dropped (user ruling): a seat's file is written once, at launch or spawn.

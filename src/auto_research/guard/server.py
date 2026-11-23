@@ -36,7 +36,7 @@ from typing import Any
 
 from auto_research.guard.exit import refusal
 from auto_research.guard.receipts import call_record
-from auto_research.guard.turn import TurnState
+from auto_research.guard.turn import CALL, TurnState
 from auto_research.harness.loop import (
     TOOL_CALL_EVENT,
     Hook,
@@ -67,9 +67,13 @@ CALL_ID_WAIT_S = 10.0
 @dataclass
 class DoorContext:
     """What a ``wrap_tool`` hook inside the door sees of its host when no loop runs the unit:
-    ``session``, the unit's session dict (the produced pins, ``session["produced"]``)."""
+    ``session``, the unit's session dict (the produced pins, ``session["produced"]``); ``host``, the
+    door's ``ledger`` (``None`` without one) and ``turn_id``, the turn it writes for (the role's
+    ``RoleHost.turn_id``), read as a loop's context offers them."""
 
     session: dict[str, Any] = field(default_factory=dict)
+    host: Any = None
+    turn_id: str | None = None
 
 
 class Door:
@@ -121,7 +125,7 @@ class Door:
         self.channel = channel
         self.wraps = tuple(wraps)
         self.ledger = ledger
-        self.context = DoorContext(session)
+        self.context = DoorContext(session, ledger, getattr(ledger, "turn_id", None))
         self.omit = frozenset(omit)
         self.call_ids = call_ids
         self.on_fault = on_fault
@@ -241,7 +245,13 @@ class Door:
             refused = refusal(self.turn, name)
             if refused is not None:
                 return refused
-            return await self._chain(ctx)(run)
+            accepted, tagged = self.turn.accepted, CALL.set(run.call.id)
+            try:
+                outcome = await self._chain(ctx)(run)
+            finally:
+                CALL.reset(tagged)
+            await self._commit_lines(ctx, run.call, accepted is None and self.turn.accepted is not None)
+            return outcome
         finally:
             counted.close()
             async with idle:
@@ -250,6 +260,27 @@ class Door:
                 idle.notify_all()
 
     # -- inside --
+
+    async def _commit_lines(self, ctx: Any, call: ToolCall, accepted: bool) -> None:
+        """The call's own commit lines, before its ``tool_result`` line: the ``report.saved`` line
+        of each version it saved (``turn.saved`` entries tagged with its id, queued by
+        ``guard.report.save_versions``), then, when it is the ``turn_end`` the guard accepted, the
+        ``turn.accepted`` line, after the acceptance's effects and their versions. A resume reads
+        these (``guard.report.report_drafts``)."""
+        host, turn_id = getattr(ctx, "host", None), getattr(ctx, "turn_id", None)
+        mine = [entry for entry in self.turn.saved if entry.get("call") == call.id]
+        self.turn.saved[:] = [entry for entry in self.turn.saved if entry.get("call") != call.id]
+        if host is None:
+            return  # no ledger: nothing replays this turn
+        for entry in mine:
+            await host.record(
+                "report.saved", level=7,
+                summary=f"{host.label} saved {entry['target']} version {entry['version']}",
+                data={"turn": turn_id, **entry})
+        if accepted:
+            await host.record("turn.accepted", level=7,
+                              summary=f"{host.label}'s {call.name} was accepted",
+                              data={"turn": turn_id, "call": call.id, "tool": call.name})
 
     def _still_running(self, name: str) -> ToolOutcome:
         running = list(dict.fromkeys(self._running)) or ["another call"]
@@ -305,22 +336,30 @@ class Door:
         return call_id, ToolOutcome(text=FAULT_TEXT.format(name=name), is_error=True)
 
     async def _result_line(self, run: ToolRun, outcome: ToolOutcome, at: Mapping[str, Any]) -> None:
-        """The ``tool_result`` line, as the loop writes it (``harness.loop._Loop._settle``); a
-        document rides the line of the first result that carried it this turn."""
+        """The ``tool_result`` line (:func:`result_line`); a document rides the line of the first
+        result that carried it this turn."""
         assert self.ledger is not None
         nested = [d for d in outcome.documents if d.sha256 not in self._carried]
         self._carried.update(d.sha256 for d in nested)
-        call = run.call
-        await self.ledger.record(
-            "tool_result", level=7,
-            summary=f"{self.ledger.label} tool {call.name} "
-                    f"{'failed' if outcome.is_error else 'returned'}",
-            data={**at, "tool": call.name, "tool_call_id": call.id, "is_error": outcome.is_error,
-                  "chars": len(outcome.text), "figure_count": len(outcome.figures),
-                  "text": outcome.text, **run.ledger,
-                  **self.ledger.part("tool_result", figures=outcome.figures, documents=nested,
-                                     **run.history)},
-        )
+        await result_line(self.ledger, run.call, outcome, at={**at, **run.ledger},
+                          documents=nested, history=run.history)
+
+
+async def result_line(ledger: LoopHost, call: ToolCall, outcome: ToolOutcome, *,
+                      at: Mapping[str, Any] = {}, documents: Sequence[Any] = (),
+                      history: Mapping[str, Any] = {}) -> None:
+    """A call's ``tool_result`` line through ``ledger``, as the loop writes it
+    (``harness.loop._Loop._settle``): ``at`` joins the line's data (the iteration, the call's
+    record, ``interrupted``), ``history`` its history part (the result receipt), so the
+    conversation rebuilt from the ledger (``agents.history.rebuild``) reads what the model read."""
+    await ledger.record(
+        "tool_result", level=7,
+        summary=f"{ledger.label} tool {call.name} {'failed' if outcome.is_error else 'returned'}",
+        data={**at, "tool": call.name, "tool_call_id": call.id, "is_error": outcome.is_error,
+              "chars": len(outcome.text), "figure_count": len(outcome.figures), "text": outcome.text,
+              **ledger.part("tool_result", figures=outcome.figures, documents=list(documents),
+                            **history)},
+    )
 
 
 def _layer(hook: Hook, ctx: Any, inner: Proceed) -> Proceed:
@@ -502,7 +541,145 @@ class DoorHttpServer:
         await self._loopback.aclose()
 
 
+# ── open calls at a resume (step 5 R2b; design R1 §1, the door's row; CLAUDE.md §9.7 Resume) ───
+
+#: How a call that was running when the run stopped is answered, unless its tool answers for itself
+#: (:data:`INTERRUPTED_ANSWERS`). ``{tool}``, ``{time}`` (when the run stopped).
+INTERRUPTED_TEXT = ("{tool} was interrupted when the run stopped at {time}; its result was not "
+                    "recorded. Call it again if you still need it.")
+#: How a call of the batch that had not started when the run stopped is answered.
+NOT_STARTED_TEXT = ("{tool} was not run: the run stopped at {time} before it started. Call it again "
+                    "if you still need it.")
+
+
+@dataclass(frozen=True)
+class OpenCall:
+    """A call the model made in its turn's last batch that the ledger holds no result for: the run
+    stopped while it ran (``started``: its ``tool_call`` line is recorded, at ledger ``sequence``)
+    or before it started. ``instance`` is the unit instance (the rows' ``actor``), ``turn`` the
+    history turn id, ``action`` the turn's action (its ``turn_start`` line's ``<role>.<action>``),
+    ``stopped_at`` the time of the ledger's last row, as the answer states it."""
+
+    instance: str
+    turn: str
+    action: str | None
+    tool: str
+    call_id: str
+    arguments: dict[str, Any]
+    started: bool
+    sequence: int | None
+    iteration: int | None
+    stopped_at: str
+
+
+#: A tool's own answer to its interrupted call: ``answer(call, rows) -> text | ToolOutcome | None``
+#: over the run's ledger rows, saying what was actually done (a text: an ``is_error`` answer; a
+#: ``ToolOutcome``: taken as it is, e.g. an accepted ``turn_end``; ``None``: the plain answer).
+#: Filled by the tool's owner at import with :func:`answer_interrupted`.
+InterruptedAnswer = Callable[[OpenCall, Sequence[Mapping[str, Any]]], "str | ToolOutcome | None"]
+INTERRUPTED_ANSWERS: dict[str, InterruptedAnswer] = {}
+
+
+def answer_interrupted(tool: str, answer: InterruptedAnswer) -> None:
+    """Register ``tool``'s own answer to an interrupted call (ruling 2026-11-23: an interrupted call
+    is answered with what was actually done; a tool whose effect can be checked on the ledger says
+    so, e.g. ``spawn``: the child is up, named, or no child was created)."""
+    INTERRUPTED_ANSWERS[tool] = answer
+
+
+def _stopped_at(rows: Sequence[Mapping[str, Any]]) -> str:
+    from datetime import UTC, datetime
+
+    for row in reversed(rows):
+        try:
+            return datetime.fromisoformat(str(row["created_at"])).astimezone(UTC).strftime(
+                "%Y-%m-%d %H:%M:%S UTC")
+        except (KeyError, ValueError):
+            continue
+    return "an unrecorded time"
+
+
+def open_calls(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], list[OpenCall]]:
+    """Each turn's open calls from the run's ledger rows (``monitor.events.read_rows``), keyed by
+    ``(instance, turn id)``, in the model's call order: the calls of the turn's last model request
+    (its last ``model`` history part) with no ``tool_result`` line of the instance (an interrupted
+    answer counts, so a second replay finds none); a call of the runtime's own tools counts as
+    answered by its ``runtime_tool_result`` line (step 5 R2e: one still running when the run
+    stopped is answered on our record too, so the conversation rebuilt from it closes its batch;
+    the SDK session shows its own answer). Reads only; the resume sequence answers the unfinished
+    turns' (:func:`record_interrupted`)."""
+    from auto_research.agents.history import HISTORY_KEY, decode_response
+    from auto_research.harness.runtime import RUNTIME_TOOL_CALL_EVENT, RUNTIME_TOOL_RESULT_EVENT
+
+    rows = list(rows)
+    actions: dict[tuple[str, str], str] = {}
+    batches: dict[tuple[str, str], list[ToolCall]] = {}
+    answered: set[tuple[str, str]] = set()
+    started: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for row in rows:
+        actor, event, data = row.get("actor"), str(row.get("event") or ""), row.get("data") or {}
+        if not actor or not isinstance(data, Mapping):
+            continue
+        part = data.get(HISTORY_KEY) or {}
+        kind, turn_id = part.get("part"), part.get("turn")
+        if kind == "turn_start" and turn_id:
+            actions[(actor, turn_id)] = event.rsplit(".", 2)[-2] if event.count(".") >= 2 else None
+        elif kind == "model" and turn_id and part.get("in_history", True):
+            batches[(actor, turn_id)] = list(decode_response(json.loads(part["response_json"])).tool_calls)
+        if event.endswith(("." + TOOL_CALL_EVENT, "." + RUNTIME_TOOL_CALL_EVENT)):
+            started[(actor, str(data.get("tool_call_id")))] = row
+        elif event.endswith(".tool_result"):
+            answered.add((actor, str(data.get("tool_call_id"))))
+        elif event.endswith("." + RUNTIME_TOOL_RESULT_EVENT):
+            answered.add((actor, str(data.get("tool_call_id"))))  # the runtime's own tool
+    stopped = _stopped_at(rows)
+    found: dict[tuple[str, str], list[OpenCall]] = {}
+    for (actor, turn_id), calls in batches.items():
+        iterations = [started[(actor, c.id)].get("data", {}).get("iteration")
+                      for c in calls if (actor, c.id) in started]
+        for call in calls:
+            if (actor, call.id) in answered:
+                continue
+            line = started.get((actor, call.id))
+            found.setdefault((actor, turn_id), []).append(OpenCall(
+                instance=actor, turn=turn_id, action=actions.get((actor, turn_id)), tool=call.name,
+                call_id=call.id, arguments=dict(call.arguments), started=line is not None,
+                sequence=line.get("sequence") if line is not None else None,
+                iteration=next((i for i in iterations if i is not None), None), stopped_at=stopped))
+    return found
+
+
+def interrupted_outcome(call: OpenCall, rows: Sequence[Mapping[str, Any]] = ()) -> ToolOutcome:
+    """The answer a resumed turn records for ``call``: its tool's own answer
+    (:data:`INTERRUPTED_ANSWERS`, read over ``rows``; a text is ``is_error``), else the plain one
+    (``is_error``) for a call that ran
+    (:data:`INTERRUPTED_TEXT`) or never started (:data:`NOT_STARTED_TEXT`)."""
+    own = INTERRUPTED_ANSWERS.get(call.tool)
+    text = own(call, rows) if own is not None else None
+    if isinstance(text, ToolOutcome):
+        return text  # what the tool's own record shows it did (an accepted turn_end)
+    if text is None:
+        plain = INTERRUPTED_TEXT if call.started else NOT_STARTED_TEXT
+        text = plain.format(tool=call.tool, time=call.stopped_at)
+    return ToolOutcome(text=text, is_error=True)
+
+
+async def record_interrupted(ledger: LoopHost, call: OpenCall,
+                             rows: Sequence[Mapping[str, Any]] = ()) -> ToolOutcome:
+    """Answer ``call`` as interrupted through the same line a live result takes (:func:`result_line`:
+    its ``tool_result`` line with its history part, marked ``interrupted: true``), so the
+    conversation rebuilt from the ledger and the ledger agree. ``ledger`` is the unit's host for
+    ``call.turn`` (the role's ``RoleHost(unit, call.action, call.turn)``). Returns the answer."""
+    outcome = interrupted_outcome(call, rows)
+    at = {"iteration": call.iteration} if call.iteration is not None else {}
+    await result_line(ledger, ToolCall(id=call.call_id, name=call.tool, arguments=call.arguments),
+                      outcome, at={**at, "interrupted": True})
+    return outcome
+
+
 __all__ = [
-    "CALL_ID_WAIT_S", "FAULT_TEXT", "STILL_RUNNING", "Door", "DoorContext", "DoorHook", "DoorHttpServer", "mcp_content", "mcp_server",
-    "sdk_mcp_server",
+    "CALL_ID_WAIT_S", "FAULT_TEXT", "INTERRUPTED_ANSWERS", "INTERRUPTED_TEXT", "NOT_STARTED_TEXT",
+    "STILL_RUNNING", "Door", "DoorContext", "DoorHook", "DoorHttpServer", "InterruptedAnswer",
+    "OpenCall", "answer_interrupted", "interrupted_outcome", "mcp_content", "mcp_server", "open_calls",
+    "record_interrupted", "result_line", "sdk_mcp_server",
 ]

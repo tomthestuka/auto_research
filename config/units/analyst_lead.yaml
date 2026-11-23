@@ -8,9 +8,13 @@ tool_sets: [read_file, list_dir, web, catalog]
 execution: false
 toolkits: []
 coding_pipeline: research_toolkit   # the toolkit its coding pipeline authors into (orchestration.yaml `toolkits:` name)
+grant:                           # the definitions it may spawn as child units (CLAUDE.md §9.7); null: none
+  children: [analyst_lead, analyst_worker, librarian_io, reviewer]
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)
   read: [run, papers, toolkits]  # this run's workspace, the papers, the toolkits' source
   write: []
   stores: {db: reader}           # its own reader login (catalog_query)
+  network: true                  # its processes and tools reach the network (false: REPL and shell jailed without it)
+  environments: []               # none: it has no execution backend

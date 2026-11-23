@@ -209,8 +209,12 @@ def test_append_survives_a_torn_final_line(tmp_path: Path) -> None:
     asyncio.run(monitor.record("run", "run.resume", level=1, summary="resumed"))
 
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 3  # good line · the fragment, still its own line · the new event
-    assert json.loads(lines[2])["sequence"] == 8  # continued from the last readable event
+    # good line · the fragment, still its own line · the torn line's record · the new event
+    assert len(lines) == 4
+    torn, resumed = json.loads(lines[2]), json.loads(lines[3])
+    assert torn["event"] == "run.resume.torn" and torn["data"]["lines"] == [
+        {"offset": len(good) + 1, "bytes": len(lines[1]), "after": 7}]
+    assert (torn["sequence"], resumed["sequence"]) == (8, 9)  # continued from the last readable event
 
 
 def test_write_jsonl_refuses_to_overwrite_the_live_ledger(tmp_path: Path) -> None:
@@ -322,7 +326,7 @@ def test_consensus_records_worker_and_lead_events() -> None:
     monitor = RunMonitor(chatter=10)
 
     class Worker:
-        async def analyze(self, task, *, peer_reports=()):
+        async def analyze(self, task, *, peer_reports=(), key=None):
             return AnalystReport(summary="worker report", findings=["f"], status="succeeded")
 
     class Lead:
@@ -387,7 +391,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
         "disabled_tools": [],
     }
     monkeypatch.setattr(
-        "auto_research.graph.runtime.load_orchestration_config", lambda *a, **k: _hermetic_orch
+        "auto_research.config_paths.load_orchestration_config", lambda *a, **k: _hermetic_orch
     )
     from auto_research import toolkit_contract
 
@@ -402,7 +406,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     class IO:
         last_receipts: dict = {}
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             from auto_research.schemas.literature import LiteratureReport
 
             return LiteratureReport(summary="nothing found", status="failed")
@@ -426,7 +430,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
                                   title="T", abstract="A", key_findings=["K"])
 
     class Consensus:
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             return AnalystReport(summary="fake analysis", findings=["ok"], status="succeeded")
 
     run = asyncio.run(
@@ -457,6 +461,10 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     from auto_research.sandbox.workspace import run_dir
 
     start = next(e for e in run.monitor.events if e.event == "run.start")
+    # The ledger is the run's checkpoint: `run.start` names its format (a resume checks it).
+    from auto_research.monitor.events import LEDGER_FORMAT
+
+    assert start.data["ledger_format"] == LEDGER_FORMAT == 1
     errors = [e.summary for e in run.monitor.events if e.event == "env.fingerprint.error"]
     assert ReceiptStore.for_run(run_dir(start.data["run_id"])).default_env, errors
     assert "env.fingerprint.error" not in events

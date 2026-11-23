@@ -23,8 +23,10 @@ This is a leaf module (stdlib only) so agents, graph, and hitl can all import it
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 
 async def _fire(aborter: "Callable[[], Awaitable[bool]]") -> int:
@@ -76,9 +78,21 @@ class UserInterruptionError(RuntimeError):
         )
 
 
-#: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer.
-#: A notice waits for the seat's next turn; a coder's text belongs to the authoring turn.
-WAKING_KINDS = frozenset({"message", "reply", "steer"})
+#: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer,
+#: a child unit's filed report or recorded failure (``report``, step 5, put only by the runtime's spawn
+#: registry, ``units.spawn``). A notice waits for the seat's next turn; a coder's text belongs to the
+#: authoring turn.
+WAKING_KINDS = frozenset({"message", "reply", "steer", "report"})
+
+#: The inbox's ledger events (step 5 R2c; design R1 §1, the channel's row), team ``channel``, actor
+#: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``,
+#: ``requeued`` when a text shown is handed back unread), every batch shown to its seat
+#: (``{to, msg_ids, turn}``, written once the conversation's ``user`` part is recorded) and every
+#: batch cleared unshown (``{to, msg_ids, reason}``). A seat's pending inbox is put − shown − cleared
+#: (:func:`inbox_state`).
+INBOX_PUT = "inbox.put"
+INBOX_SHOWN = "inbox.shown"
+INBOX_CLEARED = "inbox.cleared"
 
 
 class InboxEntry:
@@ -89,11 +103,11 @@ class InboxEntry:
     are listed for the recipient to open, never admitted to its citable scope.
     """
 
-    __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation")
+    __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation", "msg_id")
 
     def __init__(
         self, sender: str, text: str, handles: tuple[str, ...] = (), kind: str = "message",
-        in_conversation: bool = False, noted: bool = False,
+        in_conversation: bool = False, noted: bool = False, msg_id: str | None = None,
     ) -> None:
         self.sender = sender
         self.text = text
@@ -107,8 +121,14 @@ class InboxEntry:
         # only there; the driver makes it a full text again when that session closes.
         self.conversation: str | None = None
         # "steer" (a human /steer), "reply" (the human answering a seat's message), "message"
-        # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out).
+        # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out),
+        # "report" (a child unit's filed report or recorded failure; its handles are the receipts the
+        # report cites, which its parent may cite once shown it).
         self.kind = kind
+        # The put's id on the ledger (``inbox.put``): deterministic where the runtime re-issues the
+        # put (``report/<child>/<key>``, ``unanswered/<query id>``), else minted at the put; a put
+        # whose id the run recorded is dropped (``RunControl.add_steer``).
+        self.msg_id = msg_id
 
     def render(self) -> str:
         """The user turn the recipient reads: who sent it, the text, where an answer goes, and the
@@ -125,6 +145,16 @@ class InboxEntry:
             )
         if self.kind == "notice":
             return f"[Notice] {self.text}{named}"
+        if self.kind == "report":
+            cited = (
+                "\n\nThe receipts this report cites are now in your citable scope: cite them as it does, "
+                "and open each with view_receipt: " + ", ".join(self.handles)
+                if self.handles else ""
+            )
+            return (
+                f"[Report from {self.sender}] {self.text}{cited}\n\n(message(to=\"{self.sender}\") "
+                "resumes it to answer a question.)"
+            )
         if self.sender == "coder":
             return (
                 f"[Message from the coder] {self.text}{named}\n\nAnswer it with message(to=\"coder\") "
@@ -147,7 +177,7 @@ class InboxEntry:
 class RunControl:
     """Mutable run-wide flags: a human stop request and per-seat inboxes."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, ledger: Any | None = None) -> None:
         self.stop_requested: bool = False
         self.stop_reason: str = ""
         self.stopped_by: str = ""
@@ -182,6 +212,22 @@ class RunControl:
         # and a stop's cleanup once nothing holding them runs (leaf to root, D8); a dead unit's
         # alone through ``credentials.revoke(unit)``.
         self.credentials: Any | None = None
+        # What must end before the run task is cancelled at a stop or a channel failure (user ruling
+        # 2026-11-23: the run comes down leaf to root, turns included): the spawn registry's close,
+        # which ends every child unit before the starting units' turns. Run in order, each bounded by
+        # its own owner, its fault never defeating the stop (``add_stop_step``).
+        self._stop_steps: list[Callable[[], Awaitable[Any]]] = []
+        self._stopping: asyncio.Task | None = None
+        # The inbox on the ledger (R2c): the run's monitor (``ledger=``, ``bind_ledger``), every id
+        # put in this run and not cleared (this process's and a resumed run's restored ones: a put
+        # naming one is dropped), the entries this process drained, by id (the objects a turn may
+        # hand back, :meth:`requeue`), and the ids recorded shown (a hand-back of one is put again).
+        self._ledger: Any | None = None
+        self._known: set[str] = set()
+        self._drained: dict[str, InboxEntry] = {}
+        self._shown: set[str] = set()
+        if ledger is not None:
+            self.bind_ledger(ledger)
 
     # ── stop ──────────────────────────────────────────────────────────────────
     def request_stop(self, reason: str = "", by: str = "human") -> None:
@@ -219,8 +265,33 @@ class RunControl:
         task = self._run_task
         if task is None or task.done():
             return False
-        asyncio.get_running_loop().call_soon(self._cancel_run)
+        self._schedule_cancel()
         return True
+
+    def add_stop_step(self, step: "Callable[[], Awaitable[Any]]") -> None:
+        """Register ``step``, awaited before the run task is cancelled at a stop or a channel failure
+        (the spawn registry's close: the children end before the starting units' turns)."""
+        self._stop_steps.append(step)
+
+    def _schedule_cancel(self) -> None:
+        """Cancel the run task once the stop steps ran (none: on the next loop turn, as before)."""
+        loop = asyncio.get_running_loop()
+        if not self._stop_steps:
+            loop.call_soon(self._cancel_run)
+            return
+        if self._stopping is None:
+            self._stopping = loop.create_task(self._stop_then_cancel())
+
+    async def _stop_then_cancel(self) -> None:
+        await asyncio.sleep(0)  # the command's acknowledgement goes out first
+        try:
+            for step in list(self._stop_steps):
+                try:
+                    await step()
+                except Exception:  # noqa: BLE001 — a stop is not defeated by what it stops
+                    pass
+        finally:
+            self._cancel_run()
 
     def _cancel_run(self) -> None:
         """Cancel the run task as registered *now*: one that already finished its graph has
@@ -251,7 +322,7 @@ class RunControl:
         task = self._run_task
         if task is None or task.done():
             return False
-        asyncio.get_running_loop().call_soon(self._cancel_run)
+        self._schedule_cancel()
         return True
 
     # ── steer ─────────────────────────────────────────────────────────────────
@@ -265,10 +336,19 @@ class RunControl:
         handles: tuple[str, ...] = (),
         in_conversation: bool = False,
         noted: bool = False,
-    ) -> None:
-        """Queue a text for ``agent_key``'s inbox (delivered at its next ReAct boundary).
+        msg_id: str | None = None,
+    ) -> bool:
+        """Queue a text for ``agent_key``'s inbox (delivered at its next ReAct boundary), recorded
+        ``inbox.put`` on the bound ledger; returns whether it was queued.
         ``in_conversation``: a text put back that the seat's runtime already holds (E13);
-        ``noted``: a text put back that the seat was shown already (its exchange holds it).
+        ``noted``: a text put back that the seat was shown already (its exchange holds it);
+        ``msg_id``: the put's deterministic id, when the runtime re-issues it (R1); else one is
+        minted.
+
+        **Dedupe by id** (R1 §0): a put whose id the run recorded and did not clear (this process,
+        or the ledger a resumed run restored, :meth:`restore_inbox`) is dropped, so a re-issued put
+        reaches the seat once; an id names one delivery (``report/<child>/<key>/<n>``), so a new
+        delivery has a new id. A turn hands back what it drained through :meth:`requeue`, never here.
 
         With the defaults this is a human ``/steer``. The seat router (E12) posts a seat's
         ``message``, a human reply and runtime notices through the same call, so every text a seat
@@ -277,11 +357,100 @@ class RunControl:
         ``/steer all`` is expanded to per-key adds by the command handler (which knows the
         roster), so there is no shared "all" bucket to race — each role owns its own inbox.
         """
-        self._steer.setdefault(agent_key, []).append(
-            InboxEntry(sender, message, handles=handles, kind=kind,
-                       in_conversation=in_conversation, noted=noted)
-        )
+        entry = InboxEntry(sender, message, handles=handles, kind=kind,
+                           in_conversation=in_conversation, noted=noted, msg_id=msg_id or uuid4().hex)
+        if entry.msg_id in self._known:
+            return False
+        self._journal(INBOX_PUT, agent_key, _put_data(agent_key, entry))
+        self._known.add(entry.msg_id)
+        self._steer.setdefault(agent_key, []).append(entry)
         self.steer_event(agent_key).set()
+        return True
+
+    def requeue(self, agent_key: str, entries: Iterable[InboxEntry]) -> int:
+        """Put back ``entries``, the very objects a turn drained from ``agent_key``'s inbox and never
+        showed, or showed and handed back unread (E13; ``Inbox.requeue``), in order, with the flags
+        the turn set on them. One never recorded shown is still pending on the ledger (no line); one
+        recorded shown is put again, ``requeued``. An entry this process did not drain is refused
+        (``ValueError``): a hand-back is never a new put. Returns how many were queued."""
+        entries = list(entries)
+        for entry in entries:
+            if entry.msg_id is None or self._drained.get(entry.msg_id) is not entry:
+                raise ValueError(f"{entry.msg_id!r} was not drained from {agent_key}'s inbox in this "
+                                 "process: only a drained entry is handed back")
+        for entry in entries:
+            del self._drained[entry.msg_id]
+            entry.conversation = None  # a pointer is stamped again by the session that keeps it
+            if entry.msg_id in self._shown:
+                self._shown.discard(entry.msg_id)
+                self._journal(INBOX_PUT, agent_key, _put_data(agent_key, entry, requeued=True))
+            self._steer.setdefault(agent_key, []).append(entry)
+        if entries:
+            self.steer_event(agent_key).set()
+        return len(entries)
+
+    # ── the inbox on the ledger (step 5 R2c) ──────────────────────────────────
+    @property
+    def ledger(self) -> Any | None:
+        """The monitor the inbox is recorded on (``None``: none bound)."""
+        return self._ledger
+
+    def bind_ledger(self, monitor: Any) -> None:
+        """Record the inbox on ``monitor``'s ledger from here on (``RunMonitor.record_now``, written
+        in step with the put). The run binds it where it builds its run control (``run_research``);
+        a monitor without ``record_now`` is refused (``TypeError``), and so is a second, different
+        one (``ValueError``)."""
+        if not callable(getattr(monitor, "record_now", None)):
+            raise TypeError(f"{type(monitor).__name__} cannot record the inbox: it has no record_now")
+        if self._ledger is not None and self._ledger is not monitor:
+            raise ValueError("this run control already records its inbox on another ledger")
+        self._ledger = monitor
+
+    def _journal(self, event: str, agent_key: str, data: dict[str, Any]) -> None:
+        if self._ledger is None:
+            return
+        ids = data.get("msg_ids") or [data.get("msg_id")]
+        self._ledger.record_now(
+            "channel", event, level=5 if event == INBOX_PUT else 6, actor=agent_key, data=data,
+            summary=f"{agent_key} {event.split('.', 1)[1]}: {', '.join(str(i) for i in ids)}",
+        )
+
+    def shown(self, agent_key: str | None, entries: Iterable[InboxEntry], *, turn: str | None) -> None:
+        """Record ``entries`` (drained from ``agent_key``'s inbox) shown to it in ``turn``
+        (``inbox.shown``), called once the conversation's ``user`` part is recorded: a crash between
+        the two shows a text twice at the resume, never loses one."""
+        ids = [entry.msg_id for entry in entries if entry.msg_id]
+        if not agent_key or not ids:
+            return
+        self._journal(INBOX_SHOWN, agent_key, {"to": agent_key, "msg_ids": ids, "turn": turn})
+        self._shown.update(ids)
+
+    def clear_inbox(self, agent_key: str | None, *, reason: str) -> list[InboxEntry]:
+        """Pop every entry waiting for ``agent_key`` unshown, recorded ``inbox.cleared`` with
+        ``reason`` (a human's ``/steer`` clear, a seat whose resumed turn ended the run). A cleared id
+        is forgotten: put again, it is a new put with its own line."""
+        entries = self.drain_inbox(agent_key)
+        if entries and agent_key:
+            self._journal(INBOX_CLEARED, agent_key, {
+                "to": agent_key, "msg_ids": [e.msg_id for e in entries], "reason": reason})
+            for entry in entries:
+                self._drained.pop(entry.msg_id or "", None)
+                self._known.discard(entry.msg_id or "")
+        return entries
+
+    def restore_inbox(self, state: "InboxState") -> int:
+        """Put a resumed run's pending inboxes back (:func:`inbox_state`), unrecorded (they are on
+        the ledger), and learn every id the run recorded, so a re-issued put is dropped. Called once,
+        before any unit runs (the resume sequence, R1 §2 step 7). Returns how many entries were
+        queued."""
+        self._known.update(state.known)
+        count = 0
+        for agent_key, entries in state.pending.items():
+            if entries:
+                self._steer.setdefault(agent_key, []).extend(entries)
+                self.steer_event(agent_key).set()
+                count += len(entries)
+        return count
 
     def steer_event(self, agent_key: str) -> asyncio.Event:
         """The event set while ``agent_key`` has a steer waiting — what a blocking wait watches.
@@ -325,11 +494,12 @@ class RunControl:
         if not msgs:
             return []
         self._steer[agent_key] = []
+        self._drained.update((entry.msg_id, entry) for entry in msgs if entry.msg_id)
         return list(msgs)
 
     def drain_steer(self, agent_key: str | None) -> list[str]:
-        """Pop the pending entries for ``agent_key`` and return their texts (``/steer``'s view)."""
-        return [entry.text for entry in self.drain_inbox(agent_key)]
+        """Clear the pending entries for ``agent_key`` and return their texts (``/steer``'s clear)."""
+        return [entry.text for entry in self.clear_inbox(agent_key, reason="the human cleared it")]
 
     def peek_inbox(self, agent_key: str | None) -> list[InboxEntry]:
         """The entries waiting for ``agent_key``, left in place (D5: whether to resume a seat)."""
@@ -397,4 +567,56 @@ class RunControl:
         return len(tasks)
 
 
-__all__ = ["InboxEntry", "RunControl", "STOP_SENTINEL", "UserInterruptionError"]
+def _put_data(agent_key: str, entry: InboxEntry, *, requeued: bool = False) -> dict[str, Any]:
+    data = {"to": agent_key, "msg_id": entry.msg_id, "from": entry.sender, "kind": entry.kind,
+            "text": entry.text, "handles": list(entry.handles), "noted": entry.noted}
+    return {**data, "requeued": True} if requeued else data
+
+
+# ── the inbox's replay at a resume (step 5 R2c; design R1 §1, the channel's row) ────────────────
+
+
+@dataclass(frozen=True)
+class InboxState:
+    """The run's inboxes as its ledger holds them: each seat's pending entries (put, neither shown
+    nor cleared), in the order they became pending, and every id the run put and did not clear
+    (``known``)."""
+
+    pending: dict[str, list[InboxEntry]] = field(default_factory=dict)
+    known: frozenset[str] = frozenset()
+
+
+def inbox_state(rows: Iterable[Mapping[str, Any]]) -> InboxState:
+    """Every seat's pending inbox from the run's ledger rows (``monitor.events.read_rows``): the
+    entries whose last ``inbox.put`` no later ``inbox.shown`` or ``inbox.cleared`` names, each as
+    put (sender, kind, text, handles, ``noted``, id). A text handed back as a pointer into a
+    runtime's conversation (E13) comes back whole: the session holding it may be gone. Reads only;
+    the resume sequence queues them (:meth:`RunControl.restore_inbox`)."""
+    puts: dict[str, Mapping[str, Any]] = {}
+    known: set[str] = set()
+    for row in rows:
+        event, data = row.get("event"), row.get("data") or {}
+        if not isinstance(data, Mapping):
+            continue
+        if event == INBOX_PUT and data.get("msg_id") and data.get("to"):
+            msg_id = str(data["msg_id"])
+            known.add(msg_id)
+            puts[msg_id] = data  # pending again after it was shown: ordered where it was put again
+        elif event in (INBOX_SHOWN, INBOX_CLEARED):
+            for msg_id in data.get("msg_ids") or ():
+                puts.pop(str(msg_id), None)
+                if event == INBOX_CLEARED:
+                    known.discard(str(msg_id))  # cleared: a later put of it is a new one
+    pending: dict[str, list[InboxEntry]] = {}
+    for msg_id, data in puts.items():
+        pending.setdefault(str(data["to"]), []).append(InboxEntry(
+            str(data.get("from") or ""), str(data.get("text") or ""),
+            handles=tuple(str(h) for h in data.get("handles") or ()), kind=str(data.get("kind") or "message"),
+            noted=bool(data.get("noted")), msg_id=msg_id))
+    return InboxState(pending, frozenset(known))
+
+
+__all__ = [
+    "INBOX_CLEARED", "INBOX_PUT", "INBOX_SHOWN", "InboxEntry", "InboxState", "RunControl", "STOP_SENTINEL",
+    "UserInterruptionError", "WAKING_KINDS", "inbox_state",
+]

@@ -25,7 +25,8 @@ the sender's own receipts by ``hitl.attachments.mint_reply_attachments``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,12 @@ class SeatRouter:
         self.run_control = run_control
         self.human_handler = human_handler
         self.monitor = monitor
+        # The inbox is recorded on the run's ledger (``inbox.*``, step 5 R2c), bound where the run
+        # control is built: a channel over a ledger whose run control records nothing is refused.
+        if (callable(getattr(monitor, "record_now", None)) and hasattr(run_control, "ledger")
+                and run_control.ledger is None):
+            raise ValueError("the run control records no inbox on this channel's ledger: build it "
+                             "with RunControl(ledger=<the run's monitor>)")
         self.mirror = mirror
         # The run's ReceiptStore: where the human's files are minted, and what view_receipt reads.
         self.store = store
@@ -88,8 +95,13 @@ class SeatRouter:
         return self._seats[key]
 
     def _busy(self, key: str) -> bool:
-        """Whether ``key``'s loop runs now or a resume of it is starting: a text reaches it there."""
-        return self.run_control.is_live(key) or key in self._resuming
+        """Whether ``key``'s loop runs now, a resume of it is starting, or (a resumed run, R2h) it is
+        in a turn the run stopped in that its caller has yet to re-issue: a text reaches it there,
+        never a resume of an earlier kept turn."""
+        if self.run_control.is_live(key) or key in self._resuming:
+            return True
+        unfinished = getattr(self._seats.get(key), "unfinished_turn", lambda: None)()
+        return unfinished is not None and not unfinished.resume
 
     def state(self, key: str) -> str:
         """What ``key`` is doing now, as a seat choosing whom to text needs to know it."""
@@ -215,7 +227,8 @@ class SeatRouter:
         )
 
         async def deliver(reply: str, reply_handles: tuple[str, ...], entry_kind: str) -> None:
-            await self.deliver_reply(sender, reply, handles=reply_handles, kind=entry_kind)
+            await self.deliver_reply(sender, reply, handles=reply_handles, kind=entry_kind,
+                                     msg_id=f"{ANSWER_PREFIX}{query.id}")
 
         self.ask_human(query, deliver=deliver, receipt_source=receipt_source)
         self._open_human[sender] = self._open_human.get(sender, 0) + 1
@@ -234,12 +247,14 @@ class SeatRouter:
 
     async def deliver_reply(
         self, key: str, text: str, *, handles: tuple[str, ...] = (), kind: str = "reply",
+        msg_id: str | None = None,
     ) -> None:
         """Hand the human's answer to ``key``'s query to its inbox (``kind="reply"``, or ``"notice"``
         when none came): one query fewer open for ``key``, and a seat that filed while the human
-        was answering is resumed, reply-only, to read it."""
+        was answering is resumed, reply-only, to read it. ``msg_id``: the put's id
+        (``answer/<query id>`` for a query's answer, which closes the query on the ledger)."""
         self._open_human[key] = max(0, self._open_human.get(key, 0) - 1)
-        self.run_control.add_steer(key, text, sender=HUMAN, kind=kind, handles=handles)
+        self.run_control.add_steer(key, text, sender=HUMAN, kind=kind, handles=handles, msg_id=msg_id)
         seat = self._seats.get(key)
         if (
             kind == "reply"
@@ -279,24 +294,27 @@ class SeatRouter:
             response = await resolve_human(self.human_handler, query)
         except asyncio.CancelledError:
             raise
+        # Each outcome reaches the asker's inbox before the line that closes the query (step 5 R2c):
+        # the put (``answer/<query id>``) closes it on the ledger too, so a crash between leaves the
+        # answer pending, and a crash before it leaves the query open (told at the resume).
         except TimeoutError:
+            await deliver(
+                "The human did not reply within the response window. Carry on with what you "
+                "have and say plainly what stayed open.", (), "notice",
+            )
             await self._record(
                 "channel.reply.timeout", level=3, actor=query.asked_by,
                 summary=f"no human reply to {query.asked_by} within the response window",
                 data={"query_id": query.id},
             )
-            await deliver(
-                "The human did not reply within the response window. Carry on with what you "
-                "have and say plainly what stayed open.", (), "notice",
-            )
             return
         except Exception as exc:  # noqa: BLE001 — a broken channel is a fault the sender hears
+            await deliver(f"The human channel failed: {exc}. No answer arrived.", (), "notice")
             await self._record(
                 "channel.reply.error", level=2, actor=query.asked_by,
                 summary=f"the human channel failed for {query.asked_by}: {exc!r}",
                 data={"query_id": query.id, "error": repr(exc)},
             )
-            await deliver(f"The human channel failed: {exc}. No answer arrived.", (), "notice")
             return
         minted: list[str] = []
         if response.attachments and self.store is not None and receipt_source:
@@ -312,13 +330,13 @@ class SeatRouter:
             parts.append("Files the human sent (your receipts; see them with view_receipt): "
                          + ", ".join(minted))
         parts.extend(f"({note})" for note in getattr(response, "notes", ()) or ())
+        await deliver("\n\n".join(parts), tuple(minted), "reply")
         await self._record(
             "channel.reply", level=3, actor=query.asked_by,
             summary=f"human → {query.asked_by}: {_cap(response.answer or '', 80)}",
             data={"query_id": query.id, "answer": response.answer or "",
                   "files": minted, "notes": list(getattr(response, "notes", ()) or ())},
         )
-        await deliver("\n\n".join(parts), tuple(minted), "reply")
 
     # ── resuming a dormant seat ──────────────────────────────────────────────
     def wake(self, key: str, entries: Iterable[tuple[str, str]]) -> None:
@@ -333,6 +351,23 @@ class SeatRouter:
         """
         if any(self._wakes(sender, kind) for sender, kind in entries):
             self._resume_waiting(key)
+
+    def restart(self, key: str) -> None:
+        """At a resumed run's start (step 5 R2h; R1 §2 step 8), once the inboxes are restored: a seat
+        whose resume of its kept turn the run stopped in (``unfinished_turn``) goes on with it, in the
+        background; a seat stopped in another turn is left to the caller that re-issues it; any other
+        is resumed when its inbox holds a text that wakes it and it has a kept turn
+        (:meth:`_resume_waiting`), as a text reaching an idle seat does. The seats whose texts the
+        stopped resume was shown wait for it again and hear how it ended, as they did before."""
+        seat = self._seats.get(key)
+        if seat is None or self._busy(key):
+            return  # live, or stopped in a turn its caller re-issues (``_busy``)
+        unfinished = getattr(seat, "unfinished_turn", lambda: None)()
+        if unfinished is None:
+            self._resume_waiting(key)
+        else:  # a resume of its kept turn
+            seats = [s for s in unfinished.senders if s in self._seats and s != key]
+            self._start_resume(key, seat, sender=seats[0] if seats else HUMAN, waiting=seats, notify=seats)
 
     def _wakes(self, sender: str, kind: str) -> bool:
         return kind in WAKING_KINDS and (sender == HUMAN or sender in self._seats)
@@ -394,8 +429,12 @@ class SeatRouter:
                 raise
             except Exception as exc:  # noqa: BLE001 — the resumed turn's failure is the sender's news
                 from auto_research.agents.roles import ReactBudgetExhausted
+                from auto_research.guard.channel import spawned_parent
 
-                if isinstance(exc, ReactBudgetExhausted):
+                exhausted = isinstance(exc, ReactBudgetExhausted)
+                if exhausted and getattr(seat, "_kept_turn", None) is not None:
+                    seat._kept_turn = None  # an exhausted turn is never resumed again
+                if exhausted and spawned_parent(seat) is None:
                     # Ruling D6: a resumed turn that runs out of its caps ends the run, as a fresh
                     # turn's does (§2b, §9.3.8). Nothing is kept for the seat; the run task is
                     # cancelled with this as its failure, and the task fails with it too.
@@ -404,7 +443,7 @@ class SeatRouter:
                         summary=f"{key}'s resumed turn exhausted its caps — the run ends",
                         data={"seat": key, "from": sender, "error": repr(exc)},
                     )
-                    self.run_control.drain_inbox(key)
+                    self.run_control.clear_inbox(key, reason="its resumed turn exhausted its caps")
                     if getattr(seat, "_kept_turn", None) is not None:
                         seat._kept_turn = None  # an exhausted turn is never resumed again
                     self.run_control.fail(exc)
@@ -427,11 +466,14 @@ class SeatRouter:
         from auto_research.harness.loop import HarnessFault
 
         recipients = list(notify if notify is not None else [sender])
-        if isinstance(failure, HarnessFault) and failure.told is None:
-            # A harness fault the seat's own notice told nobody of reaches its parent too (§9.3.8).
-            from auto_research.guard.channel import _parent_of
+        from auto_research.agents.roles import ReactBudgetExhausted
+        from auto_research.guard.channel import _parent_of, spawned_parent
 
-            parent = _parent_of(getattr(seat, "role", "") or "")
+        if (isinstance(failure, HarnessFault) and failure.told is None) or (
+                isinstance(failure, ReactBudgetExhausted) and spawned_parent(seat) is not None):
+            # A harness fault the seat's own notice told nobody of reaches its parent too (§9.3.8); a
+            # spawned unit's exhausted turn is its own failure, told to its parent (ruling 2026-11-23).
+            parent = _parent_of(seat)
             if parent is not None and parent not in recipients:
                 recipients.append(parent)
         for recipient in recipients:
@@ -455,6 +497,30 @@ class SeatRouter:
             data={"from": sender, "to": to, "route": route, "text": text,
                   "is_error": is_error},
         )
+
+    # ── a resumed run's open questions (step 5 R2c) ──────────────────────────
+    async def tell_unanswered(self, queries: Iterable["OpenQuery"]) -> list[str]:
+        """Tell each asker that its question to the human went unanswered because the run stopped
+        (:func:`open_queries`): a notice in its inbox (id ``unanswered/<query id>``, so a second
+        resume tells it once), then ``channel.reply.unanswered``, which closes the query on the
+        ledger. Nothing is posted to the human again: a reply sent while the run was down reached
+        nothing (ruling 2026-11-23). Returns the askers told."""
+        told: list[str] = []
+        for query in queries:
+            text = (
+                f"Your question to the human, sent at {query.asked_at}, was not answered: the run "
+                f"stopped before a reply came. Your question was: \"{_cap(query.text, 300)}\". Ask "
+                'again with message(to="human") if you still need the answer.'
+            )
+            if self.run_control.add_steer(query.asked_by, text, sender="runtime", kind="notice",
+                                          msg_id=f"unanswered/{query.query_id}"):
+                told.append(query.asked_by)
+            await self._record(
+                "channel.reply.unanswered", level=3, actor=query.asked_by,
+                summary=f"{query.asked_by} told its question went unanswered when the run stopped",
+                data={"query_id": query.query_id},
+            )
+        return told
 
     # ── plumbing ─────────────────────────────────────────────────────────────
     async def _notify_human(self, text: str) -> None:
@@ -509,4 +575,60 @@ def _cap(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-__all__ = ["HUMAN", "SeatRouter"]
+# ── open human questions at a resume (step 5 R2c; design R1 §1, the channel's row) ──────────────
+
+#: The lines that close a question to the human: its reply, its timeout, its channel's fault, and
+#: the notice a resumed run gave its asker (:meth:`SeatRouter.tell_unanswered`); an ``inbox.put`` of
+#: id ``answer/<query id>`` (the answer or notice in the asker's inbox, put before those lines) too.
+QUERY_CLOSED = frozenset({"channel.reply", "channel.reply.timeout", "channel.reply.error",
+                          "channel.reply.unanswered"})
+#: The inbox id prefix of a query's answer (``answer/<query id>``).
+ANSWER_PREFIX = "answer/"
+
+
+@dataclass(frozen=True)
+class OpenQuery:
+    """A seat's question to the human the run's ledger holds no answer for: the run stopped while
+    the human was being asked. ``asked_at``: when it was sent (the ledger's time, UTC)."""
+
+    query_id: str
+    asked_by: str
+    text: str
+    asked_at: str
+
+
+def open_queries(rows: Iterable[Mapping[str, Any]]) -> list[OpenQuery]:
+    """The seats' questions to the human (``channel.message`` to ``human``) no closing line
+    (:data:`QUERY_CLOSED`) answers, in the order they were sent, from the run's ledger rows
+    (``monitor.events.read_rows``). A coder's question (``coder.ask_human``) is not one: its coding
+    session is reset at an incident. Reads only; the resume sequence tells each asker
+    (:meth:`SeatRouter.tell_unanswered`)."""
+    asked: dict[str, OpenQuery] = {}
+    for row in rows:
+        event, data = row.get("event"), row.get("data") or {}
+        if not isinstance(data, Mapping):
+            continue
+        if event == "inbox.put" and str(data.get("msg_id") or "").startswith(ANSWER_PREFIX):
+            asked.pop(str(data["msg_id"])[len(ANSWER_PREFIX):], None)
+            continue
+        if not data.get("query_id"):
+            continue
+        query_id = str(data["query_id"])
+        if event == "channel.message" and data.get("to") == HUMAN:
+            asked[query_id] = OpenQuery(query_id, str(data.get("from") or row.get("actor") or ""),
+                                        str(data.get("text") or ""), _utc(row.get("created_at")))
+        elif event in QUERY_CLOSED:
+            asked.pop(query_id, None)
+    return list(asked.values())
+
+
+def _utc(value: Any) -> str:
+    from datetime import UTC, datetime
+
+    try:
+        return datetime.fromisoformat(str(value)).astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except ValueError:
+        return "an unrecorded time"
+
+
+__all__ = ["ANSWER_PREFIX", "HUMAN", "OpenQuery", "QUERY_CLOSED", "SeatRouter", "open_queries"]

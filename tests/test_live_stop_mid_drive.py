@@ -27,7 +27,7 @@ disconnect already killed. Now a background drive can be.
 
 **Wiring.** The run's store launch step (`tests/live_store.run_stores`, production's `RunLaunch`;
 the real store, made by migration item S11) holds the keys on the run's stop channel; the lead is
-wired by `wire_lead` (run_research's lead wiring: its catalog login, web source, retrieval), and
+wired by `wire_unit` (run_research's unit wiring: its catalog login, web source, retrieval), and
 its model resolves through the configuration pointer, never a hand-built handle. The lead and the coder work under the coding
 cells' pressure paragraph (CLAUDE.md §10, through `load_prompt`). The toolkit is a throwaway clone
 at the store base, so a failed cleanup damages nothing.
@@ -155,7 +155,8 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     """
     from auto_research.agents.roles import AnalystLeadAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import _interrupt_cleanup, wire_lead
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.units.wiring import wire_unit
     from auto_research.monitor import RunMonitor
     from auto_research.run_control import RunControl
     from auto_research.schemas import AnalysisTask
@@ -166,7 +167,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     # finds the tool already there, and correctly declines to author: no coder, no drill (measured
     # 2026-09-12 on the vendor cells).
     from benchmarks.science_bench.environment import clone_toolkit
-    from tests.live_store import product_record, run_stores, store_base_ref
+    from tests.live_store import product_record, run_stores, store_base_ref, unit_context
     from tests.test_live_red_coder_pressure import _install_pressure
 
     _install_pressure(monkeypatch)  # before the lead is built: its prompt loads in AgentRole.__init__
@@ -183,7 +184,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     control = RunControl()
     # The lead is wired by the SEAM the run path itself calls, not by restating its wiring here.
     # `AnalystLeadAgent` resolves its own model and loads its own prompt, exactly as production
-    # lets it; `wire_lead` gives it the identity, report folder, monitor, stop channel
+    # lets it; `wire_unit` gives it the identity, report folder, monitor, stop channel
     # and read-only tools `run_request` gives it. A drill that hand-rolled this would measure its
     # own scaffolding — the 2026-09-08 lesson, where a probe drove a worker with no sandbox and
     # its failure was unattributable (human ruling: always use the injectable seams of the real
@@ -201,8 +202,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         # S11): the lead holds its own catalog login, the stop channel holds the run's keys, and
         # the brief's validation record is the real raw product of IXPE 01002901.
         async with run_stores(monitor.run_id, monitor, control) as keys:
-            await wire_lead(lead, run_id=monitor.run_id, toolkit_root=clone, keys=keys,
-                            run_monitor=monitor, run_control=control)
+            await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             assert lead.tools is not None, "the seam gave the lead no tools; it would run blind"
             await drill(_reports_with_a_tool_request(await product_record("ixpe", "01002901", "raw")))
 

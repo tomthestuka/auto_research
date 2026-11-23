@@ -152,6 +152,9 @@ The team's data, and every product made from it, lives in a data store. The tool
 - Each text you receive opens with who sent it and ends with the address that reaches them, and
   lists the receipts it names. Answer the sender at that address.
 - Name results by handle in every text and brief, so the reader opens the receipt itself.
+- A child unit you `spawn` works on your brief while you go on; its filed report arrives in your
+  inbox, and you may cite the receipts that report cites. `list_peers` lists your children and
+  their state; `message` reaches a child that has finished.
 
 ## Honest outcomes
 

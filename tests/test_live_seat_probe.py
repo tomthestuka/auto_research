@@ -226,12 +226,12 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL, TURN_END_TOOL
     from auto_research.agents.roles import AnalystLeadAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import wire_lead
     from auto_research.models import load_registry
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask, AnalystReport
     from auto_research.run_control import RunControl
-    from tests.live_store import run_stores
+    from auto_research.units.wiring import wire_unit
+    from tests.live_store import run_stores, unit_context
 
     fixture = Path(__file__).parent / "fixtures" / "lead_cycle_reports.json"
     if not fixture.is_file():
@@ -251,7 +251,7 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
         assert handle.config.model == lead_seat.model
         recording = _Recording(handle)
         # The role, its prompt and its tool loop all come from production. `AnalystLeadAgent()`
-        # loads `prompts/analyst_lead.md` itself, and `wire_lead` is the call `run_research` makes
+        # loads `prompts/analyst_lead.md` itself, and `wire_unit` is the call `run_research` makes
         # (identity, folder, receipts, read-only tools with the catalog login, web source and
         # retrieval) — a hand-built provider here once differed from it by five arguments.
         lead = AnalystLeadAgent(model=recording)
@@ -267,8 +267,7 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
             run_id, control = ledger.run_id, RunControl()  # a run of its own: nothing carried over
             create_run_workspace(run_id, ["analyst_lead"])
             async with run_stores(run_id, ledger, control) as keys:
-                await wire_lead(lead, run_id=run_id, toolkit_root=toolkit_root, keys=keys,
-                                run_monitor=ledger, run_control=control)
+                await wire_unit(lead, "analyst_lead", unit_context(run_id, ledger, control, keys))
                 return await lead.run_cycle(
                     AnalysisTask(
                         question=(
@@ -335,12 +334,12 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
     from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import attach_worker_runtime, worker_mcp_client
     from auto_research.models import load_registry
     from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask, AnalystReport
-    from tests.live_store import run_stores, worker_keys
+    from auto_research.units.wiring import wire_unit
+    from tests.live_store import run_stores, unit_context
 
     _, _, pair = _demo_seats()
     worker_seat = next(m for m in pair.members if m.provider == "dashscope")
@@ -361,14 +360,11 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
         # ReAct tool loop ONLY when a sandbox and a registry are attached, and otherwise falls
         # back to a plain structured call. A hand-built worker therefore never calls a tool, and a
         # probe on one cannot tell a model that will not drive a loop from a model never given one.
-        # `attach_worker_runtime` is the same call `run_research` makes.
+        # `wire_unit` is the same call `run_research` makes (its shell, `bash_exec`, included; the
+        # settings default to the configured ones, so the REPL and the shell are production's).
         run_id = "seat-probe"
         create_run_workspace(run_id, ["analyst_worker_0"])
         worker = AnalystWorkerAgent(model=recording, worker_index=0)
-        # The workers' shell server, from the seam `run_research` calls, so this seat gets the
-        # shell (`bash_exec`) production gives it. `sandbox_settings` defaults to the configured
-        # ones in both seams, so the REPL and the shell are the ones production builds.
-        mcp_client = worker_mcp_client([worker], run_id=run_id, toolkit_root=toolkit_root)
         task = AnalysisTask(
             question=(
                 "Before any reduction, inventory what is available: list the IXPE observations "
@@ -396,20 +392,16 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
 
             ledger = RunMonitor(jsonl_path=dev_log_path("seat-probe", "worker_stores", ".jsonl"))
             async with run_stores(run_id, ledger) as keys:
-                sandboxes = attach_worker_runtime(
-                    [worker], run_id=run_id, registry=registry, toolkit_root=toolkit_root,
-                    mcp_client=mcp_client, **await worker_keys(keys, ["analyst_worker_0"], ledger),
-                )
-                assert worker.sandbox is not None and worker.registry is not None, (
-                    "the production wiring did not attach a sandbox and a registry"
-                )
+                run = unit_context(run_id, ledger, None, keys)
                 try:
-                    # Started outside the turn's try: a shell that fails to start fails the cell.
-                    await mcp_client.start()
-                    registry.load_mcp(mcp_client)
+                    # Its shell starts as it is wired: a shell that fails to start fails the cell.
+                    await wire_unit(worker, "analyst_worker_0", run)
+                    assert worker.sandbox is not None and worker.registry is not None, (
+                        "the production wiring did not attach a sandbox and a registry"
+                    )
                     return await worker.analyze(task, peer_reports=[peer])
                 finally:
-                    for close in (*(sandbox.shutdown for sandbox in sandboxes), mcp_client.shutdown):
+                    for close in (*(sandbox.shutdown for sandbox in run.sandboxes), run.processes.shutdown):
                         try:  # leaf to root
                             await close()
                         except Exception:  # noqa: BLE001 — teardown never fails a measured cell
@@ -488,7 +480,7 @@ def test_the_reviewer_seat_files_a_rendered_report(tmp_path):
        (`qwen3.8-max`, 2026-08-24: unresolved `$ref` in `list[Model]` fields). This path asks it for
        tool arguments only.
 
-    Wiring is production's own (`attach_reviewer_runtime`), so a pass means the reviewer's real
+    Wiring is production's own (`wire_unit`), so a pass means the reviewer's real
     surface worked, not a look-alike's.
     """
     import uuid
@@ -496,10 +488,9 @@ def test_the_reviewer_seat_files_a_rendered_report(tmp_path):
     from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL
     from auto_research.agents.reviewer_tools import READ_PAPER_TOOL, ReviewerRender
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.graph.runtime import attach_reviewer_runtime
     from auto_research.models import load_registry
     from auto_research.schemas import AnalystReport, ResearchRequest
+    from auto_research.units.wiring import RunContext, wire_unit
 
     _, reviewer_seat, _ = _demo_seats()
     figures = _figures(limit=1)
@@ -515,10 +506,8 @@ def test_the_reviewer_seat_files_a_rendered_report(tmp_path):
         from auto_research.monitor import RunMonitor
 
         ledger = dev_log_path("seat-probe", "reviewer_report_ledger", ".jsonl")
-        attach_reviewer_runtime(
-            reviewer, run_id=run_id, toolkit_root=configured_toolkit_root(),
-            run_monitor=RunMonitor(chatter=10, jsonl_path=ledger),
-        )
+        asyncio.run(wire_unit(reviewer, "reviewer",
+                              RunContext(run_id=run_id, monitor=RunMonitor(chatter=10, jsonl_path=ledger))))
         print(f"\n[seat-probe] reviewer ledger -> {ledger}")
         store = reviewer.receipts
         for figure in figures:

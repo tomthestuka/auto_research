@@ -9,9 +9,10 @@ identical from outside. The lead cell was wrong more quietly, building a read-on
 differed from production's by five arguments.
 
 The 2026-08-06 lesson at a new address: a live test below the layer the defects live in measures
-its own scaffolding. So `graph.runtime` owns `readonly_tools_for`, `unit_opener` and
-`attach_worker_runtime`; `run_research` calls them; and anything that drives a role outside a full
-run calls them too.
+its own scaffolding. So one function wires every unit, `units.wiring.wire_unit` (it owns
+`readonly_tools_for`, `unit_opener` and the execution backend); `run_research` reaches it through
+`wire_seats`; and anything that drives a role outside a full run calls it too (Phase 3 step 5, W1:
+the four role seams it replaced are gone).
 
 These checks are static and free. They cannot prove a caller wired a role *correctly*, but they do
 prove there is only one place that decides what correct is.
@@ -27,20 +28,23 @@ from tests.seats import no_call_lead
 
 REPO = Path(__file__).resolve().parents[1]
 RUNTIME = REPO / "src" / "auto_research" / "graph" / "runtime.py"
+WIRING = REPO / "src" / "auto_research" / "units" / "wiring.py"
 PROBE = REPO / "tests" / "test_live_seat_probe.py"
 
-#: The constructors whose argument lists decide what a role can do, and which therefore belong
+#: The constructors whose argument lists decide what a unit can do, and which therefore belong
 #: behind a factory rather than being spelled out per caller.
 WIRING_CALLS = ("ReadOnlyToolProvider", "PersistentSandbox")
 
-#: The factories that own them, in `graph.runtime`.
-FACTORIES = ("readonly_tools_for", "attach_worker_runtime")
+#: The factories that own them, in `units.wiring`.
+FACTORIES = ("readonly_tools_for", "_wire_execution")
 
-#: The run path's wiring functions: `run_research` reaches each through `wire_seats` /
-#: `prepare_run_environments` (C3), and `tests/invariants/drivers.py` calls the same ones.
-RUN_PATH_CALLS = ("wire_seats", "prepare_run_environments", "wire_lead", "attach_reviewer_runtime",
-                  "attach_librarian_runtime", "worker_mcp_client", "attach_worker_runtime",
-                  "stamp_run_environments")
+#: The run path's wiring functions in `graph.runtime`: `run_research` reaches each through
+#: `wire_seats` / `prepare_run_environments` (C3), and `tests/invariants/drivers.py` calls the same ones.
+RUN_PATH_CALLS = ("wire_seats", "prepare_run_environments", "stamp_run_environments")
+
+#: The role seams `units.wiring.wire_unit` replaced (W1); none may come back.
+RETIRED_SEAMS = ("attach_reviewer_runtime", "attach_librarian_runtime", "attach_lead_runtime", "wire_lead",
+                 "attach_worker_runtime", "worker_mcp_client")
 
 
 class _Ended(Exception):
@@ -50,22 +54,24 @@ class _Ended(Exception):
 @pytest.mark.slow
 def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, monkeypatch):
     """Driven, not read: a hermetic `run_research` (no preflight, an empty toolkit) calls each wiring
-    function once, through spies that delegate to production, and the seats its graph runs are the
-    ones `wire_seats` filled. The lead's and the reviewer's read-only tools come from
-    `readonly_tools_for`, never built beside it."""
+    function once and `wire_unit` once per seat, through spies that delegate to production, and the
+    seats its graph runs are the ones `wire_seats` filled. The lead's read-only tools come from
+    `readonly_tools_for` and the worker's backend from `_wire_execution`, never built beside them (the
+    reviewer here is a duck-typed fake: identity and channel only)."""
     import asyncio
 
     from auto_research import run_research
     from auto_research.agents import AnalystWorkerAgent
     from auto_research.graph import runtime
     from auto_research.schemas import ResearchRequest
+    from auto_research.units import wiring
     from tests.test_react_ceiling import _hermetic_run
 
     _hermetic_run(tmp_path, monkeypatch)
     calls: dict[str, int] = {}
 
-    def spy(name):
-        real = getattr(runtime, name)
+    def spy(module, name):
+        real = getattr(module, name)
         if asyncio.iscoroutinefunction(real):
             async def wrapped(*a, **k):
                 calls[name] = calls.get(name, 0) + 1
@@ -74,10 +80,12 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
             def wrapped(*a, **k):
                 calls[name] = calls.get(name, 0) + 1
                 return real(*a, **k)
-        monkeypatch.setattr(runtime, name, wrapped)
+        monkeypatch.setattr(module, name, wrapped)
 
-    for name in (*RUN_PATH_CALLS, "readonly_tools_for"):
-        spy(name)
+    for name in (*RUN_PATH_CALLS, "wire_unit"):
+        spy(runtime, name)
+    for name in FACTORIES:
+        spy(wiring, name)
     wired: dict = {}
     real_wire, real_build = runtime.wire_seats, runtime.build_graph
 
@@ -105,7 +113,7 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
     class Never:
         last_receipts: dict = {}
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     async def no_start(self):  # the REPL is outside this test; its wiring is what is checked
@@ -120,7 +128,9 @@ def test_run_research_wires_its_seats_through_the_run_path_functions(tmp_path, m
         ), timeout=60))
 
     assert {name: calls.get(name, 0) for name in RUN_PATH_CALLS} == dict.fromkeys(RUN_PATH_CALLS, 1)
-    assert calls.get("readonly_tools_for", 0) == 2  # the reviewer's and the lead's
+    assert calls.get("wire_unit", 0) == 4  # the reviewer, the librarian, the lead, the worker
+    assert calls.get("readonly_tools_for", 0) == 1  # the lead's (the reviewer is a fake)
+    assert calls.get("_wire_execution", 0) == 1  # the worker's
     seats, graph = wired["seats"], wired["graph"]
     assert wired["reviewed_by"] is seats.reviewer is graph["reviewer"]
     assert (graph["io_agent"], graph["lead"], list(graph["workers"]), graph["registry"]) == (
@@ -157,22 +167,22 @@ def _calls_to(tree: ast.Module, names: tuple[str, ...]) -> list[tuple[str, int]]
     return found
 
 
+def _defined(path: Path) -> set[str]:
+    return {node.name for node in _tree(path).body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
 def test_the_factories_exist_and_are_exported():
-    tree = _tree(RUNTIME)
-    defined = {
-        node.name
-        for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    for factory in FACTORIES:
-        assert factory in defined, f"{factory} is not defined at module level in runtime.py"
+    defined = _defined(WIRING)
+    for factory in (*FACTORIES, "wire_unit"):
+        assert factory in defined, f"{factory} is not defined at module level in units/wiring.py"
 
 
 @pytest.mark.parametrize("call,factory", list(zip(WIRING_CALLS, FACTORIES, strict=True)))
-def test_runtime_constructs_the_wiring_only_inside_its_factory(call, factory):
-    """One definition. A second construction in the run path is a second answer to the same
-    question, and the two drift silently because both look right in isolation."""
-    tree = _tree(RUNTIME)
+def test_the_wiring_is_constructed_only_inside_its_factory(call, factory):
+    """One definition. A second construction is a second answer to the same question, and the two
+    drift silently because both look right in isolation. The run path (`graph/runtime.py`) builds
+    neither: it wires each seat through `wire_unit`."""
+    tree = _tree(WIRING)
     owners = _enclosing_functions(tree)
     outside = [
         (name, line, owners.get(line, "<module>"))
@@ -180,9 +190,10 @@ def test_runtime_constructs_the_wiring_only_inside_its_factory(call, factory):
         if owners.get(line) != factory
     ]
     assert not outside, (
-        f"{call} is constructed outside {factory} in runtime.py: {outside}. Route it through the "
-        f"factory so the run path and anything probing it wire the role the same way."
+        f"{call} is constructed outside {factory} in units/wiring.py: {outside}. Route it through the "
+        f"factory so the run path and anything probing it wire the unit the same way."
     )
+    assert not _calls_to(_tree(RUNTIME), (call,)), f"graph/runtime.py constructs {call} itself"
 
 
 def test_the_seat_probe_does_not_hand_roll_a_role_loop():
@@ -201,11 +212,10 @@ def test_the_seat_probe_does_not_hand_roll_a_role_loop():
 
 
 def test_the_seat_probe_uses_the_factories_it_should():
-    """The probe's lead is wired by `wire_lead` (run_research's lead wiring, which builds its loop
-    through `readonly_tools_for`) and its worker by `attach_worker_runtime`."""
-    source = PROBE.read_text(encoding="utf-8")
-    for factory in ("wire_lead", "attach_worker_runtime"):
-        assert factory in source, f"the seat probe never calls {factory}"
+    """The probe's lead and worker are wired by `wire_unit` (run_research's unit wiring, which builds
+    the lead's loop through `readonly_tools_for` and the worker's backend through `_wire_execution`)."""
+    called = {name for name, _ in _calls_to(_tree(PROBE), ("wire_unit",))}
+    assert called == {"wire_unit"}, "the seat probe never calls wire_unit"
 
 
 def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
@@ -215,14 +225,15 @@ def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
     surface. A probe that gave the lead the reviewer's loop would measure a role the pipeline does
     not have, and nothing would fail. Both are offered the same login; only the lead declares it.
     """
-    from auto_research.graph.runtime import readonly_tools_for
     from auto_research.store.keys import Credentials
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
 
     login = {"db": Credentials(store="db", unit="analyst_lead", run="r", role_class="reader",
                                principal="ar_r_analyst_lead_0", access_key_id="k", secret_access_key="s",
                                pg_password="p")}
-    lead = readonly_tools_for("analyst_lead", roots=[REPO], catalog=login)
-    reviewer = readonly_tools_for("reviewer", roots=[REPO], catalog=login)
+    lead = readonly_tools_for(definition_of("analyst_lead"), roots=[REPO], catalog=login)
+    reviewer = readonly_tools_for(definition_of("reviewer"), roots=[REPO], catalog=login)
     lead_tools = {definition["name"] for definition in lead.tool_definitions()}
     reviewer_tools = {definition["name"] for definition in reviewer.tool_definitions()}
 
@@ -233,38 +244,35 @@ def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
     assert not any("human" in name or "debate" in name for name in lead_tools | reviewer_tools)
 
 
-def test_an_unknown_role_is_refused_rather_than_given_a_default_loop():
-    from auto_research.graph.runtime import readonly_tools_for
+def test_a_definition_without_a_read_only_loop_is_refused_rather_than_given_a_default_one():
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
 
-    with pytest.raises(ValueError):
-        readonly_tools_for("analyst_worker", roots=[REPO])
+    for name in ("analyst_worker", "librarian_io"):  # an execution backend's reads; the literature set
+        with pytest.raises(ValueError):
+            readonly_tools_for(definition_of(name), roots=[REPO])
 
 
-# ---------------------------------------------------------------- the lead's own wiring (2026-09-12)
+# ---------------------------------------------------------------- one wiring for every unit (W1)
 
 
-def test_the_lead_has_a_wiring_seam():
-    """`attach_lead_runtime` and `wire_lead` are the lead's one wiring (that `run_research` calls
-    `wire_lead` once is driven: `test_run_research_wires_its_seats_through_the_run_path_functions`).
-
-    The lead's identity, report folder, monitor, stop channel and tools were spread across ~40
-    lines of `run_request` while the workers had a seam of their own, so a live drill driving a
-    real lead restated all of it by hand (2026-09-08).
-    """
-    tree = _tree(RUNTIME)
-    defined = {
-        node.name for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    assert {"attach_lead_runtime", "wire_lead"} <= defined, "the lead has no wiring seam in runtime.py"
+def test_every_unit_has_one_wiring_and_no_role_seam_is_left():
+    """`units.wiring.wire_unit` is every unit's one wiring (that `run_research` calls it once per seat
+    is driven: `test_run_research_wires_its_seats_through_the_run_path_functions`). The role seams
+    it replaced (the lead's had been spread across ~40 lines of `run_request`, so a live drill
+    restated it by hand, 2026-09-08) are gone from the run path and from the units' package."""
+    assert "wire_unit" in _defined(WIRING)
+    for path in (RUNTIME, WIRING):
+        left = _defined(path) & set(RETIRED_SEAMS)
+        assert not left, f"{path.name} defines a role seam again: {sorted(left)}"
 
 
 def test_the_stop_drill_wires_its_lead_through_the_seam():
     """The live drill must not restate the lead's wiring; it must ask for production's."""
     drill = Path(__file__).with_name("test_live_stop_mid_drive.py")
     tree = _tree(drill)
-    called = {name for name, _ in _calls_to(tree, ("wire_lead", "attach_lead_runtime", "readonly_tools_for"))}
-    assert called == {"wire_lead"}, f"the drill hand-rolls the lead's wiring: {sorted(called)}"
+    called = {name for name, _ in _calls_to(tree, ("wire_unit", "readonly_tools_for"))}
+    assert called == {"wire_unit"}, f"the drill hand-rolls the lead's wiring: {sorted(called)}"
 
     # The tell-tale of a hand-rolled equivalent is assigning the attributes the seam owns.
     source = drill.read_text(encoding="utf-8")
@@ -305,8 +313,8 @@ def _restated_fields(tree: ast.AST) -> list[str]:
 
 
 @pytest.mark.parametrize("cell, builder, role", [
-    ("test_live_blue_lead.py", "_wired_lead", "wire_lead"),
-    ("test_live_blue_librarian_paths.py", "_drive", "attach_librarian_runtime"),
+    ("test_live_blue_lead.py", "_wired_lead", "wire_unit"),
+    ("test_live_blue_librarian_paths.py", "_drive", "wire_unit"),
 ])
 def test_the_shape_matrices_wire_their_role_through_the_seams_and_restate_nothing(cell, builder, role):
     """User rule 2026-10-28: tests use only module endpoints, never a hand-rolled equivalent. The
@@ -341,26 +349,28 @@ def test_run_research_wires_the_librarian_only_through_its_seam():
     assert not inline, f"run_request sets the librarian's fields inline: {inline}"
 
 
-def test_the_librarian_seam_wires_identity_folder_stop_channel_and_the_runs_one_store(tmp_path, monkeypatch):
+def test_wire_unit_gives_the_librarian_identity_folder_stop_channel_and_the_runs_one_store(tmp_path, monkeypatch):
+    import asyncio
+
     from auto_research.agents.roles import LibrarianIOAgent
-    from auto_research.graph import runtime
     from auto_research.provenance import ReceiptStore
     from auto_research.run_control import RunControl
+    from auto_research.units.wiring import RunContext, wire_unit
+    from tests.seats import NoCallModel
 
-    runs = tmp_path / "runtime" / "runs"  # the production layout: the ledger lands beside runs/
-    monkeypatch.setattr(runtime, "agent_dir", lambda run_id, key: runs / run_id / key)
-    monkeypatch.setattr(runtime, "run_dir", lambda run_id: runs / run_id)
+    runs = _runs_in(tmp_path, monkeypatch)
     control = RunControl()
-    agent = LibrarianIOAgent(sources={}, storage=None)
-    runtime.attach_librarian_runtime(agent, run_id="r1", run_control=control)
+    agent = LibrarianIOAgent(sources={}, storage=None, model=NoCallModel())
+    asyncio.run(wire_unit(agent, "librarian_io", RunContext(run_id="r1", run_control=control)))
     assert (agent.agent_key, agent.report_dir, agent.run_control) == ("librarian_io", runs / "r1" / "librarian_io", control)
     assert agent.receipts is ReceiptStore.for_run(runs / "r1")
     assert tmp_path in agent.receipts.root.parents  # nothing written outside this test's folder
+    assert getattr(agent, "opener", None) is None  # its definition reaches nothing: no opener
 
-    prewired = LibrarianIOAgent(sources={}, storage=None)
-    prewired.agent_key, prewired.report_dir = "librarian_x", tmp_path / "mine"
-    runtime.attach_librarian_runtime(prewired, run_id="r1")
-    assert (prewired.agent_key, prewired.report_dir) == ("librarian_x", tmp_path / "mine")  # a pre-wired field stays
+    prewired = LibrarianIOAgent(sources={}, storage=None, model=NoCallModel())
+    prewired.report_dir = tmp_path / "mine"
+    asyncio.run(wire_unit(prewired, "librarian_io", RunContext(run_id="r1")))
+    assert (prewired.agent_key, prewired.report_dir) == ("librarian_io", tmp_path / "mine")  # a pre-wired folder stays
 
 
 def test_no_live_cell_builds_a_seat_without_its_call_settings():
@@ -389,53 +399,71 @@ class _NoModel:
 
 
 def _runs_in(tmp_path, monkeypatch):
+    """The run workspaces under this test's own runtime folder (the production layout: the ledger
+    lands beside ``runs/``); returns the ``runs`` folder."""
     from auto_research import env as app_env
-    from auto_research.graph import runtime
 
-    runs = tmp_path / "runtime" / "runs"
-    monkeypatch.setattr(runtime, "agent_dir", lambda run_id, key: runs / run_id / key)
-    monkeypatch.setattr(runtime, "run_dir", lambda run_id: runs / run_id)
+    monkeypatch.setenv(app_env.RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
-    return runs
+    return tmp_path / "runtime" / "runs"
 
 
 def test_the_workers_shell_is_built_only_through_its_seam():
-    """The workers' shell server is built in one place, `worker_mcp_client`, and the run path uses it."""
-    tree = _tree(RUNTIME)
+    """An executing unit's shell server is built in one place, `_wire_execution`, and the run path
+    builds none itself; the launch probe that lists a shell's tools (`shell_listing`, step 5 R2g)
+    builds the one other, a unit's of none."""
+    tree = _tree(WIRING)
     owners = _enclosing_functions(tree)
     outside = [(name, line, owners.get(line)) for name, line in _calls_to(tree, ("_builtin_server_config", "MCPToolClient"))
-               if owners.get(line) != "worker_mcp_client"]
-    assert not outside, f"the shell server is built outside worker_mcp_client: {outside}"
+               if owners.get(line) not in ("_wire_execution", "shell_listing")]
+    assert not outside, f"the shell server is built outside _wire_execution: {outside}"
+    assert not _calls_to(_tree(RUNTIME), ("_builtin_server_config", "MCPToolClient"))
 
 
-def test_the_workers_shell_seam_builds_one_server_per_worker_over_its_reach(tmp_path, monkeypatch):
-    """One shell server per worker (step 3, L1c): each over that worker's reach, its own folder the
-    only one written, its unit's fresh /tmp; a seat that is not a worker gets none."""
-    from auto_research import env as app_env
-    from auto_research.agents.roles import AnalystWorkerAgent
-    from auto_research.graph.runtime import SandboxSettings, unit_tmp, worker_mcp_client
-    from auto_research.sandbox import jail
-    from auto_research.sandbox.workspace import agent_dir, run_dir
-
-    monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")  # the argv only; nothing starts
-    monkeypatch.setattr(app_env, "agent_conda_dir", lambda: tmp_path / "conda")
-    ini = tmp_path / "activate.sh"
-    ini.write_text("export A=1\n")
-    (tmp_path / "toolkit").mkdir()
+def test_wire_unit_builds_one_shell_per_executing_unit_over_its_reach(tmp_path, monkeypatch):
+    """One shell server per executing unit (step 3, L1c): each over that unit's reach, its own folder
+    the only one written, its unit's fresh /tmp; a seat that is no unit gets none. The argv only: the
+    jail's binary is named and the client's start is a no-op (the process is outside this test)."""
+    import asyncio
     import sys
 
+    from auto_research import toolkit_contract
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.sandbox import jail
     from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.mcp_client import MCPToolClient
+    from auto_research.sandbox.workspace import agent_dir, run_dir
+    from auto_research.units.wiring import RunContext, SandboxSettings, unit_tmp, wire_unit
+    from tests.fixtures.toolkit import commit_root
 
+    _runs_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(jail, "bwrap_path", lambda: "/usr/bin/bwrap")
+    monkeypatch.setattr(MCPToolClient, "start", lambda self: asyncio.sleep(0))
+    monkeypatch.setattr(MCPToolClient, "list_kinds", lambda self: [])
+    ini = tmp_path / "activate.sh"
+    ini.write_text("export A=1\n")
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    commit_root(toolkit)
+    orch = {"toolkits": [{"name": "research_toolkit", "root": str(toolkit), "template_package": "x_utils",
+                          "authoring_branch": "ai", "default_env": "analysis"}], "disabled_tools": []}
+    toolkit_contract.bind(orch)  # unbound after the test (tests/conftest.py)
     settings = SandboxSettings(environment=Environment(name="host", prefix=Path(sys.prefix), activate=ini),
                                probe="probe-command")
-    workers = [AnalystWorkerAgent(model=_NoModel(), prompt="p"), object(),
-               AnalystWorkerAgent(model=_NoModel(), prompt="p")]
+    seats = [AnalystWorkerAgent(model=_NoModel(), prompt="p"), object(),
+             AnalystWorkerAgent(model=_NoModel(), prompt="p")]
     stale = unit_tmp("r1", "analyst_worker_0") / "stale"
     stale.write_text("x")
-    processes = worker_mcp_client(workers, run_id="r1", toolkit_root=tmp_path / "toolkit",
-                                  sandbox_settings=settings)
+    run = RunContext(run_id="r1", orch=orch, sandbox_settings=settings)
+
+    async def wire():
+        for i, seat in enumerate(seats):
+            await wire_unit(seat, f"analyst_worker_{i}", run)
+
+    asyncio.run(wire())
+    processes = run.processes
     assert sorted(processes.shells) == ["analyst_worker_0", "analyst_worker_2"]
-    assert not stale.exists(), "a worker's /tmp is made fresh as the worker starts"
+    assert not stale.exists(), "a unit's /tmp is made fresh as the unit starts"
     seen_homes: list[str] = []
     for key, peer in (("analyst_worker_0", "analyst_worker_2"), ("analyst_worker_2", "analyst_worker_0")):
         [server] = processes.shell(key)._servers
@@ -443,7 +471,7 @@ def test_the_workers_shell_seam_builds_one_server_per_worker_over_its_reach(tmp_
         binds = {(argv[i + 1], argv[i + 2]) for i, token in enumerate(argv) if token == "--bind"}
         assert server["name"] == "builtin" and server["cwd"] == str(run_dir("r1"))
         assert server["env"]["AR_ENV_PROBE"] == "probe-command"
-        assert Path(server["command"]).name == "bwrap"  # each worker's shell runs inside the jail
+        assert Path(server["command"]).name == "bwrap"  # each unit's shell runs inside the jail
         own = str(agent_dir("r1", key).resolve())
         assert (own, own) in binds and agent_dir("r1", key).is_dir()
         assert not any(src == str(agent_dir("r1", peer).resolve()) for src, _ in binds)
@@ -452,36 +480,38 @@ def test_the_workers_shell_seam_builds_one_server_per_worker_over_its_reach(tmp_
         homes = [src for src, dst in binds if dst == jail.JAIL_HOME_AT]
         assert len(homes) == 1
         seen_homes.append(homes[0])
-    assert len(set(seen_homes)) == 2, "two workers' shells share a home"
+    assert len(set(seen_homes)) == 2, "two units' shells share a home"
     assert not agent_dir("r1", "analyst_worker_1").exists()
+    assert set(processes.tmps) == {unit_tmp("r1", "analyst_worker_0"), unit_tmp("r1", "analyst_worker_2")}
 
 
-def test_the_reviewer_seam_wires_key_stop_channel_and_productions_web_tools(tmp_path, monkeypatch):
+def test_wire_unit_gives_the_reviewer_key_stop_channel_and_productions_web_tools(tmp_path, monkeypatch):
+    import asyncio
+
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.graph import runtime
     from auto_research.provenance import ReceiptStore
     from auto_research.retrieval import SqliteRetrievalBackend
     from auto_research.run_control import RunControl
     from auto_research.sources import WebSource
+    from auto_research.units.wiring import RunContext, wire_unit
 
     runs = _runs_in(tmp_path, monkeypatch)
     control = RunControl()
     reviewer = ReviewerAgent(model=_NoModel(), prompt="p")
-    runtime.attach_reviewer_runtime(reviewer, run_id="r1", toolkit_root=tmp_path / "toolkit", run_control=control)
+    asyncio.run(wire_unit(reviewer, "reviewer", RunContext(run_id="r1", run_control=control)))
     assert (reviewer.agent_key, reviewer.run_control) == ("reviewer", control)
     assert reviewer.report_dir == runs / "r1" / "reviewer"
     assert reviewer.receipts is ReceiptStore.for_run(runs / "r1")
-    # A caller that passes neither still gets production's knowledge base and web source.
+    assert (reviewer.tools.receipts, reviewer.tools.receipt_source) == (reviewer.receipts, "rev")
+    # A context that names neither still gets production's knowledge base and web source.
     assert isinstance(reviewer.tools.retrieval, SqliteRetrievalBackend)
     assert isinstance(reviewer.tools.web_source, WebSource)
+    assert reviewer.opener is not None and reviewer.tools.opener is reviewer.opener
 
     mine, web = SqliteRetrievalBackend(), WebSource()
-    prewired = ReviewerAgent(model=_NoModel(), prompt="p")
-    prewired.agent_key = "reviewer_x"
-    runtime.attach_reviewer_runtime(prewired, run_id="r1", toolkit_root=tmp_path / "toolkit",
-                                    retrieval=mine, web_source=web)
-    assert prewired.agent_key == "reviewer_x" and prewired.run_control is None  # a pre-wired key stays
-    assert prewired.tools.retrieval is mine and prewired.tools.web_source is web
+    other = ReviewerAgent(model=_NoModel(), prompt="p")
+    asyncio.run(wire_unit(other, "reviewer", RunContext(run_id="r1", retrieval=mine, web_source=web)))
+    assert other.tools.retrieval is mine and other.tools.web_source is web
 
 
 def test_run_research_keys_the_reviewer_only_through_its_seam():
@@ -504,8 +534,8 @@ def test_a_reviewer_turn_keeps_the_scope_it_admitted(tmp_path, monkeypatch):
     import asyncio
 
     from auto_research.agents.roles import ModelCallFailed, ReviewerAgent
-    from auto_research.graph import runtime
     from auto_research.models.types import ModelHandle, RoleModelConfig
+    from auto_research.units.wiring import RunContext, wire_unit
     from auto_research.schemas import AnalystReport, FigureRef, ResearchRequest
     from tests.test_provider_containment import _BrokenAdapter
 
@@ -513,7 +543,7 @@ def test_a_reviewer_turn_keeps_the_scope_it_admitted(tmp_path, monkeypatch):
     reviewer = ReviewerAgent(model=ModelHandle(
         role="reviewer", config=RoleModelConfig(name="fake", provider="anthropic", model="fake-rev"),
         provider=_BrokenAdapter(ValueError("offline"))), prompt="p")
-    runtime.attach_reviewer_runtime(reviewer, run_id="r1", toolkit_root=tmp_path / "toolkit")
+    asyncio.run(wire_unit(reviewer, "reviewer", RunContext(run_id="r1")))
     store = reviewer.receipts
     result = store.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.t.fit", data="PD = 4.0")
     png = tmp_path / "plot.png"
@@ -620,7 +650,7 @@ def test_each_run_binds_the_contract_of_the_configuration_it_was_launched_with(t
     every other setting is read per run too)."""
     import asyncio
 
-    from auto_research import toolkit_contract
+    from auto_research import config_paths, toolkit_contract
     from auto_research.env import default_definition
     from auto_research.graph import runtime
 
@@ -642,7 +672,7 @@ def test_each_run_binds_the_contract_of_the_configuration_it_was_launched_with(t
 
     monkeypatch.setattr(runtime, "run_preflight", preflight)
     for name in ("first", "second"):
-        monkeypatch.setattr(runtime, "load_orchestration_config", lambda *a, name=name, **k: config(name))
+        monkeypatch.setattr(config_paths, "load_orchestration_config", lambda *a, name=name, **k: config(name))
         with pytest.raises(_Stop):
             asyncio.run(runtime.run_research("q", human_channel="none", monitor_jsonl=tmp_path / f"{name}.jsonl"))
     assert seen == [(tmp_path / "first", "first's"), (tmp_path / "second", "second's")]
@@ -655,7 +685,7 @@ def test_a_run_started_while_another_holds_the_contract_cannot_change_it(tmp_pat
     contract shares it; once the first has finished, a changed configuration binds."""
     import asyncio
 
-    from auto_research import toolkit_contract
+    from auto_research import config_paths, toolkit_contract
     from auto_research.graph import runtime
 
     class _Stop(Exception):
@@ -680,7 +710,7 @@ def test_a_run_started_while_another_holds_the_contract_cannot_change_it(tmp_pat
         raise _Stop
 
     monkeypatch.setattr(runtime, "run_preflight", preflight)
-    monkeypatch.setattr(runtime, "load_orchestration_config", lambda *a, **k: configs.pop(0))
+    monkeypatch.setattr(config_paths, "load_orchestration_config", lambda *a, **k: configs.pop(0))
     configs.append(config("first"))
     with pytest.raises(_Stop):
         asyncio.run(runtime.run_research("q", human_channel="none", monitor_jsonl=tmp_path / "first.jsonl"))

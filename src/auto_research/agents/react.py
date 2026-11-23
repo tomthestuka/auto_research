@@ -381,6 +381,46 @@ def list_peers_tool_def() -> dict:
     }
 
 
+#: The quick channel's spawn tool (step 5, ``guard.channel.SPAWN``): declared to a unit whose
+#: definition holds a grant.
+SPAWN_TOOL = "spawn"
+
+
+def spawn_tool_def(children: Sequence[str]) -> dict:
+    """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant) on a
+    brief; it returns at once with the child's address, and its report arrives in the inbox."""
+    names = list(children)
+    return {
+        "name": SPAWN_TOOL,
+        "description": (
+            "Start a child unit on a brief: a separate, self-contained piece of work that can run "
+            "while you go on. It returns at once with the child's address; the child's report "
+            "arrives in your inbox with the receipts it cites, which you may then cite. "
+            "wait_for_reply waits for it; list_peers lists your child units; message reaches one."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "definition": {
+                    "type": "string",
+                    "enum": names,
+                    "description": "What the child is: " + "; ".join(
+                        f"{name} {_PEER_ROLES[name]}" if name in _PEER_ROLES else name for name in names
+                    ) + ".",
+                },
+                "brief": {
+                    "type": "string",
+                    "description": (
+                        "The child's whole task: what to find, its inputs by handle or path, what to "
+                        "report. The child reads only this."
+                    ),
+                },
+            },
+            "required": ["definition", "brief"],
+        },
+    }
+
+
 def execute_list_peers(router: Any, sender: str | None, label: Callable[[Any], str]) -> ToolOutcome:
     """The directory with each peer's role, model and state, from the router's live view."""
     lines = []
@@ -572,7 +612,8 @@ async def execute_wait_for_reply(
     elif not pending:
         body = (
             "Nothing is outstanding: no question to the human is open and no member you resumed "
-            "is still working, so there is nothing to wait for. Carry on with your turn."
+            "or child unit you started is still working, so there is nothing to wait for. Carry on "
+            "with your turn."
         )
     else:
         body = (
@@ -2817,7 +2858,7 @@ class SandboxToolProvider:
         # may mint nothing: a receipt without its inputs would lose its ancestry unseen.
         if receipts is not None and opener is None:
             raise ValueError("a provider that mints receipts hashes its calls' inputs through its unit's "
-                             "opener: pass opener= (graph.runtime.unit_opener)")
+                             "opener: pass opener= (units.wiring.unit_opener)")
         self.opener = opener
         self.store_records = store_records
         self.record_versions = record_versions or (
@@ -3103,6 +3144,14 @@ class SandboxToolProvider:
         available = await asyncio.to_thread(_available_environments, self.sandbox)
         match = next((env for env in available if env.name == want), None)
         if match is None:
+            reach = getattr(self.sandbox, "reach", None)
+            if reach is not None and not reach.allows_environment(want):
+                # Outside the unit's reach (its definition names the environments it uses; step 5, G1).
+                return None, (f"Environment {want} lies outside your reach: your definition names the "
+                              "environments you use, and list_env lists them."
+                              + ("" if chosen else " It is this tool's tested environment: give env one "
+                                 "list_env lists (the result is flagged untested env), or name the "
+                                 "tool in your report's tool_request.")), False
             return None, (f"Environment {want} is not available here (list_env lists what is)."
                           + ("" if chosen else " It is this tool's tested environment and has not been "
                              "built: say so in your report's tool_request.")), False
@@ -3132,22 +3181,9 @@ def _read_ledger(path: Path | None) -> list[dict]:
     a fresh read is both simpler and more current. A hard kill can leave a half-written last
     line, which is skipped (the ledger is append-only, so nothing earlier is affected).
     """
-    if path is None:
-        return []
-    try:
-        raw = Path(path).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    events: list[dict] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return events
+    from auto_research.monitor.events import read_rows
+
+    return [] if path is None else list(read_rows(path))
 
 
 def _elapsed_seconds(event: dict, origin: str | None) -> float | None:

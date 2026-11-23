@@ -10,8 +10,8 @@ A field exists only where two of today's four roles (reviewer, librarian, analys
 lead) hold different values, plus identity (CLAUDE.md §1). Every field is required except
 ``source`` (user ruling 2026-11-19: absent, the receipt source is the instance's name). ``reach``
 (Phase 3 step 3) names the places a unit's processes may read and write and the store roles it holds;
-its network and environments, and spawn grants for child units, belong to step 5; a definition naming
-one is refused (``extra="forbid"``).
+step 5 (user rulings 2026-11-22) adds its network and environments to it, and the ``grant``: the
+definitions the unit may spawn as child units (CLAUDE.md §9.7), with optional lower run-wide caps.
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_seriali
 NAME_PATTERN = r"^[a-z][a-z0-9_]*$"
 #: A receipt source: the part of a handle before ``:`` (``schemas.artifacts.HANDLE_PATTERN``).
 SOURCE_PATTERN = r"^[A-Za-z][A-Za-z0-9_\-]*$"
+#: An environment's name as the catalogue lists it (``sandbox.env_build._NAME``, ``ar-`` prefix included).
+ENVIRONMENT_PATTERN = r"^[a-z0-9][a-z0-9_\-]{0,50}$"
 
 
 class UnitCaps(BaseModel):
@@ -67,6 +69,29 @@ class ReachSpec(BaseModel):
         ),
     )
 
+    network: bool = Field(
+        strict=True,
+        description=(
+            "Whether the unit's processes reach the network: its REPL and shell are jailed without it "
+            "when false. Its agent runtime keeps its model API."
+        ),
+    )
+    environments: tuple[Annotated[str, Field(pattern=ENVIRONMENT_PATTERN)], ...] | Literal["all"] = Field(
+        description=(
+            "The software environments the unit may list, choose for its shell and run tools in, by "
+            "name as list_env shows them, besides its own default one; all: every environment its "
+            "toolkit's catalogue lists, as built during the run. An empty list: its default one only "
+            "(a unit without execution holds none)."
+        ),
+    )
+
+    @field_validator("environments")
+    @classmethod
+    def _all_stands_alone(cls, value: object) -> object:
+        if isinstance(value, tuple) and "all" in value:
+            raise ValueError("write environments: all (no list) for every environment, or a list of names")
+        return value
+
     @field_validator("stores", mode="before")
     @classmethod
     def _pairs(cls, value: object) -> object:
@@ -75,6 +100,33 @@ class ReachSpec(BaseModel):
     @field_serializer("stores")
     def _as_mapping(self, value: tuple[tuple[str, str], ...]) -> dict[str, str]:
         return dict(value)
+
+
+class Grant(BaseModel):
+    """What a unit may spawn (CLAUDE.md §9.7): the definitions it may instantiate as child units, and
+    run-wide caps lower than the run's for the spawns it and its descendants make. A unit spawns only
+    a definition its grant names (no general-purpose child)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    children: tuple[Annotated[str, Field(pattern=NAME_PATTERN)], ...] = Field(
+        min_length=1,
+        description="The definitions (config/units/<name>.yaml stems) the unit may spawn, by name.",
+    )
+    max_agents: int | None = Field(
+        default=None, ge=1, strict=True,
+        description=(
+            "A lower cap on the run's unit count for the spawns this unit and its descendants make "
+            "(every instance of the run counted, starting units included); null: the run's."
+        ),
+    )
+    max_depth: int | None = Field(
+        default=None, ge=1, strict=True,
+        description=(
+            "A lower cap on the generation (starting units are 0) a spawn by this unit or its "
+            "descendants may create; null: the run's."
+        ),
+    )
 
 
 class UnitDefinition(BaseModel):
@@ -122,6 +174,9 @@ class UnitDefinition(BaseModel):
             "to author a tool into, or null."
         ),
     )
+    grant: Grant | None = Field(
+        description="The definitions the unit may spawn as child units, with optional lower caps; null: it spawns none.",
+    )
     caps: UnitCaps = Field(description="The unit's caps, each by its orchestration.yaml key.")
     reach: ReachSpec = Field(description="The places the unit reads and writes and the store role it holds.")
 
@@ -130,7 +185,10 @@ class UnitDefinition(BaseModel):
         # CLAUDE.md §9.6: a unit that declares a toolkit needs an execution backend (its tools run there).
         if self.toolkits and not self.execution:
             raise ValueError("toolkits are declared, so execution must be true: a toolkit's tools run in the unit's backend")
+        if self.reach.environments and not self.execution:
+            raise ValueError("reach.environments are named, so execution must be true: an environment runs the "
+                             "unit's REPL and shell; write [] for a unit without execution")
         return self
 
 
-__all__ = ["NAME_PATTERN", "SOURCE_PATTERN", "ReachSpec", "UnitCaps", "UnitDefinition"]
+__all__ = ["ENVIRONMENT_PATTERN", "Grant", "NAME_PATTERN", "SOURCE_PATTERN", "ReachSpec", "UnitCaps", "UnitDefinition"]

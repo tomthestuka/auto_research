@@ -18,7 +18,7 @@ class _Worker:
         self.tasks: list[AnalysisTask] = []
         self.last_tool_results: list[ToolResult] = []
 
-    async def analyze(self, task, *, peer_reports=()):
+    async def analyze(self, task, *, peer_reports=(), key=None):
         self.tasks.append(task)
         n = len(self.tasks)
         self.last_tool_results = [ToolResult(

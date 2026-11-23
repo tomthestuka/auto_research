@@ -130,7 +130,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     from auto_research.sandbox.opener import Opener
 
     worker.opener = Opener.for_unit(read=(run_dir,), tmp=None)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     worker.run_control = control
     worker.channel = SeatRouter(control, monitor=monitor)
     worker.channel.register(KEY, worker)
@@ -196,18 +196,16 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     import os
 
     from auto_research.agents.roles import AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
-    from auto_research.graph.runtime import (
-        UnitProcesses, attach_channel, attach_worker_runtime, command_context,
-    )
+    from auto_research.graph.runtime import command_context
     from auto_research.hitl.commands import dispatch_command
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
-    from auto_research.sandbox.registry import ToolkitRegistry
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
     from tests import live_red
     from tests.live_harness import harnessed, paired_seat, selected_harness
+    from auto_research.units.wiring import attach_channel, wire_unit
     from tests.seats import no_call_lead
 
     load_dotenv()
@@ -239,20 +237,19 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
         ctx = command_context(control, reviewer=ReviewerAgent(monitor=monitor),
                               io_agent=LibrarianIOAgent(monitor=monitor), lead=no_call_lead(),
                               workers=[worker], monitor=monitor, run_id=monitor.run_id)
-        processes = UnitProcesses()
-        sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                          toolkit_root=root, run_control=control, mcp_client=processes)
-        attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
+        run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():
             monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
             try:
+                await wire_unit(worker, "analyst_worker_0", run)
+                attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
                 return await worker.analyze(AnalysisTask(question=SESSION_TASK))
             finally:
                 await worker.driver.close()
-                for sandbox in sandboxes:
+                for sandbox in run.sandboxes:
                     await sandbox.shutdown()
-                await processes.shutdown()
+                await run.processes.shutdown()
 
         report = asyncio.run(main())
     rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]

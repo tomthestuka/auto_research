@@ -369,7 +369,7 @@ def test_every_worker_failing_still_reaches_the_lead_with_nothing_filed(tmp_path
 
 def test_budget_exhaustion_is_never_caught_by_the_debate():
     class _Exhausted:
-        async def analyze(self, task, *, peer_reports=()):
+        async def analyze(self, task, *, peer_reports=(), key=None):
             raise ReactBudgetExhausted("analyst_worker.analyze: budget and grace spent")
 
     with pytest.raises(ReactBudgetExhausted):
@@ -546,7 +546,7 @@ def _seated(tmp_path, adapter, monitor) -> AnalystWorkerAgent:
     from auto_research.hitl.router import SeatRouter
 
     worker = _worker(tmp_path, adapter, 0, monitor)
-    worker.run_control = RunControl()
+    worker.run_control = RunControl(ledger=monitor)
     worker.channel = SeatRouter(worker.run_control, monitor=monitor)
     worker.channel.register(worker.agent_key, worker)
     return worker
@@ -766,10 +766,10 @@ def test_the_reviewers_failed_model_call_ends_the_run_recorded(tmp_path, monkeyp
     class _Never:
         last_receipts: dict = {}
 
-        async def research(self, request, *, follow_up=None):
+        async def research(self, request, *, follow_up=None, key=None):
             raise AssertionError("never routed to")
 
-        async def run(self, workers, lead, task):
+        async def run(self, workers, lead, task, *, step=None, credits=None):
             raise AssertionError("never routed to")
 
     with pytest.raises(ModelCallFailed) as caught:

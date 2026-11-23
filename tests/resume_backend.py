@@ -1,0 +1,290 @@
+"""The detached backend of ``tests/test_resume_e2e.py``: production's CLI with the run's outside faked.
+
+Run as ``python -m tests.resume_backend <the CLI's argv>`` in place of ``python -m auto_research``
+(the test swaps the module name in the argv production's launcher builds, ``graph.detached``), it
+installs the fakes below and then runs ``auto_research.__main__``, the production CLI, unchanged.
+
+Faked, and nothing else (the boundaries the in-process slow tests fake too):
+
+- the provider network: each model member of the test's ``models.yaml`` answered from this leg's
+  script (``ScriptedProvider`` beneath production's ``ModelHandle``), routed by the member's name;
+  tool call ids carry the leg, so a resumed process never reuses one; every call is appended to
+  ``AR_RESUME_CALLS`` (leg, member, ordinal, what the model was sent);
+- the literature, web and PDF download networks;
+- three groups of the launch's preflight checks (:data:`SKIPPED`), every other check runs as production
+  runs it: ``member_media`` (paid: a real call per member), ``human_channel`` (a live ping of the person;
+  the scripted connector is the person) and the six ``store_*`` checks (the fixture configuration
+  declares no store: these runs hold no store keys, and a store needs its local servers, which this
+  harness does not start; the CI leftovers notice runs);
+- the person at the human channel (``resolve_handler``): a connector answering from this leg's script,
+  taking the run's commands as Telegram's does (so ``/stop`` goes through ``dispatch_command``);
+- the process's death: ``AR_RESUME_KILL`` names a ledger event (its suffix, actor and a text its data
+  holds, the n-th such line); right after that line is written the process SIGKILLs itself.
+
+Environment: ``AR_RESUME_SCENARIO`` (a name in :data:`SCENARIOS`), ``AR_RESUME_LEG`` (1, 2, ...),
+``AR_RESUME_KILL`` (JSON or empty), ``AR_RESUME_CALLS`` (a JSONL path); the configuration, runtime
+folder and stand-in keys as any process of a run reads them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import runpy
+import signal
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
+PROBE = "Tabulate row 2 again."
+
+
+# ── script items ──────────────────────────────────────────────────────────────────────────────
+
+
+async def hold(sent: Any) -> Any:
+    """The model call never returns: the process dies (or is stopped) during it."""
+    await asyncio.Event().wait()
+
+
+def stop_run(human: "Human") -> Callable[[Any], Any]:
+    """The human's ``/stop`` through the production command, sent while this model call is held."""
+
+    async def item(sent: Any) -> Any:
+        from auto_research.hitl.commands import dispatch_command
+
+        await dispatch_command("/stop", human.context)
+        await asyncio.Event().wait()
+
+    return item
+
+
+def _write(role: str, **kwargs: Any) -> tuple[str, dict]:
+    from tests.invariants.drivers import report_content
+
+    return ("write_report", {"content": report_content(role, **kwargs)})
+
+
+END = ("turn_end", {"summary": "filed"})
+
+
+def child_name(leg: int, n: int = 1, member: str = "rev") -> str:
+    """The instance the reviewer's spawn on its ``n``-th call of leg ``leg`` starts (the call id is
+    one path segment as it is)."""
+    return f"reviewer/L{leg}{member}c{n}_0"
+
+
+# ── the scenarios: per leg, each member's script, the human's replies ──────────────────────────
+
+
+def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer assigns the analysts; the worker (one) runs a two-call batch, files, revises on
+    the lead's probe; the lead files; the reviewer reports to the human."""
+    from tests.invariants.drivers import tool_named
+
+    if leg == 1:
+        return {"rev": [_write("reviewer"), END],
+                "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+                                     ("list_env", {})]]}
+    if leg == 2:
+        return {"w0": [_write("worker"), END]}
+    if leg == 3:
+        return {"lead": [_write("lead", what_to_probe=PROBE), END], "w0": [_write("worker")]}
+    return {"w0": [END], "lead": [_write("lead"), END], "rev": [_write("reviewer", assign_to="human"), END],
+            "human": ["done"]}
+
+
+def spawn(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer spawns a librarian (killed before its brief), then an analyst worker that runs a
+    toolkit tool and files (killed once its report is in the reviewer's inbox); the human stops the
+    run while the reviewer reads it; the resumed run reports to the human."""
+    from tests.invariants.drivers import tool_named
+
+    if leg == 1:
+        return {"rev": [("spawn", {"definition": "librarian_io", "brief": "Find one paper on band ratios."})]}
+    if leg == 2:
+        return {"rev": [("spawn", {"definition": "analyst_worker",
+                                   "brief": f"Run the band position-angle summary on {product} and report it."}),
+                        ("wait_for_reply", {"timeout_s": 300})],
+                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+                       _write("worker"), END]}
+    if leg == 3:
+        return {"rev": [stop_run(human)]}
+    return {"rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+
+
+def human_query(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer spawns an analyst worker, which files; the reviewer's message resumes the child's
+    kept turn, which asks the human; the run dies while the human is asked (the child mid-resume).
+    The resumed child goes on in that resume, tells the reviewer, and files; the reviewer, waiting for
+    it again as before the stop, hears its text, waits for its end, and reports."""
+    child = child_name(1)
+    # Leg 2 dies inside the resume's restore steps (no model call); leg 3 is the resume that finishes.
+    if leg == 1:
+        return {"rev": [("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+                        ("wait_for_reply", {"timeout_s": 300}),
+                        ("message", {"to": child, "text": "Ask the human which band to tabulate first."}),
+                        ("wait_for_reply", {"timeout_s": 300})],
+                "w0": [_write("worker"), END, ("message", {"to": "human", "text": "Which band first?"})],
+                "human": [hold]}
+    return {"w0": [("message", {"to": "reviewer", "text": "The human did not answer."}), END],
+            "rev": [("wait_for_reply", {"timeout_s": 300}), ("wait_for_reply", {"timeout_s": 300}),
+                    _write("reviewer", assign_to="human"), END],
+            "human": ["done"]}
+
+
+def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """The reviewer files a turn (assigning the librarian), then in its next turn spawns a worker and
+    waits; the child files; the run dies with the child's report in the reviewer's inbox. The resumed
+    reviewer reads it in that next turn, never in a resume of the turn it filed before."""
+    from tests.invariants.drivers import handles_shown, report_content
+
+    if leg == 1:
+        return {"rev": [_write("reviewer", assign_to="librarian"), END,
+                        ("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+                        ("wait_for_reply", {"timeout_s": 300})],
+                "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
+                        lambda sent: ("write_report", {"content": report_content(
+                            "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END],
+                "w0": [_write("worker"), END]}
+    return {"rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+
+
+SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
+    "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept}
+
+
+# ── the fakes ───────────────────────────────────────────────────────────────────────────────
+
+
+class Human:
+    """The person at the human channel: answers each query with the next reply (a callable reply is
+    awaited, :func:`hold` never answers); takes the run's commands."""
+
+    def __init__(self) -> None:
+        self.replies: list[Any] = []
+        self.context: Any = None
+
+    def attach_commands(self, context: Any) -> None:
+        self.context = context
+
+    async def notify(self, text: str) -> None:
+        return None
+
+    async def __call__(self, query: Any) -> Any:
+        from auto_research.schemas.hitl import HumanResponse
+
+        if not self.replies:
+            raise RuntimeError(f"a human query came past the end of the script: {query.message!r}")
+        reply = self.replies.pop(0)
+        if callable(reply):
+            reply = await reply(query)
+        return HumanResponse(query_id=query.id, answer=reply)
+
+
+class Network:
+    """The provider network of every member: each member's calls answered from its script."""
+
+    def __init__(self, leg: int, scripts: dict[str, list[Any]], log: Path) -> None:
+        from tests.invariants.drivers import ScriptedProvider
+
+        self.leg, self.log = leg, log
+        self.nets: dict[str, ScriptedProvider] = {}
+        for member, script in scripts.items():
+            net = self.nets[member] = ScriptedProvider()
+            net.load(script)
+
+    async def call(self, messages: Any, config: Any, **kwargs: Any) -> Any:
+        from tests.invariants.drivers import ScriptError, Sent
+
+        member = config.name
+        net = self.nets.get(member)
+        sent = Sent(messages=list(messages), tools=[t["name"] for t in kwargs.get("tools") or ()],
+                    tool_choice=kwargs.get("tool_choice", "auto"), images=[], documents=[])
+        n = (len(net.sent) if net is not None else 0) + 1
+        with self.log.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"leg": self.leg, "member": member, "n": n, "text": sent.user_text(),
+                                     "left": len(net.script) if net is not None else None}) + "\n")
+        if net is None:
+            raise ScriptError(f"leg {self.leg}: member {member!r} has no script")
+        response = await net.call(messages, config, **kwargs)
+        calls = [c.model_copy(update={"id": f"L{self.leg}{member}{c.id}"}) for c in response.tool_calls or ()]
+        return response.model_copy(update={"tool_calls": calls}) if calls else response
+
+
+#: The launch checks this harness leaves out, each with why (every other check runs).
+SKIPPED = {
+    "member_media": "paid: one image and one PDF per member through the real provider",
+    "human_channel": "a live ping of the person at the channel; the scripted connector is the person",
+    **{f"store_{name}": "the fixture configuration declares no store, and a store needs its local servers"
+       for name in ("config", "servers", "admin", "buckets", "catalog", "integrity")},
+}
+
+
+async def preflight(*, human_handler: Any = None, monitor: Any = None) -> None:
+    """Production's launch checklist (``preflight.build_default_preflight``) without :data:`SKIPPED`."""
+    from auto_research.preflight import Preflight, build_default_preflight
+
+    full, kept = build_default_preflight(human_handler=human_handler), Preflight()
+    missing = set(SKIPPED) - set(full.names()) - {"human_channel"}
+    if missing:
+        raise RuntimeError(f"the harness skips checks production no longer registers: {sorted(missing)}")
+    for name, check in full._checks:
+        if name not in SKIPPED:
+            kept.register(name, check)
+    await kept.run_checklist(monitor=monitor)
+
+
+def _kill_at(spec: dict[str, Any]) -> None:
+    """SIGKILL this process right after the n-th ledger line matching ``spec`` is written."""
+    from auto_research.monitor.events import RunMonitor
+
+    original = RunMonitor._append
+    seen = [0]
+
+    def _append(self: Any, team: str, event: str, **kwargs: Any) -> Any:
+        written = original(self, team, event, **kwargs)
+        if (event.endswith(spec["event"]) and spec.get("actor") in (None, kwargs.get("actor"))
+                and spec.get("text", "") in json.dumps(kwargs.get("data") or {}, default=str)):
+            seen[0] += 1
+            if seen[0] == int(spec.get("nth", 1)):
+                os.kill(os.getpid(), signal.SIGKILL)
+        return written
+
+    RunMonitor._append = _append
+
+
+def install(argv: list[str]) -> None:
+    from auto_research.graph import runtime
+    from auto_research.models import registry
+    from auto_research.sandbox.workspace import run_dir
+    from auto_research.sources import WebSource, downloads
+    from tests.invariants import drivers
+
+    leg = int(os.environ["AR_RESUME_LEG"])
+    run_id = argv[argv.index("--run-id") + 1]
+    human = Human()
+    scripts = SCENARIOS[os.environ["AR_RESUME_SCENARIO"]](leg, run_dir(run_id) / "inputs" / "product.csv", human)
+    human.replies = list(scripts.pop("human", ()))
+    network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
+    registry.provider_for = lambda vendor: network
+    downloads.download_pdf = drivers._download
+    WebSource.search = drivers._web_search
+    WebSource.fetch = drivers._web_fetch
+    from auto_research.agents import roles
+
+    roles._default_sources = drivers._sources
+
+    runtime.run_preflight = preflight
+    runtime.resolve_handler = lambda handler=None, channel=None: human
+    kill = os.environ.get("AR_RESUME_KILL")
+    if kill:
+        _kill_at(json.loads(kill))
+
+
+if __name__ == "__main__":
+    install(sys.argv[1:])
+    sys.argv = ["auto_research", *sys.argv[1:]]
+    runpy.run_module("auto_research", run_name="__main__", alter_sys=True)

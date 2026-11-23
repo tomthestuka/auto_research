@@ -214,8 +214,8 @@ def _toolkit_dirty() -> bool:
 def test_b_run_preconditions() -> None:
     """Every no-LLM precondition, before a paid run starts.
 
-    `run_preflight` already covers the checklist (clean toolkit branch, the stores, channel ping,
-    checkpointer); running it here, after the run's store launch step as `run_research` takes it
+    `run_preflight` already covers the checklist (clean toolkit branch, the stores, channel ping);
+    running it here, after the run's store launch step as `run_research` takes it
     (`tests/live_store.run_stores`: the real store, made by migration item S11), surfaces a blocker
     in seconds instead of after the launch has begun spending.
     """

@@ -31,7 +31,7 @@ def test_the_run_record_is_in_no_units_reach_and_the_workspace_is(monkeypatch):
         reach = resolve_reach(definition, run_id=run_id, instance=name)
         roots = [p.resolve() for p in (*reach.read, *reach.write)]
         inside = lambda path: any(path.resolve().is_relative_to(root) for root in roots)  # noqa: E731
-        for record in ("monitor.jsonl", "monitor.md", "backend.log", "checkpoint.sqlite"):
+        for record in ("monitor.jsonl", "monitor.md", "backend.log"):
             assert not inside(ledger_dir(run_id) / record), (
                 f"{name}: {record} is reachable — the run's own record must not be readable by its agents")
         if "run" in definition.reach.read or "runs" in definition.reach.read:

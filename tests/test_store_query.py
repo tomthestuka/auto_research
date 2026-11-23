@@ -1,10 +1,10 @@
 """The lead's catalog query (``catalog_query``, step 0b S9) on a throwaway local store: real
 versitygw (+ IAM) and Postgres in temporary folders.
 
-Driven through the run path's own seams: the lead's login is issued by
-``graph.runtime.issue_unit_keys`` (as ``run_research`` issues it; its definition's ``reach.stores``
-makes it a reader), its tools are built by
-``attach_lead_runtime``, and every query goes through ``ReadOnlyToolProvider.execute``. Products are
+Driven through the run path's own wiring: the lead is wired by ``units.wiring.wire_unit`` (as
+``run_research`` wires it: its login issued by ``issue_unit_keys``, its definition's ``reach.stores``
+making it a reader; its read-only tools built with that catalog), and every query goes through
+``ReadOnlyToolProvider.execute``. Products are
 made by a producer login through the catalog's own SQL functions, as the toolkit's helper makes them.
 """
 
@@ -64,6 +64,7 @@ def world(make_store, tmp_path, monkeypatch):
     store = make_store(extra_config={"toolkits": [declared]})
     launch.start(store)
     held = keys.RunKeys(RUN)
+    run = None
     runtime.bind_run_stores(yaml.safe_load(orchestration_yaml().read_text()), RUN)
     try:
         producer = asyncio.run(held.issue(store, "analyst_worker_0", "producer"))
@@ -75,17 +76,19 @@ def world(make_store, tmp_path, monkeypatch):
             conn.execute("SELECT catalog.verify(%s)", (new,))
             conn.execute("SELECT catalog.move_current('ixpe', 'spectrum', 's1', %s, 0, 'test')", (new,))
         monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
-        from auto_research.units.definitions import definition_of
+        from auto_research.units.wiring import RunContext, wire_unit
+        from tests.seats import no_call_lead
 
-        lead_keys = asyncio.run(runtime.issue_unit_keys(held, {"analyst_lead": definition_of("analyst_lead")}, monitor))
-        lead = SimpleNamespace(tools=None)
-        runtime.attach_lead_runtime(lead, run_id=RUN, toolkit_root=root,
-                                    catalog={c.store: c for c in lead_keys.values()})
+        run = RunContext(run_id=RUN, monitor=monitor, keys=held, stores=runtime.bound_stores())
+        lead = no_call_lead()
+        asyncio.run(wire_unit(lead, "analyst_lead", run))
         receipts = lead.tools.receipts  # the run's one receipt store, as production wires it
         assert isinstance(receipts, ReceiptStore) and lead.tools.receipt_source == "analyst_lead"
-        yield SimpleNamespace(store=store, held=held, lead=lead, login=lead_keys["analyst_lead"],
+        yield SimpleNamespace(store=store, held=held, lead=lead, login=lead.tools.catalog["db"],
                               receipts=receipts, old=old, new=new, other=other, ledger=tmp_path / "ledger")
     finally:
+        if run is not None:
+            asyncio.run(run.processes.shutdown())
         asyncio.run(held.revoke_all())
         runtime.release_run_stores(RUN)
 
@@ -202,7 +205,8 @@ def test_the_leads_login_ends_with_the_runs_keys(world):
 
 
 def test_the_reviewer_reads_no_catalog(world, tmp_path):
-    from auto_research.graph.runtime import readonly_tools_for
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.wiring import readonly_tools_for
 
-    reviewer = readonly_tools_for("reviewer", roots=[tmp_path], catalog={"db": world.login})
+    reviewer = readonly_tools_for(definition_of("reviewer"), roots=[tmp_path], catalog={"db": world.login})
     assert "catalog_query" not in [d["name"] for d in reviewer.tool_definitions()]

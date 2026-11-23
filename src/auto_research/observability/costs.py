@@ -22,7 +22,6 @@ Calls made with no meter installed — a bare probe script, an isolated live tes
 accumulated; wire a meter (``install_cost_meter(monitor=…)``) when such a caller wants the record.
 """
 
-import json
 from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
@@ -251,19 +250,10 @@ class CostMeter:
         run's ledger holds no ``cost.call`` rows, which makes this a no-op there.
         """
 
+        from auto_research.monitor.events import read_rows
+
         total, calls = 0.0, 0
-        try:
-            text = Path(path).read_text(encoding="utf-8")
-        except OSError:
-            return 0.0
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+        for event in read_rows(path, needles=('"cost.call"',)):
             if event.get("event") != "cost.call":
                 continue
             total += float((event.get("data") or {}).get("total_cost_usd", 0.0) or 0.0)

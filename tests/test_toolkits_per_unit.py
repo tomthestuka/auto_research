@@ -231,14 +231,6 @@ def test_a_worker_is_granted_only_its_own_toolkits_tools(two_toolkits):
                    for name in worker.granted_tools(SimpleNamespace(registry=other)))
 
 
-def test_a_fixture_registry_comes_with_its_checkout(two_toolkits):
-    from auto_research.graph.runtime import UnitProcesses, attach_worker_runtime
-
-    a, _ = two_toolkits
-    with pytest.raises(ValueError, match="pass registry and toolkit_root together"):
-        attach_worker_runtime([], run_id="x", toolkit_root=a, mcp_client=UnitProcesses())
-
-
 def test_an_executing_units_reach_holding_another_toolkit_is_refused_at_launch(tmp_path, configure):
     a = fixture.build_toolkit(tmp_path / "kits" / "a", env_base=ANALYSIS_PREFIX.name)
     b = build_mini(tmp_path / "kits" / "b")
@@ -321,9 +313,9 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     restarts B's REPL, leaving A's as they were."""
     from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.config_paths import load_orchestration_config
     from auto_research.graph.runtime import (
-        RunSeats, default_consensus, load_orchestration_config, prepare_run_environments, start_seat_backends,
-        wire_seats,
+        RunSeats, default_consensus, prepare_run_environments, wire_seats,
     )
     from auto_research.monitor import RunMonitor
     from auto_research.provenance import ReceiptStore
@@ -359,15 +351,15 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
         seats, closing = RunSeats(), contextlib.AsyncExitStack()
         async with closing:
             await wire_seats(
-                seats, run_id=run_id, orch=orch, keys=None, monitor=monitor, run_control=RunControl(),
-                toolkit_root=a, sandbox_settings=settings, closing=closing,
+                seats, run_id=run_id, orch=orch, keys=None, monitor=monitor,
+                run_control=RunControl(ledger=monitor),
+                sandbox_settings=settings, closing=closing,
                 reviewer=ReviewerAgent(model=NoCallModel(), monitor=monitor),
                 io_agent=LibrarianIOAgent(model=NoCallModel(), storage=Storage(), monitor=monitor),
                 lead=AnalystLeadAgent(model=NoCallModel(), monitor=monitor), workers=workers,
                 # The launch's route to a seat on another toolkit: its own seat file, edited.
                 seat_edits={"analyst_worker_1": {"toolkits": [BETA]}},
             )
-            await start_seat_backends(seats)
             worker_a, worker_b = seats.workers
             # Each worker's registry, REPL and shell are its own toolkit's.
             assert {t.split(".")[0] for t in worker_a.registry.list_tools() if not t.startswith("mcp.")} == {

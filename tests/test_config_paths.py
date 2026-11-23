@@ -94,7 +94,7 @@ def _write_orchestration(directory: Path) -> None:
 
 
 def test_the_graph_runtime_reads_it(elsewhere):
-    from auto_research.graph.runtime import load_orchestration_config
+    from auto_research.config_paths import load_orchestration_config
 
     _write_orchestration(elsewhere)
     assert load_orchestration_config()["max_iterations"] == 7

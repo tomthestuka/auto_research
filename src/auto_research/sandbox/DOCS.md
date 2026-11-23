@@ -154,7 +154,7 @@ Because provider function names must match `^[A-Za-z0-9_-]{1,64}$`, the dotted
 returned tool-call name back to the canonical `kind` the sandbox routes on.
 
 A registry serves the toolkits it is given (Phase 3 step 3, L1g-a): a unit's own
-(`ToolkitContract`s; a worker holds its toolkit's, `graph.runtime.attach_worker_runtime`), or the run's
+(`ToolkitContract`s; a worker holds its toolkit's, `units.wiring.wire_unit`), or the run's
 every declared toolkit (`graph.runtime.wire_seats`: the analysis task's catalogue). A `Path` stands a
 checkout in for the first declared toolkit (`toolkit_contract.toolkit`), a caller's fixture. Each tool
 is owned by the toolkit whose manifest declares it (`root_of`: its receipts' `toolkit_root`, its
@@ -601,7 +601,7 @@ class PersistentSandbox:
   (never the unit's `/tmp`, which its shell's commands write); never an in-tree `__pycache__`.
 - **Reach and `/tmp`** (step 3, L1c): `reach` (`units.Reach`, **required**, so no caller gets a jail
   it did not name) is what its jail reads and writes besides its toolkit and environment (the run
-  path passes the worker's, `graph.runtime.attach_worker_runtime`; a test of the REPL itself names
+  path passes the worker's, `units.wiring.wire_unit`; a test of the REPL itself names
   its folder alone, `tests/fixtures/reach.py`). A human environment's prefix, activation and
   boot file are bound read-only like a pipeline one's. `tmp` is the unit's private `/tmp`, shared with
   its shell and its pool REPLs (which inherit `reach` and `tmp`), never wiped or removed by the REPL;
@@ -653,7 +653,7 @@ class MCPToolClient:
 ```
 
 - `servers` (required) is a list of `{"name": str, "command": str, "args": list[str]}` dicts; the
-  run path passes the one `graph.runtime._builtin_server_config` builds (the default environment's
+  run path passes the one `units.wiring._builtin_server_config` builds (the default environment's
   interpreter, inside the jail). There is no default server: nothing starts unjailed.
 - Tool kinds follow the convention `mcp.<server_name>.<tool_name>`.
 - `call_tool()` returns a dict with at minimum `stdout`, `stderr`, `exit_code`.
@@ -666,8 +666,8 @@ class MCPToolClient:
 ### Built-in MCP server (`builtin_server.py`)
 
 Currently exposes shell execution plus file-tree exploration. Built by
-`graph.runtime._builtin_server_config(environment, toolkit_root, cwd, probe, *, reach, tmp=None)`, **one
-per executing unit** (step 3, L1c: `graph.runtime.worker_mcp_client`), over that unit's reach
+`units.wiring._builtin_server_config(environment, toolkit_root, cwd, probe, *, reach, tmp=None, catalogue=None)`, **one
+per executing unit** (step 3, L1c: `units.wiring.wire_unit`), over that unit's reach
 (required) with a home of its unit's own and its unit's `/tmp` (`tmp`, then left to the unit's starter
 to remove; absent, its own, removed with it): it runs
 on the **default environment's interpreter** (which carries `mcp`), started as the REPL is — a
@@ -684,7 +684,7 @@ never the unit's `/tmp`, which its REPLs' tools write too), so their bytecode pe
 server's life.
 
 Tools:
-- `private_folders(env, private=None, at=None, create=None, alone=False) -> (env, made)` — the one definition of per-process and per-call private folders (D19, F23, G4). `private` is `{variable: separator}` declared on an external (`env_externals.<name>.private`, read by `env.private_variables`; omitted, read from `AR_PRIVATE_FOLDERS`). A value `<folders><separator><kept>` gets its first part replaced, the rest kept; a value without the separator is unchanged. With `at` (a process's own, F23): `<at>/<variable lower-cased>`, made at `<create>/...`, and the declaration recorded in `AR_PRIVATE_FOLDERS`; `alone` hands over the folder without the kept part (a launcher, `envs.in_environment`, puts it back after the activation). Without `at` (one call or command, G4): a fresh, empty folder inside the first entry (`os.pathsep`) of the current part, listed in `made` for removal. Callers: `graph.runtime._builtin_server_config`, `PersistentSandbox.start`, `gate._default_test_runner`, `merge_flow._author_env` (`_author_private_at`), `CodexBackend._build_client` (process); `bash_exec` per command, the REPL's call loop per toolkit call, the gate's recorder per watched call (call). The host runs it as `runner.private_folders` (compiled from this source by `runner.builtin_function_source`); the REPL script and the recorder carry the same source. Today HEASoft's `PFILES` (`heasoft: {..., private: {PFILES: ";"}}`).
+- `private_folders(env, private=None, at=None, create=None, alone=False) -> (env, made)` — the one definition of per-process and per-call private folders (D19, F23, G4). `private` is `{variable: separator}` declared on an external (`env_externals.<name>.private`, read by `env.private_variables`; omitted, read from `AR_PRIVATE_FOLDERS`). A value `<folders><separator><kept>` gets its first part replaced, the rest kept; a value without the separator is unchanged. With `at` (a process's own, F23): `<at>/<variable lower-cased>`, made at `<create>/...`, and the declaration recorded in `AR_PRIVATE_FOLDERS`; `alone` hands over the folder without the kept part (a launcher, `envs.in_environment`, puts it back after the activation). Without `at` (one call or command, G4): a fresh, empty folder inside the first entry (`os.pathsep`) of the current part, listed in `made` for removal. Callers: `units.wiring._builtin_server_config`, `PersistentSandbox.start`, `gate._default_test_runner`, `merge_flow._author_env` (`_author_private_at`), `CodexBackend._build_client` (process); `bash_exec` per command, the REPL's call loop per toolkit call, the gate's recorder per watched call (call). The host runs it as `runner.private_folders` (compiled from this source by `runner.builtin_function_source`); the REPL script and the recorder carry the same source. Today HEASoft's `PFILES` (`heasoft: {..., private: {PFILES: ";"}}`).
 - `bash_exec(command, cwd=None, timeout_s=60)` → `{"stdout": str, "stderr": str, "exit_code": int}`
   — run a shell command through the MCP server process. Its tool description scopes it to
   **read-only inspection** (listings, headers, shapes, paths, env probes); real analysis steps and
@@ -697,7 +697,7 @@ Tools:
   model to invoke commands non-interactively (all parameters supplied up front). The description
   is **built at server startup** by `_bash_exec_description()` and is **domain-neutral**: the
   concrete stack-probe example is injected from `AR_ENV_PROBE` (the default environment's `env.yaml`
-  `probe`, wired by `graph.runtime._builtin_server_config`); absent ⇒ a generic "import your toolkit package"
+  `probe`, wired by `units.wiring._builtin_server_config`); absent ⇒ a generic "import your toolkit package"
   line. No domain string (FITS/xspec) is hardcoded in source.
 - `list_dir(path)` → `{"path": str, "entries": list[str]}` — alphabetically sorted
   directory listing.
@@ -895,8 +895,8 @@ servers, the reconciler) are not a unit's and stay outside.
 | Claude coder | `ClaudeAgentOptions(cli_path=…)` → `jail.launcher` | `coder_policy` | yes |
 | Codex coder | `CodexConfig(codex_bin=…)` → `jail.launcher` | `coder_policy` | yes |
 | a unit's opener (in-process reads) | `jail.command` in `opener.Opener`; host `/usr/bin/python3 -I -S`, empty environment | `unit_policy(kind="opener")` | **no** |
-| analyst REPL | `jail.command` in `persistent.py` | `unit_policy(kind="repl")` over the unit's reach | yes (acquisition downloads) |
-| builtin shell server (`bash_exec`), **one per executing unit** | `jail.command` in `graph.runtime._builtin_server_config`; source via `-c` | `unit_policy(kind="shell")` over the unit's reach | yes |
+| analyst REPL | `jail.command` in `persistent.py` | `unit_policy(kind="repl")` over the unit's reach | as the reach's `network` (on for every shipped definition: acquisition downloads) |
+| builtin shell server (`bash_exec`), **one per executing unit** | `jail.command` in `units.wiring._builtin_server_config`; source via `-c` | `unit_policy(kind="shell")` over the unit's reach | yes |
 | gate's Layer-B pytest | `jail.command` in `gate._jailed_pytest`; private `/tmp`, the worktree bound explicitly | code (software roots only) | **no** |
 | environment build, solve, wheel pin, replay; bytecode seed | `jail.command` in `env_build.py`, `envs.bytecode_cache` | `build_policy` / code | yes (downloads); seed no |
 | launch probe, activation read-back, store produce job | `jail.command` in `runner.run_in_environment` | probe policy: `unit_policy(kind="shell")`, every configured root read (software, toolkit, runs folder), nothing written but its home and `/tmp` | yes |
@@ -904,7 +904,7 @@ servers, the reconciler) are not a unit's and stay outside.
 
 **Per unit** (step 3, L1c): a unit's processes take their roots from its resolved reach
 (`units.resolve_reach`): its opener, its REPLs and its shell share one mount plan and one private
-`/tmp` (`graph.runtime.unit_tmp`: read-write to its REPLs and shell, read-only to its opener, made
+`/tmp` (`units.wiring.unit_tmp`: read-write to its REPLs and shell, read-only to its opener, made
 fresh when the unit starts, never at a REPL's restart). One shell server per executing unit, so a
 worker's shell writes its own folder and no peer's (one shared server could write every worker's).
 The coder, the gate and the probe policy, which belong to no unit, take theirs from
@@ -958,7 +958,7 @@ runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, 
   reach; paths outside it are the residual.
 - **Roots made first:** a jail binds a root only if it exists when the process starts, so a root made
   later stays unbound until the opener restarts. The runtime makes the folders it owns (the places
-  `run`, `runs`, `papers`, `own`: `units.make_runtime_roots`, from `graph.runtime.unit_reach`) before
+  `run`, `runs`, `papers`, `own`: `units.make_runtime_roots`, from `units.wiring.unit_reach`) before
   any process of the unit starts. A root it does not own (`toolkits`, `software`) must exist at
   launch (the preflight checks the toolkits; the software is the human's).
 - **What it answers:** a path inside one of the unit's roots or its `/tmp`, as the kernel resolves it
@@ -981,9 +981,9 @@ runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, 
   short-lived thread (an executor's, the co-lead's, a test's) leaves it running.
   `close` never waits for a call in flight: it kills the process and shuts the socket, so that call
   raises and the lock frees.
-- **Lifecycle:** built unstarted by `graph.runtime.unit_opener` (in `attach_reviewer_runtime`,
-  `attach_lead_runtime`, `attach_worker_runtime`; `unit.opener`), started by `start_seat_backends`
-  (or at its first call), closed by `UnitProcesses.shutdown`. Launch check `opener_available`
+- **Lifecycle:** built unstarted by `units.wiring.unit_opener` (in `units.wiring.wire_unit`, for every
+  unit that reads; `unit.opener`), started at its first call, closed by
+  `UnitProcesses.shutdown`. Launch check `opener_available`
   (`check_opener_available`: opens a file and reads it through the descriptor it hands back, and lists
   a folder; `socket.send_fds` needs Python 3.9+ on the host's interpreter).
 - **Readers** (L1d): the reviewer's and the lead's `read_file`/`list_dir`, the worker's `read_file`
@@ -1383,8 +1383,8 @@ the hook mapping a fake-model verdict — no live LLM).
   (`AnalystColeadAgent`, `ReadOnlyToolProvider`), `auto_research.models.resolve`,
   `auto_research.sources.WebSource`, and `gate.collect_targets`.
 - Depended on by: `auto_research.agents.react` / `auto_research.agents.roles`
-  (`SandboxToolProvider` and `AnalystWorkerAgent.analyze()`); `auto_research.graph.runtime`
-  (sandbox lifecycle); `auto_research.consensus` (peer tool-result summaries).
+  (`SandboxToolProvider` and `AnalystWorkerAgent.analyze()`); `auto_research.units.wiring`
+  (each executing unit's REPL and shell, `wire_unit`); `auto_research.graph.runtime` (sandbox lifecycle); `auto_research.consensus` (peer tool-result summaries).
 
 ## Dictionary-level reference
 
@@ -1420,6 +1420,9 @@ the hook mapping a fake-model verdict — no live LLM).
     the canonical dotted `kind`.
 - `PersistentSandbox(toolkit_root, workdir, *, environment, environments=None, label="repl", default_timeout_s=300, mcp_client=None, store_env=None, reach=None, tmp=None)` —
   `reach`/`tmp`: the unit's reach and private `/tmp` (see `PersistentSandbox` above; step 3, L1c).
+  Step 5: the REPL's jail takes the reach's `network`; `environments` (what `list_env`, `use_env` and a
+  routed toolkit call choose from) is the catalogue filtered to the reach's environments
+  (`Reach.allows_environment`; `"all"` leaves it as given; the REPL's own environment stays its own).
   `store_env`: the unit's store keys (`store.keys.Credentials.env`, S4), written at each start as a
   mode-0600 file in the REPL's own home (`runner.write_store_env`; its path in
   `AR_STORE_ENV`, kept through the launcher's clean start), which the REPL script reads into its
@@ -1719,7 +1722,7 @@ the hook mapping a fake-model verdict — no live LLM).
   A child started by `subprocess` gets exactly `env`; the MCP stdio client (the shell server) adds
   its own default variables where `env` lacks them (`LOGNAME`, `SHELL`, `TERM`, `USER`; no secret).
   The one call every insertion point makes; an SDK that takes a binary path gets `jail.launcher`.
-  - `jail.unit_policy(*, kind, read, write=(), toolkits=(), tmp, home, extra_ro=(), extra_rw=(), label="")`
+  - `jail.unit_policy(*, kind, read, write=(), toolkits=(), tmp, home, extra_ro=(), extra_rw=(), label="", network=True)`
     → `JailPolicy` — the jail for one process a unit starts; `kind` is `opener | repl | shell |
     agent` (`UnitKind`). `read`/`write` are the unit's reach (a resolved `Reach`; for a process
     outside any unit, `configured_roots`), `toolkits` its checkouts, `extra_ro`/`extra_rw` what the process needs beyond its
@@ -1728,7 +1731,9 @@ the hook mapping a fake-model verdict — no live LLM).
     command edit a tool and then call it for evidence); a writable root or home that is a symlink
     raises (an agent could swap its folder for a link to the toolkit); a `read` entry naming the host
     `/tmp` is dropped and `tmp` bound at `/tmp` (the host one held another session's repo copy and an
-    author home's credential file); the home is seen at `JAIL_HOME_AT`; network on. **`opener`**:
+    author home's credential file); the home is seen at `JAIL_HOME_AT`; network as `network` (step 5:
+    the unit's `reach.network` for a REPL or shell, `--unshare-net` when off; an `agent` keeps it, its
+    model API, and refuses `network=False`). **`opener`**:
     every root read-only, `tmp` read-only (`JailPolicy.tmp_readonly`), no network, no home
     (`home=None`; a home raises). The REPL and the shell server run `python -P` (`python -c` otherwise
     puts its cwd first on `sys.path`, so a planted package would shadow the toolkit's and its results
@@ -1750,8 +1755,8 @@ the hook mapping a fake-model verdict — no live LLM).
     a plain directory, owned by this uid, mode 0700 (`_owned_private_dir`); otherwise it raises.
     Removed when its process ends: the REPL's by `PersistentSandbox.shutdown`, the shell server's by
     `MCPToolClient.shutdown` (server config key `private_tmp`), the gate's lives inside the JUnit
-    `TemporaryDirectory`. A unit's (label `unit`, workspace its own folder: `graph.runtime.unit_tmp`)
-    is shared by its processes and removed at the run's end by `graph.runtime.UnitProcesses.shutdown`.
+    `TemporaryDirectory`. A unit's (label `unit`, workspace its own folder: `units.wiring.unit_tmp`)
+    is shared by its processes and removed at the run's end by `units.wiring.UnitProcesses.shutdown`.
   - `JailPolicy.tmp` — a directory bound at `/tmp` before the roots, so a root nested under `/tmp`
     still lands on top. With `tmp_readonly` (an opener) it is bound writable and remounted read-only
     (`--remount-ro /tmp`) after every bind, so bwrap can make a nested root's mount point (L1c; such a
@@ -2026,7 +2031,7 @@ says otherwise.
 **L1c residuals** (step 3; each latent or bounded):
 - An opener stuck in an uninterruptible read (a hung mount) cannot be reaped: `close` and a timeout
   abandon it after 5 + 5 s, one process per timeout. `Opener.close` from `UnitProcesses.shutdown` is
-  synchronous, so such a close blocks the event loop up to 10 s; `start_openers` also runs on the loop
+  synchronous, so such a close blocks the event loop up to 10 s; an opener's first call also starts it on the loop
   (a hung mount blocks it in `jail_argv`'s `resolve`), as do the `finally: opener.close()` of the
   co-lead review and `drive_authoring`. Every opener call reached from a loop runs in a worker
   thread (`guard_toolkit_call` runs the backend's `refused` pre-check, input hashing and receipt
@@ -2091,3 +2096,18 @@ says otherwise.
   it carried (user ruling S2: unified exec as Codex ships it). The coder's Codex sessions keep
   `danger-full-access` and their network (the units' network-off permission profile is not applied
   to the coder; open question).
+- 2026-11-22 — Step 5 row G1: `jail.unit_policy(network=True)`: a unit's REPL and shell jailed without the
+  network when its reach says so (`--unshare-net`); an agent process keeps it (its model API); the
+  opener never has it. `PersistentSandbox` jails its REPL (and its pool REPLs) with `reach.network` and
+  filters its environment catalogue to `reach.environments`. Open (row W1): the shell server's
+  `unit_policy(kind="shell")` call passes `network=reach.network`.
+- 2026-11-22 — Phase 3 step 5 row W1: the unit's shell server config (`_builtin_server_config`), the per-unit
+  processes (`UnitProcesses`, `unit_tmp`) and `SandboxSettings` moved from `graph.runtime` to
+  `units.wiring`; the shell's `unit_policy(kind="shell")` passes `network=reach.network` (G1's open item).
+- 2026-11-23 — G1b: the shell server binds only the environments its unit's reach names
+  (`units.wiring.environment_binds`; `_builtin_server_config(catalogue=)`), `all` the whole build
+  folders as before; `PersistentSandbox.reach` (read-only property).
+- 2026-11-23 — R2g (units/wiring): a unit's shell server is held unstarted and starts at its unit's first
+  turn, in a host task of its own; the tools it declares come from a launch probe of the real server
+  (`units.wiring.shell_listing`, preflight `shell_server`); `builtin_server` unchanged; openers start at
+  their first call only (`start_openers` removed).

@@ -4,7 +4,7 @@
     pytest tests/test_live_blue_reviewer.py --live -s -k request_is_scoped     # the canonical seat cell
 
 **What production behaviour they show.** Opt-in (``--live``), real model calls, production wiring
-throughout (``attach_reviewer_runtime``, the run's ``ReceiptStore``, ``ReviewerRender``,
+throughout (``units.wiring.wire_unit``, the run's ``ReceiptStore``, ``ReviewerRender``,
 ``publish_report``). Each scenario makes one assignment the right one: a new request is scoped and
 its first stage assigned; weak literature is searched again while passes remain and left at its cap;
 an incomplete analysis goes back to the analysts, or to the human at its cap; an honest failure is
@@ -27,7 +27,7 @@ agent runtime (``tests/live_harness.py``). The ``run_research`` cells run the co
 variables say (``--seats`` re-seats them), their lead a real one never called (``tests.seats.no_call_lead``).
 
 Wiring is ``run_research``'s: the run's workspace (``create_run_workspace``), a reviewer built with
-no model (its seat resolves through the configuration pointer), ``attach_reviewer_runtime`` (its
+no model (its seat resolves through the configuration pointer), ``units.wiring.wire_unit`` (its
 key and stop channel, a private retrieval backend, the web source by default), and the quick
 channel (``attach_channel``, with a human handler when the human attends). The knowledge base is a
 private, empty SQLite file in the run's ledger folder: a test never writes the human's knowledge
@@ -243,8 +243,6 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
     caught, into ``out["error"]`` and ``out["raised"]``."""
     from auto_research.agents.reviewer_tools import ReviewerRender
     from auto_research.agents.roles import ReviewerAgent
-    from auto_research.env import toolkit_root
-    from auto_research.graph.runtime import attach_channel, attach_reviewer_runtime
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.retrieval import SqliteRetrievalBackend
@@ -253,6 +251,7 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
     from auto_research.harness.loop import ReactBudgetExhausted, UnitTurnFailed
+    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
 
     load_dotenv()
     ledger = ledger or dev_log_path("reviewer-paths", f"{world.cell}_ledger", ".jsonl")
@@ -280,9 +279,8 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
         out["model"] = reviewer.model.config.model
         out["runtime"] = reviewer.model.config.runtime
         control = RunControl()
-        attach_reviewer_runtime(reviewer, run_id=world.run_id, toolkit_root=toolkit_root(),
-                                run_monitor=monitor, run_control=control,
-                                retrieval=SqliteRetrievalBackend(storage))
+        asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
+            run_id=world.run_id, monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
         attach_channel((reviewer,), run_id=world.run_id, run_control=control,
                        human_handler=human, monitor=monitor)
 
@@ -542,7 +540,7 @@ class _StubConsensus:
         self.world = world
         self.calls = 0
 
-    async def run(self, workers, lead, task):
+    async def run(self, workers, lead, task, *, step=None, credits=None):
         self.calls += 1
         return self.world.report
 
@@ -627,7 +625,7 @@ class _AnalysisAfterTheStop:
         self.reviewer = reviewer
         self.calls = 0
 
-    async def run(self, workers, lead, task):
+    async def run(self, workers, lead, task, *, step=None, credits=None):
         self.calls += 1
         if not self.reviewer.run_control.stop_requested:
             raise RuntimeError("the analysis stage started before the cell stopped the run")

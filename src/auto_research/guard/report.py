@@ -20,8 +20,9 @@ The executors moved here from ``agents/react.py`` (``execute_turn_end``, ``execu
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from auto_research.agents.react import (
@@ -61,7 +62,7 @@ from auto_research.agents.react import (
     write_report_tool_def,
 )
 from auto_research.agents.report_edit import WRITE_REPORT_TOOL, change, reply_lines
-from auto_research.guard.turn import TurnState
+from auto_research.guard.turn import CALL, TurnState
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.schemas import FigureCitation
 
@@ -495,11 +496,272 @@ async def _composed_execute(provider: Any, name: str, arguments: Mapping[str, An
     end), the plain-text copies are written again (:func:`write_report_copies`)."""
     outcome = await _composed_call(provider, name, arguments, validator, turn)
     if name in COPY_AFTER and not outcome.is_error:
+        if turn is not None:
+            save_versions(provider, turn)
         try:
             write_report_copies(provider)
         except OSError:  # a copy that cannot be written costs the copy, never the call
             pass
     return outcome
+
+
+# ── report versions and their replay (step 5 R2b; design R1 §1, the door's row) ────────────────
+
+#: The kind of the ledger line that commits a saved report version: ``<role>.<action>.report.saved``,
+#: written by the door before the call's result (``guard.server.Door.dispatch``), data ``{turn,
+#: call, target, version, sha256, file}`` and, for a brief, ``state``. A version file without its
+#: line was never saved, for a resume.
+REPORT_SAVED = "report.saved"
+#: The kind of the ledger line that commits an accepted ``turn_end``: ``<role>.<action>.turn.accepted``
+#: ``{turn, call, tool}``, written by the door after the acceptance's effects (the lock, the briefs'
+#: receipts) and their version lines, before the call's result.
+TURN_ACCEPTED = "turn.accepted"
+
+
+def _brief_state(brief: Any, queue: list[str]) -> dict[str, Any]:
+    """What a brief's version records beside its value: its lock, its receipt, whether it was
+    stranded and whether its link is still queued."""
+    return {"locked_by": brief.locked_by, "receipt": brief.receipt, "stranded": brief.stranded,
+            "queued": brief.id in queue}
+
+
+def _reports_now(provider: Any) -> list[tuple[str, Path, bytes, dict[str, Any] | None]]:
+    """Each report of the unit's turn as it stands: ``(target, version base, JSON bytes, state)``;
+    the base is the record's path without its suffix (a brief's: ``<record stem>_brief_<id>``), the
+    state a brief's (:func:`_brief_state`), ``None`` for the result. Nothing for a provider whose
+    unit writes no report (:func:`surface_of`)."""
+    from auto_research.agents.librarian_tools import LibrarianToolProvider
+
+    if surface_of(provider) is None:
+        return []
+    if isinstance(provider, LibrarianToolProvider):
+        report = provider.written_report
+        return [] if report is None else [
+            (RESULT_REPORT, provider.report_path.with_suffix(""), report.model_dump_json().encode(), None)]
+    workspace = getattr(provider, "report_workspace", None)
+    if workspace is None:
+        return []
+    base = workspace.report_path.with_suffix("")
+    found = [] if workspace.written_report is None else [
+        (RESULT_REPORT, base, workspace.written_report.model_dump_json().encode(), None)]
+    queue = list(getattr(getattr(provider, "cycle", None), "queue", None) or ())
+    for brief_id, brief in workspace.briefs.items():
+        found.append((brief_id, base.with_name(f"{base.name}_brief_{brief_id}"),
+                      brief.value.model_dump_json().encode(), _brief_state(brief, queue)))
+    return found
+
+
+def _create_version(base: Path, data: bytes) -> tuple[int, Path]:
+    """Write ``data`` as ``<base>.v<k>.json``, ``k`` one past the highest present (a file left by a
+    crash before its line included), created once: ``O_EXCL`` never writes through an existing
+    file or link (one turn saves serially, so a clash is a fault)."""
+    import os
+    import re
+
+    pattern = re.compile(rf"{re.escape(base.name)}\.v(\d+)\.json")
+    base.parent.mkdir(parents=True, exist_ok=True)
+    present = [int(m.group(1)) for p in base.parent.iterdir() if (m := pattern.fullmatch(p.name))]
+    version = max(present, default=0) + 1
+    path = base.with_name(f"{base.name}.v{version}.json")
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644), "wb") as handle:
+        handle.write(data)
+    return version, path
+
+
+def save_versions(provider: Any, turn: TurnState) -> None:
+    """Save each report of the turn whose bytes or state changed since its last version this turn
+    as a new create-once version file beside its record (the record itself stays the current copy
+    every reader opens), and queue its ``report.saved`` line on ``turn.saved``, tagged with the call
+    the door is running (``guard.turn.CALL``), for the door to write before that call's result."""
+    import hashlib
+    import json
+
+    for target, base, data, state in _reports_now(provider):
+        sha = hashlib.sha256(data).hexdigest()
+        key = json.dumps([sha, state], sort_keys=True)
+        if turn.versions.get(target) == key:
+            continue
+        version, path = _create_version(base, data)
+        turn.versions[target] = key
+        entry = {"call": CALL.get(), "target": target, "version": version, "sha256": sha, "file": str(path)}
+        turn.saved.append(entry if state is None else {**entry, "state": state})
+
+
+def _rows_of(call: Any, rows: Any, kind: str) -> list[Mapping[str, Any]]:
+    """The data of the ``<role>.<action>.<kind>`` lines ``call`` itself wrote (its instance, turn
+    and call id)."""
+    found = []
+    for row in rows:
+        data = row.get("data") or {}
+        if (row.get("actor") == call.instance and str(row.get("event") or "").endswith("." + kind)
+                and data.get("turn") == call.turn and data.get("call") == call.call_id):
+            found.append(data)
+    return found
+
+
+def _interrupted_write(call: Any, rows: Any) -> str | None:
+    """The report tools' own answer to an interrupted write (``guard.server.answer_interrupted``):
+    when the call's own ``report.saved`` line is recorded, its change was saved and the restored
+    draft is that version; otherwise the plain answer."""
+    target = str(call.arguments.get("report") or RESULT_REPORT)
+    versions = [d.get("version") for d in _rows_of(call, rows, REPORT_SAVED) if d.get("target") == target]
+    if not versions:
+        return None
+    return (f"{call.tool} was interrupted when the run stopped at {call.stopped_at}, after its change "
+            f"was saved: {target} is version {versions[-1]}, and your draft on file reads as that "
+            "version. Continue from it.")
+
+
+def _interrupted_turn_end(call: Any, rows: Any) -> ToolOutcome | None:
+    """``turn_end``'s own answer: when its ``turn.accepted`` line is recorded, the turn was filed
+    (its reports locked, its briefs minted), answered as accepted; otherwise the plain answer."""
+    if not _rows_of(call, rows, TURN_ACCEPTED):
+        return None
+    return ToolOutcome(text=f"turn_end was accepted before the run stopped at {call.stopped_at}: your "
+                            "report is filed and stands as filed.")
+
+
+def _register_interrupted_answers() -> None:
+    from auto_research.guard.server import answer_interrupted
+
+    for tool in (EDIT_REPORT_TOOL, WRITE_REPORT_TOOL):
+        answer_interrupted(tool, _interrupted_write)
+    answer_interrupted(TURN_END_TOOL, _interrupted_turn_end)
+
+
+_register_interrupted_answers()
+
+
+@dataclass(frozen=True)
+class SavedVersion:
+    """One saved report version, as its ``report.saved`` line names it (``state``: a brief's)."""
+
+    target: str
+    version: int
+    sha256: str
+    file: str
+    state: Mapping[str, Any] | None = None
+
+    def load(self) -> dict[str, Any]:
+        """The version's report fields, read from its file and checked against the recorded hash
+        (``ValueError`` when the file no longer holds what was saved)."""
+        import hashlib
+        import json
+
+        data = Path(self.file).read_bytes()
+        if hashlib.sha256(data).hexdigest() != self.sha256:
+            raise ValueError(f"{self.file} no longer holds report version {self.version} of "
+                             f"{self.target} as saved (sha256 {self.sha256[:12]})")
+        return json.loads(data)
+
+
+@dataclass
+class TurnReports:
+    """A turn's reports as the ledger holds them: the latest saved version of each target, in the
+    order each target was first saved (the briefs' filing order), and whether the turn was filed
+    (``filed``: its ``turn_end`` accepted, its reports locked)."""
+
+    instance: str
+    turn: str
+    versions: dict[str, SavedVersion]
+    filed: bool = False
+
+
+def report_drafts(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], TurnReports]:
+    """Every turn's reports from the run's ledger rows (``monitor.events.read_rows``), keyed by
+    ``(instance, turn id)``: the latest version per target its ``report.saved`` lines name, and
+    ``filed`` when its ``turn.accepted`` line, or a ``turn_end`` result that is not an error, is
+    recorded. Reads only; the resume sequence picks the unfinished turns and restores them
+    (:func:`restore_reports`)."""
+    turns: dict[tuple[str, str], TurnReports] = {}
+
+    def turn_of(actor: str, turn_id: str) -> TurnReports:
+        return turns.setdefault((actor, turn_id), TurnReports(actor, turn_id, {}))
+
+    for row in rows:
+        event, data, actor = str(row.get("event") or ""), row.get("data") or {}, row.get("actor")
+        if not actor or not isinstance(data, Mapping):
+            continue
+        if event.endswith("." + REPORT_SAVED) and data.get("turn"):
+            target = str(data["target"])
+            turn_of(actor, str(data["turn"])).versions[target] = SavedVersion(
+                target, int(data["version"]), str(data["sha256"]), str(data["file"]), data.get("state"))
+        elif event.endswith("." + TURN_ACCEPTED) and data.get("turn"):
+            turn_of(actor, str(data["turn"])).filed = True
+        elif (event.endswith(".tool_result") and data.get("tool") == TURN_END_TOOL
+              and not data.get("is_error") and (data.get("history") or {}).get("turn")):
+            turn_of(actor, str(data["history"]["turn"])).filed = True
+    return turns
+
+
+class RestoreError(ValueError):
+    """A saved report the unit's report surface cannot take back (no workspace for it, a brief of
+    a filed turn left unlocked): the ledger and the unit disagree, so the resume stops here."""
+
+
+def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None = None) -> list[str]:
+    """Put a turn's saved reports back on its unit's report surface, every target or
+    :class:`RestoreError`: the result report (its record rewritten to that version); each brief
+    re-created from its version (its value, lock, receipt handle and stranded flag as saved; no
+    link is bound, a link in flight being reset at the incident) in filing order, and the cycle's
+    queue as saved; a filed turn's result locked (its briefs were locked and minted by its
+    ``turn_end`` and saved so). ``turn``, the resumed turn's state, learns the restored versions, so
+    an unchanged report is not saved again. The text copies are written again. Returns the targets
+    restored."""
+    import json
+
+    from auto_research.agents.librarian_tools import LibrarianToolProvider
+    from auto_research.agents.react import BriefReport
+    from auto_research.schemas import ToolSpec
+    from auto_research.schemas.literature import LiteratureReport
+
+    librarian = isinstance(provider, LibrarianToolProvider)
+    workspace = None if librarian else getattr(provider, "report_workspace", None)
+    cycle = getattr(provider, "cycle", None)
+    restored: list[str] = []
+    queued: list[str] = []
+    for target, saved in reports.versions.items():
+        fields = saved.load()
+        record = None
+        if target == RESULT_REPORT and librarian:
+            report = provider.written_report = LiteratureReport.model_validate(fields)
+            record = provider.report_path
+        elif target == RESULT_REPORT and workspace is not None:
+            report = workspace.written_report = workspace.report_model.model_validate(fields)
+            record = workspace.report_path
+        elif workspace is not None and saved.state is not None:
+            state = saved.state
+            if reports.filed and state.get("locked_by") is None:
+                raise RestoreError(f"brief {target} of the filed turn {reports.turn} was saved unlocked")
+            brief = BriefReport(id=target, value=ToolSpec.model_validate(fields),
+                                locked_by=state.get("locked_by"), receipt=state.get("receipt"),
+                                stranded=bool(state.get("stranded")))
+            for briefs in {id(b): b for b in (workspace.briefs, getattr(cycle, "briefs", None))
+                           if b is not None}.values():
+                briefs[target] = brief
+            if state.get("queued"):
+                queued.append(target)
+        else:
+            raise RestoreError(f"{type(provider).__name__} holds no report {target!r} of turn "
+                               f"{reports.turn} to restore")
+        if record is not None:  # the current copy agrees with the restored version
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(report.model_dump_json() + "\n", encoding="utf-8")
+        if turn is not None:  # the key ``save_versions`` compares
+            turn.versions[target] = json.dumps([saved.sha256, saved.state], sort_keys=True)
+        restored.append(target)
+    if cycle is not None and queued:
+        cycle.queue[:] = queued
+    if reports.filed:
+        if librarian:
+            provider._lock()
+        elif workspace is not None:
+            workspace.locked = True
+    try:
+        write_report_copies(provider)
+    except OSError:
+        pass
+    return restored
 
 
 async def _composed_call(provider: Any, name: str, arguments: Mapping[str, Any],
@@ -540,6 +802,7 @@ def compose(provider: Any, *, free: frozenset[str] = frozenset(),
 
 
 __all__ = [
-    "COPY_AFTER", "REPORT_TOOLS", "write_report_copies", "TURN_END_UNAVAILABLE", "ReportSurface", "compose", "execute_edit_report",
-    "execute_turn_end", "execute_write_report", "lock_turn_reports", "surface_of",
+    "COPY_AFTER", "REPORT_SAVED", "REPORT_TOOLS", "RestoreError", "TURN_ACCEPTED", "write_report_copies", "TURN_END_UNAVAILABLE", "ReportSurface",
+    "SavedVersion", "TurnReports", "compose", "execute_edit_report", "execute_turn_end", "execute_write_report",
+    "lock_turn_reports", "report_drafts", "restore_reports", "save_versions", "surface_of",
 ]

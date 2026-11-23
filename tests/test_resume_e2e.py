@@ -1,0 +1,422 @@
+"""A run killed and resumed end to end (Phase 3 step 5, row R2h; CLAUDE.md §9.7 Resume, §9.10 row 5).
+
+Slow: the detached backend (``graph.detached.run_research_nohup``, production's launcher and its argv,
+``--resume`` on a relaunch) runs production's CLI (``auto_research.__main__``) in its own process on the
+fixture toolkit, through ``tests/resume_backend.py``, which fakes exactly: the provider network (a script
+per model member, the oracle's ``ScriptedProvider`` beneath production's model handles), the
+literature, web and PDF download networks, the person at the human channel, three groups of launch
+checks (``member_media``, paid; ``human_channel``, a live ping of the person; the six ``store_*``
+checks, as the fixture configuration declares no store; every other check runs), and the process's
+death (SIGKILL right after a named ledger line is written). Each leg is one process; the next resumes
+the same run from its ledger. Per kill point the test asserts, from the run's own ledger and the
+provider's call log: the run goes on and finishes, no model call repeats a turn that had ended, a
+continued turn keeps its count of model turns, each call in flight is answered as interrupted, a
+child's report reaches its parent once and in the turn it was sent to, children are restored, a kill
+inside the restore steps tells an asker once, a ``/stop``ped run resumes, and a finished run is refused
+(its ``result.json`` kept).
+
+Quick: the CLI keeps a finished run's ``result.json`` when its resume is refused; a resume of a run
+whose process still runs is refused before anything is written; a resumed run's
+start (``SeatRouter.restart``) goes on with a resume the run stopped in and wakes only an idle seat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[1]
+QUESTION = "Tabulate the band ratios of the reduced product and state what they show."
+MEMBERS = {"reviewer": "rev", "librarian_io": "lib", "analyst_lead": "lead", "analyst_worker": "w0"}
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    from auto_research.monitor.events import read_rows
+
+    return list(read_rows(path))
+
+
+class _Run:
+    """One run of a scenario in ``tests/resume_backend.py``, leg by leg, each leg a detached backend."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
+        from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
+        from auto_research.env import RUNTIME_DIR_ENV
+        from auto_research.graph import detached
+        from auto_research.models import registry
+        from auto_research.sandbox.jail import jail_available
+        from auto_research.sandbox.workspace import resolve_record, run_dir
+        from tests.conftest import TRACING_OFF
+        from tests.fixtures import toolkit as fixture
+        from tests.invariants import drivers
+
+        ok, why = jail_available()
+        if not ok:
+            pytest.skip(f"the resume checkpoint needs the bwrap jail ({why})")
+        self.monkeypatch, self.scenario, self.run_id = monkeypatch, scenario, f"resume-{scenario.replace('_', '-')}"
+        monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+        for name, value in {**drivers._STAND_IN_KEYS, **TRACING_OFF}.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
+        prefix = Path(sys.prefix)
+        root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
+        config = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix, **drivers._DEFAULT_CONFIG)
+        # Every member a model the capability table knows (its media checks are production's), named so
+        # the backend's scripted network answers each seat from its own script.
+        # The roles no seat of these runs calls keep the repository's first member (renamed), so the
+        # launch checks that read them (the author/co-lead decorrelation, the coder's runtime) pass.
+        repo = yaml.safe_load((repo_config_dir() / "models.yaml").read_text(encoding="utf-8"))["roles"]
+        roles = {role: {"members": [{"name": MEMBERS[role], "provider": "anthropic", "model": "claude-sonnet-5"}
+                                    if role in MEMBERS else {**repo[role]["members"][0], "name": f"unused_{role}"}]}
+                 for role in sorted(registry.REQUIRED_ROLES)}
+        (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False), encoding="utf-8")
+        (config / "model_capabilities.yaml").write_bytes((repo_config_dir() / "model_capabilities.yaml").read_bytes())
+        monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+        product = run_dir(self.run_id) / "inputs" / "product.csv"
+        product.parent.mkdir(parents=True, exist_ok=True)
+        product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
+        self.calls = tmp_path / "calls.jsonl"
+        self.ledger = resolve_record(self.run_id, "monitor.jsonl")
+        self.result = resolve_record(self.run_id, "result.json")
+        real = detached._spawn_orphaned
+
+        def spawn(argv: list[str], log: Path, env: dict[str, str] | None = None) -> int:
+            assert argv[1:3] == ["-m", "auto_research"], argv  # production's launcher argv
+            return real([argv[0], "-m", "tests.resume_backend", *argv[3:]], log, env)
+
+        monkeypatch.setattr(detached, "_spawn_orphaned", spawn)
+        self.marks: list[int] = []
+
+    def leg(self, leg: int, *, kill: dict[str, Any] | None = None, resume: bool = True) -> Any:
+        """Run leg ``leg`` to its end: the kill (``RunDied``, the ledger's last line the named one), a
+        stop (``UserInterruptionError``) or the run's finish (its ``ResearchRun``)."""
+        from auto_research.graph.detached import RunDied, run_research_nohup
+        from auto_research.run_control import UserInterruptionError
+
+        self.marks.append(len(_rows(self.ledger)) if self.ledger.exists() else 0)
+        for name, value in (("AR_RESUME_SCENARIO", self.scenario), ("AR_RESUME_LEG", str(leg)),
+                            ("AR_RESUME_KILL", json.dumps(kill) if kill else ""), ("AR_RESUME_CALLS", str(self.calls))):
+            self.monkeypatch.setenv(name, value)
+        run = run_research_nohup(QUESTION, run_id=self.run_id, resume=resume, report_formats=["jsonl"],
+                                 poll_s=0.5, stream=None)
+        try:
+            return asyncio.run(asyncio.wait_for(run, timeout=300))
+        except RunDied as died:
+            assert kill is not None, f"leg {leg} died: {died}\n{self.log()[-6000:]}"
+            last = _rows(self.ledger)[-1]
+            assert last["event"].endswith(kill["event"]) and kill.get("actor") in (None, last.get("actor")), (
+                f"leg {leg} died elsewhere than at {kill}: {last}\n{self.log()[-6000:]}")
+            return died
+        except UserInterruptionError as stopped:
+            return stopped
+        finally:
+            self._exited()
+
+    def _exited(self) -> None:
+        """Wait for the leg's backend to exit: its result is written before its interpreter ends, and
+        the detached client refuses to resume a run whose process is still alive."""
+        import time
+
+        from auto_research.graph.detached import is_run_alive
+        from auto_research.sandbox.workspace import run_dir
+
+        deadline = time.monotonic() + 60
+        while is_run_alive(run_dir(self.run_id)):
+            assert time.monotonic() < deadline, f"the backend of {self.run_id} did not exit"
+            time.sleep(0.2)
+
+    def log(self) -> str:
+        from auto_research.sandbox.workspace import resolve_record
+
+        path = resolve_record(self.run_id, "backend.log")
+        return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+    def rows(self, leg: int | None = None) -> list[dict[str, Any]]:
+        """The ledger's rows, or those leg ``leg`` wrote."""
+        rows = _rows(self.ledger)
+        if leg is None:
+            return rows
+        end = self.marks[leg] if leg < len(self.marks) else len(rows)
+        return rows[self.marks[leg - 1]:end]
+
+    def called(self, leg: int, member: str) -> list[dict[str, Any]]:
+        """The model calls member ``member`` was sent in leg ``leg``."""
+        lines = self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
+        return [c for c in map(json.loads, lines) if c["leg"] == leg and c["member"] == member]
+
+
+def _of(rows: list[dict], suffix: str, actor: str | None = None) -> list[dict]:
+    return [r for r in rows if r["event"].endswith(suffix) and actor in (None, r.get("actor"))]
+
+
+def _counts(run: _Run, leg: int) -> dict[str, int]:
+    return {m: len(run.called(leg, m)) for m in ("rev", "lib", "lead", "w0") if run.called(leg, m)}
+
+
+@pytest.mark.slow  # four detached backends on the fixture toolkit (a jailed REPL and shell each)
+def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes_and_finishes(tmp_path,
+                                                                                             monkeypatch):
+    from auto_research.graph.runtime import run_process_record
+    from auto_research.sandbox.workspace import resolve_record
+
+    run = _Run(tmp_path, monkeypatch, "debate")
+    worker = "analyst_worker_0"
+    # 1: killed mid tool batch (the first of two calls answered, the second in flight).
+    run.leg(1, resume=False, kill={"event": "tool_result", "actor": worker, "text": "band_pa_summary"})
+    assert _counts(run, 1) == {"rev": 2, "w0": 1}
+    # Every launch records its process: the detached backend's, which a resume checks is gone.
+    assert run_process_record(run.run_id)["pid"] == json.loads(
+        resolve_record(run.run_id, "backend.pid").read_text(encoding="utf-8"))["pid"]
+    # 2: the worker's turn goes on in its own id; killed after its turn_end was accepted, before its result.
+    run.leg(2, kill={"event": "turn.accepted", "actor": worker})
+    assert _counts(run, 2) == {"w0": 2}, "the reviewer's filed turn and round 1's batch are not called again"
+    # 3: the accepted turn is answered from its record; the lead asks for round 2; killed mid revision.
+    run.leg(3, kill={"event": "tool_result", "actor": worker, "text": "write_report"})
+    assert _counts(run, 3) == {"lead": 2, "w0": 1}, "the filed round-1 turn made no model call"
+    # 4: the revision goes on, the lead files, the reviewer reports to the human: the run finishes.
+    done = run.leg(4)
+    assert done.verdict.assign_to == "human"
+    assert _counts(run, 4) == {"w0": 1, "lead": 2, "rev": 2}
+
+    rows = run.rows()
+    starts = [(r["actor"], r["data"].get("key")) for r in _of(rows, "unit.turn.start")]
+    assert starts == [("reviewer", "review@0"), (worker, "analysis@1/r0/analyst_worker_0/initial"),
+                      ("analyst_lead", "analysis@1/lead/0"), (worker, "analysis@1/r1/analyst_worker_0/revision"),
+                      ("analyst_lead", "analysis@1/lead/1"), ("reviewer", "review@2")], starts
+    # The call in flight at the first kill was answered as interrupted, on the turn that went on.
+    (interrupted,) = [r for r in _of(rows, "tool_result", worker) if r["data"].get("interrupted")]
+    assert interrupted["data"]["tool"] == "list_env" and interrupted in run.rows(2)
+    assert "list_env was not run: the run stopped at" in run.called(2, "w0")[0]["text"]
+    assert len(_of(run.rows(2), "restarted", worker)) == 1 and not _of(run.rows(3), "restarted", worker)
+    # A continued turn keeps its count of model turns (a crash grants no budget): its calls go on
+    # from the iteration the first process reached (1: the batch; 2, 3: its report and turn_end).
+    r0 = next(r["data"]["turn"] for r in _of(rows, "unit.turn.start", worker))
+    iterations = [(r["data"]["tool"].rsplit("_utils_", 1)[-1], r["data"].get("iteration")) for leg in (1, 2)
+                  for r in _of(run.rows(leg), "tool_call", worker)]
+    assert iterations == [("band_pa_summary", 1), ("write_report", 2), ("turn_end", 3)], iterations
+    # Each turn ended once, the round-1 turn filed in leg 3 from its accepted turn_end.
+    ends = [r["data"]["turn"] for r in _of(rows, "unit.turn.end")]
+    assert len(ends) == len(set(ends)) == 6
+    assert [r["data"]["turn"] for r in _of(run.rows(3), "unit.turn.end", worker)][0] == r0
+    assert [r["event"] for r in rows].count("run.finish") == 1
+    assert len(_of(rows, "run.resume")) == 3 and not _of(rows, "orch.resume.diverged")
+
+    # A finished run: its resume is refused by the CLI and its result kept; the detached client reconnects.
+    before = run.result.read_text(encoding="utf-8")
+    refused = subprocess.run([sys.executable, "-m", "auto_research", "--run-id", run.run_id, "--resume",
+                              "--human", "none"], capture_output=True, text=True, timeout=180, cwd=REPO)
+    assert refused.returncode != 0 and "finished; there is nothing to resume" in refused.stderr, refused.stderr[-3000:]
+    assert run.result.read_text(encoding="utf-8") == before and json.loads(before)["status"] == "done"
+    assert _of(_rows(run.ledger), "run.resume.refused")
+    again = run.leg(5)
+    assert again.verdict.assign_to == "human" and not run.called(5, "rev")
+
+
+@pytest.mark.slow  # four detached backends, two spawned children
+def test_spawned_children_killed_before_their_brief_and_after_their_report_resume_and_a_stopped_run_resumes(
+        tmp_path, monkeypatch):
+    from auto_research.run_control import UserInterruptionError
+    from tests.resume_backend import child_name
+
+    run = _Run(tmp_path, monkeypatch, "spawn")
+    first, second = child_name(1), child_name(2)
+    # 1: killed after the child's opening, before its brief line.
+    run.leg(1, resume=False, kill={"event": "unit.spawn", "text": '"parent": "reviewer"'})
+    assert _counts(run, 1) == {"rev": 1}
+    # 2: the first child is told failed; the reviewer spawns a second, which files; killed once its
+    # report is in the reviewer's inbox, before the delivery's own line.
+    run.leg(2, kill={"event": "inbox.put", "actor": "reviewer", "text": "filed its report"})
+    assert _counts(run, 2) == {"rev": 2, "w0": 3}
+    # 3: the report is shown to the reviewer once; the human stops the run while the reviewer reads.
+    stopped = run.leg(3)
+    assert isinstance(stopped, UserInterruptionError), stopped
+    assert json.loads(run.result.read_text(encoding="utf-8"))["status"] == "interrupted"
+    assert _counts(run, 3) == {"rev": 1}, "the second child's filed turn made no model call"
+    shown_to_reviewer = run.called(3, "rev")[0]["text"]
+    assert shown_to_reviewer.count(f"{second} (analyst_worker) filed its report") == 1
+    # 4: a stopped run resumes (the detached client re-launches it) and finishes.
+    done = run.leg(4)
+    assert done.verdict.assign_to == "human" and _counts(run, 4) == {"rev": 2}
+
+    rows = run.rows()
+    (failed,) = [r for r in _of(rows, "spawn.report") if r["data"]["instance"] == first]
+    assert failed["data"]["filed"] is False and "before it was handed its brief" in failed["data"]["error"]
+    assert not [r for r in _of(rows, "spawn.task") if r["data"]["instance"] == first]
+    msg_id = f"report/{second}/brief/1"
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+    assert sum(msg_id in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", "reviewer")) == 1
+    assert [r["data"]["instance"] for r in _of(rows, "spawn.report")].count(second) == 1
+    # The child that filed is restored in each later process, never spawned again (opened again on the
+    # ledger only after the stop ended it; a kill leaves it open); the one that never had its brief is
+    # not wired again (its failure is its parent's news).
+    opened = [r["actor"] for r in _of(rows, "unit.spawn")]
+    assert opened.count(first) == 1 and opened.count(second) == 2, opened
+    assert [r["actor"] for r in _of(run.rows(4), "unit.spawn")].count(second) == 1
+    assert len(_of(rows, "unit.turn.start", second)) == 1
+    # The reviewer's calls in flight were answered: its spawn at the first kill, its wait at the second.
+    answered = [r["data"]["tool"] for r in _of(rows, "tool_result", "reviewer") if r["data"].get("interrupted")]
+    assert answered == ["spawn", "wait_for_reply"], answered
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # two detached backends, one spawned child
+def test_a_child_killed_mid_resume_while_the_human_is_asked_goes_on_in_that_resume(tmp_path, monkeypatch):
+    from tests.resume_backend import child_name
+
+    run = _Run(tmp_path, monkeypatch, "human_query")
+    child = child_name(1)
+    # 1: the reviewer's message resumes the child's kept turn; the child asks the human; killed then.
+    run.leg(1, resume=False, kill={"event": "channel.message", "actor": child, "text": '"to": "human"'})
+    assert _counts(run, 1) == {"rev": 4, "w0": 3}
+    resumes = [r["data"]["turn"] for r in _of(run.rows(1), "unit.turn.start", child) if r["data"]["action"] == "resume"]
+    assert len(resumes) == 1
+    # 2: killed inside the resume's restore steps, at the notice telling the child its question went
+    # unanswered (before the line closing the question): nothing ran a model.
+    run.leg(2, kill={"event": "inbox.put", "actor": child, "text": "unanswered/"})
+    assert _counts(run, 2) == {}
+    # 3: the child's resume goes on in its own turn id, told once that its question went unanswered; it
+    # tells the reviewer and files; the reviewer, waiting for it again, reports to the human.
+    done = run.leg(3)
+    assert done.verdict.assign_to == "human" and _counts(run, 3) == {"w0": 2, "rev": 4}
+    rows, later = run.rows(), run.rows(3)
+    assert not _of(run.rows(2) + later, "unit.turn.start", child), "the resume went on; no turn started again"
+    (end,) = [r for r in _of(later, "unit.turn.end", child)]
+    assert end["data"]["turn"] == resumes[0] and end["data"]["outcome"] == "filed"
+    told = [r for r in _of(rows, "inbox.put", child) if r["data"]["msg_id"].startswith("unanswered/")]
+    assert len(told) == 1 and len(_of(rows, "channel.reply.unanswered", child)) == 1
+    assert sum(told[0]["data"]["msg_id"] in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", child)) == 1
+    first = run.called(3, "w0")[0]["text"]
+    assert first.count("was not answered: the run stopped before a reply came") == 1
+    assert "Which band first?" in first, "the texts its resume was shown stay in it"
+    assert [r["data"]["tool"] for r in _of(rows, "tool_result", child) if r["data"].get("interrupted")] == ["message"]
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # two detached backends, one spawned child, the librarian
+def test_a_report_put_before_the_kill_reaches_the_turn_it_was_sent_to_not_an_earlier_kept_one(
+        tmp_path, monkeypatch):
+    """The reviewer filed ``review@0``, then spawned in ``review@2`` and waited; its child filed and the
+    run died with the report in the reviewer's inbox. On the resume the child's re-delivery wakes the
+    reviewer before the graph re-issues ``review@2``: the report waits for that turn (the seat is held
+    busy until its key is re-issued), never resuming the kept ``review@0``."""
+    from tests.resume_backend import child_name
+
+    run = _Run(tmp_path, monkeypatch, "stale_kept")
+    child = child_name(1, 3)
+    run.leg(1, resume=False, kill={"event": "inbox.put", "actor": "reviewer", "text": "filed its report"})
+    assert _counts(run, 1) == {"rev": 4, "lib": 4, "w0": 2}
+    done = run.leg(2)
+    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"rev": 2}
+    rows = run.rows()
+    turns = {r["data"]["key"]: r["data"]["turn"] for r in _of(rows, "unit.turn.start", "reviewer") if r["data"]["key"]}
+    assert list(turns) == ["review@0", "review@2"]
+    assert not [r for r in _of(rows, "unit.turn.start", "reviewer") if r["data"]["action"] == "resume"]
+    msg_id = f"report/{child}/brief/1"
+    (shown,) = [r for r in _of(rows, "inbox.shown", "reviewer") if msg_id in r["data"]["msg_ids"]]
+    assert shown["data"]["turn"] == turns["review@2"]
+    assert f"{child} (analyst_worker) filed its report" in run.called(2, "rev")[0]["text"]
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+
+
+def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_path, monkeypatch):
+    from auto_research.cli.main import main
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.sandbox.workspace import resolve_record
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger.parent.mkdir(parents=True)
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}},
+            {"event": "run.finish", "data": {"run_id": "r1"}}]
+    ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
+                                          "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
+    result.write_text('{"status": "done"}', encoding="utf-8")
+    with pytest.raises(ResumeRefused, match="finished"):
+        main(["--run-id", "r1", "--resume", "--human", "none"])
+    assert result.read_text(encoding="utf-8") == '{"status": "done"}'
+
+
+def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):
+    """Every launch records its process (``RunLaunch.start``); a resume from any entry, the CLI here, is
+    refused while that process runs, before anything is written to the live run's ledger or marker."""
+    import subprocess as sp
+
+    from auto_research.cli.main import main
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.detached import _proc_create_time
+    from auto_research.graph.runtime import RUN_PROCESS_FILE, ResumeRefused, run_process_record
+    from auto_research.sandbox.workspace import ledger_dir, resolve_record
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger = resolve_record("r1", "monitor.jsonl")
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}}) + "\n")
+    before = ledger.read_bytes()
+    live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        import socket
+
+        (ledger_dir("r1") / RUN_PROCESS_FILE).write_text(json.dumps(
+            {"host": socket.gethostname(), "pid": live.pid, "create_time": _proc_create_time(live.pid)}))
+        with pytest.raises(ResumeRefused, match=f"still running \\(pid {live.pid}\\)"):
+            main(["--run-id", "r1", "--resume", "--human", "none"])
+        assert ledger.read_bytes() == before and not resolve_record("r1", "result.json").exists()
+        assert run_process_record("r1")["pid"] == live.pid
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_a_resumed_runs_start_resumes_what_each_seat_was_doing_and_wakes_only_an_idle_seat():
+    """``SeatRouter.restart`` (step 8): a resume the run stopped in goes on, its senders waiting for it
+    again; a seat stopped in another turn is left to the caller that re-issues it; an idle seat with a
+    kept turn and a waking text is resumed; an idle seat holding only a notice is not."""
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.run_control import RunControl
+    from auto_research.units.unit import Unfinished
+
+    class Seat:
+        def __init__(self, unfinished: Unfinished | None) -> None:
+            self.unfinished, self.resumed = unfinished, asyncio.Event()
+
+        def unfinished_turn(self) -> Unfinished | None:
+            return self.unfinished
+
+        def has_kept_turn(self) -> bool:
+            return True
+
+        async def resume(self) -> None:
+            self.resumed.set()
+            await asyncio.Event().wait()
+
+    async def scenario() -> dict[str, Any]:
+        control = RunControl()
+        router = SeatRouter(control)
+        seats = {"mid_resume": Seat(Unfinished(True, "t1", ("reviewer", "human"))),
+                 "mid_turn": Seat(Unfinished(False, "t2")), "idle": Seat(None), "noticed": Seat(None),
+                 "reviewer": Seat(None)}
+        for key, seat in seats.items():
+            router.register(key, seat)
+        for key in ("mid_turn", "idle"):
+            control.add_steer(key, "a text", sender="reviewer", kind="message")
+        control.add_steer("noticed", "a notice", sender="runtime", kind="notice")
+        for key in seats:
+            router.restart(key)
+        router.wake("mid_turn", [("reviewer", "message")])  # a child's report, say: it waits for the re-issue
+        await asyncio.sleep(0.05)
+        waits = control.resumed_by("reviewer")
+        await control.cancel_resumed(timeout=5)
+        return {"resumed": sorted(k for k, s in seats.items() if s.resumed.is_set()), "waits": waits}
+
+    seen = asyncio.run(scenario())
+    assert seen == {"resumed": ["idle", "mid_resume"], "waits": ["mid_resume"]}

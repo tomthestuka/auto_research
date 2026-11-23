@@ -89,9 +89,11 @@ class OpenTurn:
 async def open_turn(
     role: Any, *, seed_messages: Sequence[Any], share_messages: bool, images: Sequence[Any],
     action: str, turn_id: str | None, history_base: Mapping[str, Any] | None,
-    task_receipt: str | None, session: dict[str, Any] | None,
+    task_receipt: str | None, session: dict[str, Any] | None, continuing: bool = False,
 ) -> OpenTurn:
-    """The turn as the loop starts it: its conversation, its id, its session, opened in the ledger."""
+    """The turn as the loop starts it: its conversation, its id, its session, opened in the ledger.
+    ``continuing``: a turn the run stopped in, resumed in the same turn id (step 5 R2d): its
+    conversation is the ledger's rebuild and its ``turn_start`` is on the ledger already."""
     # Before anything this turn records, so a ledger start never counts this turn's texts (C4).
     role._load_exchange()
     # Normally a copy: a caller's seed is its own. `share_messages` hands the loop the caller's
@@ -116,10 +118,11 @@ async def open_turn(
                 role="user", content="The figures that come with this turn's task:",
                 figures=list(images),
             ))
-    await role._history_turn_start(
-        action, turn_id, messages, base=history_base, task_receipt=task_receipt,
-        place=turn_place(role, action, history_base),
-    )
+    if not continuing:
+        await role._history_turn_start(
+            action, turn_id, messages, base=history_base, task_receipt=task_receipt,
+            place=turn_place(role, action, history_base),
+        )
     # What a long turn's compaction needs (B6/B7): where its task is, the receipts its tools
     # produced, the last prompt size, and the calls since the last segment boundary. A resume
     # continues its kept turn's session (its task is NOT the last text it got).

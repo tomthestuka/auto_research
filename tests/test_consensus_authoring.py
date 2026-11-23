@@ -84,7 +84,7 @@ class AuthoringWorker:
         self.sandbox = FakeSandbox()
         self.last_tool_results: list = []
 
-    async def analyze(self, task: AnalysisTask, *, peer_reports=()) -> AnalystReport:
+    async def analyze(self, task: AnalysisTask, *, peer_reports=(), key=None) -> AnalystReport:
         self.calls += 1
         needs_tool = self.state["authored"] < self.stop_after
         return AnalystReport(
@@ -170,7 +170,7 @@ class AuthoringLead:
         worktree_base=None,
         direct_branch=None,
         colead=None,
-        human_handler=None,
+        human_handler=None, key=None
     ):
         from auto_research.sandbox.merge_flow import ToolkitBranchUnclean
 

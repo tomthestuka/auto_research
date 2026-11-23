@@ -142,21 +142,17 @@ def ledger_calls(path: Path) -> list[LedgerCall]:
     """
     pending: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     calls: list[LedgerCall] = []
-    with Path(path).open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            _take(line, pending, calls)
+    from auto_research.monitor.events import read_rows
+
+    # Most of a ledger is never parsed: only lines naming a call or a result.
+    for event in read_rows(path, needles=('.tool_call"', '.tool_result"')):
+        _take(event, pending, calls)
     return calls
 
 
-def _take(line: str, pending: dict, calls: list) -> None:
-    """Read one ledger line into ``pending`` (an issued call) or ``calls`` (a call that minted)."""
-    if '.tool_call"' not in line and '.tool_result"' not in line:
-        return  # most of a ledger: never parsed
-    try:
-        event = json.loads(line)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(event, dict) or not isinstance(event.get("data"), dict):
+def _take(event: dict, pending: dict, calls: list) -> None:
+    """Read one ledger row into ``pending`` (an issued call) or ``calls`` (a call that minted)."""
+    if not isinstance(event.get("data"), dict):
         return
     name, data = str(event.get("event", "")), event["data"]
     # One loop's line pair: the same actor, loop (`<role>.<action>`), tool and call id, so two

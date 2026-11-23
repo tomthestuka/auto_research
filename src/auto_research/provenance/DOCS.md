@@ -21,7 +21,18 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   producer, call id, toolkit commit and args hash are stamped by the caller that ran the work. A
   tool's own claims about its output are never trusted (the gap figure references had).
 - **One store per run**, shared by every role, so a handle means the same artifact everywhere and
-  survives a resume (the JSONL is replayed on construction). Blobs are content-addressed.
+  survives a resume (the JSONL is replayed on construction, through `monitor.events.read_rows`).
+  Blobs are content-addressed. **Torn lines** (step 5 R2a, R1 §4): lines and blobs are flushed,
+  never fsynced (as the run's ledger: a killed process loses nothing; a host or VM loss can lose the
+  last receipt lines while the run's ledger or the store kept later writes, the residual
+  `monitor/DOCS.md` records with the measurements; no fsync by user ruling 2026-11-23). A torn **last** line
+  (a write cut by a kill or a lost OS buffer: its receipt was never handed out) is moved to
+  `receipts.torn` and cut off the record at load, so the next receipt starts on its own line and the
+  record never holds a fragment; `ReceiptStore.torn` names it and a resume records it on the run's
+  ledger (`run.resume.torn`, `file: "receipts.jsonl"`, `graph.runtime._record_torn_receipts`). A
+  damaged line before the last refuses the load (`ValueError`): the record itself is broken.
+  Residual: a load in a process other than the run's would cut a receipt line the run is still
+  writing (only the run's process opens its store today).
 - **Inputs are hashed once per run** (cache key: path, size, mtime); a directory is hashed by its
   listing. An input whose bytes an in-run receipt produced links to it as a parent (the in-toto
   materials→products chain), so ancestry is walkable.
@@ -187,7 +198,8 @@ report prose ──► check_bindings / check_report_fields ──► problems (
 
 - `ReceiptStore(root)`: `mint(...) -> Receipt`, `hash_input(path) -> InputFile`, `get(handle)`,
   `text(handle)`, `verify(handle)`, `ancestors(handle)`, `receipts(source=, kind=)`.
-  Implements `ReceiptLookup`. Thread-safe minting (one lock).
+  Implements `ReceiptLookup`. Thread-safe minting (one lock). `torn: list[TornLine]` — the torn
+  last line its load cut off (empty otherwise; the resume takes and records it).
 - `check_bindings(prose, lookup, *, own_source, scope, exempt_spans, label) -> BindingResult`.
 - `check_report_fields(fields, lookup, *, own_source, itemised=("findings",)) -> BindingResult`.
 - `render_bindings(prose, *, own_source, quote, cite, value=None) -> str` — `value(binding)`
@@ -399,3 +411,9 @@ Rulings in force:
   could not answer marks the call `unverified` with a note (`CallInputs.unhashed`, F8); the product
   note reads "could not be read inside your reach"; the listing change for a link leaving the reach
   recorded as a ruled diff (F4); residuals recorded.
+- 2026-11-22 — Phase 3 step 5 R2a: the load reads through `monitor.events.read_rows`; a torn last
+  line goes to `receipts.torn` and is cut off (`ReceiptStore.torn`, recorded on resume), a damaged
+  earlier line refuses; no fsync (measured, residual in `monitor/DOCS.md`); `calls.ledger_calls`
+  reads through `read_rows`.
+- 2026-11-23 — R2a review: residual recorded (the load's cut outside the run's process).
+- 2026-11-23 — DOC5: the torn-lines note cites the no-fsync ruling.
