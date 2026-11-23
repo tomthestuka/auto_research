@@ -176,3 +176,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   `list_dir`, `mcp_builtin_list_dir`, `mcp_builtin_bash_exec`, `web_search`, `web_fetch`, `use_env`;
   `any`: when any is kept) are kept only for a unit holding that tool (`agents.prompts.render_note`,
   `units.runtimes.note_tools`); untagged lines always.
+- 2026-11-22 — `runtime_claude-agent-sdk.md`: a `[read_paper]` line (its own paragraph): the paper's
+  PDF in the unit's `/tmp`, read with `Read`, cited by its handle (LV2 item 1).

@@ -146,6 +146,7 @@ class DrivenTurn(TurnRun):
         self._interrupted = False
         #: The turn's end is decided: no more steers.
         self._closed = False
+        self._interrupt_sent: asyncio.Future | None = None  # :meth:`interrupt_sent`
         #: The runtime's request count when this turn opened (its counter is per session).
         self._base = int(getattr(runtime, "requests", 0) or 0)
         #: Requests read this turn (counted and after the acceptance alike).
@@ -318,6 +319,7 @@ class DrivenTurn(TurnRun):
 
     def _decided(self, reason: str) -> None:
         self._closed = True
+        self._sent_interrupt()
         self._close(reason)
 
     async def _exhausted(self, summary: str, data: Mapping[str, Any], message: str) -> None:
@@ -331,6 +333,7 @@ class DrivenTurn(TurnRun):
         try:
             return await super().run()
         except BaseException as exc:
+            self._sent_interrupt()
             # The turn's end is decided whatever ended it (a cancel too): the door refuses every
             # call from now on, and the runtime is stopped. The shadow transcript is completed.
             self._flush()
@@ -546,12 +549,14 @@ class DrivenTurn(TurnRun):
         self._dropped.update(call.id for call in response.tool_calls)
         await self._record(
             AFTER_ACCEPT_EVENT, 4,
-            f"{self.host.label} made a model request after its turn_end was accepted; its calls "
-            "were refused and it counts for nothing",
+            f"{self.host.label} made a model request after its turn_end was accepted; it counts for "
+            "nothing, the door ran none of its calls, the runtime's own calls in it may have run "
+            "(logged with their results)",
             {"request": self._requests, "stop": response.stop,
              "tools": [call.name for call in response.tool_calls], "calls": _calls_of(response),
              "content_chars": len(response.content or ""), "content": response.content or ""},
         )
+        await self._runtime_calls(response)
         await self._interrupt()
 
     async def _native_result(self, event: ToolResult) -> None:
@@ -617,6 +622,7 @@ class DrivenTurn(TurnRun):
         host, ctx = self.context, self.ctx
         if host is None or self._observe_acceptance():
             return False
+        answered = [call.id for call in self._calls]  # the counted request's calls, before the flush
         self._flush()
         definitions, due = self._due()
         own = int(getattr(self.runtime, "own_compactions", 0) or 0)
@@ -632,6 +638,12 @@ class DrivenTurn(TurnRun):
             return False
         self._compacting = True
         try:
+            settle = getattr(self.runtime, "settle", None)
+            if settle is not None and self._in_flight and not self._interrupted:
+                # The runtime's own order (LV2 ruling 2): the request's held results go back and are
+                # recorded before the interrupt, which would record a call still held as aborted.
+                self._release()
+                await settle(answered)
             await self._interrupt()
             stopped = await self._to_stop()
             self._flush()
@@ -725,9 +737,15 @@ class DrivenTurn(TurnRun):
         await self._record(
             COMPACTION_DROPPED_EVENT, 4,
             f"{self.host.label} made a model request while stopping for a compaction; it counts "
-            "for nothing and its calls were not run",
+            "for nothing, the door ran none of its calls, the runtime's own calls in it may have run "
+            "(logged with their results)",
             {"request": self._requests, "stop": response.stop, "content": response.content or "",
              "calls": _calls_of(response)})
+        await self._runtime_calls(response)
+
+    async def _runtime_calls(self, response: ModelResponse) -> None:
+        """Log the runtime's own calls of a request that counts for nothing (their results are
+        logged as they arrive, :meth:`_native_result`)."""
         served = set(self.ctx.tools.names())
         for call in response.tool_calls:
             if call.name not in served:
@@ -764,10 +782,30 @@ class DrivenTurn(TurnRun):
                 self._interrupted = True
                 issued = asyncio.ensure_future(self.runtime.interrupt())
                 await asyncio.sleep(0)  # the interrupt's first step runs: it is issued
+                self._sent_interrupt()
                 self._release_all()
                 await asyncio.wait_for(issued, INTERRUPT_TIMEOUT_S)
         finally:
+            self._sent_interrupt()
             self._release_all()
+
+    def _sent_interrupt(self) -> None:
+        future = self._interrupt_sent
+        if future is not None and not future.done():
+            future.set_result(None)
+
+    async def interrupt_sent(self) -> None:
+        """Wait until the turn has sent its interrupt to the runtime (not its acknowledgement), or
+        has none to send (the runtime's turn not in flight, the turn over). For a runtime with no
+        pre-tool hook (Codex): the accepted terminal call's result waits here, so a call the model
+        put after ``turn_end`` in the same response starts only once the interrupt is out
+        (``units.runtime.SessionDoor``)."""
+        if self._interrupt_sent is None:
+            self._interrupt_sent = asyncio.get_running_loop().create_future()
+            if self._interrupted or self._closed or not self._in_flight:
+                self._interrupt_sent.set_result(None)
+        self._wake.set()  # the turn reads the acceptance and interrupts
+        await asyncio.shield(self._interrupt_sent)
 
     async def _door_check(self) -> None:
         if self._door_fault is None:

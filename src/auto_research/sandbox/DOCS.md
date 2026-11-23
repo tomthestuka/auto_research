@@ -1020,7 +1020,7 @@ harnesses differ in how they host the rest.
 | role prompt | `prompts/coder.md` as `system_prompt` (replaces) | the same text as `developerInstructions` (layers over Codex's own tool instructions) |
 | tool surface | an explicit `allowed_tools` list | Codex's fixed built-ins plus `tools.web_search` |
 | reach | the OS jail, through a launcher at `cli_path` | the OS jail, through a launcher at `codex_bin`; Codex's own sandbox stands down (`danger-full-access`, approvals `never`): it is bubblewrap too and cannot nest |
-| environment | the pass-list `agent_env_names(member, options.env)` (adds `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`) | the pass-list `agent_env_names(member, config.env)` (adds `CODEX_HOME`; the escalation token through `env`) |
+| environment | the pass-list `agent_env_names(member, options.env)` (adds `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_AGENT_SDK_VERSION`, `CLAUDE_CODE_SDK_READS_SESSION_STATE`) | the pass-list `agent_env_names(member, config.env)` (adds `CODEX_HOME`; the escalation token through `env`) |
 | git ban | `.git` read-only in the jail | the same |
 | escalation | an in-process SDK MCP server | an in-process Streamable-HTTP MCP endpoint (`escalation_server.py`), registered as a **process-level** `--config` override and gated by an *elicitation* the client answers with `{"action": "accept"}` |
 | cost | a session-cumulative dollar figure, differenced per turn | real token counts per model call (`thread/tokenUsage/updated`), priced by `CostMeter.record_call` like any chat role |
@@ -1842,7 +1842,8 @@ the hook mapping a fake-model verdict — no live LLM).
   `CODEX_CA_CERTIFICATE`; paths, seen only where the jail's reach holds them); the member's key
   variable (`key_env`, else `keys.env_var_names(provider)[0]`) and `<PROVIDER>_BASE_URL`; the
   runtime's switches per `member.harness` (`claude-agent-sdk`: `CLAUDE_CODE_ENTRYPOINT`,
-  `CLAUDE_AGENT_SDK_VERSION`; `openai-codex`: `CODEX_HOME`); and `sets`, the names of the variables
+  `CLAUDE_AGENT_SDK_VERSION`, `CLAUDE_CODE_SDK_READS_SESSION_STATE` (0.2.160+: the CLI's session-state
+  frames its query reads, #1190); `openai-codex`: `CODEX_HOME`); and `sets`, the names of the variables
   the caller puts into the child's environment itself (never a copy of the runtime's), a name that
   is not a plain variable name (an exported shell function) left out. Names only. Callers: both
   author launchers; the SDK unit runtimes (rows AC, AO) next.
@@ -2080,3 +2081,13 @@ says otherwise.
 - 2026-11-22 — Row AO review (minor): `check_unit_runtimes` refuses a unit member whose named key
   variable is unset and returns the cautions on pairings never exercised live (`UNVERIFIED_PAIRINGS`);
   `check_coder_harness_supported` raises them with the coder's as one `PreflightWarning`.
+- 2026-11-22 — Upgrade (subagent up): claude-agent-sdk 0.2.99 → 0.2.187 (bundled CLI 2.1.175 →
+  2.1.330), openai-codex/openai-codex-cli-bin 0.147.0 → 0.171.0. `agent_env_names` passes the SDK's
+  `CLAUDE_CODE_SDK_READS_SESSION_STATE`; `JailPolicy.etc_files` (Codex's managed requirements). The
+  coder backends need no code change: both now run with parallel calls on (Codex 0.148+, #38499) and
+  the Claude SDK's in-process MCP servers over mcp's own in-memory transport, which needs the
+  client's `initialize` handshake (the real CLI sends it; 0.2.140, #1218); `mcp` stays 1.x.
+- 2026-11-22 — LV2 (subagent up): `JailPolicy.etc_files` removed with the Codex managed requirements
+  it carried (user ruling S2: unified exec as Codex ships it). The coder's Codex sessions keep
+  `danger-full-access` and their network (the units' network-off permission profile is not applied
+  to the coder; open question).

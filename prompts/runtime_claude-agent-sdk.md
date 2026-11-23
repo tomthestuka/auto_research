@@ -12,3 +12,5 @@ so on. Call each by that full name.
 - [web_search] `WebSearch` searches the web where these instructions say `web`.
 - [web_fetch] `WebFetch` reads a web page where these instructions say `web_fetch`.
 - [use_env] `use_env` switches the environment of your REPL, where the toolkit's tools run; `Bash` stays in your default analysis environment.
+
+- [read_paper] `mcp__guard__read_paper` opens a paper: it returns the paper's handle and the path of its PDF in your `/tmp`; read the PDF there with `Read`, a range of pages at a time, and cite the paper by that handle.

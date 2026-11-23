@@ -35,6 +35,9 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
 
 
+#: The SDK reader's own bound on one line from the CLI when no ``max_buffer_size`` is set.
+SDK_DEFAULT_BUFFER = 1024 * 1024
+
 #: What the CLI records for a call an interrupt cut short (measured, ``logs/dev/ac/probe_fix2_a.log``).
 REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected."
 
@@ -63,6 +66,8 @@ class FakeCli(Transport):
         self._ids = itertools.count(1)
         self._ready = False
         self._task: asyncio.Task | None = None
+        self._mcp_ready = False
+        self.options: Any = None
         self.cost = 0.0
 
     # -- the transport --
@@ -89,10 +94,18 @@ class FakeCli(Transport):
                 self._wake.set()
 
     async def read_messages(self):
+        from claude_agent_sdk._errors import CLIJSONDecodeError as SDKJSONDecodeError
+
+        limit = getattr(self.options, "max_buffer_size", None) or SDK_DEFAULT_BUFFER
         while True:
             item = await self._out.get()
             if item is None:
                 return
+            # The SDK's reader bounds each line the CLI writes (``max_buffer_size``, default 1 MB).
+            line = len(json.dumps(item))
+            if line > limit:
+                raise SDKJSONDecodeError(f"JSON message exceeded maximum buffer size of {limit} bytes",
+                                         ValueError(f"Buffer size {line} exceeds limit {limit}"))
             yield item
 
     async def close(self) -> None:
@@ -138,6 +151,12 @@ class FakeCli(Transport):
         return out
 
     async def _mcp(self, method: str, params: dict) -> dict:
+        if not self._mcp_ready:  # the CLI's MCP handshake, once per process, before any call
+            self._mcp_ready = True
+            await self._mcp("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                           "clientInfo": {"name": "claude-code", "version": "fake"}})
+            await self._ask({"subtype": "mcp_message", "server_name": "guard", "message": {
+                "jsonrpc": "2.0", "method": "notifications/initialized"}})
         answer = await self._ask({"subtype": "mcp_message", "server_name": "guard", "message": {
             "jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}})
         return answer["mcp_response"]["result"]
@@ -174,6 +193,7 @@ class FakeCli(Transport):
         (``logs/dev/ac/probe_fix2_{a,b}.log``)."""
         parts = []
         for call in calls:
+            echoed: Any = None
             ours = call.name in self.tools
             name = (PREFIX + call.name) if ours else call.name
             self.log.append(("ask_pre", call.id))
@@ -189,6 +209,7 @@ class FakeCli(Transport):
                 result = await self._mcp("tools/call", {"name": call.name, "arguments": dict(call.arguments)})
                 text = "".join(c.get("text", "") for c in result["content"] if c["type"] == "text")
                 error = bool(result.get("isError"))
+                echoed = result["content"]  # the CLI writes the result back whole, images included
             else:
                 self.log.append(("native", call.name))
                 text, error = self.native(call.name, dict(call.arguments)), False
@@ -199,7 +220,8 @@ class FakeCli(Transport):
                 post = await self._hook("PostToolUse", {"tool_name": name, "tool_input": dict(call.arguments),
                                                         "tool_response": text}, tool_use_id=call.id)
             self._put({"type": "user", "message": {"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": error}]}})
+                {"type": "tool_result", "tool_use_id": call.id, "content": echoed if echoed and not
+                 self._interrupt else text, "is_error": error}]}})
             parts.append(ToolResultPart(tool_call_id=call.id, name=call.name, content=text, is_error=error))
             if self._interrupt:
                 return parts, "error_during_execution"
@@ -273,7 +295,11 @@ def _on_claude(run, role: str = "worker", **options: Any) -> list[tuple[ClaudeAg
 
     def factory(unit: Any) -> ClaudeAgentRuntime:
         cli = FakeCli(unit, **options)
-        runtime = ClaudeAgentRuntime(unit, transport=cli)
+        def transport(options: Any) -> FakeCli:
+            cli.options = options  # what the SDK would start the CLI with
+            return cli
+
+        runtime = ClaudeAgentRuntime(unit, transport=transport)
         cli.runtime = runtime
         sessions.append((runtime, cli))
         return runtime
@@ -807,11 +833,15 @@ def test_each_roles_runtime_note_names_only_the_tools_it_holds(runtime):
     from auto_research.units.runtimes import note_tools
 
     def note(role: str, definition: str) -> str:
-        text = load_prompt(role, runtime=runtime, tools=note_tools(definition_of(definition)))
-        start = text.index("## Your tools on this runtime")
-        return text[start:text.index("\n\n#", start + 1) if "\n\n#" in text[start + 1:] else None]
+        """The note as the unit's prompt carries it (rendered for what the unit holds)."""
+        from auto_research.agents.prompts import prompts_dir, render_note, runtime_filename
 
-    shell = {"claude-agent-sdk": "`Bash`", "openai-codex": "`shell_command`"}[runtime]
+        rendered = render_note((prompts_dir() / runtime_filename(runtime)).read_text(encoding="utf-8").strip(),
+                               note_tools(definition_of(definition)))
+        assert rendered in load_prompt(role, runtime=runtime, tools=note_tools(definition_of(definition)))
+        return rendered
+
+    shell = {"claude-agent-sdk": "`Bash`", "openai-codex": "`exec_command`"}[runtime]
     librarian = note("librarian_io", "librarian_io")
     reviewer = note("reviewer", "reviewer")
     worker = note("analyst_worker", "analyst_worker")
@@ -946,7 +976,8 @@ def test_the_librarian_keeps_its_own_web_fetch_on_either_sdk(tmp_path):
     assert claude.filed and codex.filed, (claude.error, codex.error)
     assert "web_fetch" not in codex_omit and "web_fetch" not in basic_tools(definition)
     assert "web_fetch" in cli.tools and "web_fetch" in listed
-    assert runtime._client is None or not runtime._client.options.tools  # no basic tool of the CLI's
+    # No basic tool of the CLI's: only Read, for the papers its read_paper hands over (LV2 item 1).
+    assert runtime._client is None or runtime._client.options.tools == ["Read"]
 
 
 def test_the_shell_prefix_hides_the_model_key_from_the_clis_shell(tmp_path):
@@ -1009,3 +1040,318 @@ def test_a_deferred_interrupt_reaches_the_cli_before_the_driver_gives_up():
 
     early, late = _run(go(0.01))
     assert ("interrupt",) not in early and ("interrupt",) in late
+
+
+# ── LV2 item 1: large results, papers read natively, a dead session's spend ─────────────────────
+
+
+def test_a_door_result_over_a_megabyte_reaches_the_cli_and_the_turn_files(tmp_path):
+    """The CLI writes a door result back on its stream as one line, images included; the SDK's
+    reader bounds a line (1 MB by default, which a real paper's parse with crops outgrew, LV2). The
+    session's reader holds twice the member's request limit, so a figure of several MB that
+    ``view_receipt`` opens reaches the model and the turn files."""
+    import numpy as np
+    from PIL import Image
+
+    png = tmp_path / "noise.png"
+    Image.fromarray(np.random.default_rng(3).integers(0, 255, (1100, 1100, 3), dtype=np.uint8)).save(png)
+
+    async def go():
+        async with open_run(tmp_path / "run") as run:
+            sessions = _on_claude(run)
+            worker = run.seats["worker"]
+            figure = worker.receipts.mint(source=worker.source, kind="figure", path=png,
+                                          produced_by="research_toolkit.demo_utils.plot",
+                                          mime_type="image/png", caption="noise")
+            turn = await run.turn("worker", [("view_receipt", {"handle": figure.handle}),
+                                             *run.file_script("worker")])
+            return turn, sessions
+
+    turn, [(runtime, cli)] = _run(go())
+    assert turn.filed, turn.error
+    assert png.stat().st_size > SDK_DEFAULT_BUFFER and cli.options.max_buffer_size > 2 * png.stat().st_size
+    (viewed,) = [p for m in cli.conversation if isinstance(m, ToolResultMessage) for p in m.results
+                 if p.name == "view_receipt"]
+    assert not viewed.is_error
+
+
+def test_the_fake_clis_reader_refuses_a_line_over_its_buffer_as_the_sdk_does():
+    """The stand-in for the SDK's own bound, so the test above can fail: over the default 1 MB the
+    reader raises the SDK's own error, which ended the librarian's turn in LV2."""
+    from claude_agent_sdk._errors import CLIJSONDecodeError as SDKJSONDecodeError
+
+    async def go():
+        cli = FakeCli(SimpleNamespace())
+        cli._put({"type": "user", "message": {"role": "user", "content": "x" * (SDK_DEFAULT_BUFFER + 1)}})
+        async for _ in cli.read_messages():
+            pass
+
+    with pytest.raises(SDKJSONDecodeError):
+        asyncio.run(go())
+
+
+def test_a_paper_reaches_the_cli_as_its_pdf_in_the_units_tmp_and_the_receipt_is_unchanged(tmp_path):
+    """LV2 item 1: on this runtime ``read_paper`` mints its ``lib:p`` receipt as on every runtime,
+    and the CLI gets the paper as the PDF copied into the unit's own ``/tmp`` with its path and a
+    note that ``Read`` pages through it, never the parse; the agent holds ``Read`` for it."""
+    async def go():
+        async with open_run(tmp_path) as run:
+            sessions = _on_claude(run, "librarian")
+            turn = await run.turn("librarian", run.file_script("librarian"))
+            (runtime, cli), = sessions
+            copies = sorted(p.name for p in (runtime._tmp / "papers").glob("*.pdf"))
+            return turn, runtime, cli, copies
+
+    turn, runtime, cli, copies = _run(go())
+    assert turn.filed, turn.error
+    opened = [p for m in cli.conversation if isinstance(m, ToolResultMessage) for p in m.results
+              if p.name == "read_paper"]
+    assert opened and all("/tmp/papers/" in p.content and "Read" in p.content for p in opened)
+    handles = turn.handles("p")
+    assert handles and copies == [h.replace(":", "_") + ".pdf" for h in handles[:len(copies)]]
+    assert "Read" in cli.options.tools
+    # The door's own record is unchanged: its line names the paper receipt it minted.
+    lines = [e["data"] for e in turn.events if e["event"].endswith(".tool_result")
+             and e["data"].get("tool") == "read_paper"]
+    assert lines and any(h in lines[0]["text"] for h in handles)
+
+
+def test_a_session_that_dies_before_its_result_books_the_requests_it_streamed():
+    """LV2 item 1: a CLI process that dies mid-turn reports no cost; the requests it streamed are
+    priced from their stream usage and booked on the run's meter, and a result books nothing twice."""
+    from claude_agent_sdk import StreamEvent
+
+    from auto_research.models.types import RoleModelConfig
+    from auto_research.observability.costs import install_cost_meter
+
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
+                             priceMTk={"input": 2.0, "output": 10.0})
+
+    class Dying(_Client):
+        async def disconnect(self) -> None:
+            return None
+
+        async def receive_messages(self):
+            for event in ({"type": "message_start", "message": {"id": "m1", "usage": {"input_tokens": 1000}}},
+                          {"type": "message_delta", "delta": {"stop_reason": "tool_use"},
+                           "usage": {"output_tokens": 500}},
+                          {"type": "message_stop"},
+                          {"type": "message_start", "message": {"id": "m2", "usage": {"input_tokens": 2000}}}):
+                yield StreamEvent(uuid="u", session_id="s", event=event)
+            raise RuntimeError("the CLI process died")
+
+    async def go():
+        meter = install_cost_meter(run_id="dead-session")
+        runtime = _bare()
+        runtime.unit.model = SimpleNamespace(config=member)
+        runtime._client = Dying()
+        await runtime.send(ModelMessage(role="user", content="OPEN1"))
+        await runtime._read()
+        booked = meter.total_usd
+        await runtime.close()  # nothing left unbooked: no second booking
+        return booked, meter.total_usd, _drain(runtime)
+
+    booked, after, events = _run(go())
+    expected = (1000 + 2000) * 2.0 / 1e6 + 500 * 10.0 / 1e6
+    assert booked == pytest.approx(expected) and after == booked
+    assert type(events[-1]).__name__ == "Failed"
+
+
+def test_a_native_reads_file_payload_is_recorded_by_its_size():
+    """LV2: a ``Read`` of a PDF returns its bytes as base64 in the hook's ``tool_response``; the
+    ``runtime_tool_result`` line records its size, not the payload."""
+    from auto_research.units.runtimes.claude_agent_sdk import _response_text
+
+    payload = "A" * 50_000
+    text = _response_text({"type": "pdf", "file": {"filePath": "/tmp/papers/lib_p1.pdf", "base64": payload,
+                                                   "originalSize": 37_500}})
+    assert payload not in text and "[50000 characters of base64 data]" in text and "lib_p1.pdf" in text
+
+
+# ── review UP+LV2: 3a, 3b, 3c, 5 ─────────────────────────────────────────────────────────────────
+
+
+def test_a_paper_read_natively_is_never_parsed(tmp_path, monkeypatch):
+    """3a: the CLI gets the PDF itself, so the door's result is not run through the local parse
+    (a ~40 s Docling run the agent would never see)."""
+    from auto_research.models.providers import _doc_parse
+
+    parsed: list = []
+    real = _doc_parse.parse_document
+    monkeypatch.setattr(_doc_parse, "parse_document", lambda document, *a, **k: parsed.append(document)
+                        or real(document, *a, **k))
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            _on_claude(run, "librarian")
+            return await run.turn("librarian", run.file_script("librarian"))
+
+    turn = _run(go())
+    assert turn.filed, turn.error
+    assert parsed == []
+
+
+def test_a_pdf_the_clis_read_sent_is_a_document_of_the_drivers_transcript(tmp_path):
+    """3b: a native ``Read`` of a PDF hands the driver its file as a document of the result (the
+    unit's ``/tmp`` mapped back to the host), so media pressure and the size triggers count the PDF
+    where the CLI sends it; a ``Read`` of text carries none."""
+    from auto_research.harness.runtime import ToolResult
+
+    m = _messages()
+    pdf = tmp_path / "papers" / "lib_p1.pdf"
+    pdf.parent.mkdir()
+    pdf.write_bytes(b"%PDF-1.4\n%fake\n")
+
+    async def go():
+        runtime = _bare()
+        runtime._tmp = tmp_path
+        runtime._getters = 1
+        await runtime.send(ModelMessage(role="user", content="OPEN1"))
+        await runtime._on(m.init())
+        await runtime._on(m.echo("OPEN1"))
+        await m.request(runtime, calls=[m.use(id="r1", name="Read", input={"file_path": "/tmp/papers/lib_p1.pdf"}),
+                                        m.use(id="r2", name="Read", input={"file_path": "/tmp/notes.txt"})])
+        await runtime._post_tool({"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_response": {
+            "type": "pdf", "file": {"filePath": "/tmp/papers/lib_p1.pdf", "base64": "A" * 2000}}}, "r1", None)
+        await runtime._post_tool({"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_response": {
+            "type": "text", "file": {"filePath": "/tmp/notes.txt", "content": "hello"}}}, "r2", None)
+        return [e for e in _drain(runtime) if isinstance(e, ToolResult)]
+
+    pdf_result, text_result = _run(go())
+    (document,) = pdf_result.documents
+    assert document.path == pdf and document.mime_type == "application/pdf"
+    assert not text_result.documents
+
+
+def test_only_read_papers_results_say_paper_and_other_documents_get_neutral_wording(tmp_path):
+    """3c: ``read_paper``'s PDF goes to ``/tmp/papers/`` as "the paper"; a document another door
+    result carries (a human's file, a receipt) goes to ``/tmp/documents/`` with neutral wording."""
+    from auto_research.harness.tools import ToolOutcome
+    from auto_research.schemas.figures import document_from_file
+
+    source = tmp_path / "upload.pdf"
+    source.write_bytes(b"%PDF-1.4\n%fake\n")
+    runtime = _bare()
+    runtime._tmp = tmp_path / "tmp"
+    outcome = ToolOutcome(text="input:h1 a file the human sent", documents=[document_from_file(source)])
+    other = runtime._native_papers(outcome, paper=False)
+    paper = runtime._native_papers(ToolOutcome(text="[lib:p1] A paper", documents=[
+        document_from_file(source, title="[lib:p1] A paper")]), paper=True)
+    assert "/tmp/documents/upload.pdf" in other.text and "paper" not in other.text.lower().split("read")[0]
+    assert "The attached document is the file" in other.text and not other.documents
+    assert "The paper is the PDF at /tmp/papers/lib_p1.pdf" in paper.text
+    assert (runtime._tmp / "documents" / "upload.pdf").is_file() and (runtime._tmp / "papers" / "lib_p1.pdf").is_file()
+
+
+def test_close_stops_the_reader_then_books_once_and_reseed_books_before_its_new_process():
+    """5: ``close`` cancels the reader before booking (no result can arrive after the booking), and
+    ``reseed`` books the ended process's unreported requests before it starts the next."""
+    from claude_agent_sdk import ClaudeAgentOptions, StreamEvent
+
+    from auto_research.models.types import RoleModelConfig
+    from auto_research.observability.costs import install_cost_meter
+
+    member = RoleModelConfig(name="m", provider="anthropic", model="claude-sonnet-5",
+                             priceMTk={"input": 2.0, "output": 10.0})
+
+    class Hanging(_Client):
+        async def disconnect(self) -> None:
+            return None
+
+        async def receive_messages(self):
+            for event in ({"type": "message_start", "message": {"id": "m1", "usage": {"input_tokens": 1000}}},
+                          {"type": "message_delta", "delta": {"stop_reason": "tool_use"},
+                           "usage": {"output_tokens": 100}},
+                          {"type": "message_stop"}):
+                yield StreamEvent(uuid="u", session_id="s", event=event)
+            await asyncio.Event().wait()  # the process says nothing more
+
+    async def go():
+        meter = install_cost_meter(run_id="close-books")
+        closing = _bare()
+        closing.unit.model = SimpleNamespace(config=member)
+        closing._client = Hanging()
+        closing._reader = asyncio.ensure_future(closing._read())
+        await asyncio.sleep(0.05)
+        await closing.close()
+        after_close = meter.total_usd
+        reseeding = _bare()
+        reseeding.unit.model = SimpleNamespace(config=member)
+        reseeding._client = Hanging()
+        reseeding._reader = asyncio.ensure_future(reseeding._read())
+        reseeding._options = ClaudeAgentOptions()
+        from auto_research.units.runtime import SessionDoor, SessionSpec
+
+        reseeding.spec = SessionSpec(unit=reseeding.unit, system="s", history=(), door=SessionDoor(),
+                                     on_stop=lambda stop, content: None)
+        reseeding.transport = lambda options: FakeCli(SimpleNamespace())
+        await asyncio.sleep(0.05)
+        await reseeding.reseed([])
+        await reseeding.close()
+        return after_close, meter.total_usd, closing._reader
+
+    after_close, total, reader = _run(go())
+    one = 1000 * 2.0 / 1e6 + 100 * 10.0 / 1e6
+    assert after_close == pytest.approx(one) and total == pytest.approx(2 * one) and reader is None
+
+
+# ── the pdftoppm launch check (user ruling 2026-11-23: the host's poppler-utils) ──────────────────
+
+
+@pytest.mark.parametrize("found", [False, True])
+def test_launch_refuses_a_paper_reader_on_this_runtime_without_pdftoppm_in_its_jail(monkeypatch, found):
+    """A unit holding ``read_paper`` whose member names claude-agent-sdk needs ``pdftoppm`` in its
+    agent jail: absent, the launch is refused naming the package; present, it passes. The jail's
+    answer is faked here (``_pager_in_jail``); the slow test below asks the real jail."""
+    from auto_research.units.runtimes import claude_agent_sdk as module
+    from tests.seats import seat, seated
+
+    asked: list = []
+    monkeypatch.setattr(module, "_pager_in_jail", lambda: asked.append(1) or found)
+    with seated(librarian_io=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
+        if found:
+            module.check_pdf_pager()
+        else:
+            with pytest.raises(RuntimeError, match="install poppler-utils") as refused:
+                module.check_pdf_pager()
+            assert "librarian_io" in str(refused.value)
+    assert asked == [1]
+
+
+def test_no_paper_reader_on_this_runtime_asks_no_jail(monkeypatch):
+    """A configuration with no unit reading papers on claude-agent-sdk (the worker on it, the
+    librarian on our loop) needs no ``pdftoppm``: the check passes without asking the jail."""
+    from auto_research.units.runtimes import claude_agent_sdk as module
+    from tests.seats import seat, seated
+
+    monkeypatch.setattr(module, "_pager_in_jail", lambda: pytest.fail("the jail was asked"))
+    with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk"),
+                librarian_io=seat("anthropic", "claude-sonnet-5")):
+        module.check_pdf_pager()
+
+
+def test_the_check_is_registered_with_the_launch():
+    from auto_research.preflight import build_default_preflight
+
+    names = build_default_preflight().names()
+    assert "pdf_pager" in names and names.index("pdf_pager") > names.index("os_jail_available")
+
+
+@pytest.mark.slow
+def test_the_real_jail_finds_pdftoppm_exactly_when_the_host_has_it():
+    """Through the real jail (an agent jail mounting the host's ``/usr``): ``pdftoppm`` resolves in
+    it exactly when the host ships it, and the check refuses a paper reader on this runtime when it
+    does not."""
+    import shutil
+
+    from auto_research.units.runtimes import claude_agent_sdk as module
+    from tests.seats import seat, seated
+
+    on_host = shutil.which("pdftoppm", path="/usr/local/bin:/usr/bin:/bin") is not None
+    assert module._pager_in_jail() is on_host
+    with seated(librarian_io=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
+        if on_host:
+            module.check_pdf_pager()
+        else:
+            with pytest.raises(RuntimeError, match="poppler-utils"):
+                module.check_pdf_pager()

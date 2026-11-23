@@ -42,7 +42,8 @@ def _no_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class FakeResponses:
     """``POST /v1/responses`` answered from ``script``, one entry per request: a list of output
-    items (or ``{"items": [...], "usage": False}``, a response that reports no usage), or a callable
+    items (or ``{"items": [...], "usage": False}``, a response that reports no usage, or
+    ``{"items": [...], "usage": <int>}``, one whose prompt took that many input tokens), or a callable
     of the request body returning one. ``hold``: an event the stream waits on
     before its completion (a request still streaming). Each request body is kept (``requests``)."""
 
@@ -80,6 +81,8 @@ class FakeResponses:
                                            "type": "invalid_request_error"}}, status_code=step)
         items = step(body) if callable(step) else step
         usage = not (isinstance(items, dict) and items.get("usage") is False)
+        prompt = items.get("usage") if isinstance(items, dict) and isinstance(items.get("usage"), int) \
+            and not isinstance(items.get("usage"), bool) else 120
         items = items["items"] if isinstance(items, dict) else items
         rid = f"resp_{next(self._ids)}"
         hold = self.holds.get(index)
@@ -99,8 +102,8 @@ class FakeResponses:
                 yield event({"type": "response.completed", "response": {"id": rid}})
                 return
             yield event({"type": "response.completed", "response": {"id": rid, "usage": {
-                "input_tokens": 120, "input_tokens_details": {"cached_tokens": 20},
-                "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 3}, "total_tokens": 129}}})
+                "input_tokens": prompt, "input_tokens_details": {"cached_tokens": 20},
+                "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 3}, "total_tokens": prompt + 9}}})
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 
@@ -117,9 +120,10 @@ def door_call(tool: str, arguments: dict, call_id: str) -> dict:
 
 
 def shell_call(command: str, call_id: str, **extra: Any) -> dict:
-    """Codex's shell (``shell_command``: one blocking command; the interactive shell is off)."""
-    return {"type": "function_call", "name": "shell_command",
-            "arguments": json.dumps({"command": command, **extra}), "call_id": call_id}
+    """Codex's shell (``exec_command``: unified exec as Codex ships it, a command still running past
+    its wait going on in the background)."""
+    return {"type": "function_call", "name": "exec_command",
+            "arguments": json.dumps({"cmd": command, **extra}), "call_id": call_id}
 
 
 def reasoning() -> dict:
@@ -189,9 +193,9 @@ def test_a_worker_files_on_codex_through_its_door(tmp_path):
     """Codex's shell call is a log (runtime_tool_call/result) run inside the unit's jail (this
     repository is absent there); the report and ``turn_end`` pass the door under the model's own
     call ids; the acceptance interrupts the Codex turn and files. The request Codex sends carries our
-    prompt, our door's tools minus the basic ones it replaces, its shell, edit and web search, one call
-    per request, and nothing it was told to drop. Codex waits on a door call longer than the
-    longest call the configuration allows."""
+    prompt, our door's tools minus the basic ones it replaces, its one-shot shell, its MCP resource
+    tools and web search, and no other tool (the exact set: a tool a new Codex adds by default fails
+    here). Codex waits on a door call longer than the longest call the configuration allows."""
     from auto_research.env import coder_wait_limits_s
     from auto_research.units.runtimes import BASIC_TOOLS
 
@@ -244,22 +248,32 @@ def test_a_worker_files_on_codex_through_its_door(tmp_path):
     names = text.split("ENV:")[1].split("HOME:")[0].split()
     assert "CODEX_HOME" in names and not {"AR_DOOR_TOKEN", "OPENAI_API_KEY"} & set(names)
     home = text.split("HOME:")[1]
-    assert "config.toml" in home and "auth.json" not in home and "plugins" not in home
+    inside_home = "/home/ar/.codex"  # the session's CODEX_HOME inside the jail (``agent_jail``), listed
+    assert f"{inside_home}:" in home and "auth.json" not in home and "plugins" not in home
     assert not _events(turn, "after_accept")
 
     first = requests[0]
     tools = {t.get("name"): t for t in first["tools"]}
     served = {t["name"] for t in tools["mcp__guard"]["tools"]}
     assert {write, end} <= served and not served & BASIC_TOOLS
-    assert "shell_command" in tools and any(t["type"] == "web_search" for t in first["tools"])
-    assert not {"exec_command", "write_stdin", "apply_patch", "request_user_input", "view_image",
-                "update_plan", "tool_search", "create_goal", "spawn_agent"} & set(tools)
-    assert first["parallel_tool_calls"] is False
+    # Codex 0.171: the shell is unified exec as shipped (``exec_command`` + ``write_stdin``, ruling
+    # S2); nothing else beyond the door, the MCP resource tools and the hosted web search.
+    assert sorted((t["type"], t.get("name")) for t in first["tools"]) == sorted([
+        ("function", "exec_command"), ("function", "write_stdin"), ("function", "list_mcp_resources"),
+        ("function", "list_mcp_resource_templates"), ("function", "read_mcp_resource"),
+        ("namespace", "mcp__guard"), ("web_search", None)])
+    # Codex 0.148+ sends parallel calls on unless the model uses Responses Lite (bundled OpenAI
+    # models only; the catalog rewrite turns it off for direct tools); a
+    # response's calls form one Request (``rawResponse/completed``).
+    assert first["parallel_tool_calls"] is True
+    # Codex 0.162+ sends the base instructions as the first developer message, not ``instructions``.
+    developer = [json.dumps(i["content"]) for i in first["input"] if i.get("role") == "developer"]
     prompt = (REPO / "prompts" / "analyst_worker.md").read_text().strip().splitlines()[0]
-    assert prompt in first["instructions"] and "You are Codex" not in first["instructions"]
+    assert json.dumps(prompt)[1:-1] in developer[0] and not any("You are Codex" in d for d in developer)
+    assert "instructions" not in first
     # Ruling (b): the runtime's tool-name note sits in our prompt (``baseInstructions``).
     note = (REPO / "prompts" / "runtime_openai-codex.md").read_text().strip().splitlines()[2]
-    assert note in first["instructions"]
+    assert json.dumps(note)[1:-1] in developer[0]
     assert first["reasoning"]["effort"] == "low"
     assert not any("environment_context" in json.dumps(item) for item in first["input"])
 
@@ -353,6 +367,152 @@ def test_a_stop_while_codex_runs_its_shell_leaves_no_shell_running(tmp_path):
 
 
 @pytest.mark.slow
+def test_a_shell_command_after_turn_end_in_its_response_never_runs(tmp_path):
+    """Review LV2 item 4: one response holds ``turn_end`` then a shell command. Codex has no
+    pre-tool hook, so the door holds the accepted ``turn_end``'s result until the turn's interrupt
+    is sent: the command never starts (it ran when it raced the interrupt)."""
+    write, _, end = report_tools("worker")
+    script = [[door_call(write, {"content": report_content("worker")}, "call_w")],
+              [door_call(end, {"summary": "filed"}, "call_e"),
+               shell_call("touch /home/ar/marker_started; echo RAN-AFTER-ACCEPT", "call_after")]]
+
+    async def body(run, fake, driver):
+        turn = await run.turn("worker", [])
+        await asyncio.sleep(2)
+        return turn, (_session(driver)._home / "marker_started").exists()
+
+    for _ in range(2):
+        turn, ran = asyncio.run(_turn_on_codex(tmp_path / f"r{_}", script, body))
+        assert turn.filed, turn.error
+        texts = [e["data"]["text"] for e in _events(turn, "runtime_tool_result")]
+        assert not ran and not any("RAN-AFTER-ACCEPT" in t for t in texts)
+
+
+@pytest.mark.slow
+def test_a_stream_dropped_after_a_door_call_frames_its_request_at_the_call(tmp_path):
+    """Review LV2 item 1: the provider's stream drops after a door call's item, so Codex sends no
+    end of that response and runs the call before it retries; the request is framed at the call
+    after ``RESPONSE_GRACE_S``, so the call runs and is counted at once instead of waiting out the
+    door's timeout (recorded)."""
+    from starlette.responses import StreamingResponse
+
+    from auto_research.units.runtimes.openai_codex import LATE_EVENT, RESPONSE_GRACE_S
+
+    class Dropping(FakeResponses):
+        async def _responses(self, request: Any) -> Any:
+            if self.requests:
+                return await super()._responses(request)
+            self.requests.append(await request.json())
+
+            async def stream():
+                def event(payload: dict) -> str:
+                    return f"event: {payload['type']}\ndata: {json.dumps(payload)}\n\n"
+
+                yield event({"type": "response.created", "response": {"id": "resp_drop"}})
+                item = {"id": "it_drop", **door_call("list_peers", {}, "call_lost")}
+                yield event({"type": "response.output_item.added", "output_index": 0, "item": item})
+                yield event({"type": "response.output_item.done", "output_index": 0, "item": item})
+                await asyncio.sleep(0.5)
+                raise RuntimeError("the connection dropped")
+
+            return StreamingResponse(stream(), media_type="text/event-stream")
+
+    async def go():
+        import time
+
+        fake = Dropping(filing())
+        url = await fake.start()
+        try:
+            async with open_run(tmp_path) as run:
+                driver = on_codex(run, url)
+                try:
+                    started = time.monotonic()
+                    turn = await asyncio.wait_for(run.turn("worker", []), 120)
+                    return turn, time.monotonic() - started
+                finally:
+                    await driver.close()
+        finally:
+            await fake.aclose()
+
+    turn, took = asyncio.run(go())
+    assert turn.filed, turn.error
+    assert [e["data"]["tool_call_id"] for e in _events(turn, "tool_call")] == ["call_lost", "call_write", "call_end"]
+    assert [e["data"]["iteration"] for e in _events(turn, "tool_call")] == [1, 2, 3]
+    assert _events(turn, LATE_EVENT) and took < RESPONSE_GRACE_S + 40
+
+
+@pytest.mark.slow
+def test_codexs_shell_commands_run_without_network_and_the_rest_works(tmp_path):
+    """LV2 ruling 4: the shell's commands have no network (Codex's seccomp filter under the session's
+    permission profile, no nested sandbox), while files are read and written as before, the door
+    files the report and the model is reached; a command asking for escalated permissions is refused
+    (approvals ``never``), never run unsandboxed."""
+    command = ("curl -sS -m 5 -o /dev/null https://example.com; echo curl_rc=$?; "
+               "python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", 9), 3)' 2>&1 | tail -1; "
+               "head -c 11 /etc/os-release; echo; echo hi > $HOME/probe_w && cat $HOME/probe_w && echo wrote")
+    script = [[shell_call(command, "call_net")],
+              [shell_call("curl -sS -m 5 https://example.com", "call_esc", sandbox_permissions="require_escalated",
+                          justification="the network")], *filing()]
+
+    async def body(run, fake, driver):
+        return await run.turn("worker", []), list(fake.requests)
+
+    turn, requests = asyncio.run(_turn_on_codex(tmp_path, script, body))
+    assert turn.filed, turn.error and len(requests) >= 4
+    results = {e["data"]["tool_call_id"]: e["data"]["text"] for e in _events(turn, "runtime_tool_result")}
+    text = results["call_net"]
+    assert "curl_rc=0" not in text and "Operation not permitted" in text
+    assert "PRETTY_NAME" in text and "hi\nwrote" in text
+    assert "reject" in results["call_esc"] and "<!doctype" not in results["call_esc"].lower()
+
+
+@pytest.mark.slow
+def test_background_shell_work_is_logged_counted_and_cleaned(tmp_path):
+    """Unified exec as shipped (ruling S2): a command running past its wait goes to the background;
+    ``write_stdin`` to its session is a runtime call of its own request (counted), its output a
+    runtime result; the background command's completion is a runtime result of its own (the whole
+    output, the exit code); a background command still running when the turn ends is ended
+    (``thread/backgroundTerminals/clean``)."""
+    import re
+
+    marker = f"sleep 302.{os.getpid() % 1000}"
+
+    def write(body: dict) -> list[dict]:
+        found = re.search(r"session ID (\d+)", json.dumps(body["input"]))
+        assert found, "the shell call did not go to the background"
+        return [{"type": "function_call", "name": "write_stdin", "call_id": "call_in", "arguments": json.dumps(
+            {"session_id": int(found.group(1)), "chars": "hi\n", "yield_time_ms": 3000})}]
+
+    # A terminal (``tty``), so the command waits for its input rather than reading end-of-file.
+    script = [[shell_call("echo started; read x; echo got$x", "call_bg", yield_time_ms=300, tty=True)], write,
+              [shell_call(f"{marker}; echo never", "call_left", yield_time_ms=300)], *filing()]
+
+    def running() -> bool:
+        return bool(subprocess.run(["pgrep", "-f", marker], capture_output=True).stdout.strip())
+
+    async def body(run, fake, driver):
+        turn = await run.turn("worker", [])
+        for _ in range(50):
+            if not running():
+                break
+            await asyncio.sleep(0.1)
+        return turn, running()
+
+    turn, left = asyncio.run(_turn_on_codex(tmp_path, script, body))
+    assert turn.filed, turn.error
+    calls = [(e["data"]["tool"], e["data"]["tool_call_id"]) for e in _events(turn, "runtime_tool_call")]
+    assert calls == [("commandExecution", "call_bg"), ("write_stdin", "call_in"), ("commandExecution", "call_left")]
+    assert [e["data"]["iteration"] for e in _events(turn, "runtime_tool_call")] == [1, 2, 3]
+    assert len(_events(turn, "model_turn")) == 5  # each shell request counted
+    results = {e["data"]["tool_call_id"]: e["data"]["text"] for e in _events(turn, "runtime_tool_result")}
+    assert "session ID" in results["call_bg"] and "started" in results["call_bg"]
+    assert "gothi" in results["call_in"]
+    done = results["call_bg:completed"]
+    assert "started" in done and "gothi" in done and "[exit code 0]" in done
+    assert not left, "a background command outlived the turn"
+
+
+@pytest.mark.slow
 def test_codexs_own_calls_are_logs_and_each_request_is_one(tmp_path):
     """Codex's own MCP resource tool (no setting removes it) and its shell are runtime calls, logged
     with their results and counted; text the model writes after a call in the same request adds no
@@ -377,8 +537,8 @@ def test_codexs_own_calls_are_logs_and_each_request_is_one(tmp_path):
 
 @pytest.mark.slow
 def test_a_provider_that_reports_no_usage_still_files_one_request_each(tmp_path):
-    """No usage in any response, so no usage update frames a request: each call's start does, and
-    the turn files with one ``model_turn`` per request."""
+    """No usage in any response: each response's end (``rawResponse/completed``) still frames its
+    request, with no usage, and the turn files with one ``model_turn`` per request."""
     script = [{"items": [shell_call("echo one", "call_sh")], "usage": False},
               *({"items": step, "usage": False} for step in filing())]
 
@@ -417,7 +577,8 @@ def _note(method: str, params: dict) -> Any:
 
     stamp = {"item/started": {"startedAtMs": 1}, "item/completed": {"completedAtMs": 1}}.get(method, {})
     note = CodexClient()._coerce_notification(method, {"threadId": "th", "turnId": "tu", **stamp, **params})
-    assert not isinstance(note.payload, UnknownNotification), (method, params)
+    # The raw-event notifications are untyped in the SDK, as the real reader hands them over.
+    assert method.startswith("rawResponse") or not isinstance(note.payload, UnknownNotification), (method, params)
     return note
 
 
@@ -475,9 +636,27 @@ def _mapped(notes: list[tuple[str, dict]], *, steer_after: int | None = None) ->
     return asyncio.run(go())
 
 
+def _raw(item: dict) -> tuple[str, dict]:
+    """One output item of the model response (``rawResponseItem/completed``)."""
+    return ("rawResponseItem/completed", {"item": item})
+
+
+def _said(text: str) -> dict:
+    return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
+
+
+def _done(usage: dict | None = None) -> tuple[str, dict]:
+    """The model response's end (``rawResponse/completed``), before its calls drain."""
+    return ("rawResponse/completed", {"responseId": "resp", **({"usage": usage} if usage else {})})
+
+
+_RESPONSE_USAGE = {"inputTokens": 10, "cachedInputTokens": 4, "outputTokens": 2, "reasoningOutputTokens": 1,
+                   "totalTokens": 12}
+
 _REQUEST = [("item/started", {"item": _user("hello", "u0")}), ("item/completed", {"item": _user("hello", "u0")}),
             ("item/started", {"item": _agent("", "a1")}), ("item/completed", {"item": _agent("hi", "a1")}),
-            ("thread/tokenUsage/updated", _USAGE)]
+            _raw(_said("hi")), _done(_RESPONSE_USAGE), ("thread/tokenUsage/updated", _USAGE)]
+_LAST = len(_REQUEST) - 1
 
 
 def test_e13_a_steer_codex_recorded_after_the_last_request_is_never_sampled():
@@ -488,7 +667,7 @@ def test_e13_a_steer_codex_recorded_after_the_last_request_is_never_sampled():
     notes = [*_REQUEST, ("item/started", {"item": _user("the late note", "u1")}),
              ("item/completed", {"item": _user("the late note", "u1")}),
              ("turn/completed", _turn_completed("completed"))]
-    events, kept = _mapped(notes, steer_after=4)
+    events, kept = _mapped(notes, steer_after=_LAST)
     assert [type(e) for e in events] == [Request, Stopped]
     assert events[0].response.content == "hi" and not any(isinstance(e, TextSampled) for e in events)
     assert kept
@@ -501,8 +680,9 @@ def test_a_steer_codex_recorded_before_a_request_is_sampled_by_it():
     notes = [*_REQUEST, ("item/started", {"item": _user("the late note", "u1")}),
              ("item/completed", {"item": _user("the late note", "u1")}),
              ("item/started", {"item": _agent("", "a2")}), ("item/completed", {"item": _agent("noted", "a2")}),
-             ("thread/tokenUsage/updated", _USAGE), ("turn/completed", _turn_completed("completed"))]
-    events, _ = _mapped(notes, steer_after=4)
+             _raw(_said("noted")), _done(), ("thread/tokenUsage/updated", _USAGE),
+             ("turn/completed", _turn_completed("completed"))]
+    events, _ = _mapped(notes, steer_after=_LAST)
     assert [type(e) for e in events] == [Request, TextSampled, Request, Stopped]
     assert events[1].token == "steer1" and events[2].response.content == "noted"
 
@@ -538,12 +718,18 @@ def test_a_steer_codex_never_recorded_before_an_interrupt_is_not_claimed_kept():
     """The interrupted turn's notifications hold no item of the steer: Codex dropped it."""
     from auto_research.harness.runtime import Request, Stopped
 
-    events, kept = _mapped([*_REQUEST, ("turn/completed", _turn_completed("interrupted"))], steer_after=4)
+    events, kept = _mapped([*_REQUEST, ("turn/completed", _turn_completed("interrupted"))], steer_after=_LAST)
     assert [type(e) for e in events] == [Request, Stopped] and events[1].interrupted
     assert not kept
 
 
 # ── quick: the door's gate, a turn's end, the opening's media (row AO review) ───────────────
+
+
+def _door_item(call_id: str, tool: str, arguments: dict | None = None) -> dict:
+    """A door call as its response item carries it (the model's call)."""
+    return {"type": "function_call", "namespace": "mcp__guard", "name": tool,
+            "arguments": json.dumps(arguments or {}), "call_id": call_id}
 
 
 def _mcp(ident: str, tool: str, arguments: dict) -> dict:
@@ -620,6 +806,8 @@ def test_a_call_started_in_an_ended_turn_is_no_later_turns_call():
     async def go():
         runtime = _gated(_Codex())
         await runtime._on_note(_note("item/started", {"item": _mcp("old_id", "wait_for_reply", {})}))
+        await runtime._on_note(_note(*_raw(_door_item("old_id", "wait_for_reply"))))
+        await runtime._on_note(_note(*_done()))
         await runtime.next_event()
         waiting = asyncio.ensure_future(runtime.next_event())
         await asyncio.sleep(0)
@@ -629,8 +817,12 @@ def test_a_call_started_in_an_ended_turn_is_no_later_turns_call():
         call = asyncio.ensure_future(runtime._gate.call("wait_for_reply", {}))
         await asyncio.sleep(0.05)
         await runtime._on_note(_note("item/started", {"item": _mcp("new_id", "wait_for_reply", {})}))
+        await runtime._on_note(_note(*_raw(_door_item("new_id", "wait_for_reply"))))
         await asyncio.sleep(0.05)
-        before = call.done()
+        before = call.done()  # its response has not ended: no Request holds it yet
+        await runtime._on_note(_note(*_done()))
+        await asyncio.sleep(0.05)
+        before = before or call.done()
         reading = asyncio.ensure_future(runtime.next_event())  # the driver reads the request...
         await reading
         asyncio.ensure_future(runtime.next_event())  # ...and comes back for the next event
@@ -669,20 +861,54 @@ def test_an_interrupted_turn_still_stops_when_its_shells_cannot_be_cleaned():
     assert not any(isinstance(e, Failed) for e in events)
 
 
-def test_text_after_a_call_in_its_request_adds_no_request():
-    from auto_research.harness.runtime import Request
+def test_a_responses_text_and_calls_are_one_request():
+    """A model response's text, its shell call and its door calls (Codex 0.148+ sends parallel calls
+    on) are one ``Request``, emitted at the response's end with its usage; the shell's result that
+    completed while the response still streamed comes after it; no door call runs before the driver
+    has read that ``Request``, then each runs under its own id."""
+    from auto_research.harness.runtime import Request, ToolResult
+
+    command = {"type": "commandExecution", "id": "c1", "command": "ls", "commandActions": [], "cwd": "/",
+               "status": "inProgress"}
 
     async def go():
         runtime = _gated(_Codex())
-        await runtime._on_note(_note("item/started", {"item": {
-            "type": "commandExecution", "id": "c1", "command": "ls", "commandActions": [], "cwd": "/",
-            "status": "inProgress"}}))
-        await runtime._on_note(_note("item/started", {"item": _agent("", "a1")}))
-        await runtime._on_note(_note("item/completed", {"item": _agent("after the call", "a1")}))
+        await runtime._on_note(_note(*_raw(shell_call("ls", "c1"))))
+        await runtime._on_note(_note("item/started", {"item": command}))
+        await runtime._on_note(_note("item/completed", {"item": {
+            **command, "status": "completed", "aggregatedOutput": "a b", "exitCode": 0}}))
+        await runtime._on_note(_note(*_raw({"type": "function_call_output", "call_id": "c1",
+                                             "output": "Process exited with code 0\nOutput:\na b"})))
+        calls = [asyncio.ensure_future(runtime._gate.call("list_peers", {})),
+                 asyncio.ensure_future(runtime._gate.call("view_receipt", {"handle": "x"}))]
+        await runtime._on_note(_note("item/started", {"item": _mcp("d1", "list_peers", {})}))
+        await runtime._on_note(_note("item/started", {"item": _mcp("d2", "view_receipt", {"handle": "x"})}))
+        for item in (_door_item("d1", "list_peers"), _door_item("d2", "view_receipt", {"handle": "x"}),
+                     _said("after the calls")):
+            await runtime._on_note(_note(*_raw(item)))
+        await asyncio.sleep(0.05)
+        early = [c.done() for c in calls]
+        await runtime._on_note(_note(*_done(_RESPONSE_USAGE)))
         await runtime._on_note(_note("thread/tokenUsage/updated", _USAGE))
-        return _drain(runtime)
+        await asyncio.sleep(0.05)
+        before_read = [c.done() for c in calls]
+        events = [await runtime.next_event(), await runtime.next_event()]
+        asyncio.ensure_future(runtime.next_event())  # the driver comes back for the next event
+        await asyncio.wait_for(asyncio.gather(*calls), 1)
+        return early, before_read, events, runtime.spec.door.calls
 
-    assert sum(isinstance(e, Request) for e in asyncio.run(go())) == 1
+    early, before_read, events, door = asyncio.run(go())
+    assert not any(early) and not any(before_read)
+    request, result = events
+    assert isinstance(request, Request) and isinstance(result, ToolResult) and result.call_id == "c1"
+    assert result.text.endswith("a b")  # the output the model read
+    assert [(c.id, c.name) for c in request.response.tool_calls] == [
+        ("c1", "commandExecution"), ("d1", "list_peers"), ("d2", "view_receipt")]
+    assert request.response.tool_calls[0].arguments == {"command": "ls"}
+    assert request.response.content == "after the calls"
+    usage = request.response.usage
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.output_tokens) == (6, 4, 2)
+    assert sorted(door) == [("list_peers", "d1"), ("view_receipt", "d2")]
 
 
 def test_the_earlier_conversations_media_go_with_the_opening_message(tmp_path):
@@ -741,7 +967,7 @@ def test_a_unit_on_codex_reads_its_tool_name_note_after_the_conventions():
     with seated(analyst_worker=seat("openai", _gpt_worker_model(), harness="openai-codex")):
         prompt = AnalystWorkerAgent().prompt
     assert prompt.index(conventions) < prompt.index(note)
-    assert "`shell_command`" in note and "`guard`" in note and "apply_patch" not in note
+    assert "`exec_command`" in note and "`guard`" in note and "apply_patch" not in note
 
 
 def test_the_codex_gate_lists_the_librarians_own_web_fetch():

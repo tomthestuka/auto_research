@@ -20,7 +20,9 @@ librarian concluded is recorded beside the run, never asserted. The local-litera
 
 The monitor ledger, the report and a summary land under ``logs/dev/librarian/<timestamp>/`` before
 any assertion runs, so a failure leaves its evidence; the summary names the run folder and the
-ledger folder (report JSONL, receipt store) in the configured runtime dir. The knowledge base is a
+ledger folder (report JSONL, receipt store) in the configured runtime dir.
+``AUTO_RESEARCH_HARNESS=<package>`` runs the seat on another agent runtime (``tests/live_harness.py``;
+on ``openai-codex`` set ``AUTO_RESEARCH_HARNESS_SEAT=analyst_worker`` to borrow an OpenAI member). The knowledge base is a
 private SQLite file in that ``logs/dev`` folder: a test never writes the human's knowledge base.
 """
 
@@ -56,6 +58,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
     from auto_research.sources.downloads import papers_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from tests.live_harness import harnessed
 
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     folder = Path("logs") / "dev" / "librarian" / stamp
@@ -73,10 +76,15 @@ def test_live_librarian_researches_and_files_a_bound_report():
         create_run_workspace(monitor.run_id, ["librarian_io"])
         attach_librarian_runtime(agent, run_id=monitor.run_id, run_control=control)
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-        report = await agent.research(ResearchRequest(question=QUESTION))
+        try:
+            report = await agent.research(ResearchRequest(question=QUESTION))
+        finally:
+            await agent.driver.close()  # its runtime session, on an SDK runtime
         return agent, report, meter, monitor.run_id, storage
 
-    agent, report, meter, run_id, storage = asyncio.run(run())
+    # `AUTO_RESEARCH_HARNESS=<package>` runs the seat on another agent runtime (`tests.live_harness`).
+    with harnessed("librarian_io"):
+        agent, report, meter, run_id, storage = asyncio.run(run())
 
     # Evidence first: what the librarian said, what it read, what it cost.
     (folder / "report.json").write_text(report.model_dump_json(indent=2), encoding="utf-8")
@@ -85,6 +93,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
             [
                 f"# Librarian live run {stamp}",
                 f"- model: {getattr(getattr(agent.model, 'config', None), 'model', '?')}",
+                f"- runtime: {getattr(getattr(agent.model, 'config', None), 'runtime', '?')}",
                 f"- run dir: {run_dir(run_id)}",
                 f"- ledger dir (report JSONL, receipt store): {ledger_dir(run_id)}",
                 f"- cost: ${meter.total_usd:.2f}",

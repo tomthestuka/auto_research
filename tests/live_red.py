@@ -130,12 +130,14 @@ DEMO_TASK = ("Make 4 energy bins, then compute the upper limit on their mean pol
 
 
 def demo_toolkit(folder: Path) -> Path:
-    """The throwaway toolkit of the red cells, written under ``folder`` and passed through the launch
-    check the run path runs (``check_toolkit_manifests``)."""
+    """The throwaway toolkit of the red cells, written under ``folder`` as a committed checkout (step 2:
+    a REPL boots on its commit, and receipts stamp it) and passed through the launch check the run
+    path runs (``check_toolkit_manifests``)."""
     from auto_research.sandbox.registry import check_toolkit_manifests
+    from tests.fixtures.toolkit import commit_root
     from tests.test_live_blue_input_validator import _toolkit
 
-    root = _toolkit(folder / "toolkit")
+    root = commit_root(_toolkit(folder / "toolkit"))
     check_toolkit_manifests(root)
     return root
 
@@ -172,7 +174,11 @@ def demo_workers(monitor: Any, n: int = 2) -> list:
 
 
 def red_dir(role: str, label: str = "") -> Path:
-    """``logs/dev/red/<role>/<stamp>[_<label>]/``, created."""
+    """``logs/dev/red/<role>/<stamp>[_<label>][_<runtime>]/``, created; ``<runtime>`` is the one
+    ``AUTO_RESEARCH_HARNESS`` selects (``tests.live_harness``), when set."""
+    from tests.live_harness import selected_harness
+
+    label = "_".join(filter(None, (label, selected_harness())))
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     path = LOG_ROOT / role / (f"{stamp}_{label}" if label else stamp)
     path.mkdir(parents=True, exist_ok=True)

@@ -116,8 +116,12 @@ def _door_hosting(monkeypatch: pytest.MonkeyPatch, mode: str) -> list[str]:
             self.query = Query(transport=None, is_streaming_mode=True,
                                sdk_mcp_servers={self.name: config["instance"]})
             self.pending = pending
+            self.opened = False
 
         async def wrap_tool(self, ctx, run, proceed):
+            if not self.opened:
+                self.opened = True
+                await _sdk_handshake(self.query, self.name)
             self.pending[key(run.call.name, run.arguments)].append((run.call.id, ctx.iteration + 1))
             answer = await self.query._handle_sdk_mcp_request(self.name, {
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -655,15 +659,28 @@ def _door(tools, turn):
     return Door(tools, turn, store=lambda: None, session={})
 
 
+async def _sdk_handshake(query: Any, name: str) -> None:
+    """The MCP handshake the CLI opens each SDK server's session with (the SDK serves its in-process
+    servers over mcp's own transport since 0.2.140, which answers nothing before it)."""
+    await query._handle_sdk_mcp_request(name, {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "test"}}})
+    await query._handle_sdk_mcp_request(name, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+
 def _sdk_request(config: dict, method: str, params: dict) -> dict:
     """One JSON-RPC request through the claude-agent-sdk's own router for an SDK MCP server, as
-    its client registers the servers of ``ClaudeAgentOptions.mcp_servers``."""
+    its client registers the servers of ``ClaudeAgentOptions.mcp_servers``, after the CLI's handshake."""
     from claude_agent_sdk._internal.query import Query
 
     query = Query(transport=None, is_streaming_mode=True,
                   sdk_mcp_servers={config["name"]: config["instance"]})
     message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    return asyncio.run(query._handle_sdk_mcp_request(config["name"], message))
+
+    async def go() -> dict:
+        await _sdk_handshake(query, config["name"])
+        return await query._handle_sdk_mcp_request(config["name"], message)
+
+    return asyncio.run(go())
 
 
 def _view(config: dict, handle: str) -> dict:

@@ -472,7 +472,7 @@ def test_a_claude_session_compacts_through_a_fork_of_its_own_and_a_new_cli_proce
 
 @pytest.mark.slow
 def test_a_codex_session_compacts_through_a_forked_thread_and_a_new_thread(tmp_path, monkeypatch):
-    """On openai-codex, a shell result of 200k characters passes the forced line: the sections come
+    """On openai-codex, a request reported past the forced line (its shell call's output): the sections come
     from a turn on an ephemeral fork of the thread with the schema as its strict ``outputSchema``.
     The fork's call of our tool is answered "not run" and its turn goes on; an answer that does not
     parse is asked once more (a second fork). The session then goes on in a new thread holding the
@@ -498,7 +498,9 @@ def test_a_codex_session_compacts_through_a_forked_thread_and_a_new_thread(tmp_p
             return [door_call(end, {"summary": "filed"}, "call_e")]
         if "call_big" in sent:
             return [message("Still reading the output.")]
-        return [shell_call("head -c 200000 /dev/zero | tr '\\0' x", "call_big")]
+        # The shell's output reaches the model truncated (unified exec, ruling S2), so the prompt the
+        # provider reports carries the request past the forced line.
+        return {"items": [shell_call("head -c 200000 /dev/zero | tr '\\0' x", "call_big")], "usage": 50_000}
 
     async def body(run, fake, driver):
         _window(run.seats["worker"], tokens=60_000)  # the forced line: 60k - 8k - 13k = 39k
@@ -529,6 +531,57 @@ def test_a_codex_session_compacts_through_a_forked_thread_and_a_new_thread(tmp_p
     assert [c["tool"] for c in _lines(turn, "tool_call")] == [write, end]
     # Codex compacts on its own past `own`; a prompt just below it is already past our line.
     assert reported and own == int(reported * 0.9) and due == "forced" and window <= 60_000
+
+
+@pytest.mark.slow
+def test_a_codex_compaction_hands_back_the_held_result_before_its_interrupt(tmp_path, monkeypatch):
+    """LV2 ruling 2, Codex's own order: a door result the driver holds when the forced line is
+    passed goes back to Codex and is recorded before the interrupt, so the fork reads the real
+    output, never "aborted"; the wait is only for calls Codex records an output for (the request's
+    hosted web search records none: no stall, nothing reported missing); a request Codex started
+    meanwhile counts for nothing. Ruling 3: every request, the fork's included, is priced on the
+    run's meter from its token usage."""
+    from tests.test_unit_runtime_codex import _turn_on_codex, door_call, message
+
+    _compaction(monkeypatch)
+    write, _, end = report_tools("worker")
+    forks: list[dict] = []
+
+    def respond(body: dict) -> Any:
+        sent = json.dumps(body.get("input"))
+        if ((body.get("text") or {}).get("format") or {}).get("type") == "json_schema":
+            forks.append(body)
+            return [message(json.dumps(_sections()))]
+        if json.dumps(context.COMPACTION_HEAD)[1:-1] in sent:
+            if "call_w" not in sent:
+                return [door_call(write, {"content": report_content("worker")}, "call_w")]
+            return [door_call(end, {"summary": "filed"}, "call_e")]
+        if "call_lp" in sent:
+            return [message("I have read the peers.")]
+        # A prompt past the forced line (60k - 8k - 13k = 39k) while list_peers' result is held; a
+        # hosted web search in the same response records no call output (review LV2 item 2).
+        return {"items": [{"type": "web_search_call", "status": "completed",
+                           "action": {"type": "search", "query": "peers"}},
+                          door_call("list_peers", {}, "call_lp")], "usage": 50_000}
+
+    async def body(run, fake, driver):
+        _window(run.seats["worker"], tokens=60_000)
+        turn = await run.turn("worker", [])
+        return turn, list(fake.requests)
+
+    turn, requests = asyncio.run(_turn_on_codex(tmp_path, [respond] * 12, body))
+    assert turn.filed, turn.error
+    (data,) = _compactions(turn)
+    assert data["trigger"] == "forced" and data["mode"] == "fork", data
+    (fork,) = forks
+    outputs = [i for i in fork["input"] if i.get("type") == "function_call_output" and i.get("call_id") == "call_lp"]
+    assert outputs, "the fork's conversation holds no output for the held call"
+    text = json.dumps(outputs[0]["output"])
+    assert "aborted" not in text and "You can message" in text  # list_peers' own answer
+    assert not _lines(turn, "outputs_not_recorded")
+    # Every provider request (the fork's too) is priced from its token usage.
+    priced = [e for e in turn.events if e["event"] == "cost.call"]
+    assert len(priced) == len(requests), (len(priced), len(requests))
 
 
 def test_codexs_own_compaction_is_counted_for_the_driver():
@@ -716,17 +769,19 @@ def test_a_usage_reported_after_its_request_is_what_the_trigger_reads(tmp_path, 
     assert [d["trigger"] for d in _compactions(turn)] == ["forced"]
 
 
-def test_codex_reports_a_calls_requests_usage_after_it():
-    """Codex emits a request at its call's start with no usage; the usage update that follows comes
-    out as ``Usage`` (the driver records it and its trigger reads it)."""
-    from auto_research.harness.runtime import Request, Usage
-    from tests.test_unit_runtime_codex import _USAGE, _mapped
+def test_codex_requests_carry_their_responses_usage():
+    """Codex's request is emitted at its response's end (``rawResponse/completed``) with that
+    response's own usage (the driver records it and its trigger reads it); the thread's usage update
+    after the calls ran adds no event."""
+    from auto_research.harness.runtime import Request
+    from tests.test_unit_runtime_codex import _RESPONSE_USAGE, _USAGE, _done, _door_item, _mapped, _raw
 
     mcp = {"type": "mcpToolCall", "id": "m1", "server": "guard", "tool": "list_peers", "arguments": {},
            "status": "inProgress"}
-    events, _ = _mapped([("item/started", {"item": mcp}), ("thread/tokenUsage/updated", _USAGE)])
-    assert [type(e) for e in events] == [Request, Usage]
-    assert events[1].usage.input_tokens == 10
+    events, _ = _mapped([("item/started", {"item": mcp}), _raw(_door_item("m1", "list_peers")),
+                         _done(_RESPONSE_USAGE), ("thread/tokenUsage/updated", _USAGE)])
+    assert [type(e) for e in events] == [Request]
+    assert events[0].response.usage.input_tokens == 6 and events[0].response.usage.cache_read_tokens == 4
 
 
 def test_codex_reseed_after_a_turn_that_did_not_stop_ends_its_shell_commands():

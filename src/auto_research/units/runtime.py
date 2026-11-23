@@ -140,6 +140,9 @@ class SessionDoor:
     def __init__(self) -> None:
         self._door: Any = None
         self._driven: Any = None
+        #: The runtime hands a result's document to its agent as the file itself (claude-agent-sdk,
+        #: ``SessionDriver.loop``): no parse, and the agent's own read of it is what is counted.
+        self.native_documents = False
 
     def bind(self, door: Any, driven: Any) -> None:
         self._door, self._driven = door, driven
@@ -187,16 +190,31 @@ class SessionDoor:
         # a first parse is a long Docling run (~40 s), so it runs here, before the result is handed
         # to the turn and held: the transport then reads the parse cache, and no wait of the turn
         # (a compaction's stop, row CX) is spent on it.
-        if outcome.documents:
+        if outcome.documents and not self.native_documents:
             from auto_research.models.providers._doc_parse import parse_document
 
             for document in outcome.documents:
                 await asyncio.to_thread(parse_document, document)
         # The output's receipt rides its shadow result, as our loop's does, so a compaction's stub
         # names it.
-        driven.door_result(used, name, outcome,
+        # A document the transport hands as the file reaches the shadow result only where the agent
+        # reads it (the runtime's own read, ``ToolResult.documents``), never here.
+        shadow = dataclasses.replace(outcome, documents=[]) if self.native_documents else outcome
+        driven.door_result(used, name, shadow,
                            receipt=result_receipt(door.store(), outcome.receipt_call_id))
         driven.poke()
+        accepted = driven.accepted()
+        if accepted is not None and accepted[0] == name and \
+                getattr(driven.runtime, "pre_tool_hook", True) is False:
+            # A runtime with no pre-tool hook (Codex) would start a call the model put after
+            # ``turn_end`` in the same response as soon as this result is back: it goes back only
+            # once the turn's interrupt is out (bounded: a turn that never sends one has ended).
+            from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
+
+            try:
+                await asyncio.wait_for(driven.interrupt_sent(), INTERRUPT_TIMEOUT_S)
+            except TimeoutError:
+                pass
         # The result that answered the request's last call waits for the caps check it made due:
         # a spent window ends the turn, the runtime interrupted, before the runtime samples again.
         await driven.result_held()
@@ -306,6 +324,9 @@ class SessionDriver:
             # it orders before each call (``Door.call_ids``); and ``omit``, our tools its own basic
             # tools replace (ruling R6, ``units.runtimes.BASIC_TOOLS``), which the door does not serve.
             door.call_ids = getattr(runtime, "call_ids", None)
+            # A runtime handing a paper to its agent as the file itself (claude-agent-sdk) needs no
+            # parse of it (``SessionDoor.call``).
+            proxy.native_documents = bool(getattr(runtime, "native_documents", False))
             # Only what the unit holds as a basic tool, by its tool sets (``units.runtimes.basic_tools``:
             # the librarian's literature ``web_fetch`` stays ours).
             door.omit = frozenset(getattr(runtime, "omit", ())) & basic_tools(unit.definition)

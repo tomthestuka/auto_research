@@ -90,6 +90,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `sandbox.jail.check_os_jail_available` (this host runs the bwrap jail; every runtime process runs
   inside it, so a host that cannot is refused with the reason, D25) and
   `sandbox.jail.check_os_jail_harness` (the author harness's CLI is reachable inside it),
+  `units.runtimes.claude_agent_sdk.check_pdf_pager` (`pdf_pager`: a unit reading papers on
+  claude-agent-sdk finds the host's `pdftoppm`, from `poppler-utils`, inside its agent jail),
   `toolkit_contract.check_toolkit_contract` (the `toolkits:` block validates, each root is a
   directory holding the template package and a `README.md` at its root and in every package, the
   domain briefing the roles read — every runtime path hint derives from the contract — and no two
@@ -348,3 +350,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 3 L1g-a (review): `check_private_variables` loops over the toolkits;
   `toolkit_contract.shared_folders` public (the gate's `structural.toolkits_apart` reads it).
 - 2026-11-22 — L1g-b review: `bind_pipeline(shared=)` refuses another target while another run holds the contract.
+- 2026-11-23 — Preflight `pdf_pager` (row AC; user ruling: the host's `poppler-utils`): refused when a unit
+  holding `read_paper` on claude-agent-sdk finds no `pdftoppm` inside an agent jail.

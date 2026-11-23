@@ -247,7 +247,10 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   own `definitions`; also what `ContextTooLarge` and the accounting read). A compaction the
   runtime made on its own (`own_compactions` grew; Codex's `contextCompaction`) is recorded
   (`runtime_compaction`) and ours follows at once (trigger `runtime_compaction`), so C4 is restated
-  word for word. When one is due, the runtime is interrupted and read to its `Stopped` within
+  word for word. When one is due and the runtime has `settle` (Codex), the counted request's held
+  results are handed back first and `settle(call_ids)` awaited, so the runtime records them before
+  the interrupt (LV2 ruling 2: an interrupt records a held call as aborted); then the runtime is
+  interrupted and read to its `Stopped` within
   `INTERRUPT_TIMEOUT_S` (`_to_stop`: a request it made meanwhile counts for nothing and is recorded
   with its text and calls, `compaction_dropped`, its own tools' calls as `runtime_tool_call`; the
   door refuses every call while `compacting`, each refusal a `compaction_refused` line; the stop
@@ -491,7 +494,9 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   transport failure or past `FORK_TIMEOUT_S`), `async reseed(history)` (the idle session restarted on a fresh
   conversation holding `history` before the next `send`; `requests` keeps counting), `async
   close()` (idempotent); optional `compacts_at: int | None` (where the runtime compacts on its own),
-  `own_compactions: int` (compactions it made on its own), `definitions` (its own tools').
+  `own_compactions: int` (compactions it made on its own), `definitions` (its own tools'), `async
+  settle(call_ids)` (wait until the runtime recorded these calls' results, before a compaction's
+  interrupt; bounded by the runtime).
   `FORK_TIMEOUT_S` (600).
 - Events (frozen): `Usage(usage)` (the latest `Request`'s usage reported after it: Codex's request
   at its call's start), `Request(response)`, `ToolResult(call_id, name, text, is_error=False,
@@ -651,3 +656,9 @@ the body (fault routing and the cancel rule, compaction).
   record); `Usage` (a request's usage reported after it: recorded as `request_usage`, the prompt
   size the trigger reads with the conversation as it stood); `after_accept` carries each call's
   arguments and the request's text (`_calls_of`, shared with `compaction_dropped`).
+- 2026-11-22 — LV2 ruling 2 (subagent up): `DrivenTurn._compact` hands back the counted request's
+  held results and awaits the runtime's optional `settle(call_ids)` before its interrupt (Codex).
+- 2026-11-22 — LV2 review (subagent up): `DrivenTurn.interrupt_sent()` (resolved once the turn sent
+  its interrupt, or has none to send, or ended); `compaction_dropped` and `after_accept` lines say the
+  door ran none of the request's calls and the runtime's own may have run, each logged
+  (`_runtime_calls`; its results as they arrive).

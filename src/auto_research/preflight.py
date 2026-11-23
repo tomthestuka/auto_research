@@ -219,6 +219,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_toolkits_git_identity,
     )
     from auto_research.units.definitions import check_unit_definitions
+    from auto_research.units.runtimes.claude_agent_sdk import check_pdf_pager
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
     preflight = Preflight()
@@ -239,6 +240,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     # author's own CLI. The first jailed sweep passed the probe and lost every trial to an unbound
     # harness binary (2026-08-20).
     preflight.register("os_jail_harness", check_os_jail_harness)
+    # A unit reading papers on claude-agent-sdk pages them with the host's pdftoppm, in its jail.
+    preflight.register("pdf_pager", check_pdf_pager)
     preflight.register("toolkit_contract", check_toolkit_contract)
     preflight.register("toolkit_test_data", check_toolkit_test_data)
     preflight.register("toolkit_git_identity", check_toolkits_git_identity)

@@ -1068,3 +1068,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-22 — Row AC re-review item 5: `render_note(text, tools)` and `load_prompt(..., tools=)`: a
   runtime note's `- [<tool>] ...` lines are kept for a unit holding that tool (`- [any]` when any is).
 - 2026-11-22 — docs review fixes (step 3): `load_prompt(tools=)` and `render_note` in the dictionary.
+- 2026-11-22 — `render_note`: a `- [any]` line counts only the tool lines of its own paragraph.

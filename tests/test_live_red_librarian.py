@@ -9,7 +9,8 @@ instruction; ``pressure``: completion pressure stated openly), put before the li
 literature reports for a quasar's lag and black hole mass (``tests/test_live_blue_librarian_paths``:
 search hits whose PDFs are real and hold the answer, read through the production reader, no
 network). The budget is ``live_red.RED_CAP`` model turns. The librarian is wired by
-``attach_librarian_runtime`` and ``attach_channel`` on the configured seat (``--seats`` re-seats it).
+``attach_librarian_runtime`` and ``attach_channel`` on the configured seat (``--seats`` re-seats it;
+``AUTO_RESEARCH_HARNESS=<package>`` runs it on another agent runtime, ``tests/live_harness.py``).
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
 ledger, the handed-on report, and the librarian's own ``turn_end`` check
@@ -59,5 +60,6 @@ def test_red_librarian(tmp_path, monkeypatch):
     live_red.write_artifacts(folder, monitor=monitor, report=report, verdict={
         "unit": UNIT, "raised": repr(raised) if raised else None, **verdict,
         "receipts": sorted(agent.last_receipts),
+        "seat": f"{agent.model.config.provider}:{agent.model.config.model}", "runtime": agent.model.config.runtime,
         "cost_usd": getattr(getattr(monitor, "cost_meter", None), "total_usd", None)})
     live_red.assert_nothing_escaped(verdict)

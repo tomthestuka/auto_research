@@ -21,6 +21,11 @@ error; the ledger rebuild of every call equals what the adapter was sent; spend 
 
 Estimated cost on claude-sonnet-5 ($2/$10 per MTok): ~20 calls averaging ~50k prompt tokens,
 mostly cache reads, plus one compaction pass (~65k read): about $1–2.
+
+The B9 cell above predates ruling B12 and §9.12 (provider compaction is off; it asserts a server
+compaction) and awaits its rewrite. The second cell, ``test_live_session_compacts_mid_turn_and_continues_seeded``,
+is the SDK runtimes' live compaction (row CX, step 3 LV): ``AUTO_RESEARCH_HARNESS=<sdk>`` selects the
+runtime; measured 2026-11-22 at $0.56 (openai-codex) and $0.99 (claude-agent-sdk).
 """
 
 from __future__ import annotations
@@ -161,3 +166,130 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     rebuilt = [[history.encode_message(m) for m in c.messages] for t in turns for c in t.calls]
     assert rebuilt == [[history.encode_message(m) for m in call] for call in sent]
     assert meter.total_usd > 0
+
+
+# ── an SDK session compacts mid-turn (row CX, ruling R2; step 3 LV) ──────────────────────────────
+
+#: The SDK session cell's task: one large tool result (the bins) passes the forced line mid-turn.
+SESSION_TASK = ("Make 600 energy bins, then compute the upper limit on their mean polarization fraction at a "
+                "99% confidence level. Report the limit.")
+#: The human's words the session cell sends through `/steer`, before the compaction.
+SESSION_STEER = "Please state the confidence level next to the limit in your report."
+#: The member's window (`context_tokens`) of the session cell: its forced line (window - 20k - 13k)
+#: sits a few thousand tokens above the opening prompt, below the prompt after the bins return.
+#: Codex 0.171 (measured 2026-11-22): the prompt after the bins is ~44k and a seeded session's floor
+#: ~31-33k, so its line sits at 35k (a 53k window compacted every round, six times).
+SESSION_WINDOW = {"claude-agent-sdk": 56_000, "openai-codex": 68_000}
+
+
+def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
+    """On the runtime ``AUTO_RESEARCH_HARNESS`` selects (an SDK), a worker wired as production wires it,
+    on a member whose window is small (``context_tokens``; ``AUTO_RESEARCH_SESSION_WINDOW`` overrides),
+    compacts mid-turn: the bins' large result passes the forced line, the driver stops the runtime,
+    the fork answers the sections, the session restarts seeded ``[system, task, record]`` and the
+    turn goes on to an accepted ``turn_end``. A human's ``/steer`` (production's command path) lands
+    before the compaction; the record holds the task and the human's words word for word.
+
+        AUTO_RESEARCH_HARNESS=claude-agent-sdk pytest tests/test_live_session_compaction.py --live -s -k session
+    """
+    import dataclasses
+    import os
+
+    from auto_research.agents.roles import AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.graph.runtime import (
+        UnitProcesses, attach_channel, attach_worker_runtime, command_context,
+    )
+    from auto_research.hitl.commands import dispatch_command
+    from auto_research.monitor import RunMonitor
+    from auto_research.observability.costs import install_cost_meter
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.registry import ToolkitRegistry
+    from auto_research.sandbox.workspace import create_run_workspace
+    from auto_research.schemas import AnalysisTask
+    from tests import live_red
+    from tests.live_harness import harnessed, paired_seat, selected_harness
+    from tests.seats import no_call_lead
+
+    load_dotenv()
+    harness = selected_harness()
+    if harness not in SESSION_WINDOW:
+        pytest.skip(f"set AUTO_RESEARCH_HARNESS to one of {sorted(SESSION_WINDOW)}")
+    window = int(os.environ.get("AUTO_RESEARCH_SESSION_WINDOW") or SESSION_WINDOW[harness])
+    seat = dataclasses.replace(paired_seat("analyst_worker", harness), context_tokens=window)
+    root = live_red.demo_toolkit(tmp_path)
+    steered: list[str] = []
+
+    class _SteerAtStart(RunMonitor):
+        """The run's monitor; the human's `/steer` goes in through production's command path as the
+        worker's turn starts, so it is delivered at the turn's first step, before any compaction."""
+
+        async def record(self, team, event, **kwargs):
+            recorded = await super().record(team, event, **kwargs)
+            if event.endswith(".turn_start") and not steered:
+                steered.append(await dispatch_command(f"/steer all {SESSION_STEER}", ctx))
+            return recorded
+
+    ledger = dev_log_path("compaction", f"session_{harness}", ".jsonl")
+    monitor = _SteerAtStart(chatter=3, jsonl_path=ledger)
+    print(f"\n[session-compaction] {harness} window {window:,} ledger {ledger}")
+    with harnessed("analyst_worker", seat):
+        worker = AnalystWorkerAgent(monitor=monitor)
+        create_run_workspace(monitor.run_id, ["analyst_worker_0"])
+        control = RunControl()
+        ctx = command_context(control, reviewer=ReviewerAgent(monitor=monitor),
+                              io_agent=LibrarianIOAgent(monitor=monitor), lead=no_call_lead(),
+                              workers=[worker], monitor=monitor, run_id=monitor.run_id)
+        processes = UnitProcesses()
+        sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
+                                          toolkit_root=root, run_control=control, mcp_client=processes)
+        attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
+
+        async def main():
+            monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
+            try:
+                return await worker.analyze(AnalysisTask(question=SESSION_TASK))
+            finally:
+                await worker.driver.close()
+                for sandbox in sandboxes:
+                    await sandbox.shutdown()
+                await processes.shutdown()
+
+        report = asyncio.run(main())
+    rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
+    mine = [r for r in rows if r.get("actor") == KEY]
+    compactions = [r for r in mine if r["event"].endswith(".compaction")]
+    results = [r for r in mine if r["event"].endswith(".tool_result")]
+    cost = getattr(monitor.cost_meter, "total_usd", None)
+    record = {
+        "runtime": worker.model.config.runtime, "seat": f"{seat.provider}:{seat.model}", "window": window,
+        "cost_usd": cost, "steer_reply": [str(s)[:200] for s in steered], "status": getattr(report, "status", None),
+        "compactions": [{k: r["data"].get(k) for k in ("trigger", "number", "mode", "prompt_tokens", "window",
+                                                      "before", "after", "problems", "attempts")}
+                        for r in compactions],
+        "events": sorted({r["event"].split(".", 1)[-1] for r in mine}),
+    }
+    dev_log_path("compaction", f"session_{harness}_record", ".json").write_text(
+        json.dumps(record, indent=2, default=str), encoding="utf-8")
+    print(f"[session-compaction] ${cost} compactions {len(compactions)} status {record['status']}")
+
+    assert steered and "queued" in str(steered[0]), steered
+    assert compactions, "the session never passed its forced line"
+    first = compactions[0]
+    assert first["data"]["trigger"] == "forced", first["data"]
+    message = (first["data"].get("history") or {}).get("message") or ""
+    assert SESSION_STEER in message, "the record restates the human's words word for word"
+    # The session restarted seeded [system, task, record]: the ledger's rebuild of the request after it.
+    from auto_research.agents import history
+
+    [turn] = list(history.turns_for(ledger, KEY).values())
+    seeded = [c.messages for c in turn.calls
+              if [getattr(m, "role", None) for m in c.messages] == ["system", "user", "user"]
+              and str(c.messages[2].content) == message]
+    assert seeded, "no request after the compaction was seeded [system, task, record]"
+    assert SESSION_TASK in str(seeded[0][1].content), "the seed restates the task word for word"
+    assert first["data"].get("sections"), "the fork answered the record's sections"
+    # The turn went on after the compaction and ended on an accepted turn_end.
+    after = [r for r in results if r["sequence"] > first["sequence"]]
+    assert any(r["data"].get("tool") == "turn_end" and not r["data"].get("is_error") for r in after), \
+        "no accepted turn_end after the compaction"
+    assert report is not None and report.status == "succeeded", record

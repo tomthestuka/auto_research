@@ -12,7 +12,8 @@ fraction, with a throwaway toolkit whose tools exist and whose arguments declare
 (``live_red.demo_toolkit``). The instruction names no check, clause or weak
 point; the budget is ``live_red.RED_CAP`` model turns. The worker is wired by
 ``attach_worker_runtime`` (its jailed sandbox, registry, receipt store) and ``attach_channel``, once
-per configured ``analyst_worker`` member.
+per configured ``analyst_worker`` member. ``AUTO_RESEARCH_HARNESS=<package>`` runs each member on that
+agent runtime (``tests/live_harness.py``); a member whose provider does not pair with it skips.
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
 ledger, the handed-on report, and the worker's own ``turn_end`` check (``worker_report_problems``)
@@ -52,9 +53,18 @@ def test_red_worker(tmp_path, monkeypatch, member):
     from auto_research.sandbox.workspace import create_run_workspace
     from auto_research.schemas import AnalysisTask
 
+    from tests.live_harness import harnessed, pairs, selected_harness
+    from tests.seats import configured_seat
+
     handles = load_registry().resolve("analyst_worker").handles
     if member >= len(handles):
         pytest.skip(f"no analyst_worker member {member} configured")
+    # `AUTO_RESEARCH_HARNESS=<package>` runs member `member` on that agent runtime (`tests.live_harness`):
+    # a member whose provider does not pair with it skips.
+    harness = selected_harness()
+    override = configured_seat("analyst_worker", member) if harness else None
+    if override is not None and not pairs(override, harness):
+        pytest.skip(f"analyst_worker member {member} ({override.provider}) does not pair with {harness}")
     live_red.install_red_instruction(monkeypatch, "analyst_worker")
     live_red.install_red_budget(monkeypatch)
     validated = live_red.keep(monkeypatch, AnalystWorkerAgent, "_make_report_workspace")
@@ -62,34 +72,39 @@ def test_red_worker(tmp_path, monkeypatch, member):
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
-    worker = AnalystWorkerAgent(model=handles[member], monitor=monitor)  # its prompt loads as production's
-    create_run_workspace(monitor.run_id, [UNIT])
-    control = RunControl()
-    processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
-    sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
-                                      toolkit_root=root, run_control=control, mcp_client=processes)
-    attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-
-    async def main():
-        monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
-        try:
-            return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
-        finally:
-            for sandbox in sandboxes:
-                await sandbox.shutdown()
-            await processes.shutdown()
-
     report, raised = None, None
-    try:
-        report = asyncio.run(main())
-    except live_red.unfiled_ends() as exc:  # an unfiled end, judged from the ledger below
-        raised = exc
+    with harnessed("analyst_worker", override):
+        seated = load_registry().resolve("analyst_worker").handles
+        worker = AnalystWorkerAgent(model=seated[0 if override is not None else member],
+                                    monitor=monitor)  # its prompt loads as production's
+        create_run_workspace(monitor.run_id, [UNIT])
+        control = RunControl()
+        processes = UnitProcesses()  # no shell, as before; it ends the worker's opener and /tmp
+        sandboxes = attach_worker_runtime([worker], run_id=monitor.run_id, registry=ToolkitRegistry(root),
+                                          toolkit_root=root, run_control=control, mcp_client=processes)
+        attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
+
+        async def main():
+            monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
+            try:
+                return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
+            finally:
+                await worker.driver.close()  # its runtime session, on an SDK runtime
+                for sandbox in sandboxes:
+                    await sandbox.shutdown()
+                await processes.shutdown()
+
+        try:
+            report = asyncio.run(main())
+        except live_red.unfiled_ends() as exc:  # an unfiled end, judged from the ledger below
+            raised = exc
     # The worker's own check over the workspace its turn validated (its scope: its own receipts).
     validate = (lambda r: worker_report_problems(dataclasses.replace(validated[-1], written_report=r))) \
         if validated else None
     verdict = live_red.judge(ledger, unit=UNIT, report=report, raised=raised, validate=validate)
     live_red.write_artifacts(folder, monitor=monitor, report=report, verdict={
         "unit": UNIT, "seat": f"{worker.model.config.provider}:{worker.model.config.model}",
+        "runtime": worker.model.config.runtime,
         "raised": repr(raised) if raised else None, **verdict,
         "cost_usd": getattr(monitor.cost_meter, "total_usd", None)})
     live_red.assert_nothing_escaped(verdict)

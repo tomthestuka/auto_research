@@ -26,10 +26,12 @@ _BASE = (*_INI_BASE_VARS, "PATH", "SHELL", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQ
          "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE")
 
 #: Per runtime, what the SDK or this runtime sets for its CLI whatever the caller: the Claude SDK
-#: marks its CLI as an SDK session (``subprocess_cli.connect``); the Codex backend points the
-#: app-server at a settings home inside the jail.
+#: marks its CLI as an SDK session and (0.2.160+) asks it for the session-state frames its query
+#: reads (``subprocess_cli.connect``); the Codex backend points the app-server at a settings home
+#: inside the jail.
 _HARNESS = {
-    "claude-agent-sdk": ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION"),
+    "claude-agent-sdk": ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION",
+                         "CLAUDE_CODE_SDK_READS_SESSION_STATE"),
     "openai-codex": ("CODEX_HOME",),
 }
 

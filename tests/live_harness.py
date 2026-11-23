@@ -8,9 +8,18 @@ existing cell covers each runtime with no new cell file::
 
 The runtime is a model member's (``models.yaml`` ``harness:``), so the selector writes it onto the
 member the cell seats, through the configuration pointer (``tests.seats.seated``): the cell's own
-override when it has one, else the role's configured first member. Code under test resolves the
-seat through its ordinary path (``units.runtime.driver_for``) and the launch's pairing check
+override when it has one, else the role's first configured member whose provider pairs with the
+runtime (``sandbox.coder.harness.HARNESS_ENDPOINTS``: ``claude-agent-sdk`` an Anthropic member,
+``openai-codex`` an OpenAI one; ``auto_research`` the first member). A role with no such member
+borrows one from the role ``AUTO_RESEARCH_HARNESS_SEAT`` names (e.g. ``analyst_worker`` for the
+librarian on ``openai-codex``: the worker's OpenAI member, the librarian's tier); a member, borrowed or
+given, that does not pair is refused here. Code under test resolves the seat through its ordinary
+path (``units.runtime.driver_for``) and the launch's pairing check
 (``check_coder_harness_supported``) holds as in production.
+
+Used by: ``test_live_blue_input_validator`` (worker), ``test_live_blue_librarian``,
+``test_live_blue_librarian_paths`` (and so ``test_live_red_librarian``), ``test_live_blue_reviewer``'s
+reviewer-turn cells, ``test_live_red_worker`` and ``test_live_red_reviewer``.
 """
 
 from __future__ import annotations
@@ -22,10 +31,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import get_args
 
+import yaml
+
 from auto_research.models.types import HarnessName
 from tests.seats import SeatOverride, configured_seat, seated
 
 HARNESS_ENV = "AUTO_RESEARCH_HARNESS"
+#: The configured role whose paired member a role with none borrows.
+BORROW_ENV = "AUTO_RESEARCH_HARNESS_SEAT"
+OWN = "auto_research"
 
 
 def selected_harness() -> str | None:
@@ -38,6 +52,32 @@ def selected_harness() -> str | None:
     return value
 
 
+def pairs(member: SeatOverride, harness: str) -> bool:
+    """Whether ``member``'s provider runs on ``harness`` (our own runtime takes every provider)."""
+    from auto_research.sandbox.coder.harness import HARNESS_ENDPOINTS
+
+    return harness == OWN or (member.provider, harness) in HARNESS_ENDPOINTS
+
+
+def _members(role: str) -> int:
+    from auto_research.config_paths import models_yaml
+
+    with models_yaml().open("r", encoding="utf-8") as stream:
+        return len(((yaml.safe_load(stream) or {}).get("roles") or {})[role]["members"])
+
+
+def paired_seat(role: str, harness: str) -> SeatOverride:
+    """The first configured member of ``role`` that pairs with ``harness``; else the first of the role
+    ``AUTO_RESEARCH_HARNESS_SEAT`` names; else a refusal naming both."""
+    for source in filter(None, (role, (os.environ.get(BORROW_ENV) or "").strip())):
+        for index in range(_members(source)):
+            member = configured_seat(source, index)
+            if pairs(member, harness):
+                return member
+    raise ValueError(f"no configured {role} member pairs with {harness}; set {BORROW_ENV}=<role> to borrow "
+                     "that role's paired member")
+
+
 @contextmanager
 def harnessed(role: str, member: SeatOverride | None = None) -> Iterator[Path | None]:
     """Run the block with ``role`` seated on ``member`` (the cell's override; ``None``: as configured)
@@ -47,11 +87,16 @@ def harnessed(role: str, member: SeatOverride | None = None) -> Iterator[Path | 
     if harness is None and member is None:
         yield None
         return
-    seat = member or configured_seat(role)
-    if harness is not None:
-        seat = dataclasses.replace(seat, harness=None if harness == "auto_research" else harness)
+    if harness is None:
+        seat = member
+    else:
+        seat = member or paired_seat(role, harness)
+        if not pairs(seat, harness):
+            raise ValueError(f"{role} member {seat.provider}:{seat.model} does not pair with {harness}")
+        seat = dataclasses.replace(seat, harness=None if harness == OWN else harness)
+    print(f"\n[harness] {role} on {seat.provider}:{seat.model} under {harness or 'its configured runtime'}")
     with seated(**{role: seat}) as folder:
         yield folder
 
 
-__all__ = ["HARNESS_ENV", "harnessed", "selected_harness"]
+__all__ = ["BORROW_ENV", "HARNESS_ENV", "harnessed", "paired_seat", "pairs", "selected_harness"]

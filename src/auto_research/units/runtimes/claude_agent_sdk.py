@@ -46,10 +46,12 @@ import asyncio
 import dataclasses
 import itertools
 import json
+import re
 import shutil
 import uuid
 from collections import defaultdict, deque
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -89,6 +91,13 @@ SWITCHES = {"DISABLE_COMPACT": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": 
 #: request it belongs to, and the stop hook for the driver's stop policy.
 HOOK_TIMEOUT_S = 600
 
+#: The door's tool that attaches a paper (a PDF): on this runtime the paper goes to the unit's ``/tmp``
+#: as the file and the CLI's ``Read`` pages through it (``_PaperDoor``), never as the local parse.
+PAPER_TOOL = "read_paper"
+
+#: The CLI reader's buffer when the member's provider documents no request size (bytes, doubled).
+MIN_BUFFER_BYTES = 64 * 1024 * 1024
+
 #: What a call is answered with once its turn is ending or over (our interrupt, an accepted
 #: ``turn_end``, a stray turn): denied before it runs, never handed to the door.
 TURN_OVER = "This turn has ended; the next message starts the next one."
@@ -112,6 +121,37 @@ class ClaudeTurnError(RuntimeError):
         self.status_code = status_code
 
 
+class _PaperDoor:
+    """The session's door as the CLI's MCP server serves it: every call goes through the door as it
+    is (its lines, its receipts, the driver's shadow transcript); a result that attaches a paper (a
+    document: ``read_paper``'s PDF) reaches the CLI as that PDF copied into the unit's own ``/tmp``,
+    with its path and a note that ``Read`` pages through it, never as the local parse with its crops
+    (which over MCP outgrew the CLI's reader, LV2: a 1 MB result). Our loop and Codex keep the parse."""
+
+    def __init__(self, runtime: ClaudeAgentRuntime) -> None:
+        self.runtime = runtime
+
+    def __call__(self) -> _PaperDoor:
+        return self
+
+    @property
+    def tools(self) -> Any:
+        return self.runtime.spec.door.tools
+
+    @property
+    def omit(self) -> frozenset[str]:
+        return self.runtime.spec.door.omit
+
+    def list_tools(self) -> list[dict]:
+        return self.runtime.spec.door.list_tools()
+
+    async def call(self, name: str, arguments: Mapping[str, Any], call_id: str | None = None) -> tuple[str, Any]:
+        used, outcome = await self.runtime.spec.door.call(name, arguments, call_id)
+        if outcome.documents:
+            outcome = await asyncio.to_thread(self.runtime._native_papers, outcome, name == PAPER_TOOL)
+        return used, outcome
+
+
 class ClaudeAgentRuntime:
     """One unit session on the Claude Agent SDK (module docstring). ``transport``: the SDK client's
     transport in place of the CLI process (``ClaudeSDKClient(transport=...)``), for a test that fakes
@@ -120,6 +160,8 @@ class ClaudeAgentRuntime:
 
     name = "claude-agent-sdk"
     stop_hook = True
+    #: A paper (a door result's document) reaches the agent as the PDF itself (``_PaperDoor``).
+    native_documents = True
     #: A steer the CLI echoed is sampled (``TextSampled``); one it never echoed by our turn's result
     #: is handed back in full (it may never reach the CLI's history, or only in a stray turn).
     keeps_unsampled = False
@@ -163,6 +205,9 @@ class ClaudeAgentRuntime:
         #: Door calls the PreToolUse hook let through and whose PostToolUse has not come.
         self._flight: set[str] = set()
         self._door_ids: set[str] = set()  # every call id handed to the door
+        #: Requests streamed since the process's last result, priced if none reports them.
+        self._unbooked: list[ModelUsage] = []
+        self._tmp: Path | None = None
         self._answered: set[str] = set()  # the CLI's own calls whose result the driver was given
         self._ours: dict[str, str] = {}  # call id → the door's name, for our tools' calls
         self._fallback: asyncio.TimerHandle | None = None
@@ -201,6 +246,7 @@ class ClaudeAgentRuntime:
                              f"its CLI; the member also sets {sorted(parameters)}")
         place = agent_jail(unit, label="claude")
         self._home = place.home
+        self._tmp = Path(place.policy.tmp)  # the unit's /tmp on the host (papers go there, read natively)
         # The CLI process starts in a host folder: the unit's own when it writes one (bound at its
         # own path), else its home on the host (outside the jail, which then starts it in `/`).
         cwd = place.cwd if place.cwd != place.policy.home_at else str(place.home)
@@ -223,14 +269,17 @@ class ClaudeAgentRuntime:
         launcher, env = agent_launcher(unit, member, binary, policy, launch, env, name="claude-jailed")
         names = spec.door.tools.names()
         tools = list(dict.fromkeys(t for name in names if name in self.omit for t in NATIVE.get(name, ())))
+        if PAPER_TOOL in names and "Read" not in tools:  # a paper is read natively, from the unit's /tmp
+            tools.append("Read")
         self.definitions = [{"name": tool, "description": f"Claude Code's own {tool} tool.",
                              "input_schema": {"type": "object"}} for tool in tools]
         hook = dict(timeout=HOOK_TIMEOUT_S)
+        limits = media_limits(member)
         options = ClaudeAgentOptions(
             cwd=cwd, model=member.model, system_prompt=spec.system, setting_sources=[],
             tools=tools, permission_mode="bypassPermissions",
             mcp_servers={SERVER: sdk_mcp_server(
-                spec.door.current, capability=media_capability(member), limits=media_limits(member),
+                _PaperDoor(self), capability=media_capability(member), limits=limits,
                 viewers=_image_viewers(unit).get("viewers", ()), name=SERVER)},
             hooks={"PreToolUse": [HookMatcher(hooks=[self._pre_tool], **hook)],
                    "PostToolUse": [HookMatcher(hooks=[self._post_tool], **hook)],
@@ -238,6 +287,9 @@ class ClaudeAgentRuntime:
                    "Stop": [HookMatcher(hooks=[self._stop], **hook)]},
             include_partial_messages=True, extra_args={"replay-user-messages": None},
             thinking=thinking, env=env, cli_path=str(launcher),
+            # A message the CLI streams may carry a door result as large as the door's own media and
+            # volume limits allow (an image-rich `view_receipt`): its reader's buffer holds twice that.
+            max_buffer_size=2 * ((limits.max_request_bytes if limits else 0) or MIN_BUFFER_BYTES),
         )
         self._options = options
         await self._connect()
@@ -352,6 +404,8 @@ class ClaudeAgentRuntime:
         self._poke()
         reader, self._reader = self._reader, None
         client, self._client = self._client, None
+        await _stopped(reader)  # the ended process books what no result reported (review UP+LV2, 5)
+        await self._book_unfinished()
         try:
             if client is not None:
                 await client.disconnect()
@@ -390,6 +444,10 @@ class ClaudeAgentRuntime:
         self._poke()
         reader, self._reader = self._reader, None
         client, self._client = self._client, None
+        # The reader stops first (no result read after this), then a process ended mid-turn books
+        # what it streamed, which no result reported (review UP+LV2, 5).
+        await _stopped(reader)
+        await self._book_unfinished()
         try:
             if client is not None:
                 await client.disconnect()
@@ -453,9 +511,10 @@ class ClaudeAgentRuntime:
         if name is not None and self._owner == "ours" and call_id not in self._answered:
             self._answered.add(call_id)
             failed = data.get("hook_event_name") == "PostToolUseFailure"
+            response = data.get("tool_response")
             self._emit(ToolResult(call_id=call_id, name=name, is_error=failed,
-                                  text=str(data.get("error") or "") if failed else _response_text(
-                                      data.get("tool_response"))))
+                                  text=str(data.get("error") or "") if failed else _response_text(response),
+                                  documents=() if failed else self._read_documents(response)))
             checked = getattr(self.spec, "checked", None)
             if checked is not None and not self._released():
                 await checked(call_id)
@@ -512,6 +571,7 @@ class ClaudeAgentRuntime:
         except Exception as exc:  # noqa: BLE001 — the runtime's own failure, told to the driver
             cause = exc
         if not self._closing:
+            await self._book_unfinished()
             self._emit(Failed(cause))
 
     async def _on(self, message: Any) -> None:
@@ -619,6 +679,7 @@ class ClaudeAgentRuntime:
             return
         self._decide_owner()
         opened, self._open = self._open, None
+        self._unbooked.append(_usage(opened["usage"] or {}))  # booked only if no result reports it
         if self._owner == "ours":
             self._emit(Request(self._response(opened)))
 
@@ -646,20 +707,17 @@ class ClaudeAgentRuntime:
             name = block.name[len(PREFIX):] if ours else block.name
             (self._ours if ours else self._native)[block.id] = name
             calls.append(ToolCall(id=block.id, name=name, arguments=dict(block.input or {})))
-        usage = opened["usage"] or {}
         response = ModelResponse(
             content="".join(opened["text"]), tool_calls=calls, provider_parts=opened["parts"],
             stop=stop_from_anthropic(SimpleNamespace(stop_reason=opened["stop"])),
-            usage=ModelUsage(input_tokens=int(usage.get("input_tokens") or 0),
-                             output_tokens=int(usage.get("output_tokens") or 0),
-                             cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
-                             cache_write_tokens=int(usage.get("cache_creation_input_tokens") or 0)),
+            usage=_usage(opened["usage"] or {}),
         )
         self._last = response
         return response
 
     async def _result(self, message: Any) -> None:
         await self._cost(message)
+        self._unbooked = []  # the result's cumulative cost covers them
         self._decide_owner()
         owner, self._owner, self._open, self._streaming = self._owner, None, None, False
         if owner == "stray":
@@ -697,6 +755,62 @@ class ClaudeAgentRuntime:
         self._unechoed += [text for token, text, _ in self._sent if token is not None]
         self._sent = deque(item for item in self._sent if item[0] is None)
         self._poke()
+
+    def _native_papers(self, outcome: Any, paper: bool = True) -> Any:
+        """``outcome`` with each attached document copied into the unit's ``/tmp`` and named there by
+        its path, in place of the document itself: a paper ``read_paper`` opened under
+        ``/tmp/papers/``, any other document (a human's PDF a text or a receipt carries) under
+        ``/tmp/documents/``, each with its own wording."""
+        folder = "papers" if paper else "documents"
+        target = self._tmp / folder
+        target.mkdir(parents=True, exist_ok=True)
+        notes = []
+        for document in outcome.documents:
+            label = re.match(r"^\[([^\]]+)\]", document.title)
+            stem = label.group(1) if label else (Path(document.path).stem if not paper else document.sha256[:12])
+            name = re.sub(r"[^A-Za-z0-9_.-]", "_", stem) + Path(document.path).suffix.lower()
+            shutil.copyfile(document.path, target / name)
+            what = "The paper is the PDF" if paper else "The attached document is the file"
+            notes.append(f"{what} at /tmp/{folder}/{name}: read it with Read, which pages through a PDF "
+                         "(its pages argument takes a range such as 1-5).")
+        return dataclasses.replace(outcome, text="\n\n".join([outcome.text, *notes]), documents=[])
+
+    def _read_documents(self, response: Any) -> list:
+        """A PDF the CLI's ``Read`` sent the model, as a document of the driver's transcript (its
+        file on the host: the unit's ``/tmp`` mapped back), so our media-pressure and size triggers
+        count it where it is sent (review UP+LV2, 3b); none for any other result."""
+        from auto_research.schemas.figures import document_from_file
+
+        file = response.get("file") if isinstance(response, Mapping) and response.get("type") == "pdf" else None
+        path = str((file or {}).get("filePath") or "")
+        if not path:
+            return []
+        host = (self._tmp / Path(path).relative_to("/tmp")) if path.startswith("/tmp/") and self._tmp else Path(path)
+        try:
+            return [document_from_file(host, title=Path(path).name)]
+        except (OSError, ValueError):
+            return []
+
+    async def _book_unfinished(self) -> None:
+        """A CLI process that ends before its turn's result reports no cost: the requests it streamed
+        since its last result (and one cut short) are priced from their usage and booked."""
+        usages, self._unbooked = self._unbooked, []
+        if self._open is not None and self._open.get("usage"):
+            usages.append(_usage(self._open["usage"]))
+            self._open["usage"] = {}  # booked once
+        if not usages:
+            return
+        from auto_research.observability import current_cost_meter
+
+        meter = current_cost_meter()
+        if meter is None:
+            return
+        total = ModelUsage(**{field: sum(getattr(u, field) for u in usages) for field in ModelUsage.model_fields})
+        try:
+            await meter.record_call(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
+                                    self.unit.model.config, total)
+        except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
+            pass
 
     async def _cost(self, message: Any, key: str | None = None) -> None:
         """The SDK turn's spend into the run's meter: the CLI reports its process's cumulative cost
@@ -759,6 +873,14 @@ def _shell_prefix(folder: Any, member: Any) -> Any:
     return path
 
 
+async def _stopped(reader: asyncio.Task | None) -> None:
+    """``reader`` cancelled and ended (a cancel of the caller passes)."""
+    if reader is None or reader.done():
+        return
+    reader.cancel()
+    await asyncio.gather(reader, return_exceptions=True)
+
+
 def _observe(task: asyncio.Future) -> asyncio.Future:
     """``task`` with its outcome read when it ends (an interrupt nobody awaits)."""
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
@@ -776,7 +898,31 @@ def _response_text(response: Any) -> str:
         return _text(response)
     if isinstance(response, Mapping) and ("stdout" in response or "stderr" in response):
         return "\n".join(filter(None, [str(response.get("stdout") or ""), str(response.get("stderr") or "")]))
-    return json.dumps(response, default=str)
+    return json.dumps(_without_payloads(response), default=str)
+
+
+#: The keys under which a tool response carries a file's bytes (a PDF or image ``Read`` returns).
+_PAYLOAD_KEYS = frozenset({"base64", "data"})
+
+
+def _without_payloads(value: Any) -> Any:
+    """``value`` with each file payload (a long string under :data:`_PAYLOAD_KEYS`) replaced by its
+    size, so a ledger line records what was read, not megabytes of base64 (LV2: 3.5 MB lines)."""
+    if isinstance(value, Mapping):
+        return {key: (f"[{len(item)} characters of base64 data]"
+                      if key in _PAYLOAD_KEYS and isinstance(item, str) and len(item) > 1000
+                      else _without_payloads(item)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_payloads(item) for item in value]
+    return value
+
+
+def _usage(usage: Mapping[str, Any]) -> ModelUsage:
+    """A request's usage as the stream carries it (``message_start``/``message_delta``)."""
+    return ModelUsage(input_tokens=int(usage.get("input_tokens") or 0),
+                      output_tokens=int(usage.get("output_tokens") or 0),
+                      cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
+                      cache_write_tokens=int(usage.get("cache_creation_input_tokens") or 0))
 
 
 def _canonical(arguments: Mapping[str, Any]) -> str:
@@ -810,4 +956,54 @@ def _history_text(messages: Sequence[Any]) -> str:
     return "\n\n".join(lines)
 
 
-__all__ = ["ClaudeAgentRuntime", "ClaudeTurnError", "NATIVE", "PREFIX", "SERVER"]
+#: What the CLI's ``Read`` runs to page through a PDF, and the host package that ships it (user
+#: ruling 2026-11-23: the host's, which every agent jail mounts read-only through ``/usr``).
+PDF_PAGER = "pdftoppm"
+PDF_PAGER_PACKAGE = "poppler-utils"
+
+
+def _pager_in_jail() -> bool:
+    """Whether ``pdftoppm`` resolves inside an agent jail as the jailed CLI resolves it: the jail's
+    system mounts (``jail.unit_policy(kind="agent")``, as every unit's CLI gets) and the ``PATH`` its
+    launcher keeps (this process's)."""
+    import os
+    import subprocess
+    import tempfile
+
+    from auto_research.sandbox import jail
+
+    with tempfile.TemporaryDirectory(prefix="ar-pager-check-") as folder:
+        tmp, home = Path(folder) / "tmp", Path(folder) / "home"
+        tmp.mkdir(mode=0o700)
+        policy = jail.unit_policy(kind="agent", read=(), tmp=tmp, home=home, label="pager-check")
+        argv, env = jail.command(policy, ["/bin/sh", "-c", f"command -v {PDF_PAGER}"],
+                                 env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+    return done.returncode == 0 and bool(done.stdout.strip())
+
+
+def check_pdf_pager() -> None:
+    """Launch check ``pdf_pager``: a unit on claude-agent-sdk that holds ``read_paper`` reads each
+    paper with the CLI's ``Read``, which pages through a PDF with ``pdftoppm``; without it in the
+    unit's jail every page range fails and the whole PDF goes to the model (LV2: a librarian over
+    its budget). Refused, naming the package, when a member of such a unit's model role names this
+    runtime and the jail finds no ``pdftoppm``."""
+    from auto_research.models import load_registry
+    from auto_research.units.definitions import TOOL_SETS, load_definitions
+
+    roles = load_registry().config.roles
+    readers = sorted(
+        definition.name for definition in load_definitions().values()
+        if PAPER_TOOL in {tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())}
+        and any(member.runtime == ClaudeAgentRuntime.name
+                for member in getattr(roles.get(definition.model), "members", ()))
+    )
+    if not readers or _pager_in_jail():
+        return
+    raise RuntimeError(
+        f"{', '.join(readers)} read papers on {ClaudeAgentRuntime.name}, whose Read pages through a PDF "
+        f"with {PDF_PAGER}, and the agent jail finds none: install {PDF_PAGER_PACKAGE} on this host "
+        "(the jail mounts its /usr)")
+
+
+__all__ = ["PDF_PAGER", "PDF_PAGER_PACKAGE", "check_pdf_pager", "ClaudeAgentRuntime", "ClaudeTurnError", "NATIVE", "PREFIX", "SERVER"]

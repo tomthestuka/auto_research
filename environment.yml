@@ -26,7 +26,7 @@ dependencies:
   - pypdf>=5
   - matplotlib>=3.9      # observability/plot_run.py (a run's cost plot); tests draw their fixture PDFs with it
   # MCP client
-  - mcp>=1.27,<2          # claude-agent-sdk 0.2.99 requires mcp<2; the client code is written against the 1.x API
+  - mcp>=1.27,<2          # claude-agent-sdk 0.2.187 allows mcp<3; our client and builtin server are written against the 1.x API (2.x migration pending)
   - huggingface_hub<2     # docling-ibm-models 4.0.4 requires <2 (pip would otherwise downgrade conda's)
   - typer<0.28            # docling-core 2.108 requires <0.28 (same)
   # human-in-the-loop connectors and renders (raise-to-human, §9.8) — optional at runtime, only
@@ -45,15 +45,18 @@ dependencies:
   - pytest>=8
   - pytest-xdist>=3.8    # parallel runs: `pytest tests -m "not live" -n 4` (step 4a)
   - moto>=5.2            # fast S3/IAM client tests (no enforcement: versitygw is the oracle)
-  # langgraph-cli, claude-agent-sdk, openai-codex, and langgraph-checkpoint-sqlite are not on
+  # langgraph-cli, openai-codex, and langgraph-checkpoint-sqlite are not on
   # conda-forge.
   - pip:
       - -e .
       - langgraph-cli[inmem]
-      - claude-agent-sdk==0.2.99
+      # On conda-forge too, but as a noarch build without the bundled, version-matched CLI the
+      # PyPI wheel carries (units/runtimes/claude_agent_sdk.py, sandbox/coder/claude_sdk.py run it).
+      - claude-agent-sdk==0.2.187
       # Codex author harness (sandbox/coder/codex_sdk.py). Pulls its own version-matched
       # `openai-codex-cli-bin`, which is the binary the SDK's app-server protocol is built against.
-      - openai-codex==0.147.0
+      - openai-codex==0.171.0
+      - openai-codex-cli-bin==0.171.0   # exact-pinned by openai-codex; named so a resolve cannot drift
       - langgraph-checkpoint-sqlite>=3.1   # AsyncSqliteSaver for durable mid-run resume (§12); pulls aiosqlite + sqlite-vec
       # Local document parsing for a vendor with no usable file channel
       # (models/providers/_doc_parse.py). Alibaba's Responses API takes `input_file` by public

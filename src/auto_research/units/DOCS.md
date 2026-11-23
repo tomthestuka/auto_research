@@ -200,7 +200,9 @@ called `_react_loop`, so the channel, the kept turn, the wake and the turn's out
   runtime only once the turn ran the caps check it made due (`DrivenTurn.result_held`), so a spent
   window ends the turn before the runtime samples again. The iteration on the door's lines is the
   turn's (the requests the budget counts), passed on every call. The guard's acceptance
-  interrupts the runtime at once (`TurnState.on_accept = DrivenTurn.accepted_now`, ruling C6).
+  interrupts the runtime at once (`TurnState.on_accept = DrivenTurn.accepted_now`, ruling C6). For a
+  runtime with `pre_tool_hook = False` (Codex) the accepted terminal call's result returns only once
+  the turn has sent that interrupt (`DrivenTurn.interrupt_sent`, bounded by `INTERRUPT_TIMEOUT_S`).
 - **Runtimes.** `RUNTIMES` maps a package name to `"module:attribute"` of a factory `(unit) ->
   harness.runtime.Runtime` (rows AC, AO add theirs); `driver_for` refuses an unregistered runtime
   and a unit granted the coding pipeline (its nested authoring loop edits its message list, step 6);
@@ -317,15 +319,20 @@ and documents sent with the next opening message through the sanitiser (`_media`
      ▲ next_event (Request · ToolResult · TextSampled · Stopped · Failed)        │ notifications
      └──── the pump maps each turn's notifications ◄──────────────────────────────┘
  app-server ─ MCP (Streamable HTTP, bearer AR_DOOR_TOKEN) ─► DoorHttpServer ─► _Gate ─► SessionDoor ─► Door
- _Gate: waits for the call's item/started and for the driver to have read its Request, then calls
-        the door under the item id (the model's call id; the door's resolver is not used)
+ _Gate: waits for the call's item/started and for the driver to have read the Request holding it
+        (emitted at rawResponse/completed), then calls the door under the item id (the model's call id)
 ```
 
 - **Process.** `agent_jail(unit, label="codex")`; `agent_launcher` (ruling (a): an executing unit's
-  app-server, and so its `shell_command`, runs in the unit's default environment, its REPL's) keeps the member's pass-list
+  app-server, and so its `exec_command`, runs in the unit's default environment, its REPL's) keeps the member's pass-list
   (`agent_env_names`, with `CODEX_HOME`, `AR_DOOR_TOKEN` and the member's key variable, the pool's
-  live key copied into it); Codex's own sandbox stands down (`danger-full-access`, approvals `never`),
-  the jail is the wall. The launcher is written outside the jail (`jail.private_tmp("agent-launch",
+  live key copied into it). The jail is the wall for files; Codex's own sandbox only takes the network
+  from the shell's commands (LV2 ruling 4): no thread `sandbox` mode, the session's
+  `default_permissions` profile `PERMISSION_PROFILE` writing everywhere (`":root" = "write"`) with
+  `network.enabled = false`, which Codex enforces with its seccomp filter alone, no nested bwrap
+  (codex-rs `linux-sandbox/src/linux_run_main.rs`: full disk write and no managed proxy); approvals
+  `never`, so a command asking for escalated permissions is refused. The app-server's own traffic
+  (the model, the door, the hosted web search) is untouched. The launcher is written outside the jail (`jail.private_tmp("agent-launch",
   ...)`); `close` removes it and the session's home (its `CODEX_HOME` inside), so no session starts on
   what an earlier one wrote there (a `config.toml`, hooks). Login with the API key, held in memory
   (`cli_auth_credentials_store="ephemeral"`: no `auth.json`); the shell's environment excludes the
@@ -335,31 +342,51 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `openai` (a built-in provider id cannot be redeclared) and a provider block for any other vendor.
 - **Settings** (`CONFIG`, process `--config` overrides; an unknown key is ignored silently, so the
   tests read each one's effect off the request body, the shell's environment and the session's
-  home): goals, sub-agents, image generation, image viewing, the interactive shell (`unified_exec`),
-  the shell snapshot, plugins and apps (a marketplace synced over the network at start), the plan
-  tool, `request_user_input`, bundled skills and the environment-context message off; the hosted web
+  home): goals, sub-agents, image generation, image viewing, the shell snapshot, plugins and apps (a
+  marketplace synced over the network at start), the plan tool, `request_user_input`, bundled skills
+  and the environment-context message off; since 0.171 also the sleep tool, `instant_interrupt` (a
+  steer pre-empting the response in flight) and `unbounded_connection_retries` (a turn kept alive
+  until a lost connection recovers), each on by default there; the hosted web
   search live; Codex's own compaction deferred (`model_auto_compact_token_limit`, it still fires near
   90% of the window, spike P2.5: row CX fires ours below it); `model_reasoning_effort` from the
   member's `parameters.reasoning.effort`. The member's model's bundled catalog entry is rewritten
-  (`catalog`, `CATALOG_FIELDS`: direct tools, no tool-search hop for the door's tools, one call per
-  request, no `apply_patch`) and passed as `model_catalog_json`; a model Codex bundles no entry for
-  gets none.
-- **Tools** (R6). Codex keeps `shell_command` (one blocking command per call: no background session,
-  and an interrupt ends the command) and the hosted web search; no edit (ruling: no unit holds an
+  (`catalog`, `CATALOG_FIELDS`: direct tools, no tool-search hop for the door's tools, no
+  `apply_patch`, no catalog-driven experimental tool such as `clock` or the asynchronous message
+  tools) and passed as `model_catalog_json`; a model Codex bundles no entry for gets none. Parallel
+  calls are on since 0.148 (`parallel_tool_calls` is sent `true` unless the model uses Responses
+  Lite, `use_responses_lite`, which only bundled OpenAI models carry and `CATALOG_FIELDS` turns off
+  for direct tools; no setting turns them off for any other model).
+- **Tools** (R6). Codex keeps its shell as it ships it (unified exec, ruling S2: `exec_command`, a
+  command still running past its wait going on as a background session, and `write_stdin` to such a
+  session; a user setting cannot turn it off since 0.171) and the hosted web search; no edit (ruling: no unit holds an
   edit tool). The three MCP resource tools (`list_mcp_resources`, `list_mcp_resource_templates`,
   `read_mcp_resource`) no setting removes: their calls are `mcpToolCall` items of the server `codex`,
-  logged as `codex.<tool>`. Every such item is a log: a `Request` names each by its Codex item type
-  (`commandExecution`, `webSearch`, `codex.<tool>`), and its completion is a `ToolResult`;
+  logged as `codex.<tool>`. Every such call is a log and counted: a `Request` names each
+  (`commandExecution` for `exec_command`, `write_stdin`, `webSearch`, `codex.<tool>`), and its
+  `ToolResult` is the output Codex recorded for the model (its `function_call_output`; a hosted web
+  search's, which has none, its item's completion). A shell call whose output says the command goes on
+  in the background (`BACKGROUND`) is a background session: its `commandExecution` item completing
+  later is a `ToolResult` of its own, `<call id>:completed` (`COMPLETED_SUFFIX`: the whole output and
+  the exit code). Background commands are ended (`thread/backgroundTerminals/clean`) at an interrupt,
+  a reseed (the old thread's) and the close (bounded by `CLEAN_TIMEOUT_S`);
   `definitions` (`NATIVE_DEFINITIONS`) records them on each `model_turn`. Our tools are the door, `DoorHttpServer` named `guard`, minus the unit's basic tools (`basic_tools(definition)`; the gate's `omit` is the turn's door's omit only, so the librarian keeps its literature `web_fetch`); its
   `tool_timeout_sec` is `door_timeout_s(unit)`: the longest toolkit call ceiling, the sandbox default
   or the longest `wait_for_reply`, plus `MEDIA_MARGIN_S` (600 s) for the result's media step.
-- **Requests.** A request's items arrive between two `thread/tokenUsage/updated` notifications; the
-  second comes only after the request's calls ran (measured: a door call runs while its request
-  still streams). With one call per request, the `Request` is emitted when the call's item starts,
-  else at the usage update (a hosted web search's result waits for it); a runtime call's result
-  that completes first is held until its `Request` is out. Text after the call in the same request
-  adds no `Request`. A provider reporting no usage sends no usage update: a call's start then frames
-  each request, and text with no call is emitted at the turn's end.
+- **Requests.** One model response is one `Request`, holding every call it made. The thread starts
+  with raw events on (`experimentalRawEvents`, the SDK's `experimentalApi` default): each output
+  item of the response (`rawResponseItem/completed`: assistant text, `function_call`,
+  `web_search_call`) adds its text or call (`_raw_call`: the door's under their bare names, the
+  shell as `commandExecution`, the resource tools as `codex.<tool>`, the web search as `webSearch`),
+  and the response's end (`rawResponse/completed`, with that response's usage) emits the `Request`.
+  That end comes before the response's calls drain, while `thread/tokenUsage/updated` comes only
+  after they ran and a call's item may start on either side of it (measured on 0.171), so neither
+  frames a request. A runtime call's result that completes before its `Request` is out waits for it.
+  The usage update books the cost and reports the window. A call's output item
+  (`function_call_output`) is the runtime call's result and marks the call recorded. A door call
+  whose item started with no end of its response within `RESPONSE_GRACE_S` (5 s; a provider stream
+  that dropped after the call: Codex sends no end for that attempt and runs the call before it
+  retries) frames the request at the call (`_frame_late`, no usage, recorded
+  `<role>.session.request_framed_at_call`), so the call runs and is counted at once.
 - **The gate.** A door call is matched to a started call of the Codex turn in flight only (a call
   started and never sent is dropped at the turn's end, never a later turn's twin), and is answered
   as not run when that turn ends or the session closes first.
@@ -370,6 +397,10 @@ and documents sent with the next opening message through the sanitiser (`_media`
   but not recorded when the turn is interrupted is dropped (measured 2026-11-22). `keeps_unsampled`
   is therefore a property: `True` until a Codex turn of the session ended with such a dropped steer,
   `False` from then on (the driver hands the text back in full).
+- **The accepted `turn_end`.** `pre_tool_hook = False`: nothing runs before Codex starts a call, so
+  `SessionDoor.call` holds the accepted terminal call's result until the turn has sent its interrupt
+  (`DrivenTurn.interrupt_sent`, bounded by `INTERRUPT_TIMEOUT_S`): a call the model put after
+  `turn_end` in the same response never starts (it raced the interrupt before; review LV2 item 4).
 - **Stops and ends.** `stop_hook = False`: Codex's hooks are trusted command hooks, so the driver's
   stop policy continues by a new Codex turn on the thread. `turn/completed` is `Stopped`
   (`interrupted` after our interrupt; the session also asks Codex to end any background shell,
@@ -381,7 +412,14 @@ and documents sent with the next opening message through the sanitiser (`_media`
   ending or raising inside a turn is `Failed` with no provider.
 - **Cost.** Each usage update's `last` token counts are priced on the run's meter under the unit's
   model role (`record_call`), as a chat call is.
-- **Compaction (row CX).** Codex's own cannot be switched off: `compacts_at` is
+- **Compaction (row CX).** Ours runs in Codex's own order (LV2 ruling 2): the driver hands back the
+  counted request's held results (`harness.driven.DrivenTurn._compact`), `settle(call_ids)` waits
+  until Codex recorded each output of the calls that record one (its function calls, the door's
+  included; a hosted web search records none) (`SETTLE_TIMEOUT_S`, a give-up recorded as
+  `<role>.session.outputs_not_recorded`), then the interrupt, so the fork reads the real results, never
+  an interrupt's "aborted"; a request Codex starts meanwhile counts for nothing (`compaction_dropped`).
+  The fork's requests are priced from their usage updates as the session's are (LV2 ruling 3).
+  Codex's own cannot be switched off: `compacts_at` is
   `OWN_COMPACTION_SHARE` (0.9) of the window Codex last reported (`modelContextWindow`), where ours
   (`units.runtime.session_context`) ends the unit's window, so our forced trigger fires below it.
   `fork(instruction, schema)` forks the non-ephemeral thread (`thread/fork`, ephemeral; the thread
@@ -394,7 +432,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `reseed(history)` starts a new thread on the start's parameters with `history` injected
   (`_seed_thread`, the path a new session's history takes), first ending an old turn still running
   (one that did not stop for the compaction in time: interrupted, its background commands cleaned).
-  A usage update for a request already emitted at its call's start comes out as `Usage`.
+  A `Request` carries its response's own usage, so no `Usage` event follows it.
 
 ## Interfaces / Contracts
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
@@ -576,10 +614,17 @@ and documents sent with the next opening message through the sanitiser (`_media`
   before the opening; the CLI prefixes one fixed line to the system prompt (spike P1); a unit
   without a write place starts the CLI in `/` inside the jail; member parameters other than `thinking`
   and `max_tokens` refuse the session's start.
-- openai-codex (row AO): Codex's `shell_command` starts in the unit's default environment (ruling a);
+- openai-codex (row AO): Codex's `exec_command` starts in the unit's default environment (ruling a);
   `use_env` switches only our REPL and shell; a model Codex bundles no catalog entry for (another vendor's endpoint) runs
-  on Codex's defaults, where two calls in one request are two `Request`s (budget counted twice) and
-  the door's tools may sit behind a tool-search hop (one more request with no call) (ruled residual);
+  on Codex's defaults, where the door's tools may sit behind a tool-search hop (one more request with
+  no call) (ruled residual); the request framing reads Codex's experimental raw events
+  (`rawResponse/completed`, "internal-only" in its protocol), so a Codex release that drops them
+  breaks the runtime loudly (no door call runs: each waits for a `Request`); a response streaming
+  text for more than `RESPONSE_GRACE_S` after a door call's item started is framed in two requests;
+  a compaction in Codex's order lets Codex start one more request after the outputs are recorded and
+  before the interrupt (accepted trade-off of the "mimic Codex" ruling; measured: none reached the
+  scripted provider, none was priced in the live cell's six compactions, 13 priced requests = 7 model
+  turns + 6 forks; one interrupted mid-stream reports no usage and is not priced);
   a `Request` emitted at its call's start carries no usage (the usage update prices it on the meter;
   row CX's context bookkeeping reads usage); the MCP resource listers stay on the model's surface
   (logged); a provider reporting no usage leaves request boundaries to the calls (text-only requests
@@ -782,3 +827,49 @@ Compacted 2026-11-21 (D1); detail in git history.
   `logs/dev/ac/probe_scrub.log`, `probe_shell_prefix.log`); `INTERRUPT_FALLBACK_S` is half the driver's
   `INTERRUPT_TIMEOUT_S`, both from our interrupt.
 - 2026-11-22 — docs review fixes (step 3): the Codex omit and shell environment, the toolkit grant of an unowned tool, `claude-agent-sdk` dependency, `units.runtimes` helpers, `seat_definitions(classes=)`, launch check, the 15 s fallback.
+- 2026-11-22 — Upgrade (subagent up): Codex 0.147.0 → 0.171.0, claude-agent-sdk 0.2.99 → 0.2.187.
+  Codex: one `Request` per model response, framed by the raw events (`rawResponseItem/completed`,
+  `rawResponse/completed`; parallel calls are always on since 0.148, #38499); the shell is the
+  one-shot `exec_command` (`shell_command` is gone), its `write_stdin` kept off by `REQUIREMENTS` in
+  the jail's `/etc/codex` (only a managed requirement can, 0.171); `sleep_tool`, `instant_interrupt`,
+  `unbounded_connection_retries` off; catalog `experimental_supported_tools` emptied,
+  `supports_parallel_tool_calls` dropped; the base instructions now reach the provider as the first
+  developer message (0.162, #51156); an ephemeral `thread/fork` (the compaction fork) passes
+  `excludeTurns`, which 0.171 requires. `prompts/runtime_openai-codex.md` names `exec_command`.
+  claude-agent-sdk: no runtime change; `tests/test_unit_runtime_claude.py`'s faked CLI now sends the
+  MCP `initialize` handshake the real CLI sends (in-process servers run over mcp's own transport
+  since 0.2.140, #1218).
+- 2026-11-22 — Row AC, LV2 item 1: on claude-agent-sdk a paper is read natively: the door's
+  `read_paper` mints its receipt as everywhere, and the CLI's MCP server (`_PaperDoor`) hands the CLI
+  the PDF copied into the unit's `/tmp` (`/tmp/papers/<handle>.pdf`) with a note that `Read` pages
+  through it, in place of the parse with crops (`PAPER_TOOL`; the agent holds `Read` when its door serves
+  `read_paper`); the CLI reader's `max_buffer_size` is twice the member's request limit
+  (`MIN_BUFFER_BYTES` when none is documented); a process that dies or is closed before its turn's result
+  books the requests it streamed from their stream usage (`_book_unfinished`, `record_call`), once.
+  `note_tools` adds `read_paper` for a unit holding it.
+- 2026-11-22 — LV2 for Codex (subagent up; user rulings): S2 over S1, the managed requirements file
+  and `jail.JailPolicy.etc_files` removed, unified exec as shipped (`exec_command`, `write_stdin`,
+  background sessions), each call logged and counted, results from the call outputs Codex recorded,
+  a background command's end a result of its own, background commands cleaned at interrupt, reseed
+  and close; compaction in Codex's order (`settle`, held results recorded before the interrupt;
+  measured: the fork read `list_peers`' real answer where it read "aborted by user" before); the
+  fork's cost booked from its usage (tested); the shell's commands without network
+  (`PERMISSION_PROFILE`, free probe on the scripted provider: `curl` cannot resolve, `socket()` is
+  refused, files read and written, the door files, an escalation refused).
+- 2026-11-23 — Row AC, review UP+LV2 3a/3b/3c/5: `ClaudeAgentRuntime.native_documents = True`, copied
+  each turn onto the session's door (`SessionDoor.native_documents`, `SessionDriver.loop`), whose result
+  is then neither parsed nor counted at the door call (the transport hands the PDF itself); a native
+  `Read` of a PDF hands the driver that file as a document of its `ToolResult` (`_read_documents`, the
+  unit's `/tmp` mapped back), so media pressure and the size triggers count it where the CLI sends it;
+  `_PaperDoor` words a `read_paper` result as "the paper" (`/tmp/papers/`) and any other document as
+  "the attached document" (`/tmp/documents/`); `close` and `reseed` stop the reader, then book what no
+  result reported, before the process ends (`_stopped`, `_book_unfinished`).
+- 2026-11-22 — LV2 review fixes (subagent up): a door call's request framed at the call after
+  `RESPONSE_GRACE_S` when its response never ends (a dropped stream); `settle` waits only on calls
+  that record an output (not a hosted web search); the accepted `turn_end`'s result held in
+  `SessionDoor.call` until the interrupt is sent (`pre_tool_hook = False`); `compaction_dropped` and
+  `after_accept` say the runtime's own calls may have run, and `after_accept` logs them.
+- 2026-11-23 — Row AC: `check_pdf_pager` (`pdf_pager` launch item; `PDF_PAGER`, `PDF_PAGER_PACKAGE`,
+  `_pager_in_jail`: `command -v pdftoppm` in an agent jail with the launcher's `PATH`): a unit holding
+  `read_paper` whose model role has a claude-agent-sdk member needs the host's `pdftoppm` (user ruling
+  2026-11-23: `poppler-utils`, mounted through `/usr`).

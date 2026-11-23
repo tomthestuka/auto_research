@@ -432,13 +432,22 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
     (`continue: false`), so the CLI records the result (an interrupt records it as rejected; measured); native results
     go to the driver from PostToolUse; its tools Read, Grep, Glob, WebSearch, WebFetch, Bash, its shell commands run
     through a prefix that unsets the model key (`CLAUDE_CODE_SHELL_PREFIX`; the CLI's scrub switch needs socat and turns
-    `bypassPermissions` off).
+    `bypassPermissions` off). A paper `read_paper` opens is handed to the CLI as the PDF itself, copied into the unit's
+    `/tmp` (the receipt and quote checks unchanged), counted toward media pressure as the CLI sends it; the reader's
+    buffer is twice the member's request limit; a session that dies books its streamed requests.
   - The door omits only the tools of the unit's basic tool sets (`read_file`, `list_dir`, `web`, the execution tools),
     so the librarian keeps its literature `web_fetch`; the runtime note is rendered for the tools the unit holds.
-  - **openai-codex:** the app-server with the door as Streamable-HTTP MCP behind a gate that runs each call under the
-    model's call id once the driver read its request; `shell_command` (one blocking command) and hosted web search; the
-    interactive shell, edit, `request_user_input` and plugins off by setting; the MCP resource tools, which no setting
-    removes, logged as `codex.<tool>`; neither the door token nor the model key in its shell; the key in memory only.
+  - **openai-codex** (0.171): the app-server with the door as Streamable-HTTP MCP behind a gate that runs each call
+    under the model's call id once the driver read its request; parallel calls are on (Codex 0.148+), so a request is
+    one model response, framed by Codex's raw events (`rawResponse/completed`, before its calls run); its shell is
+    unified exec as shipped (`exec_command`, `write_stdin`, background sessions; user ruling 2026-11-22), every call
+    logged and counted, a background command's completion logged, leftover sessions cleaned at interrupt, reseed and
+    close; shell commands run without network (a Codex permission profile: its seccomp filter, no nested bwrap; the
+    app-server keeps the model API and the door); hosted web search; edit, `request_user_input`, plugins, sleep,
+    instant interrupt and catalog extras off; the MCP resource tools, which no setting removes, logged as
+    `codex.<tool>`; neither the door token nor the model key in its shell; the key in memory only; an accepted
+    `turn_end`'s result is held until the interrupt is sent (no pre-tool hook); compaction follows Codex's own order
+    (the held results handed back and recorded, then the interrupt, then the fork).
   - A unit member's (provider, runtime) pairing is checked at launch as the coder's is; a documented endpoint needs
     `base_url`; a unit granted the coding pipeline runs on `auto_research` until step 6.
 
@@ -711,9 +720,10 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
 **Notes carried to later steps** (delete with the step):
-- **After step 1, dependency refresh** (user 2026-11-21: prefer newer packages): `claude-agent-sdk` 0.2.99 → latest (it
-  allows `mcp<3`), then the `mcp` 2.x migration of `sandbox/mcp_client.py` and the builtin server; recheck docling's
-  `huggingface_hub<2` / `typer<0.28` caps. Today's pins (`mcp<2`, …) are forced only by today's dependencies.
+- **Dependency refresh** (user 2026-11-21: prefer newer packages): `claude-agent-sdk` 0.2.187 and `openai-codex` 0.171
+  done 2026-11-22; left: the `mcp` 2.x migration (`FastMCP` → `MCPServer` in `sandbox/builtin_server.py` and the
+  escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
+  `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
 - **Step 5:** `auto_research/__init__.py` imports `graph` eagerly (make it lazy so the guard loads alone); a toolkit
   tool's read-only flag waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without
   `tool_result` (latent until a production tool is `read_only`).
@@ -925,9 +935,13 @@ when closed.
   timeout is set above the longest door call (`door_timeout_s`); MCP results carry no PDF (a document goes as its local
   parse).
 - **SDK runtimes (AC, AO, CX):** Codex has no post-tool hook, so after its own tool's result it can sample once past a
-  spent window; Codex's per-session `keeps_unsampled` may hand a steer back twice (never loses one); Codex models
+  spent window; a Codex response still streaming text 5 s after a door call's item started is framed as two
+  requests (`RESPONSE_GRACE_S`, the guard against a dropped stream); Codex may start one request between recording the
+  held outputs and our compaction interrupt (unpriced when cut mid-stream); the framing rests on Codex's raw events,
+  marked internal-only upstream; Claude's paged PDF reads need `pdftoppm` (absent here: whole PDFs are sent); the coder
+  keeps network in its shell; Codex's per-session `keeps_unsampled` may hand a steer back twice (never loses one); Codex models
   without a bundled catalog entry run on its defaults; the app-server's own environment still holds the door token and
-  the key (`/proc`, same user); a provider reporting no usage frames requests by calls; under the 15 s fallback
+  the key (`/proc`, same user); under the 15 s fallback
   (`INTERRUPT_FALLBACK_S`, half the driver's 30 s interrupt wait) a Claude door call still running is recorded rejected; native image results are logged as text; an SDK fork shares no cache with
   its session (measured); a Codex fork that runs its own shell is ended as no answer after the command started; forks
   and the compaction stop are time-bounded, then the record is code-only; the turn-boundary record of an SDK unit is
@@ -1058,3 +1072,8 @@ ruling; detail in git history.
   seat and the pipeline's target (L1g-b); the oracle on two legs. Rulings (user): cheap live probes during development,
   the live grid after the build; (main, unobjected) an SDK unit's process in its default environment, a runtime
   tool-name note per runtime, no edit tool on either SDK, the Claude shell without the model key.
+- 2026-11-22 — **Step 3 live grid and its round** (LV, UP, LV2): 20 of 21 live runs passed ($8.1; the Claude librarian
+  died on the SDK reader's 1 MB cap); `claude-agent-sdk` 0.2.187 and `openai-codex` 0.171. Rulings (user): the Claude
+  librarian reads PDFs natively; Codex compaction mimics Codex's own order; Codex keeps its shell, jailed, network cut
+  for commands (S2: unified exec as shipped over a forced one-shot shell); upgrade now; oracle ≤ 3:00 (two legs); cheap
+  live probes during development, the live grid after the build.

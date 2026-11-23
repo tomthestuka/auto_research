@@ -40,8 +40,11 @@ def basic_tools(definition: Any) -> frozenset[str]:
 
 def note_tools(definition: Any) -> frozenset[str]:
     """What a unit's runtime note is rendered for (``agents.prompts.render_note``): its basic tools
-    (:func:`basic_tools`), and ``use_env`` when it executes."""
-    return basic_tools(definition) | (frozenset({"use_env"}) if definition.execution else frozenset())
+    (:func:`basic_tools`), ``use_env`` when it executes, and ``read_paper`` when a set of its holds it
+    (a runtime may hand a paper over its own way)."""
+    held = {tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())}
+    return (basic_tools(definition) | (frozenset({"use_env"}) if definition.execution else frozenset())
+            | (frozenset({"read_paper"}) & held))
 
 
 @dataclass(frozen=True)

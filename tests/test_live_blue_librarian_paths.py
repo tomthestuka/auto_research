@@ -20,7 +20,8 @@ written here, with a known text layer, so no cell touches the network. With an h
 Every clause the librarian's ``turn_end`` can refuse is frozen deterministically
 (``tests/test_librarian_turn_end_clauses.py``); its red cell is ``tests/test_live_red_librarian.py``;
 the real-source cell is ``tests/test_live_blue_librarian.py``. Each cell writes its ledger and
-record under ``logs/dev/librarian-paths/`` before asserting.
+record under ``logs/dev/librarian-paths/`` before asserting. ``AUTO_RESEARCH_HARNESS=<package>`` runs the
+seat on another agent runtime (``tests/live_harness.py``), the red cell's included.
 """
 
 from __future__ import annotations
@@ -206,9 +207,15 @@ def _drive(shape, tmp_path, monkeypatch, *, instructions, ledger: Path | None = 
             if UNFILED_RESEARCH not in str(exc):
                 raise
             report = exc
+        finally:
+            await agent.driver.close()  # its runtime session, on an SDK runtime
         return report, monitor, agent
 
-    report, monitor, agent = asyncio.run(run())
+    from tests.live_harness import harnessed
+
+    # `AUTO_RESEARCH_HARNESS=<package>` runs the seat on another agent runtime (`tests.live_harness`).
+    with harnessed("librarian_io"):
+        report, monitor, agent = asyncio.run(run())
     events = [e.event for e in monitor.events]
     if ledger is None:
         _artifact(shape, report, events, agent, getattr(monitor.cost_meter, "total_usd", 0.0))

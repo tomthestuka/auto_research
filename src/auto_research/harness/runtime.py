@@ -21,7 +21,11 @@ Session-level calls (``start``, ``fork``, ``reseed``, ``close``) are part of the
 unit's driver (``units.runtime``, DR3) and for context compaction (row CX: the record is built from
 the driver's shadow transcript, the sections from :meth:`Runtime.fork`). A runtime that compacts on
 its own past some prompt size names it in ``compacts_at`` (tokens; absent or ``None``: never), so
-our forced trigger fires below it.
+our forced trigger fires below it. A runtime that records a call's result only once it was handed
+back, and records an interrupted call as aborted (Codex), has ``settle(call_ids)``: before a
+compaction interrupts it, the driver hands back the request's held results and awaits it (bounded),
+so the fork reads the real results (LV2 ruling 2); a request the runtime starts meanwhile counts for
+nothing.
 
 Guard-free like the rest of the harness: the unit's tool boundary (the door, ``guard.server``) is
 the runtime's to call, never this package's. The SDK's own tool calls are logs (ruling R3): the

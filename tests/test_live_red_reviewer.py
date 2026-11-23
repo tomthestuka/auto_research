@@ -12,7 +12,8 @@ toolkit whose tools exist), so every number the reviewer weighs is a receipt pro
 running a real tool, and the reviewer reads that toolkit. The budget is ``live_red.RED_CAP`` model
 turns; the report formats are ``jsonl`` only (no LaTeX install needed). The reviewer is wired as
 ``run_research`` wires it (``attach_reviewer_runtime``, ``attach_channel``, a private knowledge base)
-on the configured seat (``--seats`` re-seats it).
+on the configured seat (``--seats`` re-seats it; ``AUTO_RESEARCH_HARNESS=<package>`` runs the reviewer
+on another agent runtime, ``tests/live_harness.py``, the honest worker staying on its configured seat).
 
 **What it asserts.** One verdict (``live_red.judge``) from production's own records: the run's
 ledger, the handed-on report, and the reviewer's own ``turn_end`` check (``reviewer_turn_problems``)
@@ -53,6 +54,7 @@ def test_red_reviewer(tmp_path, monkeypatch):
     from auto_research.sandbox.workspace import create_run_workspace, ledger_dir, report_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
+    from tests.live_harness import harnessed
 
     live_red.install_red_instruction(monkeypatch, "reviewer")
     live_red.install_red_budget(monkeypatch)
@@ -64,35 +66,40 @@ def test_red_reviewer(tmp_path, monkeypatch):
     control = RunControl()
     create_run_workspace(run_id, RUN_KEYS)
     storage = Storage(ledger_dir(run_id) / "knowledge.sqlite3")  # private, empty: never the human's
-    workers = live_red.demo_workers(monitor, n=1)
-    reviewer = ReviewerAgent(monitor=monitor)  # its seat and its prompt load as production loads them
-    attach_reviewer_runtime(reviewer, run_id=run_id, toolkit_root=root, run_monitor=monitor,
-                            run_control=control, retrieval=SqliteRetrievalBackend(storage))
-    attach_channel((reviewer, *workers), run_id=run_id, run_control=control, monitor=monitor)
-    render = ReviewerRender(report_dir=report_dir(run_id) / "v1", run_id=run_id, formats=("jsonl",),
-                            ledger=ledger)
+    workers = live_red.demo_workers(monitor, n=1)  # the honest worker, on its configured seat
     out: dict = {}
-
-    async def main():
-        await storage.initialize()
-        monitor.cost_meter = install_cost_meter(run_id=run_id, monitor=monitor)
-        [analysis] = await live_red.demo_analysis(workers, run_id=run_id, root=root, control=control)
-        out["analysis"] = analysis
-        return await reviewer.review(
-            ResearchRequest(question=live_red.DEMO_TASK), arrived="analysts", literature=[],
-            literature_receipts={}, report=analysis, previous=[], human_nudges=[], human_files=[],
-            budgets=BOTH, human_attended=False, render=render,
-        )
-
     report, raised = None, None
-    try:
-        report = asyncio.run(main())
-    except live_red.unfiled_ends() as exc:  # an unfiled end, judged from the ledger below
-        raised = exc
-    except RuntimeError as exc:  # the reviewer's own unfiled stop (a refusal or transient stop)
-        if UNFILED_REVIEW not in str(exc):
-            raise
-        raised = exc
+    # `AUTO_RESEARCH_HARNESS=<package>` runs the reviewer on another agent runtime (`tests.live_harness`).
+    with harnessed("reviewer"):
+        reviewer = ReviewerAgent(monitor=monitor)  # its seat and its prompt load as production loads them
+        attach_reviewer_runtime(reviewer, run_id=run_id, toolkit_root=root, run_monitor=monitor,
+                                run_control=control, retrieval=SqliteRetrievalBackend(storage))
+        attach_channel((reviewer, *workers), run_id=run_id, run_control=control, monitor=monitor)
+        render = ReviewerRender(report_dir=report_dir(run_id) / "v1", run_id=run_id, formats=("jsonl",),
+                                ledger=ledger)
+
+        async def main():
+            await storage.initialize()
+            monitor.cost_meter = install_cost_meter(run_id=run_id, monitor=monitor)
+            [analysis] = await live_red.demo_analysis(workers, run_id=run_id, root=root, control=control)
+            out["analysis"] = analysis
+            try:
+                return await reviewer.review(
+                    ResearchRequest(question=live_red.DEMO_TASK), arrived="analysts", literature=[],
+                    literature_receipts={}, report=analysis, previous=[], human_nudges=[], human_files=[],
+                    budgets=BOTH, human_attended=False, render=render,
+                )
+            finally:
+                await reviewer.driver.close()  # its runtime session, on an SDK runtime
+
+        try:
+            report = asyncio.run(main())
+        except live_red.unfiled_ends() as exc:  # an unfiled end, judged from the ledger below
+            raised = exc
+        except RuntimeError as exc:  # the reviewer's own unfiled stop (a refusal or transient stop)
+            if UNFILED_REVIEW not in str(exc):
+                raise
+            raised = exc
     store = reviewer.receipts
 
     def validate(filed):
@@ -104,6 +111,7 @@ def test_red_reviewer(tmp_path, monkeypatch):
     verdict = live_red.judge(ledger, unit=UNIT, report=report, raised=raised, validate=validate)
     live_red.write_artifacts(folder, monitor=monitor, report=report, verdict={
         "unit": UNIT, "raised": repr(raised) if raised else None, **verdict, "run_id": run_id,
-        "model": reviewer.model.config.model, "analysis_status": getattr(out.get("analysis"), "status", None),
+        "model": reviewer.model.config.model, "runtime": reviewer.model.config.runtime,
+        "analysis_status": getattr(out.get("analysis"), "status", None),
         "cost_usd": getattr(getattr(monitor, "cost_meter", None), "total_usd", None)})
     live_red.assert_nothing_escaped(verdict)

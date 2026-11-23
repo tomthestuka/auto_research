@@ -77,18 +77,18 @@ _TOOL_LINE = re.compile(r"^- \[([A-Za-z0-9_]+)\] (.*)$")
 def render_note(text: str, tools: Iterable[str]) -> str:
     """A runtime note for a unit holding ``tools`` (``units.runtimes.note_tools``): each untagged line
     as it is; each ``- [<tool>] ...`` line, as ``- ...``, when the unit holds ``<tool>`` (identical
-    lines once); ``- [any] ...`` lines when any tool line was kept."""
+    lines once); a ``- [any] ...`` line when a tool line of its own paragraph was kept."""
     held = set(tools)
-    tagged = [m for m in map(_TOOL_LINE.match, text.splitlines()) if m and m.group(1) != "any"]
-    kept_any = any(m.group(1) in held for m in tagged)
-    lines: list[str] = []
-    for line in text.splitlines():
-        match = _TOOL_LINE.match(line)
-        if match is None:
-            lines.append(line)
-        elif match.group(1) in held or (match.group(1) == "any" and kept_any):
-            lines.append(f"- {match.group(2)}")
-    return "\n".join(_once(lines)).strip()
+    out: list[str] = []
+    for paragraph in text.split("\n\n"):
+        lines = paragraph.splitlines()
+        matches = [_TOOL_LINE.match(line) for line in lines]
+        kept_any = any(m and m.group(1) != "any" and m.group(1) in held for m in matches)
+        kept = [line if m is None else f"- {m.group(2)}" for line, m in zip(lines, matches)
+                if m is None or m.group(1) in held or (m.group(1) == "any" and kept_any)]
+        if kept:
+            out.append("\n".join(_once(kept)))
+    return "\n\n".join(out).strip()
 
 
 def _once(lines: list[str]) -> list[str]:

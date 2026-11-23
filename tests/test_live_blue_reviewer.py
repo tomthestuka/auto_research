@@ -22,8 +22,9 @@ reviewer's red cell is ``tests/test_live_red_reviewer.py``.
 Seats. Every cell runs the configured reviewer (the default config, or ``--seats`` /
 ``AUTO_RESEARCH_SEATS``); ``AUTO_RESEARCH_REVIEWER_SEAT=contrast`` puts the reviewer-turn cells on the
 science sweep's contrast reviewer (``tests/seats.py``), ``=config`` (the default) on the configured
-one (any other value raises). The ``run_research`` cells run the configured seats whatever the
-variable says (``--seats`` re-seats them).
+one (any other value raises); ``AUTO_RESEARCH_HARNESS=<package>`` runs the reviewer-turn cells on another
+agent runtime (``tests/live_harness.py``). The ``run_research`` cells run the configured seats whatever the
+variables say (``--seats`` re-seats them), their lead a real one never called (``tests.seats.no_call_lead``).
 
 Wiring is ``run_research``'s: the run's workspace (``create_run_workspace``), a reviewer built with
 no model (its seat resolves through the configuration pointer), ``attach_reviewer_runtime`` (its
@@ -49,7 +50,8 @@ import pytest
 from dotenv import load_dotenv
 
 from tests.dev_logs import dev_log_path
-from tests.seats import from_seat, seated
+from tests.live_harness import harnessed
+from tests.seats import from_seat, no_call_lead
 
 pytestmark = pytest.mark.live
 
@@ -250,8 +252,6 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
     from auto_research.sandbox.workspace import create_run_workspace, ledger_dir, run_dir
     from auto_research.schemas import ResearchRequest
     from auto_research.storage import Storage
-    from contextlib import nullcontext
-
     from auto_research.harness.loop import ReactBudgetExhausted, UnitTurnFailed
 
     load_dotenv()
@@ -272,11 +272,13 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
     request = ResearchRequest(question=QUESTION, context=context)
     literature = [world.literature] if arrived != "request" else []
 
-    with (seated(reviewer=from_seat(seat)) if seat is not None else nullcontext()):
+    # `AUTO_RESEARCH_HARNESS=<package>` runs the reviewer on another agent runtime (`tests.live_harness`).
+    with harnessed("reviewer", from_seat(seat) if seat is not None else None):
         # Wired as `run_research` wires it: no model passed, the runtime seam (its key, stop
         # channel, the web source by default, this run's private knowledge base), the channel.
         reviewer = ReviewerAgent(monitor=monitor)
         out["model"] = reviewer.model.config.model
+        out["runtime"] = reviewer.model.config.runtime
         control = RunControl()
         attach_reviewer_runtime(reviewer, run_id=world.run_id, toolkit_root=toolkit_root(),
                                 run_monitor=monitor, run_control=control,
@@ -303,6 +305,8 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
                 if UNFILED_REVIEW not in str(exc):
                     raise
                 out["error"], out["raised"] = f"{type(exc).__name__}: {exc}", exc
+            finally:
+                await reviewer.driver.close()  # its runtime session, on an SDK runtime
             out["cost_usd"] = getattr(monitor.cost_meter, "total_usd", None)
 
         asyncio.run(run())
@@ -331,7 +335,7 @@ def _record(world: World, out: dict) -> None:
     render = out["render"]
     path = dev_log_path("reviewer-paths", world.cell, ".json")
     path.write_text(json.dumps({
-        "cell": world.cell, "model": out.get("model"), "cost_usd": out.get("cost_usd"),
+        "cell": world.cell, "model": out.get("model"), "runtime": out.get("runtime"), "cost_usd": out.get("cost_usd"),
         "run_dir": out.get("run_dir"), "ledger_dir": out.get("ledger_dir"), "ledger": out.get("ledger"),
         "budgets": out.get("budgets"), "error": out.get("error"),
         "report": report.model_dump(mode="json") if report is not None else None,
@@ -583,7 +587,7 @@ def test_human_replies_return_to_the_reviewer_until_done(tmp_path):
     stub = _StubConsensus(world)
     ledger = dev_log_path("reviewer-paths", "graph_human_monitor", ".jsonl")
     run = asyncio.run(run_research(
-        ResearchRequest(question=QUESTION), consensus=stub, workers=[], lead=object(),
+        ResearchRequest(question=QUESTION), consensus=stub, workers=[], lead=no_call_lead(),
         human_handler=human, max_iterations=1, report_formats=["tex", "jsonl"],
         run_id=world.run_id, monitor_jsonl=ledger,
     ))
@@ -702,7 +706,7 @@ def test_a_real_librarian_report_reaches_the_reviewer():
         try:
             asyncio.run(run_research(
                 ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=librarian,
-                retrieval=SqliteRetrievalBackend(storage), consensus=analysis, workers=[], lead=object(),
+                retrieval=SqliteRetrievalBackend(storage), consensus=analysis, workers=[], lead=no_call_lead(),
                 human_channel="none", run_id=run_id, monitor=monitor,
             ))
             out["ended"] = "finished"
