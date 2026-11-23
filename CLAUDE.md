@@ -434,7 +434,7 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
     through a prefix that unsets the model key (`CLAUDE_CODE_SHELL_PREFIX`; the CLI's scrub switch needs socat and turns
     `bypassPermissions` off). A paper `read_paper` opens is handed to the CLI as the PDF itself, copied into the unit's
     `/tmp` (the receipt and quote checks unchanged), counted toward media pressure as the CLI sends it; the reader's
-    buffer is twice the member's request limit; a session that dies books its streamed requests.
+    buffer is twice the member's request limit; paged reads (rendered page images) count toward media pressure; a session that dies books its streamed requests.
   - The door omits only the tools of the unit's basic tool sets (`read_file`, `list_dir`, `web`, the execution tools),
     so the librarian keeps its literature `web_fetch`; the runtime note is rendered for the tools the unit holds.
   - **openai-codex** (0.171): the app-server with the door as Streamable-HTTP MCP behind a gate that runs each call
@@ -938,7 +938,7 @@ when closed.
   spent window; a Codex response still streaming text 5 s after a door call's item started is framed as two
   requests (`RESPONSE_GRACE_S`, the guard against a dropped stream); Codex may start one request between recording the
   held outputs and our compaction interrupt (unpriced when cut mid-stream); the framing rests on Codex's raw events,
-  marked internal-only upstream; Claude's paged PDF reads need `pdftoppm` (absent here: whole PDFs are sent); the coder
+  marked internal-only upstream; Claude's paged PDF reads need the host's `pdftoppm` (`poppler-utils`; preflight `pdf_pager` refuses a launch without it); the coder
   keeps network in its shell; Codex's per-session `keeps_unsampled` may hand a steer back twice (never loses one); Codex models
   without a bundled catalog entry run on its defaults; the app-server's own environment still holds the door token and
   the key (`/proc`, same user); under the 15 s fallback

@@ -873,3 +873,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   `_pager_in_jail`: `command -v pdftoppm` in an agent jail with the launcher's `PATH`): a unit holding
   `read_paper` whose model role has a claude-agent-sdk member needs the host's `pdftoppm` (user ruling
   2026-11-23: `poppler-utils`, mounted through `/usr`).
+- 2026-11-23 — Row AC, review UP+LV2 3b closed: a paged native `Read` (`type: "parts"`: `count` pages rendered
+  by `pdftoppm -jpeg` under `outputDir` in the CLI's home) hands the driver those page images as figures of
+  its `ToolResult` (`_read_pages`; `/home/ar` mapped back to the session's home on the host,
+  `produced_by="read_file"`, the basic read `Read` stands for), so media pressure counts what the CLI sends; the ledger line keeps
+  the response's JSON (no image bytes). Measured live: 8 paged Reads, `logs/dev/ac/live_blue_librarian_claude_2.md`.

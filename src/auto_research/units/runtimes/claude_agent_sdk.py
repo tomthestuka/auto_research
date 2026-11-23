@@ -514,6 +514,7 @@ class ClaudeAgentRuntime:
             response = data.get("tool_response")
             self._emit(ToolResult(call_id=call_id, name=name, is_error=failed,
                                   text=str(data.get("error") or "") if failed else _response_text(response),
+                                  figures=() if failed else self._read_pages(response),
                                   documents=() if failed else self._read_documents(response)))
             checked = getattr(self.spec, "checked", None)
             if checked is not None and not self._released():
@@ -791,6 +792,31 @@ class ClaudeAgentRuntime:
         except (OSError, ValueError):
             return []
 
+    def _read_pages(self, response: Any) -> list:
+        """The page images a paged ``Read`` of a PDF rendered and sent the model (``type: "parts"``:
+        ``count`` pages under ``outputDir`` in the CLI's home), as figures of the driver's transcript
+        (the jail's home mapped back to the session's home on the host), so media pressure counts them
+        (review UP+LV2, 3b); none for any other result. The ledger line records the result by size."""
+        from datetime import UTC, datetime
+
+        from auto_research.provenance import sha256_file
+        from auto_research.sandbox.jail import JAIL_HOME_AT
+        from auto_research.schemas import FigureRef
+
+        file = response.get("file") if isinstance(response, Mapping) and response.get("type") == "parts" else None
+        folder = str((file or {}).get("outputDir") or "")
+        if not folder or self._home is None:
+            return []
+        inside = Path(folder)
+        host = (Path(self._home) / inside.relative_to(JAIL_HOME_AT)) if inside.is_relative_to(JAIL_HOME_AT) else inside
+        pages = sorted(p for p in host.glob("*") if p.suffix.lower() in _PAGE_MIMES)
+        source = str(file.get("filePath") or "")
+        now = datetime.now(UTC)
+        return [FigureRef(path=page, caption=f"{Path(source).name or 'a PDF'}: {page.name}",
+                          # The basic read the CLI's ``Read`` stands for (R6): a harness producer, navigation.
+                          mime_type=_PAGE_MIMES[page.suffix.lower()], produced_by="read_file",
+                          created_at=now, sha256=sha256_file(page)) for page in pages]
+
     async def _book_unfinished(self) -> None:
         """A CLI process that ends before its turn's result reports no cost: the requests it streamed
         since its last result (and one cut short) are priced from their usage and booked."""
@@ -915,6 +941,10 @@ def _without_payloads(value: Any) -> Any:
     if isinstance(value, list):
         return [_without_payloads(item) for item in value]
     return value
+
+
+#: The page images a paged ``Read`` renders (the CLI runs ``pdftoppm -jpeg``), by suffix.
+_PAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
 
 def _usage(usage: Mapping[str, Any]) -> ModelUsage:

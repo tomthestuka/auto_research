@@ -194,6 +194,7 @@ class FakeCli(Transport):
         parts = []
         for call in calls:
             echoed: Any = None
+            response: Any = None
             ours = call.name in self.tools
             name = (PREFIX + call.name) if ours else call.name
             self.log.append(("ask_pre", call.id))
@@ -212,13 +213,17 @@ class FakeCli(Transport):
                 echoed = result["content"]  # the CLI writes the result back whole, images included
             else:
                 self.log.append(("native", call.name))
-                text, error = self.native(call.name, dict(call.arguments)), False
+                answer = self.native(call.name, dict(call.arguments))
+                # A structured answer is the tool's response, as the CLI's own tools give it (a paged
+                # Read's ``parts``); its text is that response as JSON.
+                response, text, error = answer, (answer if isinstance(answer, str) else json.dumps(answer)), False
             if self._interrupt:  # the interrupt landed while the call ran
                 text, error = REJECTED, True
             post: dict = {}
             if not denied and not self._interrupt:  # the hook answers before the result streams
                 post = await self._hook("PostToolUse", {"tool_name": name, "tool_input": dict(call.arguments),
-                                                        "tool_response": text}, tool_use_id=call.id)
+                                                        "tool_response": response if response is not None
+                                                        else text}, tool_use_id=call.id)
             self._put({"type": "user", "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": call.id, "content": echoed if echoed and not
                  self._interrupt else text, "is_error": error}]}})
@@ -1355,3 +1360,59 @@ def test_the_real_jail_finds_pdftoppm_exactly_when_the_host_has_it():
         else:
             with pytest.raises(RuntimeError, match="poppler-utils"):
                 module.check_pdf_pager()
+
+
+def test_a_paged_reads_page_images_are_figures_of_its_result_counted_by_media_pressure(tmp_path, monkeypatch):
+    """Review UP+LV2 3b: a paged ``Read`` of a PDF renders its pages as images under the CLI's home
+    (``type: "parts"``, ``count``, ``outputDir``: the shape the live run returned) and sends them;
+    its result hands the driver those images as figures (the jail's home mapped to the session's
+    home on the host), so media pressure counts them, while the ledger line records the result by
+    size (the response's JSON, no image bytes)."""
+    from auto_research.harness.runtime import ToolResult
+    from auto_research.models.providers._media import media_load
+    from auto_research.models.types import ToolResultMessage as Results
+    from auto_research.models.types import ToolResultPart as Part
+    from PIL import Image
+
+    seen: list = []
+    homes: list = []
+
+    def read(name, arguments):
+        inside = "/home/ar/.claude/projects/-work/0000-session/pdf-7f3a"
+        folder = homes[0] / inside.removeprefix("/home/ar/")
+        folder.mkdir(parents=True)
+        for page in (1, 2):  # what `pdftoppm -jpeg -r 100` writes
+            Image.new("RGB", (850, 1100), (255, 255, 255)).save(folder / f"page-{page}.jpg")
+        return {"type": "parts", "file": {"filePath": arguments["file_path"], "originalSize": 1408617,
+                                          "outputDir": inside, "count": 2}}
+
+    async def go():
+        from auto_research.sandbox.jail import private_tmp
+        from auto_research.sandbox.workspace import agent_dir
+
+        async with open_run(tmp_path) as run:
+            worker = run.seats["worker"]
+            # The session's home on the host, as ``units.runtimes.agent_jail`` makes it.
+            homes.append(private_tmp("agent-home", agent_dir(worker.monitor.run_id, worker.agent_key)))
+            sessions = _on_claude(run, native=read)
+            original = ClaudeAgentRuntime._emit
+
+            def observed(runtime, event):
+                seen.append(event)
+                original(runtime, event)
+
+            monkeypatch.setattr(ClaudeAgentRuntime, "_emit", observed)  # observes, changes nothing
+            turn = await run.turn("worker", [("Read", {"file_path": "/tmp/papers/lib_p1.pdf", "pages": "1-2"}),
+                                             *run.file_script("worker")])
+            (result,) = [e for e in seen if isinstance(e, ToolResult) and e.name == "Read"]
+            counted = media_load([Results(results=[Part(tool_call_id=result.call_id, name="Read", content=result.text,
+                                                        figures=list(result.figures))])])
+            return turn, result, counted, homes[0], sessions
+
+    turn, result, (images, size), home, _ = _run(go())
+    assert turn.filed, turn.error
+    assert [f.path.name for f in result.figures] == ["page-1.jpg", "page-2.jpg"]
+    assert all(f.mime_type == "image/jpeg" and f.path.is_relative_to(home) for f in result.figures)
+    assert images == 2 and size > 0
+    line = [e["data"] for e in turn.events if e["event"].endswith(".runtime_tool_result") and e["data"]["tool"] == "Read"]
+    assert line and '"count": 2' in line[0]["text"] and len(line[0]["text"]) < 1000
