@@ -3,7 +3,6 @@ name: analyst_worker
 model: analyst_worker            # models.yaml role
 prompt: analyst_worker.md        # prompts/; conventions.md is loaded before it
 report: worker_report
-validators: [worker_report_problems, turn_brief_problems]
 tool_sets: [read_file, web]           # list_dir comes with execution (the shell server)
 execution: true
 toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names

@@ -74,6 +74,7 @@ GOOD_LINK = {
     "target_domain": "ixpe_utils",
     "disposition": "extend_existing",
     "validation_data": [{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
+    "arguments": [{"name": "obsid", "kind": "setting"}], "returns": [{"key": "pd_pct"}],
 }
 
 

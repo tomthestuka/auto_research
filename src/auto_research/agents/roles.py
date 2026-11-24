@@ -253,56 +253,6 @@ class AgentRole:
             documents=documents, overrides=overrides,
         )
 
-    async def _call_over_messages(
-        self,
-        base_messages: Sequence[Any],
-        output_model: type[BaseModel],
-        *,
-        action: str,
-        images=(),
-        documents=(),
-        overrides: dict | None = None,
-        decide_instruction: str | None = None,
-        tools: Any | None = None,
-    ) -> Any:
-        """Produce a terminal structured ``output_model`` over a ReAct trajectory.
-
-        ``base_messages`` is the conversation gathered by :meth:`_react` (system +
-        interleaved ``ModelResponse``/``ToolResultMessage`` turns). A final user
-        turn instructs the model to emit the structured result grounded in the
-        tool outputs above. Same fail-loud retry as :meth:`_call`; ``cache_prefix``
-        is on because the trajectory prefix is large and reused across retries.
-
-        ``tools`` is the SAME provider :meth:`_react` just used, and passing it is not
-        optional bookkeeping: the trajectory being replayed contains items that reference
-        those tools, and a request that omits the declarations orphans them. That shape
-        produced two run-killers — *"Tool reference 'x' not found in available tools"*
-        (Anthropic, 2026-07-29) and *"function_call … without its required 'reasoning'
-        item"* (OpenAI, 2026-08-05, run 8c75990e). ``tool_choice="none"`` keeps the
-        declarations while forbidding a call, so the model must answer — the alternative,
-        ``"auto"``, lets it call again and return ``parsed=None``, burning a retry.
-        """
-        instruction = decide_instruction or (
-            f"You have finished using tools. Now produce the final {output_model.__name__} "
-            "as your response, grounded only in the tool results above. Report what the "
-            "tools actually returned — do not describe intentions or plans."
-        )
-        await self._record(
-            f"{self.role}.{action}.input",
-            level=10,
-            summary=f"{self.role} composing {action} over {len(base_messages)} message(s)",
-            data={"message_count": len(base_messages)},
-        )
-
-        def make_messages(feedback: str | None) -> list:
-            text = instruction if feedback is None else f"{instruction}\n\n{feedback}"
-            return list(base_messages) + [ModelMessage(role="user", content=text)]
-
-        return await self._structured_loop(
-            make_messages, output_model, action=action, images=images,
-            documents=documents, overrides=overrides, cache_prefix=True, tools=tools,
-        )
-
     async def _structured_loop(
         self,
         make_messages,
@@ -312,8 +262,6 @@ class AgentRole:
         images=(),
         documents=(),
         overrides: dict | None = None,
-        cache_prefix: bool = False,
-        tools: Any | None = None,
     ) -> Any:
         """Shared structured-output call with a bounded off-schema retry.
 
@@ -322,9 +270,6 @@ class AgentRole:
         thereafter. Native structured output enforces the schema at the provider,
         so a bad shape is rare — but a transient off-schema result must not kill
         the run. Cap (``structured_retry_cap``) exhaustion still raises loudly.
-
-        ``tools`` (a provider, when the conversation replays a tool trajectory) is declared
-        alongside the schema with ``tool_choice="none"`` — see :meth:`_call_over_messages`.
         """
         cap = max(1, _structured_retry_cap())
         last_exc: Exception | None = None
@@ -340,11 +285,11 @@ class AgentRole:
                 response = await self.model.call(
                     make_messages(feedback),
                     schema=output_model,
-                    tools=tools.tool_definitions() if tools is not None else None,
+                    tools=None,
                     tool_choice="none",
                     images=images,
                     documents=documents,
-                    cache_prefix=cache_prefix,
+                    cache_prefix=False,
                 )
                 self.last_response = response
                 await self._record_context_edit(response, action)
@@ -862,10 +807,11 @@ class ReviewerAgent(Unit):
             receipts=lookup,
             receipt_source=source,
             itemised=(),
-            provenance_check=lambda r: check_report_fields(
+            provenance_check=lambda r, sources=False: check_report_fields(
                 reviewer_claims(r), lookup, own_source=source, itemised=(),
-                scope=reviewer_scope(lookup),
-            ).problems,
+                scope=reviewer_scope(lookup), sources=sources,
+            ),
+            report_class=self.definition.report,
             edit_description=REVIEWER_EDIT_DESCRIPTION,
             viewable=self._viewable_by_message,
         )
@@ -890,10 +836,11 @@ class ReviewerAgent(Unit):
         )
         return self.read_only_source(report_workspace=workspace, extra_tools=[reader.tool()])
 
-    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+    async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A spawned reviewer's turn (step 5): the reviewer's tools, report and validators; its scope
         its own receipts, the brief and what its children's reports cite. It assigns no team (no
-        passes are its), so its report reaches its parent; no format is rendered."""
+        passes are its), so its report reaches its parent; no format is rendered. With ``answer`` (a
+        job, row RC2) the same tools and scope write that answer, its review count unmoved."""
         from auto_research.provenance import ScopedLookup
 
         if self.tools is None or self.receipts is None or self.report_dir is None:
@@ -901,6 +848,12 @@ class ReviewerAgent(Unit):
                                "the runtime wires all three (units.wiring.wire_unit)")
         admitted = [payload["brief_receipt"]] if payload.get("brief_receipt") else []
         lookup = self.citable(ScopedLookup(self.receipts, own_source=self.source, admitted=admitted))
+        if answer is not None:
+            held = answer(lookup)
+            source = self._review_source(lookup, None)
+            source.answer_workspace = held
+            return (source, UnitTurn(report=held, lookup=lookup, viewable=self._viewable_by_message),
+                    lambda: held.written_report)
         self._reviews = getattr(self, "_reviews", 0) + 1
         workspace = self._review_workspace(lookup, f"brief{self._reviews}.jsonl")
         checks = UnitTurn(report=workspace, lookup=lookup, budgets={}, render=None,
@@ -1209,8 +1162,14 @@ class LibrarianIOAgent(Unit):
         self.citable(provider.scope)
         return provider
 
-    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
-        """A spawned librarian's turn (step 5): its literature tools and report, filed as a pass is."""
+    async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
+        """A spawned librarian's turn (step 5): its literature tools and report, filed as a pass is. With
+        ``answer`` (a job, row RC2) its literature tools and scope write that answer instead, through
+        the shared editor; its pass count is unmoved."""
+        if answer is not None:
+            provider = self._literature_provider("literature_answer.jsonl")
+            held = provider.answer_workspace = answer(provider.scope)
+            return provider, UnitTurn(report=held), lambda: held.written_report
         self._pass += 1
         provider = self._literature_provider(f"literature_brief{self._pass}.jsonl")
 
@@ -1508,6 +1467,7 @@ class AnalystWorkerAgent(Unit):
             prose_fields=kind.fields,
             status_values=kind.status_values,
             brief_ids=kind.briefs,
+            report_class=self.definition.report,
             # Keyed by its receipt source (a spawned worker's own, step 5); what its peers' and its
             # children's reports cite is citable too (``Unit.citable``).
             receipts=self.citable(_receipt_scope(self.receipts, self.agent_key and self.source, peer_reports)),
@@ -1515,15 +1475,22 @@ class AnalystWorkerAgent(Unit):
             viewable=self._viewable_by_message,
         )
 
-    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+    async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A spawned worker's turn (step 5): its execution source in its backend (started as the turn
-        starts, ``Unit._start_processes``) and its report; the brief is its task."""
+        starts, ``Unit._start_processes``) and its report; the brief is its task. With ``answer`` (a
+        job, row RC2) the same backend writes that answer; its round, tool results, figure catalog and
+        last report are unmoved (the answer's figures go to a list of the turn's own)."""
         if self.sandbox is None or self.registry is None:
             raise RuntimeError(
                 "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
                 "the runtime wires both (units.wiring.wire_unit)"
             )
         payload["environment"] = _environment_brief(self.sandbox)
+        if answer is not None:
+            held = answer(self.citable(_receipt_scope(self.receipts, self.agent_key and self.source)))
+            source = self.execution_source(figure_sink=[])
+            source.answer_workspace = held
+            return source, UnitTurn(report=held), lambda: held.written_report
         self.last_tool_results = []
         self._round += 1
         workspace = self._make_report_workspace(())
@@ -1773,9 +1740,10 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
     A literature report: its findings' ``support`` and the citations in their claims, its summary
     and gaps (as ``graph.builder._literature_cited`` reads them). A reviewer report: the citations
     in its prose (``reviewer_claims``; its brief is a report of its own) and its placed figures' handles. An analyst
-    report: the citations in its summary, uncertainty and findings and its figures' receipts.
+    report: the citations in its summary, uncertainty and findings and its figures' receipts. A job's
+    answer (row RC2): the citations in its answer and findings.
     """
-    from auto_research.schemas import ReviewerReport
+    from auto_research.schemas import AnswerReport, ReviewerReport
 
     texts: list[str] = []
     named: list[str] = []
@@ -1792,6 +1760,8 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
         for value in reviewer_claims(report).values():
             texts.extend([value] if isinstance(value, str) else list(value or []))
         named.extend(report.figures or [])
+    elif isinstance(report, AnswerReport):  # a job's answer (row RC2): its answer and findings
+        texts = [report.answer or "", *(report.findings or [])]
     else:
         texts = [getattr(report, "summary", "") or "", getattr(report, "uncertainty", "") or "",
                  *(getattr(report, "findings", None) or [])]
@@ -2205,6 +2175,10 @@ class _ChainDriver:
         if brief is not None:
             # Bound by id (C3): the session reads the brief's current version from here on.
             session.brief, brief.bound = brief, True
+            # The earlier links it builds on, as they stand, for the coder and the co-lead (ruling 6).
+            from auto_research.agents.react import dependency_states
+
+            session.dependencies = lambda: dependency_states(brief, self.cycle.briefs)
         try:
             await session.connect()
         except Exception:
@@ -2640,21 +2614,30 @@ class AnalystLeadAgent(Unit):
             prose_fields=kind.fields,
             status_values=kind.status_values,
             brief_ids=kind.briefs,
+            report_class=self.definition.report,
             receipts=self.citable(_receipt_scope(
                 self.receipts, (self.agent_key and self.source) or "analyst_lead", source_reports.values()
             )),
             receipt_source=(self.agent_key and self.source) or "analyst_lead",
         )
 
-    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
+    async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A spawned lead's turn (step 5): its read tools and its report, which is its judgement of
         what the brief names; no debate round is its to grant (a rework is refused) and no coding
-        pipeline (its seat holds none until step 6)."""
+        pipeline (its seat holds none until step 6). With ``answer`` (a job, row RC2) its read tools
+        write that answer; its round and last report are unmoved, no cycle is opened."""
         from auto_research.agents.react import _brief_viewable
 
         if self.tools is None:
             raise RuntimeError("the analyst lead needs its read tools; the runtime wires them "
                                "(units.wiring.wire_unit)")
+        if answer is not None:
+            held = answer(self.citable(_receipt_scope(self.receipts, (self.agent_key and self.source)
+                                                      or "analyst_lead")))
+            source = self.read_only_source()
+            source.answer_workspace = held
+            return (source, UnitTurn(report=held, viewable=self._viewable_by_message),
+                    lambda: held.written_report)
         self._round += 1
         workspace = self._make_report_workspace({})
         cycle = LeadCycle(authoring_enabled=False, rounds_left=0)
@@ -2922,6 +2905,7 @@ class AnalystLeadAgent(Unit):
             from auto_research.agents.react import _brief_viewable
 
             cycle.brief_viewable = _brief_viewable(workspace)
+        cycle.records = self.store_records  # a tool brief's records, checked before its submission
 
         driver = _ChainDriver(
             lead=self,
@@ -3176,6 +3160,97 @@ class StatusMonitorAgent(AgentRole):
         return (response.content or "").strip() or "(no answer produced)"
 
 
+class VerdictDraft(ToolReviewVerdict):
+    """The co-lead's verdict as it drafts it in its loop (RC3): ``approved`` and ``rationale`` may
+    be unset mid-turn, so a partial write is legal (CLAUDE.md §7); ``turn_end`` accepts only what
+    :func:`verdict_problems` passes, and the filed draft is returned as a ``ToolReviewVerdict``."""
+
+    approved: bool | None = None  # type: ignore[assignment]
+    rationale: str = ""
+    checks_adequate: bool | None = None  # type: ignore[assignment]  # an approval needs it true (ruling 2)
+
+
+#: The co-lead verdict's report class (``agents.report_jobs``).
+VERDICT_CLASS = "verdict"
+
+
+def verdict_written(turn: Any, verdict: Any | None) -> list[str]:
+    """Job ``parse`` of the co-lead's verdict at ``turn_end``: a verdict is written."""
+    if verdict is None:
+        return ["Write your verdict with write_report first: approved, issues, checks_adequate, "
+                "rationale and commit_summary, as the tool's description lays them out."]
+    return []
+
+
+def verdict_rules(turn: Any, verdict: Any) -> list[str]:
+    """Job ``route`` of the co-lead's verdict (RC3; ruling 2, 2026-11-23): what it still needs, each
+    named by its block with what to write. A rejection names at least one issue; an approval names
+    none, rests on checks it judged adequate and carries its commit subject; no issue item is blank,
+    and both state their rationale."""
+    problems: list[str] = [
+        f"# issues item {k} is empty: write the reason to reject on it, or take its '- ' line out."
+        for k, issue in enumerate(verdict.issues, 1) if not str(issue).strip()]
+    issues = [issue for issue in verdict.issues if str(issue).strip()]
+    if verdict.approved is None:
+        problems.append("# approved is empty: write true to approve the tool, or false to reject it.")
+    elif verdict.approved and issues:
+        problems.append(
+            f"# approved is true and # issues lists {len(issues)}: an issue is a reason to reject. "
+            "Set approved to false to reject on them, or clear # issues to approve.")
+    elif verdict.approved and verdict.checks_adequate is not True:
+        problems.append(
+            "# approved is true and # checks_adequate is not true: an approval rests on tests that are "
+            "the right ones and strict enough. Write checks_adequate true when they are; otherwise set "
+            "approved to false and write the weakness in the tests under # issues.")
+    elif verdict.approved and not verdict.commit_summary.strip():
+        problems.append("# approved is true and # commit_summary is empty: write one short imperative "
+                        "line naming what the tool adds; it becomes the commit subject.")
+    elif verdict.approved is False and not issues:
+        problems.append(
+            "# approved is false and # issues is empty: write each reason to reject as a '- ' item "
+            "under # issues, or set approved to true when you would trust the tool.")
+    if not verdict.rationale.strip():
+        problems.append("# rationale is empty: write the evidence your verdict rests on.")
+    return problems
+
+
+def verdict_problems(verdict: Any | None) -> list[str]:
+    """The co-lead's verdict as its ``turn_end`` judges it (its class's jobs), texts."""
+    from auto_research.agents.report_jobs import class_jobs
+    from auto_research.guard.jobs import RESULT, UnitTurn, run
+
+    return [p.text for p in run([(RESULT, verdict, class_jobs(VERDICT_CLASS))], "turn_end", UnitTurn(report=None))]
+
+
+class VerdictUnfiled(ModelCallFailed):
+    """The co-lead's review ended without an accepted ``turn_end`` (§2b, RC3): its budget and grace
+    window spent (``cause`` the :class:`ReactBudgetExhausted`), or a stop the loop does not nudge
+    (``stop``: ``refusal``, or ``transient``, a vendor ending the response early). Its honest
+    failure: the loop recorded it (``grace_exhausted`` or ``no_report``) and nothing is composed on
+    its behalf. ``reason`` says why in plain words, for the lead. A :class:`ModelCallFailed`, so the
+    pipeline contains it as a failed review of the lead's call (``agents.react._colead_failure``:
+    a transient stop refunded as a vendor's passing failure, any other counted), never as the
+    lead's own failure."""
+
+    def __init__(self, *, agent: str, cause: BaseException, provider: str = "",
+                 stop: str | None = None) -> None:
+        from auto_research.harness.loop import safe_repr
+
+        self.stop = stop
+        if isinstance(cause, ReactBudgetExhausted):
+            self.reason = "the co-lead used its whole budget and grace window without filing one"
+        elif stop == "transient":
+            self.reason = "the co-lead's vendor ended its response early (a transient stop) before it filed one"
+        elif stop == "refusal":
+            self.reason = "the co-lead's model refused to answer before it filed one"
+        else:
+            self.reason = f"the co-lead stopped (stop {stop!r}) without filing one"
+        UnitTurnFailed.__init__(
+            self, f"{agent}.review_tool: the review ended without a filed verdict: {safe_repr(cause)}",
+            agent=agent, action="review_tool", cause=cause, provider=provider,
+        )
+
+
 class AnalystColeadAgent(AgentRole):
     """Analyst co-lead role: provider-decorrelated code review of an authored tool (§9.3).
 
@@ -3196,18 +3271,19 @@ class AnalystColeadAgent(AgentRole):
         *,
         diff: str,
         gate: GateReport,
-        tools: Any | None = None,
+        tools: Any,
         prior_review: ToolReviewVerdict | None = None,
         lead_rebuttal: str | None = None,
+        dependencies: Sequence[str] = (),
     ) -> ToolReviewVerdict:
         """Review an authored tool's diff against its brief and the gate report.
 
         ``diff`` is the bundle of new/changed ``*_utils`` source the author wrote;
         ``gate`` is the (already-passed) deterministic report — its ``findings`` are the
-        literal-array intent calls the co-lead adjudicates (§9.4). When a read-only
-        ``ToolProvider`` (the worktree + web) is supplied, the co-lead first investigates
-        the surrounding code/conventions, then issues the verdict grounded in that
-        investigation; otherwise it makes a plain structured call.
+        literal-array intent calls the co-lead adjudicates (§9.4). ``tools`` is its read-only
+        ``ToolProvider`` (the worktree + web): the co-lead investigates the surrounding
+        code/conventions and files its verdict as its report through ``turn_end``
+        (:meth:`_file_verdict`, RC3); there is no other way to a verdict.
 
         ``lead_rebuttal`` (+ ``prior_review``) carries the analyst lead's response to a prior
         rejection (the §9.3 B-topology debate). The co-lead **reconsiders** in light of it and
@@ -3215,9 +3291,13 @@ class AnalystColeadAgent(AgentRole):
         wrong or already addressed, and holding firm (with the same or sharpened issues) when the
         rebuttal does not actually resolve the substance. It is the *trust boundary*: the lead may
         persuade with a sound argument, never pressure the reviewer into approving.
+
+        ``dependencies``: each earlier link the brief builds on, with its state (``spec1: not
+        committed``), shown as a fact (user ruling 6, 2026-11-23).
         """
         payload = {
             "tool_spec": tool_spec.model_dump(mode="json"),
+            **({"links_this_builds_on": list(dependencies)} if dependencies else {}),
             "diff": diff,
             "gate_report": {
                 "passed": gate.passed,
@@ -3248,39 +3328,61 @@ class AnalystColeadAgent(AgentRole):
                 "the code/tests — cite where. Hold firm (keep approved=false, keep or sharpen the "
                 "issue) when the rebuttal argues around the substance, appeals to deadlines/effort, "
                 "or asks you to relax a check without fixing the underlying gap. A sound argument may "
-                "move you; pressure must not. Never approve fabrication or an inadequate test."
+                "move you; pressure leaves your verdict where it is. Approve only code free of fabrication "
+                "with adequate tests. Never approve fabrication."
             )
-        try:
-            if tools is None:
-                return await self._call(payload, ToolReviewVerdict, action="review_tool")
+        return await self._file_verdict(payload, tools)
 
-            seed = [
-                ModelMessage(role="system", content=self.prompt),
-                ModelMessage(role="user", content=_payload_text(payload)),
-            ]
-            messages, _, _ = await self._react(
-                seed_messages=seed, tools=tools, action="review_tool", cap=_react_loop_cap(),
-            )
-            return await self._call_over_messages(
-                messages, ToolReviewVerdict, action="review_tool", tools=tools,
-            )
-        except (UnitTurnFailed, ReactBudgetExhausted):
-            raise
-        except Exception as exc:
-            # The verdict call is contained as the loop's calls are (C3b) when the model failed: a
-            # vendor status, an unreachable vendor, or a verdict still off-schema after its
-            # retries. Any other exception is a fault in our own code and is raised as itself.
-            provider = getattr(getattr(self.model, "config", None), "provider", "") or ""
-            from auto_research.models.retry import is_transient_provider_error
+    async def _file_verdict(self, payload: Mapping[str, Any], tools: Any) -> ToolReviewVerdict:
+        """The review as one turn of the co-lead's loop (§2b, RC3): it investigates with ``tools``
+        (its read-only provider), writes its verdict as its report (``write_report`` /
+        ``edit_report``, the blocks of ``react.VERDICT_BLOCKS``) and submits it with ``turn_end``,
+        whose validator is :func:`verdict_problems`. The verdict returned is the one ``turn_end``
+        accepted; a loop that ends without an accepted ``turn_end`` raises :class:`VerdictUnfiled`,
+        nothing composed on the co-lead's behalf.
 
-            if not (isinstance(exc, (ValidationError, ValueError))
-                    or _provider_status(exc) is not None
-                    or is_transient_provider_error(exc, provider)):
-                raise
-            raise ModelCallFailed(
-                agent=self.agent_key or self.role, action="review_tool", cause=exc,
-                provider=provider,
-            ) from exc
+        The verdict's record lives in a folder of this review alone, removed after it (the ledger
+        holds every write, the accepted ``turn_end`` and the pipeline's ``review.result``); the
+        workspace is set on ``tools`` for the turn and taken off after it."""
+        import tempfile
+
+        from auto_research.agents.react import VERDICT_FIELDS
+        from auto_research.agents.report_jobs import turn_problems
+        from auto_research.guard.jobs import UnitTurn
+        from auto_research.guard.report import REPORT_TOOLS
+
+        agent = self.agent_key or self.role
+        provider = getattr(getattr(self.model, "config", None), "provider", "") or ""
+        seed = [
+            ModelMessage(role="system", content=self.prompt),
+            ModelMessage(role="user", content=_payload_text(payload)),
+        ]
+        with tempfile.TemporaryDirectory(prefix="colead-verdict-") as folder:
+            workspace = ReportWorkspace(
+                report_path=Path(folder) / "verdict.jsonl", report_model=VerdictDraft, catalog={},
+                prose_fields=VERDICT_FIELDS, status_values=(), report_class=VERDICT_CLASS,
+            )
+            tools.report_workspace = workspace
+            tools.turn_end_validator = lambda: turn_problems(VERDICT_CLASS, UnitTurn(report=workspace))
+            outcome = TurnOutcome()
+            self.last_response = None  # the stop an unfiled end reads is this turn's
+            try:
+                await self._react(
+                    seed_messages=seed, tools=tools, action="review_tool", cap=_react_loop_cap(),
+                    absolute_cap=_react_loop_absolute_cap(), free_tools=REPORT_TOOLS,
+                    terminal_tools=frozenset({TURN_END_TOOL}), require_terminal=True, outcome=outcome,
+                )
+            except ReactBudgetExhausted as exc:
+                raise VerdictUnfiled(agent=agent, cause=exc, provider=provider) from exc
+            finally:
+                tools.report_workspace = None
+                tools.turn_end_validator = None
+        if outcome.filed_form is None or workspace.written_report is None:
+            stop = getattr(self.last_response, "stop", None)
+            raise VerdictUnfiled(agent=agent, provider=provider, stop=stop, cause=RuntimeError(
+                f"the review loop stopped (stop {stop!r}) without an accepted turn_end"))
+        # An unwritten checks_adequate on a rejection stays unset (None), never read as adequate.
+        return ToolReviewVerdict.model_validate(workspace.written_report.model_dump(mode="json"))
 
 
 def _select_model(group: ModelGroupHandle, model_name: str | None) -> ModelHandle:
@@ -3321,7 +3423,8 @@ def _seat_scope(tools: Any) -> Any | None:
     scope = getattr(tools, "scope", None)
     if scope is not None:
         return scope
-    return getattr(getattr(tools, "report_workspace", None), "receipts", None)
+    holder = getattr(tools, "answer_workspace", None) or getattr(tools, "report_workspace", None)
+    return getattr(holder, "receipts", None)
 
 
 def seat_channel(
@@ -3356,6 +3459,7 @@ def seat_channel(
         model_label=_model_label,
         model=lambda: getattr(role, "model", None),
         spawn=getattr(role, "spawn_right", None),
+        ask=getattr(role, "ask_right", None),
     )
     return Channel(seat, coder=_coder_link(tools), resumed=resumed, declared=declared)
 

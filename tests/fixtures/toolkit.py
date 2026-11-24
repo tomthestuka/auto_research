@@ -1029,7 +1029,8 @@ def write_config(
     (``toolkits:``, naming ``toolkit_root``, its packages, template, authoring branch and default
     environment), the human environment ``envs/demo/`` layers on (``human_envs``: the
     ``analysis_prefix`` folder's name → that prefix), no externals, the prefix as the analysis
-    software (``agent_fs_readonly``, the ``software`` place);
+    software (``agent_fs_readonly``, the ``software`` place), the repository's report jobs
+    (:func:`repo_report_jobs`);
     ``overrides`` replace or add keys (``None`` removes one). ``code_gate.yaml``, the unit
     definitions (``units/``) and ``models.yaml`` (whose roles a definition names; a caller may
     write its own over it) are the repository's. Point a process at it with
@@ -1047,6 +1048,7 @@ def write_config(
         "disabled_tools": [],
         "sandbox_call_timeout_s": 120,
         "gate_test_timeout_s": 300,
+        "report_jobs": repo_report_jobs(),
     }
     for key, value in overrides.items():
         if value is None:
@@ -1055,6 +1057,15 @@ def write_config(
             orchestration[key] = value
     (config_dir / "orchestration.yaml").write_text(yaml.safe_dump(orchestration, sort_keys=False), encoding="utf-8")
     return copy_repo_config(config_dir)
+
+
+def repo_report_jobs() -> dict:
+    """Each report class's jobs as the repository's configuration template declares them
+    (``orchestration.yaml.example`` ``report_jobs``, row RC0): what a configuration a test writes holds."""
+    from auto_research.config_paths import repo_config_dir
+
+    template = yaml.safe_load((repo_config_dir() / "orchestration.yaml.example").read_text(encoding="utf-8"))
+    return template["report_jobs"]
 
 
 def copy_repo_config(config_dir: Path) -> Path:

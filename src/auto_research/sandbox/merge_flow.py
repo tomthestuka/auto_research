@@ -33,7 +33,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
@@ -1482,12 +1482,17 @@ def _author_env(
 # ----------------------------------------------------------------------------
 
 
-def _initial_message(tool_spec: ToolSpec, structure_context: str) -> str:
+def _initial_message(tool_spec: ToolSpec, structure_context: str, dependencies: Sequence[str] = ()) -> str:
+    """The coder's seed: the brief, then, for a link that builds on earlier links, each one's state
+    as a fact (user ruling 6, 2026-11-23: a link that did not commit leaves the dependent link as
+    briefed), then the local structure context."""
+    states = ("## The links this one builds on, as they stand\n" + "\n".join(f"- {line}" for line in dependencies)
+              + "\n\n") if dependencies else ""
     return (
         "Author the tool described by this ToolSpec brief into the toolkit, following your "
         "system prompt. Write both halves and the tests, run pytest until green, then stop.\n\n"
         f"## ToolSpec\n```json\n{tool_spec.model_dump_json(indent=2)}\n```\n\n"
-        f"## Local structure context\n{structure_context}"
+        f"{states}## Local structure context\n{structure_context}"
     )
 
 
@@ -1704,12 +1709,26 @@ class AuthoringSession:
         # by build_authoring_session; carried so the seed message and the ledger say so.
         self.restored_submission = restored_submission
 
+    #: The states of the earlier links the bound brief's ``depends_on`` names (``react.dependency_states``,
+    #: set by the lead's chain driver when it opens the link), or ``None``.
+    dependencies: Any = None
+
+    def dependency_states(self) -> list[str]:
+        """Each earlier link this link builds on, with its state (``spec1: not committed``)."""
+        return list(self.dependencies()) if self.dependencies is not None else []
+
+    def _dependency_kwargs(self) -> dict[str, Any]:
+        """The co-lead's view of the same states, passed only when there are some (a review hook
+        taking the three positional arguments alone stays valid for a link that builds on none)."""
+        states = self.dependency_states()
+        return {"dependencies": states} if states else {}
+
     @property
     def initial_message(self) -> str:
         """The seed turn: the ToolSpec brief + runtime-safe local structure context; when a
         prior attempt's submission was restored, a section saying what is already in the tree
         and what feedback it last earned."""
-        message = _initial_message(self.tool_spec, self._structure_context)
+        message = _initial_message(self.tool_spec, self._structure_context, self.dependency_states())
         if self.restored_submission:
             message += "\n\n" + _restored_note(self.restored_submission)
         return message
@@ -2260,10 +2279,10 @@ class AuthoringSession:
             # stays compatible with a 3-arg injected review hook (tests, non-lead callers).
             review = await self._run_review(
                 self.worktree, self.tool_spec, gate,
-                prior_review=self.last_review, lead_rebuttal=lead_rebuttal,
+                prior_review=self.last_review, lead_rebuttal=lead_rebuttal, **self._dependency_kwargs(),
             )
         else:
-            review = await self._run_review(self.worktree, self.tool_spec, gate)
+            review = await self._run_review(self.worktree, self.tool_spec, gate, **self._dependency_kwargs())
         await _emit(
             self._monitor, "review.result", level=4,
             summary=f"co-lead {'approved' if review.approved else 'rejected'}",

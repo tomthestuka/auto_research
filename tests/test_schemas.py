@@ -167,6 +167,7 @@ def test_tool_call_request_is_report_independent():
 
 def test_tool_spec_round_trips_and_auto_ids():
     spec = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="Need a returning-radiation disk model; xspec_utils lacks retBB.",
         expected_behavior="add_retbb(indices) -> sets retBB component; returns fit handle.",
         proposed_tool_name="fit_retbb_hss",
@@ -193,6 +194,7 @@ def test_authoring_decision_round_trips():
     from auto_research.schemas import AuthoringDecision
 
     spec = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="need a PCUBE polarization tool",
         expected_behavior="run xpbin PCUBE and return the Stokes table",
         proposed_tool_name="pcube",
@@ -221,6 +223,7 @@ def test_authoring_decision_round_trips():
 def test_tool_spec_requires_a_validation_dataset():
     with pytest.raises(ValidationError):
         ToolSpec(
+            arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
             science_context="x",
             expected_behavior="y",
             proposed_tool_name="z",
@@ -245,6 +248,7 @@ def test_a_validation_dataset_is_a_whole_record_in_a_store(record):
 def test_tool_spec_rejects_unknown_disposition():
     with pytest.raises(ValidationError):
         ToolSpec(
+            arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
             science_context="x",
             expected_behavior="y",
             proposed_tool_name="z",
@@ -267,8 +271,9 @@ def test_the_analysts_briefs_are_reports_of_their_own():
         ProbeBrief(what_to_probe="")
 
 
-def test_analyst_tool_request_round_trips_and_requires_validation_data():
+def test_analyst_tool_request_round_trips_and_its_records_may_wait_for_the_lead():
     req = AnalystToolRequest(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         request_kind="fix_existing",
         science_context="add_retbb mis-tied the gain across data groups.",
         expected_behavior="add_retbb(indices) should leave gain untied unless asked.",
@@ -281,8 +286,10 @@ def test_analyst_tool_request_round_trips_and_requires_validation_data():
     assert restored == req
     assert restored.request_kind == "fix_existing"
 
-    # default path stays new_capability; validation_data is required (>= 1).
+    # default path stays new_capability; the worker's records may be empty (the lead completes them
+    # from the catalog, row RC1), while the lead's tool brief keeps at least one.
     nc = AnalystToolRequest(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="x",
         expected_behavior="y",
         proposed_tool_name="z",
@@ -290,13 +297,10 @@ def test_analyst_tool_request_round_trips_and_requires_validation_data():
     )
     assert nc.request_kind == "new_capability"
     assert nc.observed_issue is None
+    assert AnalystToolRequest(arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}], science_context="x", expected_behavior="y", proposed_tool_name="z").validation_data == []
     with pytest.raises(ValidationError):
-        AnalystToolRequest(
-            science_context="x",
-            expected_behavior="y",
-            proposed_tool_name="z",
-            validation_data=[],
-        )
+        ToolSpec(arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}], science_context="x", expected_behavior="y", proposed_tool_name="z", target_domain="d",
+                 disposition="extend_existing", validation_data=[])
 
 
 def test_analyst_report_strict_schema_has_no_open_maps():
@@ -406,6 +410,7 @@ def test_every_declared_report_property_is_a_real_field_on_the_model():
 
 def test_tool_spec_fix_existing_round_trips():
     spec = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         request_kind="fix_existing",
         science_context="add_retbb mis-tied the gain across data groups.",
         expected_behavior="add_retbb(indices) should leave gain untied unless asked.",
@@ -422,6 +427,7 @@ def test_tool_spec_fix_existing_round_trips():
     assert restored.observed_issue is not None
     # default path stays new_capability with no observed_issue
     nc = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="x",
         expected_behavior="y",
         proposed_tool_name="z",
@@ -436,6 +442,7 @@ def test_tool_spec_fix_existing_round_trips():
 def test_tool_spec_rejects_unknown_request_kind():
     with pytest.raises(ValidationError):
         ToolSpec(
+            arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
             request_kind="please_fix",
             science_context="x",
             expected_behavior="y",

@@ -19,7 +19,6 @@ from pydantic import ValidationError
 from auto_research.agents.librarian_tools import (
     SEARCH_LITERATURE_TOOL,
     TEXT_SEARCH_TOOL,
-    LibrarianToolProvider,
 )
 from auto_research.agents.paper_tools import READ_PAPER_TOOL
 from auto_research.agents.prompts import PROMPT_FILENAMES, UNIT_ROLES, prompts_dir
@@ -37,16 +36,11 @@ from auto_research.agents.react import (
     WEB_SEARCH_TOOL,
     WORKER_REPORT_FIELDS,
     WORKER_STATUS_VALUES,
-    lead_turn_problems,
-    turn_brief_problems,
-    worker_report_problems,
 )
 from auto_research.agents.report_edit import LIBRARIAN_BLOCKS
 from auto_research.agents.reviewer_tools import (
     REVIEWER_REPORT_FIELDS,
     REVIEWER_STATUS_VALUES,
-    reviewer_scope,
-    reviewer_turn_problems,
 )
 from auto_research.config_paths import config_dir, orchestration_yaml
 from auto_research.sandbox.registry import ToolkitRegistry
@@ -86,51 +80,6 @@ REPORTS: Mapping[str, ReportKind] = {
     ),
     "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
     "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
-}
-
-@dataclass(frozen=True)
-class Validator:
-    """A validator a definition names: the function (where it lives, its own signature) and the
-    call that runs it on a turn (``call(turn) -> problems``, ``turn`` a ``units.unit.UnitTurn``).
-
-    Each call reads its function through this module's names at call time, so the function is the
-    one bound here when the turn ends."""
-
-    function: Callable[..., list[str]]
-    call: Callable[[Any], list[str]]
-
-
-def _reviewer_call(turn: Any) -> list[str]:
-    return reviewer_turn_problems(
-        turn.report.written_report, lookup=turn.lookup, scope=reviewer_scope(turn.lookup),
-        budgets=dict(turn.budgets or {}), render=turn.render, briefs=turn.report.briefs,
-    )
-
-
-def _librarian_call(turn: Any) -> list[str]:
-    return turn.report.turn_problems()  # the librarian's report is its provider's (its own editor)
-
-
-def _worker_call(turn: Any) -> list[str]:
-    return worker_report_problems(turn.report)
-
-
-def _lead_call(turn: Any) -> list[str]:
-    return lead_turn_problems(turn.cycle, turn.report)
-
-
-def _briefs_call(turn: Any) -> list[str]:
-    return turn_brief_problems(turn.report)
-
-
-#: The validators ``turn_end`` runs, by name, each with the one call shape a unit uses
-#: (``units.unit.Unit.validate``); the librarian's is a method of its tool provider.
-VALIDATORS: Mapping[str, Validator] = {
-    "reviewer_turn_problems": Validator(reviewer_turn_problems, _reviewer_call),
-    "librarian_turn_problems": Validator(LibrarianToolProvider.turn_problems, _librarian_call),
-    "worker_report_problems": Validator(worker_report_problems, _worker_call),
-    "lead_turn_problems": Validator(lead_turn_problems, _lead_call),
-    "turn_brief_problems": Validator(turn_brief_problems, _briefs_call),
 }
 
 #: The harness tool sets, by name, each the tool names it declares. A set holds tools of one
@@ -260,9 +209,6 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
         problems.append(f"prompt: {prompts_dir() / definition.prompt} is not a file")
     if definition.report not in REPORTS:
         unknown("report", definition.report, REPORTS)
-    for name in definition.validators:
-        if name not in VALIDATORS:
-            unknown("validators", name, VALIDATORS)
     for name in definition.tool_sets:
         if name not in TOOL_SETS:
             unknown("tool_sets", name, TOOL_SETS)
@@ -353,7 +299,8 @@ def load_definitions(directory: Path | None = None) -> dict[str, UnitDefinition]
 
 
 def check_unit_definitions() -> None:
-    """Launch preflight ``unit_definitions``: every definition in the configuration's ``units/`` loads
+    """Launch preflight ``unit_definitions``: every report class's jobs resolve
+    (``agents.report_jobs.check_report_jobs``); every definition in the configuration's ``units/`` loads
     and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
     folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends;
     likewise a grant naming a definition the folder lacks and an environment the run does not define."""
@@ -364,6 +311,11 @@ def check_unit_definitions() -> None:
         ReviewerAgent,
     )
 
+    from auto_research.agents.report_jobs import check_report_jobs
+
+    # Every report class's jobs (orchestration.yaml ``report_jobs``, row RC0) resolve, so a report a
+    # definition files is judged by the jobs its class is configured with from the first turn.
+    check_report_jobs()
     definitions = load_definitions()
     roles = (ReviewerAgent, LibrarianIOAgent, AnalystWorkerAgent, AnalystLeadAgent)
     missing = sorted(role.definition_name for role in roles if role.definition_name not in definitions)
@@ -407,8 +359,6 @@ __all__ = [
     "ReportKind",
     "TOOL_SETS",
     "UNIT_PROMPTS",
-    "VALIDATORS",
-    "Validator",
     "check_unit_definitions",
     "definition_json_schema",
     "definition_of",

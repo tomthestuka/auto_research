@@ -9,8 +9,8 @@ what the model was sent before (``tools_sha256`` unchanged).
 
 What the tools act on is a :class:`ReportSurface`: the edit pair's definitions and executor, the
 unit's validator (``turn_end`` is declared only with one), its warnings and its lock. The surfaces
-of today's three report-writing providers are read live by :func:`surface_of` until the unit
-definitions attach validators by name (step 1, C1). The librarian keeps its own editor, validator
+of today's three report-writing providers are read live by :func:`surface_of`; a unit's validator
+runs every report of its turn through its class's jobs (``guard.jobs``, row RC0). The librarian keeps its own editor, validator
 and lock behind the same surface: its report document, notes and refusals differ from the shared
 editor's (``guard/DOCS.md``).
 
@@ -20,6 +20,7 @@ The executors moved here from ``agents/react.py`` (``execute_turn_end``, ``execu
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,7 +46,6 @@ from auto_research.agents.react import (
     _blocks,
     _draft_outline,
     _edit_brief,
-    _figure_problems,
     _is_figured,
     _referenced_figure_numbers,
     _report_values,
@@ -53,15 +53,13 @@ from auto_research.agents.react import (
     edit_report_tool_def,
     mint_brief,
     report_document,
-    report_provenance_problems,
     report_warnings,
     resolve_figure_citations,
-    turn_brief_problems,
     turn_end_tool_def,
-    worker_report_problems,
     write_report_tool_def,
 )
 from auto_research.agents.report_edit import WRITE_REPORT_TOOL, change, reply_lines
+from auto_research.guard.jobs import Problem, grouped
 from auto_research.guard.turn import CALL, TurnState
 from auto_research.harness.tools import ToolOutcome, ToolSet
 from auto_research.schemas import FigureCitation
@@ -71,15 +69,17 @@ REPORT_TOOLS: frozenset[str] = frozenset({EDIT_REPORT_TOOL, WRITE_REPORT_TOOL, T
 
 #: An edit executor: the model's arguments and the tool's name (``edit_report``/``write_report``).
 Edit = Callable[[Mapping[str, Any], str], Awaitable[ToolOutcome]]
-#: A unit's validator: the turn's problems, empty when ``turn_end`` may accept.
-Validator = Callable[[], list[str]]
+#: A unit's validator: the turn's problems (``guard.jobs.Problem``, each on its report and job; a plain
+#: text is listed unheaded), empty when ``turn_end`` may accept; or an awaitable of them (a unit's
+#: jobs, those doing I/O run off the event loop).
+Validator = Callable[[], list[Any]]
 
 
 # ── the executors ────────────────────────────────────────────────────────────────────────────
 
 
 async def execute_turn_end(
-    validator: Callable[[], list[str]] | None,
+    validator: Validator | None,
     arguments: Mapping[str, Any],
     warnings: Callable[[], list[str]] | None = None,
     lock: Callable[[], None] | None = None,
@@ -87,9 +87,10 @@ async def execute_turn_end(
 ) -> ToolOutcome:
     """Accept the turn, or reject it naming exactly what is missing (F5c).
 
-    ``validator`` returns the problems with the role's current material; empty means acceptable.
-    A rejection is an ``is_error`` outcome, which the loop treats as a correction rather than a
-    finish, so the model keeps its tools and its context.
+    ``validator`` returns the problems with the role's current material, each listed under its
+    report and job (``guard.jobs.grouped``, row RC0); empty means acceptable. A rejection is an
+    ``is_error`` outcome, which the loop treats as a correction rather than a finish, so the model
+    keeps its tools and its context.
 
     **Free by ruling** (2026-09-09): the *editing* burns tool budget, so the loop is bounded by
     the work rather than by the validation. Residual, recorded rather than guarded: a model that
@@ -104,13 +105,16 @@ async def execute_turn_end(
     recorded there, the lock run by it in the same step, and the exit rules read it
     (``guard.exit``).
     """
-    problems = list(validator() if validator is not None else [])
+    found = validator() if validator is not None else []
+    if inspect.isawaitable(found):
+        found = await found  # a unit's jobs, those doing I/O off the event loop (row RC0)
+    problems = list(found)
     notes = list(warnings() if warnings is not None else [])
     if problems:
         return ToolOutcome(
             text=(
                 "Your turn cannot be ended yet:\n"
-                + "\n".join(f"  - {p}" for p in problems)
+                + "\n".join(grouped(problems))
                 + "\nFix these with your tools, then call turn_end again."
                 + "".join(f"\nAlso noted (a warning; turn_end files the report with it): {w}" for w in notes)
             ),
@@ -149,17 +153,17 @@ async def execute_edit_report(
             text=f"{tool}: your report is filed and locked by turn_end; it stands as filed.",
             is_error=True,
         )
+    from auto_research.agents.report_jobs import preview_problems, report_label, write_problems
+
     figured = _is_figured(workspace.report_model)
     blocks = _blocks(workspace)
     result = change(_report_values(workspace, workspace.written_report), blocks, tool, arguments)
     problems = list(result.problems)
     fields = dict(result.values)
     if not problems and figured:
-        problems.extend(_figure_problems(workspace, fields.get("cited_figures") or []))
-        if not problems:
-            cited = [FigureCitation.model_validate(c) for c in fields.get("cited_figures") or []]
-            figures, _ = resolve_figure_citations(cited, workspace.catalog)
-            fields["figures"] = [f.model_dump(mode="json") for f in figures]
+        cited = [FigureCitation.model_validate(c) for c in fields.get("cited_figures") or []]
+        figures, _ = resolve_figure_citations(cited, workspace.catalog)  # an unknown line: the job's
+        fields["figures"] = [f.model_dump(mode="json") for f in figures]
     status = fields.get("status")
     if not problems and status is not None and status not in workspace.status_values:
         # The surface, not the type, is what keeps `needs_human` the lead's (A3).
@@ -173,11 +177,16 @@ async def execute_edit_report(
             report = workspace.report_model.model_validate(fields)
         except Exception as exc:  # noqa: BLE001 — off-schema draft → name it and keep the last one
             problems.append(f"the draft does not validate: {exc}")
-    if problems:
+    # The document parsed (job parse, the editor's own); then the class's jobs at a write (RC0).
+    label = report_label(workspace.report_class)  # ``answer`` for a job's answer (row RC2)
+    found: list[Problem] = [Problem(label, "parse", p) for p in problems]
+    if report is not None:
+        found = write_problems(workspace.report_class, label, report, workspace)
+    if found:
         return ToolOutcome(
             text=(
                 f"{tool}: nothing changed.\n"
-                + "\n".join(f"  - {p}" for p in problems)
+                + "\n".join(grouped(found))
                 + "\n" + _draft_outline(workspace, workspace.written_report)
                 # The draft as stored, text only: what the next old_string is copied from (B18).
                 + "\nThe draft on file reads:\n" + report_document(workspace).rstrip("\n")
@@ -193,12 +202,12 @@ async def execute_edit_report(
     lines.append(_draft_outline(workspace, report))
     if figured:
         lines.extend(_shape_notes_for(workspace, report))
-    # The same check turn_end runs, reported here as a note while the draft is still being
-    # written, so the fix happens now rather than as a refusal at the end.
-    provenance = report_provenance_problems(workspace, report)
-    if provenance:
-        lines.append("Provenance — turn_end will refuse until these are fixed:")
-        lines.extend(f"  - {problem}" for problem in provenance)
+    # The jobs turn_end runs on what a report cites (resolve, evidence), reported here as a note
+    # while the draft is still being written, so the fix happens now rather than as a refusal.
+    ahead = preview_problems(workspace.report_class, label, report, workspace)
+    if ahead:
+        lines.append("turn_end will refuse until these are fixed:")
+        lines.extend(grouped(ahead))
     if not figured:
         return ToolOutcome(text="\n".join(lines))
     placed = {(str(f.path), f.sha256) for f in report.figures}
@@ -338,15 +347,18 @@ _LIBRARIAN_FOLLOWS = frozenset({"search_literature", "read_paper", "web_fetch", 
 
 def _worker_surface(provider: Any, validator: Validator | None = None) -> ReportSurface | None:
     """The analyst worker's: declared with its report workspace, validated by ``validator`` (its
-    unit's chain) or else ``worker_report_problems``, placed after its read and web tools and before
-    its environment tools and its extra tools."""
+    unit's chain) or else its report class's jobs (``agents.report_jobs.turn_problems``), placed after
+    its read and web tools and before its environment tools and its extra tools."""
+    from auto_research.agents.report_jobs import turn_problems
+    from auto_research.guard.jobs import UnitTurn
+
     workspace = getattr(provider, "report_workspace", None)
     if workspace is None:
         return None
     return ReportSurface(
         definitions=_workspace_definitions(workspace),
         edit=_workspace_edit(workspace),
-        validator=validator or (lambda: worker_report_problems(workspace)),
+        validator=validator or (lambda: turn_problems(workspace.report_class, UnitTurn(report=workspace))),
         warnings=lambda: report_warnings(workspace),
         lock=lambda: lock_turn_reports(workspace),
         follows=_WORKER_FOLLOWS,
@@ -354,18 +366,30 @@ def _worker_surface(provider: Any, validator: Validator | None = None) -> Report
     )
 
 
+async def _open_brief_problems(workspace: Any) -> list[Problem]:
+    """Every open brief of ``workspace`` through its class's jobs at ``turn_end``."""
+    from auto_research.agents.report_jobs import turn_problems
+    from auto_research.guard.jobs import UnitTurn
+
+    return [] if workspace is None else await turn_problems(None, UnitTurn(report=workspace))
+
+
 def _read_only_surface(provider: Any, validator: Validator | None = None) -> ReportSurface | None:
     """The reviewer's and the analyst lead's: the edit pair with a report workspace (the lead's
     briefs while its cycle authors), ``turn_end`` with a validator, every brief of the turn locked
     and minted with the role's own report. The validator is ``validator`` (the unit's chain, which
-    names the briefs' check), else the provider's ``turn_end_validator`` followed by every brief's
-    check (ruling Q3). The edit pair and ``turn_end`` sit before the extra tools."""
+    runs every report's jobs), else the provider's ``turn_end_validator`` (the co-lead's verdict, its
+    own class's jobs, row RC0) followed by every open brief's jobs (ruling Q3). The edit pair and
+    ``turn_end`` sit before the extra tools."""
     workspace = getattr(provider, "report_workspace", None)
     own = getattr(provider, "turn_end_validator", None)
     if validator is None and own is not None:
-        # Every report of the turn is validated (ruling Q3): the role's own, then each brief.
-        def validator() -> list[str]:
-            return [*own(), *turn_brief_problems(workspace)]
+        # Every report of the turn is validated (ruling Q3): the provider's own, then each open brief.
+        async def validator() -> list[Any]:
+            found = own()
+            if inspect.isawaitable(found):
+                found = await found
+            return [*found, *await _open_brief_problems(workspace)]
     if workspace is None and validator is None:
         return None
     cycle = getattr(provider, "cycle", None)
@@ -384,17 +408,51 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
 
 def _librarian_surface(provider: Any, validator: Validator | None = None) -> ReportSurface:
     """The librarian's own editor and lock, served through the shared tools, validated by
-    ``validator`` (its unit's chain) or else its own ``turn_problems``; declared after all of its own
+    ``validator`` (its unit's chain) or else its report class's jobs; declared after all of its own
     tools."""
     from auto_research.agents.librarian_tools import _report_tool_defs
+    from auto_research.agents.report_jobs import turn_problems
+    from auto_research.guard.jobs import UnitTurn
 
     async def edit(arguments: Mapping[str, Any], tool: str) -> ToolOutcome:
         return provider._edit_report(arguments, tool)
 
     return ReportSurface(
-        definitions=_report_tool_defs, edit=edit, validator=validator or provider.turn_problems,
+        definitions=_report_tool_defs, edit=edit,
+        validator=validator or (lambda: turn_problems("literature_report", UnitTurn(report=provider))),
         warnings=provider._warnings, lock=provider._lock, follows=_LIBRARIAN_FOLLOWS,
     )
+
+
+def _answer_surface(provider: Any, workspace: ReportWorkspace, validator: Validator | None) -> ReportSurface:
+    """A job's answer (row RC2): the edit pair over its workspace, validated by ``validator`` (its unit's
+    chain, which runs the ``answer`` class's jobs) or else the class's jobs, locked at ``turn_end``;
+    placed where the provider's kind places its report tools."""
+    from auto_research.agents.librarian_tools import LibrarianToolProvider
+    from auto_research.agents.report_jobs import ANSWER_CLASS, turn_problems
+    from auto_research.guard.jobs import UnitTurn
+
+    if isinstance(provider, SandboxToolProvider):
+        follows, precedes = _WORKER_FOLLOWS, frozenset({LIST_ENV_TOOL, USE_ENV_TOOL}) | _extra_names(provider)
+    elif isinstance(provider, LibrarianToolProvider):
+        follows, precedes = _LIBRARIAN_FOLLOWS, frozenset()
+    else:
+        follows, precedes = _READ_ONLY_FOLLOWS, _extra_names(provider)
+    return ReportSurface(
+        definitions=_workspace_definitions(workspace),
+        edit=_workspace_edit(workspace),
+        validator=validator or (lambda: turn_problems(ANSWER_CLASS, UnitTurn(report=workspace))),
+        warnings=lambda: [],
+        lock=lambda: lock_turn_reports(workspace),
+        follows=follows,
+        precedes=precedes,
+    )
+
+
+def report_holder(provider: Any) -> Any:
+    """The report workspace a turn over ``provider`` writes: a job's answer (row RC2), else the
+    provider's own report workspace; ``None`` for the librarian's own editor and a provider writing none."""
+    return getattr(provider, "answer_workspace", None) or getattr(provider, "report_workspace", None)
 
 
 def surface_of(provider: Any, validator: Validator | None = None) -> ReportSurface | None:
@@ -403,9 +461,15 @@ def surface_of(provider: Any, validator: Validator | None = None) -> ReportSurfa
 
     ``validator`` is the unit's validator chain (its definition's, ``units.unit.Unit.validate``):
     given, it replaces the one the provider kind supplies, and a read-only provider's surface is
-    built with it even before a report workspace exists."""
+    built with it even before a report workspace exists.
+
+    A turn answering a job (row RC2) writes its answer: the provider's ``answer_workspace`` is served
+    first, through the shared editor, whatever the provider's kind (:func:`_answer_surface`)."""
     from auto_research.agents.librarian_tools import LibrarianToolProvider
 
+    answer = getattr(provider, "answer_workspace", None)
+    if answer is not None:
+        return _answer_surface(provider, answer, validator)
     if isinstance(provider, SandboxToolProvider):
         return _worker_surface(provider, validator)
     if isinstance(provider, ReadOnlyToolProvider):
@@ -458,13 +522,13 @@ def write_report_copies(provider: Any) -> Path | None:
     from auto_research.sandbox.workspace import report_copy_dir
 
     copies: list[tuple[str, str]] = []
-    if isinstance(provider, LibrarianToolProvider):
+    if isinstance(provider, LibrarianToolProvider) and report_holder(provider) is None:
         record = provider.report_path
         if provider.written_report is not None:
             copies.append((f"{record.stem}.txt", render(
                 provider._values(provider.written_report), LIBRARIAN_BLOCKS)))
     else:
-        workspace = getattr(provider, "report_workspace", None)
+        workspace = report_holder(provider)
         if workspace is None:
             return None
         record = workspace.report_path
@@ -544,11 +608,11 @@ def _reports_now(provider: Any) -> list[tuple[str, Path, bytes, dict[str, Any] |
 
     if surface_of(provider) is None:
         return []
-    if isinstance(provider, LibrarianToolProvider):
+    workspace = report_holder(provider)
+    if isinstance(provider, LibrarianToolProvider) and workspace is None:
         report = provider.written_report
         return [] if report is None else [
             (RESULT_REPORT, provider.report_path.with_suffix(""), report.model_dump_json().encode(), None)]
-    workspace = getattr(provider, "report_workspace", None)
     if workspace is None:
         return []
     base = workspace.report_path.with_suffix("")
@@ -736,8 +800,8 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
     from auto_research.agents.react import BriefReport, brief_type
     from auto_research.schemas.literature import LiteratureReport
 
-    librarian = isinstance(provider, LibrarianToolProvider)
-    workspace = None if librarian else getattr(provider, "report_workspace", None)
+    workspace = report_holder(provider)
+    librarian = isinstance(provider, LibrarianToolProvider) and workspace is None
     cycle = getattr(provider, "cycle", None)
     restored: list[str] = []
     queued: list[str] = []

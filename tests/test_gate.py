@@ -343,6 +343,7 @@ def _spec(**kw):
         target_domain="demo_utils",
         disposition="extend_existing",
         validation_data=[ValidationDataset(store="db", bucket="data", key="k/s/a.dat", version_id="v1")],
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
     )
     base.update(kw)
     return ToolSpec(**base)

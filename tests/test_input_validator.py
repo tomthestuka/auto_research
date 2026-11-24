@@ -372,7 +372,8 @@ def test_a_report_writes_a_chosen_value_as_its_calls_argument(tmp_path):
     text = "The scan used a {{analyst_worker_0:r1#/$args/cl}} confidence level."
     result = check_bindings(text, store, own_source="analyst_worker_0")
     assert not result.problems, result.problems
-    assert render_values(text, store) == "The scan used a 0.990 [analyst_worker_0:r1#/$args/cl] confidence level."
+    assert render_values(text, store) == ("The scan used a 0.990 [given to call analyst_worker_0:r1: "
+                                          "analyst_worker_0:r1#/$args/cl] confidence level.")
     whole = check_bindings("Bands {{analyst_worker_0:r1#/$args/grid}}.", store, own_source="analyst_worker_0")
     assert any("not one value" in p for p in whole.problems)
 
@@ -418,8 +419,10 @@ def test_the_gate_fails_a_tool_whose_argument_declares_no_kind(tmp_path):
 
 
 def test_data_takes_only_what_a_tool_returned_and_args_reach_only_chosen_or_passed_values(tmp_path):
-    """Review 2026-11-03: a call's typed setting reached data arguments and report numbers by
-    reference; it carries no tool output and is refused, and a brief is never a source."""
+    """Review 2026-11-03: a call's typed setting reached data arguments by reference; it carries no
+    tool output and is refused when passed into another call, and a brief is never a source. A
+    report's ``{{h#/$args/<name>}}`` names what call h was given, any argument (user ruling 4,
+    2026-11-23): it resolves, and the same setting passed on as a ``$ref`` stays refused."""
     from auto_research.provenance import check_bindings
     store = ReceiptStore(tmp_path / "receipts")
     brief = store.mint_input("Fit at q = 0.5.")
@@ -434,9 +437,8 @@ def test_data_takes_only_what_a_tool_returned_and_args_reach_only_chosen_or_pass
     assert out.is_error and "typed with no reason and no reference" in out.text
     out = _run(tools, FIT, {"grid": {"$ref": "analyst_worker_0:r1#/$args/cl"}})  # the default passed
     assert out.is_error and "typed with no reason and no reference" in out.text
-    problems = check_bindings("Value {{analyst_worker_0:r1#/$args/label}}.", store,
-                              own_source="analyst_worker_0").problems
-    assert any("typed with no reason" in p for p in problems), problems
+    given = check_bindings("Value {{analyst_worker_0:r1#/$args/label}}.", store, own_source="analyst_worker_0")
+    assert not given.problems, given.problems
 
 
 def test_a_file_referenced_twice_is_read_once_while_it_stays_as_it_was(tmp_path, monkeypatch):

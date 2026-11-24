@@ -34,7 +34,6 @@ from pydantic import ValidationError
 
 from auto_research.agents.react import (
     EMPTY_SUMMARY,
-    NO_REPORT,
     EDIT_REPORT_TOOL,
     ToolOutcome,
     report_shape_notes,
@@ -426,10 +425,12 @@ class LibrarianToolProvider:
             except ValidationError as exc:
                 problems.append(f"the draft does not validate: {exc}")
         if problems:
+            from auto_research.guard.jobs import RESULT, Problem, grouped
+
             return ToolOutcome(
                 text=(
                     f"{tool}: nothing changed.\n"
-                    + "\n".join(f"  - {p}" for p in problems)
+                    + "\n".join(grouped([Problem(RESULT, "parse", p) for p in problems]))
                     + "\n" + self._outline(self.written_report)
                     + "\nThe draft on file reads:\n"
                     + render(self._values(self.written_report), LIBRARIAN_BLOCKS).rstrip("\n")
@@ -441,15 +442,15 @@ class LibrarianToolProvider:
         self.written_report = report
         lines = reply_lines(tool, result, render(self._values(report), LIBRARIAN_BLOCKS))
         lines.append(self._outline(report))
-        unknown = sorted(
-            {h for f in report.findings for h in f.support if h not in self.captures}
-        )
-        if unknown:
-            lines.append(
-                f"These handles are not documents you opened in this pass: {', '.join(unknown)}. "
-                "Open one with read_paper (or web_fetch) to cite it. " + self._opened_text()
-            )
         lines.extend(self._shape_notes(report))
+        # The jobs turn_end runs on what the report cites (resolve, evidence), as a note now (row RC0).
+        from auto_research.agents.report_jobs import preview_problems
+        from auto_research.guard.jobs import RESULT, grouped
+
+        ahead = preview_problems("literature_report", RESULT, report, self)
+        if ahead:
+            lines.append("turn_end will refuse until these are fixed:")
+            lines.extend(grouped(ahead))
         return ToolOutcome(text="\n".join(lines))
 
     @staticmethod
@@ -487,40 +488,16 @@ class LibrarianToolProvider:
         return "The documents you opened in this pass: " + ", ".join(self.captures) + "."
 
     def turn_problems(self) -> list[str]:
-        """What stops this librarian's turn from ending, each stated so the model can fix it."""
-        report = self.written_report
-        if report is None:
-            return [
-                NO_REPORT,
-            ]
-        problems: list[str] = []
-        if not report.summary.strip():
-            problems.append(EMPTY_SUMMARY)
-        if report.status == "succeeded" and not report.findings:
-            problems.append(
-                "The report declares success but lists no findings. State what the literature "
-                "establishes, or declare 'failed' and say in the summary and gaps what blocked you."
-            )
-        for n, finding in enumerate(report.findings, 1):
-            if not finding.claim.strip():
-                problems.append(f"Finding {n} has no claim.")
-            if not finding.support:
-                problems.append(
-                    f"Finding {n} cites no document. Name the handle(s) of what you read that "
-                    "supports it, or remove it."
-                )
-            unopened = [h for h in finding.support if h not in self.captures]
-            for handle in unopened:
-                problems.append(
-                    f"Finding {n} cites '{handle}', which is not a document you opened in this "
-                    "pass. Open it in this pass with read_paper (or web_fetch) to cite it. "
-                    + self._opened_text()
-                )
-        problems.extend(self._binding_problems(report))
-        return problems
+        """This librarian's report as its ``turn_end`` judges it (its class's jobs), texts."""
+        from auto_research.agents.report_jobs import turn_reports
+        from auto_research.guard.jobs import UnitTurn, run
 
-    def _binding_problems(self, report: LiteratureReport) -> list[str]:
-        """The shared provenance check over every prose field (P0/P2).
+        turn = UnitTurn(report=self)
+        return [p.text for p in run(turn_reports("literature_report", turn), "turn_end", turn)]
+
+    def citations(self, report: LiteratureReport) -> Any:
+        """The shared citation pass over every prose field (P0/P2; ``provenance.BindingResult``, its
+        problems tagged ``resolve`` or ``evidence``, row RC0).
 
         Every handle must resolve in this librarian's scope and its bytes must still match. A paper
         is cited, never text-matched (human ruling 2026-09-24), so a value taken from a paper is
@@ -530,24 +507,32 @@ class LibrarianToolProvider:
         citation never exempts the numbers beside it. Gaps state what was not found, so their
         citations are checked and their numbers are not.
         """
-        problems: list[str] = []
+        from auto_research.provenance.bindings import BindingResult
+
+        result = BindingResult()
+
+        def merge(part: Any) -> None:
+            result.problems.extend(part.problems)
+            result.jobs.extend(part.jobs)
+            result.bindings.extend(part.bindings)
+
         for n, finding in enumerate(report.findings, 1):
             opened = [h for h in finding.support if h in self.captures]
-            problems.extend(check_bindings(
+            merge(check_bindings(
                 finding.claim, self.scope, own_source=self.source_key, support=opened,
                 label=f"Finding {n}",
-            ).problems)
+            ))
         cited_anywhere = [h for f in report.findings for h in f.support if h in self.captures]
-        problems.extend(check_bindings(
+        merge(check_bindings(
             report.summary, self.scope, own_source=self.source_key,
             scope=list(dict.fromkeys(cited_anywhere)), label="The summary",
-        ).problems)
+        ))
         for n, gap in enumerate(report.gaps, 1):
-            problems.extend(check_bindings(
+            merge(check_bindings(
                 gap, self.scope, own_source=self.source_key, exempt_spans=[(0, len(gap))],
                 label=f"Gap {n}",
-            ).problems)
-        return problems
+            ))
+        return result
 
     def attributed_values(self, report: LiteratureReport) -> list[PaperAttribution]:
         """Every value the report attributes to a paper, once each, for the verify-against-the-PDF list."""
@@ -579,6 +564,40 @@ class LibrarianToolProvider:
     async def _record(self, event: str, **kwargs: Any) -> None:
         if self._record_event is not None:
             await self._record_event(event, **kwargs)
+
+
+def librarian_rules(turn: Any, report: LiteratureReport) -> list[str]:
+    """Job ``route`` of the librarian's report: a summary; ``succeeded`` lists findings; each finding
+    states a claim and names the documents that support it."""
+    problems: list[str] = []
+    if not report.summary.strip():
+        problems.append(EMPTY_SUMMARY)
+    if report.status == "succeeded" and not report.findings:
+        problems.append(
+            "The report declares success but lists no findings. State what the literature "
+            "establishes, or declare 'failed' and say in the summary and gaps what blocked you."
+        )
+    for n, finding in enumerate(report.findings, 1):
+        if not finding.claim.strip():
+            problems.append(f"Finding {n} has no claim.")
+        if not finding.support:
+            problems.append(
+                f"Finding {n} cites no document. Name the handle(s) of what you read that "
+                "supports it, or remove it."
+            )
+    return problems
+
+
+def librarian_support(turn: Any, report: LiteratureReport) -> list[str]:
+    """Job ``resolve`` of the librarian's report: each finding's support names a document opened in
+    this pass (``turn.report``, its provider)."""
+    provider = turn.report
+    return [
+        f"Finding {n} cites '{handle}', which is not a document you opened in this "
+        "pass. Open it in this pass with read_paper (or web_fetch) to cite it. " + provider._opened_text()
+        for n, finding in enumerate(report.findings, 1)
+        for handle in finding.support if handle not in provider.captures
+    ]
 
 
 # ---------------------------------------------------------------------------- helpers

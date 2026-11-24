@@ -47,6 +47,10 @@ TURN_END = "turn_end"
 #: (``Seat.spawn``, the run's ``units.spawn.SpawnRight``), run by :class:`ChannelGuard`, which reads
 #: the call's id (a child is ``<parent>/<call id>``).
 SPAWN = "spawn"
+#: Ask another unit of the run a job (row RC2): declared beside the channel's tools to a seat holding
+#: an ask right (``Seat.ask``, the run's ``units.spawn.AskRight``: every unit of a run), run by
+#: :class:`ChannelGuard` with the call's id (a job is ``<asker>/<call id>``).
+ASK = "ask"
 #: The channel's own tools (``agents.react.CHANNEL_TOOLS``).
 CHANNEL_NAMES = frozenset({MESSAGE, LIST_PEERS, VIEW_RECEIPT, WAIT_FOR_REPLY})
 #: The channel tools that consume no loop budget.
@@ -90,6 +94,9 @@ class Seat:
     #: The seat's right to spawn (``units.spawn.SpawnRight``: ``children``, ``spawn``, ``table``,
     #: ``working``), or ``None``: no ``spawn`` is declared.
     spawn: Any = None
+    #: The seat's right to ask a job (``units.spawn.AskRight``: ``ask``, ``peers``, ``waiting``,
+    #: ``table``), or ``None``: no ``ask`` is declared.
+    ask: Any = None
 
 
 @dataclass(frozen=True)
@@ -192,6 +199,10 @@ class Channel:
             from auto_research.agents.react import spawn_tool_def
 
             defs.append(spawn_tool_def(self.seat.spawn.children))
+        if self.seat.ask is not None:
+            from auto_research.agents.react import ask_tool_def
+
+            defs.append(ask_tool_def(self.seat.ask.peers(self._directory())))
         return defs
 
     def _coder_working(self) -> bool:
@@ -205,8 +216,8 @@ class Channel:
             return await self.list_peers(arguments)
         if name == VIEW_RECEIPT:
             return await self.view_receipt(arguments)
-        if name == SPAWN:  # every call passes ChannelGuard, which runs it with its call id
-            return ToolOutcome(text="spawn was not run: it runs only as a call of your turn.", is_error=True)
+        if name in (SPAWN, ASK):  # every call passes ChannelGuard, which runs it with its call id
+            return ToolOutcome(text=f"{name} was not run: it runs only as a call of your turn.", is_error=True)
         if self._coder_working() and self._fallback is not None:
             return await self._fallback(name, arguments)  # the coder is working: its wait
         return await self.wait_for_reply(arguments)
@@ -263,6 +274,8 @@ class Channel:
         if self.seat.spawn is not None:
             # The children table, kept by the run's spawn registry outside the conversation.
             listed = ToolOutcome(text=listed.text + "\n\n" + self.seat.spawn.table())
+        if self.seat.ask is not None and self.seat.ask.open():
+            listed = ToolOutcome(text=listed.text + "\n\n" + self.seat.ask.table())
         if self.resumed or not self._coder_declared():
             return listed
         assert self.coder is not None
@@ -288,7 +301,8 @@ class Channel:
         return await execute_wait_for_reply(
             seat.run_control, seat.agent_key, arguments,
             outstanding=lambda: seat.router.outstanding(seat.agent_key)
-            + (list(seat.spawn.working()) if seat.spawn is not None else []),
+            + (list(seat.spawn.working()) if seat.spawn is not None else [])
+            + (list(seat.ask.waiting()) if seat.ask is not None else []),
         )
 
     async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
@@ -297,6 +311,12 @@ class Channel:
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")
         return await self.seat.spawn.spawn(definition, brief, call=call_id)
+
+    async def ask(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
+        """Ask another unit of the run a job (row RC2): answered at once with the job's id, or with
+        why it was not sent as an error."""
+        return await self.seat.ask.ask(str(arguments.get("to") or ""), str(arguments.get("brief") or ""),
+                                       call=call_id, peers=self._directory())
 
 
 class ChannelGuard(Hook):
@@ -314,6 +334,8 @@ class ChannelGuard(Hook):
         channel, name = self.channel, run.call.name
         if name == SPAWN and channel.seat.spawn is not None:
             return await channel.spawn(run.arguments, run.call.id)
+        if name == ASK and channel.seat.ask is not None:
+            return await channel.ask(run.arguments, run.call.id)
         if name == WAIT_FOR_REPLY and not channel._coder_working():
             return await channel.wait_for_reply(run.arguments)
         if name == TURN_END:
@@ -522,8 +544,10 @@ class ParentNotice(Hook):
         if end.kind != "failed" or not isinstance(fault, HarnessFault):
             return None
         parent = _parent_of(self.role)
-        if parent is None or (spawned_parent(self.role) is not None and ctx.action != "resume"):
-            # None, or a spawned unit's fresh turn: its spawner tells its parent once (its report).
+        if parent is None or ctx.action == "job" or (
+                spawned_parent(self.role) is not None and ctx.action != "resume"):
+            # None, a spawned unit's fresh turn (its spawner tells its parent once, its report), or a
+            # turn answering a job (the run's registry tells the unit that asked, row RC2).
             return None
         unit = fault.agent
         cause = (f"({type(fault.cause).__name__} while running {fault.tool or 'the loop'}: "
@@ -602,16 +626,39 @@ def _interrupted_spawn(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | No
             "Call spawn again if you still need it.")
 
 
+def _interrupted_ask(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """An ``ask`` the run stopped during (row RC2, as ruling Q8 for ``spawn``), answered with what was
+    done, read from the ledger: the job its call sent (the last ``job.task`` of this asker naming the
+    call's segment, ``units.spawn.call_segment``, or that segment made unique with ``-<n>``), or none."""
+    from auto_research.units.spawn import call_segment
+
+    segment = call_segment(call.call_id)
+
+    def names_call(value: Any) -> bool:
+        value = str(value or "")
+        return value == segment or (value.startswith(f"{segment}-") and value[len(segment) + 1:].isdigit())
+
+    sent = [row.get("data") or {} for row in rows
+            if row.get("event") == "job.task" and (row.get("data") or {}).get("from") == call.instance
+            and names_call((row.get("data") or {}).get("call"))]
+    if sent:
+        return (f"ask was interrupted when the run stopped at {call.stopped_at}; job {sent[-1].get('job')} was "
+                f"sent to {sent[-1].get('to')}, and its answer arrives in your inbox.")
+    return (f"ask was interrupted when the run stopped at {call.stopped_at}; no job was sent. Call ask "
+            "again if you still need it.")
+
+
 def _register_interrupted_answer() -> None:
     from auto_research.guard.server import answer_interrupted
 
     answer_interrupted(SPAWN, _interrupted_spawn)
+    answer_interrupted(ASK, _interrupted_ask)
 
 
 _register_interrupted_answer()
 
 
 __all__ = [
-    "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
+    "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
     "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event",
 ]

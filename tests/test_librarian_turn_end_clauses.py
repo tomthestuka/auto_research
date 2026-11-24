@@ -84,20 +84,23 @@ TRIGGERS: dict[str, tuple[dict | None, str]] = {
 
 def _clause_count(function, marker: str) -> int:
     source = inspect.getsource(function)
-    return source.count(marker) + source.count("return [\n")
+    return source.count(marker) + source.count("return [\n") + source.count("return [NO_REPORT]")
 
 
 def test_the_clause_keys_match_the_validators_source():
-    from auto_research.agents.librarian_tools import LibrarianToolProvider
+    """The librarian's report class runs its own jobs and the shared citation pass (``BINDING_CLAUSES``),
+    as the configuration names them (row RC0); every refusal site in them has a key here."""
+    from auto_research.agents.report_jobs import _jobs
+    from auto_research.config_paths import load_orchestration_config
     from auto_research.provenance.bindings import check_bindings
 
-    import re
-
-    assert _clause_count(LibrarianToolProvider.turn_problems, "problems.append(") == len(LIBRARIAN_CLAUSES)
-    # The one helper it extends its problems with is the shared binding check (``BINDING_CLAUSES``).
-    extended = set(re.findall(r"problems\.extend\(([\w.]+)", inspect.getsource(LibrarianToolProvider.turn_problems)))
-    assert extended == {"self._binding_problems"}, f"turn_problems extends with {sorted(extended)}: name its clauses"
-    assert inspect.getsource(check_bindings).count("result.problems.append(") == len(BINDING_CLAUSES)
+    jobs = _jobs()
+    names = load_orchestration_config()["report_jobs"]["literature_report"]
+    assert set(names) == {"report_written", "librarian_support", "citations_resolve", "citations_evidence",
+                          "librarian_rules"}, f"the librarian's class runs {names}: name each one's clauses"
+    own = [jobs[n].check for n in names if not n.startswith("citations_")]
+    assert sum(_clause_count(check, "problems.append(") for check in own) == len(LIBRARIAN_CLAUSES)
+    assert inspect.getsource(check_bindings).count("result.add(") == len(BINDING_CLAUSES)
 
 
 def test_every_clause_has_a_trigger_or_a_stated_reason_it_cannot_arise():

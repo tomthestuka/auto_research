@@ -396,30 +396,32 @@ def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
         assert retired not in coder, f"coder.md still says {retired!r}"
 
 
-def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists() -> None:
+def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists(tmp_path) -> None:
     """The co-lead's prompt names every job and the payload key the review hands it the change's
-    live tests under, driven through ``AnalystColeadAgent.review_tool``."""
+    live tests under, driven through production's review hook (``sandbox.review.make_review_hook``
+    over ``AnalystColeadAgent.review_tool``, its verdict filed through ``turn_end``)."""
     import asyncio
     import json
 
     from auto_research.agents.roles import AnalystColeadAgent
-    from auto_research.models import ModelResponse
-    from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec, ValidationDataset
+    from auto_research.sandbox.review import make_review_hook
+    from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport
+    from tests.test_colead_verdict_filed import filing
+    from tests.test_review import _make_repo, _spec
 
     class _Model:
         messages = None
 
         async def call(self, messages, **_):
             _Model.messages = messages
-            return ModelResponse(parsed={"approved": True, "rationale": "ok", "commit_summary": "Add x"})
+            return filing({"approved": True, "rationale": "ok", "commit_summary": "Add x"})
 
-    spec = ToolSpec(science_context="ctx", expected_behavior="beh", proposed_tool_name="my_tool",
-                    target_domain="demo_utils", disposition="extend_existing",
-                    validation_data=[ValidationDataset(store="db", bucket="data", key="k/s/a.dat", version_id="v1")])
     live = CheckResult(name="layer_b.live", layer="B", passed=True, detail="tests/test_x.py::test_fetch")
     gate = GateReport(passed=True, jobs=[GateJob(name=job, status="pass") for job in GATE_JOBS],
                       layer_b=[live])
-    asyncio.run(AnalystColeadAgent(model=_Model()).review_tool(spec, diff="", gate=gate))
+    hook = make_review_hook(AnalystColeadAgent(model=_Model()), author_provider="anthropic",
+                            web_source=object())
+    asyncio.run(hook(_make_repo(tmp_path), _spec(), gate))
     system, payload = _Model.messages[0].content, json.loads(_Model.messages[1].content)
     listed = [key for key, value in payload["gate_report"].items() if value == live.detail]
     assert listed and all(f"`{key}`" in system for key in listed)

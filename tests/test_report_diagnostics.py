@@ -242,7 +242,7 @@ def test_librarian_summary_warning_and_per_pass_handle_message(tmp_path):
 
     provider = _read_one(tmp_path / "second")
     out = _run(provider.execute("write_report", {"content": lib_doc(support="lib:p1, lib:p7")}))
-    assert "not documents you opened in this pass: lib:p7" in out.text
+    assert "result · resolve:\n  - Finding 1 cites 'lib:p7', which is not a document you opened in this pass" in out.text
     end = _run(provider.execute("turn_end", {"summary": "done"}))
     assert end.is_error and "not a document you opened in this pass" in end.text
     assert "Open it in this pass with read_paper (or web_fetch) to cite it" in end.text

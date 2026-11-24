@@ -240,7 +240,7 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   launched or wired, recorded `run.resume.refused` (level 1, `{run_id, error}`), the connector closed,
   raised as `ResumeRefused` (a `PreflightError`; `_refuse_resume`); a stopped run resumes; a ledger
   with no `run.start` and nothing else a run writes starts fresh (and needs its request). **A resume runs on what its launch
-  recorded:** the first `run.start`'s `request`, `max_iterations` and `report_formats` (recorded since
+  recorded:** the first `run.start`'s `report_jobs` (row RC0: each report class's jobs, bound at the launch by `RunLaunch.start` → `bind_run_report_jobs` and at a resume from the record), its `request`, `max_iterations` and `report_formats` (recorded since
   R2f; `position.recorded_launch`); `request=None` and the others unset take them, an explicit value
   that differs is refused the same way, naming each (`position.launch_mismatch`). The CLI's `request`
   is optional with `--resume`, and `run_research_nohup`'s resume argv names no request, cap or format. **The resume sequence (R2h; R1 §2)**, each step one mechanism's replay, none calling
@@ -609,3 +609,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — Row BR review: `ResearchState.follow_ups` (replaces `follow_up`), `review_update`,
   `latest_follow_up`, `ReviewerLike.review(..., previous_follow_ups=)`; the analysts' task carries the
   follow-up's version; `resume_refusal` refuses a ledger format other than `LEDGER_FORMAT` (2).
+- 2026-11-24 — Row RC0 review: `RunLaunch.start` binds each report class's jobs to the run (`bind_run_report_jobs`, `agents.report_jobs.bind`; released with the launch), `run.start` records them (`report_jobs`) and a resume binds the recorded lists after its launch; `LEDGER_FORMAT` 3, so a run launched before RC0 (its seat files naming `validators`) is refused as an old format before any seat file is read (`ResumeRefused`, recorded, `result.json` untouched); `position.FORMAT_CHANGES` names what each format changed.
+- 2026-11-24 — Row RC2 review 4: a resume whose recorded `report_jobs` this runtime cannot bind
+  (`agents.report_jobs.resolve_classes`; a run launched before the `job` and `answer` classes) is refused
+  beside `launch_mismatch`, before anything is written (`run.resume.refused`, `ResumeRefused`).

@@ -690,7 +690,8 @@ class DebateToConverge:
     ) -> AnalystReport | None:
         """One worker's turn, or ``None`` when its recorded failure ended it unfiled (D1, A4, A2).
 
-        Contains :class:`UnitTurnFailed` only — the worker's honest failure: a failed model call
+        Contains :class:`UnitTurnFailed` only, and never an account-wide one (a run incident,
+        re-raised) — the worker's honest failure: a failed model call
         (``analyst_worker.<action>.model_call_failed``) or a fault in the runtime's own code
         (``analyst_worker.<action>.harness_fault``), each already in the ledger. The failure is put
         in ``failures`` under the worker's key, for the lead's notice. ``ReactBudgetExhausted`` and
@@ -716,6 +717,10 @@ class DebateToConverge:
                 pass_.results[index] = list(getattr(worker, "last_tool_results", None) or [])
             return report
         except UnitTurnFailed as exc:
+            if exc.account_wide:
+                # A run incident (the account, or a shared service such as the store: user ruling
+                # 2026-11-23, two failure scopes): the run stops; the debate does not carry on.
+                raise
             key = getattr(worker, "agent_key", None) or f"analyst_worker_{index}"
             if failures is not None:  # what ended it, for the lead's notice (`_notify_lead`)
                 failures[key] = exc

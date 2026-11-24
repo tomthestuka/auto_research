@@ -122,6 +122,14 @@ def replay(rows: Iterable[Mapping[str, Any]], *, initial: Mapping[str, Any], sta
     return Replay(state=state)
 
 
+#: What each ledger format changed, as a refusal names it.
+FORMAT_CHANGES = {
+    2: "since 2026-11-23 a unit's briefs are reports of their own, never fields of its report",
+    3: ("since 2026-11-24 each report class's validation jobs are recorded at the run's launch, and a "
+        "run's seat files name no validators"),
+}
+
+
 def resume_refusal(rows: Iterable[Mapping[str, Any]], run_id: str) -> str | None:
     """Why a run's ledger ``rows`` cannot resume, or ``None``: its first ``run.start`` carries no
     ``ledger_format`` (recorded before the ledger became the run's checkpoint) or another one than
@@ -147,8 +155,8 @@ def resume_refusal(rows: Iterable[Mapping[str, Any]], run_id: str) -> str | None
                 "and cannot resume; start it again as a new run")
     if first is not None and first.get("ledger_format") != LEDGER_FORMAT:
         return (f"run {run_id} was recorded in ledger format {first.get('ledger_format')}, this runtime "
-                f"reads format {LEDGER_FORMAT} (since 2026-11-23 a unit's briefs are reports of their own, "
-                "never fields of its report), so it cannot resume; start it again as a new run")
+                f"reads format {LEDGER_FORMAT} ({FORMAT_CHANGES.get(LEDGER_FORMAT, 'its records changed')}), "
+                "so it cannot resume; start it again as a new run")
     return None
 
 

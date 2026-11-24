@@ -381,6 +381,8 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     # live config + repo state.
     import sys
 
+    from tests.fixtures.toolkit import repo_report_jobs
+
     _tk = tmp_path / "toolkit"
     (_tk / "envs" / "analysis").mkdir(parents=True)
     (_tk / "envs" / "analysis" / "env.yaml").write_text("purpose: tests\nbase: host\n", encoding="utf-8")
@@ -389,6 +391,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
                       "authoring_branch": "ai", "default_env": "analysis"}],
         "human_envs": {"host": sys.prefix},
         "disabled_tools": [],
+        "report_jobs": repo_report_jobs(),
     }
     monkeypatch.setattr(
         "auto_research.config_paths.load_orchestration_config", lambda *a, **k: _hermetic_orch
@@ -464,7 +467,9 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     # The ledger is the run's checkpoint: `run.start` names its format (a resume checks it).
     from auto_research.monitor.events import LEDGER_FORMAT
 
-    assert start.data["ledger_format"] == LEDGER_FORMAT == 2
+    assert start.data["ledger_format"] == LEDGER_FORMAT == 3
+    # Each report class's jobs, bound at the launch, are recorded for a resume to bind (row RC0).
+    assert start.data["report_jobs"] == repo_report_jobs()
     errors = [e.summary for e in run.monitor.events if e.event == "env.fingerprint.error"]
     assert ReceiptStore.for_run(run_dir(start.data["run_id"])).default_env, errors
     assert "env.fingerprint.error" not in events

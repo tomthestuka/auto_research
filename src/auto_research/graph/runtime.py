@@ -174,6 +174,26 @@ def bind_run_stores(orch: dict[str, Any], run_id: str) -> None:
     _STORE_RUNS.add(run_id)
 
 
+def _bound_report_jobs() -> dict[str, list[str]] | None:
+    from auto_research.agents import report_jobs
+
+    return report_jobs.bound_classes()
+
+
+def bind_run_report_jobs(classes: Any, run_id: str) -> None:
+    """Bind each report class's jobs (``orchestration.yaml`` ``report_jobs``, row RC0) to the run and
+    hold them for ``run_id`` until its launch is released (``agents.report_jobs.bind``), as the toolkit
+    contract is held: a mid-run edit of the file changes no job. Lists that do not resolve bind nothing:
+    the preflight's ``unit_definitions`` refuses them, recorded. A resume binds the lists its launch
+    recorded instead (``run_research``)."""
+    from auto_research.agents import report_jobs
+
+    try:
+        report_jobs.bind(classes, run_id)
+    except report_jobs.ReportJobsError:
+        pass
+
+
 def release_run_stores(run_id: str) -> None:
     """``run_id`` no longer holds the bound stores (its run ended, however it ended)."""
     _STORE_RUNS.discard(run_id)
@@ -356,6 +376,7 @@ class RunLaunch:
         self.orch = config_paths.load_orchestration_config()
         bind_run_contract(self.orch, self.run_id)
         bind_run_stores(self.orch, self.run_id)
+        bind_run_report_jobs(self.orch.get("report_jobs"), self.run_id)
         await start_run_stores(self.run_id, self.keys, self.monitor)
         return self.orch
 
@@ -368,6 +389,9 @@ class RunLaunch:
     def release(self) -> None:
         release_run_contract(self.run_id)
         release_run_stores(self.run_id)
+        from auto_research.agents import report_jobs
+
+        report_jobs.release(self.run_id)
 
     async def end(self) -> None:
         try:
@@ -1157,6 +1181,7 @@ async def run_research(
     # replay below filters its own events out of them (torn lines are skipped, and recorded once by the
     # run's monitor when it reopens the ledger).
     refusal = None
+    launched: dict[str, Any] | None = None
     rows: list[dict[str, Any]] = []
     if resume:
         ledger = monitor.jsonl_path if monitor is not None else monitor_jsonl
@@ -1175,6 +1200,16 @@ async def run_research(
             refusal = launch_mismatch(launched, request=request, max_iterations=max_iterations,
                                       report_formats=None if report_formats is None
                                       else _normalize_report_formats(report_formats, []))
+            if launched is not None and refusal is None and launched.get("report_jobs") is not None:
+                # The lists the run's reports are judged by (row RC0) must bind in this runtime (row RC2:
+                # every class it files, the job and the answer included), before anything is written.
+                from auto_research.agents.report_jobs import ReportJobsError, resolve_classes
+
+                try:
+                    resolve_classes({"report_jobs": launched["report_jobs"]})
+                except ReportJobsError as exc:
+                    refusal = (f"the run recorded report jobs this runtime cannot bind ({exc}); start it "
+                               "again as a new run")
             if launched is not None and refusal is None:
                 request = ResearchRequest.model_validate(launched["request"])
                 max_iterations = launched.get("max_iterations", max_iterations)
@@ -1242,6 +1277,11 @@ async def run_research(
     store_keys = launch.keys
     try:
         orch = await launch.start()
+        if resume and launched is not None and launched.get("report_jobs") is not None:
+            # A resume judges its reports by the jobs its launch recorded, whatever the file holds now.
+            from auto_research.agents import report_jobs
+
+            report_jobs.bind(launched["report_jobs"], run_id)
         if resume:
             await _record_torn_receipts(run_id, run_monitor)
             await _check_resumed_toolkits(run_id, run_monitor)
@@ -1319,6 +1359,8 @@ async def run_research(
                 "ledger_format": LEDGER_FORMAT,
                 # What a resume runs on (its request and max_iterations above, and these).
                 "report_formats": resolved_formats,
+                # Each report class's jobs, bound at the launch (row RC0); a resume binds these.
+                "report_jobs": _bound_report_jobs(),
             },
         )
         started = True

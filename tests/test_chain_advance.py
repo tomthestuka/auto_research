@@ -218,6 +218,7 @@ def _cycle(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disc
     worker = AnalystReport(summary="w0")
     # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
     requests = {"analyst_worker_0": AnalystToolRequest(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
     )}

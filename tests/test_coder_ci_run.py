@@ -336,6 +336,7 @@ def _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store, *, data_s
     data.mkdir()
     root = make_toolkit(stores=[brief_store["entry"]], **({"test_data": {"demo_rows": str(data)}} if data_set else {}))
     spec = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="Total counts per band are the denominator of every band ratio.",
         expected_behavior="Sums each band over the rows of a product CSV and writes them as a table.",
         proposed_tool_name="band_totals", target_domain=fixture.PKG_NAME, disposition="extend_existing",

@@ -208,7 +208,7 @@ def test_worker_turn_end_refuses_an_ungrounded_number_then_accepts_it_cited(tmp_
     draft = asyncio.run(execute_write_report(ws, {"content": (
         "# summary\nPolarisation measured.\n# status\nsucceeded\n# findings\n- PD is 3.45 %.\n"
     )}))
-    assert "Provenance" in draft.text
+    assert "turn_end will refuse until these are fixed:\nresult · evidence:" in draft.text
     assert any('"3.45"' in p for p in worker_report_problems(ws))
 
     asyncio.run(execute_edit_report(ws, {  # A7: fix the one finding with an Edit

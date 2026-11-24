@@ -334,6 +334,47 @@ def check_toolkit_grants() -> None:
         raise RuntimeError("; ".join(problems))
 
 
+class ToolkitUnreadable(RuntimeError):
+    """The toolkit's authoring branch does not read (git failed): a fault of the infrastructure, never
+    the brief's (row RC0 review: "not committed" is said only of a tool the branch truly lacks)."""
+
+
+#: The tools each toolkit's authoring branch holds, by ``(root, tip commit)``: read once per commit.
+_COMMITTED: dict[tuple[str, str], frozenset[str]] = {}
+
+
+def committed_tools(contract: ToolkitContract) -> frozenset[str]:
+    """The tools ``contract``'s authoring branch holds at its tip, by every name a brief may give one:
+    its manifest key (``<toolkit>.<package>.<tool>``), ``<package>.<tool>`` and ``<tool>``. Read from
+    git as data (each package's ``TOOL_MANIFEST`` literal), so what a running coding session left in
+    the checkout is not counted; read once per tip commit. Raises :class:`ToolkitUnreadable` when git
+    cannot read the branch."""
+    import subprocess
+
+    from auto_research.sandbox.registry import manifest_literal
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(contract.root), *args], capture_output=True, text=True,
+                              check=True).stdout
+
+    try:
+        tip = git("rev-parse", "--verify", f"{contract.authoring_branch}^{{commit}}").strip()
+        key = (str(contract.root), tip)
+        if key not in _COMMITTED:
+            names: set[str] = set()
+            for path in git("ls-tree", "-r", "--name-only", tip).splitlines():
+                parts = path.split("/")
+                if len(parts) == 3 and parts[1:] == ["skills", "__init__.py"] and contract.is_package(parts[0]):
+                    for name in manifest_literal(git("show", f"{tip}:{path}")) or {}:
+                        names.update({name, name.split(".", 1)[-1], name.rsplit(".", 1)[-1]})
+            _COMMITTED[key] = frozenset(names)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = getattr(exc, "stderr", "") or str(exc)
+        raise ToolkitUnreadable(f"toolkit {contract.name}: its authoring branch {contract.authoring_branch!r} "
+                                f"does not read at {contract.root} ({str(detail).strip()[:300]})") from exc
+    return _COMMITTED[key]
+
+
 def check_toolkits_clean() -> None:
     """Launch-time preflight ``toolkit_branch_clean`` (no LLM): every declared toolkit is on its
     authoring branch with a clean tree (``merge_flow.check_toolkit_branch_clean``, one toolkit), since

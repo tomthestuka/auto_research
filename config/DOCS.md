@@ -63,7 +63,7 @@ uninstalled configuration rather than silently falling back here.
   `orchestration.yaml.example`).
 - `units/<name>.yaml` — one unit definition per file (CLAUDE.md §9.11 q1, ruled 2026-11-18; Phase 3
   step 1): `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each names its model role,
-  prompt file, report type, validators, tool sets, execution, toolkits, coding pipeline and the
+  prompt file, report type, tool sets, execution, toolkits, coding pipeline and the
   `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
   and its store role; step 5: `network`, true for all four, and `environments`, the worker `all`, the
   others `[]`), and its `grant` (step 5: the definitions it may spawn; every shipped one names all
@@ -158,6 +158,17 @@ uninstalled configuration rather than silently falling back here.
   below the starting units, which are depth 0 (5). A unit's `grant` may lower either for the spawns it
   and its descendants make, never raise it. Read by `units.run.Run.from_config` (defaults 20 and 5
   when absent).
+- `orchestration.yaml.report_jobs` — each report class's validation jobs, in pipeline order
+  (`parse`, `resolve`, `evidence`, `route`, `render`; row RC0, user ruling 3, 2026-11-23): the result
+  report kinds (`worker_report`, `lead_report`, `reviewer_report`, `literature_report`), the briefs
+  (`tool_request`, `what_to_probe`, `follow_up`, `tool_brief` for a chain link), the co-lead's
+  `verdict`, a job one unit asks another (`job`) and its answer (`answer`, row RC2), each a list of job names (`agents.report_jobs`). Required; bound to the run at its launch
+  and recorded on `run.start` (a resume binds the recorded lists), so a mid-run edit changes no job; a
+  unit definition names no job. Launch preflight `unit_definitions` refuses a class missing, an unknown
+  class or job, a job written for another kind of class, a class without its required jobs (a result
+  report: `report_written`, `citations_resolve`, `citations_evidence` and its role's rules, an answer's
+  `answer_rules`; a brief and a job: `brief_handles`; the verdict: `verdict_written`, `verdict_rules`), and a list out of pipeline order. A refusal lists its
+  problems under `<report> · <job>:`.
 - `orchestration.yaml.status_react_loop_cap` — cap for the `/status` reporter's ledger
   investigation. Defaults to 6, deliberately tight: a human is waiting on a phone, and the
   ledger it reads runs to thousands of events.
@@ -446,3 +457,12 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 5 row G1: `orchestration.yaml{,.example}` `max_agents: 20`, `max_depth: 5`; every
   `units/*.yaml` gains `grant` (all four definitions) and `reach.network` (true), `reach.environments`
   (the worker `all`, the others `[]`), today's behaviour.
+- 2026-11-23 — Row RC0: `orchestration.yaml(.example)` `report_jobs` (each report class's jobs, frozen
+  for the run); `units/*.yaml` drop `validators` (ruling 3: a definition names no validation job).
+- 2026-11-24 — Row RC0 review: `report_jobs` is bound to each run at its launch and recorded on
+  `run.start` (a resume binds the recorded lists); launch refuses a class without its required jobs or
+  with a job written for another kind.
+- 2026-11-24 — Row RC2: `report_jobs` gains `job: [brief_handles, brief_records]` (a job one unit asks
+  another, judged at the ask) and `answer: [report_written, citations_resolve, citations_evidence,
+  answer_rules]` (the asked unit's answer); launch refuses a configuration missing either class, or an
+  `answer` without its required jobs.

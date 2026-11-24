@@ -140,7 +140,8 @@ class Filing(Hook):
                 self.outcome.filed_form = form
             return None
         if end.kind == "unfiled":
-            workspace = getattr(self.provider, "report_workspace", None)
+            workspace = (getattr(self.provider, "answer_workspace", None)  # a job's answer (RC2)
+                         or getattr(self.provider, "report_workspace", None))
             draft = getattr(workspace if workspace is not None else self.provider,
                             "written_report", None)
             return {"unfiled_draft": draft is not None}

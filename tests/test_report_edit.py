@@ -31,6 +31,7 @@ from auto_research.agents.report_edit import (
     PROBE_BLOCKS,
     REVIEWER_BLOCKS,
     TOOL_REQUEST_BLOCKS,
+    TOOLSPEC_BLOCKS,
     blocks_for,
     parse,
     render,
@@ -174,28 +175,34 @@ def test_a_round_starts_empty_and_a_refusal_shows_the_draft_whole(tmp_path):
 
 def test_the_tool_request_brief_round_trips(tmp_path):
     """The worker's tool request is a brief of its own (CLAUDE.md §9.8): written with write_report and
-    report set to tool_request, in the tool brief's layout; a malformed line is refused by name."""
+    report set to tool_request, in the tool brief's layout; a typed block holds one JSON object per
+    line (row RC1), and a bad line is refused by block, line and field."""
     provider, ws = _worker(tmp_path)
     ws.brief_ids = ("tool_request",)
+    record = '{"store": "db", "bucket": "data", "key": "k/s 1/a|b.dat", "version_id": "v7"}'
     out = _run(provider.execute(WRITE_REPORT_TOOL, {"report": "tool_request", "content": (
         "# proposed_tool_name\nfold_curve\n# request_kind\nnew_capability\n"
         "# science_context\nfolding is missing\n# expected_behavior\nfolds a light curve\non a given period\n"
-        "# validation_data\n- db | data | k/s 1/a b.dat | v7\n"
+        f'# arguments\n{{"name": "period_s", "kind": "parameter", "type": "float"}}\n'
+        f'# returns\n{{"key": "folded"}}\n'
+        f"# validation_data\n{record}\n"
     )}))
     assert not out.is_error, out.text
     request = ws.briefs["tool_request"].value
     assert request.proposed_tool_name == "fold_curve" and ws.written_report is None
     assert request.expected_behavior == "folds a light curve\non a given period"
-    record = request.validation_data[0]
-    assert (record.store, record.bucket, record.key, record.version_id) == ("db", "data", "k/s 1/a b.dat", "v7")
+    entry = request.validation_data[0]
+    assert (entry.store, entry.bucket, entry.key, entry.version_id) == ("db", "data", "k/s 1/a|b.dat", "v7")
+    assert [(a.name, a.kind, a.type) for a in request.arguments] == [("period_s", "parameter", "float")]
+    # The stored brief renders the same JSON lines back.
+    assert record in ws.briefs["tool_request"].document()
     out = _edit(provider, "# proposed_tool_name\n", "# tool\n", report="tool_request")
     assert out.is_error and "'# tool' is not a block" in out.text
-    # A key holding '|' or a leading space is named whole (store, bucket and version hold no '|').
-    out = _edit(provider, "- db | data | k/s 1/a b.dat | v7", "- db | data |  a|b  | v7", report="tool_request")
-    assert not out.is_error, out.text
-    assert ws.briefs["tool_request"].value.validation_data[0].key == " a|b "
-    out = _edit(provider, "- db | data |  a|b  | v7", "- IXPE 0100", report="tool_request")
-    assert out.is_error and "each line is '- STORE | BUCKET | KEY | VERSION_ID'" in out.text
+    # Prose holding three '|' was once read as a record (RC notes); it is refused by line, naming the form.
+    out = _edit(provider, record, "IXPE | 0100 | Cyg X-1 | soft state", report="tool_request")
+    assert out.is_error and "# validation_data line 1:" in out.text and "is not JSON" in out.text
+    assert '{"store": "db", "bucket": "raw"' in out.text  # the example of what to write
+    assert ws.briefs["tool_request"].value.validation_data[0].key == "k/s 1/a|b.dat"  # unchanged
 
 
 # ── every block kind survives render → parse ─────────────────────────────────
@@ -212,7 +219,14 @@ def test_render_then_parse_is_the_identity_for_every_role():
                     "science_context": "s", "expected_behavior": "e\n  indented",
                     "observed_issue": "o", "notes": "n",
                     "validation_data": [{"store": "db", "bucket": "b", "key": "k/s/x y.dat",
-                                         "version_id": "v1"}]}
+                                         "version_id": "v1"}],
+                    "arguments": [{"name": "a", "kind": "data", "type": None, "default": [2, 8.5, "x", True],
+                                   "description": "d"}],
+                    "returns": [{"key": "k", "type": "float", "description": None}]}
+    tool_spec = {**tool_request, "target_domain": "demo_utils", "disposition": "extend_existing",
+                 "depends_on": [{"link": "spec1", "tool": None}, {"link": None, "tool": "fit_x"}],
+                 "proposed_checks": [{"kind": "known-input", "description": "d: with a colon", "tolerance": 3.0},
+                                     {"kind": "k", "description": "no tolerance", "tolerance": None}]}
     reviewer = {
         "assign_to": "human", "accepted": True, "rationale": "r", "title": "T",
         "abstract": "A", "sections": [{"heading": "One", "body": "b1\n\n- bullet"}],
@@ -224,6 +238,7 @@ def test_render_then_parse_is_the_identity_for_every_role():
                  "findings": [{"claim": "c\nmore", "support": ["lib:p1", "lib:w2"]}], "gaps": ["g"]}
     for values, blocks in ((analyst, ANALYST_BLOCKS), (reviewer, REVIEWER_BLOCKS),
                            (librarian, LIBRARIAN_BLOCKS), (tool_request, TOOL_REQUEST_BLOCKS),
+                           (tool_spec, TOOLSPEC_BLOCKS),
                            ({"what_to_probe": "p"}, PROBE_BLOCKS), ({"follow_up": "f"}, FOLLOW_UP_BLOCKS)):
         document = render(values, blocks)
         parsed, problems = parse(document, blocks)

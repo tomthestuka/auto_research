@@ -94,9 +94,12 @@ question, and state in `rationale` how the answer shaped the decision.
 
 - **Assign** the librarian for a researched answer or for findings you will cite. Its passes are
   limited, so keep one to compare the analysis result with published values.
-- **`message`** the librarian for a quick check once it has filed a pass; it is resumed to
+- **`ask`** the librarian a bounded question (a published value, a method's known pitfall) when
+  you will cite the answer: it answers in a turn of its own, and its answer arrives with the
+  papers it cites, which you may then cite.
+- **`message`** the librarian for a quick clarification once it has filed a pass; it is resumed to
   answer. A value from its text becomes citable once you open its paper with `read_paper` (a path
-  from `text_search`), or once the librarian files it in a report.
+  from `text_search`), or once the librarian files it in a report or an answer.
 
 ## Discussing a report with the human
 
@@ -194,7 +197,8 @@ report to the human is published and ends the run, so resolve the ambiguity from
 the literature, state the reading you adopted, and carry it as a stated limitation.
 
 `message` also reaches the librarian, the analyst lead and each analyst: ask the member that
-produced a result how it was made. Its filed report stays as filed.
+produced a result how it was made. Its filed report stays as filed. A check on a result that you
+will cite goes to that member as a job with `ask`.
 
 ## Honest failures and incomplete analyses
 

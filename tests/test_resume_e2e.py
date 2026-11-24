@@ -175,6 +175,13 @@ def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes
     # Every launch records its process: the detached backend's, which a resume checks is gone.
     assert run_process_record(run.run_id)["pid"] == json.loads(
         resolve_record(run.run_id, "backend.pid").read_text(encoding="utf-8"))["pid"]
+    # Each report class's jobs are bound at the launch and recorded (row RC0): every resume binds the
+    # recorded lists, so a file broken since the launch is never read by this run (its preflight passes).
+    orchestration = tmp_path / "config" / "orchestration.yaml"
+    config = yaml.safe_load(orchestration.read_text(encoding="utf-8"))
+    (start,) = _of(run.rows(1), "run.start")
+    assert start["data"]["report_jobs"] == config["report_jobs"]
+    orchestration.write_text(yaml.safe_dump({**config, "report_jobs": {}}, sort_keys=False), encoding="utf-8")
     # 2: the worker's turn goes on in its own id; killed after its turn_end was accepted, before its result.
     run.leg(2, kill={"event": "turn.accepted", "actor": worker})
     assert _counts(run, 2) == {"w0": 2}, "the reviewer's filed turn and round 1's batch are not called again"
@@ -300,6 +307,98 @@ def test_a_child_killed_mid_resume_while_the_human_is_asked_goes_on_in_that_resu
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 
+@pytest.mark.slow  # four detached backends, one spawned child asked a job
+def test_a_job_killed_once_sent_mid_answer_and_before_its_delivery_is_answered_once(tmp_path, monkeypatch):
+    """Row RC2 (CLAUDE.md §9.7): a job is the run's own event (``job.task``), re-issued at a resume by its
+    key; the asked unit's turn goes on in its own id; an answer put before the kill is never put again,
+    and ``job.answer`` is written once; the asker's ``ask`` in flight is answered with what was done."""
+    from tests.resume_backend import child_name, job_name
+
+    run = _Run(tmp_path, monkeypatch, "job")
+    child, job = child_name(1), job_name()
+    # 1: the reviewer's ask recorded the job; killed then, the ask in flight.
+    run.leg(1, resume=False, kill={"event": "job.task", "actor": "reviewer"})
+    assert _counts(run, 1) == {"rev": 3, "w0": 2}
+    # 2: the job is re-issued; the child's answer turn runs a toolkit tool; killed at its result.
+    run.leg(2, kill={"event": "tool_result", "actor": child, "text": "band_pa_summary"})
+    assert _counts(run, 2) == {"rev": 1, "w0": 1}
+    assert "ask was interrupted when the run stopped at" in run.called(2, "rev")[0]["text"]
+    assert f"job {job} was sent to {child}" in run.called(2, "rev")[0]["text"]
+    # 3: the answer turn goes on in its own id and files; killed once the answer is in the reviewer's inbox.
+    run.leg(3, kill={"event": "inbox.put", "actor": "reviewer", "text": '"kind": "answer"'})
+    assert _counts(run, 3) == {"rev": 1, "w0": 2}
+    # 4: the job is answered from the child's record (no model call), its answer read once; the run finishes.
+    done = run.leg(4)
+    assert done.verdict.assign_to == "human" and _counts(run, 4) == {"rev": 3}
+
+    rows = run.rows()
+    assert [r["data"]["job"] for r in _of(rows, "job.task")] == [job]
+    (answered,) = _of(rows, "job.answer")
+    assert answered["actor"] == child and answered["data"]["filed"] and answered in run.rows(4)
+    msg_id = f"answer/{job}"
+    assert [r["data"]["msg_id"] for r in _of(rows, "inbox.put", "reviewer")].count(msg_id) == 1
+    assert sum(msg_id in r["data"]["msg_ids"] for r in _of(rows, "inbox.shown", "reviewer")) == 1
+    starts = [(r["data"]["action"], r["data"].get("key")) for r in _of(rows, "unit.turn.start", child)]
+    assert starts == [("brief", "brief"), ("job", f"job/{job}")], "the answer turn went on, never started again"
+    assert len(_of(rows, "restarted", child)) == 1
+    cited = answered["data"]["handles"]
+    assert cited and cited[0] in " ".join(done.verdict.key_findings)
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # two detached backends, the librarian (a starting unit) resumed and asked a job
+def test_a_job_queued_behind_a_stopped_resume_runs_after_it_and_its_answer_is_the_kept_turn(tmp_path, monkeypatch):
+    """Review RC2 3: a job re-issued at a resume to a starting unit waits for the resume of its kept turn
+    the run stopped in (live, it was queued behind it); the resume goes on first, in its own turn id, then
+    the answer turn, whose filed answer is the kept turn."""
+    from tests.resume_backend import job_name
+
+    run = _Run(tmp_path, monkeypatch, "job_queued")
+    job = job_name(1, 4)
+    run.leg(1, resume=False, kill={"event": "job.task", "actor": "reviewer"})
+    assert _counts(run, 1) == {"rev": 4, "lib": 5}
+    done = run.leg(2)
+    assert done.verdict.assign_to == "human" and _counts(run, 2) == {"lib": 3, "rev": 4}
+    rows = run.rows()
+    turns = [(r["event"], r["data"]["action"], r["data"]["turn"]) for r in rows
+             if r["event"] in ("unit.turn.start", "unit.turn.end") and r["actor"] == "librarian_io"]
+    resume = next(t for e, a, t in turns if e == "unit.turn.start" and a == "resume")
+    later = [(e, a) for e, a, _ in turns][-3:]
+    assert later == [("unit.turn.end", "resume"), ("unit.turn.start", "job"), ("unit.turn.end", "job")], turns
+    assert [t for e, a, t in turns if e == "unit.turn.end" and a == "resume"] == [resume], "the resume went on"
+    (answered,) = _of(rows, "job.answer")
+    assert answered["actor"] == "librarian_io" and answered["data"]["filed"] and answered["data"]["job"] == job
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tmp_path, monkeypatch):
+    """Review RC2 4: a run launched with report jobs lacking a class this runtime files (here the job and the
+    answer, RC2) is refused at resume before anything is written, its result.json untouched."""
+    from auto_research.cli.main import main
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.monitor.events import LEDGER_FORMAT
+    from auto_research.sandbox.workspace import resolve_record
+    from tests.fixtures.toolkit import repo_report_jobs
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger.parent.mkdir(parents=True)
+    jobs = {k: v for k, v in repo_report_jobs().items() if k not in ("job", "answer")}
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
+                                            "max_iterations": 3, "report_formats": ["jsonl"], "report_jobs": jobs}},
+            {"event": "run.interrupted", "data": {"run_id": "r1"}}]
+    ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
+                                          "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
+    result.write_text('{"status": "interrupted"}', encoding="utf-8")
+    with pytest.raises(ResumeRefused, match="recorded report jobs this runtime cannot bind"):
+        main(["--run-id", "r1", "--resume", "--human", "none"])
+    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
+                  if json.loads(line)["event"] == "run.resume.refused"]
+    assert "report_jobs.job: list the class's job names" in refused["data"]["error"]
+
+
 @pytest.mark.slow  # two detached backends, one spawned child, the librarian
 def test_a_report_put_before_the_kill_reaches_the_turn_it_was_sent_to_not_an_earlier_kept_one(
         tmp_path, monkeypatch):
@@ -335,7 +434,7 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
     ledger.parent.mkdir(parents=True)
-    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}},
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 3}},
             {"event": "run.finish", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
@@ -343,6 +442,33 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     with pytest.raises(ResumeRefused, match="finished"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
     assert result.read_text(encoding="utf-8") == '{"status": "done"}'
+
+
+def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_its_marker(tmp_path, monkeypatch):
+    """Row RC0: a stopped run launched in ledger format 2 (its seat files name ``validators``) is refused as
+    an old-format run through the CLI, before any seat file is read, its ``result.json`` untouched."""
+    from auto_research.cli.main import main
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.sandbox.workspace import resolve_record
+    from auto_research.units.seats import seats_dir
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger.parent.mkdir(parents=True)
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}},
+            {"event": "run.interrupted", "data": {"run_id": "r1"}}]
+    ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
+                                          "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
+    seats_dir("r1").mkdir(parents=True)
+    (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
+    result.write_text('{"status": "interrupted"}', encoding="utf-8")
+    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 3"):
+        main(["--run-id", "r1", "--resume", "--human", "none"])
+    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
+                  if json.loads(line)["event"] == "run.resume.refused"]
+    assert "validation jobs are recorded at the run's launch" in refused["data"]["error"]
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):
@@ -360,7 +486,7 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
-                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}}) + "\n")
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 3}}) + "\n")
     before = ledger.read_bytes()
     live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:

@@ -1,18 +1,11 @@
-"""Static guard: every terminal compose declares the SAME tools its own ReAct loop used.
+"""Static guard: no role composes a structured answer over its loop's trajectory (§2b).
 
-**Why this exists.** The compose replays the loop's trajectory, whose provider items reference
-the loop's tools — so the two must agree. On 2026-08-06 they did not: seven call sites were
-patched to pass `tools=`, and two of them (`decide_authoring`, `clarify_for_author`) wrote
-`tools=tools` where the loop had used `self.tools`. The suite stayed green because no
-deterministic test drives those two methods, and the failure was a `NameError` that only
-surfaced 80 minutes into a live run.
-
-`test_no_undefined_names.py` catches the *undefined* half. This catches the half that a
-correctly-spelled but WRONG name would slip through — `tools=self.sources` in a method whose
-loop ran on `self.tools` is in scope, would run, and would declare the wrong tool set.
-
-Reads the source rather than executing it: most of these methods need a sandbox, a registry and
-a live-ish tool provider to reach their compose, which is precisely why they had no coverage.
+Every role files its answer inside its loop through ``turn_end``. The composes this file first
+guarded (a compose had to declare the SAME tools its loop used: the 2026-07-29 "Tool reference
+not found" and 2026-08-05 orphaned-reasoning run-killers, and the 2026-08-06 wrong-name sites) are
+all gone; the last, the co-lead's verdict, went with RC3 (2026-11-23). The file now pins that none
+comes back, that the lead's cycle composes nothing, that one tool set is offered across a lead's
+turn, and that no conversation carries two schemas.
 """
 
 from __future__ import annotations
@@ -20,7 +13,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
 
 ROLES = Path(__file__).resolve().parents[1] / "src" / "auto_research" / "agents" / "roles.py"
 
@@ -58,27 +50,16 @@ def _compose_sites() -> list[tuple[str, int, str | None, str | None]]:
 COMPOSES = _compose_sites()
 
 
-def test_every_compose_site_was_found() -> None:
-    """A refactor that renames the compose helper must not silently empty this file.
+def test_no_role_composes_over_its_loop() -> None:
+    """No role composes a structured answer over its loop's trajectory: every role files its
+    answer inside its loop through ``turn_end`` (§2b). The last compose, the co-lead's verdict, was
+    removed by RC3 (2026-11-23) after it turned a rejection its loop had reached into an approval
+    (polevo-20261105 seq 2765 → 2768). A compose brought back would also have to declare its loop's
+    tools (the 2026-07-29 and 2026-08-05 run-killers this file first guarded)."""
+    from auto_research.agents.roles import AgentRole
 
-    Two, down from seven: the analyst lead's five actions became branches of one ReAct loop that
-    ends by filing a form, so its four composes (adjudicate, judge_convergence, decide_authoring,
-    finalize_authoring_outcome) no longer exist — a conversation with no output schema cannot
-    replay a trajectory under the wrong one. What remains are the reviewer's and the co-lead's.
-    Lower the number only when a compose is genuinely deleted, never to make this pass.
-    """
-    # Was >= 4. `compose_latex_report` was retired by F5e (2026-09-09): the reviewer now authors
-    # `report.tex` through `file_edit` + a validating `turn_end`, so there is no terminal compose
-    # on that path to declare tools for. The remaining three are still guarded, which is the
-    # property this file exists for — the floor moved because a site was deleted, never because a
-    # site stopped satisfying the rule.
-    # Was >= 3. The lead's author-clarification compose went with `clarify_for_author` on
-    # 2026-09-12: the coder's question now enters the lead's OWN loop as an injected turn and is
-    # answered with `drive_coder`, so there is no second conversation to compose a reply out of.
-    # Was >= 2. The reviewer's verdict compose went on 2026-09-24: the reviewer writes its one
-    # report inside its loop and files it through a validating `turn_end` (§2b), so the co-lead's
-    # `review_tool` is the one compose left.
-    assert len(COMPOSES) >= 1, f"expected the known compose sites, found {len(COMPOSES)}"
+    assert COMPOSES == [], f"a role composes over its loop again: {COMPOSES}"
+    assert not hasattr(AgentRole, "_call_over_messages")
 
 
 def test_the_leads_cycle_declares_one_tool_set_across_its_coding_link(tmp_path) -> None:
@@ -119,30 +100,6 @@ def test_the_leads_cycle_has_no_compose() -> None:
     assert not offenders, (
         "the lead's cycle composed a structured answer; its answer is the filed form, and a "
         "conversation carrying no schema is what makes the re-entries safe: " + ", ".join(offenders)
-    )
-
-
-@pytest.mark.parametrize(
-    "method,lineno,compose_tools,react_tools",
-    COMPOSES,
-    ids=[f"{m}:{ln}" for m, ln, _, _ in COMPOSES],
-)
-def test_compose_declares_the_same_tools_as_its_loop(
-    method: str, lineno: int, compose_tools: str | None, react_tools: str | None
-) -> None:
-    assert compose_tools is not None, (
-        f"roles.py:{lineno} {method}() composes over a ReAct trajectory without declaring tools. "
-        "The replayed turn's provider items reference them; omitting the declarations orphans "
-        "those items (the 2026-07-29 and 2026-08-05 run-killers)."
-    )
-    assert react_tools is not None, (
-        f"roles.py:{lineno} {method}() has a compose but no preceding _react(tools=...) — "
-        "the pairing this guard relies on has changed; re-read the file."
-    )
-    assert compose_tools == react_tools, (
-        f"roles.py:{lineno} {method}() declares `tools={compose_tools}` to the compose but ran "
-        f"its loop on `tools={react_tools}`. The compose must declare the SAME tool set, or the "
-        "trajectory it replays references tools the request never declared."
     )
 
 

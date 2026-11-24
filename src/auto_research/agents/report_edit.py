@@ -26,15 +26,39 @@ The document, for an analyst worker::
 
 A header is a line ``# <block>`` naming one of the role's blocks; any other line belongs to the
 block above it. List items start with ``- ``; an item's further lines are indented two spaces.
+
+A **typed block** (kind ``jsonl``, row RC1) is one code reads field by field: it holds one JSON
+object per line, parsed by Python's ``json`` and validated by the block's Pydantic model at every
+write and edit, so a bad line is refused at once, naming the block, the line, the field and the
+form to write. A tool brief's records, checks, arguments, returns and dependencies are typed::
+
+    # arguments
+    {"name": "band_keV", "kind": "parameter", "type": "list[float]", "default": [2, 8]}
+    # validation_data
+    {"store": "db", "bucket": "raw", "key": "obs/1/evt.fits", "version_id": "v1"}
+
+Rendering a stored brief writes the same lines (a field left unset is left out of its object).
 """
 
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
+
+from pydantic import BaseModel, ValidationError
+
+from auto_research.schemas.analysis import JobInput
+from auto_research.schemas.toolspec import (
+    Dependency,
+    ProposedCheck,
+    ToolArgument,
+    ToolReturn,
+    ValidationDataset,
+)
 
 WRITE_REPORT_TOOL = "write_report"
 
@@ -45,8 +69,15 @@ class Block:
 
     name: str
     field: str
-    kind: str  # text | line | value | bool | list | figures | handles | claims | sections | tables | datasets | checks
+    kind: str  # text | line | value | bool | list | figures | handles | claims | sections | tables | jsonl
     hint: str
+    #: A ``jsonl`` block's item model, one example line of it, and the item field no two lines share.
+    model: type[BaseModel] | None = None
+    example: str = ""
+    unique: str | None = None
+    #: A ``jsonl`` block that is always written (user ruling 2026-11-24, F9a): "none" is the line
+    #: ``[]``, rendered so, and leaving the block out is refused naming ``[]``.
+    required: bool = False
 
 
 #: The analysts' blocks, in document order; a role keeps those its surface declares (figures always).
@@ -100,23 +131,44 @@ TOOLSPEC_BLOCKS: tuple[Block, ...] = (
     Block("disposition", "disposition", "value", "extend_existing or new_package"),
     Block("science_context", "science_context", "text", "what is measured and why the toolkit cannot do it yet"),
     Block("expected_behavior", "expected_behavior", "text",
-          "the brief itself: signature, inputs, outputs and the procedure, at algorithm level"),
+          "the brief itself: the procedure at algorithm level, its edge cases and the tests to add"),
+    Block("arguments", "arguments", "jsonl",
+          "the tool's signature, an object per argument, or [] when it takes none: its name, the kind its manifest declares (data, "
+          "parameter, path, setting, output or record), and its type, default and description when "
+          "they apply (leave default out when it has none; \"default\": null is a default of None)",
+          ToolArgument, '{"name": "band_keV", "kind": "parameter", "type": "list[float]", "default": [2, 8]}',
+          unique="name", required=True),
+    Block("returns", "returns", "jsonl", "the keys the tool returns, an object per key, or [] when it returns none",
+          ToolReturn, '{"key": "pa_deg", "type": "float", "description": "polarization angle in degrees"}',
+          unique="key", required=True),
+    Block("depends_on", "depends_on", "jsonl",
+          "what this link builds on: an earlier link of this chain by brief id, or a tool "
+          'already committed as {"tool": "<name>"}',
+          Dependency, '{"link": "spec1"}'),
     Block("observed_issue", "observed_issue", "text", "for fix_existing: the symptom observed"),
-    Block("validation_data", "validation_data", "datasets",
-          "one '- STORE | BUCKET | KEY | VERSION_ID' line per record the checks run on, as the catalog "
-          "query lists it"),
-    Block("proposed_checks", "proposed_checks", "checks",
-          "one '- kind: description' item per must-have test; an indented 'tolerance: x' line when one applies"),
+    Block("validation_data", "validation_data", "jsonl",
+          "the store records the checks run on, at least one, as the catalog query lists them",
+          ValidationDataset, '{"store": "db", "bucket": "raw", "key": "obs/1/evt.fits", "version_id": "v1"}'),
+    Block("proposed_checks", "proposed_checks", "jsonl",
+          "the must-have tests; tolerance only when one applies",
+          ProposedCheck, '{"kind": "known-input", "description": "PA matches the published value", "tolerance": 3.0}'),
     Block("replication_tolerance", "replication_tolerance", "value", "a number, when a numeric tolerance applies"),
     Block("notes", "notes", "text", "anything else the coder should know"),
 )
 
 #: A worker's ``tool_request`` brief (``AnalystToolRequest``): the tool brief's blocks a worker may
-#: judge; the lead adds the package, the disposition and the checks in its own brief.
+#: judge, of the same types; the lead adds the package, the disposition, the dependencies and the
+#: checks in its own brief, and completes the records from the catalog.
+_WORKER_HINTS = {
+    "arguments": "the signature you expect, an object per argument, or [] when it takes none; the lead carries it over",
+    "returns": "the keys you expect the tool to return, an object per key, or [] when it returns none",
+    "validation_data": ("the store records that exposed the gap, as your results name them; "
+                        "may stay empty: the lead completes it from the catalog"),
+}
 TOOL_REQUEST_BLOCKS: tuple[Block, ...] = tuple(
-    b for b in TOOLSPEC_BLOCKS
+    replace(b, hint=_WORKER_HINTS.get(b.field, b.hint)) for b in TOOLSPEC_BLOCKS
     if b.field in ("proposed_tool_name", "request_kind", "science_context", "expected_behavior",
-                   "observed_issue", "validation_data", "notes")
+                   "arguments", "returns", "observed_issue", "validation_data", "notes")
 )
 #: The lead's ``what_to_probe`` brief (``ProbeBrief``).
 PROBE_BLOCKS: tuple[Block, ...] = (
@@ -129,34 +181,35 @@ FOLLOW_UP_BLOCKS: tuple[Block, ...] = (
           "the task handed to the team you assign, verbatim: the research questions, or the analysis steps"),
 )
 
+#: A job's brief (``JobBrief``, row RC2): the bounded question one unit asks another with ``ask``.
+JOB_BLOCKS: tuple[Block, ...] = (
+    Block("question", "question", "text", "the bounded question, in prose"),
+    Block("wanted", "wanted", "text", "what the answer must hold: the quantity, its form, its unit"),
+    Block("start_from", "start_from", "jsonl",
+          "optional: what the receiver opens first, a receipt as {\"handle\": ...} or a store record as "
+          "the catalog query lists it ({\"store\", \"bucket\", \"key\", \"version_id\"})",
+          JobInput, '{"handle": "analyst_worker_0:r12"}'),
+)
+#: The answer to a job (``AnswerReport``, row RC2), filed by the asked unit in a turn of its own.
+ANSWER_BLOCKS: tuple[Block, ...] = (
+    Block("status", "status", "value", "succeeded when the answer holds what the job wants, else failed"),
+    Block("answer", "answer", "text",
+          "the answer in prose, each number its own citation, in the forms your report tools give; "
+          "with failed, why it cannot be answered"),
+    Block("findings", "findings", "list",
+          "one '- ' item per result the answer rests on, each citing its receipts"),
+)
+
 _HEADER_LIKE = re.compile(r"^#\s+[A-Za-z_][A-Za-z0-9_ ]*$")
 _HEADER_WORD = re.compile(r"^#(?!#)\s*([A-Za-z_]+)")
 _FIGURE_LINE = re.compile(r"^\[?\s*([A-Za-z0-9_.\-]+)\s*:\s*(\d+)\s*\]?$")
 _CONTEXT = 3
-#: A record's line form (``ValidationDataset``): '|' separates the parts, so a key holding spaces
-#: stays whole.
-_RECORD_FIELDS = ("store", "bucket", "key", "version_id")
-_RECORD_FORM = " | ".join(f.upper() for f in _RECORD_FIELDS)
 
 
-def _record_line(entry: Mapping[str, Any]) -> str:
-    return " | ".join(str(entry.get(f, "")) for f in _RECORD_FIELDS)
-
-
-def _record_parts(text: str) -> dict[str, str] | None:
-    """One record from its line form, or None when a part is empty or missing. Store, bucket and
-    version id hold no '|', so the key is everything between the second and the last separator
-    (a key may hold '|' and spaces); only the one space of padding beside each separator is
-    removed from it."""
-    parts = text.split("|")
-    if len(parts) < len(_RECORD_FIELDS):
-        return None
-    key = "|".join(parts[2:-1])
-    key = key[1:] if key.startswith(" ") else key
-    key = key[:-1] if key.endswith(" ") else key
-    record = {"store": parts[0].strip(), "bucket": parts[1].strip(), "key": key,
-              "version_id": parts[-1].strip()}
-    return record if all(record.values()) else None
+def json_line(item: Mapping[str, Any]) -> str:
+    """One item of a typed block as its line: the JSON object as its model dumps it (a field the
+    line never wrote is already left out; one written null is kept)."""
+    return json.dumps(dict(item), ensure_ascii=False)
 
 
 def blocks_for(fields: Sequence[str], master: Sequence[Block], *, always: Sequence[str] = ()) -> tuple[Block, ...]:
@@ -192,15 +245,8 @@ def _block_body(block: Block, value: Any) -> list[str]:
             out.extend(_item_lines(finding.get("claim", "")))
             out.append("  support: " + ", ".join(finding.get("support") or []))
         return out
-    if kind == "datasets":
-        return [f"- {_record_line(entry)}" for entry in value]
-    if kind == "checks":
-        out = []
-        for check in value:
-            out.extend(_item_lines(f"{check.get('kind', '')}: {check.get('description', '')}"))
-            if check.get("tolerance") is not None:
-                out.append(f"  tolerance: {check['tolerance']}")
-        return out
+    if kind == "jsonl":
+        return [json_line(item) for item in value] or (["[]"] if block.required else [])
     if kind == "sections":
         out = []
         for section in value:
@@ -256,6 +302,12 @@ def _joined(item: list[str]) -> str:
 
 def _parse_block(block: Block, lines: list[str], problems: list[str]) -> tuple[bool, Any]:
     """(present, value) for one block's lines; an empty block is not present."""
+    if block.kind == "jsonl":  # its lines are named by their place below the header, blanks counted
+        if not any(line.strip() for line in lines):
+            return False, None
+        items, refused = parse_jsonl(block, lines)
+        problems.extend(refused)
+        return True, items
     while lines and not lines[0].strip():
         lines = lines[1:]
     while lines and not lines[-1].strip():
@@ -314,29 +366,6 @@ def _parse_block(block: Block, lines: list[str], problems: list[str]) -> tuple[b
                 support = [h for h in tokens if ":" in h]  # a handle is 'lib:p1'; words between are not
             claims.append({"claim": _joined(body), "support": support})
         return True, claims
-    if kind == "datasets":
-        datasets: list[dict] = []
-        for item in _items(lines, name, problems):
-            text = _joined(item)
-            record = _record_parts(text)
-            if record is None:
-                problems.append(f"# {name}: each line is '- {_RECORD_FORM}'; one reads {text[:60]!r}.")
-                continue
-            datasets.append(record)
-        return True, datasets
-    if kind == "checks":
-        checks: list[dict] = []
-        for item in _items(lines, name, problems):
-            body = list(item)
-            tolerance = None
-            if body and body[-1].strip().lower().startswith("tolerance:"):
-                tolerance = body.pop().strip()[10:].strip()
-            head, sep, rest = _joined(body).partition(":")
-            if not sep or not head.strip() or not rest.strip():
-                problems.append(f"# {name}: each item is '- kind: description'; one reads {_joined(body)[:60]!r}.")
-                continue
-            checks.append({"kind": head.strip(), "description": rest.strip(), "tolerance": tolerance})
-        return True, checks
     if kind in ("sections", "tables"):
         groups: list[tuple[str, list[str]]] = []
         for line in lines:
@@ -372,6 +401,102 @@ def _parse_block(block: Block, lines: list[str], problems: list[str]) -> tuple[b
             tables.append(table)
         return True, tables
     raise ValueError(f"unknown block kind {kind!r}")  # pragma: no cover
+
+
+def _field_reasons(exc: ValidationError, model: type[BaseModel], item: Mapping[str, Any]) -> list[str]:
+    """A line's validation errors as reasons, one per field it names wrongly."""
+    reasons: dict[str, str] = {}
+    for err in exc.errors():
+        loc = err.get("loc") or ()
+        if not loc:  # the model's own rule across fields
+            reasons.setdefault("", str(err.get("msg", "")).removeprefix("Value error, "))
+            continue
+        field = str(loc[0])
+        if field in reasons:  # a union names each form it tried: one reason per field
+            annotation = model.model_fields[field].annotation if field in model.model_fields else None
+            reasons[field] = f"field {field!r} reads {json.dumps(item.get(field))}, which is not of its type ({annotation})"
+        elif err.get("type") == "missing":
+            reasons[field] = f"field {field!r} is missing"
+        elif err.get("type") == "extra_forbidden":
+            reasons[field] = f"field {field!r} is not one of its fields ({', '.join(model.model_fields)})"
+        elif err.get("type") == "string_too_short":
+            reasons[field] = f"field {field!r} is empty"
+        else:
+            msg = str(err.get("msg", "")).removeprefix("Value error, ")
+            reasons[field] = f"field {field!r} reads {json.dumps(item.get(field))}: {msg}"
+    return list(reasons.values())
+
+
+class _Unwritable(ValueError):
+    """A line JSON's own parser would take but a typed block refuses (a reason, as said)."""
+
+
+def _no_constant(name: str) -> Any:
+    raise _Unwritable(f"{name} is not a JSON number; write a finite number")
+
+
+def _finite(text: str) -> float:
+    value = float(text)
+    if value != value or value in (float("inf"), float("-inf")):
+        raise _Unwritable(f"{text} is beyond the numbers a value holds; write a finite number")
+    return value
+
+
+def _once_each(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise _Unwritable(f"field {key!r} is written twice in one object; write each field once")
+        out[key] = value
+    return out
+
+
+def parse_jsonl(block: Block, lines: Sequence[str]) -> tuple[list[dict], list[str]]:
+    """A typed block's items and the problems of its refused lines (standalone: the parse check of
+    one typed block). ``lines`` are the block's lines below its header; each non-blank one is one
+    JSON object the block's model validates. A refused line is named by the block, its line number
+    below the header (blank lines counted), the field and an example of what to write. Strict JSON:
+    NaN, Infinity, a number beyond a float, and a key written twice in one object are refused.
+    Existence of what a line names (a record in its store) is not checked here."""
+    name, model = block.name, block.model
+    assert model is not None, f"# {name} is typed without a model"  # a typo in a block table
+    write = f"write one JSON object per line, starting with '{{', e.g. {block.example}"
+    problems: list[str] = []
+    items: list[dict] = []
+    seen: dict[Any, int] = {}
+    if [line.strip() for line in lines if line.strip()] == ["[]"]:
+        return [], []  # written as none (an explicit empty list)
+    for k, line in enumerate(lines, 1):
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            item = json.loads(text, parse_constant=_no_constant, parse_float=_finite,
+                              object_pairs_hook=_once_each)
+        except _Unwritable as exc:
+            problems.append(f"# {name} line {k}: {exc}; {write}.")
+            continue
+        except json.JSONDecodeError as exc:
+            problems.append(f"# {name} line {k}: {text[:60]!r} is not JSON ({exc.msg} at column {exc.colno}); "
+                            f"{write}.")
+            continue
+        if not isinstance(item, dict):
+            problems.append(f"# {name} line {k}: {text[:60]!r} is not a JSON object; {write}.")
+            continue
+        try:
+            value = model.model_validate(item)
+        except ValidationError as exc:
+            problems.append(f"# {name} line {k}: {'; '.join(_field_reasons(exc, model, item))}; {write}.")
+            continue
+        if block.unique is not None:
+            key = getattr(value, block.unique)
+            if key in seen:
+                problems.append(f"# {name} line {k}: {block.unique} {key!r} is on line {seen[key]} too; "
+                                f"write each {block.unique} once.")
+                continue
+            seen[key] = k
+        items.append(value.model_dump(mode="json"))
+    return items, problems
 
 
 def parse(text: str, blocks: Sequence[Block]) -> tuple[dict[str, Any], list[str]]:
@@ -505,6 +630,10 @@ def layout(blocks: Sequence[Block], status_values: Sequence[str] = ()) -> str:
         hint = block.hint
         if block.field == "status" and status_values:
             hint = f"the outcome, one word: {' or '.join(status_values)}"
+        if block.kind == "jsonl":
+            hint = f"{hint}; one JSON object per line, e.g. {block.example}"
+            if block.required:
+                hint += ", or the line [] for none"
         lines.append(f"# {block.name} — {hint}")
     return "\n".join(lines)
 

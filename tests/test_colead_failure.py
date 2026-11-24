@@ -4,8 +4,8 @@
 Driven through the lead's real cycle (``tests/test_chain_advance.py``'s wiring: real
 ``run_cycle``, ``_ChainDriver``, ``AuthoringSession``) and, for the co-lead, the real review hook
 (``sandbox.review.make_review_hook``) over a real ``AnalystColeadAgent`` whose model is scripted:
-its investigation turn, then the verdict call — which raises where the test needs it. The credits
-are charged by the real ``DebateToConverge``.
+one model turn per review that files its verdict through the report tools and ``turn_end`` (RC3),
+or raises where the test needs it. The credits are charged by the real ``DebateToConverge``.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ import pytest
 
 from auto_research.agents.roles import AnalystColeadAgent, ModelCallFailed
 from auto_research.consensus import DebateToConverge
-from auto_research.models import ModelResponse
 from auto_research.sandbox.review import make_review_hook
 from auto_research.schemas import AnalysisTask
 from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link, _wire
@@ -34,19 +33,19 @@ class _VendorError(Exception):
 
 
 class _ColeadModel:
-    """The co-lead's model: a prose investigation turn, then the verdict (or a raise)."""
+    """The co-lead's model: one turn per review that files the verdict (or a raise)."""
 
     def __init__(self, verdicts):
         self.verdicts = list(verdicts)  # True / False / an exception, one per review
 
     async def call(self, messages, *, schema=None, tools=None, tool_choice="auto", images=(),
                    documents=(), cache_prefix=False):
-        if schema is None:
-            return ModelResponse(content="I read the diff and the tests.")
+        from tests.test_colead_verdict_filed import filing
+
         verdict = self.verdicts.pop(0)
         if isinstance(verdict, BaseException):
             raise verdict
-        return ModelResponse(parsed={
+        return filing({
             "approved": verdict, "rationale": "ok" if verdict else "the edge case is untested",
             "issues": [] if verdict else ["edge case untested"],
             "commit_summary": "Add tool_0" if verdict else "",
@@ -129,14 +128,11 @@ def test_a_failed_lead_cycle_charges_the_credits_it_spent(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("failure, cause", [
     (_VendorError(400, "prompt is too long"), "_VendorError: prompt is too long"),
-    (ValueError("analyst_colead.review_tool: provider returned no structured output"),
-     "ValueError: analyst_colead.review_tool: provider returned no structured output"),
-], ids=["vendor refusal", "off-schema verdict"])
+    (ValueError("the request could not be built"), "ValueError: the request could not be built"),
+], ids=["vendor refusal", "a request the adapter refuses"])
 def test_a_colead_failure_likely_to_recur_is_counted(tmp_path, monkeypatch, failure, cause):
-    """A refusal of the request or a verdict still off-schema is said as likely to recur and
-    counts against the budget, so the link's own cap bounds the retries (review of C3b)."""
-    # One attempt per verdict call, so an off-schema answer is the verdict's last (config).
-    monkeypatch.setattr("auto_research.agents.roles._structured_retry_cap", lambda: 1)
+    """A refusal of the request or a model call that fails before the vendor is said as likely to
+    recur and counts against the budget, so the link's own cap bounds the retries (review of C3b)."""
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[ONE], [SUBMIT], [SUBMIT], *FINISH], verdicts=[],
         review_hook=_hook([failure, True]),
@@ -149,15 +145,21 @@ def test_a_colead_failure_likely_to_recur_is_counted(tmp_path, monkeypatch, fail
 
 
 def test_a_fault_in_our_own_code_is_raised_as_itself(tmp_path, monkeypatch):
-    """Only a model failure is contained: a TypeError from the runtime's own code leaves the
-    lead's turn as itself, never as 'call again' (review of C3b)."""
+    """Only a model failure is contained: a TypeError from the runtime's own code (here the
+    verdict's validator) ends the co-lead's turn as its harness fault and leaves the lead's turn as
+    one too, never as 'call again' (review of C3b; §9.3.8, 2026-11-18)."""
     from auto_research.harness.loop import HarnessFault
 
-    # A fault of our own code ends the lead's turn as its recorded failure (§9.3.8, 2026-11-18).
+    def broken(turn, verdict):
+        raise TypeError("a bug of ours")
+
+    monkeypatch.setattr("auto_research.agents.roles.verdict_rules", broken)
     with pytest.raises(HarnessFault) as raised:
         _cycle(tmp_path, monkeypatch, [[ONE], [SUBMIT], *FINISH], verdicts=[],
-               review_hook=_hook([TypeError("a bug of ours")]))
-    assert isinstance(raised.value.cause, TypeError) and "a bug of ours" in str(raised.value.cause)
+               review_hook=_hook([True]))
+    colead = raised.value.cause
+    assert isinstance(colead, HarnessFault) and colead.agent == "analyst_colead"
+    assert isinstance(colead.cause, TypeError) and "a bug of ours" in str(colead.cause)
 
 
 

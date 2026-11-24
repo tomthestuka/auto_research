@@ -28,7 +28,7 @@ def configured(tmp_path, monkeypatch):
     environments ``analysis`` and ``xspec``, one human environment (``astropy``) and ``orch`` on top; the
     repository's definitions and ``models.yaml``."""
     from auto_research.env import RUNTIME_DIR_ENV
-    from tests.fixtures.toolkit import BRANCH, ENV_ID, PKG_NAME, TOOLKIT_NAME, copy_repo_config
+    from tests.fixtures.toolkit import BRANCH, ENV_ID, PKG_NAME, TOOLKIT_NAME, copy_repo_config, repo_report_jobs
 
     root = tmp_path / "tk"
     (root / PKG_NAME).mkdir(parents=True)
@@ -42,7 +42,7 @@ def configured(tmp_path, monkeypatch):
         (config / "orchestration.yaml").write_text(yaml.safe_dump({
             "toolkits": [{"name": TOOLKIT_NAME, "root": str(root), "package_glob": "*_utils",
                           "template_package": PKG_NAME, "authoring_branch": BRANCH, "default_env": ENV_ID}],
-            "human_envs": {"astropy": str(tmp_path / "astropy")}, **orch,
+            "human_envs": {"astropy": str(tmp_path / "astropy")}, "report_jobs": repo_report_jobs(), **orch,
         }))
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
         monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "rt"))

@@ -262,9 +262,9 @@ _PRODUCT_CSV = (
 _DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
-#: store record a request for it names as validation data (``store | bucket | key | version``).
+#: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
 NEW_TOOL = "band_totals"
-VALIDATION_RECORD = "db | demo | counts/s1/1a2b3c4d/rows.csv | v1"
+VALIDATION_RECORD = {"store": "db", "bucket": "demo", "key": "counts/s1/1a2b3c4d/rows.csv", "version_id": "v1"}
 
 _NEW_TOOL_LIB = '''\
 """Total counts per band over a reduced product CSV."""
@@ -1250,6 +1250,8 @@ class Run:
         self.sandboxes = seats.sandboxes
         self.registry = seats.registry
         self.router = seats.router
+        #: The run's spawn registry (``units.spawn.Spawner``): spawns and the jobs one unit asks another.
+        self.spawner = seats.spawner
         self.consensus = default_consensus(
             orch, run_id=self.run_id, monitor=monitor, registry=seats.registry,
             pipeline=seats.pipeline, human_handler=self.human, run_control=control,
@@ -1923,6 +1925,12 @@ def report_content(role: str, *, claim: str = CLAIM, support: Sequence[str] = ()
 FOLLOW_UP = "Tabulate the band ratios."
 
 
+#: The signature and the returned keys every tool brief states (user ruling 1, 2026-11-23: both are
+#: required on every tool brief, the worker's request and the lead's link alike).
+BRIEF_ARGUMENTS = ({"name": "csv_path", "kind": "path"}, {"name": "out_dir", "kind": "output"})
+BRIEF_RETURNS = ({"key": "totals", "description": "the summed counts per band"},)
+
+
 def brief_content(brief: str, text: str) -> str:
     """The ``write_report`` text of a complete brief (``report`` set to ``brief``, CLAUDE.md §9.8):
     ``tool_request`` asks for the tool named ``text``, naming :data:`VALIDATION_RECORD`;
@@ -1931,7 +1939,9 @@ def brief_content(brief: str, text: str) -> str:
         return (
             f"# proposed_tool_name\n{text}\n# science_context\nTotal counts per band are the denominator "
             "of every band ratio, and no tool sums them.\n# expected_behavior\nSums each band over the "
-            f"rows of a product CSV and writes them as a table.\n# validation_data\n- {VALIDATION_RECORD}\n"
+            f"rows of a product CSV and writes them as a table.\n# arguments\n{json.dumps(BRIEF_ARGUMENTS[0])}\n"
+            f"{json.dumps(BRIEF_ARGUMENTS[1])}\n# returns\n{json.dumps(BRIEF_RETURNS[0])}\n"
+            f"# validation_data\n{json.dumps(VALIDATION_RECORD)}\n"
         )
     if brief in ("what_to_probe", "follow_up"):
         return f"# {brief}\n{text}\n"
@@ -1940,13 +1950,13 @@ def brief_content(brief: str, text: str) -> str:
 
 def brief_step(tool: str = NEW_TOOL, *, package: str = "demo_utils") -> tuple[str, dict]:
     """The call that briefs the coding pipeline on one tool: one link, extending ``package``."""
-    store, bucket, key, version = (part.strip() for part in VALIDATION_RECORD.split("|"))
     link = {
         "science_context": "Total counts per band are the denominator of every band ratio.",
         "expected_behavior": (f"{tool}(csv_path, out_dir) sums each band over the rows of a product CSV "
                               "and writes the totals as a declared table."),
         "proposed_tool_name": tool, "target_domain": package, "disposition": "extend_existing",
-        "validation_data": [{"store": store, "bucket": bucket, "key": key, "version_id": version}],
+        "validation_data": [dict(VALIDATION_RECORD)],
+        "arguments": [dict(a) for a in BRIEF_ARGUMENTS], "returns": [dict(r) for r in BRIEF_RETURNS],
     }
     return "author_chain", {"first_link": link, "rationale": "The analysts need the band totals."}
 
@@ -1956,15 +1966,28 @@ def submit_step() -> tuple[str, dict]:
     return "submit_for_review", {}
 
 
-def review_script(approved: bool, *, issue: str = "The test leaves an empty product untested.") -> list[Any]:
-    """The co-lead's model calls for one review: it reads, then gives its verdict."""
-    from auto_research.schemas import ToolReviewVerdict
+def verdict_document(approved: bool, *, issues: Sequence[str] = (), rationale: str = "",
+                     commit_summary: str = "", checks_adequate: bool = True) -> str:
+    """The co-lead's verdict as the ``write_report`` document production lays out (RC3)."""
+    from auto_research.agents.react import VERDICT_BLOCKS
+    from auto_research.agents.report_edit import render
 
-    verdict = ToolReviewVerdict(
-        approved=approved, rationale="The change does what the brief asks." if approved else issue,
-        issues=[] if approved else [issue], commit_summary=f"Add {NEW_TOOL}" if approved else "",
+    return render({"approved": approved, "issues": list(issues), "checks_adequate": checks_adequate,
+                   "rationale": rationale, "commit_summary": commit_summary}, VERDICT_BLOCKS)
+
+
+def review_script(approved: bool, *, issue: str = "The test leaves an empty product untested.") -> list[Any]:
+    """The co-lead's model calls for one review: a reading turn in prose (which files nothing, so
+    the loop asks for the verdict), then one batch that writes its verdict as its report and files
+    it with ``turn_end`` (RC3). Two calls, the first replaceable by a reading turn of the test's."""
+    document = verdict_document(
+        approved, issues=[] if approved else [issue],
+        rationale="The change does what the brief asks." if approved else issue,
+        commit_summary=f"Add {NEW_TOOL}" if approved else "",
     )
-    return ["I read the diff and the gate report.", ModelResponse(parsed=verdict.model_dump(mode="json"))]
+    return ["I read the diff and the gate report.",
+            [("write_report", {"content": document}),
+             ("turn_end", {"summary": "approved" if approved else "rejected"})]]
 
 
 def coder_edit(*, passing: bool = True) -> Callable[[str, Path], dict[str, str | None]]:

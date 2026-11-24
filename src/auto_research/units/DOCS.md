@@ -13,8 +13,7 @@ definition.
   every field required but `source`) checks the shape. Every choice is a name. The model imports only pydantic,
   so `auto_research.schemas` stays a leaf; its JSON Schema is what the agent map's forms use (step 6b).
 - **Names resolve in the loader.** `units.definitions` holds one registry per kind of name, each
-  entry importing today's object from where it lives (validators from `agents.react`,
-  `agents.reviewer_tools`, `agents.librarian_tools`; report types and their surfaces; tool names;
+  entry importing today's object from where it lives (report types and their surfaces; tool names;
   the cap readers in `agents.roles`). The model registry role and the prompt file are checked
   against `models.yaml` and `prompts/`, the toolkits against the bound toolkit contract
   (`toolkit_contract.toolkits()`, C3). A name that
@@ -32,7 +31,6 @@ definition.
 | `model` | `models.yaml` role | every role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`) |
 | `prompt` | file in `prompts/` (a unit role's) | every role (`conventions.md` is loaded before each) |
 | `report` | report kind name | every role; worker `worker_report` vs lead `lead_report`: one class (`AnalystReport`), different `prose_fields` and `status` values (§7) |
-| `validators` | names, ≥1, in order | every role; reviewer and lead also run `turn_brief_problems` (their read-only report surface), worker and librarian do not |
 | `tool_sets` | names | reviewer `[read_file, list_dir, web, papers]` vs librarian `[literature]` vs lead `[read_file, list_dir, web, catalog]` vs worker `[read_file, web]` |
 | `execution` | strict bool | worker `true` (REPL + the builtin shell server's `bash_exec` and `list_dir`) vs the other three `false` |
 | `toolkits` | `toolkits:` names | worker `[research_toolkit]` vs the other three `[]` |
@@ -109,12 +107,15 @@ definition.
   `CODING_PIPELINE_TOOLS`; two sources declaring one tool name fail the load. The tools behind the
   names are today's providers, configured per turn from the definition (ruling Q2 (a), 2026-11-21);
   a unit's granted names are checked at each fresh turn's start (`Unit.check_granted`).
-- **Validators, one call shape** (C2). Each name maps to a `Validator(function, call)`: `function`
-  is today's object (its own signature) and `call(turn)` runs it on a `UnitTurn` (the turn's report
-  workspace, the lead's cycle, the reviewer's lookup, budgets and render, `viewable`), reading the
-  function through this module's names at call time. `Unit.validate` runs the definition's list in
-  order and concatenates; `turn_end` runs it in place of the provider kind's
-  (`guard.report.compose(validator=)`).
+- **A report's jobs are its class's, never the definition's** (row RC0, user ruling 3, 2026-11-23).
+  A definition names no validator: `Unit.validate(UnitTurn)` runs every report of the turn through its
+  class's jobs as `orchestration.yaml`'s `report_jobs` configures them (`agents.report_jobs.turn_problems`:
+  the result report of the definition's `report` kind, then each open brief), giving the turn's
+  `guard.jobs.Problem`s; the unit's `store_records` view is set on the turn (`UnitTurn.records`) so a
+  brief's records are read there. `turn_end` runs it in place of the provider kind's
+  (`guard.report.compose(validator=)`). A new role on an existing report kind gets its class's jobs
+  with no line of its own; a definition cannot drop one. Preflight `unit_definitions` checks the
+  classes first (`check_report_jobs`).
 
 ### The run's spawn registry (`units/run.py`, step 5 G1; CLAUDE.md §9.3.5, §9.7)
 - **A rule-keeper, no wiring.** `Run(max_agents, max_depth, scope)` holds the run-wide caps (`max_agents`:
@@ -241,6 +242,78 @@ definition.
   registered with `guard.server.answer_interrupted`): the child its call opened is up, or none was. The children table, outside
   the conversation: `SpawnRight.table()` in `list_peers`; `SpawnRight.working()` counts as outstanding
   for `wait_for_reply`.
+
+### A job to an existing unit (`units/spawn.py`, `units/unit.py`, row RC2; CLAUDE.md §9.7, §9.8; user rulings 2026-11-24)
+- **Who asks whom.** Every unit the registry starts or wires (`Spawner.start`, `_wire`) is admitted
+  (`Spawner._admit`: `Spawner.units[instance]`, `unit.ask_right = AskRight(spawner, instance)`); the quick
+  channel declares `ask(to, brief)` to every seat holding one (no grant: no two roles differ). The units
+  it may ask (`AskRight.peers(directory)`) are the units its channel directory lists, but itself. Refused,
+  answered as an error and recorded (`job.refused {from, to, call, rule, error}`): the run ending
+  (`stopping`), itself (`self`), `human` and `coder` (each named with the channel that reaches it), an
+  unknown address (`unknown`, the units it may ask listed), and **an ask closing a cycle of waits**
+  (`cycle`): the run's wait graph has an edge per open job (asker → asked), per working child
+  (parent → child) and per message resume a sender waits for (`RunControl.resumed_by`: its `turn_end` is
+  held until the resume ends), each counted while its waiter holds its turn lock (`Spawner._in_turn`: a
+  unit whose turn ended takes a job at once, ruling Q2); an ask whose asked unit already waits on the
+  asker through it is refused ("X waits on your work ..."). No depth cap: chains are bounded by the
+  agent count and the cycle rule.
+- **The brief** is the job's document (`agents.report_edit.JOB_BLOCKS`: `# question`, `# wanted`, and
+  `# start_from` JSON lines, a receipt `{"handle": ...}` or a store record), parsed, both required
+  blocks written, then judged by the `job` class's jobs (`orchestration.yaml` `report_jobs.job`), its
+  write and `turn_end` stages at once (the ask is its consumption milestone), with the asker's receipt
+  store and store records; a refusal lists its lines under `job · parse:` / `job · resolve:` and sends
+  nothing (`rule: brief`). An accepted brief is minted as the asked unit's input receipt (`mint_brief`,
+  cite-only) and recorded: `job.task {job, from, to, call, key "job/<id>", task_receipt, sha256}`, actor
+  the asker; the job id is `<asker>/<call segment>` (made unique with `-<n>`). `ask` returns at once.
+- **The answer turn** (`Unit.run_job(brief, *, sender, job, key)`): it waits for the turn the run stopped
+  in (`after_unfinished`: a keyed turn its caller re-issues, or a resume of the kept turn that goes on;
+  not when that turn is the job's own; `_clear_unfinished` signals it), then `_answer_job`, keyed (`keyed_turn`, entry `_answer_job`) and one turn at a
+  time (`_one_turn_at_a_time`: a busy unit answers after its current turn, and a graph turn called
+  meanwhile waits for the answer). One fresh turn of its own definition (prompt, tools, caps, its own
+  history seed), action `job`, from a payload naming the job, the brief, its receipt and the asker; the
+  role's `_brief_turn(payload, answer=...)` builds its own source with an **answer workspace**
+  (`Unit._answer_workspace(job)`: an `AnswerReport` workspace, class `answer`, recorded as
+  `answer_<job>.jsonl` in the unit's report folder; its scope the unit's normal one: its own receipts,
+  the inputs, and what the reports it received cite, as its filed turns admitted them (`_admitted_before`,
+  the `admitted` of each filed non-job `unit.turn.result`) and its children's and answers'), served first by the report
+  tools (`guard.report.surface_of`); the turn's checks carry `report_class="answer"`, so `turn_end`
+  runs the `answer` class's jobs (`Unit.validate`). Nothing of the role moves: its result report, its
+  `filed_briefs`, counters (`_round`, `_reviews`, `_pass`), figure catalog, tool results and last report
+  stay (the worker's answer figures go to a list of the turn's own); the turn's `unit.turn.result`
+  holds the answer alone (no briefs, no role side outputs) and is rebuilt as an `AnswerReport`; a
+  resumed run's role state is not restored from it. A **filed** answer becomes the kept turn a text
+  resumes (`_restore_kept` and `_materialize_kept` rebuild it with its answer workspace, a worker's never
+  bound to the round's tool results; the kept dict marks it, `kept_answer()`); a follow-up resuming it
+  that spends its caps is that job's failure too (ruling Q1, `SeatRouter._resume`: the sender is told
+  `OUT_OF_TURNS`, the run goes on); a **failed**
+  one leaves the earlier kept turn as it was (`_seat_react`, `loop_hooks.RoleEnd`, `_restore_kept`; on
+  an agent runtime the kept session stays open: `SessionDriver.loop` closes no other session as a `job`
+  turn starts, and once a filed answer is the kept turn closes the session the earlier one held).
+- **Delivery** (`Spawner._answer`): the filed answer (`_for_reader`) and the receipts it cites
+  (`cited_receipts`: its answer and findings) into the asker's inbox, kind `answer` (waking), id
+  `answer/<job>` (dropped when the run recorded it already); `job.answer {job, to, msg_id, filed,
+  handles[, error]}`, actor the asked unit, the delivery's commit point; the asker woken
+  (`SeatRouter.wake`). Shown the answer, the asker admits what it cites (`Unit._note_inbox`,
+  `_restore_received` on a resume: kinds `report` and `answer`). An answer turn that **spends its caps**
+  (`ReactBudgetExhausted`) is that job's failure, the run goes on (user ruling Q1, 2026-11-24): the
+  asker reads, word for word, `OUT_OF_TURNS` with the asked unit's instance ("<unit> cannot answer this
+  question within current round, out of turns. you may ask another peer, spawn a subagent on this, or
+  wait for next round."). Any other recorded failure (a harness fault, a model call failing for it, an
+  unfiled end) reaches the asker as "<unit> ended without an answer (...)", never silence
+  (`ParentNotice` stays silent for a `job` turn); an account-wide failure or `TurnNotResumable` is the
+  run's incident (`RunControl.fail`). The asker may end its turn with a job open (user ruling Q2): the
+  answer wakes its kept turn and stays citable for its later turns.
+- **Open jobs** count as outstanding for the asker's `wait_for_reply` (`AskRight.waiting`) and are
+  listed by its `list_peers` (`AskRight.table`). `Spawner.close` cancels every open job first (a
+  cancelled answer writes no `job.answer`; status `stopped`).
+- **A resumed run**: `Spawner.restore` folds `job.task`/`job.answer` (`_restore_jobs`: open until its
+  `job.answer`); `resume_children` re-issues each open job under its key, the brief read back from its
+  input receipt: the asked unit's record answers a turn that ended (no model call; its put dropped
+  when recorded), a turn the run stopped in goes on in its own id, else a fresh turn; the answer
+  reaches the asker once. A run whose recorded `report_jobs` this runtime cannot bind (one launched
+  before RC2, lacking `job`/`answer`) is refused at resume before anything is written
+  (`graph.runtime.run_research`, beside `launch_mismatch`). An `ask` the run stopped during is answered from the ledger
+  (`guard.channel._interrupted_ask`): the job its call sent, or none.
 
 ### Unit wiring (`units/wiring.py`, step 5 W1; ruling 2026-11-22)
 An MTA unit is any agent harness inside the membrane, usable under any orchestrator (ruling
@@ -799,7 +872,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
   (default `units_dir()`), keyed by name. Raises `DefinitionError` for an empty folder or any file
   that fails; the message starts with the file's path and names each failing field
-  (`validators: unknown name 'x' (known: …)`, `reach.spawn: Extra inputs are not permitted`,
+  (`tool_sets: unknown name 'x' (known: …)`, `validators: Extra inputs are not permitted`,
   `caps: Field required`). The declared toolkits are the bound toolkit contract's
   (`toolkit_contract.toolkits()`, C3), read once, only when a definition names a toolkit.
 - `load_definition(path) -> UnitDefinition`: one file at any path, same checks (its `name` is its
@@ -864,7 +937,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
   false`, every field required but `source`). Name membership is the loader's, not the schema's.
 - Invariants: a definition's `name` equals its file stem; `reach.write` holds only `own`; `toolkits` non-empty requires
   `execution: true` (§9.6: a toolkit's tools run in the unit's backend), as does a non-empty
-  `reach.environments`; `validators` holds at least one name; a `grant` names at least one definition.
+  `reach.environments`; a `grant` names at least one definition.
 - `Unit` (`units/unit.py`), subclassed by `agents.roles.{ReviewerAgent, LibrarianIOAgent,
   AnalystWorkerAgent, AnalystLeadAgent}`:
   - `definition_name` (class attribute; the file stem), `definition` (loaded at first use from
@@ -878,7 +951,7 @@ and documents sent with the next opening message through the sanitiser (`_media`
     when the source declares a tool the definition does not grant; the budget's honest failure
     (`ReactBudgetExhausted`) and contained failures (`UnitTurnFailed`) propagate as from the loop;
   - `seed(history, payload) -> list`, `read_only_source(**turn)`, `execution_source(**turn)`,
-    `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[str]`,
+    `free_tools() -> frozenset[str]`, `validate(UnitTurn) -> list[Problem]` (row RC0),
     `granted_tools(source) -> frozenset[str]` (a registry's tools but another declared toolkit's, by
     `toolkit_contract.owner`: the named toolkits', its MCP tools and a name no declared toolkit owns,
     which grounds nothing), `check_granted(source)`;
@@ -927,8 +1000,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `history_items(messages) -> list[dict]`; `CONFIG`, `CATALOG_FIELDS`, `SERVER` (`"guard"`),
   `MEDIA_MARGIN_S`, `START_TIMEOUT_S`, `NATIVE_DEFINITIONS` (the runtime's `definitions`),
   `UNCLEAN_EVENT`, `USER_INPUT_ANSWER`, `NOT_RUN`.
-- `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None)` — what the
-  validators read. `TurnTask(action, messages, base, source, checks, images=(), task_receipt=None,
+- `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None, records=None)`
+  — what a turn's jobs read (defined in `guard.jobs`, re-exported here; row RC0). `TurnTask(action, messages, base, source, checks, images=(), task_receipt=None,
   share_messages=False, turn_id=None)` — one fresh turn. `TurnEnd(filed, messages, figures,
   documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
 
@@ -972,8 +1045,6 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `check_granted` covers only the turn's in-process source; the report and channel tools are composed
   beside it and are granted to every unit.
 - A tool no declared toolkit owns is still granted (`toolkit_contract.owner` is None; only fakes have one).
-- A validator is not matched to its report kind at load (e.g. `lead_turn_problems` beside
-  `worker_report`).
 - The resolved reach binds each unit's processes (L1c: opener, REPLs, shell) and, through its opener,
   every in-process read for it (L1d); its `read` is what the reviewer's and the lead's read tools name
   (`units.wiring._reach_read`). `tests/test_unit_reach.py` pins the resolved reach to fixed paths.
@@ -1046,6 +1117,11 @@ and documents sent with the next opening message through the sanitiser (`_media`
   (d) A kill between `unit.turn.end` and the result line re-runs the entry's tail (a second `*.filed`
   line, the librarian's memory laid down twice; above). (e) `RESTARTED_TEXT` stamps UTC, while the
   record's tags elsewhere use local time.
+- **Jobs (row RC2, CLAUDE.md §13).** Nothing caps the jobs queued on one receiver (they wait FIFO on its
+  turn lock); a job asked of a seat stopped in a keyed turn its caller never re-issues waits for ever; a
+  wait outside the cycle rule (X ends its turn, Y asks X, X is resumed by a message and waits on Y) is
+  bounded only by `wait_for_reply`'s timeout; `$args` citations have no oracle cell (covered in
+  `tests/test_report_jobs.py`).
 
 ## Open items for later steps
 - Step 6: the pipeline grant becomes holdable by any unit; its target then travels with the session
@@ -1098,6 +1174,15 @@ and documents sent with the next opening message through the sanitiser (`_media`
   instance, children)` (`spawn`, `mine`, `working`, `table`), `Child` (instance, parent, definition,
   source, unit, status `working|filed|failed|stopped|unbriefed`, task, deliveries, go), `BRIEF_KEY = "brief"`, `call_segment(call_id)`
   (a call id as one path segment, deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+  Row RC2: `Spawner.units` (every started or wired unit, by instance), `Spawner.jobs`, `async ask(requester,
+  to, brief, *, call, peers)`; `AskRight(spawner, instance)` (`ask`, `peers(directory)`, `open`, `waiting`,
+  `table`); `Job(id, requester, receiver, task_receipt, status open|answered|failed|stopped, task)`
+  (`key` = `job/<id>`); `OUT_OF_TURNS`; `JOB_REFUSED`, `JOB_TASK`, `JOB_ANSWER` (`job.refused`, `job.task`,
+  `job.answer`).
+- On `Unit` (row RC2): `ask_right`; `async run_job(brief, *, sender, job, key=None)` (the answer to a job,
+  after `after_unfinished(key)`; its keyed entry `_answer_job`), `_answer_workspace(job)` (a factory of the
+  answer's workspace, called with the turn's scope), `_brief_turn(payload, *, answer=None)`;
+  `units.unit.JOB_ACTION` (`job`), `JOB_ENTRY` (`_answer_job`), `RECEIVED_KINDS` (`report`, `answer`).
 - On `Unit` (step 5 S1): `parent_instance`, `instance_source`, `spawn_right`; `mint_brief(brief)`,
   `run_brief(brief, *, sender)` (the one entry from a brief), `_brief_turn(payload)` (per role class:
   source, `UnitTurn`, read-back), `citable(lookup)` and `admit_received(handles)` (the citable scope
@@ -1139,10 +1224,6 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `literature_report` (`LiteratureReport`, the fields of `LIBRARIAN_BLOCKS`, `succeeded | failed`),
   `worker_report` (`AnalystReport`, `WORKER_REPORT_FIELDS`, `WORKER_STATUS_VALUES`), `lead_report`
   (`AnalystReport`, `LEAD_REPORT_FIELDS`, `LEAD_STATUS_VALUES`).
-- `Validator(function, call)` — a named validator: today's function and its `call(UnitTurn)`.
-- `VALIDATORS` — `reviewer_turn_problems`, `librarian_turn_problems`
-  (`LibrarianToolProvider.turn_problems`), `worker_report_problems`, `lead_turn_problems`,
-  `turn_brief_problems`, each a `Validator`.
 - `TOOL_SETS` — `read_file` (`read_file`), `list_dir` (`list_dir`), `web` (`web_search`, `web_fetch`), `papers`
   (`text_search`, `read_paper`), `literature` (`search_literature`, `read_paper`, `web_fetch`,
   `text_search`), `catalog` (`catalog_query`).
@@ -1264,3 +1345,36 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — Row BR review: `handed_briefs` hands a brief on only when its route applies
   (`BriefType.handed`: a probe with `rework`, a follow-up with a team assigned); `_deliver` keeps the
   briefs' puts and the report's put adjacent (commented).
+- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline): definitions name no validators
+  (`UnitDefinition.validators`, `Validator`, `VALIDATORS` removed; ruling 3); `Unit.validate` runs every
+  report of the turn through its class's jobs from `orchestration.yaml` `report_jobs`
+  (`agents.report_jobs`), with the unit's `store_records` on the turn; `UnitTurn` moved to `guard.jobs`
+  (re-exported, `records` added); `check_unit_definitions` checks the report classes first; `wire_unit`
+  gives a unit holding store keys without a backend (the lead) its `store_records` view;
+  `recorded_failure` keeps a `HarnessFault`'s incident (`account_wide`) from the record. No
+  `LEDGER_FORMAT` bump: the ledger's lines are unchanged; a seat file written before RC0b names
+  `validators` and is refused at a resume by `read_seat` (`validators: Extra inputs are not permitted`).
+- 2026-11-24 — Row RC0 review: `Unit.validate` is async (its jobs doing I/O run off the event loop);
+  `recorded_failure` keeps a fault's incident. Supersedes the RC0 entry's "No `LEDGER_FORMAT` bump":
+  `LEDGER_FORMAT` is 3, so a run launched before RC0 is refused at resume as an old format, before its
+  seat files are read.
+- 2026-11-24 — Row RC2a-d (a job to an existing unit): `Spawner.ask`, `AskRight`, `Job`, `OUT_OF_TURNS`,
+  `job.refused`/`job.task`/`job.answer`, the wait-graph cycle rule, `_admit` (every started or wired
+  unit), job delivery (`_answer`, inbox kind `answer`), `close` cancelling open jobs, `_restore_jobs` and the
+  re-issue in `resume_children`; `Unit.run_job`/`_answer_job` (keyed, action `job`, entry `_answer_job`),
+  `after_unfinished`, `_answer_workspace`, `ask_right`, `validate` reading `UnitTurn.report_class`, `run_turn`
+  leaving `filed_briefs` for a job, the kept turn kept on a failed answer (`_seat_react`, `_restore_kept`)
+  and rebuilt for a filed one (`_materialize_kept`), `RECEIVED_KINDS`, `granted_tools` + `ask`;
+  `SessionDriver.loop` keeps the kept session for a `job` turn.
+- 2026-11-24 — Row RC2 review (tmp_review_RC2.md): a wait edge counts while its waiter holds its turn lock
+  (`Spawner._in_turn`), and a message resume a sender waits for is an edge (`resumed_by`); a re-issued job
+  waits for every turn the run stopped in but its own key (`after_unfinished`, `_clear_unfinished` from
+  `_reissued` and `resume`); an answer's scope admits what the unit's filed turns admitted (`_admitted_before`);
+  `kept_answer()` (a follow-up exhausting a kept answer is that job's failure, router); a restored kept answer
+  of a worker keeps its own results list; `SessionDriver.loop` closes the earlier kept session after a filed
+  answer.
+- 2026-11-24 — Review RC5: a job brief that fails validation is refused with the same per-block texts as
+  a brief written with `write_report` (`react.brief_validation_problems`); the cycle refusal writes
+  `message(to="<unit>")`.
+- 2026-11-24 — RC6 (docs): the jobs' residuals recorded under Residuals (queue without a cap, a stopped keyed
+  turn never re-issued, the wait outside the cycle rule, no `$args` oracle cell).

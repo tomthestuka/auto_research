@@ -1338,7 +1338,9 @@ def build_diff_bundle(worktree: Path) -> str
 The **second, independent** check on a merge candidate (§9.3 step 4): the gate is the door,
 the co-lead review is the pre-filter the door also requires (`committed ⇔ gate-pass ∧
 review-pass`). `make_review_hook` returns the default `run_review` hook (signature
-`(worktree, tool_spec, gate) -> ToolReviewVerdict`):
+`(worktree, tool_spec, gate, *, prior_review=None, lead_rebuttal=None, dependencies=()) ->
+ToolReviewVerdict`; `dependencies` is passed only for a link that builds on earlier links, each with
+its state, `spec1: not committed`, shown to the co-lead as a fact, user ruling 6, 2026-11-23):
 
 - **Decorrelation** (`select_decorrelated_member`): routes to an `analyst_colead` member whose
   `provider != author_provider` (the author is the Claude SDK, so the reviewer is GPT). Raises
@@ -1365,7 +1367,11 @@ review-pass`). `make_review_hook` returns the default `run_review` hook (signatu
 - **The call**: `AnalystColeadAgent.review_tool(tool_spec, diff=…, gate=…, tools=…)`, with a
   `ReadOnlyToolProvider` scoped to the **worktree** (`include_text_search=False`) +
   `web_search` (a default `WebSource()` when `web_source` is `None`), so the co-lead
-  investigates surrounding code/conventions before its verdict.
+  investigates surrounding code/conventions, then files its verdict as its report through its own
+  `turn_end` (RC3; `agents/DOCS.md`, `verdict_problems`). An unfiled review raises
+  `roles.VerdictUnfiled`, which `submit_for_review`/`respond_to_review` answer as a co-lead
+  failure (`react._colead_failure`: a vendor's transient stop refunded within `COLEAD_REFUNDS`, any
+  other counted), never a commit.
 
 Heavy agent/source imports are deferred into the functions (mirroring `merge_flow`), so
 importing the sandbox package never pulls the agent stack. Deterministic coverage in
@@ -2112,3 +2118,11 @@ says otherwise.
   (`units.wiring.shell_listing`, preflight `shell_server`); `builtin_server` unchanged; openers start at
   their first call only (`start_openers` removed).
 - 2026-11-23 — Row BR: `builtin_server`'s `bash_exec` description says "in a `tool_request` brief".
+- 2026-11-23 — RC3: the co-lead's verdict is filed in its loop through `turn_end`; the review hook
+  is unchanged, and an unfiled review reaches the lead as a counted co-lead failure.
+- 2026-11-23 — Row RC0 (ruling 6): a link whose brief's `depends_on` names earlier links shows each one's
+  state (`spec1: committed` / `spec1: not committed`, `agents.react.dependency_states`) to its coder in
+  the seed (`_initial_message`, "The links this one builds on, as they stand") and to the co-lead
+  (`run_review(dependencies=)` → `review_tool`'s payload `links_this_builds_on`);
+  `AuthoringSession.dependencies` / `dependency_states()`, set by the lead's chain driver; control flow
+  unchanged.

@@ -160,6 +160,13 @@ class ModelCallFailed(UnitTurnFailed):
         return bool(self.provider) and is_exhausted_key_error(self.cause, self.provider)
 
 
+class RunIncident(RuntimeError):
+    """A fault that hits every agent of the run, not the agent whose turn met it (user ruling
+    2026-11-23, two failure scopes): a shared service that did not answer once its own retries were
+    spent. Raised by our code; the turn it ends is the run's incident (``HarnessFault.account_wide``),
+    so the run stops and a shell resume restarts it."""
+
+
 class HarnessFault(UnitTurnFailed):
     """A unit's turn ended because an exception escaped a tool's executor: a fault of our own code
     (a toolkit's exception is already an ``is_error`` result of its sandbox), §9.3.8 (ruling
@@ -181,6 +188,14 @@ class HarnessFault(UnitTurnFailed):
             agent=agent, action=action, cause=cause,
         )
         self.status_code = None  # no provider answered: our own code raised
+        #: A :class:`RunIncident` raised it (set again from the record when the fault is rebuilt).
+        self.incident = isinstance(cause, RunIncident)
+
+    @property
+    def account_wide(self) -> bool:
+        """A fault of the run rather than of this unit (:class:`RunIncident`): it stops the run, as an
+        account-wide model failure does."""
+        return self.incident
 
 
 # ── the hook surface ────────────────────────────────────────────────────────────────────────

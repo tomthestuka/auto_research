@@ -123,7 +123,8 @@ class ToolReviewVerdict(MessageModel):
     approved: bool
     rationale: NonEmptyStr
     issues: list[str] = Field(default_factory=list)
-    checks_adequate: bool = True
+    # ``None``: a rejection whose co-lead left it unset (row RC0 review), filed as unset, never as true.
+    checks_adequate: bool | None = True
     commit_summary: str = ""  # one-line imperative commit subject, set when approving (§9.9)
 
 

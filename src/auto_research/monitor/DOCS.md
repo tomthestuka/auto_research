@@ -76,7 +76,7 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 2`): the ledger is the run's checkpoint from
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 3`): the ledger is the run's checkpoint from
 format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; the refusal
 of a ledger without it, or with another format, belongs to the resume sequence (R2h).
 
@@ -158,7 +158,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 2` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR.
+- `LEDGER_FORMAT = 3` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0.
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -214,3 +214,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — DOC5: no fsync is the user's ruling (2026-11-23, Q5), no longer pending.
 - 2026-11-23 — Row BR: `LEDGER_FORMAT = 2` (briefs are reports of their own; a format-1 ledger, recorded
   between step 5's commit and BR with the old report fields, is refused at resume, never read).
+- 2026-11-24 — Row RC0 review: `LEDGER_FORMAT = 3` (`run.start` records each report class's jobs, which a resume binds; a run's seat files name no `validators`); a format-2 ledger is refused at resume as an old format, before anything is read or written.

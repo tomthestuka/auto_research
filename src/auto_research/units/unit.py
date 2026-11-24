@@ -1,14 +1,16 @@
 """One MTA unit (CLAUDE.md §9.2; Phase 3 step 1, C2).
 
 A :class:`Unit` is a graph seat configured by its definition (``config/units/<name>.yaml``,
-:mod:`auto_research.units.definitions`): its caps, its free and terminal tools, its validator chain
-and the tool names it is granted come from there. It holds the seat machinery every graph role
+:mod:`auto_research.units.definitions`): its caps, its free and terminal tools, its report kind
+(whose class's jobs validate it, ``orchestration.yaml`` ``report_jobs``) and the tool names it is
+granted come from there. It holds the seat machinery every graph role
 shares: the quick channel (E12), the kept turn a text resumes, one turn at a time, the history seed,
 the turn's figures. :meth:`Unit.run_turn` runs one fresh turn: the turn's in-process source (an
 existing provider, built for this turn by the role's task adapter through
 :meth:`Unit.read_only_source` or :meth:`Unit.execution_source`, never mutated) composed with the
 report tools (``guard.report``) and the channel (``guard.channel``) on the harness loop, exit only by
-an accepted ``turn_end`` whose validator is the definition's chain (§2b, §9.3.1).
+an accepted ``turn_end`` whose validator runs every report of the turn through its class's jobs
+(§2b, §9.3.1; row RC0).
 
 The four graph roles (``agents.roles``) are thin subclasses: each builds its turn's task message,
 report workspace and source, and reads the filed report back. The co-lead and the status monitor
@@ -26,29 +28,14 @@ import functools
 import inspect
 import weakref
 from collections.abc import Callable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from auto_research.agents.roles import AgentRole, TurnOutcome, _one_turn_at_a_time
+from auto_research.guard.jobs import UnitTurn  # what a turn's jobs read (moved to guard.jobs, row RC0)
 from auto_research.models import ModelMessage
 from auto_research.schemas import DocumentRef, FigureRef
-
-
-@dataclass(frozen=True)
-class UnitTurn:
-    """What a turn's validators read: one call shape for every validator (``Validator.call``).
-
-    ``report`` is the turn's report workspace (the librarian's: its provider, its own editor);
-    ``cycle`` the lead's; ``lookup``, ``budgets`` and ``render`` the reviewer's; ``viewable`` what a
-    brief may name beyond the unit's scope (a receipt that reached it by message).
-    """
-
-    report: Any
-    cycle: Any = None
-    lookup: Any = None
-    budgets: Mapping[str, int] | None = None
-    render: Any = None
-    viewable: Callable[[str], bool] | None = None
 
 
 @dataclass
@@ -145,6 +132,13 @@ def arguments_sha256(args: Sequence[Any], kwargs: Mapping[str, Any]) -> str:
 #: agent that itself crashed stays a recorded failure, not retried); ``filed`` and ``unfiled`` (a
 #: returned end with no accepted ``turn_end``) are returned.
 RAISED_OUTCOMES = ("failed", "exhausted", "fault")
+#: The inbox kinds whose handles a seat may cite once shown: a child's report (step 5) and the answer
+#: to a job it asked (row RC2).
+RECEIVED_KINDS = ("report", "answer")
+#: A turn answering a job another unit asked (row RC2): its ``action`` on the ledger, and its keyed
+#: entry (:meth:`Unit.run_job`), whose result is the filed ``AnswerReport`` and moves no role state.
+JOB_ACTION = "job"
+JOB_ENTRY = "_answer_job"
 #: The text a turn the run stopped in is shown when it goes on (one user message, R1 §3).
 RESTARTED_TEXT = "The run restarted at {time}; your turn goes on from where it stopped."
 RESTARTED_BACKEND = " Your REPL and shell started fresh: earlier variables and background jobs are gone."
@@ -259,6 +253,7 @@ def recorded_failure(data: Mapping[str, Any]) -> BaseException:
     elif kind == "HarnessFault":
         exc = HarnessFault(agent=str(data.get("agent") or ""), action=str(data.get("action") or ""),
                            cause=cause, tool=str(data.get("tool") or ""))
+        exc.incident = bool(data.get("account_wide"))
     elif kind == "ReactBudgetExhausted":
         exc = ReactBudgetExhausted(message)
     else:
@@ -297,7 +292,7 @@ def _align_record(source: Any, drafts: Any) -> None:
     from pathlib import Path
 
     saved = drafts.versions.get("result")
-    holder = getattr(source, "report_workspace", None) or source
+    holder = getattr(source, "answer_workspace", None) or getattr(source, "report_workspace", None) or source
     current = getattr(holder, "report_path", None)
     if saved is None or current is None:
         return
@@ -314,6 +309,14 @@ def _scope_of(checks: Any) -> Any:
         if found is not None and hasattr(found, "admit"):
             return found
     return None
+
+
+def _answer_value(data: Mapping[str, Any]) -> Any:
+    """A recorded answer to a job (``unit.turn.result``'s ``result``) as the ``AnswerReport`` it was."""
+    from auto_research.schemas import AnswerReport
+
+    report = data.get("report")
+    return None if report is None else AnswerReport.model_validate(report)
 
 
 def handed_briefs(report: Any) -> dict[str, Any]:
@@ -384,7 +387,8 @@ def keyed_turn(method: Callable) -> Callable:
             carried = self._carried_by(record, kwargs)
             if carried is not None:
                 failure.cycle_outcome = carried
-            self._result_raised(method.__name__)
+            if method.__name__ != JOB_ENTRY:
+                self._result_raised(method.__name__)
             raise failure
         if record is not None:
             self._reissued(record.turn)
@@ -458,6 +462,10 @@ class Unit(AgentRole):
     #: The unit's right to spawn (``units.spawn.SpawnRight``), given by the run's spawn registry when
     #: its definition holds a grant; the quick channel declares ``spawn`` with it.
     spawn_right: Any | None = None
+    #: The unit's right to ask another unit of the run a job (``units.spawn.AskRight``, row RC2),
+    #: given by the run's spawn registry to every unit it starts or wires; the quick channel declares
+    #: ``ask`` with it.
+    ask_right: Any | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -629,14 +637,15 @@ class Unit(AgentRole):
             if row.get("actor") == actor and row.get("event") in TURN_EVENTS:
                 self._note_turn(str(row["event"]), row.get("data") or {})
         for record in self.turns.values():
-            if record.result is not None and record.result.get("state") is not None:
+            if (record.result is not None and record.result.get("state") is not None
+                    and record.result.get("entry") != JOB_ENTRY):  # an answer moves no role state (RC2)
                 self._restore_turn(record.result["state"], record.result, rows)
         self._restore_received(rows)
         self._restore_kept(rows)
 
     def _restore_received(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """Admit again what the reports of its child units cite that it was shown before the run
-        stopped (R2g review): each ``report`` put in its inbox (``inbox.put``) whose id an
+        """Admit again what the reports of its child units, and the answers to its jobs (RC2), cite that
+        it was shown before the run stopped (R2g review): each ``report`` or ``answer`` put in its inbox (``inbox.put``) whose id an
         ``inbox.shown`` to it names, as :meth:`_note_inbox` admitted it when shown."""
         from auto_research.run_control import INBOX_PUT, INBOX_SHOWN
 
@@ -646,7 +655,7 @@ class Unit(AgentRole):
             data = row.get("data") or {}
             if not isinstance(data, Mapping) or data.get("to") != actor:
                 continue
-            if row.get("event") == INBOX_PUT and data.get("kind") == "report" and data.get("msg_id"):
+            if row.get("event") == INBOX_PUT and data.get("kind") in RECEIVED_KINDS and data.get("msg_id"):
                 reports[str(data["msg_id"])] = tuple(str(h) for h in data.get("handles") or ())
             elif row.get("event") == INBOX_SHOWN:
                 for msg_id in data.get("msg_ids") or ():
@@ -691,10 +700,12 @@ class Unit(AgentRole):
         admitted = getattr(call.scope, "_admitted", None)
         if outcome == "filed" and admitted is not None:
             data["admitted"] = sorted(admitted)
-        if outcome == "filed" and raised is None and self.filed_briefs:
+        if outcome == "filed" and raised is None and self.filed_briefs and entry != JOB_ENTRY:
             data["briefs"] = brief_record(self.filed_briefs)
         try:
-            if raised is None:
+            if raised is None and entry == JOB_ENTRY:  # the answer alone: no role's side outputs (RC2)
+                data["result"] = Unit._turn_result(self, entry, result, kwargs)
+            elif raised is None:
                 data["result"] = self._turn_result(entry, result, kwargs)
             else:
                 data["raised"] = failure_data(raised)
@@ -713,6 +724,12 @@ class Unit(AgentRole):
         """A re-issued key's answer from its ``unit.turn.result``: the value rebuilt, or the
         recorded failure raised again (with a lead cycle's outcome, as it carried it)."""
         entry = str(data.get("entry") or "")
+        if entry == JOB_ENTRY:
+            # A job's answer (RC2): the filed answer, or its failure; the role's briefs and side
+            # outputs stay as its own turns left them.
+            if data.get("raised"):
+                raise recorded_failure(data["raised"])
+            return _answer_value(data.get("result") or {})
         self.filed_briefs = {} if data.get("raised") else briefs_from_record(data.get("briefs") or {})
         if data.get("raised"):
             failure = recorded_failure(data["raised"])
@@ -867,7 +884,8 @@ class Unit(AgentRole):
             try:
                 return await self.driver.loop(tools=tools, **kwargs)
             except Exception:
-                self._kept_turn = None if not resumed else self._kept_turn
+                if not resumed and kwargs.get("action") != JOB_ACTION:
+                    self._kept_turn = None
                 raise
         channel = roles.seat_channel(self, tools, resumed=resumed, declared=declared)
         kwargs["free_tools"] = frozenset(kwargs.get("free_tools", frozenset())) | {
@@ -880,8 +898,9 @@ class Unit(AgentRole):
             result = await self.driver.loop(tools=tools, channel=channel, **kwargs)
         except Exception:
             # A fresh turn that ends unfiled leaves the kept turn from an earlier round stale: a
-            # text resuming it would continue a session that has moved past it (B2 review).
-            if not resumed:
+            # text resuming it would continue a session that has moved past it (B2 review). An
+            # answer to a job that failed leaves it as it was (RC2): the job ran beside the seat's work.
+            if not resumed and kwargs.get("action") != JOB_ACTION:
                 self._kept_turn = None
             raise
         finally:
@@ -900,8 +919,9 @@ class Unit(AgentRole):
                     k: v for k, v in kwargs.items()
                     if k in ("cap", "free_tools", "absolute_cap", "terminal_tools", "validator")
                 },
+                "job": kwargs.get("action") == JOB_ACTION,  # a filed answer to a job (RC2)
             }
-        elif kwargs.get("terminal_tools") and not resumed:
+        elif kwargs.get("terminal_tools") and not resumed and kwargs.get("action") != JOB_ACTION:
             # A fresh turn that ended unfiled leaves the kept turn from an earlier round stale, as
             # a fresh turn that raised does (B2 review): a text then reaches the seat's next turn,
             # never a resume of a conversation the seat has moved past (step 3 DR3 review F1).
@@ -944,7 +964,7 @@ class Unit(AgentRole):
             if "pending" in kept:  # restored from the ledger (step 5 R2d): built now, at its first use
                 kept = await self._materialize_kept(kept)
             if continued is not None:
-                self._unfinished = None
+                self._clear_unfinished()
                 await self._continue_resume(kept, continued)
             else:
                 await self._resume_kept(kept)
@@ -960,6 +980,22 @@ class Unit(AgentRole):
         woken for are still in its inbox)."""
         return self.__dict__.get("_unfinished")
 
+    def _clear_unfinished(self) -> None:
+        """The turn the run stopped in is the seat's no longer: a job waiting for it (:meth:`after_unfinished`)
+        takes the seat after it (row RC2)."""
+        self._unfinished = None
+        cleared = self.__dict__.pop("_unfinished_cleared", None)
+        if cleared is not None:
+            cleared.set()
+
+    def kept_answer(self) -> bool:
+        """Whether the kept turn a text resumes is a filed answer to a job (row RC2)."""
+        kept = getattr(self, "_kept_turn", None) or {}
+        if "pending" in kept:
+            record = self.turns.get(kept["pending"])
+            return record is not None and record.action == JOB_ACTION
+        return bool(kept.get("job"))
+
     def _reissued(self, turn: str) -> None:
         """Its caller re-issued the turn the run stopped in (:func:`keyed_turn`, R2h): the seat is no
         longer held busy for it (``SeatRouter._busy``), and once the entry is over it is woken for
@@ -968,7 +1004,7 @@ class Unit(AgentRole):
         unfinished = self.unfinished_turn()
         if unfinished is None or unfinished.resume or unfinished.turn != turn:
             return
-        self._unfinished = None
+        self._clear_unfinished()
         control = getattr(self, "run_control", None)
         if control is not None and self.agent_key:
             self.__dict__.setdefault("_pending_wake", []).extend(
@@ -1119,10 +1155,11 @@ class Unit(AgentRole):
             lookup.admit(fresh)
 
     def _note_inbox(self, entry: Any) -> None:
-        """A text the seat is shown (``AgentRole._note_inbox``); a child's report (``report``, put
-        only by the run's spawn registry) admits the receipts it cites (:meth:`admit_received`)."""
+        """A text the seat is shown (``AgentRole._note_inbox``); a child's report (``report``) and the
+        answer to a job it asked (``answer``, row RC2), each put only by the run's spawn registry, admit
+        the receipts they cite (:meth:`admit_received`)."""
         super()._note_inbox(entry)
-        if getattr(entry, "kind", None) == "report":
+        if getattr(entry, "kind", None) in RECEIVED_KINDS:
             self.admit_received(tuple(getattr(entry, "handles", ()) or ()))
 
     async def _history_seed(self) -> tuple[list, dict | None]:
@@ -1244,12 +1281,18 @@ class Unit(AgentRole):
         pipeline = {SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, WAIT_FOR_REPLY_TOOL}
         return frozenset(REPORT_TOOLS | (pipeline if self.definition.coding_pipeline else set()))
 
-    def validate(self, checks: UnitTurn) -> list[str]:
-        """The turn's problems: each of the definition's validators in order, concatenated."""
-        from auto_research.units.definitions import VALIDATORS
+    async def validate(self, checks: UnitTurn) -> list[Any]:
+        """The turn's problems (``guard.jobs.Problem``): every report of the turn through its class's
+        jobs, as ``orchestration.yaml`` configures them (row RC0, ruling 3): the result report of the
+        definition's report kind, then each open brief. A definition names no job, so none is dropped."""
+        import dataclasses
 
-        return [problem for name in self.definition.validators
-                for problem in VALIDATORS[name].call(checks)]
+        from auto_research.agents.report_jobs import turn_problems
+
+        if checks.records is None and self.store_records is not None:
+            checks = dataclasses.replace(checks, records=self.store_records)  # a brief's records are read there
+        # A turn answering a job files an ``answer`` (row RC2): its class's jobs judge it.
+        return await turn_problems(checks.report_class or self.definition.report, checks)
 
     def granted_tools(self, source: Any) -> frozenset[str]:
         """Every tool name the definition grants this unit: the report and channel tools, its sets'
@@ -1271,6 +1314,10 @@ class Unit(AgentRole):
             from auto_research.guard.channel import SPAWN
 
             granted.add(SPAWN)
+        if self.ask_right is not None:  # every unit of a run may ask another (row RC2)
+            from auto_research.guard.channel import ASK
+
+            granted.add(ASK)
         registry = getattr(source, "registry", None)
         if definition.toolkits and registry is not None:
             # Every tool but another declared toolkit's (`toolkit_contract.owner`: the declared
@@ -1311,7 +1358,7 @@ class Unit(AgentRole):
         one entry every definition shares (user ruling Q3, 2026-11-22). The brief is minted as the
         turn's input receipt (:meth:`mint_brief`); the turn runs through :meth:`run_turn` on the
         source, report and validator inputs the unit's report kind takes (:meth:`_brief_turn`), so
-        its prompt, tools, report and validators are its definition's. Returns the filed report;
+        its prompt, tools and report are its definition's, its report's jobs its class's. Returns the filed report;
         raises when the turn ends without an accepted ``turn_end`` (nothing is composed for it)."""
         task_receipt = self.mint_brief(brief)
         payload: dict[str, Any] = {
@@ -1341,15 +1388,126 @@ class Unit(AgentRole):
                                "accepted turn_end")
         return report
 
-    async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Callable[[], Any]]:
+    async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None
+                          ) -> tuple[Any, UnitTurn, Callable[[], Any]]:
         """``(source, checks, filed)`` of a turn from a brief: the turn's tools, what its validators
         read, and how its filed report is read back; ``payload`` (the turn's task) may gain what the
-        source names (its environment). Each role class supplies its own, by its report kind."""
+        source names (its environment). Each role class supplies its own, by its report kind.
+
+        ``answer`` (a turn answering a job, row RC2: :meth:`_answer_workspace`'s factory, called with
+        the turn's citable scope) makes the turn write that answer instead of its report: the source is
+        the role's own, its ``answer_workspace`` the answer's, served first by the report tools
+        (``guard.report.surface_of``); no counter, figure catalog or result workspace of the role moves."""
         raise NotImplementedError(f"{type(self).__name__} runs no turn from a brief")
+
+    # ── a job another unit asked (row RC2) ─────────────────────────────────────────────────────
+
+    def _answer_workspace(self, job: str) -> Callable[[Any], Any]:
+        """A factory of the answer workspace of job ``job``: called with the turn's citable scope, it
+        returns a report workspace for an ``AnswerReport`` (class ``answer``) recorded in the unit's
+        report folder as ``answer_<job>.jsonl``, citing under the unit's source."""
+        from pathlib import Path
+
+        from auto_research.agents.react import (
+            ANSWER_DESCRIPTION, ANSWER_REPORT_FIELDS, ANSWER_STATUS_VALUES, ReportWorkspace,
+        )
+        from auto_research.agents.report_jobs import ANSWER_CLASS
+        from auto_research.schemas import AnswerReport
+        from auto_research.units.spawn import call_segment
+
+        if self.report_dir is None:
+            raise RuntimeError(f"{self.agent_key or self.role} answers a job in its report folder; the "
+                               "runtime wires one (units.wiring.wire_unit)")
+
+        def build(scope: Any) -> Any:
+            if scope is not None and hasattr(scope, "admit"):
+                # The unit's citable scope (CLAUDE.md §7: view is global, citing is scoped): its own
+                # receipts and the inputs, plus what the reports it received cite, as its filed turns
+                # admitted them (each ``unit.turn.result``'s ``admitted``) and its children's and answers'.
+                scope.admit(self._admitted_before())
+            return ReportWorkspace(
+                report_path=Path(self.report_dir) / f"answer_{call_segment(job)}.jsonl",
+                report_model=AnswerReport, catalog={}, prose_fields=ANSWER_REPORT_FIELDS,
+                status_values=ANSWER_STATUS_VALUES, report_class=ANSWER_CLASS, receipts=scope,
+                receipt_source=self.source, edit_description=ANSWER_DESCRIPTION,
+                viewable=self._viewable_by_message,
+            )
+        return build
+
+    def _admitted_before(self) -> list[str]:
+        """What the unit's filed turns (but answers to jobs) admitted to their citable scope: the receipts
+        the reports they received cite (their ``unit.turn.result`` ``admitted``), oldest first, once."""
+        admitted: dict[str, None] = {}
+        for record in self.turns.values():
+            result = record.result or {}
+            if result.get("outcome") == "filed" and result.get("entry") != JOB_ENTRY:
+                admitted.update(dict.fromkeys(result.get("admitted") or ()))
+        return list(admitted)
+
+    async def after_unfinished(self, key: str | None = None) -> None:
+        """Return once the turn the run stopped in (a resumed run, R2h) is no longer the seat's: its
+        caller re-issued it (:meth:`_reissued`), or the seat's resume of its kept turn went on with it
+        (:meth:`resume`), so a job takes the seat after that turn, never before it. A turn the run
+        stopped in under ``key`` itself (the job's own) is not waited for."""
+        while True:
+            unfinished = self.unfinished_turn()
+            if unfinished is None:
+                return
+            record = self.turns.get(unfinished.turn)
+            if key is not None and record is not None and record.key == key:
+                return
+            await self.__dict__.setdefault("_unfinished_cleared", asyncio.Event()).wait()
+
+    async def run_job(self, brief: str, *, sender: str, job: str, key: str | None = None) -> Any:
+        """Answer job ``job`` that ``sender`` asked (row RC2): once the seat is free (after a turn the
+        run stopped in, :meth:`after_unfinished`; after its current turn, the seat's turn lock), one
+        fresh turn of its own definition (:meth:`_answer_job`). Returns the filed ``AnswerReport``;
+        raises when the turn ends without an accepted ``turn_end``."""
+        await self.after_unfinished(key)
+        return await self._answer_job(brief, sender=sender, job=job, key=key)
+
+    @keyed_turn
+    @_one_turn_at_a_time
+    async def _answer_job(self, brief: str, *, sender: str, job: str) -> Any:
+        """The turn answering a job (:meth:`run_job`; keyed ``job/<id>`` by the run's spawn registry, so
+        a resumed run re-issues it and the unit's own record answers it): the brief minted as the turn's
+        input receipt, the seat's own history as its seed, its definition's tools and caps, and an
+        answer workspace of its own (:meth:`_answer_workspace`) judged by the ``answer`` class's jobs.
+        Its result report, briefs, counters and side outputs stay as they were; a filed answer becomes
+        the kept turn a text resumes, a failed one leaves the kept turn as it was."""
+        from auto_research.agents.report_jobs import ANSWER_CLASS
+
+        task_receipt = self.mint_brief(brief)
+        payload: dict[str, Any] = {
+            "job": job,
+            "brief": brief,
+            "brief_receipt": task_receipt,
+            "from": sender,
+            "your_turn": (
+                f"{sender} asks you this job. Answer it with your tools, write your answer with "
+                "write_report and edit_report, then call turn_end: your filed answer and the receipts it "
+                f"cites go to {sender}. Your result report stands as filed. Rest every number on a "
+                "receipt you produced or one a report you received cites; the receipts the job names "
+                "are for you to open with view_receipt."
+            ),
+        }
+        history, base = await self._history_seed()
+        source, checks, filed = await self._brief_turn(payload, answer=self._answer_workspace(job))
+        checks = dataclasses.replace(checks, report_class=ANSWER_CLASS)
+        end = await self.run_turn(TurnTask(
+            action=JOB_ACTION, messages=self.seed(history, payload), base=base, source=source,
+            checks=checks, task_receipt=task_receipt,
+        ))
+        report = filed() if end.filed else None
+        if report is None:
+            raise RuntimeError(f"{self.agent_key or self.role}'s turn answering job {job} ended without an "
+                               "accepted turn_end")
+        return report
 
     async def run_turn(self, task: TurnTask) -> TurnEnd:
         """Run one fresh turn: the loop over ``task.source`` with the report tools and the channel,
-        its caps, free and terminal tools and validator chain from the definition; the only exit is
+        its caps, free and terminal tools from the definition and its reports' jobs from their
+        classes (:meth:`validate`); the only exit is
         an accepted ``turn_end`` (§2b), else the budget's honest failure is raised."""
         from auto_research.agents import roles
         from auto_research.agents.react import TURN_END_TOOL
@@ -1364,7 +1522,9 @@ class Unit(AgentRole):
             self.definition = self.seat.definition
         definition = self.definition
         self.check_granted(task.source)
-        self.filed_briefs = {}
+        job = task.action == JOB_ACTION  # an answer files no brief and leaves the role's own (RC2)
+        if not job:
+            self.filed_briefs = {}
         outcome = TurnOutcome()
         options: dict[str, Any] = {}
         call = self._entry_call()
@@ -1375,7 +1535,7 @@ class Unit(AgentRole):
             call.taken = True
             ended = await self._from_record(task, record, call, outcome)
             if ended is not None:
-                if ended.filed:
+                if ended.filed and not job:
                     self.filed_briefs = handed_briefs(task.checks.report)
                 return ended
             if task.continuing is not None:
@@ -1401,7 +1561,7 @@ class Unit(AgentRole):
             validator=lambda: self.validate(task.checks),
             **options,
         )
-        if outcome.filed_form is not None:
+        if outcome.filed_form is not None and not job:
             self.filed_briefs = handed_briefs(task.checks.report)
         return TurnEnd(filed=outcome.filed_form is not None, messages=messages, figures=figures,
                        documents=documents, outcome=outcome, restored=record is not None,
@@ -1563,6 +1723,7 @@ class Unit(AgentRole):
             "session": {"task_index": ledger.task_index if task_index is None else task_index,
                         "task_receipt": record.start.get("task_receipt"), "produced": self._pins(ledger)},
             "kwargs": self._kept_kwargs(checks),
+            "job": record.action == JOB_ACTION,
         }
 
     def _restore_kept(self, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -1580,6 +1741,8 @@ class Unit(AgentRole):
                 continue
             if record.action == "drive_authoring" or record.end is None:
                 continue
+            if record.action == JOB_ACTION and outcome != "filed":
+                continue  # a failed answer to a job leaves the kept turn as it was (RC2)
             kept = (record, record.turn) if outcome == "filed" else None
         self._kept_turn = None if kept is None else {"pending": kept[0].turn, "turn_id": kept[1]}
         # The turn the run stopped in (:meth:`unfinished_turn`): the unit's last, never ended. A resume
@@ -1618,10 +1781,16 @@ class Unit(AgentRole):
         held = {a: self.__dict__[a] for a in ("_round", "_reviews", "_pass", "last_tool_results",
                                                "last_receipts") if a in self.__dict__}
         try:
-            source, checks, _ = await self._brief_turn({})
+            if origin.action == JOB_ACTION:  # a filed answer to a job (RC2): its own workspace
+                job = str((origin.key or "").removeprefix("job/"))
+                source, checks, _ = await self._brief_turn({}, answer=self._answer_workspace(job))
+                checks = dataclasses.replace(checks, report_class="answer")
+            else:
+                source, checks, _ = await self._brief_turn({})
         finally:
             self.__dict__.update(held)
-        if isinstance(getattr(source, "results", None), list) and isinstance(held.get("last_tool_results"), list):
+        if (origin.action != JOB_ACTION and isinstance(getattr(source, "results", None), list)
+                and isinstance(held.get("last_tool_results"), list)):
             # As live: the results a caller reads are the kept turn's source's own list.
             source.results = held["last_tool_results"]
         drafts = report_drafts(rows).get((actor, origin.turn))

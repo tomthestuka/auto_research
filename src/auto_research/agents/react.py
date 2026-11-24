@@ -30,7 +30,9 @@ from pydantic import ValidationError
 
 from auto_research.agents.report_edit import (
     ANALYST_BLOCKS,
+    ANSWER_BLOCKS,
     FOLLOW_UP_BLOCKS,
+    JOB_BLOCKS,
     PROBE_BLOCKS,
     REVIEWER_BLOCKS,
     TOOL_REQUEST_BLOCKS,
@@ -53,7 +55,10 @@ from auto_research.env import coder_wait_limits_s, tool_search_config
 
 from auto_research.schemas import (
     AnalystToolRequest,
+    AnswerReport,
+    JobBrief,
     AuthoringDecision,
+    Dependency,
     FollowUpBrief,
     MergeFlowResult,
     FigureCitation,
@@ -61,7 +66,9 @@ from auto_research.schemas import (
     FiguredReport,
     ProbeBrief,
     ProposedCheck,
+    ToolArgument,
     ToolResult,
+    ToolReturn,
     ToolSpec,
     ValidationDataset,
     document_from_file,
@@ -84,6 +91,7 @@ _MAX_WINDOW_CHARS = 100_000
 
 
 # `ToolOutcome` lives in the harness (Phase 3 step 1, A1); re-exported so every import keeps working.
+from auto_research.harness.loop import RunIncident  # noqa: E402
 from auto_research.harness.tools import ToolOutcome  # noqa: E402
 
 
@@ -332,7 +340,8 @@ def message_tool_def(directory: Sequence[str]) -> dict:
             "working: it returns at once. Any reply arrives later as a message at your next step; "
             "call wait_for_reply when you need it before going on. A member that has finished its "
             "turn is resumed to read your text and can answer, though its filed report stays as "
-            "filed. Texts are informal: rest every claim in your report on your own evidence. "
+            "filed. Texts are direction: rest every claim in your report on receipts, and ask a "
+            "unit with ask when you will cite its answer. "
             "Name receipts by handle: the recipient sees each handle your text names or attaches "
             "and can open it with view_receipt, and the human receives each attached one as a "
             f"file.{human_note}{coder_note} "
@@ -381,7 +390,8 @@ def list_peers_tool_def() -> dict:
         "description": (
             "List who you can message: each team member's address, role and model, and whether "
             "it is working now, has finished its turn (a text resumes it), or has not started; "
-            "and the human, when one is attending. Free: calling it costs no tool budget."
+            "the human, when one is attending; and your child units and open jobs, when you have "
+            "any. Free: calling it costs no tool budget."
         ),
         "input_schema": {"type": "object", "properties": {}},
     }
@@ -417,12 +427,49 @@ def spawn_tool_def(children: Sequence[str]) -> dict:
                 "brief": {
                     "type": "string",
                     "description": (
-                        "The child's whole task: what to find, its inputs by handle or path, what to "
-                        "report. The child reads only this."
+                        "The child's whole task: what to find, its inputs by handle or store record, "
+                        "what to report. The child reads only this."
                     ),
                 },
             },
             "required": ["definition", "brief"],
+        },
+    }
+
+
+#: The quick channel's job tool (row RC2, ``guard.channel.ASK``): declared to every unit of a run.
+ASK_TOOL = "ask"
+
+
+def ask_tool_def(peers: Sequence[str]) -> dict:
+    """Definition of ``ask`` — a job to another unit of the run (``peers``, the units it may ask): a
+    bounded question, answered by a report the unit files in a turn of its own; it returns at once,
+    and the answer arrives in the inbox."""
+    to: dict[str, Any] = {"type": "string", "description": "The unit you ask, as list_peers names it."}
+    if peers:
+        to["enum"] = list(peers)
+    return {
+        "name": ASK_TOOL,
+        "description": (
+            "Ask another unit of this run a bounded question and keep working: it returns at once. The "
+            "unit answers in a turn of its own with a filed answer, each number cited; the answer arrives "
+            "in your inbox with the receipts it cites, which you may then cite. Use ask for a question "
+            "whose answer you will rest numbers on, and message for a quick clarification. "
+            "wait_for_reply waits for the answer; list_peers lists your open jobs."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "to": to,
+                "brief": {
+                    "type": "string",
+                    "description": (
+                        "The job, as one document. Its blocks, each a '# <block>' header line with its "
+                        "content on the lines below:\n" + layout(JOB_BLOCKS)
+                    ),
+                },
+            },
+            "required": ["to", "brief"],
         },
     }
 
@@ -617,9 +664,9 @@ async def execute_wait_for_reply(
         body = "A message for you has arrived; it is delivered right after this result."
     elif not pending:
         body = (
-            "Nothing is outstanding: no question to the human is open and no member you resumed "
-            "or child unit you started is still working, so there is nothing to wait for. Carry on "
-            "with your turn."
+            "Nothing is outstanding: no question to the human is open and no member you resumed, "
+            "child unit you started or unit you asked a job is still working, so there is nothing to "
+            "wait for. Carry on with your turn."
         )
     else:
         body = (
@@ -917,19 +964,28 @@ class BriefType:
 
 #: The tool brief ``author_chain`` files per link (``spec<n>``).
 TOOL_BRIEF = BriefType(ToolSpec, TOOLSPEC_BLOCKS,
-                       ("science_context", "expected_behavior", "observed_issue", "notes", "proposed_checks"),
+                       ("science_context", "expected_behavior", "observed_issue", "notes", "proposed_checks",
+                        "arguments", "returns"),
                        receipted=True)
 #: The briefs a unit writes with ``write_report(report=<id>)``, by id: one per kind of outgoing edge
 #: (a unit's report kind names the ones it may write, ``units.definitions.ReportKind.briefs``).
 BRIEF_TYPES: Mapping[str, BriefType] = {
     "tool_request": BriefType(AnalystToolRequest, TOOL_REQUEST_BLOCKS,
-                              ("science_context", "expected_behavior", "observed_issue", "notes")),
+                              ("science_context", "expected_behavior", "observed_issue", "notes",
+                               "arguments", "returns")),
     # The probe goes to the workers only with another round asked for; the follow-up only to a team.
     "what_to_probe": BriefType(ProbeBrief, PROBE_BLOCKS, ("what_to_probe",),
                                route=lambda report: bool(getattr(report, "rework", False))),
     "follow_up": BriefType(FollowUpBrief, FOLLOW_UP_BLOCKS, ("follow_up",),
                            route=lambda report: getattr(report, "assign_to", None) in ("librarian", "analysts")),
 }
+
+
+#: A job's brief (row RC2): the document ``ask`` carries to the asked unit, judged once at the ask
+#: (class ``job``, ``agents.report_jobs``); the handles its text and its ``start_from`` lines name are
+#: for the receiver to open, never admitted to its scope. Written by no report tool (no route).
+JOB_BRIEF_ID = "job"
+JOB_BRIEF = BriefType(JobBrief, JOB_BLOCKS, ("question", "wanted", "start_from"))
 
 
 def brief_version(brief_id: str, value: Any) -> str:
@@ -943,6 +999,8 @@ def brief_version(brief_id: str, value: Any) -> str:
 
 def brief_type(brief_id: str) -> BriefType:
     """The type of brief ``brief_id`` names: a chain link's tool brief (``spec<n>``), else its own."""
+    if brief_id == JOB_BRIEF_ID:
+        return JOB_BRIEF
     return BRIEF_TYPES.get(brief_id) or TOOL_BRIEF
 
 
@@ -1044,22 +1102,70 @@ class ReportWorkspace:
     locked: bool = False
     # Handles a brief may name beyond `receipts` (what reached the unit by message).
     viewable: Callable[[str], bool] | None = None
+    # The report class whose jobs judge the result report (``agents.report_jobs``, row RC0): the
+    # unit definition's report kind, or ``verdict`` for the co-lead.
+    report_class: str = "worker_report"
 
 
 #: The report fields the provenance check reads: prose a claim can be made in. Decision fields
 #: (`status`, `rework`) are instructions, not claims; a brief is a report of its own.
-_CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "rationale")
+_CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "rationale", "answer")
 
 
-def report_provenance_problems(workspace: "ReportWorkspace | None", report: Any) -> list[str]:
-    """The numbers in ``report``'s prose typed outside a citation, plus stale files.
+def report_citations(turn: Any, report: Any) -> Any:
+    """The citation pass over a result report (``provenance.BindingResult``), one pass for two jobs
+    (:func:`citations_resolve`, :func:`citations_evidence`), computed once per pipeline run
+    (``turn.memo``): each cited receipt resolves and is re-hashed, and every number is its own
+    citation (one citing syntax, user ruling 2026-11-03). The report holder's own check when it has
+    one (the reviewer's nested prose, ``provenance_check``; the librarian's findings, ``citations``),
+    else the report's claim fields against the workspace's receipts; nothing without receipts."""
+    from auto_research.provenance.bindings import BindingResult
 
-    The shared half of every unit's ``turn_end``: each cited receipt resolves and is re-hashed, and
-    every number is its own citation (one citing syntax, user ruling 2026-11-03). A cited figure
-    whose file is gone is refused here too, for every role.
-    """
-    if workspace is None or report is None:
-        return []
+    memo = getattr(turn, "memo", None)
+    key = ("citations", id(report))
+    if memo is not None and key in memo and memo[key][0] is report:
+        return memo[key][1]
+    holder = getattr(turn, "report", None)
+    custom = getattr(holder, "provenance_check", None) or getattr(holder, "citations", None)
+    receipts = getattr(holder, "receipts", None)
+    # A page rendered in this turn shows each number's sources: the pass records them once, for it.
+    sources = "html" in (getattr(getattr(turn, "render", None), "formats", None) or ())
+    if report is None:
+        result = BindingResult()
+    elif custom is not None:
+        result = custom(report, sources=True) if sources else custom(report)
+    elif receipts is None:
+        result = BindingResult()
+    else:
+        prose_fields = getattr(holder, "prose_fields", WORKER_REPORT_FIELDS)
+        fields = {
+            name: getattr(report, name, None)
+            for name in _CLAIM_FIELDS
+            if name in prose_fields or name in ("summary", "findings")
+        }
+        result = check_report_fields(
+            fields, receipts, own_source=getattr(holder, "receipt_source", None),
+            itemised=getattr(holder, "itemised", ("findings",)),
+        )
+    if memo is not None:
+        memo[key] = (report, result)
+    return result
+
+
+def citations_resolve(turn: Any, report: Any) -> list[str]:
+    """Job ``resolve``: each citation names a receipt of the run that reads as written (its bytes as
+    minted, a reference reaching one value, a quote found in a receipt with text, no stray markup)."""
+    return report_citations(turn, report).by_job("resolve")
+
+
+def citations_evidence(turn: Any, report: Any) -> list[str]:
+    """Job ``evidence``: every number is grounded by its own citation of what may ground it (the
+    producer rule, the citable scope, unflagged receipts, papers attributed with their place)."""
+    return report_citations(turn, report).by_job("evidence")
+
+
+def figure_files(turn: Any, report: Any) -> list[str]:
+    """Job ``resolve`` at ``turn_end``: each placed figure's file is still on disk, for every role."""
     problems: list[str] = []
     for index, figure in enumerate(getattr(report, "figures", None) or [], 1):
         if not hasattr(figure, "path"):
@@ -1071,23 +1177,26 @@ def report_provenance_problems(workspace: "ReportWorkspace | None", report: Any)
                 "on disk. Place another figure from your catalog by its label, or take its line out "
                 "of # figures."
             )
-    custom = getattr(workspace, "provenance_check", None)
-    if custom is not None:
-        return problems + list(custom(report))
-    receipts = getattr(workspace, "receipts", None)
-    if receipts is None:
-        return problems
-    prose_fields = getattr(workspace, "prose_fields", WORKER_REPORT_FIELDS)
-    fields = {
-        name: getattr(report, name, None)
-        for name in _CLAIM_FIELDS
-        if name in prose_fields or name in ("summary", "findings")
-    }
-    result = check_report_fields(
-        fields, receipts, own_source=getattr(workspace, "receipt_source", None),
-        itemised=getattr(workspace, "itemised", ("findings",)),
-    )
-    return problems + result.problems
+    return problems
+
+
+def figures_in_catalog(turn: Any, report: Any) -> list[str]:
+    """Job ``resolve`` at a write: each placed figure line names a figure of the catalog."""
+    workspace = turn.report
+    if not _is_figured(workspace.report_model):
+        return []
+    return _figure_problems(workspace, [c.model_dump(mode="json") for c in getattr(report, "cited_figures", None) or []])
+
+
+def report_provenance_problems(workspace: "ReportWorkspace | None", report: Any) -> list[str]:
+    """A result report's ``resolve`` and ``evidence`` problems at ``turn_end`` read on their own: a
+    placed figure whose file is gone, then the citation pass's problems."""
+    if workspace is None or report is None:
+        return []
+    from auto_research.guard.jobs import UnitTurn
+
+    turn = UnitTurn(report=workspace)
+    return figure_files(turn, report) + list(report_citations(turn, report).problems)
 
 
 # Matches a numbered figure reference in prose — "Figure 1", "Fig. 2", "Fig 3", "figs 4" —
@@ -1196,23 +1305,18 @@ NO_REPORT = (
 EMPTY_SUMMARY = "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
 
 
-def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
-    """What is wrong with an analyst worker's material, for :func:`execute_turn_end`.
+def report_written(turn: Any, report: Any) -> list[str]:
+    """Job ``parse`` at ``turn_end``: a report is written. Nothing is composed on a unit's behalf
+    (before F5, a loop that ended without one got a structured compose that sent the model the
+    runtime-owned ``figures`` tree, which is how four invented ``placeholder_*`` digests killed a
+    slot): an unwritten report is a refusal with a reason, and nothing else can be checked yet."""
+    return [NO_REPORT] if report is None else []
 
-    The worker's report is whatever ``edit_report`` persisted. Before F5, a loop that ended
-    without ever calling it got a **structured compose on the model's behalf** — the only path
-    that sent the model the runtime-owned ``figures``/``FigureRef`` tree, which
-    ``_sanitize_strict`` then promoted to *required*, which is how four invented
-    ``placeholder_*`` digests killed slot 5 one line before they would have been discarded.
-    There is no compose now: an unwritten report is a rejection with a reason.
-    """
-    if workspace is None:
-        return []
-    report = workspace.written_report
-    if report is None:
-        return [
-            NO_REPORT,
-        ]
+
+def worker_rules(turn: Any, report: Any) -> list[str]:
+    """Job ``route`` of the worker's report: a summary; ``succeeded`` lists findings; a catalog with
+    figures places one."""
+    workspace = turn.report
     problems: list[str] = []
     if not str(getattr(report, "summary", "") or "").strip():
         problems.append(EMPTY_SUMMARY)
@@ -1226,14 +1330,57 @@ def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
             "the briefing; when the work could not be completed, declare status 'failed' and say "
             "in summary what blocked it."
         )
-    uncited = sum(len(figs) for figs in (workspace.catalog or {}).values())
+    uncited = sum(len(figs) for figs in (getattr(workspace, "catalog", None) or {}).values())
     if uncited and not getattr(report, "figures", None):
         problems.append(
             f"{uncited} figure(s) are in your catalog and the report places none. List the ones "
             "your findings rest on as lines under # figures, such as '- [self:1]'; each figure's "
             "[self:index] label is in the tool result that produced it."
         )
-    return problems + report_provenance_problems(workspace, report)
+    return problems
+
+
+#: The answer to a job (row RC2): its document's fields and its statuses (``AnswerReport``).
+ANSWER_REPORT_FIELDS: tuple[str, ...] = ("status", "answer", "findings")
+ANSWER_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed")
+#: What the answer's report tools add after its layout.
+ANSWER_DESCRIPTION = (
+    "This is your answer to a job a unit asked you; your result report stands as filed. Every number in "
+    "your answer is its own citation, in the forms the conventions give: a value a tool returned, "
+    "{{handle#/key}}; a value a call was given, {{handle#/$args/<name>}} (it describes the call); a value a "
+    'tool only printed, {{handle "exact text"}}; a paper\'s value with its place, '
+    '{{lib:p4 "1.10 ± 0.08" Table 2}}. A statement without a number cites what it rests on as {{handle}}. '
+    "Rest each number on a receipt you produced or one a report you received cites. turn_end names each "
+    "number it cannot place."
+)
+
+
+def answer_rules(turn: Any, report: Any) -> list[str]:
+    """Job ``route`` of the answer to a job (row RC2): ``succeeded`` holds the answer or a finding;
+    ``failed`` says why the job cannot be answered."""
+    answer = str(getattr(report, "answer", "") or "").strip()
+    if getattr(report, "status", None) == "succeeded" and not answer and not _filled(getattr(report, "findings", None)):
+        return ["The answer declares status 'succeeded' and holds no answer. Write it under # answer, "
+                "each number its own citation, with the results it rests on as '- ' items under # findings."]
+    if getattr(report, "status", None) != "succeeded" and not answer:
+        return ["The answer declares status 'failed' and # answer is empty. Write under # answer why the job "
+                "cannot be answered with what you have, so the unit that asked can plan its next step."]
+    return []
+
+
+def _result_problems(result_class: str, workspace: Any, cycle: Any = None) -> list[str]:
+    """The result report's ``turn_end`` jobs of ``result_class`` over ``workspace``, read on their own
+    (its briefs are :func:`turn_brief_problems`'s): the problems' texts."""
+    from auto_research.agents.report_jobs import class_jobs
+    from auto_research.guard.jobs import RESULT, UnitTurn, run
+
+    turn = UnitTurn(report=workspace, cycle=cycle)
+    return [p.text for p in run([(RESULT, workspace.written_report, class_jobs(result_class))], "turn_end", turn)]
+
+
+def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
+    """The analyst worker's result report as its ``turn_end`` judges it (its class's jobs), texts."""
+    return [] if workspace is None else _result_problems("worker_report", workspace)
 
 
 def _written_report(workspace: "ReportWorkspace | None") -> Any | None:
@@ -1246,41 +1393,24 @@ def _written_report(workspace: "ReportWorkspace | None") -> Any | None:
     return getattr(workspace, "written_report", None) if workspace is not None else None
 
 
-def lead_turn_problems(
-    cycle: "LeadCycle | None", workspace: "ReportWorkspace | None",
-) -> list[str]:
-    """What is wrong with the analyst lead's turn, for :func:`execute_turn_end` (A6).
+def lead_rules(turn: Any, report: Any) -> list[str]:
+    """Job ``route`` of the analyst lead's report (A6). The lead's report **is** its decision, so
+    completeness is checked here rather than by a schema: ``edit_report`` stays permissive so a
+    partial write mid-turn is legal, and this is the door.
 
-    The lead's report **is** its decision, so completeness is checked here rather than by a schema:
-    ``edit_report`` stays permissive so a partial write mid-turn is legal, and this is the door.
-    Each problem is returned as a sentence the model can act on, because a rejection puts it back
-    in the loop with its tools rather than ending anything.
-
-    What it refuses, and why each one is here:
-
-    * **No report.** Nothing is composed on the lead's behalf. The one path that ever did sent the
-      model the runtime-owned ``figures`` tree, which strict mode promoted to *required*, which is
-      how four invented digests killed a slot one line before they would have been discarded.
     * **``rework`` with no ``what_to_probe`` brief**, or with no rounds left. The probe reaches
       every worker verbatim as their next instruction, so "go again" with nothing to go on is not a
       decision; and the cap is Python's, named here rather than discovered by the model. The brief's
-      own check (its handles) is ``turn_brief_problems``.
+      own jobs (its handles) run on the brief.
     * **A conclusion with no findings.** ``rework=False`` means this report IS the analysis result.
-    * **A cited figure whose file is gone, or a number no cited receipt carries.** Shared with
-      every unit through :func:`report_provenance_problems`: the path is stat'ed, each cited
-      receipt is re-hashed, and each number must appear in a receipt its text cites.
     * **A coding session still open.** Walking away from a running coder leaves the tree mid-edit
       and the outcome unrecorded; finishing or abandoning it is a decision the lead has to make.
     """
+    cycle, workspace = turn.cycle, turn.report
     problems: list[str] = []
-    report = getattr(workspace, "written_report", None) if workspace is not None else None
-    if workspace is not None and report is None:
-        return [
-            NO_REPORT,
-        ]
     if report is not None:
         if getattr(report, "rework", False):
-            if "what_to_probe" not in workspace.briefs:
+            if "what_to_probe" not in (getattr(workspace, "briefs", None) or {}):
                 problems.append(
                     "Your report asks for another round and no what_to_probe brief is written. Write "
                     "it with write_report and report set to what_to_probe: that text is handed to "
@@ -1314,7 +1444,6 @@ def lead_turn_problems(
                     "each result as a '- ' item under # findings, one item per result citing its "
                     "receipts, and keep summary to the briefing" + route
                 )
-        problems.extend(report_provenance_problems(workspace, report))
     if cycle is not None and cycle.session_open:
         problems.append(
             "A coding session is still open. If the coder is still working, call wait_for_reply (a "
@@ -1322,6 +1451,18 @@ def lead_turn_problems(
             "submit_for_review, or let its budget run out, before ending your turn."
         )
     return problems
+
+
+def lead_turn_problems(
+    cycle: "LeadCycle | None", workspace: "ReportWorkspace | None",
+) -> list[str]:
+    """The analyst lead's result report as its ``turn_end`` judges it (its class's jobs), texts; with
+    no workspace, only its cycle's rule (a coding session still open)."""
+    if workspace is None:
+        from auto_research.guard.jobs import UnitTurn
+
+        return lead_rules(UnitTurn(report=None, cycle=cycle), None)
+    return _result_problems("lead_report", workspace, cycle)
 
 
 #: What a placed figure's handle names, per surface (A1): a worker places only its own figures;
@@ -1339,18 +1480,45 @@ _FIGURE_SOURCE_LEAD = (
 _ANALYST_EVIDENCE = (
     "Every number in your prose comes from a receipt: each tool result is labelled "
     "[receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the "
-    "runtime fills in; a value you chose for a call as {{handle#/$args/<name>}}; a value a tool only "
-    'printed as a quote, {{handle "exact text"}}. A statement without a number cites what it rests '
+    "runtime fills in; a value a call was given (an identifier, a band, a setting) as "
+    "{{handle#/$args/<name>}}, which describes how that result was made, while a result is cited by "
+    'the value a tool returned; a value a tool only printed as a quote, {{handle "exact text"}}. A statement without a number cites what it rests '
     "on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. "
     "turn_end names each number it cannot place."
 )
 
 
+#: The co-lead's verdict (``ToolReviewVerdict``) as a document (RC3): it files the verdict in its
+#: own loop and submits it with ``turn_end``, like every report.
+VERDICT_BLOCKS: tuple[Block, ...] = (
+    Block("approved", "approved", "bool",
+          "true when you would trust the tool's output and it may be committed; false to reject it"),
+    Block("issues", "issues", "list",
+          "with approved false: one '- ' item per reason to reject, each specific and actionable; "
+          "empty when you approve"),
+    Block("checks_adequate", "checks_adequate", "bool",
+          "false when a reason to reject lies in the tests themselves, else true"),
+    Block("rationale", "rationale", "text", "the evidence your verdict rests on"),
+    Block("commit_summary", "commit_summary", "line",
+          "with approved true: one short imperative line naming what the tool adds; it becomes the "
+          "commit subject"),
+)
+#: The verdict's fields, its report surface's ``prose_fields``.
+VERDICT_FIELDS: tuple[str, ...] = tuple(b.field for b in VERDICT_BLOCKS)
+
+
 def report_blocks(prose_fields: Sequence[str], report_model: type | None = None) -> tuple[Block, ...]:
-    """The document blocks of a report surface (A7): the analysts' (figures always), else the
-    reviewer's. A surface field with no block is a typo in a surface constant and raises."""
+    """The document blocks of a report surface (A7): the analysts' (figures always), the co-lead's
+    verdict's, else the reviewer's. A surface field with no block is a typo in a surface constant
+    and raises."""
+    from auto_research.schemas import ToolReviewVerdict
+
     if report_model is None or _is_figured(report_model):
         blocks = blocks_for(prose_fields, ANALYST_BLOCKS, always=("cited_figures",))
+    elif issubclass(report_model, ToolReviewVerdict):
+        blocks = blocks_for(prose_fields, VERDICT_BLOCKS)
+    elif issubclass(report_model, AnswerReport):
+        blocks = blocks_for(prose_fields, ANSWER_BLOCKS)
     else:
         blocks = blocks_for(prose_fields, REVIEWER_BLOCKS)
     missing = set(prose_fields) - {b.field for b in blocks}
@@ -1633,21 +1801,18 @@ def _edit_brief(workspace: ReportWorkspace, arguments: Mapping[str, Any], tool: 
         try:
             new = brief.type.model.model_validate({**result.values, **kept})
         except ValidationError as exc:
-            problems.append(f"the brief does not validate: {exc}")
-    if new is not None and brief.bound:
-        # The branch, the submission snapshots and the coder's view of the package are keyed by
-        # these, so they stay while the link's session runs (ruling (b), C3).
-        for name in ("proposed_tool_name", "target_domain"):
-            if getattr(new, name) != getattr(brief.value, name):
-                problems.append(
-                    f"# {name} stays {getattr(brief.value, name)!r} while this link's coding "
-                    "session runs; brief a different tool as a new link with author_chain."
-                )
-    if problems:
+            problems.extend(brief_validation_problems(exc, brief.blocks))
+    from auto_research.agents.report_jobs import brief_class, preview_problems, write_problems
+    from auto_research.guard.jobs import Problem, grouped
+
+    found = [Problem(target, "parse", p) for p in problems]
+    if new is not None:
+        found = write_problems(brief_class(target), target, BriefReport(id=target, value=new), workspace)
+    if found:
         on_file = (f"\nBrief {target} on file reads:\n" + brief.document().rstrip("\n")
                    if brief.value is not None else f"\nBrief {target} is not written yet.")
         return ToolOutcome(
-            text=f"{tool}: brief {target} is unchanged.\n" + "\n".join(f"  - {p}" for p in problems) + on_file,
+            text=f"{tool}: brief {target} is unchanged.\n" + "\n".join(grouped(found)) + on_file,
             is_error=True,
         )
     before = brief.sha256 if brief.value is not None else None
@@ -1661,16 +1826,55 @@ def _edit_brief(workspace: ReportWorkspace, arguments: Mapping[str, Any], tool: 
         + ("; its running coding session reads this version: the coder at its next turn, as a "
            "diff, and the CI pipeline and the co-lead at the next submission." if brief.bound else ".")
     )
-    handles = brief_problems(brief, _brief_viewable(workspace))
     if brief.stranded:
         lines.append(
             f"No link can open brief {target} any more, so turn_end locks it as written, as what "
             "was never attempted."
         )
-    elif handles:
+    elif (ahead := preview_problems(brief_class(target), target, brief, workspace)):
         lines.append("turn_end will refuse until these are fixed:")
-        lines.extend(f"  - {problem}" for problem in handles)
+        lines.extend(grouped(ahead))
     return ToolOutcome(text="\n".join(lines))
+
+
+def brief_validation_problems(exc: ValidationError, blocks: Sequence[Block]) -> list[str]:
+    """A brief's model refusing its blocks, one clean reason per block (its lines are checked as
+    they are parsed, so what is left is a block missing, or a rule across blocks)."""
+    names = {b.field: b.name for b in blocks}
+    required = {b.field for b in blocks if b.required}
+    problems: list[str] = []
+    for err in exc.errors():
+        loc = err.get("loc") or ()
+        block = names.get(str(loc[0])) if loc else None
+        msg = str(err.get("msg", "")).removeprefix("Value error, ")
+        if block is None:
+            problems.append(f"the brief does not validate: {msg}.")
+        elif str(loc[0]) in required and err.get("type") == "missing":
+            problems.append(f"the brief does not validate: # {block} is not written; this brief needs it, "
+                            "with the line [] when there is none.")
+        elif err.get("type") == "missing" or err.get("type", "").endswith("too_short"):
+            problems.append(f"the brief does not validate: # {block} is empty; this brief needs it.")
+        else:
+            problems.append(f"the brief does not validate: # {block}: {msg}.")
+    return problems
+
+
+_SPEC_ID = re.compile(r"^spec([1-9][0-9]*)$")
+
+
+def depends_on_problems(brief_id: str, dependencies: Sequence[Any], chain: Iterable[str]) -> list[str]:
+    """A tool brief's ``depends_on`` links that name no earlier link of its chain (row RC1): a link is
+    a brief id (``spec<n>``) filed before ``brief_id`` in the same turn's chain. A committed tool is
+    named by ``tool`` and taken as written."""
+    own = _SPEC_ID.match(brief_id)
+    earlier = [b for b in chain if (m := _SPEC_ID.match(b)) and (own is None or int(m[1]) < int(own[1]))]
+    return [
+        f"# depends_on line {k}: {dependency.link!r} is not an earlier link of this chain (its earlier "
+        f"links: {', '.join(earlier) or 'none'}); name an earlier link by its brief id, or a tool "
+        'already committed as {"tool": "<name>"}.'
+        for k, dependency in enumerate(dependencies, 1)
+        if dependency.link is not None and dependency.link not in earlier
+    ]
 
 
 def _stripped(value: Any) -> Any:
@@ -1703,8 +1907,8 @@ def _as_brief_value(spec: Any) -> tuple[Any | None, list[str]]:
     lost = [b.field for b in TOOLSPEC_BLOCKS
             if _stripped(filed.get(b.field)) != _stripped(returned.get(b.field))]
     return (None, [
-        f"{field} reads back differently from its brief document; rephrase it (a check's kind "
-        "without ':', a dataset part without '|')" for field in lost
+        f"{field} reads back differently from its brief document; rephrase it (a text line that "
+        "reads as a '# ' block header)" for field in lost
     ]) if lost else (back, [])
 
 
@@ -1729,22 +1933,133 @@ def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[
     texts = {}
     for name in brief.type.texts:
         value = getattr(brief.value, name, "") or ""
-        texts[name] = ("\n".join(str(getattr(c, "description", "")) for c in value)
+        # A typed line names a receipt by its ``handle`` (a job's ``start_from``, RC2), cited as a handle is.
+        texts[name] = ("\n".join(str(getattr(c, "description", None) or "") + (
+                                     f" {{{{{c.handle}}}}}" if getattr(c, "handle", None) else "") for c in value)
                        if isinstance(value, list) else str(value))
     return [p for name, text in texts.items() for p in brief_handle_problems(name, text, viewable)]
 
 
+def brief_handles(turn: Any, brief: BriefReport) -> list[str]:
+    """Job ``resolve`` of every brief: the handles its text fields name are receipts of the run."""
+    return brief_problems(brief, _brief_viewable(turn.report))
+
+
+def depends_on_links(turn: Any, brief: BriefReport) -> list[str]:
+    """Job ``resolve`` of a tool brief at a write: each ``depends_on`` link is an earlier link of its
+    chain."""
+    return depends_on_problems(brief.id, getattr(brief.value, "depends_on", None) or [],
+                               getattr(turn.report, "briefs", None) or {})
+
+
+def bound_name(turn: Any, brief: BriefReport) -> list[str]:
+    """Job ``route`` of a tool brief at a write: while its link's coding session runs, its tool's name
+    and package stay as bound. The branch, the submission snapshots and the coder's view of the
+    package are keyed by these (ruling (b), C3)."""
+    filed = (getattr(turn.report, "briefs", None) or {}).get(brief.id)
+    if filed is None or not filed.bound or filed.value is None:
+        return []
+    return [
+        f"# {name} stays {getattr(filed.value, name)!r} while this link's coding session runs; brief a "
+        "different tool as a new link with author_chain."
+        for name in ("proposed_tool_name", "target_domain")
+        if getattr(brief.value, name) != getattr(filed.value, name)
+    ]
+
+
+class StoreUnreachable(RunIncident):
+    """The store did not answer a brief's record check once the store client's own retries were
+    spent (user ruling 5, 2026-11-23): a run incident, never the unit's refusal."""
+
+
+def _unanswered(exc: BaseException) -> bool:
+    """Whether a store call's exception says the store did not answer: the connection failed, timed
+    out or closed, or the store answered with a server error (5xx). A refusal the store answered (a
+    403), a malformed parameter or our own bug is not one, and stays what it is."""
+    from botocore.exceptions import ClientError, HTTPClientError
+    from botocore.exceptions import ConnectionError as TransportError
+
+    if isinstance(exc, (TransportError, HTTPClientError, ConnectionError, TimeoutError)):
+        return True
+    status = (getattr(exc, "response", None) or {}).get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return isinstance(exc, ClientError) and isinstance(status, int) and status >= 500
+
+
+async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
+    """Job ``resolve`` of a brief at ``turn_end``: each ``validation_data`` record (a job's ``start_from``
+    record, RC2) is an object version
+    the store holds, read through the unit's view of the store's records (``turn.records``; its admin
+    client retries as configured), off the event loop. A unit holding no store keys checks nothing here
+    (the CI pipeline checks every record before a test runs); a store that does not answer is
+    :class:`StoreUnreachable`."""
+    records = [(name, k, record) for name in ("validation_data", "start_from")
+               for k, record in enumerate(getattr(brief.value, name, None) or [], 1)
+               if getattr(record, "store", None) is not None]
+    view = getattr(turn, "records", None)
+    if not records or view is None:
+        return []
+    problems: list[str] = []
+    for name, k, record in records:
+        fields = {part: getattr(record, part) for part in ("store", "bucket", "key", "version_id")}
+        try:
+            missing = await asyncio.to_thread(view.version_problem, f"{name} line {k}", fields)
+        except Exception as exc:
+            if not _unanswered(exc):
+                raise
+            raise StoreUnreachable(f"the store did not answer the check of {record.store} {record.bucket}/"
+                                   f"{record.key} ({type(exc).__name__}: {exc})") from exc
+        if missing is not None:
+            problems.append(
+                f"# {name} line {k}: store {record.store!r} holds no version {record.version_id!r} "
+                f"of {record.bucket}/{record.key}; name a record as the catalog query lists it.")
+    return problems
+
+
+async def depends_on_tools(turn: Any, brief: BriefReport) -> list[str]:
+    """Job ``resolve`` of a tool brief at ``turn_end``: each ``depends_on`` tool is a tool committed to
+    the coding pipeline's target toolkit (its authoring branch, ``toolkit_contract.committed_tools``,
+    read off the event loop)."""
+    named = [(k, d.tool) for k, d in enumerate(getattr(brief.value, "depends_on", None) or [], 1)
+             if d.tool is not None]
+    if not named:
+        return []
+    from auto_research.toolkit_contract import committed_tools, pipeline_toolkit
+
+    try:
+        contract = pipeline_toolkit()
+    except ValueError:
+        return []  # no pipeline target: no chain is authored in this run
+    committed = await asyncio.to_thread(committed_tools, contract)
+    return [f'# depends_on line {k}: {{"tool": "{tool}"}} is not a tool committed to {contract.name}; name '
+            'a committed tool as its manifest names it, or an earlier link of this chain as {"link": "spec<n>"}.'
+            for k, tool in named if tool not in committed]
+
+
+def dependency_states(brief: BriefReport, briefs: Mapping[str, BriefReport]) -> list[str]:
+    """Each earlier link a tool brief's ``depends_on`` names, with its state as a fact for the coder
+    and the co-lead (user ruling 6, 2026-11-23): ``spec1: committed``, or ``spec1: not committed``
+    (its link ended without a commit, or has not opened); the dependent link goes on as briefed."""
+    lines = []
+    for dependency in getattr(brief.value, "depends_on", None) or []:
+        if dependency.link is not None:
+            filed = briefs.get(dependency.link)
+            state = "committed" if filed is not None and filed.locked_by == "commit" else "not committed"
+            lines.append(f"{dependency.link}: {state}")
+    return lines
+
+
 def turn_brief_problems(workspace: ReportWorkspace | None) -> list[str]:
-    """Every unlocked brief's validator, for ``turn_end`` (a locked brief was checked at its lock;
-    a stranded one is never handed on, so its handles block nothing)."""
+    """Every open brief's ``turn_end`` jobs read on their own, each text led by ``brief <id>: `` (a
+    locked brief was checked at its lock; a stranded one is never handed on, so it blocks nothing)."""
     if workspace is None:
         return []
-    viewable = _brief_viewable(workspace)
-    return [
-        f"brief {brief.id}: {problem}"
-        for brief in workspace.briefs.values() if brief.locked_by is None and not brief.stranded
-        for problem in brief_problems(brief, viewable)
-    ]
+    from auto_research.agents.report_jobs import brief_class, class_jobs
+    from auto_research.guard.jobs import UnitTurn, run
+
+    turn = UnitTurn(report=workspace)
+    reports = [(b.id, b, class_jobs(brief_class(b.id))) for b in workspace.briefs.values()
+               if b.locked_by is None and not b.stranded]
+    return [f"brief {p.report}: {p.text}" for p in run(reports, "turn_end", turn)]
 
 
 # `lock_turn_reports` moved to `auto_research.guard.report` (B1); re-exported below by
@@ -1867,9 +2182,9 @@ def wait_for_reply_tool_def() -> dict:
         "name": WAIT_FOR_REPLY_TOOL,
         "description": (
             "Wait for a reply. Returns as soon as a message reaches you — the human's answer, "
-            "another member's text, a notice that a member you resumed ended its turn, a human "
-            "steer — or, while a coder is working for you, when its turn ends (with its "
-            "narration); otherwise after timeout_s, saying what is still outstanding. Waiting "
+            "another member's text, a child unit's report, the answer to a job you asked, a notice "
+            "that a member you resumed ended its turn, a human steer — or, while a coder is "
+            "working for you, when its turn ends (with its narration); otherwise after timeout_s, saying what is still outstanding. Waiting "
             "costs nothing while it waits, so prefer long waits: the default is "
             f"{default}s, anything under {floor}s is raised to {floor}s, and the longest is "
             f"{maximum}s. Call it when you have nothing else to do, and read the time it reports "
@@ -2137,7 +2452,7 @@ async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
                 "fabricate to force a pass." + advanced
             )
         )
-    unready = _brief_unready(session, cycle)
+    unready = await _brief_unready(session, cycle)
     if unready is not None:
         return unready
     session.submits_used += 1
@@ -2222,29 +2537,36 @@ def _gate_infrastructure_failure(gate: Any, session: Any) -> ToolOutcome:
 def _colead_failure(
     exc: BaseException, tool: str, cycle: "LeadCycle | None", session: Any = None,
 ) -> tuple[ToolOutcome, bool] | None:
-    """A co-lead review whose model call failed, as the error result of the lead's ``tool`` (C3b),
-    and whether the call is refunded.
+    """A co-lead review whose model call failed, or that ended without a filed verdict
+    (``roles.VerdictUnfiled``, RC3), as the error result of the lead's ``tool`` (C3b), and whether
+    the call is refunded.
 
     The co-lead is not a unit: its failure ends neither the lead's turn nor the run. A passing
-    failure (overload, rate, an unreachable vendor) is refunded, so the lead may call again, up to
-    ``COLEAD_REFUNDS`` per session; after those, and for one likely to recur (a refusal of the
-    request, a verdict off-schema after its retries), it is counted, so the link's own caps bound
-    the retries. ``None`` — raised as before — for an account-wide
-    failure (ruling (c)), any other exception, and outside a cycle (``drive_authoring``, whose path
-    backs published measurements).
+    failure (overload, rate, an unreachable vendor, or a vendor's transient stop that left the
+    verdict unfiled) is refunded, so the lead may call again, up to ``COLEAD_REFUNDS`` per session;
+    after those, and for one likely to recur (a refusal, a model call that fails before the vendor,
+    a budget spent without filing), it is counted, so the link's own caps bound the retries. The
+    lead's text names the cause. ``None`` — raised as before — for an account-wide failure (ruling
+    (c)), any other exception, and outside a cycle (``drive_authoring``, whose path backs published
+    measurements).
     """
-    from auto_research.agents.roles import ModelCallFailed
+    from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
     from auto_research.models.retry import is_transient_provider_error
 
     if cycle is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
         return None
     cause = f"{type(exc.cause).__name__}: {str(exc.cause)[:300]}"
-    passing = is_transient_provider_error(exc.cause, exc.provider)
+    unfiled = isinstance(exc, VerdictUnfiled)
+    if unfiled:
+        what, passing = f"ended without a verdict: {exc.reason}", exc.stop == "transient"
+    else:
+        what, passing = (f"did not run: its vendor did not answer ({cause})",
+                         is_transient_provider_error(exc.cause, exc.provider))
     refunded = int(getattr(session, "colead_refunds", 0) or 0)
     if passing and refunded >= COLEAD_REFUNDS:
         return ToolOutcome(
             text=(
-                f"The co-lead review did not run: its vendor did not answer ({cause}). After "
+                f"The co-lead review {what}. After "
                 f"{COLEAD_REFUNDS} such failures on this link were not counted, this call counts "
                 "against your budget, as will each further one. Nothing was committed. Say so in "
                 "your report if it recurs."
@@ -2256,12 +2578,20 @@ def _colead_failure(
             session.colead_refunds = refunded + 1
         return ToolOutcome(
             text=(
-                f"The co-lead review did not run: its vendor did not answer ({cause}). Nothing was "
+                f"The co-lead review {what}. Nothing was "
                 f"committed, and this call is not counted against your budget. Call {tool} again "
                 "to have the work reviewed."
             ),
             is_error=True,
         ), True
+    if unfiled:
+        return ToolOutcome(
+            text=(
+                f"The co-lead review {what}. Nothing was committed; this call counts against your "
+                "budget. Say so in your report if it recurs."
+            ),
+            is_error=True,
+        ), False
     return ToolOutcome(
         text=(
             f"The co-lead review did not run: its model call failed ({cause}), and the same "
@@ -2272,20 +2602,28 @@ def _colead_failure(
     ), False
 
 
-def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome | None:
+async def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome | None:
     """The brief's validator, run before a submission spends anything (C3 ruling): the commit it
     may lead to locks the brief, and ``turn_end`` checks only the briefs still open."""
     brief = getattr(session, "brief", None)
     viewable = getattr(cycle, "brief_viewable", None)
     if brief is None or viewable is None:
         return None
-    problems = brief_problems(brief, viewable)
+    from types import SimpleNamespace
+
+    from auto_research.agents.report_jobs import brief_class, class_jobs
+    from auto_research.guard.jobs import UnitTurn, arun, grouped
+
+    # The brief's turn-end jobs, as turn_end would run them, over the chain's briefs.
+    holder = SimpleNamespace(briefs=getattr(cycle, "briefs", None) or {}, receipts=None, viewable=viewable)
+    problems = await arun([(brief.id, brief, class_jobs(brief_class(brief.id)))], "turn_end",
+                          UnitTurn(report=holder, records=getattr(cycle, "records", None)))
     if not problems:
         return None
     return ToolOutcome(
         text=(
             f"Not submitted: brief {brief.id} needs a fix first, since a commit locks it:\n"
-            + "\n".join(f"  - {p}" for p in problems)
+            + "\n".join(grouped(problems))
             + f"\nFix it with edit_report, report set to {brief.id}, then submit again. Nothing "
             "was spent."
         ),
@@ -2417,7 +2755,7 @@ async def execute_respond_to_review(
 async def _respond_now(session: Any, message: str, cycle: "LeadCycle | None") -> ToolOutcome:
     """The review + re-gate + commit half of :func:`execute_respond_to_review`, over a tree nobody
     is writing."""
-    unready = _brief_unready(session, cycle)
+    unready = await _brief_unready(session, cycle)
     if unready is not None:
         return unready
     session.debates_used += 1
@@ -2553,6 +2891,8 @@ class LeadCycle:
     queue: list[str] = field(default_factory=list)
     #: What a brief may name (the lead's receipts and messages), for the check before a commit.
     brief_viewable: Callable[[str], bool] | None = None
+    #: The lead's view of the store's records (``Unit.store_records``), for the same check.
+    records: Any = None
 
     @property
     def specs(self) -> dict[str, BriefReport]:
@@ -2692,6 +3032,66 @@ def _proposed_checks_schema() -> dict:
     }
 
 
+def _string(model: type, name: str, *, nullable: bool = False) -> dict:
+    schema = {"type": "string", "description": _field_desc(model, name)}
+    return _nullable(schema) if nullable else schema
+
+
+def _arguments_schema() -> dict:
+    """The ``arguments`` array — the tool's signature, an object per argument (row RC1)."""
+    scalar = [{"type": "string"}, {"type": "number"}, {"type": "boolean"}]
+    return {
+        "type": "array",
+        "description": _field_desc(ToolSpec, "arguments"),
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": _string(ToolArgument, "name"),
+                "kind": {"type": "string", "enum": _field_enum(ToolArgument, "kind"),
+                         "description": _field_desc(ToolArgument, "kind")},
+                "type": _string(ToolArgument, "type", nullable=True),
+                "default": {
+                    "anyOf": [*scalar, {"type": "array", "items": {"anyOf": [*scalar, {"type": "null"}]}},
+                              {"type": "null"}],
+                    "description": _field_desc(ToolArgument, "default"),
+                },
+                "description": _string(ToolArgument, "description", nullable=True),
+            },
+        },
+    }
+
+
+def _returns_schema() -> dict:
+    """The ``returns`` array — the keys the tool returns (row RC1)."""
+    return {
+        "type": "array",
+        "description": _field_desc(ToolSpec, "returns"),
+        "items": {
+            "type": "object",
+            "properties": {
+                "key": _string(ToolReturn, "key"),
+                "type": _string(ToolReturn, "type", nullable=True),
+                "description": _string(ToolReturn, "description", nullable=True),
+            },
+        },
+    }
+
+
+def _depends_on_schema() -> dict:
+    """The ``depends_on`` array — earlier links or committed tools this link builds on (row RC1)."""
+    return {
+        "type": "array",
+        "description": _field_desc(ToolSpec, "depends_on"),
+        "items": {
+            "type": "object",
+            "properties": {
+                "link": _string(Dependency, "link", nullable=True),
+                "tool": _string(Dependency, "tool", nullable=True),
+            },
+        },
+    }
+
+
 def _tool_spec_schema() -> dict:
     """One chain link — the opening prompt of one coding session.
 
@@ -2734,6 +3134,9 @@ def _tool_spec_schema() -> dict:
                 "type": "string",
                 "description": _field_desc(ToolSpec, "observed_issue"),
             }),
+            "arguments": _arguments_schema(),
+            "returns": _returns_schema(),
+            "depends_on": _depends_on_schema(),
             "validation_data": _validation_data_schema(),
             "proposed_checks": _proposed_checks_schema(),
             "replication_tolerance": _nullable({
@@ -2821,6 +3224,23 @@ def author_chain_tool_def() -> dict:
     }
 
 
+#: The typed blocks whose items the strict form fills with every key (null for an unused one).
+_TYPED_LISTS = ("arguments", "returns", "depends_on", "proposed_checks")
+
+
+def _unwritten_nulls(link: Any) -> Any:
+    """A link as filed under strict mode, where every item key is required: a null item value reads
+    as not written (so an argument filed with ``default`` null has no default; a default of None is
+    written in the brief document as ``"default": null``)."""
+    if not isinstance(link, dict):
+        return link
+    return {**link, **{
+        name: [{k: v for k, v in item.items() if v is not None} if isinstance(item, dict) else item
+               for item in link[name]]
+        for name in _TYPED_LISTS if isinstance(link.get(name), list)
+    }}
+
+
 async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -> ToolOutcome:
     """Write the brief. Each link is validated into a real :class:`ToolSpec`, so a malformed
     brief comes back as a correction the lead can fix in-loop ([F11]).
@@ -2829,6 +3249,10 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
     writing the report: the lead can write one, watch it fail, and write another without the
     round unwinding under it.
     """
+    from types import SimpleNamespace
+
+    from auto_research.agents.report_jobs import TOOL_BRIEF_CLASS, write_problems
+
     # `first_link` is a required property and `additional_links` the optional tail, so the chain
     # is assembled here rather than sent as one array whose emptiness no provider checks. The
     # guard below is the backstop for a vendor enforcing neither `required` nor anything else.
@@ -2848,7 +3272,7 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
     problems: list[str] = []
     for position, item in enumerate(raw, 1):
         try:
-            specs.append(ToolSpec.model_validate(item))
+            specs.append(ToolSpec.model_validate(_unwritten_nulls(item)))
         except ValidationError as exc:
             fields = "; ".join(
                 f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in exc.errors()
@@ -2858,10 +3282,16 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
         except (TypeError, AttributeError) as exc:
             label = "first_link" if position == 1 else f"additional_links[{position - 2}]"
             problems.append(f"{label}: {type(exc).__name__}: {exc}")
+    # Each link's brief id, as filing will name it: a link's depends_on names only an earlier one.
+    ids = [f"spec{len(cycle.specs) + k}" for k in range(1, len(specs) + 1)]
     for position, spec in enumerate(list(specs) if not problems else []):
         # A brief is edited as its document, so it is filed as the document reads it back (C3).
         back, lost = _as_brief_value(spec)
         label = "first_link" if position == 0 else f"additional_links[{position - 1}]"
+        if not lost:  # the tool brief's write-stage jobs, as an edit of it runs them (row RC0)
+            chain = SimpleNamespace(briefs={**cycle.briefs, **dict.fromkeys(ids)})
+            lost = [p.text for p in write_problems(TOOL_BRIEF_CLASS, ids[position],
+                                                   BriefReport(id=ids[position], value=back), chain)]
         if lost:
             problems.extend(f"{label}: {p}" for p in lost)
         else:

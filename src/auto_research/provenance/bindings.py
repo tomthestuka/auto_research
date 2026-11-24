@@ -190,6 +190,18 @@ def _numeric_leaves(value: object, path: str = "") -> Iterable[tuple[float, str]
             yield from _numeric_leaves(item, f"{path}/{index}")
 
 
+def _scalar_leaves(value: object, path: str = "") -> Iterable[tuple[object, str]]:
+    """Every number and string in a value with its JSON pointer (booleans and nulls are neither)."""
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        yield value, path
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _scalar_leaves(item, f"{path}/{str(key).replace('~', '~0').replace('/', '~1')}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _scalar_leaves(item, f"{path}/{index}")
+
+
 #: A returned value larger than this is not parsed for references or copies (each turn_end reads it).
 _MAX_RETURNED_BYTES = 2_000_000
 
@@ -199,6 +211,10 @@ def _blob_size(store: object, sha256: str) -> int:
         return store.blob_path(sha256).stat().st_size  # type: ignore[attr-defined]
     except (AttributeError, OSError):
         return 0
+
+
+class _Skip(Exception):
+    """An argument the hint scan leaves out (a reference it does not read)."""
 
 
 class ReceiptLookup(Protocol):
@@ -240,10 +256,23 @@ class BindingResult:
     #: Filled when asked (``sources=True``): every scanned number of the text with the receipts
     #: holding it, keyed by the text (``check_report_fields`` merges every field's).
     numbers: dict[str, list[NumberSource]] = field(default_factory=dict)
+    #: Parallel to ``problems``: the report-validation job each problem belongs to (row RC0,
+    #: ``guard.jobs``): ``resolve`` (the citation names something readable, as written) or ``evidence``
+    #: (what it names may ground the claim).
+    jobs: list[str] = field(default_factory=list)
 
     @property
     def cited(self) -> list[str]:
         return list(dict.fromkeys(b.handle for b in self.bindings))
+
+    def add(self, job: str, problem: str) -> None:
+        """Record ``problem`` under ``job`` (``resolve`` or ``evidence``)."""
+        self.problems.append(problem)
+        self.jobs.append(job)
+
+    def by_job(self, job: str) -> list[str]:
+        """The problems of ``job``, in the order found."""
+        return [problem for problem, tag in zip(self.problems, self.jobs) if tag == job]
 
 
 def normalise(text: str, kind: str) -> str:
@@ -480,6 +509,12 @@ def _context(prose: str, start: int, end: int) -> str:
     return prose[max(0, start - 30) : end + 15].replace("\n", " ").strip()
 
 
+#: Whether a refusal's hint offers ``{{h#/$args/<name>}}`` for a value typed into a call without a
+#: reason (a setting) too, or only for a parameter chosen with its reason or a value passed by reference.
+#: Awaiting the user's ruling (review RC0cd F2); the citation itself resolves for any argument either way.
+ARGS_HINT_EVERY_KIND = True
+
+
 class _Resolved:
     """One lookup's answers, computed once per check (hashing and normalising a paper is not free)."""
 
@@ -491,12 +526,38 @@ class _Resolved:
         self._returned: dict[str, tuple[object, str | None]] = {}
         self._leaves: dict[str, dict[float, str]] = {}
         self._given: dict[str, dict[float, str]] = {}
+        self._arguments: dict[str, dict[str, object]] = {}
+        self._referenced: dict[str, object] = {}
+        #: The report-validation job an entry's problem belongs to (row RC0): ``resolve`` when the
+        #: handle names nothing readable as written, ``evidence`` when what it names may not ground.
+        self._entry_jobs: dict[str, str] = {}
+
+    def entry_job(self, handle: str) -> str:
+        """The job :meth:`entry`'s problem for ``handle`` belongs to (``resolve`` or ``evidence``)."""
+        self.entry(handle)
+        return self._entry_jobs.get(handle, "resolve")
+
+    def in_run(self, handle: str) -> bool:
+        """Whether ``handle`` is a receipt of the run at all (the store behind a scoped lookup)."""
+        store = getattr(self.lookup, "store", self.lookup)
+        try:
+            return store.get(handle) is not None
+        except AttributeError:
+            return False
 
     def entry(self, handle: str) -> tuple[Receipt | None, str | None, str | None]:
         """``(receipt, problem, normalised text)``; ``receipt`` is None when it cannot be used."""
         if handle not in self._entries:
             receipt = self.lookup.get(handle)
-            if receipt is None:
+            self._entry_jobs[handle] = "evidence"
+            if receipt is None and not self.in_run(handle):
+                # A handle that names no receipt of the run is not read as written (resolve, row
+                # RC0c); one of the run outside the unit's citable scope is an evidence matter.
+                self._entry_jobs[handle] = "resolve"
+                self._entries[handle] = (None, (
+                    f"cites {handle}, which is not a receipt of this run. Copy each handle exactly as a "
+                    "tool result or report shows it."), None)
+            elif receipt is None:
                 self._entries[handle] = (None, f"cites {handle}, which is not a receipt you can cite.", None)
             elif not is_evidence(receipt):
                 # Recorded, never evidence (human ruling 2026-09-25): what a role read, searched,
@@ -511,6 +572,7 @@ class _Resolved:
             else:
                 problem, text = self._checked_text(handle, receipt)
                 if problem:
+                    self._entry_jobs[handle] = "resolve"  # its bytes no longer read as minted
                     self._entries[handle] = (None, problem, None)
                 else:
                     if text is not None:
@@ -569,9 +631,9 @@ class _Resolved:
         return self._leaves[handle]
 
     def given(self, handle: str) -> dict[float, str]:
-        """``{number: "/$args/…" pointer}`` for every number a cited result's call was given as a
-        chosen parameter or by reference: what a report writes as ``{{handle#/$args/…}}``, with its
-        reason, instead of copying the tool's echo of it (user ruling 2026-11-03)."""
+        """``{number: "/$args/…" pointer}`` for every number a cited result's call was given, any
+        argument (user ruling 4, 2026-11-23): what a report writes as ``{{handle#/$args/…}}`` instead
+        of copying the tool's echo of it (user ruling 2026-11-03)."""
         if handle not in self._given:
             from auto_research.provenance.refs import ARGS_POINTER, RefError, argument_value, call_arguments
 
@@ -584,13 +646,80 @@ class _Resolved:
             for name in names:
                 base = f"{ARGS_POINTER}/{str(name).replace('~', '~0').replace('/', '~1')}"
                 try:
-                    value = argument_value(store, handle, base)
+                    value = argument_value(store, handle, base, given=True)
                 except (RefError, OSError, ValueError, AttributeError):
-                    continue  # a setting, a path or a default: no reason to show
+                    continue  # an argument that does not read
                 for number, pointer in _numeric_leaves(value):
                     held.setdefault(number, base + pointer)
             self._given[handle] = held
         return self._given[handle]
+
+    def arguments(self, handle: str) -> dict[str, object]:
+        """``{"/$args/…" pointer: value}`` for every number and string a toolkit result's call was
+        given, any argument (user ruling 4, 2026-11-23): the values a refusal may name as
+        ``{{handle#/$args/…}}`` (row RC4). Hint-only, so cheap enough to scan
+        the unit's whole scope: a receipt that is not a toolkit result is skipped before anything
+        is read, the arguments' blob is read once, a reference to a file (a path) or into a result
+        returned past ``_MAX_RETURNED_BYTES`` is skipped, and an unreadable blob holds nothing. A
+        match is confirmed by ``refs.argument_value``, the citation's own reading, before it is named."""
+        if handle not in self._arguments:
+            from auto_research.provenance.refs import (
+                ARGS_POINTER, RefError, call_arguments, passable, refs_in, typed_parameter,
+            )
+
+            store = getattr(self.lookup, "store", self.lookup)
+            held: dict[str, object] = {}
+            try:
+                args = (call_arguments(store, handle)
+                        if self.lookup.get(handle) is not None and passable(store, handle) else {})
+            except (ValueError, AttributeError, OSError):
+                args = {}
+            for name, raw in (args.items() if isinstance(args, dict) else ()):
+                base = f"{ARGS_POINTER}/{str(name).replace('~', '~0').replace('/', '~1')}"
+                typed = typed_parameter(raw)
+                try:
+                    value = typed[0] if typed is not None else (
+                        self._dereferenced(raw) if refs_in(raw) else raw if ARGS_HINT_EVERY_KIND else None)
+                except (RefError, OSError, ValueError, AttributeError):
+                    continue
+                if value is None:
+                    continue  # a reference to a file, or into a result too large to read
+                held.update((base + pointer, leaf) for leaf, pointer in _scalar_leaves(value))
+            self._arguments[handle] = held
+        return self._arguments[handle]
+
+    def _dereferenced(self, raw: object) -> object:
+        """An argument with each ``$ref`` into a result replaced by the value it names (each
+        referenced result read once per check); ``None`` when one names a file, a call's own
+        argument, or a result too large to read."""
+        from auto_research.provenance.refs import (
+            ARGS_POINTER, _pointer, _ref_text, passable, returned_value, split_ref,
+        )
+
+        store = getattr(self.lookup, "store", self.lookup)
+
+        def walk(value: object) -> object:
+            text = _ref_text(value)
+            if text is not None:
+                handle, pointer = split_ref(text)
+                receipt = store.get(handle)
+                if (receipt is None or not passable(store, handle) or pointer.startswith(ARGS_POINTER)
+                        or (receipt.returned_sha256
+                            and _blob_size(store, receipt.returned_sha256) > _MAX_RETURNED_BYTES)):
+                    raise _Skip
+                if handle not in self._referenced:
+                    self._referenced[handle] = returned_value(store, handle)
+                return _pointer(self._referenced[handle], pointer, handle)
+            if isinstance(value, dict):
+                return {key: walk(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [walk(item) for item in value]
+            return value
+
+        try:
+            return walk(raw)
+        except _Skip:
+            return None
 
     def _checked_text(self, handle: str, receipt) -> tuple[str | None, str | None]:
         """The problem refusing this citation, or the text it is checked against.
@@ -620,64 +749,101 @@ class _Resolved:
         return None, None
 
 
-def _reference_problem(resolved: "_Resolved", binding: Binding) -> str | None:
-    """Why a value reference cannot stand, or ``None``: its result is flagged, returned no values,
-    or holds no single value at the pointer."""
+def _reference_problem(resolved: "_Resolved", binding: Binding) -> tuple[str, str] | None:
+    """Why a value reference cannot stand, as ``(job, text)``, or ``None``: its result is flagged
+    (``evidence``), returned no values or holds no single value at the pointer (``resolve``), or the
+    reference reads the tool's echo of an argument (``evidence``)."""
     from auto_research.provenance.refs import RefError
 
     receipt, _, _ = resolved.entry(binding.handle)
     ref = f"{{{{{binding.handle}#{binding.pointer}}}}}"
-    if receipt is not None and receipt.flags:
-        return (f"{ref} reads {binding.handle}, which is marked {', '.join(receipt.flags)}; a value "
-                "from it cannot support a claim. Reference a result without that mark.")
-    from auto_research.provenance.refs import ARGS_POINTER, passable
+    given = is_args(binding.pointer or "")
+    # A value typed into a call describes the call, so a flag on the call does not refuse it; a value
+    # passed in by reference carries what it was read from, so the flags rule applies to it (review).
+    carried = _carried(resolved, binding) if given else []
+    if receipt is not None and receipt.flags and (not given or carried):
+        return "evidence", (f"{ref} reads {binding.handle}, which is marked {', '.join(receipt.flags)}; a value "
+                            "from it cannot support a claim. Reference a result without that mark.")
+    from auto_research.provenance.refs import passable
 
-    pointer = binding.pointer or ""
-    if pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/"):
+    store = getattr(resolved.lookup, "store", resolved.lookup)
+    for source in carried:
+        marked = getattr(store.get(source), "flags", None)
+        if marked:
+            return "evidence", (f"{ref} reads a value passed into the call from {source}, which is marked "
+                                f"{', '.join(marked)}; a value from it cannot support a claim. Reference a "
+                                "result without that mark.")
+    if given:
         # The call's arguments, not what it returned: the returned value's size is no bar.
         store = getattr(resolved.lookup, "store", resolved.lookup)
         if receipt is None or not passable(store, binding.handle):
             entry_problem = resolved.entry(binding.handle)[1]
-            return f"{ref} cannot be read: {(entry_problem or 'not a toolkit result').removeprefix('cites ')}."
+            return "resolve", f"{ref} cannot be read: {(entry_problem or 'not a toolkit result').removeprefix('cites ')}."
         value = None
     else:
         value, problem = resolved.returned(binding.handle)
         if problem:
-            return f"{ref} cannot be read: {problem}."
+            return "resolve", f"{ref} cannot be read: {problem}."
     try:
         found = _at(resolved, binding, value)
     except RefError as exc:
-        return f"{ref} cannot be read: {exc}"
+        return "resolve", f"{ref} cannot be read: {exc}"
     if isinstance(found, (dict, list)):
         inside = ", ".join(map(str, list(found)[:20])) if isinstance(found, dict) else f"0..{len(found) - 1}"
-        return (f"{ref} points at a {type(found).__name__}, not one value; point at a value inside "
-                f"it ({inside}).")
+        return "resolve", (f"{ref} points at a {type(found).__name__}, not one value; point at a value inside "
+                           f"it ({inside}).")
     echoed = (value is not None and isinstance(found, (int, float)) and not isinstance(found, bool)
               and found in resolved.given(binding.handle) and found not in resolved.leaves(binding.handle))
     if echoed:
         arg = resolved.given(binding.handle)[found]
-        return (f"{ref} reads the tool's echo of a value its call was given; write the call's "
-                f"argument, {{{{{binding.handle}#{arg}}}}}, which shows who chose it and why.")
+        return "evidence", (f"{ref} reads the tool's echo of a value its call was given; write the call's "
+                            f"argument, {{{{{binding.handle}#{arg}}}}}, which shows it as a value given to that call, with the "
+                            "reason when one was typed.")
     return None
+
+
+def _carried(resolved: "_Resolved", binding: Binding) -> list[str]:
+    """The receipts the ``$args`` argument a reference names was passed from by ``$ref`` (none for a
+    value typed into the call)."""
+    from auto_research.provenance.refs import ARGS_POINTER, call_arguments, refs_in, split_ref
+
+    name = (binding.pointer or "")[len(ARGS_POINTER) + 1:].split("/", 1)[0].replace("~1", "/").replace("~0", "~")
+    try:
+        args = call_arguments(getattr(resolved.lookup, "store", resolved.lookup), binding.handle)
+    except (ValueError, AttributeError, OSError):
+        return []
+    raw = args.get(name) if isinstance(args, dict) else None
+    return list(dict.fromkeys(split_ref(text)[0] for text in refs_in(raw)))
 
 
 def referenced_value(resolved_or_lookup: "_Resolved | ReceiptLookup", binding: Binding) -> object:
     """The value a reference the check accepted names (raises when it cannot be read)."""
     resolved = resolved_or_lookup if isinstance(resolved_or_lookup, _Resolved) else _Resolved(resolved_or_lookup)
+    if is_args(binding.pointer or ""):
+        return _at(resolved, binding, None)  # the call's arguments, not what it returned
     value, problem = resolved.returned(binding.handle)
     if problem:
         raise ValueError(problem)
     return _at(resolved, binding, value)
 
 
+def is_args(pointer: str) -> bool:
+    """Whether a reference's pointer reads the call's arguments (``/$args…``), not what it returned."""
+    from auto_research.provenance.refs import ARGS_POINTER
+
+    return pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/")
+
+
 def _at(resolved: "_Resolved", binding: Binding, returned: object) -> object:
     """The value a reference names: in the result's returned value, or under ``/$args`` in the
-    arguments its call ran with (a parameter it chose, with the reason recorded beside it)."""
+    arguments its call ran with, any argument as the call recorded it (a value given to the call,
+    which describes it and grounds no result; user ruling 4, 2026-11-23)."""
     from auto_research.provenance.refs import ARGS_POINTER, _pointer, argument_value
 
     pointer = binding.pointer or ""
-    if pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/"):
-        return argument_value(getattr(resolved.lookup, "store", resolved.lookup), binding.handle, pointer)
+    if is_args(pointer):  # what the call was given, any argument as recorded (user ruling 4)
+        return argument_value(getattr(resolved.lookup, "store", resolved.lookup), binding.handle, pointer,
+                              given=True)
     return _pointer(returned, pointer, binding.handle)
 
 
@@ -702,6 +868,54 @@ def _copies(
         if refs:
             found.append(" or ".join(dict.fromkeys(refs[:3])))
     return "; ".join(dict.fromkeys(found))
+
+
+def _given_as(
+    resolved: "_Resolved", token: str, handles: Iterable[str], neighbours: Sequence[str] = ()
+) -> str:
+    """The ``{{handle#/$args/…}}`` citations for a typed value a call was given (an observation ID,
+    a confidence level, a band edge), up to three (user ruling 5 = b, 2026-11-23: an identifier is
+    cited by the call that used it). A number argument matches by value, so the sign counts and
+    ``0.51`` never matches ``10.51``; a string argument matches only when it is the typed value
+    whole (``"01002901"``); a list matches by its elements. Every argument of a call holding the
+    value is named, those whose list neighbour is a number typed beside it (``2-8`` and a band
+    ``[2, 8]``) first. Each passes the citation's own check: a usable, unflagged toolkit result
+    whose ``refs.argument_value`` reads that value."""
+    from auto_research.provenance.refs import RefError, argument_value, passable
+
+    def same(value: object, text: str) -> bool:
+        if isinstance(value, str):
+            return normalise(value, "result") == normalise(text, "result")
+        number = _as_float(normalise(text, "result"))
+        return number is not None and float(value) == number
+
+    def beside(arguments: Mapping[str, object], pointer: str) -> bool:
+        parent, _, index = pointer.rpartition("/")
+        if not index.isdigit():
+            return False
+        siblings = (arguments.get(f"{parent}/{int(index) + step}") for step in (-1, 1))
+        return any(v is not None and same(v, n) for v in siblings for n in neighbours)
+
+    store = getattr(resolved.lookup, "store", resolved.lookup)
+    candidates: list[tuple[bool, str, str, object]] = []
+    for handle in dict.fromkeys(handles):
+        arguments = resolved.arguments(handle)
+        candidates += [(not beside(arguments, pointer), handle, pointer, value)
+                       for pointer, value in arguments.items() if same(value, token)]
+    found: list[str] = []
+    for _, handle, pointer, value in sorted(candidates, key=lambda c: c[0]):  # stable: scope order kept
+        receipt = resolved.entry(handle)[0]
+        if receipt is None or receipt.flags or not passable(store, handle):
+            continue
+        try:
+            if argument_value(store, handle, pointer, given=True) != value:
+                continue
+        except (RefError, OSError, ValueError, AttributeError):
+            continue  # a hint only: an unreadable argument is named nowhere
+        found.append(f"{{{{{handle}#{pointer}}}}}")
+        if len(found) == 3:
+            break
+    return " or ".join(found)
 
 
 def _rounded_from(resolved: "_Resolved", token: str, handles: Iterable[str]) -> str:
@@ -729,6 +943,11 @@ def _quotable(token: str, usable: Mapping[str, str], prose: str, m: re.Match) ->
     needle = normalise(token, "result")
     holders = [h for h, hay in usable.items() if bounded_find(hay, needle)]
     return " or ".join(f'{{{{{h} "{token}"}}}}' for h in holders[:3])
+
+
+def _labelled(label: str, problem: tuple[str, str]) -> tuple[str, str]:
+    job, text = problem
+    return job, f"{label}: {text}"
 
 
 def check_bindings(
@@ -760,38 +979,38 @@ def check_bindings(
     for binding in result.bindings:
         receipt, problem, hay = resolved.entry(binding.handle)
         if receipt is None:
-            result.problems.append(f"{label}: {problem}" if not problem.startswith("cites ")
-                                   else f"{label} {problem}")
+            result.add(resolved.entry_job(binding.handle),
+                       f"{label}: {problem}" if not problem.startswith("cites ") else f"{label} {problem}")
             continue
-        if receipt.flags:
+        if receipt.flags and not is_args(binding.pointer or ""):
             if binding.pointer is not None:
-                result.problems.append(f"{label}: {_reference_problem(resolved, binding)}")
+                result.add(*_labelled(label, _reference_problem(resolved, binding)))
             elif binding.quote is not None:
-                result.problems.append(
+                result.add("evidence", 
                     f"{label} quotes {binding.handle}, which is marked {', '.join(receipt.flags)}; a "
                     "value from it cannot support a claim. Cite it to describe what happened, and "
                     "take the numbers from a receipt without that mark."
                 )
             continue
-        if hay is not None:
+        if hay is not None and not receipt.flags:
             usable[binding.handle] = hay
             cited_here.append(binding.handle)
         if binding.pointer is not None:
             problem = _reference_problem(resolved, binding)
             if problem:
-                result.problems.append(f"{label}: {problem}")
+                result.add(*_labelled(label, problem))
             continue
         if binding.quote is None:
             continue
         if receipt.kind in ATTRIBUTION_KINDS:
             if not binding.locator:
-                result.problems.append(
+                result.add("evidence", 
                     f'{label} attributes "{binding.quote}" to {binding.handle} without saying where '
                     "in it the value is. Add the table, figure, section or page after the quote, "
                     f'e.g. {{{{{binding.handle} "{binding.quote}" Table 2}}}}.'
                 )
             elif not LOCATOR_RE.fullmatch(binding.locator):
-                result.problems.append(
+                result.add("evidence", 
                     f'{label}: {{{{{binding.handle} "{binding.quote}" {binding.locator}}}}} holds more than '
                     "a place after its quote. The place is a table, figure, equation, section or page "
                     "(Table 2, Fig. 3, Eq. 4, §2.1, p. 7); write the rest of the sentence outside the citation."
@@ -806,7 +1025,7 @@ def check_bindings(
             ref = (_copies(resolved, binding.locator, [binding.handle], min_digits=1)
                    or (f"{{{{{binding.handle}#/{key}}}}}" if isinstance(value, dict) and key in value
                        else f"{{{{{binding.handle}#/<key>}}}}"))
-            result.problems.append(
+            result.add("evidence", 
                 f'{label}: {{{{{binding.handle} "{binding.quote}"…}}}} has text after its quote '
                 f'("{binding.locator}"). Only a paper takes a place there. For a value the tool '
                 f"returned, write {ref}; the runtime fills the value in."
@@ -814,7 +1033,7 @@ def check_bindings(
             continue
         bare = binding.quote.strip()
         if NUMBER_RE.fullmatch(bare) and _significant_digits(bare) < COPY_MIN_DIGITS:
-            result.problems.append(
+            result.add("evidence", 
                 f'{label}: the quote "{bare}" is a bare number, which a receipt can hold by chance. '
                 f'Quote the words that say what it is, e.g. {{{{{binding.handle} "n_bins = {bare}"}}}}, '
                 "or reference the value a tool returned."
@@ -822,19 +1041,19 @@ def check_bindings(
             continue
         copied = _copies(resolved, binding.quote, [binding.handle])
         if copied:
-            result.problems.append(
+            result.add("evidence", 
                 f'{label}: the quote "{binding.quote}" restates values {binding.handle} returned. '
                 f"Write each as a reference, which the runtime fills in: {copied}."
             )
             continue
         if hay is None:
-            result.problems.append(
+            result.add("resolve", 
                 f"{label} quotes {binding.handle}, a {receipt.kind} with no text to quote. Cite it "
                 f"as {{{{{binding.handle}}}}} instead."
             )
         elif not bounded_find(hay, normalise(binding.quote, receipt.kind)):
             hint = _quote_hint(resolved, binding.handle, binding.quote, receipt.kind)
-            result.problems.append(
+            result.add("resolve", 
                 f'{label}: the quote "{binding.quote}" is not in {binding.handle} as written. Copy '
                 f"it exactly from that receipt, sign and digits included.{hint}"
             )
@@ -844,7 +1063,7 @@ def check_bindings(
     if (left := _MARKUP_LEFT.search(rest)) is not None:
         token = prose[left.start():left.end()] if left.group().startswith("[") else ""
         shown = f"`{token}`" if token else f"…{_context(prose, left.start(), left.start() + 2)}…"
-        result.problems.append(
+        result.add("resolve", 
             f"{label}: {shown} is markup the check reads as nothing. Every citation is written "
             "inside {{ }}: one value a tool returned is {{handle#/key}} with the full handle (a value "
             'shown to you as "2.72 [handle#/key]" is written {{handle#/key}}); a whole result is '
@@ -875,9 +1094,25 @@ def check_bindings(
     # A number is grounded by its own binding only (user ruling 2026-11-03): every number outside one
     # is unbound. The receipts this text cites, its scope and its support only suggest the binding.
     hint_from = list(dict.fromkeys([*cited_here, *usable]))
+    # A value a call was given is looked for in every receipt this unit may cite (its own, the
+    # run's inputs, what the reports it received cite), the ones this text cites first. A number
+    # of fewer than COPY_MIN_DIGITS significant digits sits in many calls by chance: it is looked
+    # for only in the receipts this text already rests on (a hint narrows, it never makes a link).
+    scope_handles = getattr(lookup, "handles", None)
+    args_from: list[str] | None = None
     unbound: list[str] = []
-    for m in scanned:
-        refs = _copies(resolved, m.group(), hint_from)
+    for i, m in enumerate(scanned):
+        given_from = hint_from
+        if _significant_digits(m.group()) >= COPY_MIN_DIGITS and callable(scope_handles):
+            if args_from is None:
+                args_from = list(dict.fromkeys([*hint_from, *scope_handles()]))
+            given_from = args_from
+        # A number typed beside it ("2-8", "2 to 8"): a band's other edge.
+        before = scanned[i - 1] if i and m.start() - scanned[i - 1].end() <= 4 else None
+        after = scanned[i + 1] if i + 1 < len(scanned) and scanned[i + 1].start() - m.end() <= 4 else None
+        neighbours = [n.group() for n in (before, after) if n is not None]
+        refs = (_copies(resolved, m.group(), hint_from)
+                or _given_as(resolved, m.group(), given_from, neighbours))
         hint = (f" → {refs}" if refs else
                 f" — {near}" if (near := _rounded_from(resolved, m.group(), cited_here)) else
                 f" → {quoted}" if (quoted := _quotable(m.group(), usable, prose, m)) else "")
@@ -893,10 +1128,11 @@ def check_bindings(
         if papers:
             attribute = (" A value from a paper is attributed with where it is in the paper: "
                          f'{{{{{papers[0]} "<value>" Table 2}}}}.')
-        result.problems.append(
+        result.add("evidence", 
             f"{label} types numbers outside a citation: {shown}{more}. Each number is written as its "
             "own citation, which the runtime checks and renders: a value a tool returned "
-            "{{handle#/key}}, a value a call was given {{handle#/$args/<name>}}, a value a tool only "
+            "{{handle#/key}}, a value a call was given {{handle#/$args/<name>}} (it describes the call; a "
+            "result is the value a tool returned), a value a tool only "
             'printed {{handle "exact text"}}, the request\'s words {{input:hN "exact text"}}; a '
             f"derived number comes from a tool, so reference that result.{attribute}"
         )
@@ -948,6 +1184,7 @@ def check_report_fields(
                 sources=sources, _resolved=resolved,
             )
             merged.problems.extend(part.problems)
+            merged.jobs.extend(part.jobs)
             merged.bindings.extend(part.bindings)
             merged.numbers.update(part.numbers)
     return merged
@@ -978,13 +1215,15 @@ def render_bindings(
 def render_values(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> str:
     """The text a model reads: each value reference as its value followed by its source,
     ``2.72 [h#/k]`` (user ruling 2026-11-03), so a reader reasons with the number, opens the source
-    with ``view_receipt``, and sees every number that carries no source as typed by its writer. A
+    with ``view_receipt``, and sees every number that carries no source as typed by its writer; a
+    value a call was given reads ``8 [given to call h: h#/$args/x]`` (user ruling 4, 2026-11-23). A
     reference that cannot be read stays as written."""
 
     def show(binding: Binding) -> str:
         written = prose[binding.start:binding.end]
+        given = f"given to call {binding.handle}: " if is_args(binding.pointer or "") else ""
         try:
-            return f"{display_value(referenced_value(resolved, binding))} [{binding.handle}#{binding.pointer}]"
+            return f"{display_value(referenced_value(resolved, binding))} [{given}{binding.handle}#{binding.pointer}]"
         except Exception:  # noqa: BLE001 — the writer's check already named it
             return written
 

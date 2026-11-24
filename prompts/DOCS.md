@@ -27,22 +27,29 @@ Runtime prompt files:
 - `conventions.md` — what every unit follows, loaded before the role's own file for the
   reviewer, librarian, worker and lead (`agents.prompts.UNIT_ROLES`): the report and `turn_end`
   as the one exit, receipts and handles (the same string for everyone; `view_receipt` opens any),
-  evidence versus where to look, the four ways to write a number (a value reference
-  `{{h#/key}}`, a printed value cited and copied, a paper attribution, a derived number from a
+  evidence versus where to look, the ways to write a number (a value reference `{{h#/key}}`, a
+  value a call was given `{{h#/$args/<name>}}`, shown as given to that call and describing how a
+  result was made, a printed value cited and copied, a paper attribution, a derived number from a
   tool), derivations in sympy inside toolkit tools carrying their conventions, writing prose (a
   scientist's paper register; terms coined during the run are described in plain words), working
   with the data store (tools are the one way in; a record `{store, bucket, key, version_id}` names a
   store file; reads pinned to a version; products written once under recipe-built names, reused for
   a repeated recipe; a refused write is read and reconsidered; a peer's claim is waited for; the
   catalog's runtime-kept current product is the default and a cited record stays fixed; flags pass
-  to results; scratch stays in the call's folder), the team channel, and honest outcomes. Each role file then holds its job and the scope it owns.
+  to results; scratch stays in the call's folder), how the team talks (row RC5: `message` for talk,
+  direction only; `ask` for a quick job, a `question`/`wanted`/`start_from` brief whose filed answer's
+  receipts become citable; `spawn` for a formal task with its own report; a brief for a hand-off on
+  the route; the report and `turn_end`, whose problems are listed under the check that found them;
+  which to choose; a job open or a child working across the turn's end; an asked unit out of turns
+  for the round; answering a job with an answer report), and honest outcomes. Each role file then
+  holds its job and the scope it owns.
 - `reviewer.md` — the sole I/O: scopes each request (science case, distinguishing observables,
   staged plan with feasibility checks, every named resource confirmed), assigns each step with
   `assign_to` (librarian as often as needed, analysts, or the human), follows up results that
   open a sharper in-scope question, ends every report to the human with a Next steps section, and
   reads the human's reply as a nudge (direction, not evidence). Consults the librarian before each
-  decision for the community's approach (`message` for a quick check, `assign_to` for a researched
-  answer).
+  decision for the community's approach (`ask` for a bounded question whose answer it cites,
+  `message` for a clarification, `assign_to` for a researched answer).
 - `librarian_io.md` — the librarian as a deep research agent: plan the research questions
   (prior measurements, methods and pitfalls, standard practice, tool usage), search (short keyword
   queries; the `web` source for documentation, code, data-product notes and discussions), read
@@ -57,7 +64,9 @@ Runtime prompt files:
   `report` set to `tool_request`) for missing or broken toolkit capabilities, and
   **§9.6 failure handling** (wrong call → retry in the loop; broken tool → `fix_existing`
   request; env/data/human-fault → `message` to `human` / set `status=failed|needs_human`, never
-  fabricate). Tool returns are not instantaneous (slow downloads/reductions, human pauses) —
+  fabricate); the `tool_request`'s typed blocks `arguments` and `returns` (JSON lines, `[]` for
+  none) and `validation_data`; `ask` a peer or the librarian for a value it will cite. Tool returns
+  are not instantaneous (slow downloads/reductions, human pauses) —
   wait, never assume an output.
 - `analyst_lead.md` — convergence judgment, adjudication, synthesis, the same
   tool-driven/inspection-only analysis policy, **tool-request triage** (new-capability
@@ -69,7 +78,10 @@ Runtime prompt files:
   **briefs as reports** (each `author_chain` link is a brief `specN`, revised with
   `edit_report`/`write_report` and `report=specN`; revisions reach the running coder as a diff and
   the gate and co-lead at each submission; name and package fixed while the link runs; commit and
-  `turn_end` lock), and **raise-to-human** (`message` to `human` / final
+  `turn_end` lock), **the spec's typed blocks** (`arguments` with each argument's manifest kind,
+  `returns`, `[]` for none, `depends_on` an earlier link or a committed tool, `validation_data`,
+  `proposed_checks`; a dependency's state shown to the coder and the co-lead), `ask` for a value it
+  will cite, and **raise-to-human** (`message` to `human` / final
   report `status`) on an honest failure or authoring exhaustion.
 - `analyst_colead.md` — the Phase-2 provider-decorrelated **co-lead code reviewer** (loaded
   by the `review` hook for the structured `ToolReviewVerdict`): code-review-only scope (never
@@ -81,8 +93,10 @@ Runtime prompt files:
   reject; only the function a manifest entry names stores, library code writes locally and calls no
   other manifest tool; a changed writer bumps its `algorithm_version`; synthetic data is a product
   the tests seed). On approval it also drafts `commit_summary` — the one-line commit subject
-  `merge_flow.approve_edit` uses for the working-branch commit (step 6). The role name
-  `analyst_colead` mirrors `config/models.yaml`.
+  `merge_flow.approve_edit` uses for the working-branch commit (step 6), with `checks_adequate`
+  true (an approval rests on adequate tests), and reads `links_this_builds_on` (each earlier link
+  with its state) as a fact. Sectioned (what you are given, the bar, what to check, your verdict,
+  reconsidering after a rebuttal). The role name `analyst_colead` mirrors `config/models.yaml`.
 - `status_monitor.md` — the light role that answers the HITL `/status` command over the run's own
   event log (loaded by `hitl/commands.py::make_status_answer`). A **reporter, not a participant**:
   it describes what the ledger shows, grounds every number in an event it read, and says when the
@@ -184,3 +198,19 @@ Compacted 2026-11-21 (D1); detail in git history.
   set to the brief's id), in `analyst_worker.md`, `analyst_lead.md` (tool requests arrive as
   `tool_requests` with their versions), `reviewer.md`; `librarian_io.md` names `follow_up_version`;
   `conventions.md`: a child's briefs arrive with its report, direction to act on.
+- 2026-11-24 — Row RC5 (user ruling: units are prompted on every channel): `conventions.md`'s "The
+  team channel" becomes "How the team talks" (`message`, `ask` with its job brief and the answer's
+  citable receipts, `spawn`, a brief on the route, the report and `turn_end` naming each problem
+  under its check; which to use; an asked unit out of turns; answering a job); a value a call was
+  given (`{{h#/$args/<name>}}`, any argument) states what the call worked on, the result is a value a
+  tool returned (ruling 4, 2026-11-23); the worker's `tool_request` and the lead's spec name their
+  typed blocks (`arguments`, `returns` with `[]` for none, `depends_on`, `validation_data`,
+  `proposed_checks`); the reviewer, lead and worker `ask` for what they will cite; the co-lead writes
+  `checks_adequate` true on approval, reads `links_this_builds_on`, and is sectioned (it passed 12,000
+  characters).
+- 2026-11-24 — Review RC5 fixes: `conventions.md` sends a missing derivation to the analysts' tool
+  request (a member without a toolkit names it in the work it hands them, or records it as open),
+  says `view_receipt` shows a given value's reason, names each member a unit of the run, and offers a
+  brief only where the report tools list one; `analyst_lead.md`: a tool request's records when it has
+  them, and an answer's receipts among what it may cite; `coder.md`: the brief's `arguments`/`returns`
+  are the interface, and a link marked `not committed` is built as briefed with the lead told.

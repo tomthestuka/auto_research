@@ -417,6 +417,9 @@ class SeatRouter:
         self, sender: str, key: str, seat: Seat, *, notify: Iterable[str] | None = None
     ) -> None:
         failure: BaseException | None = None
+        # A resume of a filed answer to a job (row RC2): its exhaustion is that job's failure (ruling Q1,
+        # 2026-11-24), told to the sender in the ruled words, never the run's end.
+        answering = bool(getattr(seat, "kept_answer", lambda: False)())
         try:
             await self._record(
                 "channel.resume", level=3, actor=key,
@@ -434,7 +437,7 @@ class SeatRouter:
                 exhausted = isinstance(exc, ReactBudgetExhausted)
                 if exhausted and getattr(seat, "_kept_turn", None) is not None:
                     seat._kept_turn = None  # an exhausted turn is never resumed again
-                if exhausted and spawned_parent(seat) is None:
+                if exhausted and spawned_parent(seat) is None and not answering:
                     # Ruling D6: a resumed turn that runs out of its caps ends the run, as a fresh
                     # turn's does (§2b, §9.3.8). Nothing is kept for the seat; the run task is
                     # cancelled with this as its failure, and the task fails with it too.
@@ -454,6 +457,10 @@ class SeatRouter:
                     data={"seat": key, "from": sender, "error": repr(exc)},
                 )
                 outcome = f"{key}'s resumed turn failed ({type(exc).__name__}: {exc})."
+                if exhausted and answering:
+                    from auto_research.units.spawn import OUT_OF_TURNS
+
+                    outcome = OUT_OF_TURNS.format(unit=key)
                 failure = exc
             else:
                 await self._record(

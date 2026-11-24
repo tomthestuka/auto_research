@@ -328,6 +328,12 @@ Call each tool you add from its tests with a real input, so the recorder sees wh
   **settled plan** — execute it as given and keep the architecture it settles. If it looks wrong
   or underspecified, ask the lead (`message` to `lead`) before diverging rather than improvising your
   own design.
+- The brief's **`arguments`** and **`returns`** are the tool's interface: build that signature,
+  each argument with the kind its manifest entry declares, and return those keys (an empty list
+  means none). Ask the lead (`message` to `lead`) before changing the interface.
+- When your opening message lists **the links this one builds on**, use what those links left in
+  the worktree as it stands. A link marked `not committed` left nothing to build on: write this
+  link as briefed, and tell the lead (`message` to `lead`) what it lacks.
 - The brief's proposed checks and tolerances are **advisory**. You and the lead, with full
   `lib/` sight, finalize the real checks. **The tests you write — not the brief — are
   authoritative.**

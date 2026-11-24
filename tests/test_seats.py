@@ -252,6 +252,7 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
     request = AnalystReport(summary="s", status="failed")
     # The worker's tool_request brief, as the debate hands it to the lead (CLAUDE.md §9.8).
     asked = {"analyst_worker_0": AnalystToolRequest(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}])}
     for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": {"coding_pipeline": None}})):
@@ -400,6 +401,7 @@ class _OnToolkit:
         from tests.briefs import filed
 
         return filed("tool_request", AnalystToolRequest(
+            arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
             science_context="c", expected_behavior="b", proposed_tool_name="t",
             validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
         )) if self.asks else {}

@@ -163,7 +163,8 @@ def test_write_report_files_a_tool_request_brief_beside_the_report(tmp_path):
         "# science_context\nneed XSPEC polconst fit\n"
         "# expected_behavior\nfit tbabs*polconst*powerlaw, return PD/PA\n"
         "# proposed_tool_name\nfit_tbabs_polconst_powerlaw\n"
-        "# validation_data\n- db | data | events/s1/1a2b3c4d/e.dat | v1\n"
+        '# arguments\n{"name": "spectrum", "kind": "data"}\n# returns\n{"key": "pd_pct"}\n'
+        '# validation_data\n{"store": "db", "bucket": "data", "key": "events/s1/1a2b3c4d/e.dat", "version_id": "v1"}\n'
     )}))
     assert not out.is_error, out.text
     assert ws.briefs["tool_request"].value.proposed_tool_name == "fit_tbabs_polconst_powerlaw"

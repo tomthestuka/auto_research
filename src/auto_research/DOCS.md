@@ -184,10 +184,13 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   filed report or recorded failure put only by the run's spawn registry, its handles the receipts the
   report cites, rendered `[Report from <child>]`; row BR: kind `brief`, a brief a child unit filed
   with its report (its document and version, no handle), put before the report, not waking,
-  rendered `[Brief from <child>]`)
+  rendered `[Brief from <child>]`), `answer` (row RC2: the answer to a job the seat asked, or why none
+  came, put only by the run's spawn registry, id `answer/<job>`, its handles the receipts the answer
+  cites, admitted to the asker's citable scope when shown; rendered `[Answer from <unit> to your job
+  <job>]`)
   and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
-  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`) are the kinds a seat is resumed to read (D5;
+  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `fail(exc)` (ruling D6) ends the run with
   a failure raised in a channel task nobody awaits: it sets `fatal` and cancels the registered run
   task, and `run_research` raises `fatal` instead of treating the cancel as a stop. A second
@@ -354,6 +357,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `sandbox.merge_flow`, `store.ci`, `store.__main__ produce`): the bound target through
   `toolkit_named`; unbound (outside a run), the contract's one toolkit; raises `ValueError` when the
   run's seats hold no grant, or nothing is bound and several toolkits are declared.
+  `committed_tools(contract) -> frozenset[str]` — the tools the toolkit's authoring branch holds at its
+  tip (each manifest key, `<package>.<tool>` and `<tool>`), read from git as data, so a running coding
+  session's uncommitted work is not counted (row RC0: a tool brief's `depends_on {"tool"}` names one).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -413,3 +419,9 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — Row BR: `run_control` inbox kind `brief` (a spawned unit's brief to its parent, CLAUDE.md
   §9.8; not waking, its report's put wakes; `InboxEntry.render` `[Brief from <child>]`); `cli/main.py`
   no longer prints a follow-up (the reviewer's report carries none).
+- 2026-11-23 — Row RC0: `toolkit_contract.committed_tools` (a link's `depends_on` tool is checked
+  against the target toolkit's authoring branch).
+- 2026-11-24 — Row RC0 review: `committed_tools` reads once per authoring-branch tip (cached by root and
+  commit) and raises `ToolkitUnreadable` when git cannot read the branch (never "not committed").
+- 2026-11-24 — Row RC2: `run_control` inbox kind `answer` (waking; `InboxEntry.render` `[Answer from <unit> to
+  your job <job>]` with the cited receipts named as citable).

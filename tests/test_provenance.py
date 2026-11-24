@@ -272,11 +272,11 @@ def test_edit_report_serves_a_report_that_is_not_figured(tmp_path, store):
     r = _result(store, "PD=3.453")
     ws = ReportWorkspace(report_path=tmp_path / "rev.jsonl", report_model=Plain, catalog={},
                          prose_fields=("abstract", "rationale"), receipts=store,
-                         provenance_check=lambda rep: check_bindings(rep.abstract, store).problems)
+                         provenance_check=lambda rep: check_bindings(rep.abstract, store))
     out = asyncio.run(execute_write_report(ws, {"content": f'# abstract\nPD {{{{{r.handle} "PD=3.453"}}}}\n'}))
     assert not out.is_error and "Provenance" not in out.text
     out = asyncio.run(execute_edit_report(ws, {"old_string": f'PD {{{{{r.handle} "PD=3.453"}}}}', "new_string": "PD 3.45"}))
-    assert "Provenance" in out.text
+    assert "turn_end will refuse until these are fixed:\nresult · evidence:" in out.text
 
 
 def test_inputs_are_citable_by_every_unit_but_ground_only_when_cited(store):
@@ -753,7 +753,7 @@ def test_a_key_with_spaces_and_a_whole_value_are_referenced_and_leftover_markup_
         problems = check_bindings(bad, store).problems
         assert any("markup the check reads as nothing" in p for p in problems), bad
     own = check_bindings("PD {{self:r1#/pd}} %.", store, own_source=whole.source).problems
-    assert any("self:r1, which is not a receipt you can cite" in p for p in own)  # never the writer's r1
+    assert any("self:r1, which is not a receipt of this run" in p for p in own)  # never the writer's r1
 
 
 def test_honest_restatements_are_not_copies(store):

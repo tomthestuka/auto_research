@@ -1,8 +1,10 @@
 """A unit definition: the data that makes one MTA unit (CLAUDE.md §9.4; §9.11 q1, ruled 2026-11-18).
 
 One data-only YAML file per definition, ``config/units/<name>.yaml``, validated by this model. Every
-choice is a NAME: the prompt file, the report type, the validators, the tool sets, the toolkits, the
-cap's configuration key. This module checks the shape only; what each name may be is the loader's
+choice is a NAME: the prompt file, the report type, the tool sets, the toolkits, the cap's
+configuration key. A definition names no validation job: each report class's jobs are the
+orchestration configuration's (``orchestration.yaml`` ``report_jobs``, row RC0), so no definition can
+drop or change them. This module checks the shape only; what each name may be is the loader's
 (``auto_research.units.definitions``), which resolves the names against the code's registries and the
 configuration, so this module stays importable by every other one (it imports only pydantic).
 
@@ -152,10 +154,6 @@ class UnitDefinition(BaseModel):
     )
     report: str = Field(
         description="The report the unit files through turn_end: its type and the fields it may write.",
-    )
-    validators: tuple[str, ...] = Field(
-        min_length=1,
-        description="The validator functions turn_end runs on the unit's reports, in order, by name.",
     )
     tool_sets: tuple[str, ...] = Field(
         description="The harness tool sets the unit declares, by name (report and channel tools come with every unit).",

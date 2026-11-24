@@ -161,8 +161,71 @@ def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     return {"rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
 
 
+#: The job the reviewer asks its child in :func:`job` (row RC2), as the ``ask`` tool lays it out.
+JOB = "# question\nWhat band ratio does the product give?\n# wanted\nThe ratio, a number with its receipt.\n"
+
+
+def job_name(leg: int = 1, n: int = 3) -> str:
+    """The job the reviewer's ``ask`` on its ``n``-th call of leg ``leg`` sends (row RC2)."""
+    return f"reviewer/L{leg}revc{n}_0"
+
+
+def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row RC2: the reviewer spawns an analyst worker, which files; it asks that child a job (killed
+    once the job is recorded, the ask in flight); the child answers with a toolkit result (killed
+    mid answer turn, then once its answer is in the reviewer's inbox, before the delivery's line); the
+    reviewer, waiting each time, cites the answer's receipt in its report to the human."""
+    from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
+
+    child, source = child_name(1), "analyst_worker-1"
+    if leg == 1:
+        return {"rev": [("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
+                        ("wait_for_reply", {"timeout_s": 300}), ("ask", {"to": child, "brief": JOB})],
+                "w0": [_write("worker"), END]}
+    if leg == 2:
+        return {"rev": [("wait_for_reply", {"timeout_s": 300})],
+                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)})]}
+    if leg == 3:
+        return {"rev": [("wait_for_reply", {"timeout_s": 300})],
+                "w0": [lambda sent: ("write_report", {"content": (
+                    "# status\nsucceeded\n# answer\nThe band ratio is "
+                    f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")}), END]}
+    return {"rev": [("wait_for_reply", {"timeout_s": 300}),
+                    lambda sent: ("write_report", {"content": report_content(
+                        "reviewer", assign_to="human",
+                        claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
+                    END],
+            "human": ["done"]}
+
+
+def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row RC2 review 3: the reviewer assigns the librarian (a starting unit), which files; in its next
+    turn the reviewer's message resumes the librarian's kept turn, and it asks the librarian a job, which
+    waits behind that resume; the run dies once the job is recorded. The resumed run goes on with the
+    stopped resume first, then answers the job (re-issued to the starting unit) in a turn of its own."""
+    from tests.invariants.drivers import handles_shown, report_content
+
+    async def ask_after_the_resume_began(sent: Any) -> Any:
+        await asyncio.sleep(1.0)
+        return ("ask", {"to": "librarian_io", "brief": JOB})
+
+    if leg == 1:
+        return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
+                        ("message", {"to": "librarian_io", "text": "Which band does the paper favour?"}),
+                        ask_after_the_resume_began],
+                "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
+                        lambda sent: ("write_report", {"content": report_content(
+                            "librarian", support=handles_shown(sent, "lib", "p")[-1:])}), END, hold]}
+    return {"lib": [END, ("write_report", {"content": "# status\nsucceeded\n# answer\nThe paper names no ratio.\n"}),
+                    END],
+            "rev": [("wait_for_reply", {"timeout_s": 300}), ("wait_for_reply", {"timeout_s": 300}),
+                    _write("reviewer", assign_to="human"), END],
+            "human": ["done"]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
-    "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept}
+    "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
+    "job_queued": job_queued}
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────

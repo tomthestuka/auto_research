@@ -387,12 +387,14 @@ CLAUSES: dict[str, str] = {
     "render_refused": "not a figure",
     "brief_handle": "is not a receipt of this run",
 }
-#: The check's own refusal sites (``problems.append`` / ``return [``), and each helper it extends its
-#: problems with, with the clauses that helper adds. A new site or a new helper fails the test below.
+#: The class's own jobs' refusal sites (``report_written``, ``reviewer_rules``), and each other job it
+#: runs (``orchestration.yaml`` ``report_jobs``, row RC0), with the clauses that job adds. A new site
+#: or a new job fails the test below.
 OWN_CLAUSES = ("no_report", "empty_rationale", "no_assignee", "empty_follow_up", "cap_spent", "human_missing_parts")
 EXTENDED = {
-    "checked.problems": ("cites_published_report", "ungrounded_number", "uncited_input"),
-    "render": ("render_refused",),
+    "citations_resolve": (),
+    "citations_evidence": ("cites_published_report", "ungrounded_number", "uncited_input"),
+    "reviewer_render": ("render_refused",),
 }
 #: The clause of the briefs' check the reviewer's chain runs after it (``turn_brief_problems`` over
 #: its follow_up brief).
@@ -435,9 +437,13 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
     # or a new helper must add one.
     import re
 
-    source = inspect.getsource(reviewer_tools.reviewer_turn_problems)
-    assert source.count("problems.append(") + source.count("return [\n") == len(OWN_CLAUSES), (
-        "a turn_end clause was added: give it a trigger here")
-    extended = set(re.findall(r"problems\.extend\(([\w.]+)", source))
-    assert extended == set(EXTENDED), f"reviewer_turn_problems extends with {sorted(extended)}: name each in EXTENDED"
+    from auto_research.agents.report_jobs import _jobs
+    from auto_research.config_paths import load_orchestration_config
+
+    names = load_orchestration_config()["report_jobs"]["reviewer_report"]
+    assert set(names) == {"report_written", "reviewer_rules", *EXTENDED}, (
+        f"the reviewer's class runs {names}: name each one's clauses")
+    source = "".join(inspect.getsource(_jobs()[n].check) for n in ("report_written", "reviewer_rules"))
+    assert (source.count("problems.append(") + source.count("return [\n")
+            + source.count("return [NO_REPORT]")) == len(OWN_CLAUSES), "a turn_end clause was added: give it a trigger here"
     assert set(CLAUSES) == set(OWN_CLAUSES) | {c for cs in EXTENDED.values() for c in cs} | set(BRIEF_CLAUSES)

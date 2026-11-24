@@ -32,6 +32,20 @@ then cancels and awaits each child in the run's order (``Run.teardown_order``: d
 instance's descendants end, processes included, before it; it runs before the run task is cancelled at
 a stop (``RunControl.add_stop_step``) and first in every teardown of the run.
 
+**Jobs** (row RC2; CLAUDE.md §9.7): every unit the registry starts or wires gets its :class:`AskRight`,
+with which the quick channel declares ``ask``. An ask by ``requester`` of unit ``to`` on a brief, by its
+call ``call`` (:meth:`Spawner.ask`): the rules (the door open; ``to`` a unit the asker's directory
+lists, never itself, the human or the coder; no cycle of waits: an ask whose edge would close a cycle
+of open jobs and working children is refused, ``job.refused``); the brief parsed as a job's document and
+judged by the ``job`` class's jobs (its write and ``turn_end`` stages at once: the ask is its
+consumption milestone); the job ``<requester>/<call>`` recorded (``job.task``, its brief minted as the
+receiver's input receipt); its own task runs ``Unit.run_job`` keyed ``job/<id>`` (after the receiver's
+current turn); the filed answer and the receipts it cites, or its recorded failure, reach the asker's
+inbox (kind ``answer``, id ``answer/<id>``, ``job.answer``, the commit point) and wake it; shown the
+answer, the asker may cite what it cites. An answer turn that spends its caps is that job's failure
+(user ruling Q1, 2026-11-24: :data:`OUT_OF_TURNS`), the run goes on; an account-wide failure is the
+run's incident. A resumed run re-issues every open job by its key (:meth:`resume_children`).
+
 Imports: nothing of ``auto_research.graph`` or ``auto_research.consensus``; the heavier modules where
 they are used.
 """
@@ -53,6 +67,16 @@ from auto_research.units.run import Run, SpawnRefused
 #: The key of a child's one task, its brief (R1: ``spawn.task``'s ``key``; the report's inbox id
 #: ``report/<child>/<key>``).
 BRIEF_KEY = "brief"
+
+#: The asker's inbox text when the asked unit's answer turn spent its caps and grace (user ruling Q1,
+#: 2026-11-24), word for word, ``{unit}`` its instance name.
+OUT_OF_TURNS = ("{unit} cannot answer this question within current round, out of turns. you may ask another "
+                "peer, spawn a subagent on this, or wait for next round.")
+#: A job's ledger lines (team ``run``): ``job.refused`` and ``job.task`` (actor the asker), ``job.answer``
+#: (actor the asked unit; the delivery's commit point).
+JOB_REFUSED = "job.refused"
+JOB_TASK = "job.task"
+JOB_ANSWER = "job.answer"
 
 #: How long a teardown waits for one child to close (its REPL, shell and session included).
 CLOSE_WAIT_S = 30.0
@@ -94,6 +118,52 @@ class Child:
     deliveries: int = 0
     #: A restored child's start (:meth:`Spawner.resume_children`), set when its turn goes on.
     go: asyncio.Event | None = field(default=None, repr=False)
+
+
+@dataclass
+class Job:
+    """One job a unit asked another (row RC2): its id ``<requester>/<call>``, who asked and who answers,
+    the brief's input receipt, its state (``open``, ``answered``, ``failed``, ``stopped``) and its task."""
+
+    id: str
+    requester: str
+    receiver: str
+    task_receipt: str | None = None
+    status: str = "open"
+    task: asyncio.Task | None = field(default=None, repr=False)
+
+    @property
+    def key(self) -> str:
+        """The receiver's keyed turn (``Unit.run_job``); the inbox id is ``answer/<id>``."""
+        return f"job/{self.id}"
+
+
+@dataclass(frozen=True)
+class AskRight:
+    """A unit's right to ask another unit of the run a job (row RC2), as its quick channel holds it:
+    :meth:`ask`, the units it may ask (:meth:`peers`) and its open jobs (:meth:`open`, :meth:`waiting`,
+    :meth:`table`)."""
+
+    spawner: "Spawner"
+    instance: str
+
+    async def ask(self, to: str, brief: str, *, call: str, peers: Any = ()) -> ToolOutcome:
+        return await self.spawner.ask(self.instance, to, brief, call=call, peers=peers)
+
+    def peers(self, directory: Any) -> list[str]:
+        """The units of ``directory`` (the asker's channel directory) it may ask: every unit but itself."""
+        return [p for p in directory if p != self.instance and p in self.spawner.units]
+
+    def open(self) -> list[Job]:
+        return [j for j in self.spawner.jobs.values() if j.requester == self.instance and j.status == "open"]
+
+    def waiting(self) -> list[str]:
+        """The units answering its open jobs."""
+        return list(dict.fromkeys(j.receiver for j in self.open()))
+
+    def table(self) -> str:
+        return "Your open jobs:\n" + "\n".join(
+            f"- job {j.id} — asked of {j.receiver}; its answer arrives in your inbox." for j in self.open())
 
 
 @dataclass(frozen=True)
@@ -140,6 +210,10 @@ class Spawner:
         self.children: dict[str, Child] = {}
         self.closed = False
         self._sources: set[str] = set()
+        #: Every unit the registry started or wired, by instance (what a job may be asked of), and the
+        #: run's jobs by id (row RC2).
+        self.units: dict[str, Any] = {}
+        self.jobs: dict[str, Job] = {}
 
     # -- the run's starting units ---------------------------------------------------------------
 
@@ -154,6 +228,12 @@ class Spawner:
         self.run.start(unit.definition, instance=instance)
         self._sources.add(unit.source)
         self._grant(unit, instance)
+        self._admit(unit, instance)
+
+    def _admit(self, unit: Any, instance: str) -> None:
+        """``unit`` may be asked a job and may ask one (row RC2)."""
+        self.units[instance] = unit
+        unit.ask_right = AskRight(self, instance)
 
     def _grant(self, unit: Any, instance: str) -> None:
         grant = unit.definition.grant
@@ -298,6 +378,7 @@ class Spawner:
         child.unit = unit
         await wire_unit(unit, child.instance, context)
         self._grant(unit, child.instance)
+        self._admit(unit, child.instance)
         opener = getattr(context.monitor, "open_instance", None)
         if opener is not None:
             await opener(child.instance, definition=definition.name, parent=child.parent, call=call)
@@ -403,6 +484,205 @@ class Spawner:
         if router is not None and hasattr(router, "wake"):
             router.wake(child.parent, [(child.instance, "report")])
 
+    # -- a job to an existing unit (row RC2) ------------------------------------------------------
+
+    async def ask(self, requester: str, to: str, brief: str, *, call: str, peers: Any = ()) -> ToolOutcome:
+        """Ask unit ``to`` a job on ``brief`` for ``requester`` (module docstring): the job's id at once,
+        or why it was not sent. ``peers`` is the asker's channel directory."""
+        from auto_research.hitl.router import HUMAN
+
+        segment = self._job_segment(requester, call)
+        refusal: tuple[str, str] | None = None
+        if self.closed:
+            refusal = ("stopping", "the run is ending, so no job is sent")
+        elif to == requester:
+            refusal = ("self", "answer it yourself with your own tools")
+        elif to == HUMAN:
+            refusal = ("human", 'the human answers by message: message(to="human") reaches them')
+        elif to == "coder":
+            refusal = ("coder", 'the coder is reached with message(to="coder") inside your authoring turn')
+        elif to not in self.units or to not in peers:
+            units = ", ".join(p for p in peers if p in self.units and p != requester) or "none"
+            refusal = ("unknown", f"{to or '(no unit)'} is not a unit you can ask; the units you can ask: {units}")
+        elif self._waits_on(to, requester):
+            refusal = ("cycle", f"{to} waits on your work, so it cannot answer before you do; message(to=\"{to}\") "
+                                "reaches it with a question, or answer from what you have")
+        if refusal is not None:
+            return await self._refuse_job(requester, to, segment, refusal[0], refusal[1])
+        document, task_problems = await self._judge_job(requester, brief)
+        if task_problems:
+            return await self._refuse_job(requester, to, segment, "brief", task_problems,
+                                          head="ask was not sent: fix the job brief and call ask again.\n")
+        receiver = self.units[to]
+        job = Job(id=f"{requester}/{segment}", requester=requester, receiver=to,
+                  task_receipt=receiver.mint_brief(document))
+        self.jobs[job.id] = job
+        await self._record(JOB_TASK, level=3, actor=requester, summary=f"{requester} asked {to} job {job.id}",
+                           data={"job": job.id, "from": requester, "to": to, "call": segment, "key": job.key,
+                                 "task_receipt": job.task_receipt,
+                                 "sha256": hashlib.sha256(document.encode("utf-8")).hexdigest()})
+        self._start_job(job, document)
+        return ToolOutcome(text=(
+            f"Asked {to}: job {job.id}. {to} answers it in a turn of its own, after the turn it is in; the "
+            "answer arrives in your inbox with the receipts it cites, which you may then cite. Call "
+            "wait_for_reply when you need it before going on."))
+
+    def _job_segment(self, requester: str, call: str) -> str:
+        base = call_segment(call)
+        segment, n = base, 1
+        while f"{requester}/{segment}" in self.jobs:
+            n += 1
+            segment = f"{base}-{n}"
+        return segment
+
+    def _in_turn(self, instance: str) -> bool:
+        """Whether ``instance`` holds its turn lock now (a fresh turn, a resume, an answer turn): only a
+        unit in a turn can wait on another; one whose turn ended takes a job at once."""
+        held = getattr(self.units.get(instance), "__dict__", {}).get("_turn_lock")
+        return held is not None and held[1].locked()
+
+    def _waits_on(self, start: str, target: str) -> bool:
+        """Whether ``start`` waits on ``target`` through the run's waits, followed edge by edge; an edge
+        X → Y counts while X is in a turn (:meth:`_in_turn`): an open job (asker → asked), a working
+        child (parent → child), and a seat X's message resumed whose resume X waits for
+        (``RunControl.resumed_by``: X's ``turn_end`` is held until it ends)."""
+        edges: dict[str, set[str]] = {}
+        for job in self.jobs.values():
+            if job.status == "open":
+                edges.setdefault(job.requester, set()).add(job.receiver)
+        for child in self.children.values():
+            if child.status in ("starting", "working"):
+                edges.setdefault(child.parent, set()).add(child.instance)
+        control = getattr(self.context, "run_control", None)
+        if control is not None:
+            for name in self.units:
+                edges.setdefault(name, set()).update(control.resumed_by(name))
+        edges = {x: ys for x, ys in edges.items() if self._in_turn(x)}
+        seen, stack = set(), [start]
+        while stack:
+            node = stack.pop()
+            if node == target:
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(edges.get(node, ()))
+        return False
+
+    async def _judge_job(self, requester: str, brief: str) -> tuple[str, str]:
+        """The brief as a job's document and, when it cannot be sent, the refusal's lines: its blocks
+        parsed (``agents.report_edit.JOB_BLOCKS``), then the ``job`` class's jobs, both stages."""
+        from types import SimpleNamespace
+
+        from pydantic import ValidationError
+
+        from auto_research.agents.react import JOB_BRIEF_ID, BriefReport
+        from auto_research.agents.report_edit import JOB_BLOCKS, parse
+        from auto_research.agents.report_jobs import JOB_CLASS, class_jobs
+        from auto_research.guard.jobs import Problem, UnitTurn, arun, grouped, run
+        from auto_research.schemas import JobBrief
+
+        values, texts = parse(brief, JOB_BLOCKS)
+        for block in JOB_BLOCKS[:2]:
+            if not texts and not str(values.get(block.field) or "").strip():
+                texts.append(f"# {block.name} is empty: write {block.hint}.")
+        report = None
+        if not texts:
+            try:
+                report = BriefReport(id=JOB_BRIEF_ID, value=JobBrief.model_validate(values))
+            except ValidationError as exc:
+                from auto_research.agents.react import brief_validation_problems
+
+                texts.extend(brief_validation_problems(exc, JOB_BLOCKS))
+        problems = [Problem(JOB_CLASS, "parse", t) for t in texts]
+        if report is not None:
+            unit = self.units.get(requester)
+            turn = UnitTurn(report=SimpleNamespace(receipts=getattr(unit, "receipts", None), viewable=None),
+                            records=getattr(unit, "store_records", None))
+            reports = [(JOB_CLASS, report, class_jobs(JOB_CLASS))]
+            problems = run(reports, "write", turn) + await arun(reports, "turn_end", turn)
+        if problems:
+            return "", "\n".join(grouped(problems))
+        return report.document(), ""
+
+    async def _refuse_job(self, requester: str, to: str, segment: str, rule: str, error: str, *,
+                          head: str = "ask was not sent: ") -> ToolOutcome:
+        await self._record(JOB_REFUSED, level=2, actor=requester,
+                           summary=f"{requester}'s ask of {to or '(no unit)'} refused ({rule})",
+                           data={"from": requester, "to": to, "call": segment, "rule": rule, "error": error})
+        return ToolOutcome(text=f"{head}{error}" + ("" if head.endswith("\n") else "."), is_error=True)
+
+    def _start_job(self, job: Job, brief: str) -> None:
+        job.task = asyncio.create_task(self._job_life(job, brief))
+        control = self.context.run_control if self.context is not None else None
+        if control is not None:
+            control.register_background(job.task)  # a net under every teardown; `close` orders it
+
+    async def _job_life(self, job: Job, brief: str) -> None:
+        """The job's task: the asked unit's answer turn (``Unit.run_job``, keyed), then the delivery."""
+        from auto_research.harness.loop import UnitTurnFailed
+
+        try:
+            report = await self.units[job.receiver].run_job(brief, sender=job.requester, job=job.id, key=job.key)
+        except asyncio.CancelledError:
+            if job.status == "open":
+                job.status = "stopped"
+            raise
+        except Exception as exc:  # noqa: BLE001 — the answer turn's failure is the asker's news
+            from auto_research.units.runtime import TurnNotResumable
+
+            if isinstance(exc, TurnNotResumable) or (isinstance(exc, UnitTurnFailed) and exc.account_wide):
+                # A run incident (user ruling 2026-11-23), never this job's outcome: the run stops, and a
+                # shell resume re-issues the job.
+                job.status = "stopped"
+                control = self.context.run_control
+                if control is not None:
+                    control.fail(exc)
+                return
+            job.status = "failed"
+            await self._answer(job, None, exc)
+        else:
+            job.status = "answered"
+            await self._answer(job, report, None)
+
+    async def _answer(self, job: Job, report: Any, failure: BaseException | None) -> None:
+        """The answer and the receipts it cites, or why none came, into the asker's inbox (kind
+        ``answer``, id ``answer/<job>``, dropped when the run recorded it already), ``job.answer``, the
+        asker woken."""
+        from auto_research.harness.loop import ReactBudgetExhausted, safe_str
+
+        unit = self.units.get(job.receiver)
+        store = getattr(unit, "receipts", None)
+        handles: list[str] = []
+        if report is not None:
+            try:
+                from auto_research.agents.roles import _for_reader, cited_receipts
+
+                handles = [h for h in cited_receipts(report, store=store, own_source=getattr(unit, "source", None))
+                           if store is None or store.get(h) is not None]
+                text = (f"{job.receiver} filed its answer (status {report.status}):\n"
+                        + json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1))
+            except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
+                report, failure, handles = None, exc, []
+        if report is None:
+            if isinstance(failure, ReactBudgetExhausted):
+                text = OUT_OF_TURNS.format(unit=job.receiver)
+            else:
+                text = (f"{job.receiver} ended without an answer ({type(failure).__name__}: "
+                        f"{safe_str(failure)[:300]}). Weigh its answer as missing: ask another unit, or "
+                        "answer from what you have.")
+        msg_id = f"answer/{job.id}"
+        control = self.context.run_control
+        if control is not None:
+            control.add_steer(job.requester, text, sender=job.receiver, kind="answer", handles=tuple(handles),
+                              msg_id=msg_id)
+        await self._record(JOB_ANSWER, level=3, actor=job.receiver,
+                           summary=f"{job.receiver} {'answered' if report is not None else 'failed'} job {job.id}",
+                           data={"job": job.id, "to": job.requester, "msg_id": msg_id, "filed": report is not None,
+                                 "handles": handles, **({"error": repr(failure)} if failure is not None else {})})
+        router = self.context.router
+        if router is not None and hasattr(router, "wake"):
+            router.wake(job.requester, [(job.receiver, "answer")])
+
     # -- a resumed run (step 5 R2g; R1 §2 steps 3, 4 and 8) ---------------------------------------
 
     async def restore(self, rows: Any) -> list[str]:
@@ -480,7 +760,25 @@ class Spawner:
             if failure is not None:
                 raise RuntimeError(f"{name} could not be wired again on the resume: {failure!r}") from failure
             restored.append(name)
+        self._restore_jobs(rows)
         return restored
+
+    def _restore_jobs(self, rows: Any) -> None:
+        """The run's jobs from their lines (row RC2): each ``job.task`` a job, open until its
+        ``job.answer`` (the delivery's commit point) closed it."""
+        answered: dict[str, bool] = {}
+        for row in rows:
+            data = row.get("data") or {}
+            if row.get("event") == JOB_ANSWER:
+                answered[str(data.get("job"))] = bool(data.get("filed"))
+        for row in rows:
+            data = row.get("data") or {}
+            if row.get("event") != JOB_TASK:
+                continue
+            job_id = str(data.get("job"))
+            status = "open" if job_id not in answered else "answered" if answered[job_id] else "failed"
+            self.jobs[job_id] = Job(id=job_id, requester=str(data.get("from")), receiver=str(data.get("to")),
+                                    task_receipt=data.get("task_receipt"), status=status)
 
     async def resume_children(self) -> None:
         """Start what the restored children left unfinished (R1 §2 step 8; the resume sequence calls it
@@ -495,6 +793,20 @@ class Spawner:
                     "the run stopped while it was being started, before it was handed its brief"))
             elif child.go is not None:
                 child.go.set()
+        for job in list(self.jobs.values()):
+            if job.status != "open" or job.task is not None:
+                continue
+            # Re-issued under its key (row RC2): the asked unit's own record answers a turn that ended,
+            # or its turn goes on in its own id; the answer reaches the asker once (its inbox id).
+            try:
+                if job.receiver not in self.units:
+                    raise RuntimeError(f"{job.receiver} is not a unit of the resumed run")
+                brief = self._brief_of({"task_receipt": job.task_receipt, "instance": job.id})
+            except Exception as exc:  # noqa: BLE001 — its asker is told; nobody is left waiting
+                job.status = "failed"
+                await self._answer(job, None, exc)
+                continue
+            self._start_job(job, brief)
 
     async def _restored_life(self, child: Child, seat: Any, task: Mapping[str, Any],
                              ready: asyncio.Future, go: asyncio.Event) -> None:
@@ -549,8 +861,18 @@ class Spawner:
     async def close(self) -> None:
         """Shut the spawn door, then cancel and await each child leaf to root (``Run.teardown_order``),
         each closing its processes in its own task before its parent's turn and processes end.
-        Idempotent; each child's wait is bounded (:data:`CLOSE_WAIT_S`, a timeout recorded)."""
+        Idempotent; each child's wait is bounded (:data:`CLOSE_WAIT_S`, a timeout recorded). Every open
+        job is cancelled first (row RC2): a cancelled answer writes no ``job.answer``, so a resume
+        re-issues it."""
         self.closed = True
+        jobs = [j.task for j in self.jobs.values() if j.task is not None and not j.task.done()]
+        for task in jobs:
+            task.cancel()
+        if jobs:
+            await asyncio.wait(jobs, timeout=CLOSE_WAIT_S)
+        for job in self.jobs.values():
+            if job.status == "open":
+                job.status = "stopped"  # cancelled, even before its task first ran
         for name in self.run.teardown_order():
             child = self.children.get(name)
             task = child.task if child is not None else None
@@ -577,4 +899,5 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["BRIEF_KEY", "Child", "SpawnRight", "Spawner", "call_segment"]
+__all__ = ["AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
+           "SpawnRight", "Spawner", "call_segment"]

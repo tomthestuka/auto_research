@@ -80,12 +80,29 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   - the unit's validator (`turn_end` is declared only with one);
   - its warnings;
   - its lock.
-  `surface_of` builds the surface of today's three report-writing providers; a unit's validator
-  chain (its definition's, step 1 C2: `units.unit.Unit.validate`) is passed in and replaces the
-  provider kind's. The flags are the loop caller's: a unit's come from its definition
+  `surface_of` builds the surface of today's three report-writing providers (a job's answer workspace,
+  row RC2, before any of them); a unit's validator
+  (`units.unit.Unit.validate`: every report of the turn through its class's jobs, row RC0) is passed
+  in and replaces the provider kind's, which runs the same pipeline for the provider's own class (the
+  worker's workspace class, `literature_report`, or a read-only provider's `turn_end_validator`
+  followed by every open brief's jobs). The flags are the loop caller's: a unit's come from its definition
   (`Unit.free_tools`, `turn_end` terminal). One
   view reads `provider.tool_definitions()` and the surface once (a `ToolSet.live` part; each
   report-tool call reads the surface again).
+- **Report validation as a CI-style pipeline (`jobs.py`, row RC0; user ruling 2026-11-23).** A report
+  class (a result report kind, a brief kind, the co-lead's verdict) runs an ordered list of named jobs,
+  each listed under one of `parse`, `resolve`, `evidence`, `route`, `render` and run at one stage (a
+  write, or `turn_end`). The classes' job lists are configuration (`orchestration.yaml`
+  `report_jobs`, frozen for the run, ruling 3); the checks are named in `agents.report_jobs`.
+  `jobs.run` holds two rules for every class: a report's `parse` problem stops that report's later
+  jobs, and `render` jobs run only once every other job of every report of the turn is clean. A
+  refusal lists each problem under `<report> · <job>:` (`grouped`; `result`, or `brief <id>`), the
+  report's own words unchanged; `turn_end`'s header and footer are as before. A write runs the
+  class's write-stage jobs on the parsed draft (the editor's own parse first) and, once accepted,
+  notes its `resolve` and `evidence` jobs at `turn_end` ("turn_end will refuse until these are
+  fixed:"). `UnitTurn` (what a turn's jobs read, moved here from `units.unit`) carries `records`, the
+  unit's view of the store's records, and a per-run `memo` (the citation pass is computed once for its
+  two jobs).
 - **Fail closed.** A `turn_end` that runs while its unit holds no validator (a model call's snapshot
   outliving the role's validator) is refused with `TURN_END_UNAVAILABLE` and keeps the turn open; it
   never accepts unvalidated. A report tool runs only through the report surface, so a provider with
@@ -115,7 +132,13 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   brief)` last, from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
   is `<parent>/<call id>`), answered at once with the child's address or the refusal as an error;
   `list_peers` adds the children table (`SpawnRight.table()`), and `wait_for_reply` counts working
-  children as outstanding. `_parent_of(seat)` reads a spawned instance's parent pointer
+  children as outstanding. **Ask (row RC2):** a seat holding an ask right (`Seat.ask`, the run's
+  `units.spawn.AskRight`, every unit of a run) declares `ask(to, brief)` after `spawn`, its `to` the units
+  its directory lists but itself; `ChannelGuard` runs it with the call's id (a job is `<asker>/<call id>`),
+  answered at once with the job's id or the refusal as an error; `list_peers` adds the open jobs, and
+  `wait_for_reply` counts the units answering them as outstanding; `ParentNotice` stays silent for a
+  `job` turn (the registry tells the asker); an `ask` the run stopped during is answered from the ledger
+  (`_interrupted_ask`: the job its call sent, or none). `_parent_of(seat)` reads a spawned instance's parent pointer
   (`Unit.parent_instance`) before the role map, for `ParentNotice` and `SeatRouter._resume`.
   The channel reaches the seat and its coder only through `Seat` and `CoderLink`, built by
   `agents.roles.seat_channel` / `_coder_link`. `Inbox.delivered` records the texts shown
@@ -407,8 +430,9 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 ## Dependencies
 - Internal: `auto_research.harness` (`Hook`, `LoopContext`, `LoopEnd`, `Proceed`, `ToolRun`,
   `Tool`, `ToolOutcome`, `ToolSet`); `auto_research.models` (`ModelResponse`); `agents.react`
-  (`ReportWorkspace`, the report definition builders, the editor's helpers, `worker_report_problems`,
-  `turn_brief_problems`, `report_warnings`, `mint_brief`, the provider classes);
+  (`ReportWorkspace`, the report definition builders, the editor's helpers, `report_warnings`,
+  `mint_brief`, the provider classes); `agents.report_jobs` (`turn_problems`, `write_problems`,
+  `preview_problems`, inside functions); `guard.jobs`;
   `agents.report_edit` (`change`, `reply_lines`, `WRITE_REPORT_TOOL`); `guard.server`
   (`answer_interrupted`, the report tools' answers registered at import, R2b); `agents.librarian_tools`
   (`LibrarianToolProvider`, `_report_tool_defs`); `schemas` (`FigureCitation`).
@@ -430,6 +454,22 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   (`mint_brief`, through `agents.react`'s re-export); tests.
 
 ## Dictionary-level reference
+`guard/jobs.py` (row RC0; imports nothing of ours):
+- `JOB_NAMES` — `("parse", "resolve", "evidence", "route", "render")`, the order a class lists its
+  jobs in and a refusal shows them; `Stage` — `"write"` or `"turn_end"`; `RESULT` — `"result"`.
+- `Job(name, stage, check)` — frozen; `check(turn, report) -> list[str]`; `name` one of `JOB_NAMES`.
+- `Problem(report, job, text)` — a `NamedTuple`: the report (`result` or a brief's id), the job, the text.
+- `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None, records=None,
+  memo={})` — frozen; what a turn's jobs read (re-exported by `units.unit`).
+- `arun(reports, stage, turn) -> list[Problem]` — as `run`, every job run, an `async` check (one doing
+  I/O, off the event loop) awaited; what a unit's `turn_end` runs.
+- `run(reports, stage, turn) -> list[Problem]` — `reports`: `(report id, report, jobs)` in order; an
+  `async` check is passed over (a write's note);
+  clears `turn.memo`; rules 1 (a `parse` problem stops the report's later jobs) and 2 (`render` after
+  every other job of every report is clean).
+- `label(report_id)` — `result`, `answer` or `job` (`NAMED`, row RC2) or `brief <id>`; `grouped(problems) -> list[str]` — the refusal's
+  lines, each `<report> · <job>:` once with `  - <text>` under it (a plain string listed first, unheaded).
+
 `guard/inputs.py` (B23):
 - `Scope(store=None, source=None, cwd=None, records=None, record_versions=None, opener=None)` — frozen;
   the unit a call runs for. `minting` (store and source set); `own_handles()` (the receipts a `$ref`
@@ -567,30 +607,37 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 `guard/report.py`:
 - `REPORT_TOOLS` — `{"edit_report", "write_report", "turn_end"}`.
 - `execute_turn_end(validator, arguments, warnings=None, lock=None, turn=None) -> ToolOutcome` —
-  moved from `agents/react.py`; `turn` given, an acceptance is `turn.accept("turn_end", arguments,
-  lock)` (T1), else `lock()`.
+  moved from `agents/react.py`; the refusal lists `validator()`'s problems grouped (`jobs.grouped`);
+  `turn` given, an acceptance is `turn.accept("turn_end", arguments, lock)` (T1), else `lock()`.
 - `execute_edit_report(workspace, arguments, tool="edit_report") -> ToolOutcome`,
-  `execute_write_report(workspace, arguments)` — the shared editor over a `ReportWorkspace`, moved
-  unchanged; a `report` other than `result` writes or edits that brief (`react._edit_brief`: a brief
+  `execute_write_report(workspace, arguments)` — the shared editor over a `ReportWorkspace`: the
+  document parsed (blocks, status, the model; refused as `result · parse`), then the class's
+  write-stage jobs (`workspace.report_class`; a placed figure line the catalog lacks), refused as
+  "nothing changed" with the groups; accepted, the class's `resolve`/`evidence` jobs at `turn_end`
+  noted as "turn_end will refuse until these are fixed:"; a `report` other than `result` writes or edits that brief (`react._edit_brief`: a brief
   its report kind names, `workspace.brief_ids`, is created by its first write).
 - `lock_turn_reports(workspace, store=None, source=None)` — locks the workspace and every brief, each
   tool brief minted once (`brief.type.receipted`; row BR).
 - `ReportSurface(definitions, edit, validator, warnings=None, lock=None, follows=, precedes=)` — frozen.
   - `definitions() -> (edit_report def, write_report def)`, or `None` (no edit pair).
   - `edit(arguments, tool) -> Awaitable[ToolOutcome]`.
-  - `validator() -> list[str]`, or `None` (no `turn_end`).
+  - `validator() -> list[Problem]` (a plain text is listed unheaded), or `None` (no `turn_end`).
   - `follows`: the provider tools the report tools may sit right after. `precedes`: the provider
     tools that may come after them; `turn_end` sits right after the edit pair.
 - `TURN_END_UNAVAILABLE` — what a `turn_end` running with no validator answers (`is_error`).
-- `Validator` — `Callable[[], list[str]]`, a unit's validator.
-- `surface_of(provider, validator=None) -> ReportSurface | None` — the worker's
-  (`SandboxToolProvider` with a workspace: `validator` or `worker_report_problems`,
+- `Validator` — `Callable[[], list[Problem]]`, a unit's validator.
+- `surface_of(provider, validator=None) -> ReportSurface | None` — a job's answer first (row RC2: a
+  provider with an `answer_workspace`, `_answer_surface`: the shared edit pair over it, `validator` or the
+  `answer` class's jobs, no warnings, locked at `turn_end`, placed as the provider's kind places its report
+  tools; `report_holder(provider)` names that workspace, else `report_workspace`), then the worker's
+  (`SandboxToolProvider` with a workspace: `validator` or its workspace class's jobs,
   `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or the lead's
   (`ReadOnlyToolProvider`: edit pair with a workspace, its report kind's briefs and the tool briefs
   while its cycle authors (`specs`); `turn_end`
-  with `validator`, else with `turn_end_validator` plus `turn_brief_problems`; lock with its
-  receipts and source), the librarian's (`LibrarianToolProvider`'s own editor and lock, `validator`
-  or its `turn_problems`); `None` otherwise.
+  with `validator`, else with `turn_end_validator` plus every open brief's jobs
+  (`_open_brief_problems`); lock with its receipts and source), the librarian's
+  (`LibrarianToolProvider`'s own editor and lock, `validator` or the `literature_report` jobs); `None`
+  otherwise.
 - `compose(provider, *, free=frozenset(), terminal=frozenset(), validator=None, turn=None) -> ToolSet`
   — see Interfaces; `free` and `terminal` name the flagged tools, report tools included, as the
   caller passes them; `turn` is the loop's `TurnState`, where `turn_end` records its acceptance.
@@ -605,11 +652,12 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 `guard/channel.py`:
 - `CHANNEL_NAMES` (= `agents.react.CHANNEL_TOOLS`), `FREE_NAMES` (`wait_for_reply`, `list_peers`),
   `SPAWN` (= `agents.react.SPAWN_TOOL`, declared only with a spawn right, granted by
-  `Unit.granted_tools` with a grant), `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `author_chain`,
+  `Unit.granted_tools` with a grant), `ASK` (= `agents.react.ASK_TOOL`, row RC2, declared with an ask
+  right), `TURN_END`, `RESUME_CLOSED` (`edit_report`, `write_report`, `author_chain`,
   `submit_for_review`, `respond_to_review`; pinned to `agents.react`'s constants by
   `tests/test_guard_channel.py`).
 - `Seat(agent_key, name, router, run_control=None, pending, note_human=None, receipt_source,
-  reply_dir, receipts=None, model_label, model, spawn=None)` — frozen; what the channel needs from its
+  reply_dir, receipts=None, model_label, model, spawn=None, ask=None)` — frozen; what the channel needs from its
   seat: `pending()` the seats it resumed still in their turn, `note_human(direction, text)` its
   exchange with the human (C4), `receipt_source()` / `reply_dir()` / `model()` read at each send.
 - `CoderLink(session, declared, no_session_text)` — frozen; the lead's coder as callables.
@@ -619,7 +667,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `hook`, and the tools' executors `message` (`to="coder"`: the lead's send to its coder, refused
   in a resumed turn or without the coder declared), `list_peers` (names the coder only in the
   lead's own authoring turn, never in a resumed one; with a spawn right, the children table),
-  `view_receipt`, `wait_for_reply`, `spawn(arguments, call_id)`.
+  `view_receipt`, `wait_for_reply`, `spawn(arguments, call_id)`, `ask(arguments, call_id)` (row RC2).
 - `ChannelGuard(channel)` — the `wrap_tool` hook (see Architecture); a resumed turn's `turn_end` it
   answers is recorded with `channel.turn.accept("turn_end", arguments)` (T1).
 - `LINK_CALLS` (`author_chain`, `submit_for_review`, `respond_to_review`); `link_tags(provider) ->
@@ -737,3 +785,21 @@ Compacted 2026-11-21 (D1); detail in git history.
   records `report.saved {target, version: 0, withdrawn: true}` and `report_drafts` drops the target, so a
   resume restores no withdrawn brief; `_interrupted_write` answers a withdrawal; the copies folder drops
   a withdrawn brief's copy; the door's summary says "withdrew".
+- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline): new `jobs.py` (`Job`, `Problem`,
+  `UnitTurn` moved here with `records` and `memo`, `run` with its two rules, `grouped`); `execute_turn_end`
+  and the write refusals list problems under `<report> · <job>:`; the write path runs the class's
+  write-stage jobs after the parse and notes its turn-end `resolve`/`evidence` jobs ("turn_end will
+  refuse until these are fixed:", replacing "Provenance —"); the surfaces' fallback validators run the
+  class pipeline; a read-only surface's `turn_end_validator` is followed by every open brief's jobs.
+- 2026-11-24 — Row RC0 review: `jobs.arun` (every job, an async one awaited) beside `run` (a job doing I/O
+  is passed over: a write's note); `execute_turn_end` awaits a validator that returns an awaitable; the
+  read-only surface's fallback and `_open_brief_problems` are async.
+- 2026-11-24 — Row RC2 (a job to an existing unit): `guard/channel.py` `ASK`, `Seat.ask`, `Channel.ask`, the ask
+  definition after `spawn`, `ChannelGuard` running it with the call id, open jobs in `list_peers` and
+  `wait_for_reply`, `ParentNotice` silent for a `job` turn, `_interrupted_ask` registered with
+  `answer_interrupted`; `guard/report.py` serves a job's answer workspace first (`_answer_surface`, placed as
+  the provider kind places its report tools; `report_holder(provider)` for the saved versions, the restore
+  and the text copies), and lists a write's problems under the class's label (`answer · <job>`);
+  `guard/jobs.py` `NAMED` (`result`, `answer`, `job` named by their id) and `UnitTurn.report_class` (the
+  result report's class when it is not the unit's kind); `guard/exit.py` reads the answer's draft for
+  `unfiled_draft`.

@@ -580,7 +580,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   failure: `agent`, `action`, `cause`, `provider`, `status_code`, `account_wide` (`False`). (The
   lead's `cycle_outcome` is set on the instance by `run_cycle`; the harness knows no cycle.) `ModelCallFailed(*, agent, action, cause, provider="")` —
   `account_wide`: status 401/403 or every key spent. `HarnessFault(*, agent, action, cause,
-  tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`). `ReactBudgetExhausted` — a spent cap and grace window.
+  tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`) and `incident` (its cause a `RunIncident`; `account_wide` reads it, so the run stops). `RunIncident` — a fault of our code that hits every agent of the run (a shared service that did not answer once its own retries were spent; row RC0, user ruling 2026-11-23 two failure scopes): the turn it ends is the run's incident, never the unit's. `ReactBudgetExhausted` — a spent cap and grace window.
 - `harness_answer(run) -> ToolOutcome | None` — the harness's own answer to a call it never runs
   (no such tool, garbled JSON, an undeclared argument, in that order), or `None`; the innermost
   layer (`_execute`) and the channel guard (`guard.channel.ChannelGuard`) both use it.
@@ -685,3 +685,6 @@ the body (fault routing and the cancel rule, compaction).
   call that never returned, `results_end` on a `tools` line) and the runtime's own placed results
   carry their history part: before, an SDK turn's ledger rebuilt with no tool result at all (a step-3
   gap: the kept turn's rebuild, the SDK turn-boundary record, R2d's continuation).
+- 2026-11-23 — Row RC0: `RunIncident`; `HarnessFault.incident` and `account_wide` (a fault whose cause
+  is a `RunIncident`, such as a brief's record check finding the store silent, stops the run as an
+  account-wide failure does; `units.unit.recorded_failure` keeps it from the record).

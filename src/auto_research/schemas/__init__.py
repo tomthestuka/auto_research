@@ -1,6 +1,13 @@
 """Pydantic v2 message schemas: the inter-agent protocol."""
 
-from auto_research.schemas.analysis import AnalysisTask, AnalystReport, ProbeBrief
+from auto_research.schemas.analysis import (
+    AnalysisTask,
+    AnalystReport,
+    AnswerReport,
+    JobBrief,
+    JobInput,
+    ProbeBrief,
+)
 from auto_research.schemas.artifacts import InputFile, PaperAttribution, Receipt, StoreObject
 from auto_research.schemas.base import MessageModel
 from auto_research.schemas.figures import (
@@ -32,7 +39,10 @@ from auto_research.schemas.tools import ToolCallRequest, ToolCallReview, ToolKin
 from auto_research.schemas.toolspec import (
     AnalystToolRequest,
     AuthoringDecision,
+    Dependency,
     ProposedCheck,
+    ToolArgument,
+    ToolReturn,
     ToolSpec,
     ValidationDataset,
 )
@@ -42,7 +52,9 @@ __all__ = [
     "AnalysisTask",
     "AnalystReport",
     "AnalystToolRequest",
+    "AnswerReport",
     "AuthoringDecision",
+    "Dependency",
     "CheckResult",
     "GATE_JOBS",
     "GateJob",
@@ -58,6 +70,8 @@ __all__ = [
     "HumanQueryKind",
     "HumanResponse",
     "InputFile",
+    "JobBrief",
+    "JobInput",
     "MergeFlowResult",
     "MessageModel",
     "PaperAttribution",
@@ -79,6 +93,8 @@ __all__ = [
     "ToolReviewVerdict",
     "ToolSpec",
     "ProposedCheck",
+    "ToolArgument",
+    "ToolReturn",
     "ReachSpec",
     "UnitCaps",
     "UnitDefinition",

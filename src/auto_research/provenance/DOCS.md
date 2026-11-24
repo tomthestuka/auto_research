@@ -68,8 +68,12 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   reason on any kind but a parameter. `tool_values` then gives the tool plain values. The call's
   arguments, which `args_sha256` hashes, keep each reason and reference, so a chosen value and why
   it was chosen sit behind the handle of the call that used it: `<handle>#/$args/<name>` reaches
-  it (`refs.argument_value`), for a later call or a report, and only a typed parameter or a
-  reference is reachable that way (a setting, a path or a default carries no source). This
+  it (`refs.argument_value`). Passed into a later call (a `$ref`, `refs.point`), only a typed
+  parameter or a reference is reachable that way (a setting, a path or a default carries no source;
+  the 2026-11-03 rule). In a report, `{{h#/$args/<name>}}` names what call h was given, any argument
+  kind (user ruling 4, 2026-11-23; `argument_value(given=True)`): a `resolve` reference that describes
+  the call and grounds no result (a flag on the call does not refuse it), rendered labelled as given
+  to call h (the model's `render_values`, the report's LaTeX and HTML). This
   replaced the copy refusal (`RetypeCheck`, 2026-10-26 → 2026-11-03), which compared typed floats
   with what results held: by ruling, a typed number now enters only with its reason, shown in every
   result built on it, and nothing compares its digits. The ledger studies behind the design (three
@@ -181,7 +185,12 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   beside it). Citations are `{{src:r12}}` (a whole receipt), `{{src:r12#/p}}` (a returned value;
   `#/$args/<name>` a value the call was given), `{{src:r12 "…"}}` (a bounded substring of a text
   receipt) and a paper's attribution with its place. A number outside one is refused; the receipts a
-  text cites, its scope and its support suggest the citation to write.
+  text cites, its scope and its support suggest the citation to write. A typed value a call was
+  given (an observation ID, a confidence level, a band edge; no exemption, user ruling 5 = b,
+  2026-11-23) is refused with its `{{h#/$args/<name>}}` citation, found in every receipt the unit
+  may cite (`ScopedLookup.handles()`: its own, the run's inputs, what received reports cite), the
+  text's own citations first; a number under `COPY_MIN_DIGITS` significant digits only in the
+  receipts the text already rests on (row RC4).
 - **Normalisation** applies to both sides of a comparison and never to what is rendered: NFC (not
   NFKC, which turns `10²³` into `1023`); U+2212 before a digit → `-` (sign-preserving); whitespace
   collapses; paper/web additionally rejoin line-end hyphens, expand ligatures, and drop whitespace
@@ -295,7 +304,14 @@ report renderer.
 - `ReceiptStore.ancestors(handle) -> list[Receipt]` — transitive parents.
 - `normalise(text, kind) -> str`; `bounded_find(hay, needle) -> bool`.
 - `parse_bindings(prose, *, own_source) -> list[Binding]` — `self:` resolves to `own_source`.
-- `Binding(start, end, handle, quote)`; `BindingResult(problems, bindings)`, `.cited`.
+- `Binding(start, end, handle, quote)`; `BindingResult(problems, bindings, numbers, jobs)`, `.cited`,
+  `.add(job, problem)`, `.by_job(job)` — each problem tagged with its report-validation job (row
+  RC0, `guard.jobs`): `resolve` (the citation names something readable as written: a handle that is
+  no receipt of the run, worded "which is not a receipt of this run", changed bytes, an unreadable
+  reference, a quote not found, stray markup) or `evidence` (what it names may ground the claim:
+  out of the citable scope, "which is not a receipt you can cite"; navigation; flagged; a paper's
+  locator; a bare or copied quote; the echo of an argument; a number outside a citation).
+  `is_args(pointer)` — a reference into a call's arguments.
 - `sha256_file(path)`.
 - `capture.parse_products(raw) -> (list[DeclaredProduct], notes)` — the one reading of a returned
   `products` list (exactly `PRODUCT_KEYS`, each non-empty text), used by `receipt_call`'s caller
@@ -310,6 +326,21 @@ report renderer.
   `BindingResult.numbers` keyed by text (what a report page shows as each number's source).
 - `bindings.ungrounded_numbers(prose, usable, *, masked)` — the number-grounding loop, used
   by `check_bindings` and the gate.
+- `bindings._Resolved.arguments(handle) -> {"/$args/…": value}` (hint-only) — every number and
+  string inside an argument typed with its reason or passed by reference into a result, for a
+  toolkit result in the unit's scope (anything else is skipped before a read); the arguments' blob
+  read once, a reference to a file, to a call's own `$args` or into a result returned past
+  `_MAX_RETURNED_BYTES` skipped, an unreadable blob holding nothing. `_Resolved.given` (the echo
+  refusal's reading) is unchanged and separate. `bindings._given_as(resolved, token, handles,
+  neighbours)` — up to three `{{h#/$args/…}}` citations for a typed number: a number argument by
+  value (sign counts; `0.51` never `10.51`), a string argument only when it is the token whole
+  (`"01002901"`, never `1002` inside it), a list by its elements; every argument of a call holding
+  the value, the one whose list neighbour is a number typed within 4 characters (`2-8` and a band
+  `[2, 8]`) first; each confirmed by `refs.argument_value` and the citation's own check (usable,
+  unflagged, a toolkit result). Tried after a returned value's reference (`_copies`), before a
+  rounding or a quote. A number of `COPY_MIN_DIGITS`+ significant digits is looked for in the
+  unit's whole scope (`ScopedLookup.handles()`), a shorter one only in the receipts the text rests
+  on (its citations, scope and support): a hint narrows, it never makes a link (main, RC4 review).
 - `refs.REF_KEY = "$ref"`; `refs.is_ref(value)` (exactly one key, a string); `refs.split_ref(text)
   -> (handle, pointer)` (no `#`: the whole value); `refs.refs_in(args) -> list[str]`.
 - `refs.passable(store, handle) -> bool` — a toolkit tool's result (kind `result`, evidence, not
@@ -350,7 +381,8 @@ report renderer.
   reason) | None` (exactly those two keys, a non-empty reason, no reference inside; a JSON string
   of one is read as the REPL would).
 - `refs.ARGS_POINTER = "/$args"`; `refs.point(store, handle, pointer)` (the returned value, or the
-  arguments under `/$args`); `refs.argument_value(store, handle, pointer)`;
+  arguments under `/$args`); `refs.argument_value(store, handle, pointer, *, given=False)` (`given`:
+  a report's reference to what the call was given, any argument as recorded);
   `refs.argument_source(store, handle, pointer) -> str` ("chosen by X: reason", or "passed from
   <the reference at the pointer>", followed through a `$args` chain to its reason);
   `refs.received_arguments(store, handle) -> dict` (a call's arguments as its tool received them:
@@ -420,3 +452,27 @@ Rulings in force:
 - 2026-11-23 — DOC5: the torn-lines note cites the no-fsync ruling.
 - 2026-11-23 — Row BR: a brief's handles are checked by the briefs' validator (`turn_brief_problems`)
   for every brief type; the refusal texts of `capture`/`inputs` name "a tool_request brief".
+- 2026-11-23 — Row RC4: the uncited-number refusal names a typed value's `{{h#/$args/<name>}}`
+  citation when a call the unit may cite was given it (`_Resolved.arguments`, `_given_as`; any
+  digit count, integers and strings included); a setting holds none (`refs.argument_value`).
+- 2026-11-23 — RC4 review: a short number's hint only from the receipts the text rests on; every
+  argument of a call holding the value, the band edge beside a typed neighbour first; the scope scan
+  skips non-toolkit receipts, reads each arguments blob once, skips file and `$args` references and
+  oversized results, confirms a match by `argument_value` (300 receipts: 118 → 40 ms per check);
+  `given` restored as it was (no `OSError` caught).
+- 2026-11-23 — Row RC0: `BindingResult.jobs`/`add`/`by_job` (each problem tagged `resolve` or
+  `evidence`, texts unchanged); a cited handle that is no receipt of the run reads "which is not a
+  receipt of this run" (resolve), apart from one outside the citable scope (evidence, wording kept);
+  `{{h#/$args/<name>}}` reads any argument the call was given (user ruling 4; `argument_value(given=)`,
+  `_Resolved.given`/`arguments` include settings, so a typed setting is offered its `$args`
+  citation), is not refused for a flag on the call, and renders "[given to call h: …]" for a model;
+  a `$ref` into another call still reaches only a chosen or passed value; `referenced_value` reads a
+  `$args` reference without the call's returned value.
+- 2026-11-24 — Row RC0 review: a `{{h#/$args/<name>}}` whose argument was passed in by `$ref` keeps the flag
+  rule (the call or the receipt it was read from flagged: refused under evidence; `_carried`), so a
+  flagged result is not laundered through a later call's arguments; `ARGS_HINT_EVERY_KIND` (True) says
+  whether a refusal's hint offers `$args` for a setting too, kept flippable pending the user's ruling (F2).
+- 2026-11-24 — Review RC5 (wording only): the echo refusal shows the call's argument as a value given
+  to that call (with its reason when one was typed); the uncited-number refusal says a `$args`
+  citation describes the call, a result being the value a tool returned. `_given_as` unchanged
+  (awaits the F2 ruling).

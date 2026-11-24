@@ -178,3 +178,7 @@ Compacted 2026-10-19 (every entry); detail in git history.
   recorded (`Receipt.toolkit`), so a page rendered under another contract keeps the mark; an
   unrecorded (older) receipt by `is_toolkit_producer` as before.
 - 2026-11-22 — Phase 3 step 2 (S2 review): `render.check_table` asks `toolkit_contract.is_toolkit_receipt` (toolkit result at a recorded commit), so the table rule and the evidence rule's toolkit half are one predicate; a commit-less (pre-step-2) receipt backs no table.
+- 2026-11-23 — Row RC0 (ruling 4): a `{{h#/$args/<name>}}` value, any argument kind, renders labelled as
+  given to call h: in the LaTeX the value, then "(given to call [ref])" (`render._value_latex`); on the
+  page its popover opens "Given to call [h]: argument …" and says it describes the call and no result
+  rests on it (`html._value_pop`).

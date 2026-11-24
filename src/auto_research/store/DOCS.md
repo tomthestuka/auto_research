@@ -783,7 +783,9 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
   `catalog.issue_role`/`end_role`/`record_credential`/`revoke_credential`. Used by:
   `preflight.build_default_preflight`; `graph.runtime` (launch step, teardown), `units.wiring` (unit keys;
   `run_control.RunControl.credentials`); `sandbox.runner`/`persistent` (the keys' environment); receipts
-  (`records`, used by `agents.react.SandboxToolProvider` and `units.wiring`), the reconciler (S6), the CI
+  (`records`, used by `agents.react.SandboxToolProvider` and `units.wiring`, and by the `resolve` job
+  `agents.react.brief_records`, row RC0: `StoreRecords.version_problem` per brief record, a store that does not answer
+  raised as `StoreUnreachable`, a run incident), the reconciler (S6), the CI
   pipeline's throwaway store (`ci`, S7: uses `launch`, `keys`, `records`, `reconcile`'s recipe file and
   metadata names, `sandbox.registry.manifest_literal`, `provenance.inputs.declared_kinds`; used by
   `sandbox.gate`). `records` uses `provenance.inputs.NoSuchRecord` and `schemas.artifacts`.
@@ -914,3 +916,5 @@ current behaviour; this list keeps each one-line.
 - 2026-11-22 — Phase 3 step 5 row W1: a unit's keys are issued by `units.wiring.wire_unit`
   (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`).
 - 2026-11-23 — Row BR: `records`' refusal of a store-folder path names "a tool_request brief".
+- 2026-11-24 — Row RC (docs only, RC6): `records.StoreRecords.version_problem` is read by the brief-record job
+  (`agents.react.brief_records`: a brief's `validation_data`, a job's `start_from`); no store code changed.

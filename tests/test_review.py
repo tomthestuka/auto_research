@@ -4,8 +4,8 @@ Three seams, no live LLM/network:
   * ``select_decorrelated_member`` — the trust-boundary routing (author ≠ reviewer provider).
   * ``build_diff_bundle`` — the worktree IO (new file in full, modified file as a diff),
     exercised over a throwaway git repo like ``tests/test_gate.py``.
-  * ``make_review_hook`` — the hook wiring, with an injected co-lead backed by a fake model,
-    so the ReAct review path runs without tools being called and the verdict is mapped.
+  * ``make_review_hook`` — the hook wiring, with an injected co-lead backed by a fake model
+    that files its verdict through the report tools (RC3), and the verdict is mapped.
 """
 
 import asyncio
@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 
 from auto_research.agents.roles import AnalystColeadAgent
-from auto_research.models import ModelResponse
 from auto_research.sandbox.review import (
     build_diff_bundle,
     make_review_hook,
@@ -32,7 +31,8 @@ _PASSING_JOBS = [GateJob(name=job, status="pass") for job in GATE_JOBS]
 
 
 class _FakeModel:
-    """Returns a fixed structured object; records the last messages it saw."""
+    """Files a fixed verdict through the co-lead's report tools (RC3); records the last messages
+    it saw."""
 
     def __init__(self, obj):
         self.obj = obj
@@ -40,8 +40,10 @@ class _FakeModel:
 
     async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
                    images=(), documents=(), cache_prefix=False):
+        from tests.test_colead_verdict_filed import filing
+
         self.messages = messages
-        return ModelResponse(parsed=self.obj)
+        return filing(self.obj)
 
 
 def _handle(provider, name):
@@ -60,6 +62,7 @@ def _spec(**kw):
         target_domain="demo_utils",
         disposition="extend_existing",
         validation_data=[ValidationDataset(store="db", bucket="data", key="k/s/a.dat", version_id="v1")],
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
     )
     base.update(kw)
     return ToolSpec(**base)
@@ -162,7 +165,7 @@ def test_review_hook_maps_verdict_and_carries_diff_and_gate(tmp_path):
 
 def test_review_hook_rejects_injected_colead_sharing_author_provider(tmp_path):
     repo = _make_repo(tmp_path)
-    fake = _FakeModel({"approved": True, "rationale": "ok"})
+    fake = _FakeModel({"approved": True, "rationale": "ok", "commit_summary": "Add my_tool"})
     colead = AnalystColeadAgent(model=fake)
     # Force a provider that matches the author → trust boundary must fail loudly.
     colead.model = SimpleNamespace(config=SimpleNamespace(provider="anthropic"))
@@ -184,7 +187,7 @@ def test_review_hook_allows_a_correlated_colead_only_when_measurement_asks(tmp_p
     reviewer, and no other caller may.
     """
     repo = _make_repo(tmp_path)
-    fake = _FakeModel({"approved": True, "rationale": "ok"})
+    fake = _FakeModel({"approved": True, "rationale": "ok", "commit_summary": "Add my_tool"})
     fake.config = SimpleNamespace(provider="anthropic", model="claude-opus-5")
     colead = AnalystColeadAgent(model=fake)
 
@@ -205,7 +208,7 @@ def test_a_correlated_review_is_recorded_so_the_verdict_stays_readable_as_such(t
         async def record(self, team, event, *, level, summary, actor=None, data=None):
             events.append((event, dict(data or {})))
 
-    fake = _FakeModel({"approved": True, "rationale": "ok"})
+    fake = _FakeModel({"approved": True, "rationale": "ok", "commit_summary": "Add my_tool"})
     fake.config = SimpleNamespace(provider="openai", model="gpt-5.6-sol")
     colead = AnalystColeadAgent(model=fake)
 
@@ -229,7 +232,7 @@ def test_a_decorrelated_review_records_nothing_about_correlation(tmp_path):
         async def record(self, team, event, *, level, summary, actor=None, data=None):
             events.append(event)
 
-    fake = _FakeModel({"approved": True, "rationale": "ok"})
+    fake = _FakeModel({"approved": True, "rationale": "ok", "commit_summary": "Add my_tool"})
     fake.config = SimpleNamespace(provider="openai", model="gpt-5.6-sol")
     colead = AnalystColeadAgent(model=fake)
 

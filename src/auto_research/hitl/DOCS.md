@@ -37,7 +37,9 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   still in its own turn waits for it (`register_resumed`), one that has finished only gets the
   end notice, so two idle seats never wait on each other (board D7). Every resume re-checks the
   seat's inbox when it ends, so a text that arrived as it filed is read by one more resume. A
-  resumed turn that raises `ReactBudgetExhausted` ends the run (ruling D6): `_resume` records
+  resumed turn that raises `ReactBudgetExhausted` ends the run (ruling D6; but the resume of a filed
+  answer to a job, `seat.kept_answer()`, row RC2: that job's failure, ruling Q1, the sender told
+  `OUT_OF_TURNS`, the run goes on): `_resume` records
   `channel.resume.exhausted` (level 1), drains the seat's inbox, clears its kept turn, calls
   `RunControl.fail(exc)` and re-raises (`_start_resume` reads the task's exception, so asyncio has
   nothing to warn about); any other failure stays the sender's news (`channel.resume.error`), and a
@@ -319,3 +321,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   again; an idle seat with a kept turn and a waking text is resumed; a seat in a keyed turn is left.
 - 2026-11-23 — R2h review: `_busy` also holds a seat stopped in a keyed turn its caller has yet to
   re-issue (`Unit.unfinished_turn`), so a wake in the resume's start gap waits for that turn.
+- 2026-11-24 — Row RC2 review 6: `SeatRouter._resume` reads `seat.kept_answer()` before the resume; a
+  resumed turn of a filed answer to a job that spends its caps is that job's failure (ruling Q1, user
+  2026-11-24): no D6 run end, the sender told `units.spawn.OUT_OF_TURNS` with the seat's name.

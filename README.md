@@ -39,11 +39,12 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   routes the graph; librarian and analysis passes are each capped at `max_iterations` per run. The
   human's reply is guidance, never evidence; files the human sends become receipts.
 - **Every role is one unit** (the Minimal Trustable Agent): a definition in `config/units/<name>.yaml`
-  (model role, prompt, report type, validators, tools, caps) running on an agent runtime (our
+  (model role, prompt, report type, tools, caps) running on an agent runtime (our
   harness, or `claude-agent-sdk` / `openai-codex`, chosen by the model member's `harness:`), every
   call into its tools passing one door that holds the MTA rules (the guard), its lifecycle (budgets
   with a grace window, fault containment, compaction) owned by a driver outside the agent. A unit writes one report inside its loop and leaves only through
-  `turn_end`, whose validator checks the schema, the role's conditions and that every number is its
+  `turn_end`, whose validator runs the report's class jobs as a CI-style pipeline (configured per report class in
+  `orchestration.yaml`): the schema, every handle a receipt of the run, the role's conditions, and every number its
   own citation of a receipt. No step composes a report on a model's behalf. A unit may `spawn` another unit from a
   brief (any definition, within the run's scope, at most 20 agents and 5 generations per run); the child's filed
   report returns to its parent's inbox, and the parent may cite what it cites.
@@ -252,7 +253,7 @@ pytest tests/test_live_read_file.py --live \
 | `.env` | API keys, never committed (`cp .env.example .env`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `ADS_DEV_KEY`, `TAVILY_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance); the store's admin secrets; optional LangSmith; the human-channel connector's tokens (Telegram `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`). |
 | `config/models.yaml` | Role → model members (OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba). Defaults: reviewer Claude Fable 5 + GPT-5.6 Sol; analyst lead Claude Opus 5; workers Claude Sonnet 5 + GPT-5.6 Terra; librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex; co-lead GPT-5.6 Sol (another vendor than the coder's, checked at launch); status monitor GPT-5.6 Luna. No model identifier is in code. |
 | `config/model_capabilities.yaml` | What each model takes (images, PDFs), from each vendor's model page; the launch ends with one paid probe per chat member (`member_media`). |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction keys, `tool_search_enabled`, `report_formats`, the human channel, provider retry policy. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction keys, `tool_search_enabled`, `report_formats`, `report_jobs` (each report class's validation jobs, copied from the template), the human channel, provider retry policy. |
 | `config/units/<name>.yaml` | One unit definition per graph role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`): templates. Each seat of a run runs from its own file, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, seeded at launch from its template plus `run_research(seats={instance: {field: value}})`, so one worker can hold another toolkit. |
 | `config/code_gate.yaml` | The CI pipeline's no-fabrication scan lists (hard-fail vs finding tier). |
 | `prompts/` | The only text a runtime model sees as its system prompt; `conventions.md`, then (for a unit on an agent SDK) `runtime_<package>.md`, then the unit's own file. |
@@ -271,9 +272,12 @@ the test-suite speed-up (4a), and the harness, guard and unit with the four role
 recorded commit of a toolkit in the run's contract). Step 3, the membrane, is done (live on both agent SDKs): one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
 the unit on `auto_research`, `claude-agent-sdk` or `openai-codex` (chosen by the model member's
 `harness:`), our compaction on every runtime, several toolkits per run (one per executing unit) and one
-config file per seat. Step 5 is done (its live cells pending): any unit may spawn any unit (kind A), unit wiring lives in `units/`, every
+config file per seat. Step 5 is done (live on all three runtimes): any unit may spawn any unit (kind A), unit wiring lives in `units/`, every
 unit starts its processes at its first turn, and the run's ledger is its checkpoint (LangGraph runs without a
-checkpointer; a run killed mid-turn resumes its units and their children mid-turn). Next: the coding pipeline as a
+checkpointer; a run killed mid-turn resumes its units and their children mid-turn). Row RC, report categories, is
+done (its live cells pending): each report class's validation jobs in `orchestration.yaml`, typed brief blocks, `ask`
+(a job to an existing unit) with its answer report, the co-lead's verdict through its own `turn_end`. Next: value
+boxes and lineage (each cited value shown as measured, chosen, fixed or paper), the coding pipeline as a
 grant (6), topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 

@@ -744,60 +744,9 @@ def test_react_replays_the_received_turn_whole():
     assert replayed.provider_parts[0]["signature"] == "sig"
 
 
-def test_terminal_compose_declares_the_loops_tools():
-    """The structured compose after a ReAct loop declares the SAME tools, and forbids calling.
-
-    The compose replays the loop's trajectory, whose provider items reference those tools. A
-    request that omits the declarations orphans them, which is what killed two live runs — a
-    dangling `Tool reference` on Anthropic (2026-07-29) and `function_call … without its required
-    'reasoning' item` on OpenAI (2026-08-05, run 8c75990e). `tool_choice="none"` keeps the
-    declarations while forbidding another call, so the model must answer.
-    """
-    from pydantic import BaseModel
-
-    class _Out(BaseModel):
-        note: str
-
-    class _Model:
-        def __init__(self):
-            self.calls: list[dict] = []
-            self._n = 0
-
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            self.calls.append({"schema": schema, "tools": tools, "tool_choice": tool_choice})
-            self._n += 1
-            if self._n == 1:
-                return ModelResponse(
-                    tool_calls=[ToolCall(id="c1", name="paid", arguments={})],
-                    provider_parts=[{"type": "reasoning", "id": "rs_1"}],
-                )
-            if schema is not None:
-                return ModelResponse(parsed={"note": "done"})
-            return ModelResponse(content="done")
-
-    model = _Model()
-    agent = ReviewerAgent(model=model, prompt="p")
-    tools = _LoopTools()
-
-    async def run():
-        messages, _, _ = await agent._react(
-            seed_messages=[], tools=tools, action="review", cap=1
-        )
-        return await agent._call_over_messages(messages, _Out, action="review", tools=tools)
-
-    result = asyncio.run(run())
-
-    assert result.note == "done"
-    loop_call, compose_call = model.calls[0], model.calls[-1]
-    assert compose_call["schema"] is _Out
-    assert compose_call["tools"] == loop_call["tools"], "the same declarations the loop used"
-    assert compose_call["tool_choice"] == "none"
-
-
 def test_compose_without_tools_declares_none():
-    """A compose over a trajectory-free conversation (`_call`) still declares nothing — the
-    threading is additive, so payload-only structured calls are unchanged."""
+    """A structured call over a payload (`_call`) declares no tools. No role composes over a loop's
+    trajectory any more (the co-lead files its verdict through turn_end, RC3)."""
     from pydantic import BaseModel
 
     class _Out(BaseModel):
@@ -816,81 +765,6 @@ def test_compose_without_tools_declares_none():
     agent = ReviewerAgent(model=model, prompt="p")
     asyncio.run(agent._call({"q": "x"}, _Out, action="review"))
     assert model.calls[0]["tools"] is None
-
-
-def test_compose_declares_the_tools_the_loop_ACTUALLY_had():
-    """The declared set must match the history at RUNTIME, not just in the source text.
-
-    `test_compose_declares_loop_tools.py` proves both call sites name the same expression. That
-    is not enough when the expression is a **mutable provider**: the lead's `adjudicate` attaches
-    a report workspace (adding `write_report`/`edit_report`) for the loop and detaches it in a
-    `finally`, so `self.tools` names one object whose `tool_definitions()` shrinks in between.
-    Composing after the detach declares a set missing tools the replayed trajectory names — the
-    "Tool reference 'x' not found in available tools" run-killer (2026-07-29).
-    """
-    from pydantic import BaseModel
-
-    class _Out(BaseModel):
-        note: str
-
-    class _MutatingTools:
-        """A provider whose surface shrinks once the workspace is detached."""
-
-        def __init__(self):
-            self.report_workspace = None
-
-        def tool_definitions(self):
-            base = [{"name": "paid", "description": "d",
-                     "input_schema": {"type": "object", "properties": {}}}]
-            if self.report_workspace is not None:
-                base.append({"name": "edit_report", "description": "d",
-                             "input_schema": {"type": "object", "properties": {}}})
-            return base
-
-        async def execute(self, name, arguments):
-            return ToolOutcome(text="ok")
-
-    class _Model:
-        def __init__(self):
-            self.calls: list[dict] = []
-            self._n = 0
-
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            self.calls.append({"tools": [t["name"] for t in (tools or [])], "schema": schema})
-            self._n += 1
-            if self._n == 1:
-                return ModelResponse(
-                    tool_calls=[ToolCall(id="c1", name="edit_report", arguments={})]
-                )
-            if schema is not None:
-                return ModelResponse(parsed={"note": "done"})
-            return ModelResponse(content="done")
-
-    model, tools = _Model(), _MutatingTools()
-    agent = ReviewerAgent(model=model, prompt="p")
-
-    async def run():
-        # Mirror the adjudicate shape: attach → loop → compose → detach.
-        try:
-            tools.report_workspace = object()
-            messages, _, _ = await agent._react(
-                seed_messages=[], tools=tools, action="adjudicate", cap=1
-            )
-            return await agent._call_over_messages(
-                messages, _Out, action="adjudicate", tools=tools
-            )
-        finally:
-            tools.report_workspace = None
-
-    asyncio.run(run())
-
-    loop_call, compose_call = model.calls[0], model.calls[-1]
-    assert "edit_report" in loop_call["tools"]
-    assert "edit_report" in compose_call["tools"], (
-        "the compose dropped a tool the loop had; the replayed trajectory names it"
-    )
-    assert compose_call["tools"] == loop_call["tools"]
 
 
 def test_react_answers_a_garbled_call_instead_of_running_it():

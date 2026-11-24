@@ -154,13 +154,16 @@ def _door_hosting(monkeypatch: pytest.MonkeyPatch, mode: str) -> list[str]:
 
 
 def _capture(run: Any) -> dict:
-    """The B23 capture (``_dump``) and the texts the model read from its tools, in order (the
-    loop's ``tool_result`` lines, or a door hosting's ``model_read`` lines)."""
+    """The B23 capture (``_dump``) and the texts the units' models read from their tools, in order
+    (the loop's ``tool_result`` lines, or a door hosting's ``model_read`` lines). A bare actor (the
+    co-lead) has no door and writes its loop's lines in both hostings, so its lines are left out."""
+    from auto_research.agents.loop_hooks import BARE_ROLES
     from tests.test_guard_tool_wrapper import _Stable
 
     events = [json.loads(line) for line in run.ledger.read_text(encoding="utf-8").splitlines()]
     read = [e for e in events if e.get("event", "").endswith("." + MODEL_READ)] or [
-        e for e in events if e.get("event", "").endswith(".tool_result")]
+        e for e in events if e.get("event", "").endswith(".tool_result")
+        and e.get("actor") not in BARE_ROLES]
     return {**_dump(run), "read": _Stable(run.root)([e["data"]["text"] for e in read])}
 
 

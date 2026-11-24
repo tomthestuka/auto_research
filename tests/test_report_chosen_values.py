@@ -101,6 +101,7 @@ def test_a_chosen_value_on_the_page_says_who_chose_it_and_why(tmp_path, run):
     assert problems == [] and render.html_errors == []
     page = render.html.html_path.read_text()
     assert ">0.990</button>" in page
+    assert "Given to call " in page and "no result rests on it" in page  # labelled as given (user ruling 4)
     # The reason, escaped (model-written text), named with its chooser; the chained one too.
     assert f"chosen by {ME}: {escape(REASON)}" in page and REASON not in page
     assert f"passed from {ME}:r2#/$args/cl, chosen by {ME}: {escape(REASON)}" in page

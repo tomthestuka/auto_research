@@ -214,7 +214,7 @@ def test_the_debate_hands_each_brief_on_its_edge_and_reads_no_report_field():
     from auto_research.agents.react import brief_version
     from auto_research.schemas import AnalystToolRequest
 
-    request = AnalystToolRequest(science_context="c", expected_behavior="b", proposed_tool_name="sum_bands",
+    request = AnalystToolRequest(arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}], science_context="c", expected_behavior="b", proposed_tool_name="sum_bands",
                                  validation_data=[{"store": "db", "bucket": "d", "key": "k/s/a.dat",
                                                    "version_id": "v1"}])
 

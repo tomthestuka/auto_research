@@ -53,18 +53,35 @@ BINDING_CLAUSES = (
 
 
 def _sites(source: str) -> int:
-    return source.count("problems.append(") + source.count("return [\n")
+    return source.count("problems.append(") + source.count("return [\n") + source.count("return [NO_REPORT]")
+
+
+#: The jobs the lead's report class runs at turn_end (``orchestration.yaml`` ``report_jobs``, row RC0),
+#: the shared citation pass's two among them, and its probe brief's.
+LEAD_JOBS = {"report_written", "figure_files", "citations_resolve", "citations_evidence", "lead_rules"}
+CITATION_JOBS = {"citations_resolve", "citations_evidence"}
+PROBE_JOBS = {"brief_handles"}
+
+
+def _turn_end_jobs(report_class: str) -> dict[str, object]:
+    """The turn_end jobs the configuration gives ``report_class``, by name, with their checks."""
+    from auto_research.agents.report_jobs import _jobs
+    from auto_research.config_paths import load_orchestration_config
+
+    jobs = _jobs()
+    return {name: jobs[name].check for name in load_orchestration_config()["report_jobs"][report_class]
+            if jobs[name].stage == "turn_end"}
 
 
 def _refusable_clauses() -> int:
-    """How many distinct problems the lead's ``turn_end`` can raise, read from the validators' source."""
-    from auto_research.agents.react import report_provenance_problems
+    """How many distinct problems the lead's ``turn_end`` can raise, read from its jobs' source."""
     from auto_research.provenance.bindings import check_bindings
     from auto_research.provenance.refs import brief_handle_problems
 
-    return (_sites(inspect.getsource(lead_turn_problems) + inspect.getsource(report_provenance_problems))
+    own = [check for name, check in _turn_end_jobs("lead_report").items() if name not in CITATION_JOBS]
+    return (sum(_sites(inspect.getsource(check)) for check in own)
             + _sites(inspect.getsource(brief_handle_problems))
-            + inspect.getsource(check_bindings).count("result.problems.append("))
+            + inspect.getsource(check_bindings).count("result.add("))
 
 
 @pytest.fixture
@@ -146,7 +163,7 @@ def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
         "session_open": (AnalystReport(summary="s", findings=["f"]), {"session_open": True},
                          "coding session is still open"),
         "figure_missing": (AnalystReport(summary="s", findings=["f"], figures=[gone]), {}, "not a file"),
-        "unresolved": (_finding("PD {{analyst_worker_7:r4}}."), {}, "not a receipt you can cite"),
+        "unresolved": (_finding("PD {{analyst_worker_7:r4}}."), {}, "not a receipt of this run"),
         "flagged_reference": (_finding(f"PD {{{{{h['failed_value']}#/pd_pct}}}} %."), {}, "cannot support a claim"),
         "flagged_quote": (_finding(f'PD {{{{{h["failed_text"]} "PD = 9.9 %"}}}}.'), {}, "cannot support a claim"),
         "unreadable_reference": (_finding(f"PD {{{{{h['returned']}#/pd_percent}}}} %."), {}, "cannot be read"),
@@ -171,10 +188,10 @@ HELPER_CLAUSES = tuple(c for clauses in EXTENDED.values() for c in clauses)
 
 
 def test_every_refusable_clause_has_a_trigger(world):
-    """Exhaustiveness, read from the validators rather than a hand-kept list: a clause site added
-    later, or a helper the lead's check newly extends its problems with, fails here."""
-    extended = set(re.findall(r"problems\.extend\((\w+)\(", inspect.getsource(lead_turn_problems)))
-    assert extended == set(EXTENDED), f"lead_turn_problems extends with {sorted(extended)}: name each in EXTENDED"
+    """Exhaustiveness, read from the configured jobs rather than a hand-kept list: a clause site added
+    later, or a job the lead's class newly runs, fails here."""
+    assert set(_turn_end_jobs("lead_report")) == LEAD_JOBS, "the lead's class runs another job: name its clauses"
+    assert set(_turn_end_jobs("what_to_probe")) == PROBE_JOBS, "the probe brief runs another job: name its clauses"
     assert len(LEAD_CLAUSES) + len(HELPER_CLAUSES) + len(BRIEF_CLAUSES) + len(BINDING_CLAUSES) == _refusable_clauses()
     assert set(_triggers(world)) == set(LEAD_CLAUSES) | set(BRIEF_CLAUSES) | set(BINDING_CLAUSES)
 

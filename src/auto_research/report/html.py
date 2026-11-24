@@ -536,11 +536,13 @@ class _Prose:
         cite = (f'<button type="button" class="cite" popovertarget="{chain}" popovertargetaction="show">'
                 f"[{escape(binding.handle)}]</button>")
         if pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/"):
-            # A value the call was given, not one it returned: who set it and why.
+            # A value the call was given, not one it returned (user ruling 4, 2026-11-23): it
+            # describes the call and grounds no result; who set it and why.
             name = pointer[len(ARGS_POINTER) + 1:]
             store = getattr(self.lookup, "store", self.lookup)
-            where = (f"<p>Argument <code>{escape(name)}</code> of the {escape(tool)} call {cite}, "
-                     f"{escape(argument_source(store, binding.handle, pointer))}.</p>")
+            where = (f"<p>Given to call {cite}: argument <code>{escape(name)}</code> of the {escape(tool)} "
+                     f"call, {escape(argument_source(store, binding.handle, pointer))}. It describes the call; "
+                     "no result rests on it.</p>")
         else:
             where = (f"<p>Field <code>{escape(pointer)}</code> of what {escape(tool)} returned, "
                      f"result {cite}, which shows how it was produced.</p>")

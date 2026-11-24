@@ -36,7 +36,6 @@ from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from auto_research.agents.react import NO_REPORT
 from auto_research.provenance import ReceiptLookup, check_report_fields
 from auto_research.report.html import HtmlResult, render_html
 from auto_research.report.render import CompileResult, RenderResult, compile_report, render_report
@@ -151,41 +150,24 @@ class ReviewerRender:
         return list(self.html.errors) if self.html is not None else []
 
 
-def reviewer_turn_problems(
-    report: ReviewerReport | None,
-    *,
-    lookup: ReceiptLookup,
-    scope: Sequence[str],
-    budgets: Mapping[str, int],
-    render: ReviewerRender | None = None,
-    briefs: Mapping[str, Any] | None = None,
-) -> list[str]:
-    """Everything that stands between the reviewer's report and the end of its turn.
-
-    ``scope`` is every handle the reviewer can read (``ScopedLookup.handles()``); ``budgets`` is
-    how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
-    runs only for a report to the human, and only once every other problem is fixed. ``briefs`` are
-    the turn's briefs by id: an assignment to a team needs its ``follow_up`` brief (whose handles
-    ``turn_brief_problems`` checks).
-    """
-    if report is None:
-        return [
-            NO_REPORT,
-        ]
+def reviewer_rules(turn: Any, report: ReviewerReport) -> list[str]:
+    """Job ``route`` of the reviewer's report: a rationale; an assignee; an assignment to a team
+    carries its ``follow_up`` brief and has a pass left (``turn.budgets``: passes remaining per team
+    the graph caps); a report to the human has every part."""
+    briefs = getattr(turn.report, "briefs", None) or {}
+    budgets = dict(turn.budgets or {})
     problems: list[str] = []
     if not report.rationale.strip():
         problems.append("rationale is empty. State the evidence the decision rests on.")
-
-    to_human = report.assign_to == "human"
     if report.assign_to is None:
         problems.append(
             "assign_to is empty. Set it to 'librarian' (your follow_up brief is the research "
             "questions), 'analysts' (your follow_up brief is the analysis task) or 'human' (the "
             "report is sent to the human to discuss)."
         )
-    elif not to_human:
+    elif report.assign_to != "human":
         team = report.assign_to
-        if "follow_up" not in (briefs or {}):
+        if "follow_up" not in briefs:
             problems.append(
                 f"No follow_up brief is written. It is handed to the {team} verbatim as their task: "
                 "write it with write_report and report set to follow_up, stating the questions to "
@@ -209,16 +191,52 @@ def reviewer_turn_problems(
                     f"This report goes to the human, and {name} is empty. Write it — for an "
                     "incomplete analysis, say what was attempted and what blocked it."
                 )
-
-    page = render is not None and "html" in render.formats
-    checked = check_report_fields(
-        reviewer_claims(report), lookup, own_source=_own_source(lookup), itemised=(), scope=scope,
-        sources=to_human and page,
-    )
-    problems.extend(checked.problems)
-    if to_human and render is not None and not problems:
-        problems.extend(render(report, lookup, scope, checked.numbers if page else None))
     return problems
+
+
+def reviewer_render(turn: Any, report: ReviewerReport) -> list[str]:
+    """Job ``render`` of the reviewer's report: a report to the human is rendered and compiled (its
+    run's formats, ``ReviewerRender``), once every other job of the turn is clean."""
+    from auto_research.agents.react import report_citations
+
+    render = turn.render
+    if report.assign_to != "human" or render is None:
+        return []
+    # The page's numbers from the turn's own citation pass (memoised, run with sources for a page).
+    numbers = report_citations(turn, report).numbers if "html" in render.formats else None
+    return render(report, turn.lookup, reviewer_scope(turn.lookup), numbers)
+
+
+def reviewer_turn_problems(
+    report: ReviewerReport | None,
+    *,
+    lookup: ReceiptLookup,
+    scope: Sequence[str],
+    budgets: Mapping[str, int],
+    render: ReviewerRender | None = None,
+    briefs: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """The reviewer's result report as its ``turn_end`` judges it (its class's jobs), texts.
+
+    ``scope`` is every handle the reviewer can read (``ScopedLookup.handles()``); ``budgets`` is
+    how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
+    runs only for a report to the human, and only once every other problem is fixed. ``briefs`` are
+    the turn's briefs by id: an assignment to a team needs its ``follow_up`` brief (whose own jobs
+    check its handles).
+    """
+    from types import SimpleNamespace
+
+    from auto_research.agents.report_jobs import class_jobs
+    from auto_research.guard.jobs import RESULT, UnitTurn, run
+
+    holder = SimpleNamespace(
+        written_report=report, briefs=dict(briefs or {}),
+        provenance_check=lambda r, sources=False: check_report_fields(
+            reviewer_claims(r), lookup, own_source=_own_source(lookup), itemised=(), scope=scope,
+            sources=sources),
+    )
+    turn = UnitTurn(report=holder, lookup=lookup, budgets=budgets, render=render)
+    return [p.text for p in run([(RESULT, report, class_jobs("reviewer_report"))], "turn_end", turn)]
 
 
 # -- the reviewer's own tools -----------------------------------------------------------------

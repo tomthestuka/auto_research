@@ -34,8 +34,8 @@ document a tool attaches (`ToolOutcome.documents`, e.g. a PDF from `read_paper`)
 result that opened it (`ToolResultPart.documents`, R2), once: one the conversation already carries
 is not attached again. A tool's figures ride its `ToolResultPart` (`figures`), so the adapter renders
 them inline at that turn on every later call; the returned `figures` list feeds the report's figure
-catalog. `AgentRole._call_over_messages` (a structured call over a finished trajectory) serves only
-the co-lead's verdict; a graph role's report is the one it filed through `turn_end`.
+catalog. No role composes a structured answer over its trajectory: a graph role's report and the
+co-lead's verdict are each the one it filed through `turn_end` (`_call_over_messages` deleted, RC3).
 
 Tool surfaces live behind
 the `ToolProvider` protocol in `react.py`: `SandboxToolProvider` (analyst science
@@ -166,8 +166,8 @@ every role: **`write_report{content}`** replaces the whole draft (Write); **`edi
 new_string, replace_all}`** replaces an exact match (Edit: `old_string` occurs once unless
 `replace_all`). A call whose `old_string` is missing or ambiguous, whose result does not parse
 (a duplicate header, text before the first header, a list line before its first `- ` item, a
-figure line that is not a handle, a two-line `# status`, a malformed record line) or does not
-validate, or (analysts) that places a figure the catalog does not hold, is refused with the reason
+figure line that is not a handle, a two-line `# status`, a typed block's line that is not a JSON
+object its model takes) or does not validate, or (analysts) that places a figure the catalog does not hold, is refused with the reason
 and nothing changes. The reply is the changed lines with three lines of context, numbered, plus a
 one-line outline (`report_edit.snippet`, `outline`); a refused call shows the whole document
 (`report_document`), text only (B18; A6: a round's draft starts empty). The stored report stays the Pydantic model, so `turn_end`,
@@ -175,9 +175,25 @@ provenance and the graph read it unchanged; a field left at its model default re
 block (`AnalystReport.summary` defaults to "" for that reason; `turn_end` refuses an empty summary).
 Layout: a list item starts with `- ` and its further lines are indented two spaces; figures are
 `- [source:index]` lines (the reviewer's `- handle`); the librarian's finding carries an indented
-`support: lib:p1, lib:w2` line; a brief's `# validation_data` block holds one
-`- STORE | BUCKET | KEY | VERSION_ID` line per record; the reviewer's sections and tables
-start with `## `. Each tool's description lists the role's blocks with one line of meaning each
+`support: lib:p1, lib:w2` line; the reviewer's sections and tables start with `## `.
+**Typed blocks** (kind `jsonl`, row RC1, 2026-11-23): a block code reads field by field holds one
+JSON object per line, parsed by Python's `json` and validated by the block's Pydantic model
+(`Block.model`) at every write and edit (`report_edit.parse_jsonl`); a refused line is named by
+block, line (its place below the header, blank lines counted), field and an example of what to
+write (`Block.example`), and a field no two lines may share (`Block.unique`, compared stripped) is
+named with the line that holds it first. Strict JSON: NaN, Infinity, a number beyond a float and a
+key written twice in one object are refused. Rendering writes the same lines (`json_line`): a field
+the line never wrote is left out, one written null is kept (an argument's `"default": null` is a
+default of None, apart from no default), through the document, the coder's seed, the co-lead's view
+and a saved version (`schemas.toolspec.TypedItem`). Under `author_chain`'s strict form every item
+key is filled, so a null item value there reads as not written (`_unwritten_nulls`); a default of
+None is written in the brief document. A tool
+brief's typed blocks: `validation_data` (`ValidationDataset`), `proposed_checks` (`ProposedCheck`),
+`arguments` (`ToolArgument`, kind one of the manifest argument kinds), `returns` (`ToolReturn`) and
+`depends_on` (`Dependency`); the worker's `tool_request` uses the same types (`arguments`,
+`returns`, `validation_data`, which may stay empty for the lead to complete from the catalog). It
+replaced the `- STORE | BUCKET | KEY | VERSION_ID` record line and the `- kind: description` check
+item, which read prose holding three `|` as a record. Each tool's description lists the role's blocks with one line of meaning each
 (`report_edit.layout`), then the role's own text (`_ANALYST_EVIDENCE` and the figure rule for the
 analysts — `self` for a worker, worker keys for the lead — or the workspace's `edit_description`).
 Every tool description stays within 2048 characters (what an MCP client such as the Claude CLI shows
@@ -192,7 +208,7 @@ fields whose handles its check reads, `receipted`) per kind of edge, `BRIEF_TYPE
 (`TOOL_BRIEF`, `ToolSpec`, receipted). A report kind names the briefs its unit writes
 (`units.definitions.ReportKind.briefs` → `ReportWorkspace.brief_ids`); `write_report(report=<id>)`
 creates one, `edit_report` edits it, each checked by its schema on every write and by
-`turn_brief_problems` at `turn_end` (its handles), locked by `turn_end`; only a tool brief is minted
+its class's jobs at `turn_end` (row RC0: its handles, its records, a link's dependencies), locked by `turn_end`; only a tool brief is minted
 (its commit receipt names it as parent; ruling BR Q1). The route rules stay with the result's
 validators: `rework` needs a `what_to_probe` brief (`lead_turn_problems`), an assignment to a team a
 `follow_up` brief (`reviewer_turn_problems(..., briefs=)`). A filed turn's briefs are the unit's
@@ -494,6 +510,50 @@ estimate counts an opened PDF at 3,000 tokens a page. Safety net (ruling B6.5): 
 Anthropic adapter strip thinking from the named message to the end and retry once
 (`*.thinking_dropped`).
 
+**Report validation jobs (`report_jobs.py`, row RC0; user rulings 2026-11-23).** Every report a
+unit writes is judged by its class's jobs (`guard.jobs`): the classes and their ordered job names are
+`orchestration.yaml`'s `report_jobs` (ruling 3: configuration, bound to the run at its launch and
+recorded on `run.start`, which a resume binds; a unit definition names none, so no definition drops or
+changes a class's jobs; launch refuses a class without its required jobs or with a job written for
+another kind). A class is a result report kind
+(`worker_report`, `lead_report`, `reviewer_report`, `literature_report`), a brief kind
+(`tool_request`, `what_to_probe`, `follow_up`, `tool_brief` for a chain link) or the co-lead's
+`verdict`. The checks live beside their subject and are named in `report_jobs._jobs()`:
+- `parse` — `report_written` (`NO_REPORT`), `verdict_written`; at a write the editor's own parse
+  (blocks, lines, the model) runs before any job.
+- `resolve` — `figures_in_catalog` (write), `figure_files`, `citations_resolve` (each citation names
+  a receipt of the run that reads as written: absent handle, changed bytes, a reference reaching no
+  single value, a quote not found, stray markup), `librarian_support`, `brief_handles`,
+  `brief_records` (each `validation_data` record is a version the store holds, read through the unit's
+  `store_records` view; a unit with none reads nothing; a store that does not answer once its admin
+  client's retries are spent raises `StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
+  ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
+  the pipeline's target toolkit, `toolkit_contract.committed_tools`).
+- `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, the
+  echo of a call's argument, every number its own citation).
+- `route` — `worker_rules`, `lead_rules`, `reviewer_rules`, `librarian_rules`, `verdict_rules` (ruling
+  2: an approval requires `checks_adequate: true`), `bound_name` (write).
+- `render` — `reviewer_render`, run only once every other job of the turn is clean (the brief's too).
+**A job and its answer (row RC2; CLAUDE.md §9.8).** Two more classes: `job` (`brief_handles`,
+`brief_records`), the brief one unit asks another with `ask` (`react.JOB_BRIEF`, id `job`, model
+`schemas.JobBrief`, blocks `report_edit.JOB_BLOCKS`: `question`, `wanted`, `start_from` JSON lines naming a
+receipt `{"handle": ...}` or a store record), judged once at the ask by both stages; and `answer`
+(`report_written`, `citations_resolve`, `citations_evidence`, `answer_rules`), the asked unit's
+`schemas.AnswerReport` (`report_edit.ANSWER_BLOCKS`: `status`, `answer`, `findings`; `ANSWER_REPORT_FIELDS`,
+`ANSWER_STATUS_VALUES`, `ANSWER_DESCRIPTION`; `answer` is a claim field of `_CLAIM_FIELDS`). Their problems
+are listed under `job · <job>:` and `answer · <job>:` (`report_jobs.report_label`, `guard.jobs.NAMED`).
+`answer_rules`: `succeeded` holds the answer or a finding; `failed` says why under `# answer`.
+`brief_problems` reads a typed line's `handle` as a citation of it; `brief_records` checks the records of
+`validation_data` and of a job's `start_from`. Each role's `_brief_turn(payload, answer=...)` writes a
+job's answer on its own tools and scope (`roles`), moving none of its counters or side outputs;
+`cited_receipts` reads an answer's `answer` and `findings`; `seat_channel` hands the seat's ask right;
+`react.ASK_TOOL` / `ask_tool_def(peers)`.
+The citation pass is one `check_bindings` walk whose problems are tagged `resolve` or `evidence`
+(`BindingResult.jobs`), computed once per pipeline run (`report_citations`, `UnitTurn.memo`). The
+named validators (`worker_report_problems`, `lead_turn_problems`, `reviewer_turn_problems`,
+`LibrarianToolProvider.turn_problems`, `turn_brief_problems`, `verdict_problems`,
+`report_provenance_problems`) stay as readers of one report's pipeline, returning its problems' texts.
+
 ## Interfaces / Contracts
 Prompt loading:
 - `load_prompt(role, root=None, runtime=None, tools=()) -> str` loads `prompts/<role>.md` — for a unit role
@@ -574,9 +634,12 @@ Role wrappers:
     links (C5). `outcome.decision.tool_specs` lists the attempted briefs in opening order, aligned
     with `outcome.authored`, each as locked at its link's end (the version the attempt was given),
     then the unopened ones (`_chain_decision`). A link is filed as its brief document reads it back
-    (`_as_brief_value`: a value the document would change or refuse, such as a ':' in a check's
-    kind or a text line written as a '# ' header, is refused at filing by field; surrounding
-    whitespace is normalised); a dataset line is `- STORE | BUCKET | KEY | VERSION_ID` (a record, step 0b). A brief's
+    (`_as_brief_value`: a value the document would change or refuse, such as a text line written
+    as a '# ' header, is refused at filing by field; surrounding whitespace is normalised); a
+    typed block's line is one JSON object (row RC1). A link's `depends_on` names only an earlier
+    link of its chain (`depends_on_problems`: at `author_chain` filing, against the ids the filing
+    assigns, and on every edit, against the turn's chain; a committed tool by name is taken as
+    written). A brief's
     version hash is the sha256 of its document, so the reviewed version is its receipt's bytes. A
     link that ends uncommitted — its submissions spent, or its session never opening — locks its
     brief as the attempt was given ("link_end", ruling 2026-11-04), so an edit is refused saying
@@ -659,13 +722,37 @@ Role wrappers:
   writes it into its report (`rework=false`, `status=failed` or `needs_human`) — documenting the
   unavailable capability and any partial findings that hold, never fabricating, never re-requesting
   the tool. The report flows to the reviewer (sole I/O), §9.6.
-- `AnalystColeadAgent.review_tool(tool_spec, *, diff, gate, tools=None) -> ToolReviewVerdict`
+- `AnalystColeadAgent.review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict`
   — the Phase-2 step-4 provider-decorrelated **code review** (§9.3). Payload carries the
   `ToolSpec` brief, the authored `diff` bundle, and the (already-passed) `GateReport`
   (including its `findings`, the literal-array intent calls the co-lead adjudicates). With a
-  read-only worktree/web `ToolProvider` it investigates the surrounding code first, then
-  issues the verdict; `tools=None` makes a plain structured call. Driven by
+  read-only worktree/web `ToolProvider` (required; production's review hook passes one) it runs one
+  loop turn (`_file_verdict`, RC3): it investigates, writes its verdict as its report
+  (`write_report`/`edit_report` over `react.VERDICT_BLOCKS`, drafted as `VerdictDraft` in a folder
+  of the review alone) and submits it with `turn_end`, whose validator is `verdict_problems`; the
+  verdict returned is the one `turn_end` accepted, as a `ToolReviewVerdict`. A loop that ends
+  without an accepted `turn_end` (budget and grace spent, a refusal stop) raises `VerdictUnfiled`;
+  nothing is composed. A rebuttal review is filed the same way. There is no other way to a
+  verdict (the tool-less structured call was deleted, RC3 review). Driven by
   `sandbox.review.make_review_hook`, routed to a provider ≠ the Claude author's.
+- `VerdictDraft(ToolReviewVerdict)` — the verdict as drafted mid-turn: `approved: bool | None`,
+  `checks_adequate: bool | None`, `rationale: str` (a partial write is legal, §7); filed with its
+  unset fields left out (a rejection's unset `checks_adequate` reads as the verdict's default).
+- `VERDICT_CLASS` (`"verdict"`), `verdict_written(turn, verdict)`, `verdict_rules(turn, verdict)` — the
+  verdict class's `parse` and `route` jobs (row RC0); an approval needs `checks_adequate` true
+  (ruling 2). `review_tool(..., dependencies=())` adds the states of the links the brief builds on to
+  the co-lead's payload (`links_this_builds_on`, ruling 6).
+- `verdict_problems(verdict) -> list[str]` — the co-lead's `turn_end` validator (standalone, one
+  clean reason per problem, naming the block and what to write): a verdict is written; `approved`
+  set; an approval lists no issue (a non-blocking note goes in `# rationale`) and carries a
+  `commit_summary`; a rejection lists at least one issue; no issue item is blank; `rationale` is
+  non-empty. Standalone, so report validation's CI-style jobs (RC0) can name it as the verdict's
+  route/role job.
+- `VerdictUnfiled(*, agent, cause, provider="", stop=None)` — a `ModelCallFailed` (action
+  `review_tool`): the co-lead's review ended unfiled; `cause` the `ReactBudgetExhausted` or the
+  unfiled end, `stop` the last model turn's stop class, `reason` the cause in plain words.
+  `react._colead_failure` answers the lead's call with it: a `transient` stop (a vendor ending the
+  response early) is refunded within `COLEAD_REFUNDS`, any other is counted.
 - All wrappers accept an injected `model`; otherwise they resolve their role
   from `config/models.yaml` and use the first configured group member unless
   `model_name` is supplied.
@@ -720,7 +807,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   query), `auto_research.sources`, `auto_research.retrieval`, `auto_research.monitor`,
   `auto_research.toolkit_contract`.
 - Depended on by: `graph` (seat wiring and nodes), `consensus` (the debate), `hitl` (resume),
-  `units` (validators, providers), `guard` (report editor helpers), benchmarks and tests.
+  `units` (report classes' jobs, `report_jobs.turn_problems`; providers), `guard` (report editor helpers), benchmarks and tests.
 
 ## Dictionary-level reference
 - `PromptRole` — literal type for the runtime roles, mirroring `config/models.yaml` role
@@ -737,7 +824,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
   loads the prompt (`_default_prompt()`), resolves the model (`_model_role()`; `Unit` overrides
-  both with its definition's, C3), makes structured calls (`_call`, `_call_over_messages`), and
+  both with its definition's, C3), makes structured calls (`_call`), and
   stores the latest `ModelResponse` on `last_response`. Optional `monitor` records model-call
   inputs, outputs and errors.
   `_react(*, tools, **loop_kwargs)` runs `_react_loop` for a bare actor (no channel, no kept
@@ -818,7 +905,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   instrument); a coder's question reaches the lead as an inbox text (`merge_flow`). Internals: `_accumulate_figures()`,
   `_make_report_workspace()`; the chain's sessions are owned by the module-level `_ChainDriver`.
 - `AnalystColeadAgent` — Phase-2 provider-decorrelated co-lead reviewer wrapper.
-  Method: `review_tool(tool_spec, *, diff, gate, tools=None) -> ToolReviewVerdict`.
+  Method: `review_tool(tool_spec, *, diff, gate, tools) -> ToolReviewVerdict` (files its
+  verdict through `turn_end`, RC3).
 
 - `agents/history.py` (B1/B2): `HISTORY_KEY`; `HistoryError`; `new_turn_id(actor)`; `dumps`;
   `encode_message` / `decode_message`, `encode_response` / `decode_response`; `figure_entries(figures,
@@ -898,8 +986,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   share, task figures, `turn_start`, session defaults, `last_filed_form = None`), `tool_set`,
   `RoleHost`, `NOTICES` (the grace texts), `TERMINAL_REQUIRED_NUDGE`, `coder_event` (B4: with
   `Inbox`, `CoderEvent` and `ParentNotice` defined in `guard.channel`, re-exported here), `BARE_ROLES`
-  (the co-lead and the status monitor: not units, so `role_hooks` gives them only `ContextTurn`,
-  `Segments` and `OnResult`), and the hooks in `role_hooks` order: `ContextTurn` (named `TurnState`
+  (the co-lead and the status monitor: not units, so `role_hooks` gives them `ContextTurn`,
+  `Segments` and `OnResult`, and with `require_terminal` (the co-lead's verdict, RC3)
+  `SameBatchRefusal`, `TerminalRequired` and `Filing` too), and the hooks in `role_hooks` order: `ContextTurn` (named `TurnState`
   until 2026-11-22)
   (`last_response`, then `harness.context.ContextBookkeeping`: context edits, the thinking strip,
   session counters, the call's definitions as `_last_definitions`), `Segments`
@@ -936,8 +1025,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `budget_used`, `filed: false`, `requeued_texts`). `provider` is the failing seat's vendor (A4b);
   `account_wide`: status 401/403 or every key spent in that vendor's vocabulary — the run-ending
   class, ruling (c); `cycle_outcome`: set on the instance by `run_cycle` (the lead's
-  `LeadCycleOutcome` when it left the cycle, C3b; any `UnitTurnFailed` of the lead carries it). The co-lead's verdict call in `AnalystColeadAgent.review_tool` is contained
-  into it as the loop's calls are. Texts held for an unresolved server tool go back to the inbox;
+  `LeadCycleOutcome` when it left the cycle, C3b; any `UnitTurnFailed` of the lead carries it). The co-lead's review is one loop turn, its model calls contained as every loop's
+  are; an unfiled review is `VerdictUnfiled`, a `ModelCallFailed` (RC3). Texts held for an unresolved server tool go back to the inbox;
   the kept turn (E12) is dropped.
 - `HarnessFault(*, agent, action, cause, tool="")` — a `UnitTurnFailed` (§9.3.8, ruling 2026-11-18):
   an exception escaping a tool's executor (our own code) ends the turn, never shown to the model,
@@ -1140,3 +1229,78 @@ Rulings in force (detail in the body where it states current behaviour):
   brief kind, `_brief_viewable`); `AnalystWorkerAgent.analyze(..., peer_requests=)` (each peer's request
   beside its report, with its version); `ReviewerAgent.review(..., previous_follow_ups=)` and
   `_earlier_report(report, follow_up)` (a fresh session sees what it dispatched).
+- 2026-11-23 — Row RC1 (typed blocks as JSON lines): `report_edit` block kind `jsonl` (`Block.model`,
+  `example`, `unique`), `parse_jsonl(block, lines) -> (items, problems)` (standalone, the parse check
+  of one typed block), `json_line`; kinds `datasets`/`checks` and the record line helpers removed;
+  `TOOLSPEC_BLOCKS` gains `arguments`, `returns`, `depends_on`; `TOOL_REQUEST_BLOCKS` takes `arguments`
+  and `returns` with worker hints (`validation_data` may stay empty). `react`: `depends_on_problems`,
+  `brief_validation_problems` (a brief's model refusal, one clean reason per block, replacing the raw
+  Pydantic text), `author_chain`'s link schema gains `arguments`/`returns`/`depends_on`
+  (`_arguments_schema`, `_returns_schema`, `_depends_on_schema`), `TOOL_BRIEF`/`tool_request` check
+  handles in argument and return descriptions too.
+- 2026-11-23 — RC3 (user ruling: §2b now binds the co-lead's verdict): the co-lead files its
+  `ToolReviewVerdict` as its report in its own loop and submits it through `turn_end`
+  (`AnalystColeadAgent._file_verdict`, `VerdictDraft`, `verdict_problems`, `VerdictUnfiled`;
+  `react.VERDICT_BLOCKS`/`VERDICT_FIELDS`, `report_blocks` picks them for a verdict model;
+  `loop_hooks.role_hooks` gives a bare actor with `require_terminal` the exit hooks;
+  `react._colead_failure` counts an unfiled review). The second "compose" call is gone with
+  `AgentRole._call_over_messages` (its only caller); `_structured_loop` lost its `tools`/
+  `cache_prefix`. Fixes polevo-20261105 seq 2765 → 2768 (a loop's rejection composed into an
+  approval).
+- 2026-11-23 — Row RC1 review fixes (`tmp_review_RC1.md` 1–6): written vs unset item fields kept apart
+  (`"default": null`), blank optional text reads as not written, NaN/Infinity/overflow and a key twice
+  refused (`parse_jsonl`'s strict `json.loads` hooks), lines numbered below the header with blanks
+  counted, blank names and record parts refused (names compared stripped); `author_chain` reads a
+  strict-mode null item value as not written (`_unwritten_nulls`).
+- 2026-11-23 — RC3 review fixes: `review_tool` takes `tools` (required) and its tool-less
+  structured call is deleted; a co-lead turn ended by a vendor's transient stop is refunded like a
+  passing vendor failure (`VerdictUnfiled.stop`/`.reason`, `_colead_failure`), with the cause named
+  for the lead; `verdict_problems` refuses a blank issue item and points a non-blocking note at
+  `# rationale`.
+- 2026-11-23 — Row RC0 (report validation as a CI-style pipeline; user rulings 1-6): new
+  `report_jobs.py` (the job registry by name, `orchestration.yaml` `report_jobs` read and checked once
+  per configuration, `class_jobs`, `turn_problems`, `write_problems`, `preview_problems`,
+  `check_report_jobs`); `react`: `report_citations`/`citations_resolve`/`citations_evidence`,
+  `figure_files`, `figures_in_catalog`, `report_written`, `worker_rules`, `lead_rules`, `brief_handles`,
+  `brief_records` (+ `StoreUnreachable`), `depends_on_links`, `depends_on_tools`, `bound_name`,
+  `dependency_states` (ruling 6), `ReportWorkspace.report_class`, `LeadCycle.records`; `_edit_brief`
+  and `_brief_unready` run the brief's class jobs; `reviewer_tools`: `reviewer_rules`,
+  `reviewer_render`; `librarian_tools`: `librarian_rules`, `librarian_support`,
+  `LibrarianToolProvider.citations` (replacing `_binding_problems`); `roles`: verdict jobs, ruling 2,
+  the reviewer's `provenance_check` returns the `BindingResult`, the chain driver gives each link's
+  session its dependency states; the named validators read one report's pipeline. The tool brief's
+  `arguments` and `returns` blocks say "at least one" (ruling 1).
+- 2026-11-24 — Row RC0 review (tmp_review_RC0ab.md, tmp_review_RC0cd.md): `report_jobs` checks each
+  class's floor (`required_jobs`: a result class always holds `report_written`, `citations_resolve`,
+  `citations_evidence` and its role's rules; a brief `brief_handles`; the verdict `verdict_written`,
+  `verdict_rules`) and each job's fit (`FITS`: a job on a class it was not written for is refused at
+  launch); the classes are bound per run (`bind`/`release`/`bound_classes`; no process cache: outside a
+  run the file is read at each use); `turn_problems` is async and runs a job doing I/O off the event
+  loop (`brief_records`, `depends_on_tools` are async, `asyncio.to_thread`; `_brief_unready` async); only
+  a store that does not answer (`_unanswered`: transport failure, timeout, 5xx) is `StoreUnreachable`;
+  `execute_author_chain` runs the tool brief class's write jobs; the librarian's write refusal and note
+  are grouped and its note previews its turn-end `resolve`/`evidence` jobs; the reviewer's render reads
+  its page's numbers from the turn's citation pass (`report_citations` runs with sources when a page is
+  rendered); a rejection's unset `checks_adequate` is filed unset (`None`).
+- 2026-11-24 — F9a (user ruling): the tool brief's `arguments` and `returns` blocks are required (`Block.required`)
+  and "none" is the line `[]` (parsed as an empty list, rendered back as `[]`); leaving the block out is refused
+  "# arguments is not written; this brief needs it, with the line [] when there is none"; hints say so.
+- 2026-11-24 — Row RC2 (a job to an existing unit): `report_jobs` classes `job` and `answer` (`JOB_CLASS`,
+  `ANSWER_CLASS`, `answer_rules` job, `FITS`, `required_jobs`, `report_label`); `react`: `JOB_BRIEF`/`JOB_BRIEF_ID`
+  (`brief_type("job")`), `answer_rules`, `ANSWER_REPORT_FIELDS`/`ANSWER_STATUS_VALUES`/`ANSWER_DESCRIPTION`,
+  `report_blocks` for an `AnswerReport`, `_CLAIM_FIELDS` + `answer`, `brief_problems` reading a typed line's
+  `handle`, `brief_records` over `start_from` records too, `ASK_TOOL`/`ask_tool_def`, `execute_wait_for_reply`
+  naming jobs; `report_edit.JOB_BLOCKS`/`ANSWER_BLOCKS`; `roles`: the four `_brief_turn(payload, answer=)`,
+  `cited_receipts` for an answer, `seat_channel` `ask=`, `_seat_scope` reading the answer's scope;
+  `loop_hooks.RoleEnd` keeps the kept turn when a `job` turn fails.
+- 2026-11-24 — Row RC5 (prompts for every channel): the channel tools' descriptions agree with
+  `prompts/conventions.md` "How the team talks": `message_tool_def` says texts are direction and
+  sends a cited answer to `ask`; `list_peers_tool_def` names the child units and open jobs it lists;
+  `wait_for_reply_tool_def` names a child's report and a job's answer among what wakes it.
+- 2026-11-24 — Review RC5 fixes (wording only): `_ANALYST_EVIDENCE` says a `{{h#/$args/<name>}}` value
+  describes how a result was made, a result being a value a tool returned; `ANSWER_DESCRIPTION` lists
+  every citing form, the paper's with its place, in role-neutral words; `report_edit.ANSWER_BLOCKS`'s
+  `answer` hint points to the report tools' forms; `spawn_tool_def` asks for inputs by handle or store
+  record; `roles.verdict_rules` no longer invites a note on an approval with issues; the co-lead's
+  `reconsider_semantics` states the bar positively, keeping the no-fabrication ban.
+- 2026-11-24 — RC6 (docs): the dependants line names `units`' use of the report classes' jobs (`report_jobs.turn_problems`), no longer "validators".

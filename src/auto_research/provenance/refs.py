@@ -308,10 +308,13 @@ def point(store: ReceiptStore, handle: str, pointer: str) -> Any:
     return _pointer(returned_value(store, handle), pointer, handle)
 
 
-def argument_value(store: ReceiptStore, handle: str, pointer: str) -> Any:
+def argument_value(store: ReceiptStore, handle: str, pointer: str, *, given: bool = False) -> Any:
     """The value at ``/$args/<argument>/…``: a typed parameter's value without its reason, or a
-    reference as the value it named. Any other argument (a setting, a path, a default) is
-    refused: it carries no reason and no source."""
+    reference as the value it named. Any other argument (a setting, a path, a default) is refused
+    when the value is passed on (``point``, a ``$ref`` into another call: it carries no reason and no
+    source). ``given``: a report's reference to what call ``handle`` was given (user ruling 4,
+    2026-11-23), which reads any argument as the call recorded it; it describes the call and
+    grounds no result."""
     args = call_arguments(store, handle)
     names = ", ".join(sorted(map(str, args))[:40]) if isinstance(args, dict) and args else "none recorded"
     rest = pointer[len(ARGS_POINTER):]
@@ -328,7 +331,7 @@ def argument_value(store: ReceiptStore, handle: str, pointer: str) -> Any:
         value = typed[0]
     elif refs_in(value):
         value = resolve_refs({name: value}, store, lambda _h: True)[0][name]
-    else:
+    elif not given:
         # A setting, a path, a default the runtime passed: typed with no reason and no source, so
         # never a value to pass on or to state in a report (review 2026-11-03).
         raise RefError(

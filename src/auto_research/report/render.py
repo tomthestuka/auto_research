@@ -131,12 +131,18 @@ def _value_latex(binding, ctx: _Context) -> str:
     """A value reference typeset at its display form (``2.48e7`` → $2.48\\times10^{7}$)."""
     from auto_research.provenance.bindings import display_value, referenced_value
 
+    from auto_research.provenance.bindings import is_args
+
     value = referenced_value(ctx.lookup, binding)
     shown = display_value(value)
     mantissa, sep, power = shown.partition("e")
     if isinstance(value, float) and sep and re.fullmatch(r"-?[0-9]+", power):
-        return f"${latex_escape(mantissa)}\\times10^{{{int(power)}}}$"
-    return latex_escape(shown)
+        typeset = f"${latex_escape(mantissa)}\\times10^{{{int(power)}}}$"
+    else:
+        typeset = latex_escape(shown)
+    if is_args(binding.pointer or ""):  # a value given to the call, labelled as such (user ruling 4)
+        return f"{typeset}~(given to call~{ctx.cite(binding.handle)})"
+    return typeset
 
 
 def _block(text: str, ctx: _Context) -> str:

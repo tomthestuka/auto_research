@@ -106,12 +106,14 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
     assert first.filed
     names = [d["name"] for d in kept]
     assert first.sent[-1].tools == names, "the kept set is the set the filed turn declared"
-    own = [d for d in kept if d["name"] not in {*CHANNEL_TOOLS, react.SPAWN_TOOL}]
+    own = [d for d in kept if d["name"] not in {*CHANNEL_TOOLS, react.SPAWN_TOOL, react.ASK_TOOL}]
     expected = [message_tool_def(directory), list_peers_tool_def(), view_receipt_tool_def()]
     if "wait_for_reply" not in {d["name"] for d in own}:
         expected.append(wait_for_reply_tool_def())
     # Step 5: a seat whose definition holds a grant (every shipped one) declares spawn last.
     expected.append(react.spawn_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer")))
+    # Row RC2: every unit of a run may ask another a job; declared last, its peers the units it may ask.
+    expected.append(react.ask_tool_def([p for p in directory if p not in ("human", "coder")]))
     assert kept[len(own):] == expected, "the channel's definitions follow the seat's own, unchanged"
     assert all(sent.tools == names for sent in resumed.sent), "a resumed turn declares the kept set"
     seen = [(r.name, r.is_error, r.text) for r in resumed.tool_results]

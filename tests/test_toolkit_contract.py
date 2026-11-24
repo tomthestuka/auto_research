@@ -638,6 +638,7 @@ def _gate(root: Path, record: dict | None = None):
     from auto_research.schemas import ToolSpec, ValidationDataset
 
     spec = ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="Total counts per band are the denominator of every band ratio.",
         expected_behavior="Sums each band over the rows of a product CSV and writes them as a table.",
         proposed_tool_name="band_totals", target_domain=fixture.PKG_NAME, disposition="extend_existing",

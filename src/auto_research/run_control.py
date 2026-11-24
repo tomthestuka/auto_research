@@ -80,9 +80,9 @@ class UserInterruptionError(RuntimeError):
 
 #: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer,
 #: a child unit's filed report or recorded failure (``report``, step 5, put only by the runtime's spawn
-#: registry, ``units.spawn``). A notice waits for the seat's next turn; a coder's text belongs to the
-#: authoring turn.
-WAKING_KINDS = frozenset({"message", "reply", "steer", "report"})
+#: registry, ``units.spawn``), the answer to a job the seat asked (``answer``, row RC2, put only by the
+#: same registry). A notice waits for the seat's next turn; a coder's text belongs to the authoring turn.
+WAKING_KINDS = frozenset({"message", "reply", "steer", "report", "answer"})
 
 #: The inbox's ledger events (step 5 R2c; design R1 §1, the channel's row), team ``channel``, actor
 #: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``,
@@ -124,7 +124,9 @@ class InboxEntry:
         # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out),
         # "report" (a child unit's filed report or recorded failure; its handles are the receipts the
         # report cites, which its parent may cite once shown it), "brief" (a brief a child unit filed
-        # with its report, CLAUDE.md §9.8: its document; it grounds nothing).
+        # with its report, CLAUDE.md §9.8: its document; it grounds nothing), "answer" (the answer to a
+        # job the seat asked, or why none came, row RC2; its handles are the receipts the answer cites,
+        # which the asker may cite once shown it).
         self.kind = kind
         # The put's id on the ledger (``inbox.put``): deterministic where the runtime re-issues the
         # put (``report/<child>/<key>``, ``unanswered/<query id>``), else minted at the put; a put
@@ -151,6 +153,17 @@ class InboxEntry:
                 f"[Brief from {self.sender}] {self.text}\n\n(A brief prescribes and grounds no number; "
                 f"act on it with your own tools, and message(to=\"{self.sender}\") to ask about it.)"
             )
+        if self.kind == "answer":
+            job = (self.msg_id or "").removeprefix("answer/")
+            cited = (
+                "\n\nThe receipts this answer cites are now in your citable scope: cite them as it does, "
+                "and open each with view_receipt: " + ", ".join(self.handles)
+                if self.handles else ""
+            )
+            return (
+                f"[Answer from {self.sender} to your job {job}] {self.text}{cited}\n\n"
+                f"(message(to=\"{self.sender}\") reaches it with a follow-up question.)"
+            )
         if self.kind == "report":
             cited = (
                 "\n\nThe receipts this report cites are now in your citable scope: cite them as it does, "
@@ -175,8 +188,8 @@ class InboxEntry:
         head = "[Reply from the human]" if self.kind == "reply" else f"[Message from {self.sender}]"
         return (
             f"{head} {self.text}{named}\n\n"
-            f"(Answer the sender with message(to=\"{self.sender}\") when an answer helps; texts are "
-            "informal, so rest every claim on your own evidence.)"
+            f"(Answer the sender with message(to=\"{self.sender}\") when an answer helps; a text is "
+            "direction, so rest every claim in your report on receipts.)"
         )
 
 

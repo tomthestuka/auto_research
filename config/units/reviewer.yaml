@@ -4,7 +4,6 @@ source: rev                      # receipt handles rev:dN …; absent, the sourc
 model: reviewer                  # models.yaml role
 prompt: reviewer.md              # prompts/; conventions.md is loaded before it
 report: reviewer_report
-validators: [reviewer_turn_problems, turn_brief_problems]
 tool_sets: [read_file, list_dir, web, papers]
 execution: false
 toolkits: []

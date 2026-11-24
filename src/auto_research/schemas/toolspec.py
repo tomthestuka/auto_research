@@ -11,15 +11,50 @@ are lead-finalised, so they are optional here.
 """
 
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_serializer, model_validator
 
 from auto_research.schemas.base import MessageModel
 
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("it is blank")
+    return value
+
+
+#: A store record's part: kept exactly as written (a key may hold spaces), refused when blank.
+RecordPart = Annotated[str, Field(min_length=1), AfterValidator(_not_blank)]
+#: A name or text in a typed block's item: surrounding whitespace removed, refused when blank.
+Word = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+#: A finite number (JSON has no NaN or Infinity).
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class TypedItem(MessageModel):
+    """One line of a typed block (row RC1). A field the line does not write stays unset and is left
+    out of every dump (the brief document, the coder's seed, the co-lead's view, a saved version);
+    a field written ``null`` is kept as written (an argument's ``"default": null`` is a default of
+    None, not "no default"). A blank text value of an optional field reads as not written."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _blank_is_unwritten(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            required = {n for n, f in cls.model_fields.items() if f.is_required()}
+            return {k: v for k, v in data.items()
+                    if k in required or not (isinstance(v, str) and not v.strip())}
+        return data
+
+    @model_serializer(mode="wrap")
+    def _written_fields(self, handler: Any) -> dict[str, Any]:
+        dumped = handler(self)
+        return {k: v for k, v in dumped.items() if v is not None or k in self.model_fields_set}
 
 # Whether the author should extend an existing ``<domain>_utils`` package or scaffold a
 # brand-new one. The proposer/lead decides this (not the weaker Sonnet coder, §6/§9.3).
@@ -38,13 +73,13 @@ class ValidationDataset(MessageModel):
     lists a product's objects in this form. A record in one of the store's synthetic buckets marks
     every result computed on it synthetic (the store's ``synthetic_buckets``)."""
 
-    store: NonEmptyStr = Field(description="The store holding the object (a name from the catalog query).")
-    bucket: NonEmptyStr = Field(description="The object's bucket, as the catalog query lists it.")
-    key: NonEmptyStr = Field(description="The object's key, as the catalog query lists it.")
-    version_id: NonEmptyStr = Field(description="The object version the checks read, as the catalog query lists it.")
+    store: RecordPart = Field(description="The store holding the object (a name from the catalog query).")
+    bucket: RecordPart = Field(description="The object's bucket, as the catalog query lists it.")
+    key: RecordPart = Field(description="The object's key, as the catalog query lists it.")
+    version_id: RecordPart = Field(description="The object version the checks read, as the catalog query lists it.")
 
 
-class ProposedCheck(MessageModel):
+class ProposedCheck(TypedItem):
     """One *advisory* verification check from §9.4's open menu.
 
     ``kind`` is a free-text hint (e.g. "known-input", "metamorphic", "differential",
@@ -56,18 +91,81 @@ class ProposedCheck(MessageModel):
     provider's strict structured output (OpenAI rejects every open map, §7).
     """
 
-    kind: NonEmptyStr = Field(
+    kind: Word = Field(
         description=(
             'Free-text family hint, e.g. "known-input", "metamorphic", "differential", '
             '"injection-recovery" — or a family nobody has listed, when the tool needs one.'
         )
     )
-    description: NonEmptyStr = Field(
+    description: Word = Field(
         description="What the check asserts, concretely enough for the coder to write it."
     )
-    tolerance: float | None = Field(
+    tolerance: Finite | None = Field(
         default=None, description="Optional numeric tolerance for this check."
     )
+
+
+#: The kinds a toolkit manifest argument declares (the toolkit contract, CLAUDE.md §7 "Argument
+#: kinds"); the same tuple as ``provenance.inputs.ARG_KINDS``, pinned equal by a test (schemas
+#: imports nothing from provenance).
+ArgumentKind = Literal["data", "parameter", "path", "setting", "output", "record"]
+#: A default value a brief can state for an argument: a JSON scalar, or a list of them (a list item
+#: may be null, as the strict form of ``author_chain`` offers it).
+JsonScalar = str | int | Finite | bool
+
+
+#: The fewest entries a tool brief's ``arguments`` and ``returns`` each hold. Both are written on every
+#: tool brief (user ruling 1: required, no default), and none is an explicit empty list (user ruling
+#: 2026-11-24, F9a: a tool taking no argument).
+MIN_SIGNATURE = 0
+
+
+class ToolArgument(TypedItem):
+    """One argument of the tool a brief asks for: its name and the kind its manifest entry declares,
+    with its type, default and meaning when the brief states them (row RC1)."""
+
+    name: Word = Field(description="The argument's name, as the tool's signature spells it.")
+    kind: ArgumentKind = Field(
+        description=(
+            "The kind the tool's manifest declares for it: data (a result passed by reference), "
+            "parameter (a value chosen with its reason), path, setting, output (the call's folder) "
+            "or record (a store object)."
+        )
+    )
+    type: str | None = Field(default=None, description="Its type, e.g. float, list[float], str.")
+    default: JsonScalar | list[JsonScalar | None] | None = Field(
+        default=None,
+        description=(
+            "Its default value as JSON, when it has one; leave it out when it has none ("
+            '"default": null is a default of None).'
+        ),
+    )
+    description: str | None = Field(default=None, description="What the argument means.")
+
+
+class ToolReturn(TypedItem):
+    """One key of the value the tool returns (row RC1)."""
+
+    key: Word = Field(description="The key in the tool's returned value.")
+    type: str | None = Field(default=None, description="Its type, e.g. float, list[float], str.")
+    description: str | None = Field(default=None, description="What the value is, with its unit.")
+
+
+class Dependency(TypedItem):
+    """What a chain link builds on (row RC1): an earlier link of the same ``author_chain`` by its
+    brief id, or a tool already committed, by name. Exactly one of the two."""
+
+    link: Word | None = Field(default=None, description="An earlier link of this chain, by brief id (spec1, spec2, ...).")
+    tool: Word | None = Field(default=None, description="A tool already committed, by name.")
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "Dependency":
+        if (self.link is None) == (self.tool is None):
+            raise ValueError(
+                'name exactly one target: {"link": "spec1"} for an earlier link of this chain, or '
+                '{"tool": "<name>"} for a tool already committed'
+            )
+        return self
 
 
 class AnalystToolRequest(MessageModel):
@@ -112,11 +210,19 @@ class AnalystToolRequest(MessageModel):
     )
 
     validation_data: list[ValidationDataset] = Field(
-        min_length=1,
+        default_factory=list,
         description=(
-            "At least one record in a store the tool's checks run against — the input that exposed "
-            "the gap becomes the regression input."
+            "Records in a store the tool's checks run against — the input that exposed the gap "
+            "becomes the regression input. May be empty: the lead completes it from the catalog."
         ),
+    )
+    arguments: list[ToolArgument] = Field(
+        min_length=MIN_SIGNATURE,
+        description="The signature you expect, one entry per argument ([] when it takes none); the lead carries it over.",
+    )
+    returns: list[ToolReturn] = Field(
+        min_length=MIN_SIGNATURE,
+        description="The keys you expect the tool to return ([] when it returns none); the lead carries them over.",
     )
 
     notes: str | None = Field(
@@ -212,6 +318,25 @@ class ToolSpec(MessageModel):
             "implementer. At minimum a capability test that fails if the tool produced only "
             "well-shaped metadata without doing its job, and an independent differential against "
             "already-trusted code rather than the tool's own new helper."
+        ),
+    )
+
+    arguments: list[ToolArgument] = Field(
+        min_length=MIN_SIGNATURE,
+        description=(
+            "The tool's signature: one entry per argument ([] when it takes none), with the kind its "
+            "manifest declares (data, parameter, path, setting, output, record)."
+        ),
+    )
+    returns: list[ToolReturn] = Field(
+        min_length=MIN_SIGNATURE,
+        description="The keys the tool returns, one entry per key ([] when it returns none).",
+    )
+    depends_on: list[Dependency] = Field(
+        default_factory=list,
+        description=(
+            "What this link builds on: an earlier link of this chain by brief id ({\"link\": "
+            "\"spec1\"}), or a tool already committed by name ({\"tool\": \"<name>\"})."
         ),
     )
 

@@ -161,3 +161,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   `_round_requests`), given to a revising worker as `analyze(..., peer_requests=)` when any is filed
   (parity: workers saw their peers' requests in their reports before BR); `_augment_with_probe` adds the
   probe brief's version line (the workers' record of the version read).
+- 2026-11-24 — Row RC0 review (F3): a worker's account-wide failure (a run incident: the account, or a
+  store that does not answer a brief's record check) is re-raised by the debate, never carried on as
+  that worker's failure; the run stops.

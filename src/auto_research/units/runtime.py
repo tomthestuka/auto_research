@@ -364,7 +364,14 @@ class SessionDriver:
                                    on_session=lambda data, runtime=runtime: self._session_line(runtime, data))
 
                 async def prepare() -> None:
-                    await self.close(keep=key)
+                    if action == "job":
+                        # An answer to a job keeps the kept turn's session open (row RC2: a failed
+                        # answer leaves the kept turn as it was); every other one ends here.
+                        kept_session = (getattr(unit, "_kept_turn", None) or {}).get("session")
+                        for other in [k for k in self._sessions if k not in (key, id(kept_session))]:
+                            await self._close_one(other)
+                    else:
+                        await self.close(keep=key)
                     if not reopen:
                         await runtime.start(spec)
                         return
@@ -431,6 +438,15 @@ class SessionDriver:
         finally:
             if not keep:
                 await self._close_one(key)
+        if action == "job" and kept is None and keep:
+            # A filed answer to a job is the kept turn now (row RC2): the session the earlier kept turn
+            # held ends, as a fresh turn's start ends it. A close that fails is recorded; the answer stands.
+            try:
+                await self.close(keep=key)
+            except Exception as exc:  # noqa: BLE001 — the filed answer is the turn's outcome
+                await unit._record(f"{unit.role}.session.close_error", level=2,
+                                   summary=f"{unit.agent_key or unit.role}: an earlier session did not close: {exc!r}",
+                                   data={"error": repr(exc)})
         return result.messages, result.figures, result.documents
 
     # -- sessions on the ledger (step 5 R2e) --

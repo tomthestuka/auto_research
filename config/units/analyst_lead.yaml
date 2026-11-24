@@ -3,7 +3,6 @@ name: analyst_lead
 model: analyst_lead              # models.yaml role
 prompt: analyst_lead.md          # prompts/; conventions.md is loaded before it
 report: lead_report
-validators: [lead_turn_problems, turn_brief_problems]
 tool_sets: [read_file, list_dir, web, catalog]
 execution: false
 toolkits: []

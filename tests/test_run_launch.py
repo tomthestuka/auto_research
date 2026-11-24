@@ -334,6 +334,9 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
         return {next(iter(units)): _Login()}
 
     monkeypatch.setattr(wiring, "issue_unit_keys", issue)
+    view = object()  # its view of the store's records: a brief's validation records are read there (RC0)
+    monkeypatch.setattr(wiring, "run_reconciler", lambda keys, store: None)
+    monkeypatch.setattr(wiring, "store_records", lambda login, reconciler: view if isinstance(login, _Login) else None)
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
 
     from auto_research.agents.roles import AnalystLeadAgent
@@ -347,7 +350,7 @@ def test_wire_unit_issues_the_leads_login_and_gives_it_productions_read_tools(mo
     asyncio.run(wiring.wire_unit(lead, runtime.LEAD_KEY, run))
     assert issued == [(held, (runtime.LEAD_KEY,), ("analyst_lead",), bound)]
     assert lead.agent_key == runtime.LEAD_KEY
-    assert isinstance(lead.tools.catalog["db"], _Login)
+    assert isinstance(lead.tools.catalog["db"], _Login) and lead.store_records is view
     assert isinstance(lead.tools.web_source, WebSource)
     assert isinstance(lead.tools.retrieval, SqliteRetrievalBackend)
     assert CATALOG_QUERY_TOOL in {d["name"] for d in lead.tools.tool_definitions()}

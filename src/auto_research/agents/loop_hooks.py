@@ -71,8 +71,9 @@ NOTICES = Notices(
     grace_remaining="\n\n[{remaining} grace round(s) left — file with edit_report then turn_end.]",
 )
 
-#: Roles that are not units (§2b: their exits are a verdict or an answer, never a filed report):
-#: they run the bare loop with the context hooks only (:func:`role_hooks`).
+#: Roles that are not units: they hold no seat, no door and no receipts, and run the bare loop
+#: (:func:`role_hooks`). The status monitor answers in prose; the co-lead files its verdict as its
+#: report through ``turn_end`` (RC3), under the exit hooks.
 BARE_ROLES = frozenset({"analyst_colead", "status_monitor"})
 
 
@@ -360,8 +361,11 @@ class RoleEnd(Filing):
             # A text should reach the seat's next turn, never resume a stale conversation (E12).
             # A fresh turn's failure leaves the kept turn from an earlier round stale; a resume's
             # failure spoils the turn it resumed (the identity check keeps any other kept turn).
+            # An answer to a job that failed leaves it as it was (row RC2).
             kept = getattr(role, "_kept_turn", None)
-            if ctx.action != "resume" or (kept is not None and kept.get("messages") is ctx.messages):
+            if ctx.action == "job":
+                pass
+            elif ctx.action != "resume" or (kept is not None and kept.get("messages") is ctx.messages):
                 role._kept_turn = None
         return await super().on_end(ctx, end)
 
@@ -389,15 +393,21 @@ def role_hooks(
     door: Any = None,
 ) -> list[Hook]:
     """The hook list a role's loop runs, in order. A role in :data:`BARE_ROLES` (the co-lead, the
-    status monitor) gets only the context hooks it uses today — its view of each response and the
-    segment boundary — and the caller's ``on_result``: no inbox (it holds no
-    seat), no coder, no receipts, no exit rules. ``turn`` (``guard.turn.TurnState``) is the loop's
+    status monitor) gets the context hooks — its view of each response and the segment boundary —
+    and the caller's ``on_result``: no inbox (it holds no seat), no coder, no receipts; with
+    ``require_terminal`` (the co-lead filing its verdict, RC3) the exit hooks too (the same-batch
+    refusal, the terminal nudge, the filing record). ``turn`` (``guard.turn.TurnState``) is the loop's
     turn, the one its report tools record into (:func:`tool_set`): the exit hooks read it. A unit's
     calls are answered by its ``door`` (:func:`role_door`, through ``guard.server.DoorHook``, step 3
     DR3): the same-batch refusal, the call's record, the caller's ``on_result`` and the channel's
     rules are the door's; the loop writes the calls' lines."""
     if getattr(role, "role", None) in BARE_ROLES:
-        return [ContextTurn(role), Segments(role, provider), OnResult(on_result)]
+        if not require_terminal:
+            return [ContextTurn(role), Segments(role, provider), OnResult(on_result)]
+        # A bare actor that files its answer (the co-lead's verdict, RC3) leaves through turn_end
+        # alone, under the exit rules every unit's turn holds (§2b).
+        return [ContextTurn(role), Segments(role, provider), SameBatchRefusal(turn),
+                OnResult(on_result), TerminalRequired(turn), Filing(role, provider, outcome, turn)]
     from auto_research.guard.server import DoorHook
 
     if door is None:

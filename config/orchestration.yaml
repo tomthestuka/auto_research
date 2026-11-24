@@ -100,6 +100,21 @@ stores:
     catalog: {database: db, admin_user: ar_admin}
     admin_env: {s3_access_key: AR_DB_S3_KEY_ID, s3_secret_key: AR_DB_S3_KEY_SECRET, catalog_password: AR_DB_S3_CATALOG_SECRET}  # .env variable NAMES
 
+# ── Report validation (row RC0): each report class's jobs, in pipeline order (parse, resolve, evidence, route, render) ──
+# Frozen for the run; a unit definition names none. A refusal lists its problems under "<report> · <job>:".
+report_jobs:
+  worker_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, worker_rules]
+  lead_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, lead_rules]
+  reviewer_report: [report_written, citations_resolve, citations_evidence, reviewer_rules, reviewer_render]
+  literature_report: [report_written, librarian_support, citations_resolve, citations_evidence, librarian_rules]
+  tool_request: [brief_handles, brief_records]          # a worker's tool request
+  what_to_probe: [brief_handles]                        # the lead's probe to its workers
+  follow_up: [brief_handles]                            # the reviewer's task to a team
+  tool_brief: [brief_handles, brief_records, depends_on_links, depends_on_tools, bound_name]  # a chain link (spec<n>)
+  verdict: [verdict_written, verdict_rules]             # the co-lead's verdict on a tool
+  job: [brief_handles, brief_records]                   # a job one unit asks another (ask), judged at the ask
+  answer: [report_written, citations_resolve, citations_evidence, answer_rules]  # the asked unit's answer to a job
+
 # ── Tool discovery ──
 disabled_tools: []   # tool names to hide from the catalogue regardless of what the toolkit exposes
 

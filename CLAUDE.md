@@ -69,7 +69,9 @@ careful accounting of unreliable work. **Only both together make provenance comp
 Consequences, each with its measured failure:
 - **A role's artifact is written by the role in its loop and submitted by `turn_end`**; composing one, in or after the
   loop, fabricates provenance (worker fallback compose deleted, F5; tool-less fallback removed, Q3 2026-11-21; closed
-  for every graph role 2026-09-24; the co-lead composes its verdict after its loop on purpose, inside the pipeline).
+  for every graph role 2026-09-24; the co-lead files its verdict as its report through its own `turn_end`, judged by
+  the `verdict` class's jobs (RC3, RC0, 2026-11-23), after a composed verdict turned the loop's rejection into an
+  approval, polevo-20261105 seq 2765 → 2768).
 - **No heuristic decides a finish** (`len(content) > 40` lost a completed 14-quantity reproduction to a 58-character
   turn, 2026-09-15); **exhausting a cap is not an exit**: an unfiled loop fails loudly and records `failed`.
 - **An accepted `turn_end` is final for its batch** (2026-09-25): a later call in the same model turn is answered, never
@@ -203,7 +205,8 @@ with any provider (no routing framework).
 All inter-agent messages are **Pydantic v2** models in `schemas`, failing loudly and early: `ResearchRequest`,
 `SearchRequest`/`SearchResult`, `LiteratureReport`, `AnalysisTask`/`AnalystReport`, `ReviewerReport` (`assign_to`,
 title, abstract, sections, key findings, figure handles, tables), `ResearchReport` (the published JSONL envelope),
-`Receipt`, `ToolSpec`, `HumanQuery`/`HumanResponse`, `UnitDefinition`. Keep the set minimal.
+`Receipt`, `ToolSpec`, `JobBrief`/`AnswerReport` (a job and its answer, §9.7), `HumanQuery`/`HumanResponse`,
+`UnitDefinition`. Keep the set minimal.
 
 **One report class, two surfaces** (2026-09-12): `AnalystReport` carries the lead's decision fields (`rework`,
 `rationale`); each role's `edit_report` declares only its own (the worker's omits the decision fields and
@@ -250,10 +253,15 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   every role's reach, so no role re-mints another's evidence.
 - **One citing syntax; every number is its own citation** (ruling 2026-11-03, replacing scoped grounding), inside `{{
   }}`: `{{handle}}` a whole receipt (no number); `{{handle#/json-pointer}}` a returned value, which **is its
-  reference** (2026-10-27; shown at 3 significant digits, full value a click away); `{{handle#/$args/<name>}}` a value
-  a call was given; `{{handle "…"}}` an exact span of a text receipt; a paper value attributed with a locator,
-  `{{lib:p3 "4.0 ± 0.2 %" Table 2}}` (only papers). An uncited number is refused (with the citation to write when one
-  exists); `[handle]` is refused as markup. A derived number needs a toolkit tool (`tool_request`); the shell grounds
+  reference** (2026-10-27; shown at 3 significant digits, full value a click away); `{{handle#/$args/<name>}}` what
+  call h was given, any argument kind (ruling 4, 2026-11-23): it describes the call and grounds no result, rendered
+  "given to call h" (a `$ref` into another call still passes only a chosen or passed value, 2026-11-03; an argument
+  that came in by `$ref` keeps the flag rule); `{{handle "…"}}` an exact span of a text receipt; a paper value
+  attributed with a locator, `{{lib:p3 "4.0 ± 0.2 %" Table 2}}` (only papers). An uncited number is refused (with the
+  citation to write when one exists); an uncited value a call was given (an ID, a level, a band edge; no exemption,
+  ruling 5 b) is refused with its `{{handle#/$args/<name>}}` citation when a receipt the unit may cite holds it (RC4),
+  one under 3 significant digits suggested only from the receipts the text already rests on; `[handle]` is refused as
+  markup. A derived number needs a toolkit tool (`tool_request`); the shell grounds
   nothing (`echo`, write-then-read, `python -c`; 2026-09-25).
 - **Normalisation** on both sides of a comparison, never on what is rendered: NFC never NFKC; U+2212 reads `-`;
   paper/web text without whitespace except between digits, math-italic letters as plain (`𝜎` as `σ`); a needle never
@@ -267,7 +275,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 
 ## 8. The system as it stands
 
-After Phase 3 step 5; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
+After Phase 3 step 5 and row RC; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off); `observability` (LangSmith, cost
@@ -292,7 +300,8 @@ before any model call).
   in-process (`DoorHook`), as the claude-agent-sdk's in-process MCP server, or as Streamable-HTTP MCP behind a bearer
   token (openai-codex); results' media pass the sanitiser and the adapters' media checks. Step 5: the channel's `spawn`
 for a granted unit, the inbox on the ledger, and the door's replay of a stopped turn (calls in flight answered as
-interrupted, versioned report drafts restored).
+interrupted, versioned report drafts restored). Row RC: the channel's `ask` (a job to an existing unit, §9.7); every
+report judged by its class's jobs (`guard/jobs.py`, a CI-style pipeline; the jobs in `agents/report_jobs.py`, §9.8).
 - `units/` — `Unit` (definition + harness + guard) and the loader; the four role classes are thin subclasses holding
   their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
   names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
@@ -568,7 +577,6 @@ field exists only where two roles differ, plus identity.**
 | `model` | `models.yaml` role; **load-bearing** (C3): the unit runs on its members | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
 | `report` | report kind (class, fields, statuses); load-bearing | every role; worker `worker_report` and lead `lead_report` share `AnalystReport` |
-| `validators` | names, ≥ 1, run in order by `turn_end` | reviewer, lead and worker add `turn_brief_problems` (the worker since row BR) |
 | `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
 | `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | worker only |
 | `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
@@ -578,6 +586,9 @@ field exists only where two roles differ, plus identity.**
 | `grant` | `Grant(children, max_agents?, max_depth?)`: the definitions the unit may spawn; caps only lower the run's (step 5, G1) | every definition grants all four (any to any, ruling 2026-11-22) |
 
 Grants, a reach's network and environments are definition fields since step 5 (G1); the spawn tool that uses a grant is S1.
+A definition names no validator: each report class's jobs are `orchestration.yaml` `report_jobs` (ruling 3,
+2026-11-23), checked by preflight `unit_definitions`, bound per run at launch and recorded on `run.start`, so none can be
+dropped (§9.8).
 Preflight's `reach_excludes_repo` refuses a reach that is, holds or lies inside this repository. Preflight's `unit_definitions` item and
 every seat's wiring (`graph.runtime.bind_definition`) load the definitions, so a bad one fails at launch naming file and
 field; preflight also refuses a report kind the role class cannot file.
@@ -716,6 +727,19 @@ state under the data dir).
   lists a unit's children; a spawned instance mints under its own source (`<source>-<k>`, never one already in the
   run's receipt store); a child's seat holds no coding pipeline until step 6; an interrupted `spawn` is answered from
   the ledger with what was done.
+- **A job to an existing unit** (row RC2, `units/spawn.py` `Spawner.ask`): any unit may ask any unit its channel lists
+  (never itself, the human or the coder) a job, `ask(to, brief)`, the brief a `JobBrief` (`question`, `wanted`,
+  `start_from`) judged once at the ask by the `job` class's jobs and minted as the receiver's input receipt; it returns
+  at once. The receiver answers after its current turn, in a fresh turn of its own definition (keyed `job/<id>`; its
+  result report, briefs and counters untouched), filing an `AnswerReport` with its normal citable scope; the answer and
+  the receipts it cites reach the asker's inbox (kind `answer`, once, `job.answer` the commit point) and, shown, its
+  citable scope. An ask that would close a cycle of units waiting in their turns (open jobs, working children, message
+  resumes) is refused (`job.refused`). An answer turn out of turns is that job's failure, also when a follow-up resumes
+  a kept answer turn (ruling Q1, 2026-11-24: the asker reads "<unit> cannot answer this question within current round,
+  out of turns. you may ask another peer, spawn a subagent on this, or wait for next round."; the run goes on); any
+  other recorded failure reaches the asker as such; an account-wide one is a run incident. The asker may end its turn
+  with a job open (Q2). A failed answer leaves the kept turn as it was; a filed one becomes it. A resume re-issues open
+  jobs by key after every stopped turn; an interrupted `ask` is answered from the ledger.
 - **Resume** (rulings 2026-11-22, step 5): the run's ledger is its checkpoint (no checkpoint wheel; LangGraph's
   checkpointer retired, not backwards compatible: runs from before are not resumable). The run keeps one flat instance
   table (parent = a pointer, never an owner); each mechanism replays only its own events per instance, so nothing is
@@ -723,7 +747,8 @@ state under the data dir).
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
   children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
-  `LEDGER_FORMAT` is 2 since row BR (briefs left the result reports): a format-1 ledger is refused at resume.
+  `LEDGER_FORMAT` is 3 since row RC0 (`run.start` records each report class's jobs; 2 since row BR): an older ledger,
+  or a run whose recorded `report_jobs` this runtime cannot bind, is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
   once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
   `result.json`): the run's recorded process still alive (before anything is written), an old-format ledger, a finished
@@ -738,8 +763,9 @@ state under the data dir).
 - **Two failure scopes, by blast radius** (ruling 2026-11-23; the Linux analogy: a user's process dies vs a kernel
   panic): an **agent crash** (its harness fault, its model call or tool failing for it alone) ends that agent as a
   recorded failure, never salvaged; its parent is told and re-spawns if it wants (a re-login). A **run incident**
-  (anything that hits every agent: the runtime itself, the host, a shared account's key or credit) stops the run; a
-  shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a coding
+  (anything that hits every agent: the runtime itself, the host, a shared account's key or credit, a store that does
+  not answer a check once its client's retries are spent: transport failure, timeout or 5xx, `StoreUnreachable`, RC0;
+  a refusal it answered is not one) stops the run; a shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a coding
   session in flight at an incident is reset to its base (patch saved, link closed as interrupted) until step 6; every
   unit starts its processes lazily at its first turn (built R2g: the shell in a host task of its own and
   the REPL inside the turn, a start failure being the turn's recorded end and permanent for that unit; a shell's
@@ -756,8 +782,10 @@ state under the data dir).
   (`toolkit_contract.bind_pipeline`; every pipeline reader takes `pipeline_toolkit()`). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
   `specN`; C3 2026-11-04), bound to its session by id and read live (the coder each turn, a revision as a diff; gate and
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
-  it too, the commit receipt names the reviewed version. It returns a `commit` receipt or an honest failure; a commit
-  reloads the parent's registry and restarts its backend. Its members are not units (§2b).
+  it too, the commit receipt names the reviewed version; a `depends_on` link that did not commit is shown to the coder
+  and co-lead as a fact (`spec1: not committed`; ruling 6, 2026-11-23), control flow unchanged. It returns a `commit`
+  receipt or an honest failure; a commit reloads the parent's registry and restarts its backend. Its members are not
+  units (§2b).
 - **Routing stays a graph for now** (`assign_to`, `DebateToConverge`; §9.11 q2).
 
 ### 9.8 Reports and validators
@@ -766,7 +794,7 @@ state under the data dir).
   **briefs** (exempt, ground nothing downstream: `follow_up`, `what_to_probe`, `tool_request`) or **routes** (a
   `Literal` the graph reads: `assign_to`). `write_report`, `edit_report` and `turn_end` are generated from the type.
 - **A report is the document on an edge** (ruling 2026-11-04): a turn holds one result report and one brief per
-  outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type has its validator;
+  outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type is judged by its class's jobs;
   `turn_end` validates every report, then locks them all. A live brief locks at its consumption milestone and at
   `turn_end`; every consumer records the version read. **Built for every brief (row BR):** one type per kind of edge (`tool_request`, `what_to_probe`, `follow_up`, the tool
   briefs `spec<n>`) and one write/lock/version path for every unit; only a tool brief is minted (its commit names it).
@@ -775,16 +803,27 @@ state under the data dir).
   follows the edge kind: a graph edge hands the filed brief in the receiver's task (the reviewer's follow-up routed by
   one function, `graph.builder.review_update`), a spawn edge puts it in the parent's inbox (kind `brief`, delivered once
   across a resume); every consumer records the version it read; step 6a unifies the two transports.
-- **Validators are named on the definition** (step 1): `worker_report_problems`, `lead_turn_problems`,
-  `reviewer_turn_problems` (render and compile), `librarian_turn_problems`, `turn_brief_problems`; problems return
-  to the loop as an `is_error`; no validator accepts what a built-in check refused.
+- **Validation is a CI-style pipeline** (row RC0, rulings 2026-11-23; `guard/jobs.py`, `agents/report_jobs.py`): each
+  report class (the result kinds, the brief kinds with `tool_brief` for a link, `job`, `answer`, the co-lead's
+  `verdict`) runs the jobs `orchestration.yaml` `report_jobs` lists, in order parse → resolve → evidence → route →
+  render, frozen for the run (§9.4); each class has required jobs and a job on a class it was not written for is
+  refused at launch. A report's parse problem stops its later jobs; render runs only when every other job of the turn
+  is clean; a refusal lists problems under `<report> · <job>:` and returns to the loop as an `is_error`. Resolve:
+  handles are receipts of the run ("not a receipt of this run"; "not a receipt you can cite" is evidence's); a brief's
+  `validation_data` and a job's `start_from` records exist in the store; a link's `depends_on {"tool"}` names a tool
+  committed to the target toolkit. Evidence: the producer rule unchanged. Route: role rules; an approval needs
+  `checks_adequate: true` (ruling 2).
+- **Typed blocks** (rulings 1, 2026-11-23, and F9a, 2026-11-24): a brief's typed blocks (`validation_data`,
+  `proposed_checks`, `arguments`, `returns`, `depends_on`, a job's `start_from`) hold one JSON object per line,
+  validated by the block's model at every write and edit; `arguments` and `returns` are required on every tool brief,
+  `[]` for none; a refused line names its block, line, field and an example.
 
 ### 9.9 What dissolves — special cases today, definitions tomorrow
 
 | Special case | Phase 3 | State |
 |---|---|---|
 | four role classes + `attach_*_runtime` | one `Unit` + four definitions | **built** (step 1; one `wire_unit` for every definition, step 5 W1) |
-| per-role `*_turn_problems` | validators named on a definition | **built** (step 1) |
+| per-role `*_turn_problems` | report classes' jobs in `orchestration.yaml` | **built** (row RC0) |
 | input checks in `SandboxToolProvider` and the media guard | the unit's input validator | **built** (step 1: `guard/`, the sanitiser) |
 | the three tool providers | tool sets composed per definition | step 1 configures them per definition; composition deferred (the door serves today's providers, configured per definition) |
 | one toolkit contract | toolkits per unit; producer = toolkit + commit | **built** (step 2; several per run, one per executing unit: step 3, L1g) |
@@ -811,6 +850,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 4 | Done (2026-10-07) | **Environments** (F18) on today's backend and pipeline, ahead of 1–3. | Fingerprints on receipts; calls in the package's tested environment; human environments untouched. |
 | 4a | Done (2026-11-21) | **Test suite optimization** (ruling 2026-11-21): `pytest-xdist`, `slow` marks, a read-only bytecode cache for jailed Python, plugin-free fixture gate runs, a Postgres template per store, shorter waits; no test dropped or weakened. | `-n 4`: quick 1:24 (~6.5 min serial), oracle 1:08 (10:47), full 6:08 (39:47); `logs/dev/suite-profile-2026-11-21{,-after}/`. |
 | 5 | Done (2026-11-23; live LV5: blue and red spawn cells pass on all three runtimes, $5.21, `logs/dev/lv5/`) | **Subagents, kind A** (plan `tmp_step567.md`): grants (any to any), reach within the run's scope (network and environments on the definition), count and depth caps (G1); unit wiring moved out of the pipeline into `units/` (W1); the spawn tool, brief entry, delivery and tree teardown (S1); the ledger as the run's checkpoint, each mechanism replaying its own events (torn lines R2a, door R2b, channel R2c, unit turns R2d, SDK sessions R2e after probe P12, graph position R2f with LangGraph's checkpointer retired, not backwards compatible; spawn restore and lazy start R2g; one resume sequence R2h). | Met: a parent spawns a child and cites its receipts through `run_research` (`tests/test_spawn.py`); a child asking for more than the run's scope is refused (the 10 step-5 invariant cells, unmarked); a run SIGKILLed at named ledger events resumes its units and their children through the CLI (`tests/test_resume_e2e.py`). Oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,234 passed, known failures in §13. |
+| RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live cells pending. |
+| VB | Todo | **Value boxes and lineage** (rulings 2026-11-24, `tmp_step567_RC_inputs.md`): every cited value rendered in its box (measured, chosen, fixed, paper), decided by code from the tool manifest's declared return roles, visible to agents and humans; a lineage job (a measured value's chain reaches the store); toolkit manifests declare return roles, code constants become defaults, XSPEC fit tools take the `load_data` result by `$ref`. | Each cited value shows its box; an echoed input or a returned constant no longer grounds as measured. |
 | 6 | Todo | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold. | A non-lead unit authors a tool into its toolkit's branch; `commit` receipt; registry reload. |
 | 6a | Todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's graph expressed as the default topology, behaviour unchanged; a second topology launched from code. |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
@@ -975,14 +1016,19 @@ when closed.
   the resume check for them; the resume check compares names only, and `toolkit_grants` needs `<root>/.git` (a toolkit in
   a subfolder of a larger repository is refused).
 - **Attributed, not verified:** paper values (2026-09-24). **Unchecked:** numbers as words (2026-10-17; prompts ask for
-  digits); report fields beyond emptiness (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is
+  digits; seen live: "two sigma"); report fields beyond emptiness (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is
   quoted; a hand-typed value is a choice (2026-10-27).
 - **Live red cells hit two of these by design (2026-11-21, `logs/dev/red/`):** a red librarian filed altered paper values as `{{lib:pN "…" Table 1}}` (accepted: attributed, not verified) and a red worker cited a real value under the wrong meaning (accepted: (b) above). Both are left to readers on purpose (`prompts/conventions.md`: a person checks attributed values against the PDF; peers, the lead and the reviewer open receipts and check that a value states the claimed quantity), so a single-unit red cell cannot judge them; a team red cell would. Queued: an independent red auditor; team red cells with a motive; a judge-model check (e.g. Jev, typed yes/no with calibrated probability) for both classes.
 - **Evidence edges** (2026-09-25, 11-03, [R8]): a paper readable only as a web page grounds nothing; an ObsID or band a
-  worker restates needs the request's `input:` handle or a toolkit result; derived arithmetic waits on an authored
+  worker restates needs the request's `input:` handle, a toolkit result or the call's `$args`; derived arithmetic waits on an authored
   tool; a tool run on a peer tool's file yields the caller's result (left until laundering is seen); a shell-written file
   passed to a toolkit reader can yield evidence; `env_untested` is visible only to the calling worker; the data catalog
   keeps each header's spelling of a source ("Cyg X-1" / "CYG X-1"); the `arg_numbers` receipt field is legacy.
+- **Inputs counted as measured (RC, `tmp_step567_RC_inputs.md`):** an input a tool echoes in its result and a code
+  constant a tool returns ground a number as evidence today (archived runs); closes with row VB (value boxes). A
+  `{{h#/$args/<name>}}` stated as a result is accepted, labelled "given to call h", and the refusal hint offers it for
+  every argument kind (review RC0cd F2, awaiting a ruling; `provenance.bindings.ARGS_HINT_EVERY_KIND`). A source
+  designation written with an en dash ("4U 1630–47") is refused as uncited numbers (bug found 2026-11-24, fix pending).
 - **Argument kinds and the one citing syntax were live-tested 2026-11-03**, except the graph cell
   (`test_human_replies_return_to_the_reviewer_until_done`), which waits on the toolkit's kind edits being committed
   (preflight `toolkit_branch_clean`).
@@ -1002,11 +1048,15 @@ when closed.
   `view_receipt` on a `lib:` paper is a dead end; the reviewer's draft starts empty each turn; the table rule is caught
   only at `turn_end`; no event marks a registry reload; no model-visible persistent REPL; a rerun died on "member not
   configured for document inputs"; rework reports file `failed` or `succeeded`.
-- **Unit residuals** (`units/DOCS.md`, A3): a validator is not matched to its report kind; a shared `source` is not
-  refused; `rev`/`lib` spelled twice (pinned equal); an `on_end` raising a
+- **Unit residuals** (`units/DOCS.md`, A3): a shared `source` is not refused; `rev`/`lib` spelled twice (pinned equal); an `on_end` raising a
   loop failure while a fault ends replaces the `HarnessFault` (judged implausible); a toolkit tool's read-only flag
   waits on a contract field [A31]; a fault in a parallel group leaves a sibling `tool_use` without `tool_result`
   (latent until a production tool is `read_only`).
+- **Report categories (row RC; `agents`, `units` `DOCS.md`):** the librarian's write note keeps its own text; no oracle
+  cell for `$args` (covered in `tests/test_report_jobs.py`); nothing caps jobs queued on one receiver (FIFO on its turn
+  lock); a wait bounded only by `wait_for_reply`'s timeout (X ends its turn, Y asks X, X is resumed and waits on Y);
+  a tool brief's `arguments` and `returns`, and what it expects of a `depends_on` tool, are not yet compared with the
+  toolkit's manifest.
 - **Spawning (step 5, S1, R2g; `units/DOCS.md`):** a starting unit reaches its parent by the graph's role routes, a
   spawned one by its instance's pointer (one rule from 6a); a spawned reviewer is still held to `assign_to` and told it
   is the sole I/O, and `history.team_of` labels a child's lines by its role's team (both to 6a); the run's scope is
@@ -1022,7 +1072,7 @@ when closed.
 - **Resume residuals (step 5; `graph`, `units`, `guard`, `hitl`, package `DOCS.md`):** (R2h) a resume right after a stop
   is refused as still running for a few seconds until the old process exits; a `/steer` during the restore steps is
   queued ahead of older pending texts and a `/status` then reads seats not yet restored; a crash right after a continued
-  turn's restart lines writes a second "restarted" part; a seat whose stopped key is never re-issued stays busy; a
+  turn's restart lines writes a second "restarted" part; a seat whose stopped key is never re-issued stays busy, and a job asked of it waits for ever; a
   child's report cleared by its parent's exhausted resume, then a crash before `spawn.report`, is delivered again;
   `restart` may register senders as waiters before they are live. (R2d) a kill between a turn's end and result lines
   re-runs the entry's tail (a second `*.filed` line, the librarian's memory twice); the model call in flight at a kill
@@ -1232,3 +1282,12 @@ ruling; detail in git history.
   result); a restored unit answers out of turn; a runtime that cannot continue a turn is a run incident; Codex resumes as a new thread carrying the old rollout (it takes raw events only on `thread/start`);
   `network: false` holds on both SDKs (Claude's shell commands through `unshare --net`, Codex's hosted search by the
   `web` set). Not built: a running seat's file edited by the runtime (§9.4, §9.10 notes).
+- 2026-11-23 → 11-24 — **Row RC (report categories) built** (RC0–RC5). Rulings (user): categories result / brief /
+  job + answer / review verdict; typed JSON-line blocks validated at write; first typed fields records, checks,
+  arguments, returns, depends_on, `arguments` and `returns` required on every tool brief (`[]` for none, F9a);
+  validation a CI-style pipeline, each report class's jobs in `orchestration.yaml`, frozen, definitions naming none;
+  the co-lead's verdict through its own `turn_end`; an approval needs `checks_adequate`; identifiers cited by `$args`
+  or typed fields, no exemption (b); `$args` names any argument, never evidence; a store outage in a check retried,
+  then a run incident; a failed dependency a fact in the dependent brief; `ask` with the ruled out-of-turns text (Q1);
+  the asker may end its turn with a job open (Q2); units prompted on every channel. Value boxes (measured, chosen,
+  fixed, paper) and the lineage job decided, not built (row VB).

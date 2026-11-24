@@ -876,6 +876,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
             raise RuntimeError(f"{instance}: its definition ({definition.name}) names store {names} in "
                                f"reach.stores, which the run binds, but {why}")
     tmp = await _wire_execution(unit, instance, run, held) if definition.execution else None
+    if held is not None and getattr(unit, "store_records", None) is None:
+        # Its view of the store's records without a backend (the lead): a brief's records are read there.
+        unit.store_records = store_records(held, run_reconciler(run.keys, held.store))
     opener = unit_opener(unit, run_id=run.run_id, instance=instance, tmp=tmp)
     if not definition.execution and set(definition.tool_sets) & READ_ONLY_SETS:
         if getattr(unit, "tools", None) is None:

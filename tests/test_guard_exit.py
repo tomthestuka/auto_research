@@ -376,10 +376,13 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
 
     tools, cycle = lead_with_brief(tmp_path / "a")
     refused = _run(tools.get(TURN_END_TOOL).execute({"summary": "s"}))
-    assert refused.is_error and "brief spec1: science_context names analyst_worker_0:r99" in refused.text
+    assert refused.is_error and "brief spec1 · resolve:\n  - science_context names analyst_worker_0:r99" in refused.text
     assert cycle.briefs["spec1"].locked_by is None
 
-    monkeypatch.setattr(guard_report, "turn_brief_problems", lambda workspace: [])
+    async def no_brief_problems(workspace):
+        return []
+
+    monkeypatch.setattr(guard_report, "_open_brief_problems", no_brief_problems)
     tools, cycle = lead_with_brief(tmp_path / "b")
     assert not _run(tools.get(TURN_END_TOOL).execute({"summary": "s"})).is_error
     assert cycle.briefs["spec1"].locked_by == "turn_end"
@@ -387,16 +390,18 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
 
 def test_the_librarian_keeps_its_own_editor_validator_and_lock(tmp_path):
     """The librarian's report document, notes and refusals are its own (``LiteratureReport``): the
-    shared tools run its editor, validator and lock."""
+    shared tools run its editor and lock, and its turn_end runs its report class's jobs (row RC0)."""
     from tests.test_librarian import _read_one, _report
 
     librarian = _read_one(tmp_path)
     surface = surface_of(librarian._provider)
-    assert surface.validator == librarian.turn_problems and surface.lock == librarian._lock
+    assert surface.lock == librarian._lock
+    assert [p.job for p in _run(surface.validator())] == ["parse"]  # nothing written yet
     refused = _run(librarian.execute(TURN_END_TOOL, {"summary": "s"}))
     assert refused.is_error and "No report has been written" in refused.text
     noted = _run(librarian.execute(WRITE_REPORT_TOOL, _report(support=("lib:p1", "lib:p7"))))
-    assert "These handles are not documents you opened in this pass: lib:p7" in noted.text
+    assert ("turn_end will refuse until these are fixed:\nresult · resolve:\n  - Finding 1 cites 'lib:p7', "
+            "which is not a document you opened in this pass.") in noted.text
     assert not _run(librarian.execute(WRITE_REPORT_TOOL, _report())).is_error
     assert not _run(librarian.execute(TURN_END_TOOL, {"summary": "s"})).is_error
     late = _run(librarian.execute(WRITE_REPORT_TOOL, _report(summary="Another summary.")))

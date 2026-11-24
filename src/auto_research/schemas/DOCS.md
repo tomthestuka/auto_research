@@ -96,21 +96,32 @@ carried by **reference** (`FigureRef`), never embedded
   `request_kind` (`"new_capability"`|`"fix_existing"`, default `new_capability`),
   `science_context`/`expected_behavior` (prose), a *suggested* `proposed_tool_name`,
   `observed_issue` (the symptom, for `fix_existing` defect reports — §9.3 L5),
-  `validation_data: list[ValidationDataset]` (≥1 required — the record in a store that
-  exposed the gap), and free-text `notes` (where it may *suggest* check ideas).
+  `validation_data: list[ValidationDataset]` (may be empty: the lead completes it from the
+  catalog; row RC1), `arguments: list[ToolArgument]` and `returns: list[ToolReturn]` (≥1 each, user
+  ruling 1, 2026-11-23: the signature it expects, which the lead carries over), and free-text `notes` (where it may *suggest*
+  check ideas).
   The architectural calls — `target_domain`, `disposition`, `proposed_checks` — are **not**
   here: §9.3 makes them the lead's, and excluding them keeps the brief's schema free of any open
   map (§7).
 - `ProbeBrief(what_to_probe: str, min 1)` (`analysis.py`) — the lead's brief to the workers, handed
   verbatim when its report files `rework`; `FollowUpBrief(follow_up: str, min 1)` (`review.py`) — the
   reviewer's brief to the team its report assigns. Neither is a field of a result report (row BR).
+- `JobBrief(question, wanted: str, min 1; start_from: list[JobInput] = [])` (`analysis.py`, row RC2) — the
+  brief of a job one unit asks another with `ask`, judged at the ask and minted as the asked unit's input
+  receipt; it grounds nothing. `JobInput` (a `TypedItem`): `{"handle": ...}` (a receipt to open) or a whole
+  store record `{store, bucket, key, version_id}`, exactly one. `AnswerReport(status: succeeded|failed =
+  failed, answer: str = "", findings: list[str] = [])` — the asked unit's answer, filed in a turn of its
+  own; its numbers are cited as a result report's.
 - `ToolSpec` (Phase 2) is the **lead→coder** tool-authoring brief the lead finalises from a
   worker's `AnalystToolRequest` and files on the `author_chain` form (CLAUDE.md §9.3). It is the
   **opening prompt of a coding session** — what an engineer reads before touching the toolkit —
   and a *brief, not a frozen contract*: `science_context`/`expected_behavior` (prose), `proposed_tool_name`,
   `target_domain` + `disposition` (`"extend_existing"`|`"new_package"`, the proposer/lead's
-  call), `validation_data: list[ValidationDataset]` (≥1 required), advisory
-  `proposed_checks: list[ProposedCheck]` (open-ended `kind` hint, not an enum), optional
+  call), `validation_data: list[ValidationDataset]` (≥1 required: the CI pipeline copies them into
+  its store), advisory `proposed_checks: list[ProposedCheck]` (open-ended `kind` hint, not an enum),
+  the signature `arguments: list[ToolArgument]` and `returns: list[ToolReturn]` (≥1 each, ruling 1),
+  `depends_on:
+  list[Dependency]` (earlier links of its chain or committed tools; row RC1), optional
   `replication_tolerance`, auto `id`/`created_at`, plus `request_kind` and `observed_issue`
   carried over from the request. The **committed tests, not the spec, are authoritative**;
   tolerances are lead-finalised, hence optional. `target_domain`/`disposition` are the lead's
@@ -254,9 +265,28 @@ carried by **reference** (`FigureRef`), never embedded
   *advisory* verification check; `kind` is an open free-text hint (§9.4 open menu), not an
   enum. Every field is a closed scalar (no open map) so the enclosing `ToolSpec` stays valid
   under any provider's strict structured output.
+- `ArgumentKind` — `Literal["data", "parameter", "path", "setting", "output", "record"]`, the kinds a
+  toolkit manifest argument declares; equal to `provenance.inputs.ARG_KINDS` (pinned by
+  `tests/test_typed_blocks.py`; schemas imports nothing from provenance). `JsonScalar` — `str | int |
+  float | bool`.
+- `TypedItem` — base of a typed block's item model (`ProposedCheck`, `ToolArgument`, `ToolReturn`,
+  `Dependency`): a field the item never wrote is left out of every dump, one written null is kept;
+  a blank text value of an optional field reads as not written (review of RC1). `Word` — a stripped,
+  non-empty string (names, check text, dependency targets); `RecordPart` — a non-blank string kept
+  exactly (a `ValidationDataset` part; a key may hold spaces); `Finite` — a float without NaN or
+  infinity (`ProposedCheck.tolerance`, a numeric default).
+- `ToolArgument(name: str, kind: ArgumentKind, type: str | None = None, default: JsonScalar |
+  list[JsonScalar | None] | None = None, description: str | None = None)` — one argument of the tool
+  a brief asks for (row RC1).
+- `ToolReturn(key: str, type: str | None = None, description: str | None = None)` — one key of the
+  value the tool returns (row RC1).
+- `Dependency(link: str | None = None, tool: str | None = None)` — what a chain link builds on:
+  exactly one of an earlier link's brief id (`spec<n>`) or a committed tool's name (row RC1; that
+  the link is earlier is checked by `agents.react.depends_on_problems`, which knows the chain).
 - `AnalystToolRequest(request_kind: "new_capability"|"fix_existing" = "new_capability",
   science_context: str, expected_behavior: str, proposed_tool_name: str,
-  observed_issue: str | None = None, validation_data: list[ValidationDataset] (≥1),
+  observed_issue: str | None = None, validation_data: list[ValidationDataset] = [],
+  arguments: list[ToolArgument] (≥1), returns: list[ToolReturn] (≥1),
   notes: str | None = None)` — the worker→lead message (CLAUDE.md §9.3). Carries only what the
   worker can judge; the lead adds `target_domain`/`disposition`/`proposed_checks` when it
   finalises a `ToolSpec`. Excluding those open/architectural fields keeps `AnalystReport`'s
@@ -264,7 +294,9 @@ carried by **reference** (`FigureRef`), never embedded
 - `ToolSpec(id: str = auto, created_at: datetime = now, science_context: str,
   expected_behavior: str, proposed_tool_name: str, target_domain: str,
   disposition: "extend_existing"|"new_package", validation_data: list[ValidationDataset]
-  (≥1), proposed_checks: list[ProposedCheck] = [], replication_tolerance: float | None = None,
+  (≥1), proposed_checks: list[ProposedCheck] = [], arguments: list[ToolArgument] (≥1),
+  returns: list[ToolReturn] (≥1), depends_on: list[Dependency] = [],
+  replication_tolerance: float | None = None,
   notes: str | None = None)` — Phase-2 tool-authoring brief (CLAUDE.md §9.3). `disposition`
   is the proposer/lead's call; `proposed_checks`/tolerances are advisory and lead-finalised
   (the committed tests are authoritative). `id` auto-generates (`toolspec-<hex>`) when omitted.
@@ -329,7 +361,7 @@ carried by **reference** (`FigureRef`), never embedded
   tool shows the model; `attributed_values` is set by the runtime at filing, never by the model.
 - `attributed_values` uses the shared `artifacts.PaperAttribution(handle, value, locator)` (0f's), the
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
-- `UnitDefinition(name, source: str | None = None, model, prompt, report, validators: tuple[str, ...] (≥1), tool_sets:
+- `UnitDefinition(name, source: str | None = None, model, prompt, report, tool_sets:
   tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: str | None (a `toolkits:` name, `NAME_PATTERN`),
   grant: Grant | None, caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
   `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
@@ -380,3 +412,23 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8, ruling 2026-11-04): `AnalystReport.tool_request`,
   `AnalystReport.what_to_probe` and `ReviewerReport.follow_up` removed; new `ProbeBrief`, `FollowUpBrief`
   (exported); `AnalystToolRequest` is the worker's `tool_request` brief.
+- 2026-11-23 — Row RC1 (typed blocks): new `ToolArgument`, `ToolReturn`, `Dependency` (exported),
+  `ArgumentKind`, `JsonScalar`; `ToolSpec` gains `arguments`, `returns`, `depends_on`;
+  `AnalystToolRequest` gains optional `arguments`, `returns`, and its `validation_data` may be empty
+  (the lead completes it from the catalog; the lead's `ToolSpec` keeps ≥1).
+- 2026-11-23 — Row RC1 review fixes: `TypedItem` (written vs unset fields in every dump, blank optional
+  text unwritten), `Word`, `RecordPart`, `Finite`; `ValidationDataset` refuses a blank part;
+  `ProposedCheck`, `ToolArgument`, `ToolReturn`, `Dependency` are `TypedItem`s.
+- 2026-11-23 — Row RC0: `UnitDefinition.validators` removed (user ruling 3: each report class's jobs are
+  `orchestration.yaml`'s `report_jobs`; a definition naming `validators` is refused as an extra
+  input); `ToolSpec` and `AnalystToolRequest` require `arguments` and `returns`, at least one each
+  (ruling 1), their descriptions saying so.
+- 2026-11-24 — Row RC0 review: `ToolReviewVerdict.checks_adequate: bool | None` (a rejection's unset
+  judgement is filed as `None`, never as true); `toolspec.MIN_SIGNATURE` (1) sets the fewest `arguments`
+  and `returns` entries, kept flippable pending the user's ruling on a tool taking no argument (F9a).
+- 2026-11-24 — F9a (user ruling): `MIN_SIGNATURE = 0`; `arguments` and `returns` stay required (no default) and
+  may be an explicit empty list.
+- 2026-11-24 — Row RC2: `JobInput` (a `start_from` line: a receipt handle, or a whole store record),
+  `JobBrief` (`question`, `wanted`, `start_from`: a job one unit asks another; grounds nothing) and
+  `AnswerReport` (`status` succeeded|failed, default failed; `answer`; `findings`), in `schemas/analysis.py`,
+  exported.

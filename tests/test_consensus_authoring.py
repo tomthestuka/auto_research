@@ -35,6 +35,7 @@ TOOLKIT = Path("/tmp/fake_toolkit")
 def _tool_request(name: str = "pcube_tool") -> AnalystToolRequest:
     """The worker → lead brief a worker files as its ``tool_request`` (CLAUDE.md §9.8)."""
     return AnalystToolRequest(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="workers need a PCUBE polarization tool the toolkit doesn't expose",
         expected_behavior="run xpbin PCUBE on a merged event file and return the Stokes table",
         proposed_tool_name=name,
@@ -45,6 +46,7 @@ def _tool_request(name: str = "pcube_tool") -> AnalystToolRequest:
 def _toolspec(name: str = "pcube_tool") -> ToolSpec:
     """The lead → coder brief the lead finalises (adds disposition/target/checks)."""
     return ToolSpec(
+        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="workers need a PCUBE polarization tool the toolkit doesn't expose",
         expected_behavior="run xpbin PCUBE on a merged event file and return the Stokes table",
         proposed_tool_name=name,

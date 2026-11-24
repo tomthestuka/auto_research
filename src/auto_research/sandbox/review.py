@@ -21,7 +21,7 @@ sandbox package never pulls the agent stack.
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -179,6 +179,7 @@ def make_review_hook(
         *,
         prior_review: ToolReviewVerdict | None = None,
         lead_rebuttal: str | None = None,
+        dependencies: Sequence[str] = (),
     ) -> ToolReviewVerdict:
         from auto_research.agents import AnalystColeadAgent
         from auto_research.agents.react import ReadOnlyToolProvider
@@ -241,7 +242,7 @@ def make_review_hook(
             diff = build_diff_bundle(Path(worktree))
             return await agent.review_tool(
                 tool_spec, diff=diff, gate=gate, tools=tools,
-                prior_review=prior_review, lead_rebuttal=lead_rebuttal,
+                prior_review=prior_review, lead_rebuttal=lead_rebuttal, dependencies=dependencies,
             )
         finally:
             opener.close()

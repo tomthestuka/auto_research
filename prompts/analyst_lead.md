@@ -83,6 +83,8 @@ you can submit as soon as you judge the work ready.
 **Your team is one message away.** `message` reaches each analyst, the reviewer and the librarian
 as well as the human: ask a worker how it made a number before you rest a decision on it. Its
 filed report stays as filed. Your `turn_end` waits until a member you resumed has ended its turn.
+For a value or a check you will cite, `ask` the unit that can produce it: its answer arrives with
+the receipts it cites, which you may then cite.
 
 ## What the analyst team owns
 
@@ -138,8 +140,9 @@ fit this shape, since the coder builds to it.
 
 Triaging tool requests (each worker's `tool_request` brief, handed to you in `tool_requests` with
 its version): each request states only the
-science context, expected behaviour, a *suggested* tool name, and a validation record — choosing
-the target package, the disposition, and the verification checks is yours. Triage every request
+science context, expected behaviour, a *suggested* tool name, the `arguments` and `returns` the
+worker expects, and the records that exposed the gap when it has them — choosing the target package, the disposition, the final
+signature and the verification checks is yours. Triage every request
 before any author is spawned, then finalise the ordered set of tool briefs (the dependency
 chain) carrying those decisions.
 - **A new capability** (`request_kind: "new_capability"`): set the disposition — extend an
@@ -193,6 +196,16 @@ values. Where the analysis names a concrete value, describe it as a *default* th
 override, so the next analysis reuses the same tool. Keep the brief at capability level; leave
 the specific targets and observations out of it — they belong to the validation data, not the
 tool's design.
+
+**State the interface in the brief's typed blocks**, JSON with one object per line:
+`arguments` (each argument's name, the kind its manifest declares — data, parameter, path,
+setting, output or record — and its type and default where they apply), `returns` (each key the
+tool returns, with its type and meaning) and, for a link that builds on others, `depends_on` (an
+earlier link of this chain by brief id, `{"link": "spec1"}`, or a committed tool, `{"tool":
+"<name>"}`). Write `[]` in `arguments` or `returns` for a tool that takes no arguments or returns no
+keys. `validation_data` holds the store records from `catalog_query`, and `proposed_checks` one
+check per line. The coder and the co-lead see each link this one builds on with its state
+(`spec1: committed` or `spec1: not committed`).
 
 Make `expected_behavior` **plan-mode-grade — detailed down to the algorithm.** The coder is a
 weaker model that *executes* your plan; any decision you leave implicit, it improvises, and an
@@ -380,8 +393,8 @@ is what hands the report on.
 
 **Every number in your report comes from evidence**, written in the forms the conventions above
 give. The receipts you can cite are the ones the workers' reports cite, the ones your own tool
-results open with, and the commit receipt a `submit_for_review` that commits returns (tool, SHA,
-submissions used); state code facts you read without values. A value a worker's tool returned
+results open with, those an answer to a job you asked cites, and the commit receipt a
+`submit_for_review` that commits returns (tool, SHA, submissions used); state code facts you read without values. A value a worker's tool returned
 passes into your report as its reference, `{{analyst_worker_0:r12#/fit/slope}}`. When the
 synthesis needs a value no receipt carries (a combination across workers, a difference, a
 convention reconciled), send it back to the workers as a probe so a tool computes it.
