@@ -67,6 +67,14 @@ def _write(role: str, **kwargs: Any) -> tuple[str, dict]:
     return ("write_report", {"content": report_content(role, **kwargs)})
 
 
+def _brief(brief: str, text: str) -> tuple[str, dict]:
+    """The write of a brief of the turn (CLAUDE.md §9.8): a follow_up, a what_to_probe; batched with
+    its report's write in one model call, so each member's call count is what it was before row BR."""
+    from tests.invariants.drivers import brief_content
+
+    return ("write_report", {"report": brief, "content": brief_content(brief, text)})
+
+
 END = ("turn_end", {"summary": "filed"})
 
 
@@ -85,13 +93,14 @@ def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     from tests.invariants.drivers import tool_named
 
     if leg == 1:
-        return {"rev": [_write("reviewer"), END],
+        return {"rev": [[_write("reviewer", assign_to="analysts"), _brief("follow_up", "Tabulate the band ratios.")], END],
                 "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
                                      ("list_env", {})]]}
     if leg == 2:
         return {"w0": [_write("worker"), END]}
     if leg == 3:
-        return {"lead": [_write("lead", what_to_probe=PROBE), END], "w0": [_write("worker")]}
+        return {"lead": [[_write("lead", what_to_probe=PROBE), _brief("what_to_probe", PROBE)], END],
+                "w0": [_write("worker")]}
     return {"w0": [END], "lead": [_write("lead"), END], "rev": [_write("reviewer", assign_to="human"), END],
             "human": ["done"]}
 
@@ -142,7 +151,7 @@ def stale_kept(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     from tests.invariants.drivers import handles_shown, report_content
 
     if leg == 1:
-        return {"rev": [_write("reviewer", assign_to="librarian"), END,
+        return {"rev": [[_write("reviewer", assign_to="librarian"), _brief("follow_up", "Find one paper on band ratios.")], END,
                         ("spawn", {"definition": "analyst_worker", "brief": "Say in one line what band ratios are."}),
                         ("wait_for_reply", {"timeout_s": 300})],
                 "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),

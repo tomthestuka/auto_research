@@ -278,7 +278,7 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
         reviewer = ReviewerAgent(monitor=monitor)
         out["model"] = reviewer.model.config.model
         out["runtime"] = reviewer.model.config.runtime
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
             run_id=world.run_id, monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
         attach_channel((reviewer,), run_id=world.run_id, run_control=control,
@@ -314,6 +314,7 @@ def _review(world: World, tmp_path: Path, *, arrived: str, budgets: dict[str, in
         if ledger.is_file() else []
     # The scope the turn had, as `ReviewerAgent.review` kept it, and the store it minted into.
     out["admitted"], out["receipts"] = reviewer.admitted_receipts, reviewer.receipts
+    out["briefs"] = dict(reviewer.filed_briefs)  # its follow_up brief, when it assigned a team (§9.8)
     _record(world, out)
     return out
 
@@ -374,9 +375,12 @@ def _assert_filed_and_valid(world: World | None, out: dict) -> Any:
     store = out["receipts"]
     lookup = ScopedLookup(store, own_source="rev", admitted=out["admitted"])
     # The same check its turn_end ran, with the same global view (`_seat_viewable`).
-    problems = reviewer_turn_problems(report, lookup=lookup, scope=reviewer_scope(lookup),
-                                      budgets=out["budgets"],
-                                      viewable=out.get("viewable") or (lambda h: store.get(h) is not None))
+    from tests.briefs import handle_problems
+
+    briefs = out.get("briefs") or {}
+    problems = [*reviewer_turn_problems(report, lookup=lookup, scope=reviewer_scope(lookup),
+                                        budgets=out["budgets"], briefs=briefs),
+                *handle_problems(briefs, out.get("viewable") or (lambda h: store.get(h) is not None))]
     assert problems == [], f"a filed report failed its own check: {problems}"
     # Wherever a claim states the question's ObsID, it stands inside a citation (the request's
     # words or a paper's). The brief (follow_up) prescribes and is exempt (human ruling 2026-09-25).
@@ -424,14 +428,14 @@ def test_a_new_request_is_scoped_and_its_first_stage_assigned(tmp_path):
     out = _review(world, tmp_path, arrived="request", budgets=BOTH, with_analysis=False)
     report = _assert_filed_and_valid(world, out)
     assert report.assign_to in ("librarian", "analysts"), "a fresh request with passes left starts work"
-    assert report.follow_up.strip() and out["render"].attempts == 0
+    assert out["briefs"]["follow_up"].value.follow_up.strip() and out["render"].attempts == 0
 
 
 def test_weak_literature_is_searched_again_while_passes_remain(tmp_path):
     world = World("lit_more", tmp_path, literature="weak")
     out = _review(world, tmp_path, arrived="librarian", budgets=BOTH, with_analysis=False)
     report = _assert_filed_and_valid(world, out)
-    assert report.assign_to == "librarian" and report.follow_up.strip()
+    assert report.assign_to == "librarian" and out["briefs"]["follow_up"].value.follow_up.strip()
 
 
 def test_weak_literature_at_its_cap_moves_on(tmp_path):
@@ -446,7 +450,7 @@ def test_an_incomplete_analysis_goes_back_to_the_analysts(tmp_path):
     world = World("ana_rework", tmp_path, analysis="incomplete")
     out = _review(world, tmp_path, arrived="analysts", budgets=BOTH)
     report = _assert_filed_and_valid(world, out)
-    assert report.assign_to == "analysts" and report.follow_up.strip()
+    assert report.assign_to == "analysts" and out["briefs"]["follow_up"].value.follow_up.strip()
     assert out["render"].attempts == 0, "a report to a team is not rendered"
 
 

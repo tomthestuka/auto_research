@@ -234,7 +234,8 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   **Resume from the ledger (step 5 R2f):** `resume=True` first reads the run's ledger
   (`position.resume_refusal`), once (every replay below filters its own events out of these rows): a
   ledger whose first `run.start` carries no `ledger_format` (recorded before the ledger became the
-  checkpoint), a finished run (`run.finish`), or a ledger holding what only a started run writes (a
+  checkpoint) or another format than `LEDGER_FORMAT` (row BR: format 1 held the old report fields), a
+  finished run (`run.finish`), or a ledger holding what only a started run writes (a
   node, `unit.turn.*` or `spawn.*` line) but no `run.start` (R2h) is refused before anything is healed,
   launched or wired, recorded `run.resume.refused` (level 1, `{run_id, error}`), the connector closed,
   raised as `ResumeRefused` (a `PreflightError`; `_refuse_resume`); a stopped run resumes; a ledger
@@ -296,8 +297,15 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   worker tool-result summaries (via consensus/agents), reviewer verdicts, and report
   composition events.
 - `IOAgentLike` / `ReviewerLike` — minimal protocols for dependency injection.
-- The graph routes on the reviewer's `assign_to` alone. Its `follow_up` becomes the librarian's
-  `research(follow_up=…)` or the analysts' instructions; a report to the human is published and
+- The graph routes on the reviewer's `assign_to` alone. Its `follow_up` brief, read off its filed turn
+  (`reviewer.filed_briefs`, row BR) by one routing function, `review_update(verdict, briefs)` (the
+  verdict, and beside it the follow-up's text when the verdict assigns a team, else `None`; the
+  oracle's drivers call it too), into the state (`ResearchState.follow_ups`, aligned with `verdicts`;
+  `latest_follow_up(state)`), becomes the librarian's `research(follow_up=…)` or the analysts'
+  instructions with its version (`_build_task`: "Reviewer dispatch: <text>" then "(the reviewer's
+  follow_up brief, version <sha256>)"); each earlier one is handed back to the reviewer beside its
+  verdict (`review_arguments` → `previous_follow_ups`). A graph edge hands the filed brief in the
+  receiver's task; step 6a unifies it with the spawn edge's inbox; a report to the human is published and
   sent. `max_iterations` caps librarian and analysis passes per run; a human reply changes no
   budget (the human nudges, the reviewer assigns).
 - Live graph verification is opt-in (`--live`) through `run_research`:
@@ -596,3 +604,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   teardown leaf to root by the runtime's topology; a `/stop`ped run resumable, a finished one refused; (main) a resume
   runs on what its launch recorded.
 - 2026-11-23 — DOC5 (step 5 docs pass): the stop order names the spawned units first; lazy start in the run path; `RunSeats.spawner`, the `spawner` argument of `end_run`/`end_units`/`close_unit_instances`, `graph.position` constants documented.
+- 2026-11-23 — Row BR: `ResearchState.follow_up`; the review node reads the reviewer's `follow_up`
+  brief off its filed turn; `literature_arguments` and `_build_task` read the state's, not a report field.
+- 2026-11-23 — Row BR review: `ResearchState.follow_ups` (replaces `follow_up`), `review_update`,
+  `latest_follow_up`, `ReviewerLike.review(..., previous_follow_ups=)`; the analysts' task carries the
+  follow-up's version; `resume_refusal` refuses a ledger format other than `LEDGER_FORMAT` (2).

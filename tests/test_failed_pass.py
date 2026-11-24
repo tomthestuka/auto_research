@@ -22,6 +22,7 @@ import httpx
 import pytest
 
 import auto_research.models.retry as retry_mod
+from tests.briefs import filed
 from auto_research.agents.roles import LibrarianIOAgent, ModelCallFailed
 from auto_research.consensus import DebateToConverge
 from auto_research.env import ProviderRetryPolicy
@@ -68,7 +69,8 @@ class _Reviewer:
             return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A",
                                   sections=[ReviewerSection(heading="H", body="B")],
                                   key_findings=["K"])
-        return ReviewerReport(rationale="r", assign_to=target, follow_up="the task")
+        self.filed_briefs = filed("follow_up", "the task")  # its follow_up brief (CLAUDE.md §9.8)
+        return ReviewerReport(rationale="r", assign_to=target)
 
 
 def _graph(reviewer, *, io_agent=None, workers=(), lead=None, consensus=None, monitor=None,
@@ -154,8 +156,9 @@ def test_failures_that_spend_the_cap_leave_the_reviewer_only_the_human(tmp_path)
 
     budgets = reviewer.turns[1]["budgets"]
     assert budgets == {"librarian": 1, "analysts": 0}
-    again = ReviewerReport(rationale="r", assign_to="analysts", follow_up="once more")
-    problems = reviewer_turn_problems(again, lookup=None, scope=(), budgets=budgets)
+    again = ReviewerReport(rationale="r", assign_to="analysts")
+    problems = reviewer_turn_problems(again, lookup=None, scope=(), budgets=budgets,
+                                      briefs=filed("follow_up", "once more"))
     assert any("analysts" in p for p in problems)
 
 
@@ -324,8 +327,8 @@ def test_the_real_reviewer_is_told_the_failed_pass_in_its_turn(tmp_path):
     from tests.test_agents import _reviewer
 
     agent, fake = _reviewer(tmp_path, [
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nlibrarian\n# rationale\nRetry the "
-                                        "search.\n# follow_up\nFind the lag.\n"}),
+        (WRITE_REPORT_TOOL, {"content": "# assign_to\nlibrarian\n# rationale\nRetry the search.\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFind the lag.\n"}),
         (TURN_END_TOOL, {"summary": "dispatched"}),
     ])
     notice = "analyst_lead's model call raised ValueError (x), so its pass filed no report."

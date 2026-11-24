@@ -67,10 +67,11 @@ class ReviewerReport(MessageModel):
     """The one report the reviewer files per turn, through ``edit_report`` and ``turn_end``.
 
     The same form serves every decision, and what the content means follows ``assign_to`` (the
-    webform shape, human 2026-09-24): to the librarian or the analysts, ``rationale`` and
-    ``follow_up`` are the verdict so far and the task handed to that team; to the human, the
-    header, sections, findings, figures and tables are the report the harness renders and sends.
-    Every prose field is checked against receipts either way.
+    webform shape, human 2026-09-24): to the librarian or the analysts, ``rationale`` is the verdict
+    so far and the turn's ``follow_up`` brief (:class:`FollowUpBrief`, a report of its own on that
+    edge, CLAUDE.md §9.8) is the task handed to that team; to the human, the header, sections,
+    findings, figures and tables are the report the harness renders and sends. Every prose field is
+    checked against receipts either way.
 
     The schema is **permissive** so a partial write mid-loop is legal; what each decision requires
     is ``turn_end``'s job (``agents/reviewer_tools.reviewer_turn_problems``). There is no
@@ -92,19 +93,11 @@ class ReviewerReport(MessageModel):
     assign_to: Assignee | None = Field(
         default=None,
         description=(
-            "Who receives this report. 'librarian': follow_up is the research questions for a "
-            "search (the literature, documentation, code, community practice). 'analysts': follow_up is the analysis task, or the revision to make. 'human': "
+            "Who receives this report. 'librarian': your follow_up brief is the research questions "
+            "for a search (the literature, documentation, code, community practice). 'analysts': "
+            "your follow_up brief is the analysis task, or the revision to make. 'human': "
             "the title, abstract, sections, findings, figures and tables are the report the human "
             "receives and discusses with you."
-        ),
-    )
-    follow_up: str = Field(
-        default="",
-        description=(
-            "For the librarian or the analysts: the task handed to them verbatim — the research "
-            "questions to answer, or the analysis steps to run with the targets and the "
-            "data-source priority. For a capability the toolkit lacks, state what to measure and "
-            "on which data, and leave the build choice to the analyst team."
         ),
     )
     title: str = Field(default="", description="The final report's title, in plain text.")
@@ -148,7 +141,6 @@ class ReviewerReport(MessageModel):
         """
         fields: dict[str, str | list[str]] = {
             "rationale": self.rationale,
-            "follow_up": self.follow_up,
             "title": self.title,
             "abstract": self.abstract,
         }
@@ -163,3 +155,20 @@ class ReviewerReport(MessageModel):
             for j, row in enumerate(table.rows, 1):
                 fields[f"table {i} row {j}"] = " | ".join(row)
         return {name: value for name, value in fields.items() if value}
+
+
+class FollowUpBrief(MessageModel):
+    """The reviewer's brief to the team its report assigns (the ``follow_up`` brief of its turn,
+    CLAUDE.md §9.8): the research questions for the librarian, or the analysis task for the analysts,
+    handed to that team verbatim. A brief prescribes; it makes no claim and grounds nothing
+    downstream."""
+
+    follow_up: str = Field(
+        min_length=1,
+        description=(
+            "The task handed to the team you assign, verbatim: the research questions to answer, or "
+            "the analysis steps to run with the targets and the data-source priority. For a "
+            "capability the toolkit lacks, state what to measure and on which data, and leave the "
+            "build choice to the analyst team."
+        ),
+    )

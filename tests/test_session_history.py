@@ -377,10 +377,11 @@ def test_the_reviewer_continues_and_is_handed_only_this_turns_report(tmp_path):
             self.sent.append(list(messages))
             self.n += 1
             if self.n % 2 == 1:
-                return ModelResponse(tool_calls=[ToolCall(
-                    id=f"e{self.n}", name="write_report",
-                    arguments={"content": "# assign_to\nlibrarian\n# rationale\nneed more\n"
-                                          "# follow_up\nread further\n"})])
+                return ModelResponse(tool_calls=[
+                    ToolCall(id=f"e{self.n}", name="write_report",
+                             arguments={"content": "# assign_to\nlibrarian\n# rationale\nneed more\n"}),
+                    ToolCall(id=f"b{self.n}", name="write_report",  # its follow_up brief (§9.8)
+                             arguments={"report": "follow_up", "content": "# follow_up\nread further\n"})])
             return ModelResponse(tool_calls=[ToolCall(id=f"t{self.n}", name="turn_end",
                                                       arguments={})])
 

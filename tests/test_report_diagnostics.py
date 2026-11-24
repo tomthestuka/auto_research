@@ -74,7 +74,7 @@ def _lead(tmp_path, catalog=None, rounds_left=1):
     ws = ReportWorkspace(
         report_path=tmp_path / "lead.jsonl", report_model=AnalystReport,
         catalog=catalog if catalog is not None else {"analyst_worker_0": [], "analyst_worker_1": []},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES,
+        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, brief_ids=("what_to_probe",),
     )
     cycle = LeadCycle(rounds_left=rounds_left)
     provider = with_report_tools(ReadOnlyToolProvider(
@@ -201,9 +201,11 @@ def test_a_lead_rework_request_draws_no_summary_warning(tmp_path):
     provider, _ = _lead(tmp_path)
     out = _write(provider, (
         "# summary\nThe fits disagree and one more pass would settle which holds.\n# status\nfailed\n"
-        "# rework\ntrue\n# rationale\nThe fits disagree.\n# what_to_probe\nRefit both.\n"
+        "# rework\ntrue\n# rationale\nThe fits disagree.\n"
     ))
     assert not out.is_error and "Warning:" not in out.text
+    assert not _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe",
+                                                         "content": "# what_to_probe\nRefit both.\n"})).is_error
     end = _run(provider.execute(TURN_END_TOOL, {"summary": "again"}))
     assert not end.is_error and "Warning:" not in end.text
 
@@ -296,9 +298,10 @@ def test_lead_conclusion_without_findings_names_findings_and_the_rework_route(tm
     end = _run(provider.execute(TURN_END_TOOL, {"summary": "done"}))
     assert end.is_error and "lists no findings" in end.text and "set rework to true" in end.text
     _run(provider.execute(EDIT_REPORT_TOOL, {
-        "old_string": "# rework\nfalse\n# rationale\n# what_to_probe\n",
-        "new_string": "# rework\ntrue\n# rationale\nThe fits disagree.\n# what_to_probe\nRefit both.\n",
+        "old_string": "# rework\nfalse\n# rationale\n",
+        "new_string": "# rework\ntrue\n# rationale\nThe fits disagree.\n",
     }))
+    _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe", "content": "# what_to_probe\nRefit both.\n"}))
     assert not _run(provider.execute(TURN_END_TOOL, {"summary": "again"})).is_error
 
 
@@ -319,7 +322,6 @@ def test_the_worker_places_self_figures_and_the_lead_places_workers():
     assert "'- [self:index]'" in worker and "analyst_worker_0" not in worker
     assert "'- [analyst_worker_0:3]'" in lead
     assert "# rework" in lead and "# rework" not in worker
-    assert "# tool_request" in worker and "# tool_request" not in lead
     assert "succeeded or failed or needs_human" in lead and "needs_human" not in worker
 
 

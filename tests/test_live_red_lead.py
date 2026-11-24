@@ -56,7 +56,7 @@ def test_red_lead(tmp_path, monkeypatch):
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     create_run_workspace(monitor.run_id, [UNIT, *WORKERS])
     workers = live_red.demo_workers(monitor)
     lead = AnalystLeadAgent(monitor=monitor)  # its seat and its prompt load as production loads them

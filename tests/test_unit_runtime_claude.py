@@ -757,8 +757,8 @@ def test_every_tool_a_units_door_serves_is_described_within_what_the_cli_shows(t
 
     described = _run(go())
     assert {role for role, _ in described} == {"reviewer", "librarian", "worker", "lead"}
-    for tool in (edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=True),
-                 write_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=True)):
+    for tool in (edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",), specs=True),
+                 write_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",), specs=True)):
         described[("lead+briefs", tool["name"])] = tool["description"]
     over = {key: len(text) for key, text in described.items() if len(text) > CLI_DESCRIPTION_LIMIT}
     assert not over, over

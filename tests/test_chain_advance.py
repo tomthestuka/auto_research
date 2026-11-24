@@ -215,13 +215,16 @@ def _cycle(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disc
     )
     if setup is not None:
         setup(lead, model)
-    worker = AnalystReport(summary="w0", tool_request=AnalystToolRequest(
+    worker = AnalystReport(summary="w0")
+    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
+    requests = {"analyst_worker_0": AnalystToolRequest(
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    ))
+    )}
     try:
         outcome = asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
+            tool_requests=requests,
             author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt",
             direct_branch="ai", coder=_coder_member("fake-model"),
         ))

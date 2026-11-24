@@ -153,7 +153,8 @@ The team's data, and every product made from it, lives in a data store. The tool
   lists the receipts it names. Answer the sender at that address.
 - Name results by handle in every text and brief, so the reader opens the receipt itself.
 - A child unit you `spawn` works on your brief while you go on; its filed report arrives in your
-  inbox, and you may cite the receipts that report cites. `list_peers` lists your children and
+  inbox with any brief it filed beside it (a tool request, a task for a team), and you may cite the
+  receipts that report cites. A brief is direction: act on it with your own tools. `list_peers` lists your children and
   their state; `message` reaches a child that has finished.
 
 ## Honest outcomes

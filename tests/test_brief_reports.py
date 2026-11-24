@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from tests.report_composition import with_report_tools
 from auto_research.agents.react import execute_edit_report
 from auto_research.provenance.store import ReceiptStore, is_evidence
@@ -237,8 +239,9 @@ def test_a_brief_changed_after_its_review_cannot_commit(tmp_path):
     assert brief.locked_by is None and session.last_commit_sha is None
 
 
-def test_other_roles_report_tools_are_unchanged():
-    """Only a lead with authoring on names a target report; every other surface keeps its schema."""
+def test_a_report_tool_names_a_target_report_only_with_briefs():
+    """A surface with no brief keeps its schema; one whose report kind writes briefs (CLAUDE.md §9.8)
+    or a lead with authoring on names the target report, with each brief's layout."""
     from auto_research.agents.react import (
         LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, edit_report_tool_def, write_report_tool_def,
     )
@@ -246,11 +249,16 @@ def test_other_roles_report_tools_are_unchanged():
     assert set(edit_report_tool_def()["input_schema"]["properties"]) == {
         "old_string", "new_string", "replace_all"}
     assert set(write_report_tool_def()["input_schema"]["properties"]) == {"content"}
-    lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=True)
+    lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, specs=True)
     assert "report" in lead["input_schema"]["properties"]
     assert "# proposed_tool_name —" in lead["input_schema"]["properties"]["report"]["description"]
+    probe = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=("what_to_probe",))
+    described = probe["input_schema"]["properties"]["report"]["description"]
+    assert "# what_to_probe —" in described and "# proposed_tool_name —" not in described
+    worker = write_report_tool_def(briefs=("tool_request",))["input_schema"]["properties"]["report"]["description"]
+    assert "# proposed_tool_name —" in worker and "# target_domain —" not in worker
     assert edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"] == (
-        edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=False)["description"])
+        edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, briefs=(), specs=False)["description"])
 
 
 def test_every_units_turn_end_locks_its_report(tmp_path):
@@ -265,7 +273,7 @@ def test_every_units_turn_end_locks_its_report(tmp_path):
                                 catalog={"self": []})
     worker = with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=workspace))
     draft = {"content": "# summary\nnothing ran\n# status\nfailed\n# findings\n# figures\n"
-                        "# uncertainty\n# tool_request\n"}
+                        "# uncertainty\n"}
     assert not asyncio.run(worker.execute("write_report", draft)).is_error
     assert not asyncio.run(worker.execute("turn_end", {"summary": "s"})).is_error
     after = asyncio.run(worker.execute("edit_report", {"old_string": "nothing ran", "new_string": "x"}))
@@ -383,3 +391,107 @@ def test_a_dirty_tree_strands_the_rest_of_the_queue(tmp_path, monkeypatch):
     assert outcome is not None and outcome.report is not None, "turn_end was accepted at once"
     assert spec3.stranded and spec3.locked_by == "turn_end"
 
+
+
+# ── row BR: briefs on edges (CLAUDE.md §9.8) ─────────────────────────────────────────────────
+
+
+def _withdrawing_worker(withdraw: bool):
+    from tests.invariants.drivers import NEW_TOOL, brief_content, report_content
+
+    script = [("write_report", {"content": report_content("worker", tool_request=NEW_TOOL)}),
+              ("write_report", {"report": "tool_request", "content": brief_content("tool_request", NEW_TOOL)})]
+    if withdraw:
+        script.append(("write_report", {"report": "tool_request", "content": ""}))
+    return [*script, ("turn_end", {"summary": "filed"})]
+
+
+@pytest.mark.parametrize("withdraw", [False, True], ids=["filed", "drafted then withdrawn"])
+def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
+    """An empty write withdraws an open brief: the worker's turn files without it, the withdrawal is on
+    the ledger (so a resume restores no brief), and the lead is offered no authoring for it."""
+    from tests.invariants.drivers import open_run
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True) as run:
+            worker = await run.turn("worker", _withdrawing_worker(withdraw))
+            lead = await run.turn("lead", run.file_script("lead"), handed=[worker])
+            return run, worker, lead
+
+    run, worker, lead = asyncio.run(go())
+    assert worker.filed and lead.filed, (worker.error, lead.error)
+    assert list(worker.briefs) == ([] if withdraw else ["tool_request"])
+    assert ("author_chain" in lead.sent[0].tools) is not withdraw
+    saved = [e["data"] for e in worker.events if e["event"].endswith(".report.saved")
+             and e["data"]["target"] == "tool_request"]
+    assert [bool(d.get("withdrawn")) for d in saved].count(True) == int(withdraw)
+    assert bool(saved[-1].get("withdrawn")) is withdraw
+    from auto_research.guard.report import report_drafts
+
+    (drafts,) = [d for (actor, _), d in report_drafts(run.ledger_events()).items() if actor == worker.unit]
+    assert ("tool_request" in drafts.versions) is not withdraw
+
+
+def test_a_brief_whose_route_is_not_taken_is_handed_to_no_one(tmp_path):
+    """A probe goes on only with rework, a follow-up only with a team assigned (``BriefType.route``)."""
+    from tests.invariants.drivers import CLAIM, brief_content, open_run, report_content
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            reviewer = await run.turn("reviewer", [
+                ("write_report", {"content": report_content("reviewer", assign_to="human")}),
+                ("write_report", {"report": "follow_up", "content": brief_content("follow_up", "Search again.")}),
+                ("turn_end", {"summary": "filed"})])
+            worker = await run.turn("worker", run.file_script("worker"))
+            lead = await run.turn("lead", [
+                ("write_report", {"content": report_content("lead", claim=CLAIM)}),
+                ("write_report", {"report": "what_to_probe", "content": brief_content("what_to_probe", "Refit.")}),
+                ("turn_end", {"summary": "filed"})], handed=[worker])
+            return reviewer, lead
+
+    reviewer, lead = asyncio.run(go())
+    assert reviewer.filed and reviewer.report.assign_to == "human" and reviewer.briefs == {}
+    assert lead.filed and not lead.report.rework and lead.briefs == {}
+
+
+def test_a_brief_names_any_receipt_of_the_run_and_nothing_else(tmp_path):
+    """One rule for every brief kind (view is global): a handle the unit viewed but may not cite is
+    accepted; one the run never minted is refused."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import turn_brief_problems
+    from auto_research.provenance import ScopedLookup
+    from tests.briefs import filed
+
+    store = ReceiptStore(tmp_path / "receipts")
+    peer = store.mint(source="analyst_worker_1", kind="result", produced_by="read_file", data="x",
+                      env_default=False).handle
+    scope = ScopedLookup(store, own_source="analyst_worker_0")
+    assert not scope.visible(peer), "outside the worker's citing scope"
+    for brief_id, text in (("follow_up", "Re-run on {{%s}}."), ("what_to_probe", "Refit {{%s}}.")):
+        ok = SimpleNamespace(briefs=filed(brief_id, text % peer, locked=False), receipts=scope, viewable=None)
+        bad = SimpleNamespace(briefs=filed(brief_id, text % "analyst_worker_9:r9", locked=False),
+                              receipts=scope, viewable=None)
+        assert turn_brief_problems(ok) == []
+        assert ["not a receipt of this run" in p for p in turn_brief_problems(bad)] == [True]
+
+
+def test_the_reviewer_is_handed_its_earlier_dispatches(tmp_path):
+    """A fresh reviewer session is handed each earlier report with the follow-up it handed on."""
+    import json
+
+    from auto_research.agents.react import TURN_END_TOOL, WRITE_REPORT_TOOL
+    from auto_research.schemas import ResearchRequest, ReviewerReport
+    from tests.test_agents import _reviewer
+
+    agent, fake = _reviewer(tmp_path, [
+        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
+        (TURN_END_TOOL, {"summary": "dispatched"}),
+    ])
+    earlier = [ReviewerReport(rationale="Search first.", assign_to="librarian")]
+    asyncio.run(agent.review(ResearchRequest(question="q"), previous=earlier,
+                             previous_follow_ups=["Find the lag papers."], budgets={"librarian": 1, "analysts": 1}))
+    payload = json.loads(fake.messages[1].content)
+    assert payload["your_earlier_reports"] == [
+        {"assign_to": "librarian", "rationale": "Search first.", "follow_up": "Find the lag papers."}]

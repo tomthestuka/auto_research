@@ -182,7 +182,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `roles._note_inbox` does not note twice; step 5 S1: `msg_id`, the put's deterministic id where the
   runtime re-issues it, `report/<child>/<key>`, kept on a re-queue, and kind `report`, a child unit's
   filed report or recorded failure put only by the run's spawn registry, its handles the receipts the
-  report cites, rendered `[Report from <child>]`)
+  report cites, rendered `[Report from <child>]`; row BR: kind `brief`, a brief a child unit filed
+  with its report (its document and version, no handle), put before the report, not waking,
+  rendered `[Brief from <child>]`)
   and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
   `WAKING_KINDS` (`message`, `reply`, `steer`, `report`) are the kinds a seat is resumed to read (D5;
@@ -408,3 +410,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — R2c review: residuals recorded (replayed hand-back order; the inbox is event-loop-thread only).
 - 2026-11-23 — R2g: preflight `shell_server` (`units.wiring.check_shell_servers`), an environment check
   after `analysis_probe`.
+- 2026-11-23 — Row BR: `run_control` inbox kind `brief` (a spawned unit's brief to its parent, CLAUDE.md
+  §9.8; not waking, its report's put wakes; `InboxEntry.render` `[Brief from <child>]`); `cli/main.py`
+  no longer prints a follow-up (the reviewer's report carries none).

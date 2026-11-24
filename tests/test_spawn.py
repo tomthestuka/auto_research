@@ -312,6 +312,53 @@ def test_a_librarian_a_lead_and_a_reviewer_child_each_file_to_the_parents_inbox(
 
 
 @pytest.mark.slow
+def test_a_spawned_workers_tool_request_brief_reaches_its_parents_inbox(tmp_path, monkeypatch):
+    """CLAUDE.md §9.8 (row BR): a spawned unit's every brief goes to its parent (the spawn edge's
+    receiver). The child worker files its report and a tool_request brief; the brief reaches the
+    reviewer's inbox (kind ``brief``, its own id, its document and version), shown beside the report
+    in one batch; it names no receipt, so nothing of it enters the parent's citable scope."""
+    from tests.invariants.drivers import CLAIM, NEW_TOOL, brief_content, report_content
+
+    reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
+    child = "reviewer/c1_0"
+    shown: list[str] = []
+
+    def write(sent):
+        shown.append(sent.user_text())
+        return ("write_report", {"content": _human_report(CLAIM)})
+
+    reviewer_net.load([
+        ("spawn", {"definition": "analyst_worker", "brief": f"Total the band counts of {product}."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        write,
+        ("turn_end", {"summary": "filed"}),
+    ])
+    child_net.load([
+        ("write_report", {"content": report_content("worker", tool_request=NEW_TOOL)}),
+        ("write_report", {"report": "tool_request", "content": brief_content("tool_request", NEW_TOOL)}),
+        ("turn_end", {"summary": "filed"}),
+    ])
+
+    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
+
+    assert not reviewer_net.errors and not child_net.errors and not child_net.script
+    rows = _ledger(tmp_path)
+    puts = [r["data"] for r in rows if r["event"] == "inbox.put" and r["data"]["to"] == "reviewer"]
+    assert [(p["kind"], p["msg_id"]) for p in puts] == [
+        ("brief", f"brief/{child}/brief/1/tool_request"), ("report", f"report/{child}/brief/1")]
+    brief = puts[0]
+    assert brief["from"] == child and brief["handles"] == [] and f"# proposed_tool_name\n{NEW_TOOL}" in brief["text"]
+    (report,) = [r["data"] for r in rows if r["event"] == "spawn.report"]
+    (version,) = report["briefs"].values()
+    assert list(report["briefs"]) == ["tool_request"] and version[:12] in brief["text"]
+    # Shown to the parent once, with the report, as a brief from its child.
+    assert shown[0].count(f"[Brief from {child}]") == 1 and f"[Report from {child}]" in shown[0]
+    assert NEW_TOOL in shown[0]
+    # The child's report carries no tool request: the brief is a report of its own.
+    assert "tool_request" not in shown[0].split(f"[Report from {child}]", 1)[1]
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("how", ["crash", "exhausted"])
 def test_a_childs_failure_reaches_its_parent_and_the_run_goes_on(how, tmp_path, monkeypatch):
     """A spawned unit's own failure (its model call failing for it alone; its budget and grace spent)

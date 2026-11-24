@@ -156,7 +156,7 @@ class _Team:
         self.model = handles[member].config.model
         self.workers = [AnalystWorkerAgent(model=handles[member], worker_index=i, monitor=self.monitor)
                         for i in range(n)]
-        self.control = RunControl()  # the run's one stop channel, the reviewer's too
+        self.control = RunControl(ledger=self.monitor)  # the run's one stop channel, the reviewer's too
         self.cost_usd: float | None = None
 
     def run(self, turns) -> list[Any]:

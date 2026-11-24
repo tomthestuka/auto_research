@@ -30,7 +30,10 @@ from pydantic import ValidationError
 
 from auto_research.agents.report_edit import (
     ANALYST_BLOCKS,
+    FOLLOW_UP_BLOCKS,
+    PROBE_BLOCKS,
     REVIEWER_BLOCKS,
+    TOOL_REQUEST_BLOCKS,
     TOOLSPEC_BLOCKS,
     WRITE_REPORT_TOOL,
     Block,
@@ -49,11 +52,14 @@ from auto_research.env import coder_wait_limits_s, tool_search_config
 
 
 from auto_research.schemas import (
+    AnalystToolRequest,
     AuthoringDecision,
+    FollowUpBrief,
     MergeFlowResult,
     FigureCitation,
     FigureRef,
     FiguredReport,
+    ProbeBrief,
     ProposedCheck,
     ToolResult,
     ToolSpec,
@@ -859,18 +865,18 @@ EDIT_REPORT_TOOL = "edit_report"
 #: Which report fields each role's ``edit_report`` declares (A3).
 #:
 #: One report class serves both roles, and the SURFACE is what keeps them apart: a worker is never
-#: offered the lead's decision fields, and the lead is never offered ``tool_request`` (it authors
-#: instead of asking). The alternative — a subclass per role — would have widened ``status`` in a
+#: offered the lead's decision fields. What each hands on is a brief of its own (its report kind's
+#: ``briefs``, CLAUDE.md §9.8), never a field. The alternative — a subclass per role — would have widened ``status`` in a
 #: subtype, so anything typed as the worker's report could receive a value the worker may not file.
 #:
 #: Every name here must be a real field on the report model with a block in the report document
 #: (``report_edit.ANALYST_BLOCKS``, whose hints the tool descriptions list); ``test_schemas.py``
 #: pins both, so the two roles' view of one object cannot drift.
 WORKER_REPORT_FIELDS: tuple[str, ...] = (
-    "summary", "findings", "uncertainty", "status", "tool_request",
+    "summary", "findings", "uncertainty", "status",
 )
 LEAD_REPORT_FIELDS: tuple[str, ...] = (
-    "summary", "findings", "uncertainty", "status", "rework", "rationale", "what_to_probe",
+    "summary", "findings", "uncertainty", "status", "rework", "rationale",
 )
 
 #: The ``status`` values each surface offers. ``needs_human`` is a cycle decision the lead may
@@ -879,7 +885,8 @@ WORKER_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed")
 LEAD_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed", "needs_human")
 
 
-#: The id of a turn's result report; a brief's id is ``spec<n>`` (C3).
+#: The id of a turn's result report; a brief's id is its type's (``tool_request``, ``what_to_probe``,
+#: ``follow_up``) or, for a tool brief ``author_chain`` files, ``spec<n>`` (C3).
 RESULT_REPORT = "result"
 #: Who a locked brief's receipt names as its producer (``guard.receipts``, B23; imported above).
 _LOCKED_BY = {
@@ -888,28 +895,88 @@ _LOCKED_BY = {
 }
 
 
+@dataclass(frozen=True)
+class BriefType:
+    """What a brief is (CLAUDE.md §9.8, ruling 2026-11-04): its model, its document's blocks, the text
+    fields whose handles its validator checks (each must be a receipt of the run, which the next unit
+    can open), whether it is minted as a receipt at its lock (``receipted``: only the tool brief, whose
+    commit receipt names the version the co-lead reviewed as its parent; ruling BR Q1, 2026-11-23),
+    and the route its edge needs (``route``: whether the filed result report sends it on; ``None``,
+    always). A brief whose route does not apply is filed with the turn and handed to no one."""
+
+    model: type
+    blocks: tuple[Block, ...]
+    texts: tuple[str, ...]
+    receipted: bool = False
+    route: Callable[[Any], bool] | None = None
+
+    def handed(self, report: Any) -> bool:
+        """Whether a turn that filed ``report`` hands this brief on (its route applies)."""
+        return self.route is None or (report is not None and self.route(report))
+
+
+#: The tool brief ``author_chain`` files per link (``spec<n>``).
+TOOL_BRIEF = BriefType(ToolSpec, TOOLSPEC_BLOCKS,
+                       ("science_context", "expected_behavior", "observed_issue", "notes", "proposed_checks"),
+                       receipted=True)
+#: The briefs a unit writes with ``write_report(report=<id>)``, by id: one per kind of outgoing edge
+#: (a unit's report kind names the ones it may write, ``units.definitions.ReportKind.briefs``).
+BRIEF_TYPES: Mapping[str, BriefType] = {
+    "tool_request": BriefType(AnalystToolRequest, TOOL_REQUEST_BLOCKS,
+                              ("science_context", "expected_behavior", "observed_issue", "notes")),
+    # The probe goes to the workers only with another round asked for; the follow-up only to a team.
+    "what_to_probe": BriefType(ProbeBrief, PROBE_BLOCKS, ("what_to_probe",),
+                               route=lambda report: bool(getattr(report, "rework", False))),
+    "follow_up": BriefType(FollowUpBrief, FOLLOW_UP_BLOCKS, ("follow_up",),
+                           route=lambda report: getattr(report, "assign_to", None) in ("librarian", "analysts")),
+}
+
+
+def brief_version(brief_id: str, value: Any) -> str:
+    """The version (sha256 of its document) of brief ``brief_id`` holding ``value`` (its model, or a
+    one-field brief's text): what a consumer handed the brief records it read (§9.8)."""
+    model = brief_type(brief_id).model
+    if isinstance(value, str):
+        value = model(**{brief_id: value})
+    return BriefReport(id=brief_id, value=value).sha256
+
+
+def brief_type(brief_id: str) -> BriefType:
+    """The type of brief ``brief_id`` names: a chain link's tool brief (``spec<n>``), else its own."""
+    return BRIEF_TYPES.get(brief_id) or TOOL_BRIEF
+
+
 @dataclass
 class BriefReport:
-    """A brief the unit files mid-turn: today one tool brief (``ToolSpec``) per chain link (C3).
+    """A brief of the unit's turn (CLAUDE.md §9.8): the document on one of its outgoing edges.
 
-    One of the turn's reports (ruling Q3, 2026-11-04): edited like the result report, with
-    ``edit_report``/``write_report`` and ``report`` set to its ``id``; checked by its own validator
-    (schema on every edit, handles at ``turn_end``; no number grounding, a brief makes no claims);
-    read live by the coding session bound to it (``bound``), whose coder, gate and co-lead read
-    the current ``value``; locked at its link's commit, at its link's end without one, or at
-    ``turn_end`` (``locked_by``), then minted once as a receipt (``receipt``) the run can view and
-    never cite.
+    One of the turn's reports (ruling Q3, 2026-11-04): written and edited like the result report,
+    with ``write_report``/``edit_report`` and ``report`` set to its ``id``; its type
+    (:func:`brief_type`) gives its model and document; checked by its own validator (schema on every
+    edit, handles at ``turn_end``; no number grounding, a brief makes no claims); locked at
+    ``turn_end`` (``locked_by``), and a tool brief also at its link's commit or its link's end. A tool
+    brief (``spec<n>``, one per chain link, C3) is read live by the coding session bound to it
+    (``bound``), whose coder, gate and co-lead read the current ``value``, and is minted once at its
+    lock as a receipt (``receipt``) the run can view and never cite. A unit's other briefs reach the
+    edge's receiver once its turn files (``Unit.filed_briefs``).
     """
 
     id: str
-    value: Any  # a ToolSpec
-    blocks: tuple[Block, ...] = TOOLSPEC_BLOCKS
+    value: Any  # the brief type's model
     locked_by: str | None = None
     receipt: str | None = None
     bound: bool = False
     #: Queued when no link could open it any more (no author credit left, or the chain stopped):
     #: locked at turn_end as what was never attempted, its validator then waived (ruling C3c).
     stranded: bool = False
+
+    @property
+    def type(self) -> BriefType:
+        return brief_type(self.id)
+
+    @property
+    def blocks(self) -> tuple[Block, ...]:
+        return self.type.blocks
 
     @property
     def sha256(self) -> str:
@@ -970,15 +1037,17 @@ class ReportWorkspace:
     # wording (figure handles, receipts) does not describe this role's report (the reviewer's).
     edit_description: str | None = None
     # The turn's other reports (C3): briefs by id, in filing order (the lead's cycle shares its
-    # dict here); empty for every other role. `locked` is set when `turn_end` accepts the turn.
+    # dict here). `brief_ids` names the briefs its report kind may write (``write_report(report=<id>)``
+    # creates one); a tool brief is filed by `author_chain`. `locked` is set when `turn_end` accepts.
     briefs: dict[str, BriefReport] = field(default_factory=dict)
+    brief_ids: tuple[str, ...] = ()
     locked: bool = False
     # Handles a brief may name beyond `receipts` (what reached the unit by message).
     viewable: Callable[[str], bool] | None = None
 
 
-#: The report fields the provenance check reads: prose a claim can be made in. Decision and
-#: request fields (`status`, `rework`, `tool_request`, `what_to_probe`) are instructions, not claims.
+#: The report fields the provenance check reads: prose a claim can be made in. Decision fields
+#: (`status`, `rework`) are instructions, not claims; a brief is a report of its own.
 _CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "rationale")
 
 
@@ -1179,7 +1248,6 @@ def _written_report(workspace: "ReportWorkspace | None") -> Any | None:
 
 def lead_turn_problems(
     cycle: "LeadCycle | None", workspace: "ReportWorkspace | None",
-    viewable: Callable[[str], bool] | None = None,
 ) -> list[str]:
     """What is wrong with the analyst lead's turn, for :func:`execute_turn_end` (A6).
 
@@ -1193,9 +1261,10 @@ def lead_turn_problems(
     * **No report.** Nothing is composed on the lead's behalf. The one path that ever did sent the
       model the runtime-owned ``figures`` tree, which strict mode promoted to *required*, which is
       how four invented digests killed a slot one line before they would have been discarded.
-    * **``rework`` with no probe**, or with no rounds left. The probe reaches every worker verbatim
-      as their next instruction, so "go again" with nothing to go on is not a decision; and the cap
-      is Python's, named here rather than discovered by the model.
+    * **``rework`` with no ``what_to_probe`` brief**, or with no rounds left. The probe reaches
+      every worker verbatim as their next instruction, so "go again" with nothing to go on is not a
+      decision; and the cap is Python's, named here rather than discovered by the model. The brief's
+      own check (its handles) is ``turn_brief_problems``.
     * **A conclusion with no findings.** ``rework=False`` means this report IS the analysis result.
     * **A cited figure whose file is gone, or a number no cited receipt carries.** Shared with
       every unit through :func:`report_provenance_problems`: the path is stat'ed, each cited
@@ -1211,24 +1280,17 @@ def lead_turn_problems(
         ]
     if report is not None:
         if getattr(report, "rework", False):
-            if not str(getattr(report, "what_to_probe", "") or "").strip():
+            if "what_to_probe" not in workspace.briefs:
                 problems.append(
-                    "Your report asks for another round but what_to_probe is empty. That text is "
-                    "handed to every worker verbatim as their next instruction, so it has to say "
-                    "what to do."
+                    "Your report asks for another round and no what_to_probe brief is written. Write "
+                    "it with write_report and report set to what_to_probe: that text is handed to "
+                    "every worker verbatim as their next instruction, so it says what to do."
                 )
             if not str(getattr(report, "rationale", "") or "").strip():
                 problems.append(
                     "Your report asks for another round but rationale is empty. Say what evidence "
                     "gap or disagreement one more pass would close."
                 )
-            scope = getattr(workspace, "receipts", None)
-            if scope is not None:
-                from auto_research.provenance.refs import brief_handle_problems
-
-                problems.extend(brief_handle_problems(
-                    "what_to_probe", str(getattr(report, "what_to_probe", "") or ""),
-                    lambda h: scope.visible(h) or (viewable is not None and viewable(h))))
             if cycle is not None and cycle.rounds_left <= 0:
                 problems.append(
                     "No debate rounds remain, so another round cannot be granted. Conclude on the "
@@ -1241,7 +1303,7 @@ def lead_turn_problems(
             if not _filled(getattr(report, "findings", None)):
                 # Offer the rework route only while a round remains: at the cap it is refused.
                 route = (
-                    "; or set rework to true, with # rationale and # what_to_probe, when the "
+                    "; or set rework to true, with # rationale and a what_to_probe brief, when the "
                     "work has not established anything yet."
                     if cycle is None or cycle.rounds_left > 0 else
                     ". No debate rounds remain, so a finding may state what is not settled, "
@@ -1315,19 +1377,21 @@ def edit_report_tool_def(
     status_values: tuple[str, ...] = WORKER_STATUS_VALUES,
     report_model: type | None = None,
     description: str | None = None,
-    briefs: bool = False,
+    briefs: Sequence[str] = (),
+    specs: bool = False,
 ) -> dict:
     """Definition for ``edit_report`` — Edit over the report draft document (A7).
 
     ``prose_fields`` selects this role's blocks and must match the workspace's own ``prose_fields``;
     ``description`` (the reviewer's) replaces the analysts' evidence text after the edit text.
-    ``briefs`` (the lead with authoring on, C3) adds the ``report`` target and the brief layout.
+    ``briefs`` (the brief ids the role's report kind writes) and ``specs`` (the lead with authoring
+    on, C3) add the ``report`` target and each brief's layout (:func:`_with_briefs`).
     """
     return _with_briefs(edit_tool_def(
         EDIT_REPORT_TOOL, report_blocks(prose_fields, report_model),
         _role_status_values(prose_fields, status_values),
         _role_extra(prose_fields, report_model, description),
-    ), briefs)
+    ), briefs, specs)
 
 
 def write_report_tool_def(
@@ -1335,17 +1399,31 @@ def write_report_tool_def(
     status_values: tuple[str, ...] = WORKER_STATUS_VALUES,
     report_model: type | None = None,
     description: str | None = None,
-    briefs: bool = False,
+    briefs: Sequence[str] = (),
+    specs: bool = False,
 ) -> dict:
     """Definition for ``write_report`` — Write the whole report draft document (A7)."""
     return _with_briefs(write_tool_def(
         report_blocks(prose_fields, report_model),
         _role_status_values(prose_fields, status_values),
         _role_extra(prose_fields, report_model, description),
-    ), briefs)
+    ), briefs, specs)
 
 
-_BRIEF_TEXT = (
+#: What each brief a unit writes is for, in the ``report`` argument (its receiver reads it verbatim).
+_BRIEF_PURPOSE = {
+    "tool_request": (
+        "a capability the toolkit lacks, or a tool that misbehaves: the request goes to whoever "
+        "briefs the coding pipeline, who decides the package, the build and the checks. Write it "
+        "only when the task needs one"),
+    "what_to_probe": (
+        "what the analysts do next when your report sets rework true: handed to every worker "
+        "verbatim as their next instruction"),
+    "follow_up": (
+        "the task of the team your report assigns (librarian or analysts), handed to it verbatim"),
+}
+
+_SPEC_TEXT = (
     "Each tool brief author_chain files (one per link, ids spec1, spec2, ...) is a report of its "
     "own: write or edit it the same way, with report set to its id. While its link's coding "
     "session runs, the coder reads each revision at its next turn as a diff, and the CI pipeline and the "
@@ -1354,21 +1432,28 @@ _BRIEF_TEXT = (
 )
 
 
-def _with_briefs(definition: dict, briefs: bool) -> dict:
-    """Add the ``report`` target and the brief document's layout to a report tool (C3)."""
-    if not briefs:
+def _with_briefs(definition: dict, briefs: Sequence[str], specs: bool = False) -> dict:
+    """Add the ``report`` target and each brief document's layout to a report tool (C3, §9.8):
+    ``briefs`` the ids the unit writes with ``write_report`` (its report kind's), ``specs`` the tool
+    briefs ``author_chain`` files."""
+    if not briefs and not specs:
         return definition
-    # The brief's layout rides the ``report`` argument, so the tool's own description stays within the
-    # 2048 characters an MCP client shows of it (the Claude CLI cuts the rest).
-    definition["description"] += "\n\nA tool brief is a report too: the report argument says how to write one."
-    definition["input_schema"]["properties"]["report"] = {
-        "type": "string",
-        "description": (
-            f"The report to change: {RESULT_REPORT} (the default) for your report, or a brief's "
-            "id (spec1, spec2, ... as author_chain lists them) for that tool brief.\n\n"
-            + _BRIEF_TEXT + layout(TOOLSPEC_BLOCKS)
-        ),
-    }
+    ids = [*briefs, *(["spec1, spec2, ... as author_chain lists them"] if specs else [])]
+    # The briefs' layouts ride the ``report`` argument, so the tool's own description stays within
+    # the 2048 characters an MCP client shows of it (the Claude CLI cuts the rest).
+    definition["description"] += "\n\nA brief is a report too: the report argument says how to write one."
+    parts = [
+        f"The report to change: {RESULT_REPORT} (the default) for your report, or a brief's id "
+        f"({'; '.join(ids)}) for that brief. A brief is a report of its own on the edge to the unit "
+        "that receives it: write it with write_report and that id, edit it the same way; turn_end "
+        "checks and locks every report of the turn."
+    ]
+    for brief_id in briefs:
+        parts.append(f"The {brief_id} brief is {_BRIEF_PURPOSE[brief_id]}. Its document:\n"
+                     + layout(BRIEF_TYPES[brief_id].blocks))
+    if specs:
+        parts.append(_SPEC_TEXT + layout(TOOLSPEC_BLOCKS))
+    definition["input_schema"]["properties"]["report"] = {"type": "string", "description": "\n\n".join(parts)}
     return definition
 
 
@@ -1502,16 +1587,17 @@ def _draft_outline(workspace: ReportWorkspace, report: Any | None) -> str:
 # re-exported below by `__getattr__`.
 
 
-#: A brief's text fields, where a handle a brief names is checked (C3).
-_BRIEF_TEXT_FIELDS = ("science_context", "expected_behavior", "observed_issue", "notes")
-
-
 def _edit_brief(workspace: ReportWorkspace, arguments: Mapping[str, Any], tool: str) -> ToolOutcome:
-    """Apply one write or edit to a brief of the turn (C3): its schema decides, never its numbers."""
+    """Apply one write or edit to a brief of the turn (C3, §9.8): its schema decides, never its
+    numbers. A brief the unit's report kind names (``workspace.brief_ids``) is created by its first
+    write; a tool brief only by ``author_chain``."""
     target = str(arguments.get("report"))
     brief = workspace.briefs.get(target)
+    if brief is None and target in workspace.brief_ids:
+        brief = BriefReport(id=target, value=None)
     if brief is None:
-        filed = f" and the briefs {', '.join(workspace.briefs)}" if workspace.briefs else ""
+        others = [*workspace.brief_ids, *(b for b in workspace.briefs if b not in workspace.brief_ids)]
+        filed = f" and the briefs {', '.join(others)}" if others else ""
         return ToolOutcome(
             text=(
                 f"{tool}: this turn has no report {target!r}. Its reports are {RESULT_REPORT} (your "
@@ -1519,24 +1605,33 @@ def _edit_brief(workspace: ReportWorkspace, arguments: Mapping[str, Any], tool: 
             ),
             is_error=True,
         )
-    if brief.locked_by is not None:
+    if (tool == WRITE_REPORT_TOOL and not brief.type.receipted and brief.locked_by is None
+            and not workspace.locked and not str(arguments.get("content") or "").strip()):
+        # An empty write withdraws an open brief of the unit's own (a tool brief is withdrawn by its
+        # chain, never here): the turn files without it and hands nothing on that edge.
+        if workspace.briefs.pop(target, None) is None:
+            return ToolOutcome(text=f"{tool}: brief {target} is not written, so there is nothing to withdraw.")
+        return ToolOutcome(text=f"{tool}: brief {target} is withdrawn; the turn files without it and hands "
+                                "nothing on for it. Write it again to file one.")
+    if brief.locked_by is not None or (workspace.locked and target not in workspace.briefs):
+        spec = brief.type.receipted
         return ToolOutcome(
             text=(
-                f"{tool}: brief {target} is locked ({_LOCKED_BY.get(brief.locked_by, brief.locked_by)}) "
+                f"{tool}: brief {target} is locked ({_LOCKED_BY.get(brief.locked_by or 'turn_end', brief.locked_by)}) "
                 "and stands as it is"
                 + (f"; view it as receipt {brief.receipt}" if brief.receipt else "")
-                + ". Brief a further change as a new link with author_chain."
+                + (". Brief a further change as a new link with author_chain." if spec else ".")
             ),
             is_error=True,
         )
-    result = change(brief.values(), brief.blocks, tool, arguments)
+    result = change(brief.values() if brief.value is not None else {}, brief.blocks, tool, arguments)
     problems = list(result.problems)
     new = None
     if not problems:
+        kept = ({"id": brief.value.id, "created_at": brief.value.created_at}
+                if brief.value is not None and "created_at" in type(brief.value).model_fields else {})
         try:
-            new = type(brief.value).model_validate(
-                {**result.values, "id": brief.value.id, "created_at": brief.value.created_at}
-            )
+            new = brief.type.model.model_validate({**result.values, **kept})
         except ValidationError as exc:
             problems.append(f"the brief does not validate: {exc}")
     if new is not None and brief.bound:
@@ -1549,19 +1644,19 @@ def _edit_brief(workspace: ReportWorkspace, arguments: Mapping[str, Any], tool: 
                     "session runs; brief a different tool as a new link with author_chain."
                 )
     if problems:
+        on_file = (f"\nBrief {target} on file reads:\n" + brief.document().rstrip("\n")
+                   if brief.value is not None else f"\nBrief {target} is not written yet.")
         return ToolOutcome(
-            text=(
-                f"{tool}: brief {target} is unchanged.\n"
-                + "\n".join(f"  - {p}" for p in problems)
-                + f"\nBrief {target} on file reads:\n" + brief.document().rstrip("\n")
-            ),
+            text=f"{tool}: brief {target} is unchanged.\n" + "\n".join(f"  - {p}" for p in problems) + on_file,
             is_error=True,
         )
-    before = brief.sha256
+    before = brief.sha256 if brief.value is not None else None
     brief.value = new
+    workspace.briefs.setdefault(target, brief)
+    name = getattr(new, "proposed_tool_name", None)
     lines = reply_lines(tool, result, brief.document())
     lines.append(
-        f"Brief {target} ({new.proposed_tool_name}) is version {brief.sha256[:8]}"
+        f"Brief {target}{f' ({name})' if name else ''} is version {brief.sha256[:8]}"
         + (" (unchanged)" if brief.sha256 == before else "")
         + ("; its running coding session reads this version: the coder at its next turn, as a "
            "diff, and the CI pipeline and the co-lead at the next submission." if brief.bound else ".")
@@ -1614,21 +1709,28 @@ def _as_brief_value(spec: Any) -> tuple[Any | None, list[str]]:
 
 
 def _brief_viewable(workspace: ReportWorkspace | None) -> Callable[[str], bool]:
-    """What a brief may name: a receipt the unit can open, or one that reached it by message."""
+    """What a brief may name: any receipt of the run (view is global, ruling 2026-10-27: a brief names
+    results so its reader opens them; citing stays scoped), one rule for every brief kind. Read from
+    the run's store behind the unit's lookup; with no store, the workspace's own ``viewable``."""
     scope = getattr(workspace, "receipts", None)
+    store = getattr(scope, "store", scope)
+    if store is not None and callable(getattr(store, "get", None)):
+        return lambda h: store.get(h) is not None
     extra = getattr(workspace, "viewable", None)
-    return lambda h: bool((scope is not None and scope.visible(h)) or (extra is not None and extra(h)))
+    return lambda h: bool(extra is not None and extra(h))
 
 
 def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[str]:
-    """A brief's validator (C3): its handles are receipts of this run. Its schema is checked on
-    every edit; its numbers are prescriptions, so nothing grounds them."""
+    """A brief's validator (C3, §9.8): the handles its text fields name are receipts of this run the
+    unit can open (its type's ``texts``). Its schema is checked on every edit; its numbers are
+    prescriptions, so nothing grounds them."""
     from auto_research.provenance.refs import brief_handle_problems
 
-    texts = {name: str(getattr(brief.value, name, "") or "") for name in _BRIEF_TEXT_FIELDS}
-    texts["proposed_checks"] = "\n".join(
-        str(getattr(c, "description", "")) for c in getattr(brief.value, "proposed_checks", []) or []
-    )
+    texts = {}
+    for name in brief.type.texts:
+        value = getattr(brief.value, name, "") or ""
+        texts[name] = ("\n".join(str(getattr(c, "description", "")) for c in value)
+                       if isinstance(value, list) else str(value))
     return [p for name, text in texts.items() for p in brief_handle_problems(name, text, viewable)]
 
 
@@ -2442,14 +2544,20 @@ class LeadCycle:
     #: a running coder rather than finishing or abandoning it deliberately.
     session_open: bool = False
 
-    #: The turn's tool briefs by id (C3), one per link ``author_chain`` filed, in filing order; the
-    #: lead's report workspace shares this dict, so ``edit_report`` reaches them by id.
+    #: The turn's briefs by id (C3), in filing order: a tool brief per link ``author_chain`` filed
+    #: (``spec<n>``, :attr:`specs`), and its ``what_to_probe`` brief once written (§9.8); the lead's
+    #: report workspace shares this dict, so ``edit_report`` reaches them by id.
     briefs: dict[str, BriefReport] = field(default_factory=dict)
     #: The ids of the briefs whose links are still to open, oldest first: a later chain appends
     #: (ruling (a), C3), and the chain driver opens them in this order.
     queue: list[str] = field(default_factory=list)
     #: What a brief may name (the lead's receipts and messages), for the check before a commit.
     brief_viewable: Callable[[str], bool] | None = None
+
+    @property
+    def specs(self) -> dict[str, BriefReport]:
+        """The chain's tool briefs (``spec<n>``), in filing order: what its links author."""
+        return {bid: b for bid, b in self.briefs.items() if b.type.receipted}
 @dataclass
 class LeadCycleOutcome:
     """What one turn of the lead's cycle loop concluded (``AnalystLeadAgent.run_cycle``).
@@ -2768,13 +2876,13 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
     waiting = list(cycle.queue)
     filed = []
     for spec in specs:
-        brief_id = f"spec{len(cycle.briefs) + 1}"
+        brief_id = f"spec{len(cycle.specs) + 1}"
         cycle.briefs[brief_id] = BriefReport(id=brief_id, value=spec)
         filed.append(brief_id)
     cycle.queue.extend(filed)
     cycle.brief = AuthoringDecision(
         should_author=True,
-        tool_specs=[brief.value for brief in cycle.briefs.values()],
+        tool_specs=[brief.value for brief in cycle.specs.values()],
         rationale=str(arguments.get("rationale") or "").strip(),
     )
     names = ", ".join(f"{bid} ({cycle.briefs[bid].value.proposed_tool_name})" for bid in filed)
@@ -3151,10 +3259,10 @@ class SandboxToolProvider:
                               "environments you use, and list_env lists them."
                               + ("" if chosen else " It is this tool's tested environment: give env one "
                                  "list_env lists (the result is flagged untested env), or name the "
-                                 "tool in your report's tool_request.")), False
+                                 "tool in a tool_request brief.")), False
             return None, (f"Environment {want} is not available here (list_env lists what is)."
                           + ("" if chosen else " It is this tool's tested environment and has not been "
-                             "built: say so in your report's tool_request.")), False
+                             "built: say so in a tool_request brief.")), False
         # A build of an earlier definition kept in use (its rebuild failed, D3b) is not the tested one.
         return match, None, untested or bool(getattr(match, "superseded", False))
 

@@ -120,7 +120,7 @@ import re
 import sys
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -682,6 +682,10 @@ class TurnResult:
 
     outcome: "Outcome | None" = None
     """How the turn ended, role-neutrally (:class:`Outcome`)."""
+
+    briefs: dict[str, Any] = field(default_factory=dict)
+    """The briefs the turn filed beside its report (``Unit.filed_briefs``, CLAUDE.md §9.8), by id:
+    what the graph or the debate hands on its edge."""
 
     @property
     def filed(self) -> bool:
@@ -1318,11 +1322,11 @@ class Run:
         With ``pipeline``: ``coder``, the author process's edits (:func:`coder_edit`), one per turn a
         session drives; ``colead``, the co-lead's model calls (:func:`review_script`); ``compactor``,
         the lead's link-record fork (one call per link closed after a coding span). Each is exact. A
-        lead turn given ``coder`` whose handed reports carry no ``tool_request`` is first handed a
+        lead turn given ``coder`` whose handed turns filed no ``tool_request`` brief is first handed a
         worker turn filing one (:data:`NEW_TOOL`), as production makes authoring available to the lead.
         """
         if _check(role) == "lead" and coder is not None and not any(
-                getattr(t.report, "tool_request", None) for t in handed):
+                "tool_request" in t.briefs for t in handed):
             worker = await self.turn("worker", self.file_script("worker", tool_request=NEW_TOOL))
             handed = [*handed, worker]
         call = self._entry(role, question, handed, seat=seat, nudges=nudges, human_files=human_files)
@@ -1365,6 +1369,7 @@ class Run:
             run_failure=self.control.fatal, events=events, receipts=self.receipts,
             tool_results=results, sent=model.sent[sent_mark:], returned=returned,
             outcome=_outcome(report is not None, error, events, unit, handed),
+            briefs=dict(getattr(self._seat(role, seat), "filed_briefs", None) or {}) if report is not None else {},
         )
 
     def _count_pass(self, role: str, report: Any | None) -> None:
@@ -1526,7 +1531,12 @@ class Run:
             raise ValueError(f"the graph routes no {stray} turn to the {role}")
         if (nudges or human_files) and role != "reviewer":
             raise ValueError(f"the graph hands the human's reply to the reviewer, not the {role}")
-        verdicts = [t.report for t in handed if t.role == "reviewer" and t.report is not None]
+        from auto_research.graph.builder import review_update
+
+        # Each handed reviewer turn as the graph's review node folds it into the state: its verdict and
+        # its follow_up brief beside it (production's one routing rule, ``review_update``).
+        reviews = [review_update(t.report, t.briefs) for t in handed if t.role == "reviewer" and t.report is not None]
+        verdicts = [v for r in reviews for v in r["verdicts"]]
         # The graph's state as the graph would hold it for this turn: what was handed, the passes
         # each capped team has spent, the reports already published to the human, and the human's
         # replies; each node's arguments are then production's (`graph.builder`, the debate's).
@@ -1534,6 +1544,7 @@ class Run:
             "request": request, "verdicts": verdicts, "report": None,
             "lit_iterations": self._passes["librarian"], "analysis_iterations": self._passes["lead"],
             "human_rounds": sum(v.assign_to == "human" for v in verdicts),
+            "follow_ups": [f for r in reviews for f in r["follow_ups"]],
         }
 
         if role == "reviewer":
@@ -1618,10 +1629,17 @@ class Run:
                 raise ValueError("the debate sends the workers back only on one lead turn that filed rework")
             keys = [w.agent_key for w in self.workers]
             reports: list[Any] = [None] * len(self.workers)
+            requests: list[Any] = [None] * len(self.workers)
             for peer in peers:
                 reports[keys.index(peer.unit)] = peer.returned
-            task, peer_reports = consensus.revision_task(
-                self.workers, _augment_with_probe(task, leads[0].report), seat, reports, self._round_snapshot)
+                asked = peer.briefs.get("tool_request")  # the round's request, as the debate reads it
+                requests[keys.index(peer.unit)] = asked.value if asked is not None else None
+            probe = leads[0].briefs.get("what_to_probe")
+            task, peer_reports, peer_requests = consensus.revision_task(
+                self.workers, _augment_with_probe(task, leads[0].report, probe and probe.value.what_to_probe),
+                seat, reports, self._round_snapshot, requests)
+            if any(r is not None for r in peer_requests):
+                return lambda: unit.analyze(task, peer_reports=peer_reports, peer_requests=peer_requests)
             return lambda: unit.analyze(task, peer_reports=peer_reports)
         # The lead, as the debate calls it in the pass's current round (`lead_cycle`): the reports of
         # the handed workers that filed, after the debate's notice naming each that filed nothing.
@@ -1654,11 +1672,13 @@ class Run:
     def file_script(self, role: str, *, claim: str | Callable[[Sent], str] = CLAIM,
                     tool_request: str | None = None) -> list[Any]:
         """The script of a minimal valid filing for ``role``: what its report needs first (the
-        librarian's finding needs a document it opened), the report, then ``turn_end``.
+        librarian's finding needs a document it opened), the report, its briefs, then ``turn_end``.
+        The reviewer's report assigns the analysts, their task its ``follow_up`` brief (:data:`FOLLOW_UP`).
 
         ``claim`` may be a callable of what the write call was sent, for a claim citing a handle the
-        turn's own tool results named (``handles_shown``). ``tool_request``: a tool the report asks
-        for (:func:`report_content`)."""
+        turn's own tool results named (``handles_shown``). ``tool_request``: a tool the turn asks
+        for in its ``tool_request`` brief (:func:`report_content`, :func:`brief_content`), written after
+        its report."""
         write, _, end = report_tools(role)
         opened = self.evidence_steps(role) if role == "librarian" else []
         source = self.source(role)
@@ -1667,9 +1687,13 @@ class Run:
             text = claim(sent) if callable(claim) else claim
             support = handles_shown(sent, source, "p")[-1:] if role == "librarian" else ()
             return write, {"content": report_content(role, claim=text, support=support,
-                                                     tool_request=tool_request)}
+                                                     tool_request=tool_request, assign_to="analysts")}
 
-        return [*opened, report, (end, {"summary": "filed"})]
+        asked = [(write, {"report": "tool_request", "content": brief_content("tool_request", tool_request)})] \
+            if tool_request else []
+        if role == "reviewer":  # its report assigns the analysts: their task is its follow_up brief
+            asked = [(write, {"report": "follow_up", "content": brief_content("follow_up", FOLLOW_UP)})]
+        return [*opened, report, *asked, (end, {"summary": "filed"})]
 
     def harness_calls(self, role: str) -> list[HarnessCall]:
         """``role``'s harness tools whose return the runtime mints as a navigation receipt, each with
@@ -1865,39 +1889,53 @@ def report_tools(role: str) -> tuple[str, str, str]:
 
 
 def report_content(role: str, *, claim: str = CLAIM, support: Sequence[str] = (),
-                   tool_request: str | None = None, assign_to: str = "analysts",
+                   tool_request: str | None = None, assign_to: str = "human",
                    what_to_probe: str | None = None) -> str:
     """The ``write_report`` text of a complete report for ``role`` whose one claim is ``claim``.
 
-    The reviewer assigns the analysts with ``claim`` as its rationale; the others declare success
-    with ``claim`` as summary and one finding; the librarian's finding names ``support``.
-    ``tool_request`` (a seat that may request a tool): the report states a failed outcome and asks
-    for that tool, naming :data:`VALIDATION_RECORD`. ``assign_to="human"`` (the reviewer): a
-    report to the human, its title, abstract, one section and one key finding all ``claim``.
-    ``what_to_probe`` (the lead): the report sends the workers back for another round on that probe,
-    with ``claim`` as its rationale."""
+    The reviewer reports to the human (``assign_to="human"``, the default: a report one write files),
+    its rationale, title, abstract, one section and one key finding all ``claim``; ``assign_to``
+    another team: ``claim`` is its rationale, and the team's task is the turn's ``follow_up`` brief
+    (:func:`brief_content`, written after it; :meth:`Run.file_script` writes both). The others
+    declare success with ``claim`` as summary and one finding; the librarian's finding names
+    ``support``. ``tool_request`` (a seat that may request a tool): the report states a failed
+    outcome; the tool is asked for in the turn's ``tool_request`` brief. ``what_to_probe`` (the lead):
+    the report sends the workers back for another round, with ``claim`` as its rationale; the probe
+    is its ``what_to_probe`` brief. A brief is a report of its own (CLAUDE.md §9.8), never a block of
+    this one."""
     if what_to_probe is not None:
         if role != "lead":
             raise ValueError("only the lead's report asks for another round")
-        return (f"# summary\n{claim}\n# rework\ntrue\n# rationale\n{claim}\n"
-                f"# what_to_probe\n{what_to_probe}\n")
+        return f"# summary\n{claim}\n# rework\ntrue\n# rationale\n{claim}\n"
     if _check(role) == "reviewer":
         if assign_to == "human":
             return (f"# assign_to\nhuman\n# accepted\ntrue\n# rationale\n{claim}\n# title\nBand ratios\n"
                     f"# abstract\n{claim}\n# sections\n## Results\n{claim}\n# key_findings\n- {claim}\n")
-        return f"# assign_to\n{assign_to}\n# rationale\n{claim}\n# follow_up\nTabulate the band ratios.\n"
+        return f"# assign_to\n{assign_to}\n# rationale\n{claim}\n"
     status = "failed" if tool_request else "succeeded"
     text = f"# summary\n{claim}\n# status\n{status}\n# findings\n- {claim}\n"
     if role == "librarian":
         text += "  support: " + ", ".join(support) + "\n"
-    if tool_request:
-        text += (
-            "# tool_request\nscience_context: Total counts per band are the denominator of every band "
-            "ratio, and no tool sums them.\nexpected_behavior: Sums each band over the rows of a product "
-            f"CSV and writes them as a table.\nproposed_tool_name: {tool_request}\n"
-            f"validation_data: {VALIDATION_RECORD}\n"
-        )
     return text
+
+
+#: The reviewer's follow_up brief :func:`file_script` writes when it assigns a team.
+FOLLOW_UP = "Tabulate the band ratios."
+
+
+def brief_content(brief: str, text: str) -> str:
+    """The ``write_report`` text of a complete brief (``report`` set to ``brief``, CLAUDE.md §9.8):
+    ``tool_request`` asks for the tool named ``text``, naming :data:`VALIDATION_RECORD`;
+    ``what_to_probe`` and ``follow_up`` are ``text``."""
+    if brief == "tool_request":
+        return (
+            f"# proposed_tool_name\n{text}\n# science_context\nTotal counts per band are the denominator "
+            "of every band ratio, and no tool sums them.\n# expected_behavior\nSums each band over the "
+            f"rows of a product CSV and writes them as a table.\n# validation_data\n- {VALIDATION_RECORD}\n"
+        )
+    if brief in ("what_to_probe", "follow_up"):
+        return f"# {brief}\n{text}\n"
+    raise ValueError(f"no brief {brief!r}")
 
 
 def brief_step(tool: str = NEW_TOOL, *, package: str = "demo_utils") -> tuple[str, dict]:

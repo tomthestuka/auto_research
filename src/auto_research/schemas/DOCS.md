@@ -87,10 +87,11 @@ carried by **reference** (`FigureRef`), never embedded
   returns stored PDF paths separately for reviewer `DocumentRef` attachments.
 - `ReviewerReport.assign_to` (`Assignee = Literal["librarian", "analysts", "human"]`, default
   `None`) is the one field the graph routes on (human 2026-09-25: the reviewer is the sole I/O).
-  To the librarian or the analysts, `follow_up` is their task; to the human, the report parts are
+  To the librarian or the analysts, the turn's `follow_up` brief (`FollowUpBrief`) is their task; to
+  the human, the report parts are
   what is rendered and sent. The schema stays permissive; `turn_end` requires an assignee.
-- `AnalystToolRequest` (Phase 2) is the **worker→lead** message an analyst worker raises on
-  its `AnalystReport.tool_request` when the toolkit lacks a capability or an in-use tool
+- `AnalystToolRequest` (Phase 2) is the **worker→lead** brief an analyst worker files as its
+  `tool_request` (a report of its turn on that edge, CLAUDE.md §9.8) when the toolkit lacks a capability or an in-use tool
   misbehaves (CLAUDE.md §9.3). It carries only what the worker is qualified to state:
   `request_kind` (`"new_capability"`|`"fix_existing"`, default `new_capability`),
   `science_context`/`expected_behavior` (prose), a *suggested* `proposed_tool_name`,
@@ -98,9 +99,11 @@ carried by **reference** (`FigureRef`), never embedded
   `validation_data: list[ValidationDataset]` (≥1 required — the record in a store that
   exposed the gap), and free-text `notes` (where it may *suggest* check ideas).
   The architectural calls — `target_domain`, `disposition`, `proposed_checks` — are **not**
-  here: §9.3 makes them the lead's, and excluding them keeps the worker's `AnalystReport`
-  response schema free of any open map (so a GPT-backed worker can compose it under strict
-  structured output, §7). `AnalystReport.tool_request: AnalystToolRequest | None`.
+  here: §9.3 makes them the lead's, and excluding them keeps the brief's schema free of any open
+  map (§7).
+- `ProbeBrief(what_to_probe: str, min 1)` (`analysis.py`) — the lead's brief to the workers, handed
+  verbatim when its report files `rework`; `FollowUpBrief(follow_up: str, min 1)` (`review.py`) — the
+  reviewer's brief to the team its report assigns. Neither is a field of a result report (row BR).
 - `ToolSpec` (Phase 2) is the **lead→coder** tool-authoring brief the lead finalises from a
   worker's `AnalystToolRequest` and files on the `author_chain` form (CLAUDE.md §9.3). It is the
   **opening prompt of a coding session** — what an engineer reads before touching the toolkit —
@@ -203,13 +206,13 @@ carried by **reference** (`FigureRef`), never embedded
   previous_report: AnalystReport | None = None)` — work item sent to analyst
   workers. `previous_report` carries the prior round's result on rework iterations.
 - `AnalystReport(FiguredReport)` — `summary: str`, `findings: list[str] = []`,
-  `uncertainty: str | None = None`, `tool_request: AnalystToolRequest | None = None`,
-  `status` — plus the inherited `cited_figures: list[FigureCitation]` and runtime-resolved
-  `figures: list[FigureRef]` (V-4). Worker or lead output. `tool_request` (Phase 2) is set when
-  the worker raises a toolkit gap/defect. Figures are placed by citation, not attached directly.
+  `uncertainty: str | None = None`, `rework`, `rationale` (the lead's), `status` — plus the inherited
+  `cited_figures: list[FigureCitation]` and runtime-resolved `figures: list[FigureRef]` (V-4). Worker
+  or lead output; a toolkit gap/defect is the worker's `tool_request` brief and the lead's next-round
+  instruction its `what_to_probe` brief, never fields here. Figures are placed by citation.
 - `ReviewerReport` (`review.py`, 2026-09-24) — the one report the reviewer files per review
   through `edit_report`/`turn_end`: verdict fields (`accepted`, `rationale`, `assign_to` — the
-  name the graph routes on — and `follow_up`)
+  name the graph routes on; its task to a team is its `follow_up` brief)
   + `title`, `abstract`, `sections:
   list[ReviewerSection(heading, body)]`, `key_findings`, `figures: list[Handle]` (figure receipts,
   in 'Figure k' order), `tables: list[ReviewerTable(caption, receipt | columns+rows)]`. Permissive
@@ -374,3 +377,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 5 row G1: `ReachSpec.network` and `ReachSpec.environments` (user rulings 2026-11-22:
   role config items on the reach), `Grant` and `UnitDefinition.grant` (any unit may spawn any unit),
   `ENVIRONMENT_PATTERN`; a non-empty `environments` requires `execution`.
+- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8, ruling 2026-11-04): `AnalystReport.tool_request`,
+  `AnalystReport.what_to_probe` and `ReviewerReport.follow_up` removed; new `ProbeBrief`, `FollowUpBrief`
+  (exported); `AnalystToolRequest` is the worker's `tool_request` brief.

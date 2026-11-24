@@ -199,7 +199,7 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
     report = AnalystReport(
         summary="Survey blocked: no broadband PCUBE reduction (and no downstream HR/stats/plot tools).",
         findings=["The broadband PD-hardness survey pipeline has no tools for any of its steps."],
-        tool_request=request, status="failed",
+        status="failed",
     )
 
     driven = stub_chain_driver(monkeypatch)
@@ -223,6 +223,7 @@ def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
             ),
             [report],
             sources=["analyst_worker_0"],
+            tool_requests={"analyst_worker_0": request},  # its tool_request brief (CLAUDE.md §9.8)
             rounds_left=0,
             author_budget=8,
             toolkit_root=fake_tk,
@@ -406,8 +407,9 @@ def _worker_tool_request(record: dict) -> AnalystToolRequest:
 
 
 def _reports_with_request(record: dict) -> list[AnalystReport]:
-    """Two worker reports, one carrying the tool request. ``authoring_possible`` is derived from a
-    report carrying one (`roles.run_cycle`), so this is what opens the authoring stage."""
+    """Two worker reports; the first worker's tool request is its brief (:func:`_cycle` hands it,
+    CLAUDE.md §9.8). ``authoring_possible`` is derived from a handed request (`roles.run_cycle`), so
+    this is what opens the authoring stage."""
     return [
         AnalystReport(
             summary=(
@@ -421,7 +423,6 @@ def _reports_with_request(record: dict) -> list[AnalystReport]:
             ],
             uncertainty="the combined value and its reduced chi-squared are not available",
             status="failed",
-            tool_request=_worker_tool_request(record),
         ),
         AnalystReport(
             summary=(
@@ -510,12 +511,13 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
         # The run's stores (the real one, made by migration item S11): the CI pipeline copies the
         # brief's validation record from it. The tool needs no data, but xspec_utils reads the
         # store, so its CI run has a store and the brief names a real record (an IXPE raw product).
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         async with run_stores(run_id, monitor, control) as keys:
             record = await product_record("ixpe", "01002901", "raw")
-            return await _cycle(config_dir, _reports_with_request(record), keys, control)
+            return await _cycle(config_dir, _reports_with_request(record), keys, control,
+                                {"worker_0": _worker_tool_request(record)})
 
-    async def _cycle(config_dir: Path, reports: list[AnalystReport], keys, control):
+    async def _cycle(config_dir: Path, reports: list[AnalystReport], keys, control, requests):
         lead = AnalystLeadAgent(monitor=monitor)
         # run_research's unit wiring (`wire_unit`): identity, report folder, receipts and read-only
         # tools with its catalog login, web source and retrieval. A hand-wired lead once lacked its
@@ -548,6 +550,7 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
             ),
             reports,
             sources=["worker_0", "worker_1"],
+            tool_requests=requests,
             rounds_left=0,
             author_budget=_AUTHOR_BUDGET,
             toolkit_root=tk,

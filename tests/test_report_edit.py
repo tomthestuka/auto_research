@@ -26,8 +26,11 @@ from auto_research.agents.react import (
 )
 from auto_research.agents.report_edit import (
     ANALYST_BLOCKS,
+    FOLLOW_UP_BLOCKS,
     LIBRARIAN_BLOCKS,
+    PROBE_BLOCKS,
     REVIEWER_BLOCKS,
+    TOOL_REQUEST_BLOCKS,
     blocks_for,
     parse,
     render,
@@ -169,27 +172,30 @@ def test_a_round_starts_empty_and_a_refusal_shows_the_draft_whole(tmp_path):
     assert out.figures == []
 
 
-def test_the_tool_request_block_round_trips(tmp_path):
+def test_the_tool_request_brief_round_trips(tmp_path):
+    """The worker's tool request is a brief of its own (CLAUDE.md §9.8): written with write_report and
+    report set to tool_request, in the tool brief's layout; a malformed line is refused by name."""
     provider, ws = _worker(tmp_path)
-    out = _write(provider, doc(tool_request=(
-        "request_kind: new_capability\nproposed_tool_name: fold_curve\n"
-        "science_context: folding is missing\nexpected_behavior: folds a light curve\n"
-        "  on a given period\nvalidation_data: db | data | k/s 1/a b.dat | v7"
-    )))
+    ws.brief_ids = ("tool_request",)
+    out = _run(provider.execute(WRITE_REPORT_TOOL, {"report": "tool_request", "content": (
+        "# proposed_tool_name\nfold_curve\n# request_kind\nnew_capability\n"
+        "# science_context\nfolding is missing\n# expected_behavior\nfolds a light curve\non a given period\n"
+        "# validation_data\n- db | data | k/s 1/a b.dat | v7\n"
+    )}))
     assert not out.is_error, out.text
-    request = ws.written_report.tool_request
-    assert request.proposed_tool_name == "fold_curve"
+    request = ws.briefs["tool_request"].value
+    assert request.proposed_tool_name == "fold_curve" and ws.written_report is None
     assert request.expected_behavior == "folds a light curve\non a given period"
     record = request.validation_data[0]
     assert (record.store, record.bucket, record.key, record.version_id) == ("db", "data", "k/s 1/a b.dat", "v7")
-    out = _edit(provider, "proposed_tool_name: fold_curve", "tool: fold_curve")
-    assert out.is_error and "'tool' is not a key it takes" in out.text
+    out = _edit(provider, "# proposed_tool_name\n", "# tool\n", report="tool_request")
+    assert out.is_error and "'# tool' is not a block" in out.text
     # A key holding '|' or a leading space is named whole (store, bucket and version hold no '|').
-    out = _edit(provider, "validation_data: db | data | k/s 1/a b.dat | v7", "validation_data: db | data |  a|b  | v7")
+    out = _edit(provider, "- db | data | k/s 1/a b.dat | v7", "- db | data |  a|b  | v7", report="tool_request")
     assert not out.is_error, out.text
-    assert ws.written_report.tool_request.validation_data[0].key == " a|b "
-    out = _edit(provider, "validation_data: db | data |  a|b  | v7", "validation_data: IXPE 0100")
-    assert out.is_error and "validation_data takes 'STORE | BUCKET | KEY | VERSION_ID'" in out.text
+    assert ws.briefs["tool_request"].value.validation_data[0].key == " a|b "
+    out = _edit(provider, "- db | data |  a|b  | v7", "- IXPE 0100", report="tool_request")
+    assert out.is_error and "each line is '- STORE | BUCKET | KEY | VERSION_ID'" in out.text
 
 
 # ── every block kind survives render → parse ─────────────────────────────────
@@ -198,17 +204,17 @@ def test_the_tool_request_block_round_trips(tmp_path):
 def test_render_then_parse_is_the_identity_for_every_role():
     analyst = {
         "summary": "Line one.\n\nPara two.", "status": "succeeded", "rework": False,
-        "rationale": "r", "what_to_probe": "p",
+        "rationale": "r",
         "findings": ["a [x:r1]", "multi\nline\n- a dash inside\n\nafter a blank"],
         "cited_figures": [{"source": "analyst_worker_0", "index": 2}], "uncertainty": "u",
-        "tool_request": {"request_kind": "fix_existing", "proposed_tool_name": "t",
-                         "science_context": "s", "expected_behavior": "e\n  indented",
-                         "observed_issue": "o", "notes": "n",
-                         "validation_data": [{"store": "db", "bucket": "b", "key": "k/s/x y.dat",
-                                              "version_id": "v1"}]},
     }
+    tool_request = {"request_kind": "fix_existing", "proposed_tool_name": "t",
+                    "science_context": "s", "expected_behavior": "e\n  indented",
+                    "observed_issue": "o", "notes": "n",
+                    "validation_data": [{"store": "db", "bucket": "b", "key": "k/s/x y.dat",
+                                         "version_id": "v1"}]}
     reviewer = {
-        "assign_to": "human", "accepted": True, "rationale": "r", "follow_up": "f", "title": "T",
+        "assign_to": "human", "accepted": True, "rationale": "r", "title": "T",
         "abstract": "A", "sections": [{"heading": "One", "body": "b1\n\n- bullet"}],
         "key_findings": ["k1", "k2"], "figures": ["analyst_worker_0:r3"],
         "tables": [{"caption": "C", "receipt": None, "columns": ["a", "b"], "rows": [["1", "2"]]},
@@ -217,7 +223,8 @@ def test_render_then_parse_is_the_identity_for_every_role():
     librarian = {"summary": "s", "status": "failed",
                  "findings": [{"claim": "c\nmore", "support": ["lib:p1", "lib:w2"]}], "gaps": ["g"]}
     for values, blocks in ((analyst, ANALYST_BLOCKS), (reviewer, REVIEWER_BLOCKS),
-                           (librarian, LIBRARIAN_BLOCKS)):
+                           (librarian, LIBRARIAN_BLOCKS), (tool_request, TOOL_REQUEST_BLOCKS),
+                           ({"what_to_probe": "p"}, PROBE_BLOCKS), ({"follow_up": "f"}, FOLLOW_UP_BLOCKS)):
         document = render(values, blocks)
         parsed, problems = parse(document, blocks)
         assert problems == []
@@ -257,10 +264,7 @@ def test_a_claim_line_that_starts_with_support_stays_in_the_claim():
 
 def test_the_lead_edits_its_decision_in_place(tmp_path):
     provider, ws = _lead(tmp_path)
-    _write(provider, (
-        "# summary\nAnother pass.\n# status\nfailed\n# rework\ntrue\n# rationale\nr\n"
-        "# what_to_probe\np\n"
-    ))
+    _write(provider, "# summary\nAnother pass.\n# status\nfailed\n# rework\ntrue\n# rationale\nr\n")
     out = _edit(provider, "# rework\ntrue\n", "# rework\nfalse\n")
     assert not out.is_error
     _edit(provider, "# findings\n", "# findings\n- settled\n")
@@ -275,15 +279,16 @@ def test_the_reviewer_edits_sections_and_figures_through_its_own_loop(tmp_path):
 
     agent, fake = _reviewer(tmp_path, [
         (WRITE_REPORT_TOOL, {"content": (
-            "# assign_to\nanalysts\n# rationale\nAdequate.\n# follow_up\nFit it.\n"
+            "# assign_to\nanalysts\n# rationale\nAdequate.\n"
             "# title\nT\n# sections\n## One\nb1\n## Two\nb2\n"
         )}),
         (EDIT_REPORT_TOOL, {"old_string": "## Two\nb2", "new_string": "## Second\nb2'"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
         (TURN_END_TOOL, {"summary": "dispatched"}),
     ])
     report = _run(agent.review(ResearchRequest(question="q"), budgets={"librarian": 1, "analysts": 1}))
     assert [s.heading for s in report.sections] == ["One", "Second"]
-    assert report.title == "T" and report.follow_up == "Fit it."
+    assert report.title == "T" and agent.filed_briefs["follow_up"].value.follow_up == "Fit it."
     names = {t["name"] for t in fake.tools}
     assert {"write_report", "edit_report"} <= names
 
@@ -311,7 +316,7 @@ def test_every_surface_offers_edit_and_write_with_its_layout():
     spec = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)
     assert set(spec["input_schema"]["properties"]) == {"old_string", "new_string", "replace_all"}
     assert spec["input_schema"]["required"] == ["old_string", "new_string"]
-    assert "# what_to_probe —" in spec["description"]
+    assert "# rework —" in spec["description"]
     schema = json.dumps(spec["input_schema"])
     assert "$ref" not in schema and "oneOf" not in schema
 
@@ -325,8 +330,8 @@ def test_a_header_with_a_slip_is_named_not_folded_in():
 
 def test_a_snippet_ending_at_the_last_line_has_no_phantom_line(tmp_path):
     provider, _ = _worker(tmp_path)
-    _write(provider, doc(tool_request="notes: n"))
-    out = _edit(provider, "notes: n\n", "")
+    _write(provider, doc(uncertainty="n"))
+    out = _edit(provider, "# uncertainty\nn\n", "# uncertainty\n")
     assert not out.text.rstrip().split("\n")[-2].rstrip().endswith("\t") and "\t\n" not in out.text
 
 

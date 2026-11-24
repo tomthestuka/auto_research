@@ -11,9 +11,11 @@ from auto_research.schemas import (
     AnalystReport,
     AnalystToolRequest,
     DocumentRef,
+    FollowUpBrief,
     FigureRef,
     GateReport,
     MergeFlowResult,
+    ProbeBrief,
     ResearchRequest,
     ReviewerReport,
     SearchRequest,
@@ -137,10 +139,12 @@ def test_review_verdict_names_who_receives_it():
         accepted=False,
         rationale="Literature is stale.",
         assign_to="librarian",
-        follow_up="Search papers from 2025 onward.",
     )
 
     assert verdict.assign_to == "librarian"
+    # Its task for the team is a brief of its own (CLAUDE.md §9.8), never a field of the report.
+    assert "follow_up" not in ReviewerReport.model_fields
+    assert FollowUpBrief(follow_up="Search papers from 2025 onward.").follow_up.startswith("Search")
     assert ReviewerReport().assign_to is None
     with pytest.raises(ValidationError):
         ReviewerReport(rationale="r", assign_to="lead")
@@ -250,21 +254,17 @@ def test_tool_spec_rejects_unknown_disposition():
         )
 
 
-def test_analyst_report_carries_tool_request():
-    # The worker raises an AnalystToolRequest — only what it can state. The architectural
-    # fields (target_domain/disposition/checks) are the lead's call and are NOT here.
-    report = AnalystReport(
-        summary="Blocked: toolkit lacks retBB.",
-        tool_request={
-            "science_context": "Need retBB.",
-            "expected_behavior": "add_retbb(indices).",
-            "proposed_tool_name": "fit_retbb_hss",
-            "validation_data": [{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-        },
-    )
-
-    assert isinstance(report.tool_request, AnalystToolRequest)
-    assert AnalystReport(summary="No tool needed.").tool_request is None
+def test_the_analysts_briefs_are_reports_of_their_own():
+    # CLAUDE.md §9.8 (ruling 2026-11-04): the worker's tool request and the lead's probe are briefs
+    # on their edges, never fields of the result report. The worker's states only what it can: the
+    # architectural fields (target_domain/disposition/checks) are the lead's call and are NOT here.
+    assert not {"tool_request", "what_to_probe"} & set(AnalystReport.model_fields)
+    with pytest.raises(ValidationError):
+        AnalystReport(summary="Blocked.", tool_request={"proposed_tool_name": "x"})
+    assert not {"target_domain", "disposition", "proposed_checks"} & set(AnalystToolRequest.model_fields)
+    assert ProbeBrief(what_to_probe="refit DU3").what_to_probe == "refit DU3"
+    with pytest.raises(ValidationError):
+        ProbeBrief(what_to_probe="")
 
 
 def test_analyst_tool_request_round_trips_and_requires_validation_data():
@@ -366,10 +366,9 @@ def test_needs_human_is_barred_by_the_workers_surface_not_by_the_type():
     assert "# status — the outcome, one word: succeeded or failed\n" in worker["description"]
     assert "succeeded or failed or needs_human" in lead["description"]
     # ...and the two surfaces are disjoint where they must be: a worker is never offered the
-    # lead's decision fields, and the lead is never offered the worker's request-a-tool field.
-    for block in ("# rework", "# rationale", "# what_to_probe"):
+    # lead's decision fields (its briefs are reports of their own, CLAUDE.md §9.8).
+    for block in ("# rework", "# rationale"):
         assert block not in worker["description"] and block in lead["description"]
-    assert "# tool_request" not in lead["description"]
 
 
 def test_every_declared_report_property_is_a_real_field_on_the_model():

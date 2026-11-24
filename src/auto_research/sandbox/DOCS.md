@@ -688,7 +688,7 @@ Tools:
 - `bash_exec(command, cwd=None, timeout_s=60)` → `{"stdout": str, "stderr": str, "exit_code": int}`
   — run a shell command through the MCP server process. Its tool description scopes it to
   **read-only inspection** (listings, headers, shapes, paths, env probes); real analysis steps and
-  any persisted result go through toolkit tools (a missing capability is raised as a `tool_request`).
+  any persisted result go through toolkit tools (a missing capability is raised in a `tool_request` brief).
   Runs the command with **stdin closed** (`DEVNULL`) in its **own session/process group**
   (`start_new_session=True`); on timeout the whole group is SIGKILLed (`_kill_process_group`),
   returning `exit_code` 124. Both matter: a prompting/forking grandchild (e.g. an interactive
@@ -2111,3 +2111,4 @@ says otherwise.
   turn, in a host task of its own; the tools it declares come from a launch probe of the real server
   (`units.wiring.shell_listing`, preflight `shell_server`); `builtin_server` unchanged; openers start at
   their first call only (`start_openers` removed).
+- 2026-11-23 — Row BR: `builtin_server`'s `bash_exec` description says "in a `tool_request` brief".

@@ -77,7 +77,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
         worker = AnalystWorkerAgent(model=seated[0 if override is not None else member],
                                     monitor=monitor)  # its prompt loads as production's
         create_run_workspace(monitor.run_id, [UNIT])
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():

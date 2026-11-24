@@ -284,7 +284,7 @@
     "returned_sha256": null,
     "args": null,
     "returned": null,
-    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\n  research_toolkit.other_utils.count_lines: How many lines an object in the data store holds.\n  research_toolkit.other_utils.copy_record: Store a copy of an object as a product of kind copy, once per object version.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nas a `tool_request` so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
+    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\n  research_toolkit.other_utils.count_lines: How many lines an object in the data store holds.\n  research_toolkit.other_utils.copy_record: Store a copy of an object as a product of kind copy, once per object version.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nin a `tool_request` brief so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
    },
    {
     "handle": "analyst_worker_0:r1",
@@ -1838,7 +1838,7 @@
     "level": 7,
     "summary": "reviewer calling write_report",
     "data": {
-     "args": "{\"content\": \"# assign_to\\nanalysts\\n# rationale\\nThe band ratios are tabulated for every row of the product.\\n# follow_up\\nTabulate the band ratios.\\n\"}",
+     "args": "{\"content\": \"# assign_to\\nanalysts\\n# rationale\\nThe band ratios are tabulated for every row of the product.\\n\"}",
      "iteration": 12,
      "model": "fake",
      "tool": "write_report",
@@ -1862,9 +1862,44 @@
      "is_error": false,
      "iteration": 12,
      "model": "fake",
-     "text": "Report written.\nDraft: assign_to analysts · accepted empty (reads as false) · rationale 59 chars · follow_up 25 chars · title empty · abstract empty · sections empty · key_findings empty · figures empty · tables empty",
+     "text": "Report written.\nDraft: assign_to analysts · accepted empty (reads as false) · rationale 59 chars · title empty · abstract empty · sections empty · key_findings empty · figures empty · tables empty",
      "tool": "write_report",
      "tool_call_id": "c12_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_call",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer calling write_report",
+    "data": {
+     "args": "{\"content\": \"# follow_up\\nTabulate the band ratios.\\n\", \"report\": \"follow_up\"}",
+     "iteration": 13,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c13_0"
+    }
+   },
+   {
+    "event": "reviewer.review.tool_result",
+    "actor": "reviewer",
+    "level": 7,
+    "summary": "reviewer tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "reviewer#<12:64>"
+     },
+     "is_error": false,
+     "iteration": 13,
+     "model": "fake",
+     "text": "Report written.\nBrief follow_up is version 377ab3ca.",
+     "tool": "write_report",
+     "tool_call_id": "c13_0"
     }
    },
    {
@@ -1874,10 +1909,10 @@
     "summary": "reviewer calling turn_end",
     "data": {
      "args": "{\"summary\": \"filed\"}",
-     "iteration": 13,
+     "iteration": 14,
      "model": "fake",
      "tool": "turn_end",
-     "tool_call_id": "c13_0"
+     "tool_call_id": "c14_0"
     }
    },
    {
@@ -1895,11 +1930,11 @@
       "turn": "reviewer#<12:64>"
      },
      "is_error": false,
-     "iteration": 13,
+     "iteration": 14,
      "model": "fake",
      "text": "Turn ended. filed",
      "tool": "turn_end",
-     "tool_call_id": "c13_0"
+     "tool_call_id": "c14_0"
     }
    },
    {
@@ -2863,7 +2898,7 @@
      "is_error": false,
      "iteration": 25,
      "model": "fake",
-     "text": "Report written.\nDraft: summary 59 chars · status succeeded · findings 1 · figures 1 · uncertainty empty · tool_request empty",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · findings 1 · figures 1 · uncertainty empty",
      "tool": "write_report",
      "tool_call_id": "c25_0"
     }
@@ -3111,7 +3146,7 @@
      "is_error": false,
      "iteration": 6,
      "model": "fake",
-     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · what_to_probe empty · findings 1 · figures empty · uncertainty empty\nCatalog figures not placed (add a '- [source:index]' line under # figures to place one): [analyst_worker_0:1] Band ratio per row",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · findings 1 · figures empty · uncertainty empty\nCatalog figures not placed (add a '- [source:index]' line under # figures to place one): [analyst_worker_0:1] Band ratio per row",
      "tool": "write_report",
      "tool_call_id": "c6_0"
     }
@@ -3545,7 +3580,7 @@
     "returned_sha256": null,
     "args": null,
     "returned": null,
-    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nas a `tool_request` so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
+    "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nin a `tool_request` brief so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
    },
    {
     "handle": "analyst_lead:r1",
@@ -3619,7 +3654,7 @@
     "level": 7,
     "summary": "analyst_worker calling write_report",
     "data": {
-     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nfailed\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n# tool_request\\nscience_context: Total counts per band are the denominator of every band ratio, and no tool sums them.\\nexpected_behavior: Sums each band over the rows of a product CSV and writes them as a table.\\nproposed_tool_name: band_totals\\nvalidation_data: db | demo | counts/s1/1a2b3c4d/rows.csv | v1\\n\"}",
+     "args": "{\"content\": \"# summary\\nThe band ratios are tabulated for every row of the product.\\n# status\\nfailed\\n# findings\\n- The band ratios are tabulated for every row of the product.\\n\"}",
      "iteration": 1,
      "model": "fake",
      "tool": "write_report",
@@ -3643,9 +3678,44 @@
      "is_error": false,
      "iteration": 1,
      "model": "fake",
-     "text": "Report written. The draft on file reads:\n# summary\nThe band ratios are tabulated for every row of the product.\n# status\nfailed\n# findings\n- The band ratios are tabulated for every row of the product.\n# figures\n# uncertainty\n# tool_request\nrequest_kind: new_capability\nproposed_tool_name: band_totals\nscience_context: Total counts per band are the denominator of every band ratio, and no tool sums them.\nexpected_behavior: Sums each band over the rows of a product CSV and writes them as a table.\nvalidation_data: db | demo | counts/s1/1a2b3c4d/rows.csv | v1\nDraft: summary 59 chars · status failed · findings 1 · figures empty · uncertainty empty · tool_request set",
+     "text": "Report written.\nDraft: summary 59 chars · status failed · findings 1 · figures empty · uncertainty empty",
      "tool": "write_report",
      "tool_call_id": "c1_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_call",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker calling write_report",
+    "data": {
+     "args": "{\"content\": \"# proposed_tool_name\\nband_totals\\n# science_context\\nTotal counts per band are the denominator of every band ratio, and no tool sums them.\\n# expected_behavior\\nSums each band over the rows of a product CSV and writes them as a table.\\n# validation_data\\n- db | demo | counts/s1/1a2b3c4d/rows.csv | v1\\n\", \"report\": \"tool_request\"}",
+     "iteration": 2,
+     "model": "fake",
+     "tool": "write_report",
+     "tool_call_id": "c2_0"
+    }
+   },
+   {
+    "event": "analyst_worker.analyze.tool_result",
+    "actor": "analyst_worker_0",
+    "level": 7,
+    "summary": "analyst_worker tool write_report returned",
+    "data": {
+     "figure_count": 0,
+     "history": {
+      "documents": [],
+      "figures": [],
+      "part": "tool_result",
+      "result_receipt": null,
+      "turn": "analyst_worker_0#<12:6>"
+     },
+     "is_error": false,
+     "iteration": 2,
+     "model": "fake",
+     "text": "Report written. The draft on file reads:\n# proposed_tool_name\nband_totals\n# request_kind\nnew_capability\n# science_context\nTotal counts per band are the denominator of every band ratio, and no tool sums them.\n# expected_behavior\nSums each band over the rows of a product CSV and writes them as a table.\n# observed_issue\n# validation_data\n- db | demo | counts/s1/1a2b3c4d/rows.csv | v1\n# notes\nBrief tool_request (band_totals) is version 1cd74bdd.",
+     "tool": "write_report",
+     "tool_call_id": "c2_0"
     }
    },
    {
@@ -3655,10 +3725,10 @@
     "summary": "analyst_worker calling turn_end",
     "data": {
      "args": "{\"summary\": \"filed\"}",
-     "iteration": 2,
+     "iteration": 3,
      "model": "fake",
      "tool": "turn_end",
-     "tool_call_id": "c2_0"
+     "tool_call_id": "c3_0"
     }
    },
    {
@@ -3676,11 +3746,11 @@
       "turn": "analyst_worker_0#<12:6>"
      },
      "is_error": false,
-     "iteration": 2,
+     "iteration": 3,
      "model": "fake",
      "text": "Turn ended. filed",
      "tool": "turn_end",
-     "tool_call_id": "c2_0"
+     "tool_call_id": "c3_0"
     }
    },
    {
@@ -3787,7 +3857,7 @@
      "is_error": false,
      "iteration": 3,
      "model": "fake",
-     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · what_to_probe empty · findings 1 · figures empty · uncertainty empty",
+     "text": "Report written.\nDraft: summary 59 chars · status succeeded · rework empty (reads as false) · rationale empty · findings 1 · figures empty · uncertainty empty",
      "tool": "write_report",
      "tool_call_id": "c3_0"
     }

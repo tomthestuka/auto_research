@@ -166,7 +166,7 @@ every role: **`write_report{content}`** replaces the whole draft (Write); **`edi
 new_string, replace_all}`** replaces an exact match (Edit: `old_string` occurs once unless
 `replace_all`). A call whose `old_string` is missing or ambiguous, whose result does not parse
 (a duplicate header, text before the first header, a list line before its first `- ` item, a
-figure line that is not a handle, a two-line `# status`, an unknown `tool_request` key) or does not
+figure line that is not a handle, a two-line `# status`, a malformed record line) or does not
 validate, or (analysts) that places a figure the catalog does not hold, is refused with the reason
 and nothing changes. The reply is the changed lines with three lines of context, numbered, plus a
 one-line outline (`report_edit.snippet`, `outline`); a refused call shows the whole document
@@ -175,15 +175,32 @@ provenance and the graph read it unchanged; a field left at its model default re
 block (`AnalystReport.summary` defaults to "" for that reason; `turn_end` refuses an empty summary).
 Layout: a list item starts with `- ` and its further lines are indented two spaces; figures are
 `- [source:index]` lines (the reviewer's `- handle`); the librarian's finding carries an indented
-`support: lib:p1, lib:w2` line; the worker's `# tool_request` is `key: value` lines plus one
-`validation_data: STORE | BUCKET | KEY | VERSION_ID` line per record (a brief's `# validation_data`
-block: one `- STORE | BUCKET | KEY | VERSION_ID` line each); the reviewer's sections and tables
+`support: lib:p1, lib:w2` line; a brief's `# validation_data` block holds one
+`- STORE | BUCKET | KEY | VERSION_ID` line per record; the reviewer's sections and tables
 start with `## `. Each tool's description lists the role's blocks with one line of meaning each
 (`report_edit.layout`), then the role's own text (`_ANALYST_EVIDENCE` and the figure rule for the
 analysts — `self` for a worker, worker keys for the lead — or the workspace's `edit_description`).
 Every tool description stays within 2048 characters (what an MCP client such as the Claude CLI shows
-of it; stateless review AC): how `old_string` is written rides its argument's description, and a
-lead's tool-brief text and layout ride the `report` argument's (`_with_briefs`).
+of it; stateless review AC): how `old_string` is written rides its argument's description, and each
+brief's purpose and layout ride the `report` argument's (`_with_briefs`).
+
+**Briefs on edges (row BR, CLAUDE.md §9.8, ruling 2026-11-04).** A brief is a report of the turn on
+one outgoing edge, never a field of the result report: one type (`BriefType`: model, blocks, the text
+fields whose handles its check reads, `receipted`) per kind of edge, `BRIEF_TYPES` — the worker's
+`tool_request` (`AnalystToolRequest`, `TOOL_REQUEST_BLOCKS`), the lead's `what_to_probe`
+(`ProbeBrief`), the reviewer's `follow_up` (`FollowUpBrief`) — and the lead's tool briefs `spec<n>`
+(`TOOL_BRIEF`, `ToolSpec`, receipted). A report kind names the briefs its unit writes
+(`units.definitions.ReportKind.briefs` → `ReportWorkspace.brief_ids`); `write_report(report=<id>)`
+creates one, `edit_report` edits it, each checked by its schema on every write and by
+`turn_brief_problems` at `turn_end` (its handles), locked by `turn_end`; only a tool brief is minted
+(its commit receipt names it as parent; ruling BR Q1). The route rules stay with the result's
+validators: `rework` needs a `what_to_probe` brief (`lead_turn_problems`), an assignment to a team a
+`follow_up` brief (`reviewer_turn_problems(..., briefs=)`). A filed turn's briefs are the unit's
+`filed_briefs` (`units.unit`); one write/lock/version path for every unit, and delivery by edge kind:
+a graph edge hands the filed brief in the receiver's task as before (the debate: `tool_requests` to
+the lead's cycle, the probe to every worker; the graph: the follow-up to the team assigned), a spawn
+edge puts it in the parent's inbox (`units.spawn`). Step 6a (routes as per-seat `assign_to` over
+children) unifies the two transports.
 
 **The report form and its diagnostics (A1–A4).** One definition, stated in the role prompts, the
 schema field descriptions and the block hints: `summary` a 3–5-sentence briefing; `findings` the
@@ -290,10 +307,10 @@ cited figure whose file is not on disk; and a coding session still open. Conditi
 required-fields is deliberately *not* expressed in the schema — it is not portable across the six
 vendors, and a schema that refuses a legal intermediate state fights the write-freely contract.
 
-**One report class, two surfaces.** `AnalystReport` carries the lead's `rework` / `rationale` /
-`what_to_probe` alongside the worker's `tool_request`, and `ReportWorkspace.prose_fields` +
-`status_values` decide which a role is offered — the worker's surface omits the decision fields and
-`needs_human`, the lead's omits `tool_request`. The alternative, a subclass per role, would have
+**One report class, two surfaces.** `AnalystReport` carries the lead's `rework` / `rationale`, and
+`ReportWorkspace.prose_fields` + `status_values` decide which a role is offered — the worker's
+surface omits the decision fields and `needs_human`; each role's brief is a report of its own
+(above). The alternative, a subclass per role, would have
 widened `status` in a subtype so anything typed as the worker's report could receive a value the
 worker may not file.
 
@@ -521,7 +538,8 @@ Role wrappers:
   `for_run(report_dir)`, so no second instance ever opens one directory).
   `last_receipts: dict[str, Receipt]` — the documents the last pass opened, by handle.
 - `LibrarianIOAgent.research(request, *, follow_up=None) -> LiteratureReport` — one research
-  loop (above). `follow_up` is the reviewer's literature re-loop instruction. Returns the report
+  loop (above). `follow_up` is the text of the reviewer's `follow_up` brief, handed with its version
+  hash (`follow_up_version` in the payload). Returns the report
   the librarian filed through `turn_end`, or raises `ReactBudgetExhausted`.
 - `AnalystWorkerAgent(*, sandbox=None, registry=None, ...)`.
   `AnalystWorkerAgent.analyze(task, *, peer_reports=()) -> AnalystReport` runs the
@@ -547,8 +565,8 @@ Role wrappers:
     `BriefReport` per link into `LeadCycle.briefs` (ids `spec1`, `spec2`, … in filing order; the
     lead's `ReportWorkspace.briefs` is the same dict) and appends the ids to `LeadCycle.queue` after
     any links still waiting (ruling (a)); with a link running it only queues. `edit_report` /
-    `write_report` take `report` (default `result`, the lead's report; declared only with
-    authoring on, `briefs=True`, so other roles' schemas are unchanged) and edit a brief as a
+    `write_report` take `report` (default `result`, the lead's report; the tool briefs are offered
+    with authoring on, `specs=True`) and edit a brief as a
     `TOOLSPEC_BLOCKS` document (`_edit_brief`: schema on every edit; `proposed_tool_name` and
     `target_domain` refused while a session is bound, ruling (b); a locked brief refuses). The
     driver opens links from the queue and binds each session to its brief by id
@@ -673,12 +691,12 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 `ReviewerAgent.review`):
 - `REVIEWER_REPORT_FIELDS`, `REVIEWER_STATUS_VALUES` (empty: `assign_to` is the decision),
   `REVIEWER_SOURCE = "rev"` (the reviewer's own receipts: papers it opens, reports it renders).
-- `reviewer_turn_problems(report, *, lookup, scope, budgets, render=None) -> list[str]` — the
-  reviewer's `turn_end` door. Refuses: no report; empty `rationale`; no `assign_to`; a report to
-  the librarian or analysts with an empty `follow_up` or no passes left (`budgets`, cap named);
-  a `follow_up` naming a handle the reviewer cannot open (`brief_handle_problems`; a brief, so its
-  numbers are not grounded); a report to the human missing title/abstract/sections/key_findings;
-  any number in the report's claims (`reviewer_claims`: every field but the brief) that its own
+- `reviewer_turn_problems(report, *, lookup, scope, budgets, render=None, briefs=None) -> list[str]`
+  — the reviewer's `turn_end` door. Refuses: no report; empty `rationale`; no `assign_to`; a report
+  to the librarian or analysts with no `follow_up` brief among `briefs` or no passes left (`budgets`,
+  cap named; the brief's handles are `turn_brief_problems`', and its numbers are not grounded); a
+  report to the human missing title/abstract/sections/key_findings;
+  any number in the report's claims (`reviewer_claims`: every prose field) that its own
   citation does not ground, an earlier published report (`report_renderer`) being a record that
   grounds nothing (`check_report_fields(itemised=(), scope=…)`); then, for a report to the human
   only, whatever `render` returns.
@@ -1106,3 +1124,19 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-23 — R2g: the worker's `analyze` and `_brief_turn` no longer start the REPL themselves; it starts as
   the turn starts (`units.Unit._start_processes`, inside `_react`'s try, with the unit's shell).
 - 2026-11-23 — DOC5: `ParentNotice` reads a spawned instance's parent pointer first (step 5 S1).
+- 2026-11-23 — Row BR (briefs on edges, §9.8): `tool_request`, `what_to_probe` and `follow_up` left the
+  result reports and became briefs (`BriefType`, `BRIEF_TYPES`, `brief_type`, `TOOL_BRIEF`;
+  `BriefReport.type`/`blocks` from its id); `ReportWorkspace.brief_ids`; `_edit_brief` creates a
+  declared brief; `edit_report_tool_def`/`write_report_tool_def(briefs=, specs=)`; `brief_problems`
+  by type; `LeadCycle.specs`; `lead_turn_problems(cycle, workspace)` (its `viewable` dropped; rework
+  needs the probe brief); `reviewer_turn_problems(..., briefs=)` (its `viewable` dropped; the handle
+  check is the briefs'); `run_cycle(..., tool_requests=)` (payload `tool_requests` with each version,
+  `authoring_possible` from them); `_cycle_instruction(cycle, tool_requests, …)`; the librarian's
+  payload gains `follow_up_version`; `_earlier_report` no longer lists a follow-up; the keyvalue
+  block kind is gone (`TOOL_REQUEST_BLOCKS`, `PROBE_BLOCKS`, `FOLLOW_UP_BLOCKS`).
+- 2026-11-23 — Row BR review: `BriefType.route`/`handed` (a probe goes on with `rework`, a follow-up with
+  a team assigned); an empty `write_report(report=<id>)` withdraws an open brief; `brief_version(id,
+  value)`; a brief's handles are checked against the run's store (view is global; one rule for every
+  brief kind, `_brief_viewable`); `AnalystWorkerAgent.analyze(..., peer_requests=)` (each peer's request
+  beside its report, with its version); `ReviewerAgent.review(..., previous_follow_ups=)` and
+  `_earlier_report(report, follow_up)` (a fresh session sees what it dispatched).

@@ -18,9 +18,10 @@ do ends the turn except `turn_end`.
 
 **Your report IS your decision.** Write it with `write_report`, refine it with `edit_report`, and
 end with `turn_end`:
-- **`rework: true`** sends the analysts back for one more round. Say why in `rationale` and what
-  to look at in `what_to_probe` — that text reaches every worker verbatim as their next
-  instruction, so it has to say what to do.
+- **`rework: true`** sends the analysts back for one more round. Say why in `rationale`, and write
+  what to look at as your `what_to_probe` brief (`write_report` with `report` set to
+  `what_to_probe`) — that text reaches every worker verbatim as their next instruction, so it has
+  to say what to do.
 - **`rework: false`** means this report is the analysis result: `summary`, `findings`, and a
   `status` you declare (`succeeded`, `failed`, or `needs_human`).
 
@@ -38,7 +39,8 @@ Write the draft once, then fix a sentence, add a finding or place a figure with 
   your task's `figure_catalog` labels it (`- [analyst_worker_0:3]`, `- [analyst_worker_1:1]`).
 - **`status`** — the outcome: `succeeded` when `findings` hold the analysis result, `failed` when
   it could not be completed, `needs_human` when a person's answer would unblock it.
-- **`rework`** (`true` or `false`), **`rationale`**, **`what_to_probe`** — the decision above.
+- **`rework`** (`true` or `false`), **`rationale`** — the decision above; with `rework: true`, its
+  `what_to_probe` brief beside the report.
 
 **`author_chain` is a brief, not a decision.** It hands an ordered chain of tool briefs to a
 coding subagent and opens the first session; it does **not** end your turn. You steer that coder
@@ -134,7 +136,8 @@ fit this shape, since the coder builds to it.
 
 ## Triaging a tool request
 
-Triaging tool requests (`tool_request` on a worker's report): each request states only the
+Triaging tool requests (each worker's `tool_request` brief, handed to you in `tool_requests` with
+its version): each request states only the
 science context, expected behaviour, a *suggested* tool name, and a validation record — choosing
 the target package, the disposition, and the verification checks is yours. Triage every request
 before any author is spawned, then finalise the ordered set of tool briefs (the dependency
@@ -351,7 +354,7 @@ find the number there, and confirm the receipt is a toolkit result for the input
   outweighs any number of workers who agree without them. Agreement counts as independent only
   when each worker reached the value through its own tool runs; a value one worker took from
   another's text counts once.
-- **When workers disagree, probe for the deciding computation.** Write `what_to_probe` as the
+- **When workers disagree, probe for the deciding computation.** Write your `what_to_probe` brief as the
   tool, its inputs and the result that would decide, and keep the dissenting result on record in
   `uncertainty` until that computation answers it.
 - **Name results by handle in every probe and brief.** Write "refit using the bins in

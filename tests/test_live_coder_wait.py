@@ -186,12 +186,13 @@ class _LeadInbox:
     """The lead's side of the channel, and nothing else: the coder's ``message(to="lead")`` posts
     here (E12) and wakes a pending wait. The cells read the question back from this inbox."""
 
-    def __init__(self) -> None:
+    def __init__(self, monitor) -> None:
         from auto_research.run_control import RunControl
 
         self.agent_key = "analyst_lead"
         self.channel = None
-        self.control = RunControl()
+        # Its inbox recorded on the run's ledger, as a wired lead's (`Unit.ensure_run_control`, R2c).
+        self.control = RunControl(ledger=monitor)
 
     def ensure_run_control(self):
         return self.control
@@ -220,7 +221,7 @@ def _build_session(clone: Path, monitor, record: dict):
     from auto_research.schemas import ToolSpec
     from auto_research.schemas.toolspec import ValidationDataset
 
-    lead = _LeadInbox()
+    lead = _LeadInbox(monitor)
     session = build_authoring_session(
         ToolSpec(request_kind="new_capability", target_domain="xspec_utils",
                  disposition="extend_existing",
@@ -555,7 +556,7 @@ def test_mechanism_a_stop_during_a_submit_wait_cancels_it():
         )})
         await asyncio.sleep(15)
         observed["status_at_submit"] = session.drive_status
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         submit = asyncio.create_task(execute_submit(session, None))
         control.register_run_task(submit)
         await asyncio.sleep(3)
@@ -582,11 +583,12 @@ def test_mechanism_a_stop_during_a_submit_wait_cancels_it():
 
 
 def _lead_request_reports(record: dict):
-    """Two worker reports, one carrying a real `tool_request` — what opens the authoring branch."""
+    """Two worker reports and the first one's real `tool_request` brief, by worker key (as the debate
+    hands it, CLAUDE.md §9.8) — what opens the authoring branch."""
     from auto_research.schemas import AnalystReport, AnalystToolRequest
 
     request = AnalystToolRequest(**DU_COUNTS, validation_data=[record])
-    return [
+    return {"analyst_worker_0": request}, [
         AnalystReport(
             summary=(
                 "I could not verify per-DU exposure: there is no toolkit call that returns event "
@@ -594,7 +596,6 @@ def _lead_request_reports(record: dict):
             ),
             findings=["exposure cross-check unavailable"],
             status="failed",
-            tool_request=request,
         ),
         AnalystReport(
             summary="Same gap here — I worked around it by hand, which is not reproducible.",
@@ -634,7 +635,7 @@ def _lead_run(cell: str, on_parked):
 
     clone, base = _clone()
     monitor = _monitor(cell)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     lead = AnalystLeadAgent(monitor=monitor)
     observed: dict = {"cell": cell, "base_ref": base, "lead_model": getattr(lead, "model", None)}
 
@@ -649,9 +650,10 @@ def _lead_run(cell: str, on_parked):
         async with run_stores(monitor.run_id, monitor, control) as keys:
             await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             assert lead.tools is not None, "the seam gave the lead no tools; it would run blind"
-            await _cycle(_lead_request_reports(await product_record(*VALIDATION)))
+            requests, reports = _lead_request_reports(await product_record(*VALIDATION))
+            await _cycle(reports, requests)
 
-    async def _cycle(reports):
+    async def _cycle(reports, requests):
         task = asyncio.create_task(lead.run_cycle(
             AnalysisTask(
                 question="Check the per-DU exposure for the IXPE observation of Cyg X-1.",
@@ -664,6 +666,7 @@ def _lead_run(cell: str, on_parked):
             toolkit_root=clone,
             worktree_base=clone.parent / "authoring",
             direct_branch="ai",
+            tool_requests=requests,
         ))
         control.register_run_task(task)
         fired = False

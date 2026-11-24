@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.briefs import filed
 from auto_research.consensus import DebateToConverge
 from auto_research.graph.runtime import run_research
 from auto_research.monitor import MonitorEvent, RunMonitor, build_run_summary, render_run_summary
@@ -338,13 +339,12 @@ def test_consensus_records_worker_and_lead_events() -> None:
         async def run_cycle(self, task, reports, *, sources=None, rounds_left=0, **kwargs):
             self.cycles += 1
             if self.cycles == 1 and rounds_left > 0:
+                self.filed_briefs = filed("what_to_probe", "probe further")
                 return LeadCycleOutcome(
                     filed=TURN_END_TOOL,
-                    report=AnalystReport(
-                        summary="not settled yet", rework=True, rationale="not yet",
-                        what_to_probe="probe further",
-                    ),
+                    report=AnalystReport(summary="not settled yet", rework=True, rationale="not yet"),
                 )
+            self.filed_briefs = {}
             return LeadCycleOutcome(
                 filed=TURN_END_TOOL,
                 report=AnalystReport(summary="lead summary", findings=["final"], status="succeeded"),
@@ -421,11 +421,11 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     class Reviewer:
         async def review(self, request, *, arrived="request", report=None, **_):
             if arrived == "request":
-                return ReviewerReport(rationale="search first", assign_to="librarian",
-                                      follow_up="search")
+                self.filed_briefs = filed("follow_up", "search")
+                return ReviewerReport(rationale="search first", assign_to="librarian")
             if arrived == "librarian":
-                return ReviewerReport(rationale="literature ok", assign_to="analysts",
-                                      follow_up="analyse")
+                self.filed_briefs = filed("follow_up", "analyse")
+                return ReviewerReport(rationale="literature ok", assign_to="analysts")
             return ReviewerReport(accepted=True, rationale="analysis done", assign_to="human",
                                   title="T", abstract="A", key_findings=["K"])
 
@@ -464,7 +464,7 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     # The ledger is the run's checkpoint: `run.start` names its format (a resume checks it).
     from auto_research.monitor.events import LEDGER_FORMAT
 
-    assert start.data["ledger_format"] == LEDGER_FORMAT == 1
+    assert start.data["ledger_format"] == LEDGER_FORMAT == 2
     errors = [e.summary for e in run.monitor.events if e.event == "env.fingerprint.error"]
     assert ReceiptStore.for_run(run_dir(start.data["run_id"])).default_env, errors
     assert "env.fingerprint.error" not in events

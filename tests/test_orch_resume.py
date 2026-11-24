@@ -319,14 +319,17 @@ def test_the_leads_notice_of_a_missing_worker_is_put_once_when_its_pass_is_reexe
 
 @pytest.mark.parametrize("rows, refused", [
     ([{"event": "run.start", "data": {}}], "recorded before the ledger became the run's checkpoint"),
-    ([{"event": "run.start", "data": {"ledger_format": 1}}, {"event": "run.finish", "data": {}}], "finished"),
-    ([{"event": "run.start", "data": {"ledger_format": 1}}, {"event": "run.interrupted", "data": {}}], None),
+    ([{"event": "run.start", "data": {"ledger_format": 1}}, {"event": "reviewer.review.x", "data": {}}],
+     "recorded in ledger format 1, this runtime reads format 2"),
+    ([{"event": "run.start", "data": {"ledger_format": 2}}, {"event": "run.finish", "data": {}}], "finished"),
+    ([{"event": "run.start", "data": {"ledger_format": 2}}, {"event": "run.interrupted", "data": {}}], None),
     ([{"event": "preflight.ok", "data": {}}], None),
     ([{"event": "unit.spawn", "data": {}}, {"event": "unit.seat", "data": {}}], None),
     ([{"event": "orch.node.start", "data": {"step": 0, "node": "review"}}], "no run.start"),
     ([{"event": "reviewer.review.x", "data": {}}, {"event": "unit.turn.start", "data": {}}], "no run.start"),
     ([{"event": "spawn.task", "data": {}}], "no run.start"),
-], ids=["old format", "finished", "stopped", "nothing ran", "launch refused after wiring",
+], ids=["old format", "format 1 (report fields, before row BR)", "finished", "stopped", "nothing ran",
+        "launch refused after wiring",
         "node line without run.start", "turn line without run.start", "spawn line without run.start"])
 def test_a_resume_is_refused_for_an_old_ledger_and_a_finished_run_only(rows, refused):
     from auto_research.graph.position import resume_refusal
@@ -337,11 +340,12 @@ def test_a_resume_is_refused_for_an_old_ledger_and_a_finished_run_only(rows, ref
 
 @pytest.mark.parametrize("ledger, said", [
     ([{"event": "run.start", "data": {"run_id": "r1"}}], "recorded before the ledger"),
-    ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}},
+    ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}}], "recorded in ledger format 1"),
+    ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}},
       {"event": "run.finish", "data": {"run_id": "r1"}}], "finished; there is nothing to resume"),
     ([{"event": "orch.node.start", "data": {"run_id": "r1", "step": 0, "node": "review"}}],
      "holds what a started run writes but no run.start"),
-], ids=["old format", "finished", "node lines without run.start"])
+], ids=["old format", "format 1", "finished", "node lines without run.start"])
 def test_run_research_refuses_such_a_resume_before_its_launch_and_records_why(tmp_path, monkeypatch, ledger, said):
     from auto_research import run_research
     from auto_research.env import RUNTIME_DIR_ENV
@@ -363,7 +367,7 @@ def test_run_research_refuses_such_a_resume_before_its_launch_and_records_why(tm
     assert said in refused["data"]["error"]
 
 
-_LAUNCH = {"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1, "max_iterations": 3,
+_LAUNCH = {"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2, "max_iterations": 3,
                                           "report_formats": ["jsonl"],
                                           "request": {"question": "q", "context": None, "constraints": []}}}
 
@@ -496,7 +500,7 @@ def _nets() -> dict[str, Any]:
 def test_a_debate_stopped_in_round_two_resumes_there_and_respends_nothing_of_round_one(tmp_path, monkeypatch):
     from auto_research.hitl.commands import dispatch_command
     from auto_research.run_control import UserInterruptionError
-    from tests.invariants.drivers import report_content, report_tools
+    from tests.invariants.drivers import FOLLOW_UP, brief_content, report_content, report_tools
 
     _setup(tmp_path, monkeypatch)
     write, _, end = report_tools("worker")
@@ -507,10 +511,14 @@ def test_a_debate_stopped_in_round_two_resumes_there_and_respends_nothing_of_rou
         await asyncio.sleep(30)
 
     nets = _nets()
-    nets["reviewer"].load([(write, {"content": report_content("reviewer")}), (end, {"summary": "filed"})])
+    nets["reviewer"].load([(write, {"content": report_content("reviewer", assign_to="analysts")}),
+                           (write, {"report": "follow_up", "content": brief_content("follow_up", FOLLOW_UP)}),
+                           (end, {"summary": "filed"})])
     nets["w0"].load([(write, {"content": report_content("worker")}), (end, {"summary": "filed"}), stop])
     nets["w1"].load([(write, {"content": report_content("worker")}), (end, {"summary": "filed"})])
     nets["lead"].load([(write, {"content": report_content("lead", what_to_probe="Tabulate row 2 again.")}),
+                       (write, {"report": "what_to_probe",
+                                "content": brief_content("what_to_probe", "Tabulate row 2 again.")}),
                        (end, {"summary": "filed"})])
     with pytest.raises(UserInterruptionError):
         asyncio.run(asyncio.wait_for(_launch(tmp_path, nets, human, resume=False), timeout=300))
@@ -555,13 +563,14 @@ def test_a_debate_stopped_in_round_two_resumes_there_and_respends_nothing_of_rou
 def test_each_node_keys_its_units_turn_by_its_step_through_production(tmp_path, monkeypatch):
     """The keys a resume re-issues, pinned on production's ledger: the reviewer's turns ``review@0``
     and ``review@2``, the librarian's pass between them ``literature@1``."""
-    from tests.invariants.drivers import handles_shown, report_content, report_tools, QUESTION
+    from tests.invariants.drivers import FOLLOW_UP, QUESTION, brief_content, handles_shown, report_content, report_tools
 
     _setup(tmp_path, monkeypatch)
     write, _, end = report_tools("reviewer")
     nets, human = _nets(), _Connector()
     nets["reviewer"].load([
-        (write, {"content": report_content("reviewer", assign_to="librarian")}), (end, {"summary": "filed"}),
+        (write, {"content": report_content("reviewer", assign_to="librarian")}),
+        (write, {"report": "follow_up", "content": brief_content("follow_up", FOLLOW_UP)}), (end, {"summary": "filed"}),
         (write, {"content": report_content("reviewer", assign_to="human")}), (end, {"summary": "filed"}),
     ])
     nets["librarian"].load([

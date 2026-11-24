@@ -243,13 +243,16 @@ async def execute_write_report(
 
 def lock_turn_reports(workspace: ReportWorkspace | None, store: Any | None = None,
                       source: str | None = None) -> None:
-    """``turn_end`` accepted (ruling Q3): every report of the turn is locked, each brief minted."""
+    """``turn_end`` accepted (ruling Q3): every report of the turn is locked, each tool brief minted
+    (a brief type that is ``receipted``; the other briefs are recorded by their saved versions, ruling
+    BR Q1)."""
     if workspace is None:
         return
     workspace.locked = True
     for brief in workspace.briefs.values():
         brief.lock("turn_end")
-        mint_brief(brief, store, source)
+        if brief.type.receipted:
+            mint_brief(brief, store, source)
 
 
 # ── the surface the tools act on ─────────────────────────────────────────────────────────────
@@ -304,11 +307,14 @@ def _extra_names(provider: Any) -> frozenset[str]:
                      for definition, _ in getattr(provider, "extra_tools", ()) or ())
 
 
-def _workspace_definitions(workspace: ReportWorkspace, briefs: bool = False) -> Callable[[], tuple[dict, dict]]:
+def _workspace_definitions(workspace: ReportWorkspace, specs: bool = False) -> Callable[[], tuple[dict, dict]]:
+    """The edit pair over ``workspace``: its report's blocks, the briefs its report kind writes
+    (``brief_ids``), and the tool briefs ``author_chain`` files while the lead's cycle authors
+    (``specs``)."""
     surface = (workspace.prose_fields, workspace.status_values, workspace.report_model,
                workspace.edit_description)
-    return lambda: (edit_report_tool_def(*surface, briefs=briefs),
-                    write_report_tool_def(*surface, briefs=briefs))
+    return lambda: (edit_report_tool_def(*surface, briefs=workspace.brief_ids, specs=specs),
+                    write_report_tool_def(*surface, briefs=workspace.brief_ids, specs=specs))
 
 
 def _workspace_edit(workspace: ReportWorkspace) -> Edit:
@@ -363,9 +369,9 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
     if workspace is None and validator is None:
         return None
     cycle = getattr(provider, "cycle", None)
-    briefs = cycle is not None and cycle.authoring_enabled
+    specs = cycle is not None and cycle.authoring_enabled
     return ReportSurface(
-        definitions=_workspace_definitions(workspace, briefs) if workspace is not None else None,
+        definitions=_workspace_definitions(workspace, specs) if workspace is not None else None,
         edit=_workspace_edit(workspace) if workspace is not None else None,
         validator=validator,
         warnings=lambda: report_warnings(workspace),
@@ -478,6 +484,9 @@ def write_report_copies(provider: Any) -> Path | None:
     if folder.is_symlink() or folder.parent.is_symlink():
         return None
     folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob(f"{record.stem}_brief_*.txt"):  # a brief withdrawn since its last copy
+        if stale.name not in {name for name, _ in copies} and not stale.is_symlink():
+            stale.unlink(missing_ok=True)
     for name, text in copies:
         try:
             fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
@@ -509,8 +518,9 @@ async def _composed_execute(provider: Any, name: str, arguments: Mapping[str, An
 
 #: The kind of the ledger line that commits a saved report version: ``<role>.<action>.report.saved``,
 #: written by the door before the call's result (``guard.server.Door.dispatch``), data ``{turn,
-#: call, target, version, sha256, file}`` and, for a brief, ``state``. A version file without its
-#: line was never saved, for a resume.
+#: call, target, version, sha256, file}`` and, for a brief, ``state``; a brief withdrawn by an empty
+#: write, ``{turn, call, target, version: 0, withdrawn: true}``. A version file without its line was
+#: never saved, for a resume.
 REPORT_SAVED = "report.saved"
 #: The kind of the ledger line that commits an accepted ``turn_end``: ``<role>.<action>.turn.accepted``
 #: ``{turn, call, tool}``, written by the door after the acceptance's effects (the lock, the briefs'
@@ -576,7 +586,8 @@ def save_versions(provider: Any, turn: TurnState) -> None:
     import hashlib
     import json
 
-    for target, base, data, state in _reports_now(provider):
+    now = _reports_now(provider)
+    for target, base, data, state in now:
         sha = hashlib.sha256(data).hexdigest()
         key = json.dumps([sha, state], sort_keys=True)
         if turn.versions.get(target) == key:
@@ -585,6 +596,11 @@ def save_versions(provider: Any, turn: TurnState) -> None:
         turn.versions[target] = key
         entry = {"call": CALL.get(), "target": target, "version": version, "sha256": sha, "file": str(path)}
         turn.saved.append(entry if state is None else {**entry, "state": state})
+    present = {target for target, *_ in now}
+    for target in [t for t in turn.versions if t not in present and t != RESULT_REPORT]:
+        # A brief withdrawn this turn (an empty write): recorded, so a resume does not restore it.
+        del turn.versions[target]
+        turn.saved.append({"call": CALL.get(), "target": target, "version": 0, "withdrawn": True})
 
 
 def _rows_of(call: Any, rows: Any, kind: str) -> list[Mapping[str, Any]]:
@@ -604,9 +620,13 @@ def _interrupted_write(call: Any, rows: Any) -> str | None:
     when the call's own ``report.saved`` line is recorded, its change was saved and the restored
     draft is that version; otherwise the plain answer."""
     target = str(call.arguments.get("report") or RESULT_REPORT)
-    versions = [d.get("version") for d in _rows_of(call, rows, REPORT_SAVED) if d.get("target") == target]
+    saved = [d for d in _rows_of(call, rows, REPORT_SAVED) if d.get("target") == target]
+    versions = [d.get("version") for d in saved]
     if not versions:
         return None
+    if saved[-1].get("withdrawn"):
+        return (f"{call.tool} was interrupted when the run stopped at {call.stopped_at}, after it withdrew "
+                f"{target}: the turn holds no {target}. Write it again to file one.")
     return (f"{call.tool} was interrupted when the run stopped at {call.stopped_at}, after its change "
             f"was saved: {target} is version {versions[-1]}, and your draft on file reads as that "
             "version. Continue from it.")
@@ -682,7 +702,9 @@ def report_drafts(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Tu
         event, data, actor = str(row.get("event") or ""), row.get("data") or {}, row.get("actor")
         if not actor or not isinstance(data, Mapping):
             continue
-        if event.endswith("." + REPORT_SAVED) and data.get("turn"):
+        if event.endswith("." + REPORT_SAVED) and data.get("turn") and data.get("withdrawn"):
+            turn_of(actor, str(data["turn"])).versions.pop(str(data["target"]), None)
+        elif event.endswith("." + REPORT_SAVED) and data.get("turn"):
             target = str(data["target"])
             turn_of(actor, str(data["turn"])).versions[target] = SavedVersion(
                 target, int(data["version"]), str(data["sha256"]), str(data["file"]), data.get("state"))
@@ -702,7 +724,7 @@ class RestoreError(ValueError):
 def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None = None) -> list[str]:
     """Put a turn's saved reports back on its unit's report surface, every target or
     :class:`RestoreError`: the result report (its record rewritten to that version); each brief
-    re-created from its version (its value, lock, receipt handle and stranded flag as saved; no
+    re-created from its version as its type reads it (its value, lock, receipt handle and stranded flag as saved; no
     link is bound, a link in flight being reset at the incident) in filing order, and the cycle's
     queue as saved; a filed turn's result locked (its briefs were locked and minted by its
     ``turn_end`` and saved so). ``turn``, the resumed turn's state, learns the restored versions, so
@@ -711,8 +733,7 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
     import json
 
     from auto_research.agents.librarian_tools import LibrarianToolProvider
-    from auto_research.agents.react import BriefReport
-    from auto_research.schemas import ToolSpec
+    from auto_research.agents.react import BriefReport, brief_type
     from auto_research.schemas.literature import LiteratureReport
 
     librarian = isinstance(provider, LibrarianToolProvider)
@@ -733,7 +754,7 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
             state = saved.state
             if reports.filed and state.get("locked_by") is None:
                 raise RestoreError(f"brief {target} of the filed turn {reports.turn} was saved unlocked")
-            brief = BriefReport(id=target, value=ToolSpec.model_validate(fields),
+            brief = BriefReport(id=target, value=brief_type(target).model.model_validate(fields),
                                 locked_by=state.get("locked_by"), receipt=state.get("receipt"),
                                 stranded=bool(state.get("stranded")))
             for briefs in {id(b): b for b in (workspace.briefs, getattr(cycle, "briefs", None))

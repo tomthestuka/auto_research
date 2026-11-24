@@ -293,6 +293,62 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
 
 
 @pytest.mark.slow
+def test_a_childs_brief_put_before_a_kill_reaches_its_parent_once_after_the_resume(tmp_path, monkeypatch):
+    """Row BR: the run killed right after a spawned worker's tool_request brief was put in its
+    parent's inbox, before its report's put and its ``spawn.report`` (the delivery's commit point).
+    The resume re-issues the delivery under the same ids (the child's turn answered from its record,
+    its briefs rebuilt from the result line): the brief's put is not repeated, the report's is made,
+    and the parent is shown each once."""
+    from tests.invariants.drivers import CLAIM, NEW_TOOL, brief_content, report_content
+    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _human_report, _ledger, _research_run
+
+    reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
+    child = "reviewer/c1_0"
+    brief_id, report_id = f"brief/{child}/brief/1/tool_request", f"report/{child}/brief/1"
+    reviewer_net.load([
+        ("spawn", {"definition": "analyst_worker", "brief": f"Total the band counts of {product}."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        ("write_report", {"content": _human_report(CLAIM)}),
+        ("turn_end", {"summary": "filed"}),
+    ])
+    child_net.load([
+        ("write_report", {"content": report_content("worker", tool_request=NEW_TOOL)}),
+        ("write_report", {"report": "tool_request", "content": brief_content("tool_request", NEW_TOOL)}),
+        ("turn_end", {"summary": "filed"}),
+    ])
+    asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Connector(), resume=False), timeout=300))
+    kept = _cut_ledger(tmp_path, lambda rows: next(
+        i for i, r in enumerate(rows) if r["event"] == "inbox.put" and r["data"]["msg_id"] == brief_id))
+    assert not [r for r in kept if r["event"] == "spawn.report" or r["data"].get("msg_id") == report_id]
+
+    reviewer_net, child_net = _fresh_nets(monkeypatch)
+    shown: list[str] = []
+
+    def reviewer(sent):
+        text = sent.user_text()
+        if f"[Report from {child}]" not in text:
+            return ("wait_for_reply", {"timeout_s": 60})
+        if not shown:
+            shown.append(text)
+            return ("write_report", {"content": _human_report(CLAIM)})
+        return ("turn_end", {"summary": "filed"})
+
+    reviewer_net.load([reviewer] * 10)
+    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Connector(), resume=True),
+                                          timeout=300))
+
+    assert result.verdict.assign_to == "human"
+    assert not reviewer_net.errors and not child_net.sent, "the child's turn was answered from its record"
+    rows = _ledger(tmp_path)
+    puts = [r["data"]["msg_id"] for r in rows if r["event"] == "inbox.put"]
+    assert puts.count(brief_id) == 1 and puts.count(report_id) == 1
+    # The re-issued delivery carried the brief its record rebuilt (its version on the commit line).
+    assert [list(r["data"]["briefs"]) for r in rows if r["event"] == "spawn.report"] == [["tool_request"]]
+    assert shown[0].count(f"[Brief from {child}]") == 1 and shown[0].count(f"[Report from {child}]") == 1
+
+
+@pytest.mark.slow
 def test_a_child_that_failed_is_never_run_again_and_a_never_briefed_one_is_told_once(tmp_path, monkeypatch):
     """A child whose last ``spawn.report`` says it failed stays failed (never re-issued); a child the run
     opened but never briefed (the kill fell between its ``unit.spawn`` and its ``spawn.task``) is told

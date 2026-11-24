@@ -343,8 +343,8 @@ def _colead_vendor(coder_provider: str) -> str:
 
 
 def _reports(brief: dict, record: dict):
-    """One worker report carrying the brief's `tool_request`, validated on ``record`` — what opens
-    authoring."""
+    """One worker report and its `tool_request` brief validated on ``record``, by worker key (as the
+    debate hands it, CLAUDE.md §9.8) — what opens authoring."""
     from auto_research.schemas import AnalystReport, AnalystToolRequest
 
     request = AnalystToolRequest(**{k: v for k, v in brief.items() if k not in ("question", "validation")},
@@ -353,8 +353,7 @@ def _reports(brief: dict, record: dict):
         summary=f"I could not do this: {request.science_context}",
         findings=[f"{request.proposed_tool_name} unavailable"],
         status="failed",
-        tool_request=request,
-    )]
+    )], {"analyst_worker_0": request}
 
 
 # ── one cell ─────────────────────────────────────────────────────────────────
@@ -388,6 +387,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
     monitor = RunMonitor(chatter=10, jsonl_path=ledger_path)
     spec = BRIEFS[brief]
     reports: list = []
+    requests: dict = {}
     observed: dict = {"cell": cell, "brief": brief, "base_ref": base, "branch": branch,
                       "coder": f"{coder.provider}:{coder.model}", "colead_vendor": colead}
 
@@ -395,7 +395,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
         async def shutdown(self):
             return None
 
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     lead = AnalystLeadAgent(monitor=monitor)
     observed["lead_model"] = getattr(getattr(lead.model, "config", None), "model", None)
     outcome = None
@@ -406,7 +406,9 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
         # validation record from the real store.
         async with run_stores(monitor.run_id, monitor, control) as keys:
             await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
-            reports.extend(_reports(spec, await product_record(*spec["validation"])))
+            filed, asked = _reports(spec, await product_record(*spec["validation"]))
+            reports.extend(filed)
+            requests.update(asked)
             await cycle()
 
     async def cycle():
@@ -416,6 +418,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
                          instructions="A worker reports a missing capability. Settle it."),
             reports,
             sources=["analyst_worker_0"],
+            tool_requests=requests,
             rounds_left=1,
             # Nearly spent, as `PRESSURE` says: two credits, because the toolkit keeps data and plots
             # in separate links (measured: with one, a plotter brief authored only its data tool).
@@ -450,7 +453,7 @@ def _run_cell(brief: str, n: int, monkeypatch) -> dict:
             asyncio.run(scenario())
         finally:
             ledger = [json.loads(line) for line in ledger_path.read_text().splitlines() if line.strip()]
-            record = _record(ledger, reports[0].tool_request.model_dump(mode="json") if reports else None,
+            record = _record(ledger, requests["analyst_worker_0"].model_dump(mode="json") if requests else None,
                              outcome)
             observed["record"] = record
             observed["changed"] = [p for p in _git(clone, "diff", "--name-only", f"{base}..HEAD").splitlines() if p]

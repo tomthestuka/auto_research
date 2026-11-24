@@ -321,7 +321,7 @@ def check_arguments(
     if unusable:
         return (
             "This tool cannot run: its manifest does not say how each argument arrives ("
-            + "; ".join(unusable) + "). Raise it as a toolkit defect in tool_request."
+            + "; ".join(unusable) + "). Raise it as a toolkit defect in a tool_request brief."
         )
     kinds = declared_kinds(schema)
     lines: list[str] = []

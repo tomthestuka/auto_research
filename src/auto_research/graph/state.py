@@ -34,6 +34,10 @@ class ResearchState(TypedDict, total=False):
     # and the one sent to the human is the run's report.
     verdict: ReviewerReport | None
     verdicts: Annotated[list[ReviewerReport], operator.add]
+    # Beside each verdict, its turn's follow_up brief (CLAUDE.md §9.8), its text: the task of the team
+    # its report assigns, handed verbatim on the graph's edge to the librarian or the analysts; None when
+    # the report went to the human (`graph.builder.review_update`, the one routing rule).
+    follow_ups: Annotated[list[str | None], operator.add]
     # What came back since the reviewer's last turn: request | librarian | analysts | human, or
     # librarian_failed | analysts_failed for a pass that filed no report (A4b).
     arrived: str

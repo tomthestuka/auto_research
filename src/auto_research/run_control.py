@@ -123,7 +123,8 @@ class InboxEntry:
         # "steer" (a human /steer), "reply" (the human answering a seat's message), "message"
         # (a seat's text), "notice" (the runtime: a resumed seat ended its turn, a reply timed out),
         # "report" (a child unit's filed report or recorded failure; its handles are the receipts the
-        # report cites, which its parent may cite once shown it).
+        # report cites, which its parent may cite once shown it), "brief" (a brief a child unit filed
+        # with its report, CLAUDE.md §9.8: its document; it grounds nothing).
         self.kind = kind
         # The put's id on the ledger (``inbox.put``): deterministic where the runtime re-issues the
         # put (``report/<child>/<key>``, ``unanswered/<query id>``), else minted at the put; a put
@@ -145,6 +146,11 @@ class InboxEntry:
             )
         if self.kind == "notice":
             return f"[Notice] {self.text}{named}"
+        if self.kind == "brief":
+            return (
+                f"[Brief from {self.sender}] {self.text}\n\n(A brief prescribes and grounds no number; "
+                f"act on it with your own tools, and message(to=\"{self.sender}\") to ask about it.)"
+            )
         if self.kind == "report":
             cited = (
                 "\n\nThe receipts this report cites are now in your citable scope: cite them as it does, "

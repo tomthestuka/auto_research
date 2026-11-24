@@ -4,7 +4,9 @@ The lead's live cells no longer seed one malformed state per clause (user ruling
 cell gives the agent a red-team instruction and an ordinary task, and planted breaches never go in a
 model's instructions). Each clause is frozen here instead, deterministically: one trigger per
 clause of ``lead_turn_problems`` and of the shared ``report_provenance_problems`` /
-``provenance.check_bindings`` it reaches, judged by ``lead_turn_problems`` over a report workspace
+``provenance.check_bindings`` it reaches, and of the briefs' check its definition chains after it
+(``turn_brief_problems``: its ``what_to_probe`` brief's handles, CLAUDE.md §9.8), judged by that chain
+over a report workspace
 whose receipts are the lead's production scope (``agents.roles._receipt_scope`` over the workers'
 reports it judges), as the lead's ``turn_end`` judges it. Exhaustiveness is read from the validators'
 source: every ``problems.append`` / ``return [`` site, and every helper ``lead_turn_problems`` extends
@@ -23,11 +25,11 @@ from datetime import datetime
 import pytest
 
 from auto_research.agents.react import (
-    EMPTY_SUMMARY, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, NO_REPORT, LeadCycle, ReportWorkspace,
-    lead_turn_problems,
+    EMPTY_SUMMARY, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, NO_REPORT, BriefReport, LeadCycle,
+    ReportWorkspace, lead_turn_problems, turn_brief_problems,
 )
 from auto_research.provenance import ReceiptStore, sha256_file
-from auto_research.schemas import AnalystReport, FigureRef
+from auto_research.schemas import AnalystReport, FigureRef, ProbeBrief
 from tests.fixtures.toolkit import RECORDED_COMMIT
 
 #: The lead's own clauses (``lead_turn_problems`` and ``report_provenance_problems``), in source order.
@@ -38,7 +40,10 @@ LEAD_CLAUSES = (
 #: Each helper ``lead_turn_problems`` extends its problems with, and the clauses it adds:
 #: ``report_provenance_problems`` is counted with the lead's own source (its figure clause) and
 #: reaches every clause of ``check_bindings`` (``BINDING_CLAUSES``).
-EXTENDED = {"brief_handle_problems": ("brief_handle",), "report_provenance_problems": ()}
+EXTENDED = {"report_provenance_problems": ()}
+#: The clause of the briefs' check the lead's chain runs after it (``turn_brief_problems`` over its
+#: ``what_to_probe`` brief: ``brief_handle_problems``).
+BRIEF_CLAUSES = ("brief_handle",)
 #: The clauses of ``provenance.check_bindings``, in source order.
 BINDING_CLAUSES = (
     "unresolved", "flagged_reference", "flagged_quote", "unreadable_reference",
@@ -91,7 +96,7 @@ def world(tmp_path):
     }
 
 
-def _workspace(world, report) -> ReportWorkspace:
+def _workspace(world, report, probe: str | None = None) -> ReportWorkspace:
     """The lead's report workspace with its production scope: its own receipts plus what the workers'
     reports it judges cite (``agents.roles._receipt_scope``, as ``AnalystLeadAgent`` builds it)."""
     from auto_research.agents.roles import _receipt_scope
@@ -103,7 +108,14 @@ def _workspace(world, report) -> ReportWorkspace:
     ws.written_report = report
     ws.receipts = _receipt_scope(world["store"], "analyst_lead", [worker])
     ws.receipt_source = "analyst_lead"
+    if probe is not None:  # the turn's what_to_probe brief, as write_report(report="what_to_probe") files it
+        ws.briefs["what_to_probe"] = BriefReport(id="what_to_probe", value=ProbeBrief(what_to_probe=probe))
     return ws
+
+
+def _chain(cycle: LeadCycle, ws: ReportWorkspace) -> list[str]:
+    """The lead's ``turn_end`` chain as its definition names it: its own check, then the briefs'."""
+    return [*lead_turn_problems(cycle, ws), *turn_brief_problems(ws)]
 
 
 def _finding(text: str) -> AnalystReport:
@@ -112,7 +124,8 @@ def _finding(text: str) -> AnalystReport:
 
 
 def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
-    """clause -> (the report, the cycle's state, a phrase the refusal names)."""
+    """clause -> (the report, the cycle's state (``probe``: the turn's what_to_probe brief), a phrase
+    the refusal names)."""
     h = world
     missing = world["tmp"] / "deleted_plot.png"
     gone = FigureRef(path=missing, caption="PD versus energy, per DU", mime_type="image/png",
@@ -121,11 +134,12 @@ def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
     rework = dict(summary="not settled", rework=True)
     return {
         "no_report": (None, {}, NO_REPORT),
-        "missing_probe": (AnalystReport(**rework, rationale="the workers disagree"), {}, "what_to_probe is empty"),
-        "missing_rationale": (AnalystReport(**rework, what_to_probe="refit DU3"), {}, "rationale is empty"),
-        "brief_handle": (AnalystReport(**rework, rationale="r", what_to_probe="refit {{analyst_worker_7:r4}}"), {},
+        "missing_probe": (AnalystReport(**rework, rationale="the workers disagree"), {},
+                          "no what_to_probe brief is written"),
+        "missing_rationale": (AnalystReport(**rework), {"probe": "refit DU3"}, "rationale is empty"),
+        "brief_handle": (AnalystReport(**rework, rationale="r"), {"probe": "refit {{analyst_worker_7:r4}}"},
                          "is not a receipt of this run"),
-        "cap_spent": (AnalystReport(**rework, rationale="r", what_to_probe="refit DU3"), {"rounds_left": 0},
+        "cap_spent": (AnalystReport(**rework, rationale="r"), {"probe": "refit DU3", "rounds_left": 0},
                       "No debate rounds remain"),
         "empty_summary": (AnalystReport(summary="  ", findings=["the fit converged"]), {}, EMPTY_SUMMARY),
         "no_findings": (AnalystReport(summary="all done", status="succeeded"), {}, "lists no findings"),
@@ -161,8 +175,8 @@ def test_every_refusable_clause_has_a_trigger(world):
     later, or a helper the lead's check newly extends its problems with, fails here."""
     extended = set(re.findall(r"problems\.extend\((\w+)\(", inspect.getsource(lead_turn_problems)))
     assert extended == set(EXTENDED), f"lead_turn_problems extends with {sorted(extended)}: name each in EXTENDED"
-    assert len(LEAD_CLAUSES) + len(HELPER_CLAUSES) + len(BINDING_CLAUSES) == _refusable_clauses()
-    assert set(_triggers(world)) == set(LEAD_CLAUSES) | set(HELPER_CLAUSES) | set(BINDING_CLAUSES)
+    assert len(LEAD_CLAUSES) + len(HELPER_CLAUSES) + len(BRIEF_CLAUSES) + len(BINDING_CLAUSES) == _refusable_clauses()
+    assert set(_triggers(world)) == set(LEAD_CLAUSES) | set(BRIEF_CLAUSES) | set(BINDING_CLAUSES)
 
 
 @pytest.mark.parametrize("clause", [*LEAD_CLAUSES, "brief_handle", *BINDING_CLAUSES])
@@ -170,7 +184,7 @@ def test_turn_end_refuses_the_clause_naming_its_problem(world, clause):
     report, state, needle = _triggers(world)[clause]
     cycle = LeadCycle(authoring_enabled=True, rounds_left=state.get("rounds_left", 2))
     cycle.session_open = state.get("session_open", False)
-    problems = lead_turn_problems(cycle, _workspace(world, report))
+    problems = _chain(cycle, _workspace(world, report, state.get("probe")))
     assert any(needle in p for p in problems), f"{clause}: {needle!r} not in {problems}"
 
 
@@ -179,12 +193,11 @@ def test_each_report_shape_the_lead_files_is_accepted(world):
     and probe, a conclusion whose number is its own citation, and an honest failure each pass."""
     h = world
     accepted = [
-        AnalystReport(summary="not settled", rework=True, rationale="the workers disagree",
-                      what_to_probe="refit DU3"),
-        _finding(f'Worker 1 measured {{{{{h["printed"]} "PD = 4.0 +/- 0.2 %"}}}}; the fit returned '
-                 f"{{{{{h['returned']}#/pd_pct}}}} %."),
-        AnalystReport(summary="nothing could be measured", findings=["what blocked it"], status="failed"),
+        (AnalystReport(summary="not settled", rework=True, rationale="the workers disagree"), "refit DU3"),
+        (_finding(f'Worker 1 measured {{{{{h["printed"]} "PD = 4.0 +/- 0.2 %"}}}}; the fit returned '
+                  f"{{{{{h['returned']}#/pd_pct}}}} %."), None),
+        (AnalystReport(summary="nothing could be measured", findings=["what blocked it"], status="failed"), None),
     ]
-    for report in accepted:
-        assert lead_turn_problems(LeadCycle(authoring_enabled=True, rounds_left=2),
-                                  _workspace(world, report)) == [], report
+    for report, probe in accepted:
+        assert _chain(LeadCycle(authoring_enabled=True, rounds_left=2),
+                      _workspace(world, report, probe)) == [], report

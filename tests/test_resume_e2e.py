@@ -335,7 +335,7 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
     ledger.parent.mkdir(parents=True)
-    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}},
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}},
             {"event": "run.finish", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
@@ -360,7 +360,7 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
-                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}}) + "\n")
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 2}}) + "\n")
     before = ledger.read_bytes()
     live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:

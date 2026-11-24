@@ -370,7 +370,10 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
                             ("lead", ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False,
                                                           cycle=LeadCycle(authoring_enabled=True)))):
         surfaces[label] = json.dumps(provider.tool_definitions(), ensure_ascii=False)
-    surfaces["lead instruction"] = _cycle_instruction(LeadCycle(authoring_enabled=True), [], 1)
+    surfaces["lead instruction"] = _cycle_instruction(LeadCycle(authoring_enabled=True), {}, 1)
+    # Every brief's layout and purpose, as the report tools' target argument carries them (§9.8).
+    surfaces["briefs"] = json.dumps(react.edit_report_tool_def(briefs=tuple(react.BRIEF_TYPES), specs=True),
+                                    ensure_ascii=False)
     assert len(surfaces) > 10
     problems = {where: found for where, text in surfaces.items() if (found := model_text_problems(text))}
     assert problems == {}, problems

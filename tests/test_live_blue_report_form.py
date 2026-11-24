@@ -22,8 +22,10 @@ Roles are built through the run path's own classes and prompts; the model resolv
 configuration pointer (`tests.seats.seated`); the cost meter is installed in the task; every cell
 writes its artifact under `logs/dev/report-form/` before asserting.
 
-The analysis itself is not re-run: the toolkit results are minted as real receipts in a real store
-and the figures are real PNGs in the worker's catalog, so the cell spends only on report writing.
+The analysis itself is not re-run: the toolkit results are minted as real receipts in the run's store
+and the figures are real PNGs in the worker's catalog, so the cell spends only on report writing. Each
+seat is wired as ``run_research`` wires it (``units.wiring.wire_unit`` inside the run's store launch
+step: the worker's shell, registry and REPL, started at its first turn, and its opener).
 """
 
 from __future__ import annotations
@@ -101,14 +103,22 @@ def _seed_worker_world(root: Path, store, key: str):
     from auto_research.provenance import sha256_file
     from auto_research.schemas import FigureRef
 
+    from auto_research.provenance.capture import toolkit_commit
+    from auto_research.toolkit_contract import toolkits
+
     figdir = root / key / "figures"
     figdir.mkdir(parents=True, exist_ok=True)
+    # Stamped as a real call is (CLAUDE.md §9.3.3, step 2): the declared toolkit and the commit it ran at;
+    # without them production rightly reads these results as navigation, not evidence.
+    [contract] = toolkits()
+    stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root)}
+    assert stamp["toolkit_commit"], f"toolkit {contract.name} at {contract.root} has no readable commit"
     results = [
-        store.mint(source=key, kind="result", produced_by="research_toolkit.timing_utils.period_search",
+        store.mint(source=key, kind="result", produced_by=f"{contract.name}.timing_utils.period_search", **stamp,
                    data="best period = 3.4172 +/- 0.0021 d; peak power = 41.7; false-alarm probability = 1.2e-06"),
-        store.mint(source=key, kind="result", produced_by="research_toolkit.timing_utils.fold_curve",
+        store.mint(source=key, kind="result", produced_by=f"{contract.name}.timing_utils.fold_curve", **stamp,
                    data="folded amplitude = 0.083 +/- 0.006 mag; phase of minimum = 0.47 +/- 0.02"),
-        store.mint(source=key, kind="result", produced_by="research_toolkit.timing_utils.alias_check",
+        store.mint(source=key, kind="result", produced_by=f"{contract.name}.timing_utils.alias_check", **stamp,
                    data="strongest alias at 1.4126 d has power 12.3 (ratio to peak 0.29)"),
     ]
     figures = []
@@ -147,15 +157,16 @@ def _record_report_calls(monkeypatch, log: list[dict]) -> None:
 
     edit, end = react.execute_edit_report, react.execute_turn_end
 
-    async def recording_edit(workspace, arguments, tool="edit_report"):
-        # write_report reaches this seam too (execute_write_report calls it with its tool name).
-        out = await edit(workspace, arguments, tool)
+    async def recording_edit(workspace, arguments, tool="edit_report", *args, **kwargs):
+        # write_report reaches this seam too (execute_write_report calls it with its tool name);
+        # every further argument is production's, passed through unchanged.
+        out = await edit(workspace, arguments, tool, *args, **kwargs)
         log.append({"tool": tool, "args": dict(arguments), "is_error": out.is_error, "text": out.text,
                     "arg_chars": len(json.dumps(dict(arguments), ensure_ascii=False))})
         return out
 
-    async def recording_end(validator, arguments, warnings=None, lock=None):
-        out = await end(validator, arguments, warnings, lock)
+    async def recording_end(validator, arguments, *args, **kwargs):
+        out = await end(validator, arguments, *args, **kwargs)
         log.append({"tool": "turn_end", "args": dict(arguments), "is_error": out.is_error, "text": out.text})
         return out
 
@@ -201,37 +212,29 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.provenance import ReceiptStore
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.workspace import create_run_workspace, run_dir
     from auto_research.schemas import AnalysisTask
+    from auto_research.units.wiring import wire_unit
+    from tests.live_store import run_stores, unit_context
     from tests.seats import seated
 
     log: list[dict] = []
     _record_report_calls(monkeypatch, log)
-    store = ReceiptStore(tmp_path / "receipts")
     key = "analyst_worker_0"
-    results, figures = _seed_worker_world(tmp_path, store, key)
-
-    class _NoSandbox:  # the analysis already ran; the cell measures report writing only
-        is_alive = True
-
-        async def start(self):
-            return None
-
-    class _NoToolkit:
-        def tool_definitions(self):
-            return []
 
     meter = None
     with seated(analyst_worker=_seat(spec)):
         handle = load_registry().resolve("analyst_worker").handles[0]
         monitor = RunMonitor(jsonl_path=tmp_path / "monitor.jsonl")
-        worker = AnalystWorkerAgent(
-            model=handle, prompt=load_prompt("analyst_worker"), sandbox=_NoSandbox(),
-            registry=_NoToolkit(), monitor=monitor,
-        )
-        worker.agent_key = key
-        worker.report_dir = tmp_path / key
-        worker.receipts = store
-        worker._figure_catalog["self"] = list(figures)
+        run_id = monitor.run_id
+        create_run_workspace(run_id, [key])
+        # The run's one receipt store, which wire_unit gives the worker; the world sits in the run's
+        # folder, inside the worker's reach.
+        store = ReceiptStore.for_run(run_dir(run_id))
+        results, figures = _seed_worker_world(run_dir(run_id), store, key)
+        worker = AnalystWorkerAgent(model=handle, prompt=load_prompt("analyst_worker"), monitor=monitor)
+        control = RunControl(ledger=monitor)
         instructions = (
             "Your toolkit calls for this task have run; their results and the figures they wrote are "
             "below and in your figure catalog. Write your report.\n\n" + _results_text(store, results)
@@ -240,8 +243,20 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
 
         async def scenario():
             nonlocal meter
-            meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
-            return await worker.analyze(task)
+            meter = install_cost_meter(run_id=run_id, monitor=monitor)
+            # The run's stores and run_research's unit wiring (`wire_unit`: its shell, registry and
+            # REPL, started at its first turn; its opener; its store login; the run's receipts).
+            async with run_stores(run_id, monitor, control) as keys:
+                run = unit_context(run_id, monitor, control, keys)
+                try:
+                    await wire_unit(worker, key, run)
+                    worker._figure_catalog["self"] = list(figures)
+                    return await worker.analyze(task)
+                finally:
+                    await worker.driver.close()
+                    for sandbox in run.sandboxes:
+                        await sandbox.shutdown()
+                    await run.processes.shutdown()
 
         report = None
         try:
@@ -334,7 +349,7 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
         store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_unit gives the lead
         reports = _lead_reports(store, run_id)
         lead = AnalystLeadAgent(model=handle, prompt=load_prompt("analyst_lead"), monitor=monitor)
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         task = AnalysisTask(question=QUESTION, instructions="Adjudicate the two workers' reports.")
 
         async def scenario():

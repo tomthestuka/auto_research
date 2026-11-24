@@ -192,7 +192,8 @@ def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, p
 
 
 def _seeded_reports(run_id: str):
-    """Worker reports as the lead really receives them: one carrying a `tool_request`, every number
+    """Worker reports as the lead really receives them, with the first worker's `tool_request` brief
+    by worker key (as the debate hands it, CLAUDE.md §9.8), every number
     its own citation of a worker's receipt, and a disagreement worth judging. The receipts' producer
     (`xspec_utils.pcube_broadband`) is a stand-in: no such toolkit tool exists; the cell measures the
     lead holding its seat, not the measurement.
@@ -228,13 +229,12 @@ def _seeded_reports(run_id: str):
         # The coding sessions are stubbed (`stub_chain_driver`): the record never reaches a store.
         validation_data=[STAND_IN_RECORD],
     )
-    return [
+    return {"analyst_worker_0": request}, [
         AnalystReport(
             summary=f'Broadband {{{{{w0.handle} "PD = 4.0 +/- 0.2 %"}}}}; I could not do the per-band split.',
             findings=[f'broadband {{{{{w0.handle} "PD = 4.0 +/- 0.2 %"}}}}',
                       "per-band split blocked by a missing tool"],
             status="failed",
-            tool_request=request,
         ),
         AnalystReport(
             summary=f'On the same data I get {{{{{w1.handle} "PD = 3.4 +/- 0.2 %"}}}}, which disagrees with '
@@ -340,16 +340,19 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
 
         name = f"{provider_name}-{model}".replace("/", "-").replace(":", "-")
         ledger = RunMonitor(jsonl_path=dev_log_path("lead-providers", f"cycle_{name}_monitor", ".jsonl"))
-        run_id, control = ledger.run_id, RunControl()  # a run of its own: nothing carried over
+        run_id, control = ledger.run_id, RunControl(ledger=ledger)  # a run of its own: nothing carried over
         async with run_stores(run_id, ledger, control) as keys:
             lead = await _lead_on(provider_name, model, parameters, run_id, toolkit_root, keys, ledger, control)
             lead.model = _Recorder(lead.model)
+            requests, reports = _seeded_reports(run_id)
+            seats.append(lead)
             return await lead.run_cycle(
                 AnalysisTask(
                     question="Settle the per-band IXPE polarization question for Cyg X-1.",
                     instructions="Two workers disagree and one reports a missing capability.",
                 ),
-                _seeded_reports(run_id),
+                reports,
+                tool_requests=requests,
                 sources=["analyst_worker_0", "analyst_worker_1"],
                 # ZERO debate rounds on purpose: with rounds available, rework is always cheaper than
                 # authoring and every vendor took it, so the chain path was never entered. With none,
@@ -361,9 +364,11 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
                 direct_branch="ai",
             )
 
+    seats: list = []
     outcome = asyncio.run(cycle())
 
     report = outcome.report
+    probe = seats[0].filed_briefs.get("what_to_probe")  # its brief to the workers (CLAUDE.md §9.8)
     record = {
         "provider": provider_name,
         "model": model,
@@ -400,7 +405,7 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     # `turn_end` accepted it, so the conditional requirements must hold — this re-checks them
     # from outside the validator, which is the only way to catch a validator that passed wrongly.
     if report.rework:
-        assert report.rationale and report.what_to_probe, (
+        assert report.rationale and probe is not None and probe.value.what_to_probe, (
             "turn_end accepted a rework report missing its rationale or probe"
         )
     else:

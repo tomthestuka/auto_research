@@ -11,8 +11,8 @@ decision.
 - Each worker runs one turn (`AnalystWorkerAgent.analyze`, its own ReAct loop over its execution
   backend) and files an `AnalystReport`; the strategy executes no tool itself.
 - The lead takes one **cycle** (`lead.run_cycle`): one loop over one conversation that ends on an
-  accepted `turn_end`. **Its report is its decision** (A3): `rework=true` with `what_to_probe`
-  sends the workers back for another round; `rework=false` makes the report the analysis result.
+  accepted `turn_end`. **Its report is its decision** (A3): `rework=true` with its `what_to_probe`
+  brief sends the workers back for another round; `rework=false` makes the report the analysis result.
 - A rework round hands every worker the lead's probe verbatim (`_augment_with_probe`) and, per
   worker, a truncated summary of its PEERS' last tool results (`_with_peer_tools`, B8; built per
   worker and per round, never written into the shared task, never shown to the lead) with its
@@ -20,7 +20,15 @@ decision.
 - Hard cap: `max_rounds` (default 3). The cycle is told the rounds left after it (`rounds_left`), and
   the lead's `turn_end` refuses `rework` with no round left (`lead_turn_problems`), so a lead at the
   cap files the result.
-- **Authoring** (when `toolkit_root` is set): a worker's `tool_request` is the lead's to triage;
+- **Briefs on the debate's edges** (row BR, CLAUDE.md §9.8): the strategy reads each unit's filed
+  briefs (`Unit.filed_briefs`), never a report field: each filing worker's `tool_request` brief goes to
+  the lead's cycle by worker key (`run_cycle(..., tool_requests=)`, `_tool_requests`), and offers
+  authoring when one comes from a worker on the target (`_requested_on_target`); the lead's
+  `what_to_probe` brief (`_probe`) goes to every worker verbatim (`_augment_with_probe(task, report,
+  probe)`). A graph edge hands the filed brief in the receiver's task as before; a spawn edge puts it
+  in the parent's inbox (`units.spawn`); step 6a (routes as per-seat `assign_to` over children)
+  unifies the two transports.
+- **Authoring** (when `toolkit_root` is set): a worker's `tool_request` brief is the lead's to triage;
   inside its cycle the lead may brief a coding chain (`author_chain`), drive each link through the
   CI pipeline and the co-lead review (`agents/DOCS.md`), and go on. A cycle with ≥1 commit (or one
   that authored a chain) is followed by `_resume_after_authoring`: per-link notes on the task
@@ -107,8 +115,8 @@ continued turn recounts what it spent before the crash, R2d), so a resume never 
     `UnitTurnFailed`, recorded `analyst.worker.failed`), `_notify_lead`, `_resume_after_authoring`,
     `_reload_toolkit`, `_serves_target`, `_with_peer_tools`.
 - Module functions: `_augment_with_authored_tool`, `_augment_with_failed_tool`,
-  `_augment_with_probe` (the lead's `what_to_probe`, or a reviewer's `follow_up`, handed to every
-  worker verbatim), `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
+  `_augment_with_probe(task, verdict, probe)` (the lead's `what_to_probe` brief and its report's
+  rationale, handed to every worker verbatim), `_filed_briefs`, `_probe`, `_tool_requests`, `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
   `_peer_tool_summary`, `_source_keys`, `_key_of`, `_failure_cause`, `_tool_results` (the units'
   attribute snapshot, kept for `revision_task` without `last_round` and the drivers).
 - `AuthorCredits(spent=0)` — the mutable credit holder; `ResumeDiverged(RuntimeError)`;
@@ -145,3 +153,11 @@ Compacted 2026-11-21 (D1); detail in git history.
   `ResearchState.author_credits_spent` (`_AuthorCredits` → `AuthorCredits`; closes [A30] for resume).
 - 2026-11-23 — R2f review fixes: `key`/`step`/`credits` in the protocols and passed unconditionally
   (`accepted` removed); `_Pass.close`: a pass ending before re-reaching a recorded key is a divergence.
+- 2026-11-23 — Row BR: the debate reads the units' filed briefs (`_filed_briefs`, `_probe`,
+  `_tool_requests`); `LeadLike.run_cycle` takes `tool_requests`; `_augment_with_probe` takes the probe;
+  `_resume_after_authoring(..., probe=)`.
+- 2026-11-23 — Row BR review: `revision_task(..., requests=None) -> (task, peer_reports, peer_requests)`
+  (each peer's `tool_request` brief of the round, read before the round's workers run,
+  `_round_requests`), given to a revising worker as `analyze(..., peer_requests=)` when any is filed
+  (parity: workers saw their peers' requests in their reports before BR); `_augment_with_probe` adds the
+  probe brief's version line (the workers' record of the version read).

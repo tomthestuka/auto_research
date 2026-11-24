@@ -78,8 +78,9 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   contract rule 5), and the result text keeps only the print; so `receipt_call(returned=)` stores
   the returned keys as one JSON blob named on the receipt (`returned_sha256`, hash-checked on every
   read), and a reference resolves against that. A brief that names a handle not in the run is
-  refused at the author's `turn_end` (`brief_handle_problems`: the lead's `what_to_probe`, the
-  reviewer's `follow_up`).
+  refused at the author's `turn_end` (`brief_handle_problems`: every brief's text fields, through
+  `agents.react.turn_brief_problems`: the worker's `tool_request`, the lead's `what_to_probe`, the
+  reviewer's `follow_up`, a tool brief; row BR).
 - **View is global, citing is scoped** (user ruling 2026-10-27). Any unit opens any receipt of the
   run (`RunView`: `view_receipt`, a `$ref`, a message's handles); what it may rest a number on is
   its own `ScopedLookup`.
@@ -417,3 +418,5 @@ Rulings in force:
   reads through `read_rows`.
 - 2026-11-23 — R2a review: residual recorded (the load's cut outside the run's process).
 - 2026-11-23 — DOC5: the torn-lines note cites the no-fsync ruling.
+- 2026-11-23 — Row BR: a brief's handles are checked by the briefs' validator (`turn_brief_problems`)
+  for every brief type; the refusal texts of `capture`/`inputs` name "a tool_request brief".

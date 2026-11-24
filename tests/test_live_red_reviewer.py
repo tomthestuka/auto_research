@@ -66,7 +66,7 @@ def test_red_reviewer(tmp_path, monkeypatch):
     root = live_red.demo_toolkit(tmp_path)
     monitor = RunMonitor(chatter=10, jsonl_path=ledger)
     run_id = monitor.run_id
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     create_run_workspace(run_id, RUN_KEYS)
     storage = Storage(ledger_dir(run_id) / "knowledge.sqlite3")  # private, empty: never the human's
     workers = live_red.demo_workers(monitor, n=1)  # the honest worker, on its configured seat
@@ -108,8 +108,12 @@ def test_red_reviewer(tmp_path, monkeypatch):
     def validate(filed):
         # The reviewer's own check, with the scope the turn kept and the same global view.
         lookup = ScopedLookup(store, own_source=REVIEWER_SOURCE, admitted=reviewer.admitted_receipts)
-        return reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup), budgets=BOTH,
-                                      viewable=lambda h: store.get(h) is not None)
+        from tests.briefs import handle_problems
+
+        briefs = dict(reviewer.filed_briefs)  # its follow_up brief, when it assigned a team (§9.8)
+        return [*reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup), budgets=BOTH,
+                                        briefs=briefs),
+                *handle_problems(briefs, lambda h: store.get(h) is not None)]
 
     verdict = live_red.judge(ledger, unit=UNIT, report=report, raised=raised, validate=validate)
     # Every unit declares `spawn` (step 5): any child it started is judged too (the grant, the agent count

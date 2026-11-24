@@ -20,6 +20,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, get_type_hints
 
+from auto_research.monitor.events import LEDGER_FORMAT
+
 #: The node lines (team ``orchestration``).
 NODE_START = "orch.node.start"
 NODE_END = "orch.node.end"
@@ -122,7 +124,8 @@ def replay(rows: Iterable[Mapping[str, Any]], *, initial: Mapping[str, Any], sta
 
 def resume_refusal(rows: Iterable[Mapping[str, Any]], run_id: str) -> str | None:
     """Why a run's ledger ``rows`` cannot resume, or ``None``: its first ``run.start`` carries no
-    ``ledger_format`` (recorded before the ledger became the run's checkpoint), or the run finished
+    ``ledger_format`` (recorded before the ledger became the run's checkpoint) or another one than
+    this runtime's (``monitor.events.LEDGER_FORMAT``), or the run finished
     (``run.finish``), or it holds what only a started run writes (a node, unit turn or spawn line) and
     no ``run.start`` (a ledger cut or edited by hand: what it ran cannot be read back on a launch). A
     ledger with no ``run.start`` and nothing else a run writes (its launch was refused) is not refused:
@@ -142,6 +145,10 @@ def resume_refusal(rows: Iterable[Mapping[str, Any]], run_id: str) -> str | None
     if first is not None and not first.get("ledger_format"):
         return (f"run {run_id} was recorded before the ledger became the run's checkpoint (2026-11-23) "
                 "and cannot resume; start it again as a new run")
+    if first is not None and first.get("ledger_format") != LEDGER_FORMAT:
+        return (f"run {run_id} was recorded in ledger format {first.get('ledger_format')}, this runtime "
+                f"reads format {LEDGER_FORMAT} (since 2026-11-23 a unit's briefs are reports of their own, "
+                "never fields of its report), so it cannot resume; start it again as a new run")
     return None
 
 

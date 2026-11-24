@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from langgraph.graph import END
 
+from tests.briefs import filed
 from auto_research.graph import build_graph
 from auto_research.retrieval import RetrievalBackend
 from auto_research.schemas.literature import LiteratureReport
@@ -82,12 +83,13 @@ class FakeReviewer:
         self.turns: list[dict] = []
 
     async def review(self, request, *, arrived="request", literature=(), literature_receipts=None,
-                     report=None, previous=(), human_nudges=(), human_files=(), budgets=None,
-                     human_attended=False, render=None, key=None):
+                     report=None, previous=(), previous_follow_ups=(), human_nudges=(), human_files=(),
+                     budgets=None, human_attended=False, render=None, key=None):
         n = len(self.turns)
         self.turns.append({
             "arrived": arrived, "budgets": dict(budgets or {}), "literature": len(literature),
             "documents": sorted(literature_receipts or {}), "previous": len(previous),
+            "previous_follow_ups": list(previous_follow_ups),
             "human_nudges": list(human_nudges), "human_files": list(human_files),
             "human_attended": human_attended,
         })
@@ -98,7 +100,8 @@ class FakeReviewer:
                 rationale=f"turn {n + 1}", assign_to="human", title="T", abstract="A",
                 sections=[ReviewerSection(heading="H", body="B")], key_findings=["K"],
             )
-        return ReviewerReport(rationale=f"turn {n + 1}", assign_to=target, follow_up=f"task {n + 1}")
+        self.filed_briefs = filed("follow_up", f"task {n + 1}")  # its follow_up brief (CLAUDE.md §9.8)
+        return ReviewerReport(rationale=f"turn {n + 1}", assign_to=target)
 
     @property
     def arrivals(self) -> list[str]:
@@ -190,6 +193,38 @@ def test_the_run_starts_at_the_reviewer_and_every_team_returns_to_it():
         {"librarian": 2, "analysts": 2},
     ]
     assert [t["previous"] for t in reviewer.turns] == [0, 1, 2]
+
+
+def test_the_reviewers_follow_up_brief_is_the_assigned_teams_task_and_never_the_humans():
+    """CLAUDE.md §9.8 (row BR): the graph's edge hands the reviewer's follow_up brief, read off its
+    filed turn, to the team its report assigns, with its version; each verdict keeps its follow-up
+    beside it, and the reviewer is handed its earlier ones; a report to the human hands on no task."""
+    from auto_research.agents.react import brief_version
+    from auto_research.graph.builder import _build_task, literature_arguments, review_update
+    from auto_research.schemas import ReviewerReport
+
+    class Worker(FakeWorker):
+        tasks: list = []
+
+        async def analyze(self, task, *, peer_reports=(), key=None):
+            self.tasks.append(task.instructions)
+            return await super().analyze(task, peer_reports=peer_reports, key=key)
+
+    reviewer = FakeReviewer(("analysts", "human"))
+    graph = build_graph(reviewer=reviewer, io_agent=FakeIOAgent(), retrieval=FakeRetrieval(),
+                        workers=[Worker("w1")], lead=FakeLead(), max_iterations=3, report_formats=[])
+    state = _invoke(graph, ResearchRequest(question="q"))
+    assert Worker.tasks == [f"Reviewer dispatch: task 1\n(the reviewer's follow_up brief, version "
+                            f"{brief_version('follow_up', 'task 1')})"]
+    # Each verdict keeps its follow-up beside it; the one to the human hands on none.
+    assert [v.assign_to for v in state["verdicts"]] == ["analysts", "human"]
+    assert state["follow_ups"] == ["task 1", None]
+    assert reviewer.turns[1]["previous_follow_ups"] == ["task 1"]
+    # A brief the reviewer wrote while reporting to the human goes to no team (the one routing rule).
+    human = ReviewerReport(rationale="r", assign_to="human")
+    assert review_update(human, filed("follow_up", "stray")) == {"verdicts": [human], "follow_ups": [None]}
+    after = {"request": ResearchRequest(question="q"), **review_update(human, filed("follow_up", "stray"))}
+    assert literature_arguments(after) == {"follow_up": None} and _build_task(after).instructions is None
 
 
 def test_the_reviewer_may_skip_the_librarian_and_report_straight_away():

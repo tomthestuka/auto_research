@@ -541,7 +541,9 @@ def test_a_restored_kept_turn_whose_report_a_fresh_check_would_refuse_files_agai
             if role == "lead":
                 worker = await run.turn("worker", run.file_script("worker"))
                 filed = await run.turn("lead", [(write, {"content": report_content(
-                    "lead", what_to_probe="Recount the rows.")}), (end, {"summary": "filed"})], handed=[worker])
+                    "lead", what_to_probe="Recount the rows.")}),
+                    (write, {"report": "what_to_probe", "content": "# what_to_probe\nRecount the rows.\n"}),
+                    (end, {"summary": "filed"})], handed=[worker])
                 assert filed.filed and filed.report.rework, filed.error
                 sender = "worker"
             else:

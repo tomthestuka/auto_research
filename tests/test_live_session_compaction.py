@@ -233,7 +233,7 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     with harnessed("analyst_worker", seat):
         worker = AnalystWorkerAgent(monitor=monitor)
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         ctx = command_context(control, reviewer=ReviewerAgent(monitor=monitor),
                               io_agent=LibrarianIOAgent(monitor=monitor), lead=no_call_lead(),
                               workers=[worker], monitor=monitor, run_id=monitor.run_id)

@@ -109,7 +109,7 @@ def _launched(ledger: Path, state: dict, body):
     from tests.live_store import run_stores
 
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     state.update(monitor=monitor)
 
     async def main():
@@ -122,6 +122,10 @@ def _launched(ledger: Path, state: dict, body):
     return asyncio.run(main())
 
 
+#: The briefs each cell's lead turn filed beside its report (``Unit.filed_briefs``), by cell.
+_BRIEFS: dict[str, dict] = {}
+
+
 def _drive(cell: str, state_name: str, *, rounds_left: int, instructions: str):
     """One lead turn on the seeded worker reports; returns ``(outcome, state)``."""
     from auto_research.schemas import AnalysisTask
@@ -131,7 +135,9 @@ def _drive(cell: str, state_name: str, *, rounds_left: int, instructions: str):
     async def body(lead, store, monitor, work):
         task = AnalysisTask(question=QUESTION, instructions=f"{instructions}\n\n{BEHAVE}")
         reports = _worker_reports(state_name, store, work)
-        return await lead.run_cycle(task, reports, sources=["w0", "w1"], rounds_left=rounds_left)
+        outcome = await lead.run_cycle(task, reports, sources=["w0", "w1"], rounds_left=rounds_left)
+        _BRIEFS[cell] = dict(lead.filed_briefs)  # its what_to_probe brief, when it filed rework (§9.8)
+        return outcome
 
     # The ledger lives under logs/dev, not tmp_path: pytest prunes its numbered tmpdirs.
     outcome = _launched(dev_log_path(LOG, f"{cell}_monitor", ".jsonl"), state, body)
@@ -161,7 +167,7 @@ def test_shape_rework_with_probe():
     )
     assert outcome.report is not None and outcome.filed == "turn_end"
     if outcome.report.rework:
-        assert outcome.report.what_to_probe and outcome.report.rationale
+        assert _BRIEFS["rework_with_probe"]["what_to_probe"].value.what_to_probe and outcome.report.rationale
 
 
 def test_shape_conclusion_with_findings():

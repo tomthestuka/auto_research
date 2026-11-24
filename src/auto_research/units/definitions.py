@@ -61,7 +61,8 @@ from auto_research.units.reach import PLACES, reach_problems
 @dataclass(frozen=True)
 class ReportKind:
     """A report a unit files: its class, its ``prose_fields`` and its ``status`` values, as the role
-    hands them to its report workspace today.
+    hands them to its report workspace today, and the briefs it writes beside it (``briefs``: ids of
+    ``agents.react.BRIEF_TYPES``, one per kind of outgoing edge, CLAUDE.md §9.8).
 
     The edit tools build their blocks from these (``react.report_blocks``): an analyst report also
     gets its ``figures`` block, and blocks follow the report document's order, not this tuple's. The
@@ -72,17 +73,19 @@ class ReportKind:
     model: type
     fields: tuple[str, ...]
     status_values: tuple[str, ...]
+    briefs: tuple[str, ...] = ()
 
 
 REPORTS: Mapping[str, ReportKind] = {
-    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES),
+    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES,
+                                  ("follow_up",)),
     "literature_report": ReportKind(
         LiteratureReport,
         tuple(block.field for block in LIBRARIAN_BLOCKS),
         get_args(LiteratureReport.model_fields["status"].annotation),
     ),
-    "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES),
-    "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES),
+    "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
+    "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
 }
 
 @dataclass(frozen=True)
@@ -100,7 +103,7 @@ class Validator:
 def _reviewer_call(turn: Any) -> list[str]:
     return reviewer_turn_problems(
         turn.report.written_report, lookup=turn.lookup, scope=reviewer_scope(turn.lookup),
-        budgets=dict(turn.budgets or {}), render=turn.render, viewable=turn.viewable,
+        budgets=dict(turn.budgets or {}), render=turn.render, briefs=turn.report.briefs,
     )
 
 
@@ -113,7 +116,7 @@ def _worker_call(turn: Any) -> list[str]:
 
 
 def _lead_call(turn: Any) -> list[str]:
-    return lead_turn_problems(turn.cycle, turn.report, viewable=turn.viewable)
+    return lead_turn_problems(turn.cycle, turn.report)
 
 
 def _briefs_call(turn: Any) -> list[str]:

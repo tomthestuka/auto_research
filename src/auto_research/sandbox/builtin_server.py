@@ -59,7 +59,7 @@ def _bash_exec_description() -> str:
         "or a path, and probe the analysis environment. Every real analysis step —\n"
         "reduction, fitting, computation, figure production — and any result that\n"
         "persists run through the toolkit tools; a capability the toolkit lacks is raised\n"
-        "as a `tool_request` so the coder authors a tested tool, rather than computed here.\n"
+        "in a `tool_request` brief so the coder authors a tested tool, rather than computed here.\n"
         "Keep the filesystem as you found it (the toolkit tools own what lands on disk).\n\n"
         "Invoke every command so it runs to completion on its own, with each parameter\n"
         "supplied up front — stdin is closed, so a command that waits for prompted input\n"

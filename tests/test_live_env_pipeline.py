@@ -53,10 +53,14 @@ def _workspace(stamp: str) -> tuple[Path, Path]:
     (runtime / "runs").mkdir(parents=True)
     config.mkdir()
     source = os.environ.get("AR_B5_TOOLKIT", "/data/fzhou/research_toolkit")
-    branch = os.environ.get("AR_B5_BRANCH", "ai")
+    # The clone stands on the toolkit contract's authoring branch, as preflight's
+    # `toolkit_branch_clean` asks (step 0a), whatever branch it was cloned from.
+    authoring = re.search(r"^\s+authoring_branch:\s*(\S+)",
+                          (REPO / "config" / "orchestration.yaml").read_text(), re.M).group(1)
+    branch = os.environ.get("AR_B5_BRANCH", authoring)
     subprocess.run(["git", "clone", "-q", "--branch", branch, source, str(toolkit)], check=True)
-    if branch != "ai":
-        subprocess.run(["git", "-C", str(toolkit), "checkout", "-q", "-b", "ai"], check=True)
+    if branch != authoring:
+        subprocess.run(["git", "-C", str(toolkit), "checkout", "-q", "-b", authoring], check=True)
     for name in ("orchestration", "models", "code_gate", "model_capabilities"):
         shutil.copy(REPO / "config" / f"{name}.yaml", config / f"{name}.yaml")
     shutil.copytree(REPO / "config" / "units", config / "units")  # the unit definitions (C2)

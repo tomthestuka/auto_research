@@ -28,6 +28,7 @@ from auto_research.agents.history import (
 from auto_research.agents.react import (
     TURN_END_TOOL,
     AUTHOR_CHAIN_TOOL,
+    BriefReport,
     LEAD_FORM_TOOLS,
     LeadCycle,
     LeadCycleOutcome,
@@ -77,6 +78,7 @@ from auto_research.sandbox.workspace import (
 from auto_research.schemas import (
     AnalysisTask,
     AnalystReport,
+    AnalystToolRequest,
     AuthoringDecision,
     DocumentRef,
     FigureRef,
@@ -721,8 +723,8 @@ class ReviewerAgent(Unit):
 
     Every turn is a single ReAct loop whose only exit is ``turn_end``. The reviewer writes its
     :class:`ReviewerReport` inside the loop with ``edit_report`` and names who receives it
-    (``assign_to``, human 2026-09-25): the librarian or the analysts get its ``follow_up`` as their
-    task, and a report to the human is rendered to LaTeX and compiled by the ``turn_end`` check
+    (``assign_to``, human 2026-09-25): the librarian or the analysts get its ``follow_up`` brief
+    (a report of its own on that edge, CLAUDE.md §9.8) as their task, and a report to the human is rendered to LaTeX and compiled by the ``turn_end`` check
     itself, so it is validated at the role's edge rather than composed after it. Nothing is
     composed on the reviewer's behalf: a loop that ends without an accepted ``turn_end`` raises.
 
@@ -747,6 +749,7 @@ class ReviewerAgent(Unit):
         literature_receipts: Mapping[str, Any] | None = None,
         report: AnalystReport | None = None,
         previous: Sequence["ReviewerReport"] = (),
+        previous_follow_ups: Sequence[str | None] = (),
         human_nudges: Sequence[str] = (),
         human_files: Sequence[str] = (),
         budgets: Mapping[str, int] | None = None,
@@ -761,7 +764,8 @@ class ReviewerAgent(Unit):
         filed no report, A4b, with ``failure`` the runtime's notice naming the unit and the
         exception: navigation, never a receipt); ``literature`` is every literature report of the run and
         ``literature_receipts`` the documents those filed reports cite; ``previous`` is the reviewer's own earlier
-        reports; ``human_nudges`` the human's replies (guidance, never receipts) and
+        reports and ``previous_follow_ups`` the follow_up brief each handed on beside it (aligned;
+        ``None`` for a report to the human); ``human_nudges`` the human's replies (guidance, never receipts) and
         ``human_files`` the handles of files the human sent; ``budgets`` the passes left per capped
         team; ``render`` (a ``ReviewerRender``) makes a report to the human part of the
         ``turn_end`` check. The reviewer may cite its own receipts, the librarian's, every receipt
@@ -793,6 +797,7 @@ class ReviewerAgent(Unit):
         # A continuing session (B2) already holds the earlier turns, so the payload carries only
         # what arrived for this turn (human ruling, board B7: "attach only this turn's report").
         history, history_base = await self._history_seed()
+        follow_ups = list(previous_follow_ups)
         if history:
             previous = ()
             literature_now = list(literature[-1:]) if arrived == "librarian" else []
@@ -804,7 +809,9 @@ class ReviewerAgent(Unit):
             "request_receipt": request_handle,
             "arrived": arrived,
             "your_turn": _review_instruction(arrived, budgets, human_attended, failure=failure),
-            "your_earlier_reports": [_earlier_report(r) for r in previous],
+            "your_earlier_reports": [
+                _earlier_report(r, follow_ups[i] if i < len(follow_ups) else None)
+                for i, r in enumerate(previous)],
             "literature_reports": [_for_reader(lit, self.receipts) for lit in literature_now],
             "literature_documents": [
                 {"handle": h, "title": getattr(r, "title", None), "ids": getattr(r, "ids", {})}
@@ -851,6 +858,7 @@ class ReviewerAgent(Unit):
             own_source=source,
             prose_fields=kind.fields,
             status_values=kind.status_values,
+            brief_ids=kind.briefs,
             receipts=lookup,
             receipt_source=source,
             itemised=(),
@@ -859,6 +867,7 @@ class ReviewerAgent(Unit):
                 scope=reviewer_scope(lookup),
             ).problems,
             edit_description=REVIEWER_EDIT_DESCRIPTION,
+            viewable=self._viewable_by_message,
         )
 
     def _review_source(self, lookup: Any, workspace: ReportWorkspace) -> Any:
@@ -1036,7 +1045,8 @@ def _review_instruction(
     )
     return (
         f"{arrival} Write your report with write_report and edit_report and set assign_to: "
-        "'librarian' or 'analysts' with follow_up as their task, or 'human' with the full report "
+        "'librarian' or 'analysts' with their task as your follow_up brief (write_report with report "
+        "set to follow_up), or 'human' with the full report "
         "(title, abstract, sections, key_findings, figures and tables; turn_end typesets it and "
         f"names anything it cannot typeset). {human} {lit} literature pass(es) and {ana} analysis "
         "pass(es) remain in this run. Then call turn_end."
@@ -1048,13 +1058,14 @@ def _figure_labels(source: str, figures: Sequence[FigureRef]) -> list[str]:
     return [f"[{source}:{k}] {fig.caption}" for k, fig in enumerate(figures, 1)]
 
 
-def _earlier_report(report: "ReviewerReport") -> dict[str, Any]:
-    """One of the reviewer's own earlier reports, as its next turn reads it."""
+def _earlier_report(report: "ReviewerReport", follow_up: str | None = None) -> dict[str, Any]:
+    """One of the reviewer's own earlier reports, as its next turn reads it, with the follow_up brief
+    it handed on (a report to a team)."""
     entry: dict[str, Any] = {"assign_to": report.assign_to, "rationale": report.rationale}
     if report.assign_to == "human":
         entry.update(title=report.title, abstract=report.abstract, key_findings=report.key_findings)
     else:
-        entry["follow_up"] = report.follow_up
+        entry["follow_up"] = follow_up or ""
     return entry
 
 
@@ -1147,9 +1158,10 @@ class LibrarianIOAgent(Unit):
     ) -> LiteratureReport:
         """Research the literature for ``request`` and return the report the librarian filed.
 
-        ``follow_up`` is the reviewer's questions for this pass (every pass has them). The loop
-        either files a report through ``turn_end`` or raises ``ReactBudgetExhausted``; nothing is
-        composed on the librarian's behalf.
+        ``follow_up`` is the reviewer's questions for this pass (every pass has them): its
+        ``follow_up`` brief's text, handed with the brief's version hash (the reader's record of the
+        version read, CLAUDE.md §9.8). The loop either files a report through ``turn_end`` or raises
+        ``ReactBudgetExhausted``; nothing is composed on the librarian's behalf.
         """
         self._pass += 1
         provider = self._literature_provider(f"literature_pass{self._pass}.jsonl")
@@ -1157,6 +1169,10 @@ class LibrarianIOAgent(Unit):
             "research_request": request.model_dump(mode="json"),
             "follow_up": follow_up,
         }
+        if follow_up:
+            from auto_research.schemas import FollowUpBrief
+
+            payload["follow_up_version"] = BriefReport(id="follow_up", value=FollowUpBrief(follow_up=follow_up)).sha256
         history, history_base = await self._history_seed()
         end = await self.run_turn(TurnTask(
             action="research", messages=self.seed(history, payload), base=history_base,
@@ -1357,8 +1373,13 @@ class AnalystWorkerAgent(Unit):
 
     @keyed_turn
     @_one_turn_at_a_time
-    async def analyze(self, task: AnalysisTask, *, peer_reports: Sequence[AnalystReport] = ()) -> AnalystReport:
+    async def analyze(self, task: AnalysisTask, *, peer_reports: Sequence[AnalystReport] = (),
+                      peer_requests: Sequence[AnalystToolRequest | None] = ()) -> AnalystReport:
         """Investigate the task with tools (ReAct), then file an AnalystReport through ``turn_end``.
+
+        ``peer_requests`` (a revision, aligned with ``peer_reports``): each peer's ``tool_request``
+        brief of the round, ``None`` for one that filed none; each reaches the worker beside its peer's
+        report with its version (CLAUDE.md §9.8).
 
         Continues its session (B2): the earlier turns, rebuilt from the run ledger with their
         tool outputs indexed (:meth:`_history_seed`), then this turn's task; runs the ReAct loop
@@ -1375,7 +1396,11 @@ class AnalystWorkerAgent(Unit):
         self._figure_catalog.setdefault("self", [])
         payload = {
             "task": _for_reader(task, self.receipts),
-            "peer_reports": [_for_reader(report, self.receipts) for report in peer_reports],
+            "peer_reports": [
+                {**_for_reader(report, self.receipts),
+                 **({"tool_request": {"version": brief.sha256, "brief": brief.document()}}
+                    if (brief := _request_brief(peer_requests, i)) is not None else {})}
+                for i, report in enumerate(peer_reports)],
             # The software environment its tools run in, named up front (env plan B2a); `list_env`
             # shows its packages.
             "environment": _environment_brief(self.sandbox),
@@ -1482,10 +1507,12 @@ class AnalystWorkerAgent(Unit):
             prior_report=self._last_report,
             prose_fields=kind.fields,
             status_values=kind.status_values,
+            brief_ids=kind.briefs,
             # Keyed by its receipt source (a spawned worker's own, step 5); what its peers' and its
             # children's reports cite is citable too (``Unit.citable``).
             receipts=self.citable(_receipt_scope(self.receipts, self.agent_key and self.source, peer_reports)),
             receipt_source=self.agent_key and self.source,
+            viewable=self._viewable_by_message,
         )
 
     async def _brief_turn(self, payload: dict[str, Any]) -> tuple[Any, UnitTurn, Any]:
@@ -1652,6 +1679,13 @@ def recorded_tool_results(rows: Sequence[Mapping[str, Any]], actor: str, turn: s
     return out
 
 
+def _request_brief(requests: Sequence[Any], index: int) -> BriefReport | None:
+    """The ``index``-th of ``requests`` (``AnalystToolRequest`` values, aligned with the peers'
+    reports) as its brief, or ``None``."""
+    value = requests[index] if index < len(requests) else None
+    return BriefReport(id="tool_request", value=value) if value is not None else None
+
+
 def _mint_task_input(store: ReceiptStore | None, task: Any) -> str | None:
     """Record the task a unit was handed and return its receipt handle (named on the turn's start
     in the ledger). A brief grounds nothing (``is_evidence``); the request's own numbers are
@@ -1738,7 +1772,7 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
 
     A literature report: its findings' ``support`` and the citations in their claims, its summary
     and gaps (as ``graph.builder._literature_cited`` reads them). A reviewer report: the citations
-    in its prose but ``follow_up`` (``reviewer_claims``) and its placed figures' handles. An analyst
+    in its prose (``reviewer_claims``; its brief is a report of its own) and its placed figures' handles. An analyst
     report: the citations in its summary, uncertainty and findings and its figures' receipts.
     """
     from auto_research.schemas import ReviewerReport
@@ -1767,7 +1801,7 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
     return list(dict.fromkeys([*cited, *named]))
 
 
-def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: int,
+def _cycle_instruction(cycle: LeadCycle, tool_requests: Mapping[str, Any], rounds_left: int,
                        target: str | None = None) -> str:
     """The one instruction that opens the cycle: what the turn is for, and how it ends.
 
@@ -1781,19 +1815,15 @@ def _cycle_instruction(cycle: LeadCycle, reports: Sequence[Any], rounds_left: in
         "The harness checks the report before accepting and tells you exactly what is missing, "
         "so a rejection is a fix, not a failure.",
         "Set rework=true in the report to send the analysts back for one more round, saying why "
-        f"(rationale) and what to look at (what_to_probe) — {rounds_left} round(s) still "
-        "allowed. Leave rework=false and the report IS the analysis result: summary, findings "
-        "and a declared status.",
+        "(rationale), and write what to look at as your what_to_probe brief (write_report with report "
+        f"set to what_to_probe) — {rounds_left} round(s) still allowed. Leave rework=false and the "
+        "report IS the analysis result: summary, findings and a declared status.",
     ]
     if cycle.authoring_enabled:
-        raised = [
-            r.tool_request.proposed_tool_name
-            for r in reports
-            if getattr(r, "tool_request", None) is not None
-        ]
+        raised = [request.proposed_tool_name for request in tool_requests.values()]
         lines.append(
             "A worker reports the toolkit lacks capability the analysis needs "
-            f"({', '.join(raised) or 'see the reports'}). Read the target lib/ source first, "
+            f"({', '.join(raised) or 'see the tool_requests'}). Read the target lib/ source first, "
             "then brief the ordered chain with author_chain — one link is one capability is one "
             "commit. Briefing does not end your turn: the first coding session opens, you steer "
             "it with message to the coder and submit_for_review, and when a link finishes the next "
@@ -1927,9 +1957,9 @@ def _chain_decision(cycle: LeadCycle, attempted: Sequence[str]) -> AuthoringDeci
     """The cycle's authoring decision: every brief filed, the attempted links first in the order
     they opened (aligned with ``outcome.authored``; each locked at its link's end, so it is the
     version the attempt was given), then those never opened (C3)."""
-    if cycle.brief is None or not cycle.briefs:
+    if cycle.brief is None or not cycle.specs:
         return cycle.brief
-    order = [*attempted, *(bid for bid in cycle.briefs if bid not in attempted)]
+    order = [*attempted, *(bid for bid in cycle.specs if bid not in attempted)]
     return AuthoringDecision(
         should_author=True, tool_specs=[cycle.briefs[bid].value for bid in order],
         rationale=cycle.brief.rationale,
@@ -2005,7 +2035,7 @@ class _ChainDriver:
         """One line per brief of the turn, written by code from the driver's own state (C4)."""
         results = dict(zip(self.attempted, self.outcome.authored))
         lines = []
-        for brief_id, brief in self.cycle.briefs.items():
+        for brief_id, brief in self.cycle.specs.items():
             if self.brief is brief:
                 state = "its coding session is running"
             elif brief_id in results:
@@ -2522,8 +2552,8 @@ class AnalystLeadAgent(Unit):
     definition_name = "analyst_lead"
     report_models = (AnalystReport,)
     # A3: the lead's report carries its decision, so its surface (its definition's `lead_report`)
-    # adds `rework`/`rationale`/`what_to_probe` and the `needs_human` status, and drops
-    # `tool_request` (it authors rather than asks).
+    # adds `rework`/`rationale` and the `needs_human` status; its brief to the workers is its
+    # `what_to_probe` brief (the report kind's), while the worker's is its `tool_request`.
 
     def __init__(
         self,
@@ -2609,6 +2639,7 @@ class AnalystLeadAgent(Unit):
             # prose." Read off the unit's definition, so the two builders cannot disagree.
             prose_fields=kind.fields,
             status_values=kind.status_values,
+            brief_ids=kind.briefs,
             receipts=self.citable(_receipt_scope(
                 self.receipts, (self.agent_key and self.source) or "analyst_lead", source_reports.values()
             )),
@@ -2680,14 +2711,14 @@ class AnalystLeadAgent(Unit):
         opened, authored, rationale = recorded_chain(self._ledger_rows(), self.agent_key or self.role,
                                                      ledger.turn.id)
         cycle, outcome = driver.cycle, driver.outcome
-        driver.attempted = list(cycle.briefs)[:opened]
+        driver.attempted = list(cycle.specs)[:opened]
         cycle.queue[:] = [b for b in cycle.queue if b not in driver.attempted]
         outcome.authored = list(authored)
         outcome.committed = sum(r.status == "committed" for r in authored)
         outcome.author_budget -= opened
-        if rationale is not None and cycle.briefs:
+        if rationale is not None and cycle.specs:
             cycle.brief = AuthoringDecision(should_author=True, rationale=rationale,
-                                            tool_specs=[b.value for b in cycle.briefs.values()])
+                                            tool_specs=[b.value for b in cycle.specs.values()])
         for brief_id in driver.attempted[len(authored):]:
             brief = cycle.briefs[brief_id]
             if brief.locked_by is None:
@@ -2773,8 +2804,13 @@ class AnalystLeadAgent(Unit):
         human_handler: Any | None = None,
         coder: Any | None = None,
         allow_correlated_review: bool = False,
+        tool_requests: Mapping[str, AnalystToolRequest] | None = None,
     ) -> LeadCycleOutcome:
         """Run one analysis cycle as ONE ReAct loop over one conversation (A7).
+
+        ``tool_requests``: the ``tool_request`` brief each worker filed with its report, by worker key
+        (the debate's edge from the workers, CLAUDE.md §9.8); handed in the cycle's task with each
+        one's version hash, and what makes authoring available.
 
         This is the lead's whole turn, and it has no stages. The lead investigates, briefs a coder
         chain if the analysts hit a missing capability, drives and submits each link, writes its
@@ -2813,7 +2849,7 @@ class AnalystLeadAgent(Unit):
             self.definition.coding_pipeline is not None  # its seat's grant (kind B, §9.7)
             and toolkit_root is not None
             and author_budget > 0
-            and any(r.tool_request is not None for r in reports)
+            and bool(tool_requests)
         )
         cycle = LeadCycle(authoring_enabled=authoring_possible, rounds_left=rounds_left)
         outcome = LeadCycleOutcome(filed=None, author_budget=author_budget)
@@ -2826,8 +2862,16 @@ class AnalystLeadAgent(Unit):
             "task": _for_reader(task, self.receipts),
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
-            "your_turn": _cycle_instruction(cycle, reports, rounds_left, self.definition.coding_pipeline),
+            "your_turn": _cycle_instruction(cycle, tool_requests or {}, rounds_left,
+                                            self.definition.coding_pipeline),
         }
+        if tool_requests:
+            # Each worker's tool_request brief, as its document reads, with its version (the hash
+            # every reader of a brief records, §9.8).
+            payload["tool_requests"] = {
+                key: {"version": brief.sha256, "brief": brief.document()}
+                for key, brief in ((k, BriefReport(id="tool_request", value=v)) for k, v in tool_requests.items())
+            }
         history, history_base = await self._history_seed()
         all_figures, not_attached = self._task_figures(all_figures, continued=bool(history))
         # B18: every worker figure the report can place, by its citable label, once. A figure

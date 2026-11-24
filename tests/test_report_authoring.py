@@ -143,28 +143,31 @@ def test_edit_report_no_warning_when_references_match_placement(tmp_path):
 
 
 def test_edit_report_invalid_report_degrades_not_raises(tmp_path):
-    ws = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={"self": []})
-    # a tool request missing its required keys parses but does not validate
-    out = _run(execute_write_report(ws, {"content": "# summary\ns\n# tool_request\nnotes: x\n"}))
-    assert out.is_error and "does not validate" in out.text and "nothing changed" in out.text
+    ws = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={"self": []},
+                         brief_ids=("tool_request",))
+    # a tool request missing its required blocks parses but does not validate
+    out = _run(execute_write_report(ws, {"report": "tool_request", "content": "# notes\nx\n"}))
+    assert out.is_error and "does not validate" in out.text and "is unchanged" in out.text
+    assert not ws.briefs  # nothing filed on a bad brief
+    out = _run(execute_write_report(ws, {"content": "# summary\ns\n# status\nmaybe\n"}))
+    assert out.is_error and "nothing changed" in out.text
     assert not (tmp_path / "r.jsonl").exists()  # nothing persisted on a bad report
 
 
-def test_edit_report_carries_tool_request(tmp_path):
-    ws = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={"self": []})
-    out = _run(
-        execute_write_report(ws, {"content": (
-            "# summary\ncapability missing\n# status\nfailed\n# tool_request\n"
-            "science_context: need XSPEC polconst fit\n"
-            "expected_behavior: fit tbabs*polconst*powerlaw, return PD/PA\n"
-            "proposed_tool_name: fit_tbabs_polconst_powerlaw\n"
-            "validation_data: db | data | events/s1/1a2b3c4d/e.dat | v1\n"
-        )})
-    )
+def test_write_report_files_a_tool_request_brief_beside_the_report(tmp_path):
+    ws = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={"self": []},
+                         brief_ids=("tool_request",))
+    out = _run(execute_write_report(ws, {"content": "# summary\ncapability missing\n# status\nfailed\n"}))
     assert not out.is_error
-    assert ws.written_report.tool_request is not None
-    assert ws.written_report.tool_request.proposed_tool_name == "fit_tbabs_polconst_powerlaw"
-    assert ws.written_report.status == "failed"
+    out = _run(execute_write_report(ws, {"report": "tool_request", "content": (
+        "# science_context\nneed XSPEC polconst fit\n"
+        "# expected_behavior\nfit tbabs*polconst*powerlaw, return PD/PA\n"
+        "# proposed_tool_name\nfit_tbabs_polconst_powerlaw\n"
+        "# validation_data\n- db | data | events/s1/1a2b3c4d/e.dat | v1\n"
+    )}))
+    assert not out.is_error, out.text
+    assert ws.briefs["tool_request"].value.proposed_tool_name == "fit_tbabs_polconst_powerlaw"
+    assert ws.written_report.status == "failed" and "tool_request" not in type(ws.written_report).model_fields
 
 
 # ── provider wiring ────────────────────────────────────────────────────────────

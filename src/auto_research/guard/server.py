@@ -275,7 +275,8 @@ class Door:
         for entry in mine:
             await host.record(
                 "report.saved", level=7,
-                summary=f"{host.label} saved {entry['target']} version {entry['version']}",
+                summary=(f"{host.label} withdrew {entry['target']}" if entry.get("withdrawn")
+                         else f"{host.label} saved {entry['target']} version {entry['version']}"),
                 data={"turn": turn_id, **entry})
         if accepted:
             await host.record("turn.accepted", level=7,

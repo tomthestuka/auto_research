@@ -17,7 +17,8 @@ blocks:
   could not complete the search. An honest `failed` is a correct, penalty-free outcome; say in the
   summary what blocked you.
 
-The `follow_up` is the reviewer's questions for this pass: research those, with the request as
+The `follow_up` is the reviewer's questions for this pass (its brief to you; `follow_up_version`
+names the version you were handed): research those, with the request as
 their context. A later pass builds on what earlier passes found, so its questions are sharper.
 
 ## How to work

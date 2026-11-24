@@ -26,8 +26,11 @@ TEAM_LABELS = {
 }
 
 #: The ledger's format, written on ``run.start`` (CLAUDE.md §9.7, Resume): the ledger is the run's
-#: checkpoint from this format on, and a resume refuses a ledger whose ``run.start`` lacks it.
-LEDGER_FORMAT = 1
+#: checkpoint from format 1 on, and a resume refuses a ledger whose ``run.start`` lacks it or names
+#: another. 2 (row BR, 2026-11-23): briefs are reports of their own (``report.saved`` of a brief
+#: target, ``unit.turn.result`` ``briefs``), and result reports no longer hold ``tool_request``,
+#: ``what_to_probe`` or ``follow_up``.
+LEDGER_FORMAT = 2
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.

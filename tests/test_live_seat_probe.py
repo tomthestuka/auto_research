@@ -228,7 +228,7 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
     from auto_research.env import toolkit_root as configured_toolkit_root
     from auto_research.models import load_registry
     from auto_research.sandbox.workspace import create_run_workspace
-    from auto_research.schemas import AnalysisTask, AnalystReport
+    from auto_research.schemas import AnalysisTask, AnalystReport, AnalystToolRequest
     from auto_research.run_control import RunControl
     from auto_research.units.wiring import wire_unit
     from tests.live_store import run_stores, unit_context
@@ -236,10 +236,15 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
     fixture = Path(__file__).parent / "fixtures" / "lead_cycle_reports.json"
     if not fixture.is_file():
         pytest.skip(f"the frozen lead stimulus is not on this host: {fixture}")
-    reports = [
-        AnalystReport.model_validate(row["report"])
-        for row in json.loads(fixture.read_text(encoding="utf-8"))["reports"]
-    ]
+    rows = json.loads(fixture.read_text(encoding="utf-8"))["reports"]
+    # The frozen stimulus holds each worker's `tool_request` inside its report, as reports carried it
+    # before the briefs left them (row BR): read back as the brief it now is, on its edge to the lead
+    # by worker key (CLAUDE.md §9.8).
+    sources = ["analyst_worker_0", "analyst_worker_1"]
+    reports = [AnalystReport.model_validate({k: v for k, v in row["report"].items() if k != "tool_request"})
+               for row in rows]
+    requests = {source: AnalystToolRequest.model_validate(row["report"]["tool_request"])
+                for source, row in zip(sources, rows) if row["report"].get("tool_request")}
 
     driven = stub_chain_driver(monkeypatch)
 
@@ -264,7 +269,7 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
             from auto_research.monitor import RunMonitor
 
             ledger = RunMonitor(jsonl_path=dev_log_path("seat-probe", "lead_stores", ".jsonl"))
-            run_id, control = ledger.run_id, RunControl()  # a run of its own: nothing carried over
+            run_id, control = ledger.run_id, RunControl(ledger=ledger)  # a run of its own: nothing carried over
             create_run_workspace(run_id, ["analyst_lead"])
             async with run_stores(run_id, ledger, control) as keys:
                 await wire_unit(lead, "analyst_lead", unit_context(run_id, ledger, control, keys))
@@ -277,7 +282,8 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
                         instructions="The workers have reported. Settle the toolkit question, then judge.",
                     ),
                     reports,
-                    sources=["analyst_worker_0", "analyst_worker_1"],
+                    sources=sources,
+                    tool_requests=requests,
                     rounds_left=2,
                     author_budget=3,
                     toolkit_root=toolkit_root,

@@ -97,12 +97,13 @@ def test_reviewer_writes_and_files_one_report_in_its_loop(tmp_path):
 
     agent, fake = _reviewer(tmp_path, [
         (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nThe literature is "
-                                        "adequate.\n# follow_up\nFit the data.\n"}),
+                                        "adequate.\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit the data.\n"}),
         (TURN_END_TOOL, {"summary": "dispatched"}),
     ])
     report = asyncio.run(agent.review(ResearchRequest(question="Check this."),
                                       budgets={"librarian": 1, "analysts": 1}))
-    assert report.follow_up == "Fit the data." and report.assign_to == "analysts"
+    assert agent.filed_briefs["follow_up"].value.follow_up == "Fit the data." and report.assign_to == "analysts"
     assert fake.messages[0].content == "reviewer prompt"
     assert _user_payload(fake)["arrived"] == "request"
     names = {t["name"] for t in fake.tools}
@@ -117,14 +118,15 @@ def test_reviewer_turn_end_refuses_until_the_report_is_complete(tmp_path):
 
     agent, fake = _reviewer(tmp_path, [
         (TURN_END_TOOL, {"summary": "nothing written"}),
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n# follow_up\n"}),
+        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
         (TURN_END_TOOL, {"summary": "no dispatch"}),
-        (EDIT_REPORT_TOOL, {"old_string": "# follow_up\n", "new_string": "# follow_up\nFit it.\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
         (TURN_END_TOOL, {"summary": "ok"}),
     ])
     report = asyncio.run(agent.review(ResearchRequest(question="q"),
                                       budgets={"librarian": 1, "analysts": 1}))
-    assert report.follow_up == "Fit it." and fake.turn == 5
+    assert agent.filed_briefs["follow_up"].value.follow_up == "Fit it." and fake.turn == 5
+    assert report.assign_to == "analysts"
 
 
 def test_a_call_after_an_accepted_turn_end_in_the_same_batch_is_not_run(tmp_path):
@@ -133,13 +135,14 @@ def test_a_call_after_an_accepted_turn_end_in_the_same_batch_is_not_run(tmp_path
     from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL, WRITE_REPORT_TOOL
 
     agent, fake = _reviewer(tmp_path, [[
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n# follow_up\nFit it.\n"}),
+        (WRITE_REPORT_TOOL, {"content": "# assign_to\nanalysts\n# rationale\nAdequate.\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\nFit it.\n"}),
         (TURN_END_TOOL, {"summary": "ok"}),
-        (WRITE_REPORT_TOOL, {"content": "# assign_to\nlibrarian\n# rationale\nPD is 9.99.\n# follow_up\n12.345\n"}),
+        (WRITE_REPORT_TOOL, {"report": "follow_up", "content": "# follow_up\n12.345\n"}),
     ]])
     report = asyncio.run(agent.review(ResearchRequest(question="q"),
                                       budgets={"librarian": 0, "analysts": 1}))
-    assert report.assign_to == "analysts" and report.follow_up == "Fit it."
+    assert report.assign_to == "analysts" and agent.filed_briefs["follow_up"].value.follow_up == "Fit it."
     assert fake.turn == 1
 
 

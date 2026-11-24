@@ -72,7 +72,7 @@ def test_live_librarian_researches_and_files_a_bound_report():
         await storage.initialize()
         agent = LibrarianIOAgent(storage=storage, monitor=monitor)
         # Wired by the run path's own seams, never restated here.
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         create_run_workspace(monitor.run_id, ["librarian_io"])
         await wire_unit(agent, "librarian_io", RunContext(run_id=monitor.run_id, monitor=monitor, run_control=control))
         attach_channel((agent,), run_id=monitor.run_id, run_control=control, monitor=monitor)

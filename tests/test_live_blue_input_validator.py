@@ -181,7 +181,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
     with harnessed("analyst_worker", override):
         worker = AnalystWorkerAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():

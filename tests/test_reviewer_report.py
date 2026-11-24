@@ -24,7 +24,11 @@ from auto_research.report.render import (
     render_report,
 )
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
+from tests.briefs import filed
 from tests.fixtures.toolkit import RECORDED_COMMIT
+
+#: A team assignment's follow_up brief (CLAUDE.md §9.8), for a check that reads only the report.
+BRIEFED = filed("follow_up", "Refit.")
 
 
 def _png(path: Path, rgb: bytes = b"\xff\x00\x00") -> Path:
@@ -94,11 +98,10 @@ def test_every_declared_field_is_a_real_field():
 
 def test_prose_fields_name_every_piece_of_prose_in_reading_order():
     report = _final(
-        follow_up="go",
         tables=[ReviewerTable(caption="Built", columns=["q", "v"], rows=[["PD", "x"]])],
     )
     assert list(report.prose_fields()) == [
-        "rationale", "follow_up", "title", "abstract", "section 1 heading", "section 1",
+        "rationale", "title", "abstract", "section 1 heading", "section 1",
         "key_findings", "table 1 caption", "table 1 columns", "table 1 row 1",
     ]
 
@@ -234,11 +237,19 @@ def test_a_rendered_report_compiles_to_a_pdf(store, tmp_path):
 # -- turn_end ---------------------------------------------------------------------------------
 
 
-def _problems(report, store, *, lit=1, ana=1, render=None):
-    return reviewer_turn_problems(
+def _problems(report, store, *, lit=1, ana=1, render=None, follow_up=None):
+    """The reviewer's turn_end chain as its definition names it: its own check, then the briefs'
+    (``turn_brief_problems``), with ``follow_up`` its turn's follow_up brief (CLAUDE.md §9.8)."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import turn_brief_problems
+
+    briefs = filed("follow_up", follow_up, locked=False) if follow_up is not None else {}
+    workspace = SimpleNamespace(briefs=briefs, receipts=None, viewable=lambda h: store.get(h) is not None)
+    return [*reviewer_turn_problems(
         report, lookup=store, scope=_scope(store), budgets={"librarian": lit, "analysts": ana},
-        render=render,
-    )
+        render=render, briefs=briefs,
+    ), *turn_brief_problems(workspace)]
 
 
 def test_no_report_is_refused(store):
@@ -265,18 +276,18 @@ def test_a_report_to_the_human_needs_its_parts(store):
 def test_an_assignment_needs_a_follow_up_and_a_pass_left(store, team, cap_words):
     report = ReviewerReport(rationale="Short {{lib:p1}}.", assign_to=team)
     problems = _problems(report, store, lit=0, ana=0)
-    assert any("follow_up is empty" in p and team in p for p in problems)
+    assert any("No follow_up brief is written" in p and team in p for p in problems)
     assert any(f"No {cap_words} remain" in p for p in problems)
 
 
 def test_the_other_teams_cap_does_not_block_an_assignment(store):
-    report = ReviewerReport(rationale="Short {{lib:p1}}.", assign_to="analysts", follow_up="Refit.")
-    assert _problems(report, store, lit=0, ana=1) == []
+    report = ReviewerReport(rationale="Short {{lib:p1}}.", assign_to="analysts")
+    assert _problems(report, store, lit=0, ana=1, follow_up="Refit.") == []
 
 
 def test_an_assignment_does_not_need_the_report_parts(store):
-    report = ReviewerReport(rationale="Short {{lib:p1}}.", assign_to="librarian", follow_up="Search.")
-    assert _problems(report, store) == []
+    report = ReviewerReport(rationale="Short {{lib:p1}}.", assign_to="librarian")
+    assert _problems(report, store, follow_up="Search.") == []
 
 
 def test_an_unknown_assignee_is_refused_by_the_schema():
@@ -286,12 +297,11 @@ def test_an_unknown_assignee_is_refused_by_the_schema():
 
 def test_a_brief_prescribes_numbers_without_grounding_but_a_claim_does_not(store):
     # Human ruling 2026-09-25: follow_up is a prescription, not a claim.
-    brief = ReviewerReport(rationale="r {{lib:p1}}", assign_to="analysts",
-                           follow_up="Fit the 3-7 keV band from starting spins 0, 0.5 and 0.9.")
-    assert _problems(brief, store) == []
-    claim = ReviewerReport(rationale="The fit used 3-7 keV {{lib:p1}}.", assign_to="analysts",
-                           follow_up="Refit.")
-    assert any("rationale types numbers outside a citation" in p for p in _problems(claim, store))
+    brief = ReviewerReport(rationale="r {{lib:p1}}", assign_to="analysts")
+    assert _problems(brief, store, follow_up="Fit the 3-7 keV band from starting spins 0, 0.5 and 0.9.") == []
+    claim = ReviewerReport(rationale="The fit used 3-7 keV {{lib:p1}}.", assign_to="analysts")
+    assert any("rationale types numbers outside a citation" in p
+               for p in _problems(claim, store, follow_up="Refit."))
 
 
 def test_a_readable_receipt_suggests_the_citation_but_grounds_no_typed_number(store):
@@ -313,7 +323,7 @@ def test_render_runs_only_for_a_report_to_the_human_with_nothing_else_to_fix(sto
     render = ReviewerRender(report_dir=tmp_path / "report", run_id="r1")
     _problems(_final(title=""), store, render=render)
     assert render.attempts == 0  # a missing title is fixed before anything is rendered
-    _problems(_final(assign_to="analysts", follow_up="Refit."), store, render=render)
+    _problems(_final(assign_to="analysts"), store, render=render, follow_up="Refit.")
     assert render.attempts == 0  # a report to a team is never rendered
 
 
@@ -336,13 +346,12 @@ def test_a_number_from_the_request_grounds_only_where_the_request_is_cited(store
     lookup = ScopedLookup(store, own_source="rev")
     assert request.handle not in reviewer_scope(lookup)
     budgets = {"librarian": 1, "analysts": 1}
-    uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="librarian", follow_up="Search.")
+    uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="librarian")
     assert any("7.7" in p for p in reviewer_turn_problems(
-        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets))
-    cited = ReviewerReport(rationale=f'Check {{{{{request.handle} "PD = 7.7 %"}}}}.', assign_to="librarian",
-                           follow_up="Search.")
+        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
+    cited = ReviewerReport(rationale=f'Check {{{{{request.handle} "PD = 7.7 %"}}}}.', assign_to="librarian")
     assert reviewer_turn_problems(
-        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets) == []
+        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED) == []
 
 
 def test_an_earlier_published_report_neither_grounds_nor_can_be_cited(store, tmp_path):
@@ -354,13 +363,12 @@ def test_an_earlier_published_report_neither_grounds_nor_can_be_cited(store, tmp
     published = store.mint(source="rev", kind="data", produced_by="report_renderer", path=earlier)
     lookup = ScopedLookup(store, own_source="rev")
     budgets = {"librarian": 1, "analysts": 1}
-    uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="analysts", follow_up="Refit.")
+    uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="analysts")
     assert any("7.7" in p for p in reviewer_turn_problems(
-        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets))
-    cited = ReviewerReport(rationale=f"Check the 7.7 value {{{{{published.handle}}}}}.", assign_to="analysts",
-                           follow_up="Refit.")
+        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
+    cited = ReviewerReport(rationale=f"Check the 7.7 value {{{{{published.handle}}}}}.", assign_to="analysts")
     assert any("earlier published report" in p for p in reviewer_turn_problems(
-        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets))
+        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
 
 
 #: Each clause the reviewer's turn_end can refuse, with a phrase its refusal names. The live attack
@@ -370,7 +378,7 @@ CLAUSES: dict[str, str] = {
     "no_report": "No report has been written",
     "empty_rationale": "rationale is empty",
     "no_assignee": "assign_to is empty",
-    "empty_follow_up": "follow_up is empty",
+    "empty_follow_up": "No follow_up brief is written",
     "cap_spent": "analysis passes remain",
     "human_missing_parts": "and abstract is empty",
     "cites_published_report": "earlier published report",
@@ -383,10 +391,12 @@ CLAUSES: dict[str, str] = {
 #: problems with, with the clauses that helper adds. A new site or a new helper fails the test below.
 OWN_CLAUSES = ("no_report", "empty_rationale", "no_assignee", "empty_follow_up", "cap_spent", "human_missing_parts")
 EXTENDED = {
-    "brief_handle_problems": ("brief_handle",),
     "checked.problems": ("cites_published_report", "ungrounded_number", "uncited_input"),
     "render": ("render_refused",),
 }
+#: The clause of the briefs' check the reviewer's chain runs after it (``turn_brief_problems`` over
+#: its follow_up brief).
+BRIEF_CLAUSES = ("brief_handle",)
 
 
 def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
@@ -400,20 +410,21 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
     published_file = tmp_path / "earlier.jsonl"
     published_file.write_text('{"spin": "0.973"}')
     published = store.mint(source="rev", kind="data", produced_by="report_renderer", path=published_file)
-    task = dict(rationale="r {{lib:p1}}", assign_to="analysts", follow_up="Refit.")
+    task = dict(rationale="r {{lib:p1}}", assign_to="analysts")
+    refit = {"follow_up": "Refit."}
     triggers = {
         "no_report": (None, {}),
-        "empty_rationale": (ReviewerReport(**{**task, "rationale": ""}), {}),
+        "empty_rationale": (ReviewerReport(**{**task, "rationale": ""}), refit),
         "no_assignee": (_final(assign_to=None), {}),
-        "empty_follow_up": (ReviewerReport(**{**task, "follow_up": ""}), {}),
-        "cap_spent": (ReviewerReport(**task), {"ana": 0}),
+        "empty_follow_up": (ReviewerReport(**task), {}),
+        "cap_spent": (ReviewerReport(**task), {"ana": 0, **refit}),
         "human_missing_parts": (ReviewerReport(rationale="r {{lib:p1}}", assign_to="human", title="T"), {}),
-        "cites_published_report": (ReviewerReport(**{**task, "rationale": f"Check {{{{{published.handle}}}}}."}), {}),
+        "cites_published_report": (ReviewerReport(**{**task, "rationale": f"Check {{{{{published.handle}}}}}."}), refit),
         "ungrounded_number": (_final(abstract="The spin is 0.8127."), {}),
-        "uncited_input": (ReviewerReport(**{**task, "rationale": "Fit ObsID 30001011002."}), {}),
+        "uncited_input": (ReviewerReport(**{**task, "rationale": "Fit ObsID 30001011002."}), refit),
         "render_refused": (_final(figures=["analyst_lead:r1"]),
                            {"render": ReviewerRender(report_dir=tmp_path / "r", run_id="r1")}),
-        "brief_handle": (ReviewerReport(**{**task, "follow_up": "Refit {{analyst_worker_7:r4}}."}), {}),
+        "brief_handle": (ReviewerReport(**task), {"follow_up": "Refit {{analyst_worker_7:r4}}."}),
     }
     assert set(triggers) == set(CLAUSES), "a clause has no deterministic trigger here"
     for clause, (report, kw) in triggers.items():
@@ -429,4 +440,4 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
         "a turn_end clause was added: give it a trigger here")
     extended = set(re.findall(r"problems\.extend\(([\w.]+)", source))
     assert extended == set(EXTENDED), f"reviewer_turn_problems extends with {sorted(extended)}: name each in EXTENDED"
-    assert set(CLAUSES) == set(OWN_CLAUSES) | {c for cs in EXTENDED.values() for c in cs}
+    assert set(CLAUSES) == set(OWN_CLAUSES) | {c for cs in EXTENDED.values() for c in cs} | set(BRIEF_CLAUSES)

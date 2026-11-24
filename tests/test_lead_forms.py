@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from tests.report_composition import with_report_tools
+from tests.briefs import filed
 from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
     EDIT_REPORT_TOOL,
@@ -88,15 +89,19 @@ def _names(provider) -> list[str]:
     return [d["name"] for d in provider.tool_definitions()]
 
 
-def _workspace(tmp_path: Path, report: AnalystReport | None) -> ReportWorkspace:
+def _workspace(tmp_path: Path, report: AnalystReport | None, probe: str | None = None) -> ReportWorkspace:
+    """The lead's report workspace; ``probe``: its turn's what_to_probe brief (CLAUDE.md §9.8)."""
     ws = ReportWorkspace(
         report_path=tmp_path / "r.jsonl",
         report_model=AnalystReport,
         catalog={},
         prose_fields=LEAD_REPORT_FIELDS,
         status_values=LEAD_STATUS_VALUES,
+        brief_ids=("what_to_probe",),
     )
     ws.written_report = report
+    if probe is not None:
+        ws.briefs.update(filed("what_to_probe", probe, locked=False))
     return ws
 
 
@@ -550,22 +555,20 @@ def test_turn_end_refuses_rework_without_a_probe(tmp_path):
 
 
 def test_turn_end_refuses_rework_without_a_rationale(tmp_path):
-    report = AnalystReport(summary="not settled", rework=True, what_to_probe="refit DU3")
-    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, report))
+    report = AnalystReport(summary="not settled", rework=True)
+    problems = lead_turn_problems(_cycle(), _workspace(tmp_path, report, "refit DU3"))
     assert any("rationale" in p for p in problems)
 
 
 def test_turn_end_refuses_rework_once_the_round_cap_is_spent(tmp_path):
     """Caps stay in Python and are named when they bind — the loop chooses what, the harness
     decides how many times."""
-    report = AnalystReport(
-        summary="not settled", rework=True, rationale="r", what_to_probe="refit DU3"
-    )
-    problems = lead_turn_problems(_cycle(rounds_left=0), _workspace(tmp_path, report))
+    report = AnalystReport(summary="not settled", rework=True, rationale="r")
+    problems = lead_turn_problems(_cycle(rounds_left=0), _workspace(tmp_path, report, "refit DU3"))
     assert any("No debate rounds remain" in p for p in problems)
     assert any("rework=false" in p for p in problems), "name the way out, not just the refusal"
     # ...and with a round left, the same report is accepted.
-    assert lead_turn_problems(_cycle(rounds_left=1), _workspace(tmp_path, report)) == []
+    assert lead_turn_problems(_cycle(rounds_left=1), _workspace(tmp_path, report, "refit DU3")) == []
 
 
 def test_turn_end_refuses_a_conclusion_with_no_findings(tmp_path):
@@ -637,8 +640,7 @@ def test_a_turn_end_refusal_keeps_the_lead_in_its_loop(tmp_path):
 def test_the_leads_report_surface_carries_its_decision_fields():
     # A7: the surface is the draft document's layout, named in the tool description.
     described = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"]
-    assert all(f"# {f} —" in described for f in ("rework", "rationale", "what_to_probe"))
-    assert "# tool_request" not in described, "the lead authors, it does not ask"
+    assert all(f"# {f} —" in described for f in ("rework", "rationale"))
     assert " or ".join(LEAD_STATUS_VALUES) in described
 
 
@@ -657,7 +659,8 @@ def test_the_lead_provider_declares_its_own_surface(tmp_path):
         "old_string", "new_string", "replace_all", "report"}
     for field in LEAD_REPORT_FIELDS:
         assert f"# {field} —" in declared["description"]
-    assert "# tool_request" not in declared["description"]
+    # Its brief to the workers is a report of its own, described on the target argument (§9.8).
+    assert "# what_to_probe —" in declared["input_schema"]["properties"]["report"]["description"]
 
 
 # ── B6: the coding middle is dropped on a COMMITTED link only ────────────────
@@ -777,10 +780,10 @@ def test_the_lead_is_actually_OFFERED_its_decision_fields(tmp_path):
     workspace = lead._make_report_workspace({})
     assert workspace is not None
     described = edit_report_tool_def(workspace.prose_fields, workspace.status_values)["description"]
-    assert all(f"# {f} —" in described for f in ("rework", "rationale", "what_to_probe")), (
+    assert all(f"# {f} —" in described for f in ("rework", "rationale")), (
         "the lead was not offered the fields its decision rides on"
     )
-    assert "# tool_request" not in described, "the lead authors; it does not ask for tools"
+    assert workspace.brief_ids == ("what_to_probe",), "the lead's brief to the workers is its probe"
     assert " or ".join(LEAD_STATUS_VALUES) in described
 
     # ...and the worker's surface is unchanged by the same helper.
@@ -788,8 +791,8 @@ def test_the_lead_is_actually_OFFERED_its_decision_fields(tmp_path):
     worker.report_dir = tmp_path
     worker_ws = worker._make_report_workspace()
     worker_described = edit_report_tool_def(worker_ws.prose_fields, worker_ws.status_values)["description"]
-    assert all(f"# {f} —" not in worker_described for f in ("rework", "rationale", "what_to_probe"))
-    assert "# tool_request —" in worker_described
+    assert all(f"# {f} —" not in worker_described for f in ("rework", "rationale"))
+    assert worker_ws.brief_ids == ("tool_request",), "the worker asks for tools in its own brief"
 
 
 def test_every_declared_authoring_tool_is_actually_ROUTED():

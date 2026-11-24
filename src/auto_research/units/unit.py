@@ -316,6 +316,32 @@ def _scope_of(checks: Any) -> Any:
     return None
 
 
+def handed_briefs(report: Any) -> dict[str, Any]:
+    """The briefs a filed turn hands on (CLAUDE.md §9.8), in filing order: every brief of its report
+    workspace whose route its filed report takes (``BriefType.handed``: a probe only with ``rework``, a
+    follow-up only with a team assigned), but a tool brief (``spec<n>``, consumed by its coding session
+    inside the turn)."""
+    briefs = getattr(report, "briefs", None) or {}
+    filed = getattr(report, "written_report", None)
+    return {brief_id: brief for brief_id, brief in briefs.items()
+            if not brief.type.receipted and brief.type.handed(filed)}
+
+
+def brief_record(briefs: Mapping[str, Any]) -> dict[str, Any]:
+    """Filed briefs as a turn's result line keeps them: each one's value and version hash."""
+    return {brief_id: {"value": brief.value.model_dump(mode="json"), "sha256": brief.sha256}
+            for brief_id, brief in briefs.items()}
+
+
+def briefs_from_record(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Filed briefs rebuilt from :func:`brief_record` (locked, as ``turn_end`` left them)."""
+    from auto_research.agents.react import BriefReport, brief_type
+
+    return {brief_id: BriefReport(id=brief_id, value=brief_type(brief_id).model.model_validate(entry["value"]),
+                                  locked_by="turn_end")
+            for brief_id, entry in data.items()}
+
+
 def keyed_turn(method: Callable) -> Callable:
     """A turn entry of a unit (``review``, ``research``, ``analyze``, ``run_cycle``, ``run_brief``)
     taking ``key=`` (step 5 R2d; design R1 §0: re-issue by key, the performer dedups from its own
@@ -448,6 +474,12 @@ class Unit(AgentRole):
         # scope the unit builds (:meth:`citable`), its open turn's included.
         self._received: list[str] = []
         self._citing: weakref.WeakSet = weakref.WeakSet()
+        #: The briefs its last turn filed, by id (CLAUDE.md §9.8: ``tool_request``, ``what_to_probe``,
+        #: ``follow_up``; a tool brief is the coding pipeline's, consumed inside the turn): what the
+        #: edge's receiver is handed (the graph or the debate for a starting unit, its parent's inbox
+        #: for a spawned one). Empty while a turn runs and after one that did not file; recorded with
+        #: the turn's result and rebuilt from it (:meth:`_record_result`, :meth:`_from_result`).
+        self.filed_briefs: dict[str, Any] = {}
 
     # ── the definition ──────────────────────────────────────────────────────────────────────
 
@@ -659,6 +691,8 @@ class Unit(AgentRole):
         admitted = getattr(call.scope, "_admitted", None)
         if outcome == "filed" and admitted is not None:
             data["admitted"] = sorted(admitted)
+        if outcome == "filed" and raised is None and self.filed_briefs:
+            data["briefs"] = brief_record(self.filed_briefs)
         try:
             if raised is None:
                 data["result"] = self._turn_result(entry, result, kwargs)
@@ -679,6 +713,7 @@ class Unit(AgentRole):
         """A re-issued key's answer from its ``unit.turn.result``: the value rebuilt, or the
         recorded failure raised again (with a lead cycle's outcome, as it carried it)."""
         entry = str(data.get("entry") or "")
+        self.filed_briefs = {} if data.get("raised") else briefs_from_record(data.get("briefs") or {})
         if data.get("raised"):
             failure = recorded_failure(data["raised"])
             if data.get("result") is not None:
@@ -1329,6 +1364,7 @@ class Unit(AgentRole):
             self.definition = self.seat.definition
         definition = self.definition
         self.check_granted(task.source)
+        self.filed_briefs = {}
         outcome = TurnOutcome()
         options: dict[str, Any] = {}
         call = self._entry_call()
@@ -1339,6 +1375,8 @@ class Unit(AgentRole):
             call.taken = True
             ended = await self._from_record(task, record, call, outcome)
             if ended is not None:
+                if ended.filed:
+                    self.filed_briefs = handed_briefs(task.checks.report)
                 return ended
             if task.continuing is not None:
                 options["continuing"] = task.continuing
@@ -1363,6 +1401,8 @@ class Unit(AgentRole):
             validator=lambda: self.validate(task.checks),
             **options,
         )
+        if outcome.filed_form is not None:
+            self.filed_briefs = handed_briefs(task.checks.report)
         return TurnEnd(filed=outcome.filed_form is not None, messages=messages, figures=figures,
                        documents=documents, outcome=outcome, restored=record is not None,
                        turn=record.turn if record is not None else None)

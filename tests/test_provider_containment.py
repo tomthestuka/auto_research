@@ -20,6 +20,7 @@ import pytest
 from google.genai import errors as genai_errors
 
 import auto_research.models.retry as retry_mod
+from tests.briefs import filed
 from auto_research.agents.react import TURN_END_TOOL, LeadCycleOutcome, ReadOnlyToolProvider
 from auto_research.agents.roles import (
     AnalystLeadAgent,
@@ -200,12 +201,13 @@ class _RecordingLead:
             "notices": [(e.kind, e.sender, e.render()) for e in inbox],
         })
         if self.rework_first and len(self.cycles) == 1 and rounds_left > 0:
+            self.filed_briefs = filed("what_to_probe", "refit")  # its probe brief (CLAUDE.md §9.8)
             return LeadCycleOutcome(
                 filed=TURN_END_TOOL,
-                report=AnalystReport(summary="again", rework=True, rationale="r",
-                                     what_to_probe="refit"),
+                report=AnalystReport(summary="again", rework=True, rationale="r"),
                 author_budget=author_budget,
             )
+        self.filed_briefs = {}
         return LeadCycleOutcome(
             filed=TURN_END_TOOL,
             report=AnalystReport(summary=f"lead over {len(reports)} report(s)",

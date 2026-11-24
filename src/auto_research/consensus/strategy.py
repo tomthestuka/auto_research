@@ -27,7 +27,9 @@ class WorkerLike(Protocol):
         peer_reports: Sequence[AnalystReport] = (),
         key: str | None = None,
     ) -> AnalystReport:
-        """Produce or revise one analysis report (``key``: the turn's key, step 5 R2f)."""
+        """Produce or revise one analysis report (``key``: the turn's key, step 5 R2f). A revision with
+        a peer's ``tool_request`` brief is also given ``peer_requests`` (aligned with
+        ``peer_reports``; ``None`` for a peer that filed none)."""
 
 
 class LeadLike(Protocol):
@@ -53,13 +55,16 @@ class LeadLike(Protocol):
         colead: Any | None = None,
         human_handler: Any | None = None,
         key: str | None = None,
+        tool_requests: Mapping[str, Any] | None = None,
     ) -> Any:
         """Run one cycle and return its :class:`~auto_research.agents.react.LeadCycleOutcome`.
 
         ``sources`` names each report's worker (V-4), so the lead keys its per-worker figure
-        catalog and can cite any worker's figure from any round. ``rounds_left`` and
-        ``author_budget`` are the caps consensus owns; the rest is the authoring wiring the lead
-        needs to build a session per chain link (§9.9: that code, never the model, issues git).
+        catalog and can cite any worker's figure from any round. ``tool_requests``: the
+        ``tool_request`` brief each of those workers filed, by worker key (CLAUDE.md §9.8).
+        ``rounds_left`` and ``author_budget`` are the caps consensus owns; the rest is the
+        authoring wiring the lead needs to build a session per chain link (§9.9: that code, never
+        the model, issues git).
         """
 
 
@@ -215,7 +220,7 @@ class DebateToConverge:
         one **cycle** — a single ReAct loop over a single conversation (``run_cycle``) in which it
         investigates, may brief the coding pipeline with ``author_chain``, and ends on
         ``turn_end``. Its filed report *is* its decision (A3): ``rework`` true with
-        ``what_to_probe`` asks for another round, ``rework`` false is the result. This method acts
+        its ``what_to_probe`` brief asks for another round, ``rework`` false is the result. This method acts
         on the outcome (``LeadCycleOutcome``) and owns every count: the debate round cap, the
         authoring budget, the registry reload, the sandbox restart and the worker rerun. The loop
         chooses *what*; this chooses *how many times*.
@@ -326,7 +331,7 @@ class DebateToConverge:
                 # Terminates: each pass here needs ≥1 commit and every commit spends an author
                 # credit, so `tool_author_cap` bounds how often this branch can be taken.
                 reports, task = await self._resume_after_authoring(
-                    workers, task, outcome, reports, failures=failures, pass_=pass_
+                    workers, task, outcome, reports, failures=failures, pass_=pass_, probe=_probe(lead)
                 )
                 continue
 
@@ -340,10 +345,10 @@ class DebateToConverge:
                     actor="analyst_lead",
                     data={
                         "round_index": debate_round,
-                        "what_to_probe": getattr(outcome.report, "what_to_probe", None),
+                        "what_to_probe": _probe(lead),
                     },
                 )
-                task = _augment_with_probe(task, outcome.report)
+                task = _augment_with_probe(task, outcome.report, _probe(lead))
                 reports = await self._revision_round(workers, task, reports, debate_round,
                                                      failures=failures, pass_=pass_)
                 continue
@@ -406,6 +411,7 @@ class DebateToConverge:
         task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
         budget = self.author_budget(credits)
         sources, filed = _filed(workers, reports)
+        requests = _tool_requests(workers, reports)
         key = pass_.lead_key() if pass_ is not None else None
         if pass_ is not None:
             await pass_.issue(lead, key, self.monitor)
@@ -427,6 +433,7 @@ class DebateToConverge:
                 direct_branch=self.direct_branch,
                 colead=self.colead,
                 human_handler=self.human_handler,
+                tool_requests=requests,
             )
         except UnitTurnFailed as exc:
             spent = getattr(exc, "cycle_outcome", None)
@@ -443,11 +450,17 @@ class DebateToConverge:
         index: int,
         reports: Sequence[AnalystReport | None],
         last_round: Sequence[list[ToolResult]] | None = None,
-    ) -> tuple[AnalysisTask, list[AnalystReport]]:
+        requests: Sequence[Any] | None = None,
+    ) -> tuple[AnalysisTask, list[AnalystReport], list[Any]]:
         """Worker ``index``'s revision turn in a debate round: its task with what its peers' tools
-        returned in ``last_round`` (:meth:`_with_peer_tools`), and its peers' filed reports of the
-        round (``reports``, aligned with ``workers``)."""
-        return self._with_peer_tools(workers, task, index, last_round), _peers_for(reports, index)
+        returned in ``last_round`` (:meth:`_with_peer_tools`), its peers' filed reports of the round
+        (``reports``, aligned with ``workers``) and, aligned with those, each peer's ``tool_request``
+        brief of that round (``requests``, aligned with ``workers``, default each worker's filed one:
+        :func:`_round_requests`), ``None`` where a peer filed none (CLAUDE.md §9.8)."""
+        requests = list(requests) if requests is not None else _round_requests(workers)
+        peers = [i for i, report in enumerate(reports) if i != index and report is not None]
+        return (self._with_peer_tools(workers, task, index, last_round), _peers_for(reports, index),
+                [requests[i] for i in peers])
 
     async def _resume_after_authoring(
         self,
@@ -458,8 +471,10 @@ class DebateToConverge:
         *,
         failures: dict[str, UnitTurnFailed] | None = None,
         pass_: _Pass | None = None,
+        probe: str | None = None,
     ) -> tuple[list[AnalystReport | None], AnalysisTask]:
-        """Rerun the workers once on whatever the chain committed (A8/A11).
+        """Rerun the workers once on whatever the chain committed (A8/A11); ``probe``: the cycle's
+        ``what_to_probe`` brief, handed on when its report also asks for another round.
 
         Each authored link leaves a provenance note on the task so a reran worker uses the new
         tool rather than re-reporting the gap, and a non-commit leaves a failure note so the
@@ -480,7 +495,7 @@ class DebateToConverge:
         # would let a three-link chain exhaust the debate cap, and charging nothing would make
         # rework unbounded. "The tool now exists, and here is what to point it at."
         if getattr(outcome.report, "rework", False):
-            task = _augment_with_probe(task, outcome.report)
+            task = _augment_with_probe(task, outcome.report, probe)
         if outcome.committed >= 1:
             await self._reload_toolkit(workers)
         exhausted = outcome.committed == 0 and outcome.author_budget <= 0
@@ -558,9 +573,9 @@ class DebateToConverge:
                 await sandbox.restart()
 
     def _requested_on_target(self, workers: Sequence[WorkerLike], reports: Sequence[Any]) -> bool:
-        """Whether a worker whose registry serves the pipeline's target filed a tool request
-        (``reports`` aligned with ``workers``)."""
-        return any(getattr(report, "tool_request", None) is not None
+        """Whether a worker whose registry serves the pipeline's target filed a ``tool_request``
+        brief with its report (``reports`` aligned with ``workers``)."""
+        return any(report is not None and "tool_request" in _filed_briefs(worker)
                    and self._serves_target(getattr(worker, "registry", None))
                    for worker, report in zip(workers, reports))
 
@@ -593,13 +608,15 @@ class DebateToConverge:
         pass_ = pass_ or _Pass(step=None, credits=self._credits, results=_tool_results(workers))
         pass_.round += 1
         # Every worker sees its peers' results of the SAME round — the one their reports came
-        # from: the results each call of that round returned with (`_run_worker`).
-        last_round = list(pass_.results)
+        # from: the results each call of that round returned with (`_run_worker`), and the tool
+        # requests each filed then (read before any worker of this round runs).
+        last_round, requests = list(pass_.results), _round_requests(workers)
         for index, worker in enumerate(workers):
-            revision, peer_reports = self.revision_task(workers, task, index, reports, last_round)
+            revision, peer_reports, peer_requests = self.revision_task(
+                workers, task, index, reports, last_round, requests)
             report = await self._run_worker(
                 worker, index, revision, debate_round, peer_reports=peer_reports, phase="revision",
-                failures=failures, pass_=pass_,
+                failures=failures, pass_=pass_, peer_requests=peer_requests,
             )
             revised.append(report)
             if report is None:
@@ -669,6 +686,7 @@ class DebateToConverge:
         phase: str = "initial",
         failures: dict[str, UnitTurnFailed] | None = None,
         pass_: _Pass | None = None,
+        peer_requests: Sequence[Any] = (),
     ) -> AnalystReport | None:
         """One worker's turn, or ``None`` when its recorded failure ended it unfiled (D1, A4, A2).
 
@@ -689,6 +707,9 @@ class DebateToConverge:
         try:
             if peer_reports is None:
                 report = await worker.analyze(task, key=key)
+            elif any(request is not None for request in peer_requests):
+                report = await worker.analyze(task, peer_reports=peer_reports, key=key,
+                                              peer_requests=list(peer_requests))
             else:
                 report = await worker.analyze(task, peer_reports=peer_reports, key=key)
             if pass_ is not None:
@@ -857,21 +878,45 @@ def _worker_safe_reason(reason: str) -> str:
     return "\n".join(kept).strip()
 
 
-def _augment_with_probe(task: AnalysisTask, verdict: Any) -> AnalysisTask:
-    """Hand the lead's ``what_to_probe`` (and its ``rationale``) to every worker, verbatim.
+def _filed_briefs(unit: Any) -> Mapping[str, Any]:
+    """The briefs ``unit``'s last turn filed (``Unit.filed_briefs``, CLAUDE.md §9.8), by id."""
+    return getattr(unit, "filed_briefs", None) or {}
+
+
+def _probe(lead: Any) -> str | None:
+    """The ``what_to_probe`` brief the lead's cycle filed, as its text, or ``None``."""
+    brief = _filed_briefs(lead).get("what_to_probe")
+    return brief.value.what_to_probe if brief is not None else None
+
+
+def _round_requests(workers: Sequence[Any]) -> list[Any]:
+    """Each worker's ``tool_request`` brief of its latest filed turn (its value), aligned with
+    ``workers``; ``None`` for one that filed none."""
+    briefs = [_filed_briefs(worker).get("tool_request") for worker in workers]
+    return [brief.value if brief is not None else None for brief in briefs]
+
+
+def _tool_requests(workers: Sequence[Any], reports: Sequence[AnalystReport | None]) -> dict[str, Any]:
+    """The ``tool_request`` brief each worker that filed handed on with its report (its value, an
+    ``AnalystToolRequest``), by worker key: the debate's edge from the workers to the lead
+    (CLAUDE.md §9.8)."""
+    return {key: _filed_briefs(worker)["tool_request"].value
+            for key, worker, report in zip(_source_keys(workers), workers, reports)
+            if report is not None and "tool_request" in _filed_briefs(worker)}
+
+
+def _augment_with_probe(task: AnalysisTask, verdict: Any, probe: str | None) -> AnalysisTask:
+    """Hand the lead's ``what_to_probe`` brief (and its report's ``rationale``) to every worker,
+    verbatim: the debate's edge from the lead to the workers (CLAUDE.md §9.8).
 
     A rework report's probe is the next round's instruction to every worker, word for word, so
-    what the lead wrote is what the workers read. Returns the task unchanged when the report
-    carries no probe.
+    what the lead wrote is what the workers read. Returns the task unchanged without a probe.
     """
-    # Reads either shape: a ``ReviewerReport`` (``follow_up``) or the lead's own report
-    # (``what_to_probe``). Both are "the dispatch text handed to every worker verbatim", and the
-    # report became the second source when the lead's decision moved onto it (A3).
-    probe = (
-        getattr(verdict, "follow_up", None) or getattr(verdict, "what_to_probe", None) or ""
-    ).strip()
+    raw, probe = probe, (probe or "").strip()
     if not probe:
         return task
+    from auto_research.agents.react import brief_version
+
     rationale = (getattr(verdict, "rationale", None) or "").strip()
     note = "\n".join(
         filter(
@@ -880,6 +925,8 @@ def _augment_with_probe(task: AnalysisTask, verdict: Any) -> AnalysisTask:
                 "The analyst lead reviewed this round and asks for one more, on this specifically:",
                 f"  what to probe: {probe}",
                 f"  why: {rationale}" if rationale else "",
+                # The version of the brief handed on: the workers' record of what they read (§9.8).
+                f"  (the lead's what_to_probe brief, version {brief_version('what_to_probe', raw)})",
             ],
         )
     )

@@ -60,6 +60,7 @@ class ReviewerLike(Protocol):
         literature_receipts: Mapping[str, Receipt] | None = None,
         report: AnalystReport | None = None,
         previous: Sequence[ReviewerReport] = (),
+        previous_follow_ups: Sequence[str | None] = (),
         human_nudges: Sequence[str] = (),
         human_files: Sequence[str] = (),
         budgets: Mapping[str, int] | None = None,
@@ -100,6 +101,7 @@ def review_arguments(
         "literature_receipts": state.get("literature_receipts") or {},
         "report": state.get("report"),
         "previous": state.get("verdicts") or [],
+        "previous_follow_ups": state.get("follow_ups") or [],
         "human_nudges": state.get("human_nudges") or [],
         "human_files": state.get("human_thread") or [],
         "budgets": {
@@ -114,11 +116,26 @@ def review_arguments(
     return arguments, render
 
 
+def review_update(verdict: ReviewerReport, briefs: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The graph's state update for a filed review (the one routing rule of the reviewer's brief,
+    CLAUDE.md §9.8): the verdict, and beside it the text of its ``follow_up`` brief (``briefs``: the
+    reviewer's ``filed_briefs``) when the verdict assigns a team (the brief type's route), else
+    ``None``. The review node and the oracle's drivers both build the state with it."""
+    brief = (briefs or {}).get("follow_up")
+    handed = brief is not None and brief.type.handed(verdict)
+    return {"verdicts": [verdict], "follow_ups": [brief.value.follow_up if handed else None]}
+
+
+def latest_follow_up(state: Mapping[str, Any]) -> str | None:
+    """The latest review's follow_up brief text (:func:`review_update`), or ``None``."""
+    follow_ups = state.get("follow_ups") or []
+    return follow_ups[-1] if follow_ups else None
+
+
 def literature_arguments(state: Mapping[str, Any]) -> dict[str, Any]:
     """The literature node's arguments to ``io_agent.research(state["request"], **arguments)``: the
-    reviewer's latest ``follow_up`` (its questions for this pass)."""
-    prior = _latest_verdict(state)
-    return {"follow_up": prior.follow_up if prior else None}
+    reviewer's latest ``follow_up`` brief (its questions for this pass), as the state holds it."""
+    return {"follow_up": latest_follow_up(state)}
 
 
 def _build_task(
@@ -132,10 +149,14 @@ def _build_task(
     instructions_parts: list[str] = []
     if request.context:
         instructions_parts.append(request.context)
-    prior = _latest_verdict(state)
-    if prior and prior.follow_up:
+    follow_up = latest_follow_up(state)
+    if follow_up:
+        from auto_research.agents.react import brief_version
+
         label = "Reviewer feedback for revision" if state.get("report") else "Reviewer dispatch"
-        instructions_parts.append(f"{label}: {prior.follow_up}")
+        # The brief's text verbatim, and its version: the analysts' record of what they read (§9.8).
+        instructions_parts.append(f"{label}: {follow_up}\n(the reviewer's follow_up brief, version "
+                                  f"{brief_version('follow_up', follow_up)})")
     instructions_parts.extend(extra_instructions)
     return AnalysisTask(
         question=request.question,
@@ -228,7 +249,9 @@ def build_graph(
             actor="reviewer",
             data={"verdict": verdict},
         )
-        update: dict[str, Any] = {"verdicts": [verdict]}
+        # The reviewer's follow_up brief, read off its filed turn (``Unit.filed_briefs``): the graph's
+        # edge hands it to the team the report assigns (CLAUDE.md §9.8).
+        update: dict[str, Any] = review_update(verdict, getattr(reviewer, "filed_briefs", None))
         if verdict.assign_to == "human" and "tex" in _report_formats:
             tex = render.render.tex_path if render.render is not None else None
             pdf = render.compile.pdf_path if render.compile is not None else None

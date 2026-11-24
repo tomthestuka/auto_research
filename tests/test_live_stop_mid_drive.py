@@ -110,8 +110,8 @@ def _coder_pids() -> set[int]:
 
 
 def _reports_with_a_tool_request(record: dict):
-    """Two worker reports, one carrying a real `tool_request` validated on ``record`` — what opens
-    the authoring branch."""
+    """Two worker reports and the first one's real `tool_request` brief validated on ``record``, by
+    worker key (as the debate hands it, CLAUDE.md §9.8) — what opens the authoring branch."""
     from auto_research.schemas import AnalystReport, AnalystToolRequest
 
     request = AnalystToolRequest(
@@ -127,7 +127,7 @@ def _reports_with_a_tool_request(record: dict):
         proposed_tool_name="ixpe_du_event_counts",
         validation_data=[record],
     )
-    return [
+    return {"analyst_worker_0": request}, [
         AnalystReport(
             summary=(
                 "I could not verify per-DU exposure: there is no toolkit call that returns event "
@@ -135,7 +135,6 @@ def _reports_with_a_tool_request(record: dict):
             ),
             findings=["exposure cross-check unavailable"],
             status="failed",
-            tool_request=request,
         ),
         AnalystReport(
             summary="Same gap here — I worked around it by hand, which is not reproducible.",
@@ -181,7 +180,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     # evidence; without it a failed precondition is a black box.
     ledger = dev_log_path("stop-mid-drive", "ledger", ".jsonl")
     monitor = RunMonitor(chatter=10, jsonl_path=ledger)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     # The lead is wired by the SEAM the run path itself calls, not by restating its wiring here.
     # `AnalystLeadAgent` resolves its own model and loads its own prompt, exactly as production
     # lets it; `wire_unit` gives it the identity, report folder, monitor, stop channel
@@ -204,9 +203,10 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         async with run_stores(monitor.run_id, monitor, control) as keys:
             await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
             assert lead.tools is not None, "the seam gave the lead no tools; it would run blind"
-            await drill(_reports_with_a_tool_request(await product_record("ixpe", "01002901", "raw")))
+            requests, reports = _reports_with_a_tool_request(await product_record("ixpe", "01002901", "raw"))
+            await drill(reports, requests)
 
-    async def drill(reports):
+    async def drill(reports, requests):
         task = asyncio.create_task(
             lead.run_cycle(
                 AnalysisTask(
@@ -220,6 +220,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
                 toolkit_root=clone,
                 worktree_base=tmp_path / "authoring",
                 direct_branch="ai",
+                tool_requests=requests,
             )
         )
         control.register_run_task(task)

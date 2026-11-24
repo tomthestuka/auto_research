@@ -343,7 +343,15 @@ class Spawner:
     async def _deliver(self, child: Child, report: Any, failure: BaseException | None) -> None:
         """The child's filed report and the receipts it cites, or its failure, into its parent's
         inbox (kind ``report``), recorded (``spawn.report``), the parent woken. A fault while reading
-        the report back is recorded (``spawn.failed``) and the parent still told."""
+        the report back is recorded (``spawn.failed``) and the parent still told.
+
+        Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``, a
+        ``what_to_probe``, a ``follow_up``; CLAUDE.md §9.8) goes to the parent first, the receiver of
+        every brief of a spawned unit: kind ``brief``, which wakes nobody (the report's put after it
+        does, so both are shown together), id ``brief/<child>/<key>/<n>/<brief id>`` with the
+        delivery's ordinal, its document and version in the text, so a delivery re-issued on a resume
+        puts each once (``RunControl.add_steer``'s dedupe). A brief grounds nothing: no handle is
+        admitted for it."""
         from auto_research.harness.loop import safe_str
 
         store = getattr(child.unit, "receipts", None)
@@ -369,7 +377,18 @@ class Spawner:
         # One id per delivery (R2c review): ``report/<child>/<key>/<n>``, the n-th delivery to the parent.
         msg_id = f"report/{child.instance}/{BRIEF_KEY}/{child.deliveries + 1}"
         control = self.context.run_control
+        briefs = dict(getattr(child.unit, "filed_briefs", None) or {}) if report is not None else {}
         if control is not None:
+            # The briefs' puts and the report's put stay adjacent, nothing awaited between them: the
+            # parent's next drain shows them in one batch, and a kill between them is covered by the
+            # delivery's re-issue under the same ids (the briefs' puts dropped as duplicates).
+            for brief_id, brief in briefs.items():
+                control.add_steer(
+                    child.parent,
+                    (f"{child.instance} ({child.definition}) filed its {brief_id} brief with its report "
+                     f"(version {brief.sha256[:12]}):\n{brief.document().rstrip()}"),
+                    sender=child.instance, kind="brief",
+                    msg_id=f"brief/{child.instance}/{BRIEF_KEY}/{child.deliveries + 1}/{brief_id}")
             control.add_steer(child.parent, text, sender=child.instance, kind="report",
                               handles=tuple(handles), msg_id=msg_id)
         await self._record("spawn.report", level=3, actor=child.instance,
@@ -377,6 +396,7 @@ class Spawner:
                                     f" → {child.parent}"),
                            data={"instance": child.instance, "parent": child.parent, "key": BRIEF_KEY,
                                  "msg_id": msg_id, "filed": report is not None, "handles": handles,
+                                 "briefs": {b: brief.sha256 for b, brief in briefs.items()},
                                  **({"error": repr(failure)} if failure is not None else {})})
         child.deliveries += 1
         router = self.context.router

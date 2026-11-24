@@ -13,11 +13,13 @@ from types import SimpleNamespace
 import pytest
 
 from auto_research.agents.react import (
+    BriefReport,
     TURN_END_TOOL,
     LeadCycleOutcome,
 )
 from auto_research.consensus import DebateToConverge
 from auto_research.schemas import (
+    ProbeBrief,
     AnalysisTask,
     AnalystReport,
     AnalystToolRequest,
@@ -31,7 +33,7 @@ TOOLKIT = Path("/tmp/fake_toolkit")
 
 
 def _tool_request(name: str = "pcube_tool") -> AnalystToolRequest:
-    """The worker → lead message a worker raises on its ``AnalystReport.tool_request``."""
+    """The worker → lead brief a worker files as its ``tool_request`` (CLAUDE.md §9.8)."""
     return AnalystToolRequest(
         science_context="workers need a PCUBE polarization tool the toolkit doesn't expose",
         expected_behavior="run xpbin PCUBE on a merged event file and return the Stokes table",
@@ -83,14 +85,17 @@ class AuthoringWorker:
         self.calls = 0
         self.sandbox = FakeSandbox()
         self.last_tool_results: list = []
+        self.filed_briefs: dict = {}
 
     async def analyze(self, task: AnalysisTask, *, peer_reports=(), key=None) -> AnalystReport:
         self.calls += 1
         needs_tool = self.state["authored"] < self.stop_after
+        # Its tool_request brief, filed beside its report (``Unit.filed_briefs``).
+        self.filed_briefs = {"tool_request": BriefReport(id="tool_request", value=_tool_request())} \
+            if needs_tool else {}
         return AnalystReport(
             summary=f"{self.name} call {self.calls}",
             findings=[f"{self.name} f{self.calls}"],
-            tool_request=_tool_request() if needs_tool else None,
             status="succeeded",
         )
 
@@ -170,15 +175,16 @@ class AuthoringLead:
         worktree_base=None,
         direct_branch=None,
         colead=None,
-        human_handler=None, key=None
+        human_handler=None, key=None, tool_requests=None,
     ):
         from auto_research.sandbox.merge_flow import ToolkitBranchUnclean
 
         authoring_open = (
             toolkit_root is not None
             and author_budget > 0
-            and any(r.tool_request is not None for r in reports)
+            and bool(tool_requests)
         )
+        self.filed_briefs = {}
         if authoring_open and self.should_author:
             self.decided += 1
             specs = [_toolspec(f"pcube_tool_{i}") for i in range(self.chain_len)]
@@ -228,13 +234,14 @@ class AuthoringLead:
             )
         self.judged.append(len(self.judged) + 1)
         if len(self.judged) < self.converge_on and rounds_left > 0:
+            self.filed_briefs = {"what_to_probe": BriefReport(
+                id="what_to_probe", value=ProbeBrief(what_to_probe="probe further"))}
             return LeadCycleOutcome(
                 filed=TURN_END_TOOL,
                 report=AnalystReport(
                     summary="not settled",
                     rework=True,
                     rationale="r",
-                    what_to_probe="probe further",
                 ),
                 author_budget=author_budget,
             )

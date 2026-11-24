@@ -249,16 +249,18 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
         raise Stop
 
     monkeypatch.setattr(roles, "LeadCycle", spy)
-    request = AnalystReport(summary="s", status="failed", tool_request=AnalystToolRequest(
+    request = AnalystReport(summary="s", status="failed")
+    # The worker's tool_request brief, as the debate hands it to the lead (CLAUDE.md §9.8).
+    asked = {"analyst_worker_0": AnalystToolRequest(
         science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}]))
+        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}])}
     for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": {"coding_pipeline": None}})):
         units = _units(1)
         _wire(run_id, units, RunMonitor(chatter=1, jsonl_path=None, run_id=run_id), edits=edits)
         with pytest.raises(Stop):
             asyncio.run(units["analyst_lead"].run_cycle(
                 AnalysisTask(question="q"), [request], sources=["analyst_worker_0"], rounds_left=1,
-                author_budget=1, toolkit_root=tmp_path))
+                author_budget=1, toolkit_root=tmp_path, tool_requests=asked))
     assert seen == [True, False]
 
 
@@ -383,13 +385,24 @@ def test_a_second_runs_other_target_is_refused_before_any_seat_file(tmp_path):
 
 
 class _OnToolkit:
-    """A worker on one toolkit (its registry's contracts), filing ``report`` and keeping its task."""
+    """A worker on one toolkit (its registry's contracts), filing ``report`` (with a ``tool_request``
+    brief beside it when ``asks``) and keeping its task."""
 
-    def __init__(self, contract, report):
+    def __init__(self, contract, report, asks=False):
         from types import SimpleNamespace
 
         self.registry = SimpleNamespace(contracts=lambda: [contract])
-        self.report, self.tasks = report, []
+        self.report, self.tasks, self.asks = report, [], asks
+
+    @property
+    def filed_briefs(self):
+        from auto_research.schemas import AnalystToolRequest
+        from tests.briefs import filed
+
+        return filed("tool_request", AnalystToolRequest(
+            science_context="c", expected_behavior="b", proposed_tool_name="t",
+            validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
+        )) if self.asks else {}
 
     async def analyze(self, task, *, peer_reports=(), key=None):
         self.tasks.append(task)
@@ -403,15 +416,13 @@ def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolki
 
     from auto_research import toolkit_contract
     from auto_research.consensus import DebateToConverge
-    from auto_research.schemas import AnalysisTask, AnalystReport, AnalystToolRequest
+    from auto_research.schemas import AnalysisTask, AnalystReport
     from tests.test_toolkits_per_unit import BETA
 
     a, b = toolkit_contract.toolkit_named("research_toolkit"), toolkit_contract.toolkit_named(BETA)
-    asking = AnalystReport(summary="s", status="failed", tool_request=AnalystToolRequest(
-        science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}]))
+    asking = AnalystReport(summary="s", status="failed")
     quiet = AnalystReport(summary="s", status="succeeded", findings=["f"])
-    on_a, on_b = _OnToolkit(a, quiet), _OnToolkit(b, asking)
+    on_a, on_b = _OnToolkit(a, quiet), _OnToolkit(b, asking, asks=True)
     debate = DebateToConverge(toolkit_root=a.root, direct_branch=a.authoring_branch)
     offered: list = []
 
@@ -422,7 +433,7 @@ def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolki
 
     task = AnalysisTask(question="q")
     asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [quiet, asking], task, debate_round=0, notify=False))
-    on_a.report = asking
+    on_a.report, on_a.asks, on_b.asks = asking, True, False
     asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [asking, quiet], task, debate_round=0, notify=False))
     assert offered == [None, a.root]
 

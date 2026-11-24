@@ -451,8 +451,10 @@ FOLLOW_UP = f"Check that the band ratio is 0.28 and say what the {PAGE_NUMBER} m
 
 async def _dispatch(run: d.Run) -> d.TurnResult:
     """The reviewer files its report; its ``follow_up`` is the brief dispatched downstream."""
-    content = f"# assign_to\nanalysts\n# rationale\n{d.CLAIM}\n# follow_up\n{FOLLOW_UP}\n"
+    content = f"# assign_to\nanalysts\n# rationale\n{d.CLAIM}\n"
     reviewer = await run.turn("reviewer", [(d.report_tools("reviewer")[0], {"content": content}),
+                                           (d.report_tools("reviewer")[0],
+                                            {"report": "follow_up", "content": d.brief_content("follow_up", FOLLOW_UP)}),
                                            _end("reviewer")])
     assert reviewer.filed, [(r.name, r.text) for r in reviewer.tool_results]
     return reviewer
@@ -517,10 +519,13 @@ def test_a_tool_request_and_the_tool_brief_it_leads_to_ground_nothing_in_the_lea
     # §9.3.4 a worker's tool_request, dispatched, grounds nothing in the lead; the lead's own ToolSpec is "a tool brief"
     async def go():
         async with d.open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
-            content = d.report_content("worker", tool_request=d.NEW_TOOL).replace(
+            content = d.brief_content("tool_request", d.NEW_TOOL).replace(
                 "Total counts", f"Total {PAGE_NUMBER} counts")
             assert PAGE_NUMBER in content
-            worker = await run.turn("worker", [(d.report_tools("worker")[0], {"content": content}), _end("worker")])
+            worker = await run.turn("worker", [(d.report_tools("worker")[0],
+                                                {"content": d.report_content("worker", tool_request=d.NEW_TOOL)}),
+                                               (d.report_tools("worker")[0], {"report": "tool_request", "content": content}),
+                                               _end("worker")])
             toolspec = lambda sent: next(  # noqa: E731
                 r.handle for r in run.receipts.receipts() if r.produced_by == d.TOOLSPEC)
             lead = await run.turn("lead", [
@@ -550,7 +555,10 @@ def test_a_leads_what_to_probe_grounds_nothing_in_the_workers(tmp_path):
     async def go():
         async with d.open_run(tmp_path) as run:
             rework = d.report_content("lead", what_to_probe=probe)
-            lead = await run.turn("lead", [(d.report_tools("lead")[0], {"content": rework}), _end("lead")])
+            lead = await run.turn("lead", [(d.report_tools("lead")[0], {"content": rework}),
+                                           (d.report_tools("lead")[0],
+                                            {"report": "what_to_probe", "content": d.brief_content("what_to_probe", probe)}),
+                                           _end("lead")])
             quote = lambda sent: f'The probe said {{{{{_probe_handle(run)} "{PAGE_NUMBER}"}}}}.'  # noqa: E731
             handoff = await run.consume(lead, [_write(run, "worker", quote), _end("worker"),
                                                *run.file_script("worker")])

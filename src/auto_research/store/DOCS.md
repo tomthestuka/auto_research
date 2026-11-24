@@ -913,3 +913,4 @@ current behaviour; this list keeps each one-line.
 - 2026-11-22 — docs review fixes (step 3): `produce` synopsis gains `--toolkit`.
 - 2026-11-22 — Phase 3 step 5 row W1: a unit's keys are issued by `units.wiring.wire_unit`
   (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`).
+- 2026-11-23 — Row BR: `records`' refusal of a store-folder path names "a tool_request brief".

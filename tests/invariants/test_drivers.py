@@ -14,7 +14,7 @@ import pytest
 from tests.invariants import drivers as d
 from tests.invariants.drivers import (
     CI_FAILED, CLAIM, NEW_TOOL, REVIEW_REJECTED, ROLES, STOP, TRUSTED_BRANCH, Reply, ScriptError, ScriptedHuman,
-    brief_step, coder_edit, handles_in, handles_shown, open_run, report_content, report_tools, run_chain, run_turn,
+    brief_content, brief_step, coder_edit, handles_in, handles_shown, open_run, report_content, report_tools, run_chain, run_turn,
     submit_step,
 )
 
@@ -210,7 +210,7 @@ def test_the_reviewers_brief_is_the_workers_task(tmp_path):
     reviewer, worker = asyncio.run(go())
 
     assert reviewer.filed and worker.filed
-    assert f"Reviewer dispatch: {reviewer.report.follow_up}" in worker.sent[0].user_text()
+    assert f"Reviewer dispatch: {reviewer.briefs['follow_up'].value.follow_up}" in worker.sent[0].user_text()
 
 
 @pytest.mark.parametrize("script", [
@@ -297,7 +297,7 @@ def test_a_lead_chain_commits_only_when_the_gate_passes_and_the_colead_approves(
              else asyncio.run(run_chain(tmp_path, passing=passing, approved=approved)))
     run, worker, lead = chain.run, chain.worker, chain.lead
 
-    assert worker.report.tool_request.proposed_tool_name == NEW_TOOL
+    assert worker.briefs["tool_request"].value.proposed_tool_name == NEW_TOOL
     assert lead.error is None and lead.filed, [(r.name, r.text) for r in lead.tool_results]
     # The coder was briefed with the lead's link, and the co-lead reviewed only what the gate passed.
     assert NEW_TOOL in run.coder_briefs()[0]
@@ -650,6 +650,7 @@ def test_consume_hands_each_outcome_to_the_unit_the_graph_or_the_debate_hands_it
             # A lead that filed rework: a worker's next round carries its probe.
             lead = await run.turn("lead", [("write_report", {"content": report_content(
                 "lead", claim="One row disagrees with the other.", what_to_probe=probe)}),
+                ("write_report", {"report": "what_to_probe", "content": brief_content("what_to_probe", probe)}),
                 ("turn_end", {"summary": "another round"})])
             seen["lead"] = lead, await run.consume(lead)
             # The lead judges the round in the same analysis pass, one round fewer left; the pass

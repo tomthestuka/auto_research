@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.briefs import filed
 from auto_research.agents.react import (
     TURN_END_TOOL,
     LeadCycleOutcome,
@@ -53,18 +54,19 @@ class FakeLead:
         self.judged_rounds.append(self.cycles)
         self.rounds_left_seen.append(rounds_left)
         if self.cycles < self.converge_on and rounds_left > 0:
-            # A3: the report IS the decision — `rework` asks for another round, and the
-            # probe reaches every worker verbatim.
+            # A3: the report IS the decision — `rework` asks for another round, and its
+            # what_to_probe brief (CLAUDE.md §9.8) reaches every worker verbatim.
+            self.filed_briefs = filed("what_to_probe", "refit the segment")
             return LeadCycleOutcome(
                 filed=TURN_END_TOOL,
                 report=AnalystReport(
                     summary=f"round {self.cycles}: not settled",
                     rework=True,
                     rationale=f"round {self.cycles}",
-                    what_to_probe="refit the segment",
                 ),
                 author_budget=author_budget,
             )
+        self.filed_briefs = {}
         # V-4: the consensus hands the lead the worker source keys; the lead owns figures.
         self.adjudicate_sources = list(sources) if sources is not None else None
         self.adjudicate_reports = list(reports)
@@ -203,3 +205,48 @@ def test_consensus_source_keys_fall_back_to_positional():
         DebateToConverge(max_rounds=3).run(workers, lead, AnalysisTask(question="x"))
     )
     assert lead.adjudicate_sources == ["analyst_worker_0", "analyst_worker_1"]
+
+
+def test_the_debate_hands_each_brief_on_its_edge_and_reads_no_report_field():
+    """CLAUDE.md §9.8 (row BR): the workers' tool_request briefs reach the lead's cycle by worker key
+    (a worker that filed nothing hands none on); the lead's what_to_probe brief reaches every worker
+    verbatim as the next round's instruction."""
+    from auto_research.agents.react import brief_version
+    from auto_research.schemas import AnalystToolRequest
+
+    request = AnalystToolRequest(science_context="c", expected_behavior="b", proposed_tool_name="sum_bands",
+                                 validation_data=[{"store": "db", "bucket": "d", "key": "k/s/a.dat",
+                                                   "version_id": "v1"}])
+
+    class Worker:
+        def __init__(self, key, asks):
+            self.agent_key, self.asks, self.tasks, self.last_tool_results = key, asks, [], []
+            self.peer_requests: list = []
+            self.filed_briefs: dict = {}
+
+        async def analyze(self, task, *, peer_reports=(), key=None, peer_requests=None):
+            self.tasks.append(task.instructions or "")
+            if peer_requests is not None:
+                self.peer_requests.append(list(peer_requests))
+            self.filed_briefs = filed("tool_request", request) if self.asks else {}
+            return AnalystReport(summary=self.agent_key, findings=["f"], status="succeeded")
+
+    class Lead(FakeLead):
+        handed: list = []
+
+        async def run_cycle(self, task, reports, **kwargs):
+            self.handed.append(kwargs["tool_requests"])
+            return await super().run_cycle(task, reports, **kwargs)
+
+    workers = [Worker("analyst_worker_0", True), Worker("analyst_worker_1", False)]
+    lead = Lead(converge_on=2)
+    asyncio.run(DebateToConverge(max_rounds=3).run(workers, lead, AnalysisTask(question="q")))
+    assert lead.handed[0] == {"analyst_worker_0": request}
+    version = brief_version("what_to_probe", "refit the segment")
+    assert all(t.endswith("what to probe: refit the segment\n  why: round 1\n"
+                          f"  (the lead's what_to_probe brief, version {version})") for t in
+               [w.tasks[1] for w in workers])
+    assert not any("refit the segment" in w.tasks[0] for w in workers)
+    # Its peer's request of the round reaches the other worker's revision beside its report (parity);
+    # the requesting worker is handed none of its own.
+    assert workers[1].peer_requests == [[request]] and workers[0].peer_requests == []

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.briefs import filed
 from auto_research.agents.react import TURN_END_TOOL, LeadCycleOutcome
 from auto_research.graph import build_graph
 from auto_research.provenance import ReceiptStore
@@ -106,7 +107,8 @@ class _Reviewer:
 
     async def review(self, request, *, arrived="request", report=None, **_):
         if arrived == "request":
-            return ReviewerReport(rationale="ok {{lib:p1}}", assign_to="analysts", follow_up="analyse")
+            self.filed_briefs = filed("follow_up", "analyse")  # its follow_up brief (CLAUDE.md §9.8)
+            return ReviewerReport(rationale="ok {{lib:p1}}", assign_to="analysts")
         return _report()
 
 

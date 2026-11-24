@@ -175,13 +175,16 @@ def test_the_next_cycle_opens_with_the_exchange_and_the_earlier_chain(tmp_path, 
         tmp_path, monkeypatch, [[CHAIN], ASK, WAIT, [SUBMIT], [SUBMIT], *FINISH, *FINISH],
         verdicts=[True, True], monitor=monitor, run_control=control, seat=True, human=_human,
     )
-    worker = AnalystReport(summary="w0", tool_request=AnalystToolRequest(
+    worker = AnalystReport(summary="w0")
+    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
+    requests = {"analyst_worker_0": AnalystToolRequest(
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    ))
+    )}
     for _ in range(2):
         asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
+            tool_requests=requests,
             author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
             coder=_coder_member("fake-model"),
         ))
@@ -324,13 +327,16 @@ def test_a_cleanup_failure_never_replaces_the_cycles_own_failure(tmp_path, monke
     from auto_research.schemas.toolspec import AnalystToolRequest
     from tests.test_chain_advance import _coder_member
 
-    worker = AnalystReport(summary="w0", tool_request=AnalystToolRequest(
+    worker = AnalystReport(summary="w0")
+    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
+    requests = {"analyst_worker_0": AnalystToolRequest(
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    ))
+    )}
     with pytest.raises(ModelCallFailed) as raised:
         asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
+            tool_requests=requests,
             author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
             coder=_coder_member("fake-model"),
         ))

@@ -102,6 +102,9 @@ def status():
     xspec = dataclasses.replace(SandboxSettings.from_config().environment, name="xspec-boot", owner="human",
                                 activate=definition / "activate.sh", boot=definition / "boot.py")
 
+    from tests.fixtures.toolkit import commit_root
+
+    commit_root(tmp_path)  # a toolkit checkout with a commit, as a REPL boots on (step 2: its receipts stamp it)
     run_id = _run_id()
     (reach_1, folder_1), (reach_2, folder_2) = _production_reach(0, run_id), _production_reach(1, run_id)
     worker_1 = PersistentSandbox(toolkit_root=tmp_path, workdir=folder_1, environment=xspec, reach=reach_1)
@@ -149,6 +152,9 @@ def test_sandbox_restarts_after_timeout(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
+    from tests.fixtures.toolkit import commit_root
+
+    commit_root(tmp_path)  # a toolkit checkout with a commit, as a REPL boots on (step 2: its receipts stamp it)
     environment = SandboxSettings.from_config().environment  # the toolkit's default environment
 
     async def run() -> tuple[dict, int | None, int | None, dict, bool]:

@@ -755,7 +755,7 @@ def store_location_problem(arguments: Mapping[str, Any], names: Iterable[str], c
                     return (f"This call was not run: argument {name} names {item}, inside the folders of the "
                             f"store {store}. A store's objects reach a tool as records "
                             '({"store", "bucket", "key"}); use a tool that takes a record argument, or ask '
-                            "in your report's tool_request for one")
+                            "in a tool_request brief for one")
     return None
 
 

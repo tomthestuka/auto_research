@@ -347,9 +347,9 @@ def _linked_reads(store: ReceiptStore, reads: Sequence[InputFile]) -> tuple[list
 
 
 #: The action a worker has when its tool's product is dropped: the tool is the coding pipeline's.
-_ASK = "name it in your report's tool_request so the tool writes its products into its call's folder"
+_ASK = "name it in a tool_request brief so the tool writes its products into its call's folder"
 #: The same, for products past the cap.
-_ASK_FEWER = "ask in tool_request for the tool to gather them into one file or a few"
+_ASK_FEWER = "ask in a tool_request brief for the tool to gather them into one file or a few"
 
 
 def admit_artifacts(

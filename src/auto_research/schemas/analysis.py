@@ -7,7 +7,6 @@ from pydantic import Field
 from auto_research.schemas.base import MessageModel
 from auto_research.schemas.figures import FiguredReport
 from auto_research.schemas.search import SearchResult
-from auto_research.schemas.toolspec import AnalystToolRequest
 
 
 NonEmptyStr = Annotated[str, Field(min_length=1)]
@@ -44,19 +43,13 @@ class AnalystReport(FiguredReport):
     uncertainty: str | None = Field(
         default=None, description="The dominant uncertainties / caveats (optional)."
     )
-    tool_request: AnalystToolRequest | None = Field(
-        default=None,
-        description=(
-            "Raise ONLY when the toolkit lacks a capability the task needs, or an existing tool "
-            "misbehaves; otherwise omit. The analyst lead finalises the tool brief from this."
-        ),
-    )
     rework: bool = Field(
         default=False,
         description=(
             "Set true to send the analysts back for one more round instead of concluding. "
-            "When true, say why in rationale and what to look at in what_to_probe; when false, "
-            "this report is the analysis result and needs summary, findings and status."
+            "When true, say why in rationale and write what the analysts do next as your "
+            "what_to_probe brief; when false, this report is the analysis result and needs summary, "
+            "findings and status."
         ),
     )
     """Lead-only. The analysis lead's decision rides on its report rather than on a separate
@@ -66,13 +59,6 @@ class AnalystReport(FiguredReport):
         description=(
             "Why another round is warranted — the evidence gap or disagreement that one more "
             "pass would close. Required when rework is true."
-        ),
-    )
-    what_to_probe: str | None = Field(
-        default=None,
-        description=(
-            "What the analysts should do next, in their own terms. This text reaches every "
-            "worker verbatim as their next instruction. Required when rework is true."
         ),
     )
     status: Literal["succeeded", "failed", "needs_human"] = Field(
@@ -104,6 +90,20 @@ class AnalystReport(FiguredReport):
     ``edit_report`` declares only the values that role may file, so a worker still cannot express
     it — the same belt-and-suspenders shape as ``author_chain``'s required first link: the surface
     makes it ungeneratable, and the handler validates anyway."""
+
+
+class ProbeBrief(MessageModel):
+    """The lead's brief to the workers (the ``what_to_probe`` brief of its turn, CLAUDE.md §9.8): what
+    they do in the next round, handed to every worker verbatim when its report files ``rework``. A
+    brief prescribes; it makes no claim and grounds nothing downstream."""
+
+    what_to_probe: str = Field(
+        min_length=1,
+        description=(
+            "What the analysts do next, in their own terms. This text reaches every worker verbatim "
+            "as their next instruction."
+        ),
+    )
 
 
 class AnalysisTask(MessageModel):

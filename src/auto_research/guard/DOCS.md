@@ -383,7 +383,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   "`<tool>` is not available for this role."
 - `execute_turn_end` validates and warns, then locks and accepts. A refusal names every problem and
   keeps the model in the loop. The lock runs only on acceptance and locks every report of the turn:
-  the result report, and each brief, minted once (`lock_turn_reports`). Given the turn's
+  the result report, and each brief; a tool brief (`spec<n>`) is minted once (`lock_turn_reports`),
+  the other briefs are recorded by their saved versions (ruling BR Q1). Given the turn's
   `TurnState`, the acceptance is recorded there and the lock runs inside `TurnState.accept`.
 - An accepted `turn_end` is final for its batch (`exit.refusal` over the turn's `TurnState`, in the
   loop `SameBatchRefusal`). A locked report refuses edits. A resumed turn's report tools are
@@ -570,9 +571,10 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   lock)` (T1), else `lock()`.
 - `execute_edit_report(workspace, arguments, tool="edit_report") -> ToolOutcome`,
   `execute_write_report(workspace, arguments)` — the shared editor over a `ReportWorkspace`, moved
-  unchanged; a `report` other than `result` edits that brief (`react._edit_brief`).
-- `lock_turn_reports(workspace, store=None, source=None)` — locks the workspace and every brief,
-  each brief minted once; moved unchanged.
+  unchanged; a `report` other than `result` writes or edits that brief (`react._edit_brief`: a brief
+  its report kind names, `workspace.brief_ids`, is created by its first write).
+- `lock_turn_reports(workspace, store=None, source=None)` — locks the workspace and every brief, each
+  tool brief minted once (`brief.type.receipted`; row BR).
 - `ReportSurface(definitions, edit, validator, warnings=None, lock=None, follows=, precedes=)` — frozen.
   - `definitions() -> (edit_report def, write_report def)`, or `None` (no edit pair).
   - `edit(arguments, tool) -> Awaitable[ToolOutcome]`.
@@ -584,7 +586,8 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - `surface_of(provider, validator=None) -> ReportSurface | None` — the worker's
   (`SandboxToolProvider` with a workspace: `validator` or `worker_report_problems`,
   `report_warnings`, `lock_turn_reports(ws)`), the reviewer's or the lead's
-  (`ReadOnlyToolProvider`: edit pair with a workspace, `briefs` while its cycle authors; `turn_end`
+  (`ReadOnlyToolProvider`: edit pair with a workspace, its report kind's briefs and the tool briefs
+  while its cycle authors (`specs`); `turn_end`
   with `validator`, else with `turn_end_validator` plus `turn_brief_problems`; lock with its
   receipts and source), the librarian's (`LibrarianToolProvider`'s own editor and lock, `validator`
   or its `turn_problems`); `None` otherwise.
@@ -725,3 +728,12 @@ Compacted 2026-11-21 (D1); detail in git history.
   line and answered by its `runtime_tool_result` line (was: answered by its call line), so an SDK
   call still running at a kill gets an interrupted answer on our record and the rebuilt batch closes.
 - 2026-11-23 — DOC5: the import-footprint note says `auto_research/__init__` loads the graph lazily (step 5 W1).
+- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): the edit pair declares the `report` target
+  for every surface whose report kind writes briefs (`workspace.brief_ids`: the worker's
+  `tool_request`, the lead's `what_to_probe`, the reviewer's `follow_up`), each brief's layout on the
+  argument; `_workspace_definitions(workspace, specs)` (was `briefs`); `lock_turn_reports` mints only a
+  tool brief; `restore_reports` validates a brief by its type (`react.brief_type`).
+- 2026-11-23 — Row BR review: an empty write withdraws an open brief (not a tool brief): `save_versions`
+  records `report.saved {target, version: 0, withdrawn: true}` and `report_drafts` drops the target, so a
+  resume restores no withdrawn brief; `_interrupted_write` answers a withdrawal; the copies folder drops
+  a withdrawn brief's copy; the door's summary says "withdrew".

@@ -53,7 +53,8 @@ Runtime prompt files:
 - `analyst_worker.md` — task analysis, debate revisions, assumptions, figure
   reference handling, ReAct tool use, the **analysis-is-tool-driven / authors-no-code policy**
   (real steps run through tools; `bash`/`python -c` is read-only inspection only; missing logic
-  → `tool_request`), `tool_request` reporting for missing or broken toolkit capabilities, and
+  → a `tool_request` brief), `tool_request` briefs (a report of their own, `write_report` with
+  `report` set to `tool_request`) for missing or broken toolkit capabilities, and
   **§9.6 failure handling** (wrong call → retry in the loop; broken tool → `fix_existing`
   request; env/data/human-fault → `message` to `human` / set `status=failed|needs_human`, never
   fabricate). Tool returns are not instantaneous (slow downloads/reductions, human pauses) —
@@ -178,3 +179,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   `units.runtimes.note_tools`); untagged lines always.
 - 2026-11-22 — `runtime_claude-agent-sdk.md`: a `[read_paper]` line (its own paragraph): the paper's
   PDF in the unit's `/tmp`, read with `Read`, cited by its handle (LV2 item 1).
+- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): the worker's `tool_request`, the lead's
+  `what_to_probe` and the reviewer's `follow_up` are briefs of their own (`write_report` with `report`
+  set to the brief's id), in `analyst_worker.md`, `analyst_lead.md` (tool requests arrive as
+  `tool_requests` with their versions), `reviewer.md`; `librarian_io.md` names `follow_up_version`;
+  `conventions.md`: a child's briefs arrive with its report, direction to act on.

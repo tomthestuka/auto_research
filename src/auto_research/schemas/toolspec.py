@@ -1,8 +1,8 @@
 """Phase-2 tool-authoring brief (``ToolSpec``) and its sub-models.
 
-A ``ToolSpec`` is a **brief, not a frozen contract** (CLAUDE.md §9.3): an analyst
-worker emits it (on its :class:`AnalystReport`) when the toolkit lacks a capability
-the analysis needs. It is deliberately small (~2–4K tokens) — it carries the science
+A ``ToolSpec`` is a **brief, not a frozen contract** (CLAUDE.md §9.3): the analyst lead
+files it (``author_chain``) from a worker's ``tool_request`` brief when the toolkit lacks a
+capability the analysis needs. It is deliberately small (~2–4K tokens) — it carries the science
 context, the expected behaviour, a *real* validation dataset, a proposed disposition,
 and *advisory* verification checks. The author (a Sonnet coding sub-agent the analyst
 lead spawns) and the lead then refine it with full ``lib/`` sight; the **committed
@@ -73,7 +73,8 @@ class ProposedCheck(MessageModel):
 class AnalystToolRequest(MessageModel):
     """A worker → lead message raising a toolkit gap or defect (CLAUDE.md §9.3).
 
-    This is what an analyst **worker** emits on its ``AnalystReport.tool_request`` — only
+    This is an analyst **worker**'s ``tool_request`` brief, a report of its turn on its edge to
+    the lead (CLAUDE.md §9.8) — only
     what the worker is qualified to state: the science context, the behaviour it expects, a
     *suggested* tool name, and the record that exposed the gap. The architectural calls —
     ``disposition`` (extend vs. new package), the target ``<domain>_utils`` package, and the
@@ -82,9 +83,8 @@ class AnalystToolRequest(MessageModel):
     ``decide_authoring`` and finalises a single :class:`ToolSpec` (adding disposition,
     target_domain, and checks) for the coder.
 
-    Keeping the worker's message free of those fields also keeps the worker's ``AnalystReport``
-    response schema free of any open map, so a GPT-backed worker can compose its report under
-    strict structured output (§7).
+    Keeping the worker's brief free of those fields also keeps its schema free of any open map
+    (§7).
     """
 
     request_kind: RequestKind = Field(

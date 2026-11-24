@@ -184,6 +184,17 @@ definition.
   model failure (`UnitTurnFailed.account_wide`) is the run's incident (user ruling 2026-11-23): the run
   ends through `RunControl.fail`, nothing reaches the parent. Shown the report, the parent admits what
   it cites to its citable scope (`Unit._note_inbox` → `admit_received`).
+- **Briefs** (row BR, CLAUDE.md §9.8). A spawned unit's every brief goes to its parent (the spawn
+  edge's receiver): each brief of its filed turn (`Unit.filed_briefs`: a `tool_request`, a
+  `what_to_probe`, a `follow_up`) is put first, kind `brief` (not waking: the report's put after it
+  wakes the parent, so both are shown in one batch), id `brief/<child>/brief/<n>/<brief id>` (the
+  delivery's ordinal), its text the brief's document and version; no handle is listed or admitted (a
+  brief grounds nothing). `spawn.report` records `briefs {id: sha256}`. A kill between a brief's put and
+  `spawn.report` re-issues the delivery under the same ids on the resume (the child's turn answered
+  from its record, its briefs rebuilt from `unit.turn.result`): the brief's put is dropped as a
+  duplicate, the report's made once. A graph edge hands a starting unit's filed brief in the
+  receiver's task instead (`consensus`, `graph`); step 6a (routes as per-seat `assign_to` over
+  children) unifies the two transports.
 - **Children live for the run**: a parent's turn ending or failing stops none; `message` to a child
   that filed resumes its kept turn. **Teardown is leaf to root** (user ruling 2026-11-23):
   `Run.teardown_order()` is the run's one order (every spawned instance deepest first, newest first
@@ -349,7 +360,7 @@ answers from its own lines. Three lines, actor = the instance:
 | `unit.turn.start` | `Unit._react`, before the turn's history opens (every turn: fresh, brief, resume, drive_authoring; not again for a continued turn) | `key, turn, action, args_sha256, task_receipt, base` |
 | `unit.turn.diverged` | `keyed_turn`, a key re-issued with other arguments (`KeyDiverged` raised) | `key, turn, recorded, given` |
 | `unit.turn.end` | `Unit._react`, once the driver returned or raised (after the loop's end hooks; a cancel writes none: unfinished) | `key, turn, action, outcome, error_type` + `failure_data` |
-| `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` |
+| `unit.turn.result` | `keyed_turn`, after the role adapter (the commit point of a keyed call) | `key, turn, entry, outcome, state, result` or `raised`, a filed turn's `admitted` and `briefs` (`{id: {value, sha256}}`, row BR) |
 
 `outcome`: `filed`, `unfiled` (returned without an accepted `turn_end`: the harness's own `LoopEnd`
 kind, the worker returns a failed report on it), `failed` (a `UnitTurnFailed`), `exhausted`, `fault`
@@ -1094,7 +1105,10 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `units.unit` (step 5 R2d): `TURN_START`, `TURN_END`, `TURN_RESULT`, `TURN_EVENTS`, `TURN_DIVERGED`,
   `RAISED_OUTCOMES`, `RESTARTED_TEXT`, `RESTARTED_BACKEND`; `TurnRecord(turn, key, action, start, end,
   result)`, `Continuation(steps, versions)`, `Unfinished(resume, turn, senders)` (R2h),
-  `keyed_turn(method)`, `KeyDiverged`,
+  `keyed_turn(method)`, `KeyDiverged`, `handed_briefs(report)`, `brief_record(briefs)`,
+  `briefs_from_record(data)` (row BR; `Unit.filed_briefs`: the briefs its last turn filed, by id,
+  empty while a turn runs and after one that did not file; set by `run_turn`, recorded with the
+  result line, rebuilt by `_from_result`),
   `arguments_sha256(args, kwargs)`, `failure_data(exc)`, `recorded_failure(data)`,
   `RecordedCause`, `RecordedFailure(message, error_type=)`, `end_outcome(filed=, error=)`;
   `TurnTask.continuing` / `.session`, `TurnEnd.restored` / `.turn`. On `Unit`: `turns`,
@@ -1116,8 +1130,9 @@ and documents sent with the next opening message through the sanitiser (`_media`
 - `units_dir() -> Path` — `config_dir() / "units"`.
 - `load_definition(path) -> UnitDefinition`; `load_definitions(directory=None) -> dict[str, UnitDefinition]`.
 - `definition_json_schema() -> dict`.
-- `ReportKind(model, fields, status_values)` — a report a unit files: its class, the `prose_fields`
-  and `status` values the role hands its report workspace today. The edit tools build their blocks
+- `ReportKind(model, fields, status_values, briefs=())` — a report a unit files: its class, the
+  `prose_fields` and `status` values the role hands its report workspace today, and the briefs it
+  writes beside it (`briefs`: reviewer `follow_up`, worker `tool_request`, lead `what_to_probe`; row BR). The edit tools build their blocks
   from these (`react.report_blocks`): an analyst report also gets its `figures` block
   (`cited_figures`), and the blocks follow the report document's order, not this tuple's.
 - `REPORTS` — `reviewer_report` (`ReviewerReport`, `REVIEWER_REPORT_FIELDS`, no status),
@@ -1241,3 +1256,11 @@ Compacted 2026-11-21 (D1); detail in git history.
   resumes as a new raw-events thread; what callers read comes from the record.
 - 2026-11-23 — DOC5 (step 5 docs pass): the wiring diagram shows no process started at wiring; the seat record sits beside the ledger; the running-seat writer marked as not built (Open items).
 - 2026-11-23 — Mid-run seat-file edits dropped (user ruling): a seat's file is written once, at launch or spawn.
+- 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): `ReportKind.briefs`; `Unit.filed_briefs`
+  with `handed_briefs`/`brief_record`/`briefs_from_record` (recorded on `unit.turn.result`, rebuilt on a
+  re-issued key); `Spawner._deliver` puts a spawned unit's briefs in its parent's inbox (kind `brief`,
+  `brief/<child>/brief/<n>/<id>`) before its report, `spawn.report.briefs`; `_reviewer_call` passes the
+  turn's briefs, `_lead_call` no `viewable`; the worker's definition chains `turn_brief_problems`.
+- 2026-11-23 — Row BR review: `handed_briefs` hands a brief on only when its route applies
+  (`BriefType.handed`: a probe with `rework`, a follow-up with a team assigned); `_deliver` keeps the
+  briefs' puts and the report's put adjacent (commented).

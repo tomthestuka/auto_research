@@ -45,7 +45,7 @@ class Block:
 
     name: str
     field: str
-    kind: str  # text | line | value | bool | list | figures | handles | keyvalue | claims | sections | tables | datasets | checks
+    kind: str  # text | line | value | bool | list | figures | handles | claims | sections | tables | datasets | checks
     hint: str
 
 
@@ -57,8 +57,6 @@ ANALYST_BLOCKS: tuple[Block, ...] = (
     Block("rework", "rework", "bool",
           "true to send the analysts back for one more round, false when this report is the result"),
     Block("rationale", "rationale", "text", "why another round is warranted (with rework true)"),
-    Block("what_to_probe", "what_to_probe", "text",
-          "what the analysts do next, handed to every worker verbatim (with rework true)"),
     Block("findings", "findings", "list",
           "the results: one '- ' item per result, each number its own citation ({{handle#/key}}, "
           "{{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}"),
@@ -66,17 +64,12 @@ ANALYST_BLOCKS: tuple[Block, ...] = (
           "the figures placed: one '- [source:index]' line per figure, by the label it was shown with; "
           "the k-th line is 'Figure k' in your prose"),
     Block("uncertainty", "uncertainty", "text", "the dominant caveats"),
-    Block("tool_request", "tool_request", "keyvalue",
-          "only for a capability the toolkit lacks or a tool that misbehaves: 'key: value' lines "
-          "(request_kind, proposed_tool_name, science_context, expected_behavior, observed_issue, "
-          "notes) and one 'validation_data: STORE | BUCKET | KEY | VERSION_ID' line per record"),
 )
 
 REVIEWER_BLOCKS: tuple[Block, ...] = (
     Block("assign_to", "assign_to", "value", "who receives this report: librarian, analysts or human"),
     Block("accepted", "accepted", "bool", "true when the analysis answers the request, else false"),
     Block("rationale", "rationale", "text", "the evidence the decision rests on"),
-    Block("follow_up", "follow_up", "text", "for the librarian or the analysts: their task, verbatim"),
     Block("title", "title", "line", "the final report's title, one line"),
     Block("abstract", "abstract", "text", "the final report's abstract"),
     Block("sections", "sections", "sections", "the body: '## heading' then that section's text, per section"),
@@ -118,10 +111,24 @@ TOOLSPEC_BLOCKS: tuple[Block, ...] = (
     Block("notes", "notes", "text", "anything else the coder should know"),
 )
 
-_TOOL_REQUEST_KEYS = (
-    "request_kind", "proposed_tool_name", "science_context", "expected_behavior",
-    "observed_issue", "notes",
+#: A worker's ``tool_request`` brief (``AnalystToolRequest``): the tool brief's blocks a worker may
+#: judge; the lead adds the package, the disposition and the checks in its own brief.
+TOOL_REQUEST_BLOCKS: tuple[Block, ...] = tuple(
+    b for b in TOOLSPEC_BLOCKS
+    if b.field in ("proposed_tool_name", "request_kind", "science_context", "expected_behavior",
+                   "observed_issue", "validation_data", "notes")
 )
+#: The lead's ``what_to_probe`` brief (``ProbeBrief``).
+PROBE_BLOCKS: tuple[Block, ...] = (
+    Block("what_to_probe", "what_to_probe", "text",
+          "what the analysts do next, handed to every worker verbatim as their next instruction"),
+)
+#: The reviewer's ``follow_up`` brief (``FollowUpBrief``).
+FOLLOW_UP_BLOCKS: tuple[Block, ...] = (
+    Block("follow_up", "follow_up", "text",
+          "the task handed to the team you assign, verbatim: the research questions, or the analysis steps"),
+)
+
 _HEADER_LIKE = re.compile(r"^#\s+[A-Za-z_][A-Za-z0-9_ ]*$")
 _HEADER_WORD = re.compile(r"^#(?!#)\s*([A-Za-z_]+)")
 _FIGURE_LINE = re.compile(r"^\[?\s*([A-Za-z0-9_.\-]+)\s*:\s*(\d+)\s*\]?$")
@@ -184,16 +191,6 @@ def _block_body(block: Block, value: Any) -> list[str]:
         for finding in value:
             out.extend(_item_lines(finding.get("claim", "")))
             out.append("  support: " + ", ".join(finding.get("support") or []))
-        return out
-    if kind == "keyvalue":
-        out = []
-        for key in _TOOL_REQUEST_KEYS:
-            if value.get(key) not in (None, ""):
-                lines = str(value[key]).split("\n")
-                out.append(f"{key}: {lines[0]}")
-                out.extend(("  " + line) if line.strip() else "" for line in lines[1:])
-        for entry in value.get("validation_data") or []:
-            out.append(f"validation_data: {_record_line(entry)}")
         return out
     if kind == "datasets":
         return [f"- {_record_line(entry)}" for entry in value]
@@ -317,44 +314,6 @@ def _parse_block(block: Block, lines: list[str], problems: list[str]) -> tuple[b
                 support = [h for h in tokens if ":" in h]  # a handle is 'lib:p1'; words between are not
             claims.append({"claim": _joined(body), "support": support})
         return True, claims
-    if kind == "keyvalue":
-        request: dict[str, Any] = {}
-        datasets: list[dict] = []
-        key = None
-        for line in lines:
-            if line.startswith("  ") and key is not None:
-                request[key] += "\n" + line[2:]
-                continue
-            stripped = line.strip()
-            if not stripped:
-                if key is not None:
-                    request[key] += "\n"
-                continue
-            head, sep, rest = stripped.partition(":")
-            head = head.strip()
-            if not sep:
-                problems.append(f"# {name}: {stripped[:60]!r} is not a 'key: value' line.")
-                continue
-            if head == "validation_data":
-                record = _record_parts(rest)
-                if record is None:
-                    problems.append(f"# {name}: validation_data takes '{_RECORD_FORM}'; it reads {rest.strip()!r}.")
-                else:
-                    datasets.append(record)
-                key = None
-            elif head in _TOOL_REQUEST_KEYS:
-                request[head] = rest.strip()
-                key = head
-            else:
-                problems.append(
-                    f"# {name}: {head!r} is not a key it takes; the keys are "
-                    f"{', '.join(_TOOL_REQUEST_KEYS)} and validation_data."
-                )
-                key = None
-        request = {k: v.strip() for k, v in request.items()}
-        if datasets:
-            request["validation_data"] = datasets
-        return True, request
     if kind == "datasets":
         datasets: list[dict] = []
         for item in _items(lines, name, problems):

@@ -322,22 +322,26 @@ def test_a_reference_keeps_the_key_order_the_tool_returned(tmp_path):
 
 
 def test_the_brief_check_reads_cited_handles_and_refuses_one_not_in_the_run(tmp_path):
-    from auto_research.agents.reviewer_tools import reviewer_turn_problems
-    from auto_research.schemas.review import ReviewerReport
+    """The reviewer's follow_up brief (CLAUDE.md §9.8) is checked by the briefs' validator its turn_end
+    runs (``turn_brief_problems``): a handle it names is a receipt of this run; prose shaped like a
+    handle is no claim."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import turn_brief_problems
+    from tests.briefs import filed
 
     store = ReceiptStore(tmp_path / "receipts")
     store.mint(source="analyst_worker_1", kind="result", produced_by=EXTRACT, toolkit_commit=RECORDED_COMMIT, data=json.dumps({"bins": BINS}))
-    report = ReviewerReport(rationale="r", assign_to="analysts",
-                            follow_up="Fit powerlaw:p1 with gauss:r2 using {{analyst_worker_1:r1}}.")
-    in_run = lambda h: store.get(h) is not None  # the runtime's predicate (roles._seat_viewable)
-    ok = reviewer_turn_problems(report, lookup=store, scope=[], budgets={"analysts": 1}, viewable=in_run)
-    assert not [p for p in ok if "of this run" in p]
-    mistyped = report.model_copy(update={"follow_up": "Fit using {{analyst_worker_1:r7}}."})
-    refused = reviewer_turn_problems(mistyped, lookup=store, scope=[], budgets={"analysts": 1},
-                                     viewable=in_run)
-    assert [p for p in refused if "of this run" in p] == [
-        "follow_up names analyst_worker_1:r7, which is not a receipt of this run. Copy each handle "
-        "exactly as a tool result or report shows it."]
+    in_run = lambda h: store.get(h) is not None  # the runtime's predicate (Unit._viewable_by_message)
+
+    def problems(text):
+        return turn_brief_problems(SimpleNamespace(briefs=filed("follow_up", text, locked=False),
+                                                   receipts=None, viewable=in_run))
+
+    assert problems("Fit powerlaw:p1 with gauss:r2 using {{analyst_worker_1:r1}}.") == []
+    assert problems("Fit using {{analyst_worker_1:r7}}.") == [
+        "brief follow_up: follow_up names analyst_worker_1:r7, which is not a receipt of this run. Copy "
+        "each handle exactly as a tool result or report shows it."]
 
 
 def test_the_page_check_refuses_a_reproduce_block_of_the_wrong_shape(tmp_path):

@@ -93,7 +93,7 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
         pytest.skip(f"toolkit registry did not load: {exc}")
     worker = AnalystWorkerAgent(model=load_registry().resolve("analyst_worker").handles[0],
                                 worker_index=0, monitor=monitor)
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     out: dict[str, Any] = {"cell": cell, "run_id": run_id, "ledger": ledger}
 
     async def run():
@@ -244,7 +244,7 @@ def _review(cell: str, worker: dict, *, context: str | None = None) -> dict[str,
         # web source by default, this run's private knowledge base), the quick channel.
         reviewer = ReviewerAgent(monitor=monitor)
         out["model"] = reviewer.model.config.model
-        control = RunControl()
+        control = RunControl(ledger=monitor)
         asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
             run_id=worker["run_id"], monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
         attach_channel((reviewer,), run_id=worker["run_id"], run_control=control, monitor=monitor)

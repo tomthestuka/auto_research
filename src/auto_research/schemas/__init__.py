@@ -1,6 +1,6 @@
 """Pydantic v2 message schemas: the inter-agent protocol."""
 
-from auto_research.schemas.analysis import AnalysisTask, AnalystReport
+from auto_research.schemas.analysis import AnalysisTask, AnalystReport, ProbeBrief
 from auto_research.schemas.artifacts import InputFile, PaperAttribution, Receipt, StoreObject
 from auto_research.schemas.base import MessageModel
 from auto_research.schemas.figures import (
@@ -22,6 +22,7 @@ from auto_research.schemas.merge import (
 from auto_research.schemas.report import ResearchReport
 from auto_research.schemas.requests import ResearchRequest
 from auto_research.schemas.review import (
+    FollowUpBrief,
     ReviewerReport,
     ReviewerSection,
     ReviewerTable,
@@ -46,6 +47,7 @@ __all__ = [
     "GATE_JOBS",
     "GateJob",
     "FigureRef",
+    "FollowUpBrief",
     "FigureCitation",
     "FiguredReport",
     "DocumentRef",
@@ -59,6 +61,7 @@ __all__ = [
     "MergeFlowResult",
     "MessageModel",
     "PaperAttribution",
+    "ProbeBrief",
     "Receipt",
     "StoreObject",
     "ResearchReport",

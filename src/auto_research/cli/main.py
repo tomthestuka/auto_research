@@ -211,8 +211,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(run.summary())
         print(f"Accepted: {run.verdict.accepted}")
         print(f"Assigned to: {run.verdict.assign_to}")
-        if run.verdict.follow_up:
-            print(f"Follow-up: {run.verdict.follow_up}")
         print("")
         print(run.verdict.rationale)
         print("")

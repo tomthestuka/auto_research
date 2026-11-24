@@ -316,9 +316,12 @@ def reviewer_check(reviewer: Any) -> Any:
     def validate(filed: Any, budgets: dict[str, int] | None = None) -> list[str]:
         lookup = reviewer.citable(ScopedLookup(store, own_source=reviewer.source,
                                                admitted=reviewer.admitted_receipts))
-        return reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup),
-                                      budgets=budgets or NO_PASSES,
-                                      viewable=lambda h: store.get(h) is not None)
+        from tests.briefs import handle_problems
+
+        briefs = dict(reviewer.filed_briefs)  # its follow_up brief, when it assigned a team (§9.8)
+        return [*reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup),
+                                        budgets=budgets or NO_PASSES, briefs=briefs),
+                *handle_problems(briefs, lambda h: store.get(h) is not None)]
 
     return validate
 

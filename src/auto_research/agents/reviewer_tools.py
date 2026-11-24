@@ -10,12 +10,13 @@ What ``turn_end`` refuses, and why each is here:
 
 * **No report.** Nothing is composed on the reviewer's behalf.
 * **No assignee.** The graph routes on ``assign_to``; a report that names no team goes nowhere.
-* **A task with nothing to hand on.** A report to the librarian or the analysts is handed to that
-  team verbatim, so an empty ``follow_up`` is not a decision.
+* **A task with nothing to hand on.** A report to the librarian or the analysts hands that team the
+  turn's ``follow_up`` brief verbatim (a report of its own on that edge, CLAUDE.md §9.8, checked by
+  ``turn_brief_problems``), so an assignment without one is not a decision.
 * **An assignment with no passes left**, naming the cap, which is Python's.
 * **A report to the human missing its parts** (title, abstract, a section, a finding).
-* **A number no evidence grounds**, anywhere in the report except the brief (``follow_up``: a
-  prescription, not a claim, human 2026-09-25). Evidence is what the analysis produced — toolkit
+* **A number no evidence grounds**, anywhere in the report (the brief, ``follow_up``, is a
+  prescription, not a claim, human 2026-09-25, and no field of the report). Evidence is what the analysis produced — toolkit
   results, commits, papers by attribution — never what a role read (``is_evidence``). Any receipt the reviewer can read grounds
   any field, except an input (the request, a dispatched task, a file the human sent), which grounds
   a text only when that text cites it (:func:`reviewer_scope`). The human's reply text is a nudge,
@@ -30,14 +31,13 @@ What ``turn_end`` refuses, and why each is here:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from auto_research.agents.react import NO_REPORT
 from auto_research.provenance import ReceiptLookup, check_report_fields
-from auto_research.provenance.refs import brief_handle_problems
 from auto_research.report.html import HtmlResult, render_html
 from auto_research.report.render import CompileResult, RenderResult, compile_report, render_report
 from auto_research.schemas.review import ReviewerReport
@@ -48,7 +48,7 @@ REVIEWER_SOURCE = "rev"
 #: The fields the reviewer's report document holds, every one a real ``ReviewerReport`` field with a
 #: block in ``report_edit.REVIEWER_BLOCKS`` (whose hints the tool descriptions list).
 REVIEWER_REPORT_FIELDS: tuple[str, ...] = (
-    "accepted", "rationale", "assign_to", "follow_up",
+    "accepted", "rationale", "assign_to",
     "title", "abstract", "sections", "key_findings", "figures", "tables",
 )
 #: The reviewer files no ``status``: its decision is the verdict fields themselves.
@@ -69,12 +69,6 @@ def reviewer_scope(lookup: ReceiptLookup) -> list[str]:
     return [h for h in (handles() if callable(handles) else []) if not h.startswith("input:")]
 
 
-#: The reviewer's brief to the next team (human ruling 2026-09-25): a prescription, not a claim,
-#: so its numbers are not grounded — and, dispatched, it grounds nothing downstream
-#: (``provenance.store.is_evidence``: a ``dispatch`` input is not evidence).
-BRIEF_FIELDS = frozenset({"follow_up"})
-
-
 def _own_source(lookup: Any) -> str:
     """The source ``self:`` stands for in a reviewer's report: its lookup's own (a spawned reviewer's
     is its instance's, step 5), else the starting reviewer's (:data:`REVIEWER_SOURCE`)."""
@@ -82,8 +76,9 @@ def _own_source(lookup: Any) -> str:
 
 
 def reviewer_claims(report: ReviewerReport) -> dict[str, str | list[str]]:
-    """The report's prose the grounding check reads: every field but the brief."""
-    return {k: v for k, v in report.prose_fields().items() if k not in BRIEF_FIELDS}
+    """The report's prose the grounding check reads: every field (its brief to the next team is a
+    report of its own, ``follow_up``, which grounds nothing: human ruling 2026-09-25)."""
+    return report.prose_fields()
 
 
 @dataclass
@@ -163,13 +158,15 @@ def reviewer_turn_problems(
     scope: Sequence[str],
     budgets: Mapping[str, int],
     render: ReviewerRender | None = None,
-    viewable: Callable[[str], bool] | None = None,
+    briefs: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Everything that stands between the reviewer's report and the end of its turn.
 
     ``scope`` is every handle the reviewer can read (``ScopedLookup.handles()``); ``budgets`` is
     how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
-    runs only for a report to the human, and only once every other problem is fixed.
+    runs only for a report to the human, and only once every other problem is fixed. ``briefs`` are
+    the turn's briefs by id: an assignment to a team needs its ``follow_up`` brief (whose handles
+    ``turn_brief_problems`` checks).
     """
     if report is None:
         return [
@@ -182,21 +179,18 @@ def reviewer_turn_problems(
     to_human = report.assign_to == "human"
     if report.assign_to is None:
         problems.append(
-            "assign_to is empty. Set it to 'librarian' (follow_up is the research questions), "
-            "'analysts' (follow_up is the analysis task) or 'human' (the report is sent to the "
-            "human to discuss)."
+            "assign_to is empty. Set it to 'librarian' (your follow_up brief is the research "
+            "questions), 'analysts' (your follow_up brief is the analysis task) or 'human' (the "
+            "report is sent to the human to discuss)."
         )
     elif not to_human:
         team = report.assign_to
-        if not report.follow_up.strip():
+        if "follow_up" not in (briefs or {}):
             problems.append(
-                f"follow_up is empty. It is handed to the {team} verbatim as their task: write the "
-                "questions to answer or the steps to run."
+                f"No follow_up brief is written. It is handed to the {team} verbatim as their task: "
+                "write it with write_report and report set to follow_up, stating the questions to "
+                "answer or the steps to run."
             )
-        readable = set(scope)
-        problems.extend(brief_handle_problems(
-            "follow_up", report.follow_up,
-            lambda h: h in readable or (viewable is not None and viewable(h))))
         if budgets.get(team, 0) <= 0:
             problems.append(
                 f"No {_PASS_NAMES[team]} remain in this run, so the {team} cannot be assigned. "

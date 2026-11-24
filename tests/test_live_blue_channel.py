@@ -117,7 +117,7 @@ def _team(monitor, run_id: str, human=_scripted_human):
     from auto_research.run_control import RunControl
     from auto_research.storage import Storage
 
-    control = RunControl()
+    control = RunControl(ledger=monitor)
     handles = resolve("analyst_worker").handles
     seats = {
         "reviewer": ReviewerAgent(monitor=monitor),

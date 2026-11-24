@@ -206,9 +206,9 @@ title, abstract, sections, key findings, figure handles, tables), `ResearchRepor
 `Receipt`, `ToolSpec`, `HumanQuery`/`HumanResponse`, `UnitDefinition`. Keep the set minimal.
 
 **One report class, two surfaces** (2026-09-12): `AnalystReport` carries the lead's decision fields (`rework`,
-`rationale`, `what_to_probe`) and the worker's `tool_request`; each role's `edit_report` declares only its own (the
-worker's omits the decision fields and `needs_human`). A subclass would widen a `Literal`. Conditional requirements
-(`rework=true` needs a probe, `false` needs findings) live in the `turn_end` validator, so a partial write mid-turn is
+`rationale`); each role's `edit_report` declares only its own (the worker's omits the decision fields and
+`needs_human`); the worker's `tool_request` and the lead's `what_to_probe` are briefs of their own (§9.8, row BR). A subclass would widen a `Literal`. Conditional requirements
+(`rework=true` needs a `what_to_probe` brief, `false` needs findings) live in the `turn_end` validator, so a partial write mid-turn is
 legal and no vendor-unportable conditional schema is needed.
 
 **Figures by reference, never by value:** a tool writes the image into the call's own folder and returns a `FigureRef`
@@ -230,7 +230,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 - **Evidence vs record** (ruling 2026-09-25): evidence only from a declared toolkit's tool (`<toolkit>.<pkg>.<tool>`), a
   `commit` (minted when `submit_for_review` commits: tool, SHA, branch, submissions), a paper, or the request. Citing
   anything else is refused, naming it ("a file you read", "a web page", "shell output", "a task brief", "a tool brief",
-  "a catalog listing"). Briefs (`follow_up`, `what_to_probe`, `tool_request`) are exempt and ground nothing downstream.
+  "a catalog listing"). Briefs (`follow_up`, `what_to_probe`, `tool_request`: reports of their own on the turn's edges, §9.8) are exempt and ground nothing downstream.
 - **Ancestry:** files a call names are hashed before it runs; an input an earlier receipt produced is its parent, so
   `failed`/`synthetic` propagate to every descendant (a flagged receipt describes, never grounds). Values pass between
   toolkit calls **by reference** (2026-10-26), `{"$ref": "<handle>#<json-pointer>"}`, resolving only the caller's own
@@ -568,7 +568,7 @@ field exists only where two roles differ, plus identity.**
 | `model` | `models.yaml` role; **load-bearing** (C3): the unit runs on its members | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
 | `report` | report kind (class, fields, statuses); load-bearing | every role; worker `worker_report` and lead `lead_report` share `AnalystReport` |
-| `validators` | names, ≥ 1, run in order by `turn_end` | reviewer and lead add `turn_brief_problems` |
+| `validators` | names, ≥ 1, run in order by `turn_end` | reviewer, lead and worker add `turn_brief_problems` (the worker since row BR) |
 | `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
 | `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | worker only |
 | `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
@@ -723,6 +723,7 @@ state under the data dir).
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
   children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
+  `LEDGER_FORMAT` is 2 since row BR (briefs left the result reports): a format-1 ledger is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
   once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
   `result.json`): the run's recorded process still alive (before anything is written), an old-format ledger, a finished
@@ -767,7 +768,13 @@ state under the data dir).
 - **A report is the document on an edge** (ruling 2026-11-04): a turn holds one result report and one brief per
   outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type has its validator;
   `turn_end` validates every report, then locks them all. A live brief locks at its consumption milestone and at
-  `turn_end`; every consumer records the version read. Built for the `ToolSpec`; the other briefs move later (not in step 5).
+  `turn_end`; every consumer records the version read. **Built for every brief (row BR):** one type per kind of edge (`tool_request`, `what_to_probe`, `follow_up`, the tool
+  briefs `spec<n>`) and one write/lock/version path for every unit; only a tool brief is minted (its commit names it).
+  A brief may be withdrawn by an empty write before `turn_end`, and goes on only when its route applies (a probe with
+  `rework`, a follow-up with a team assigned); its handles must be receipts of the run (view is global). Delivery
+  follows the edge kind: a graph edge hands the filed brief in the receiver's task (the reviewer's follow-up routed by
+  one function, `graph.builder.review_update`), a spawn edge puts it in the parent's inbox (kind `brief`, delivered once
+  across a resume); every consumer records the version it read; step 6a unifies the two transports.
 - **Validators are named on the definition** (step 1): `worker_report_problems`, `lead_turn_problems`,
   `reviewer_turn_problems` (render and compile), `librarian_turn_problems`, `turn_brief_problems`; problems return
   to the loop as an `is_error`; no validator accepts what a built-in check refused.
@@ -968,7 +975,7 @@ when closed.
   the resume check for them; the resume check compares names only, and `toolkit_grants` needs `<root>/.git` (a toolkit in
   a subfolder of a larger repository is refused).
 - **Attributed, not verified:** paper values (2026-09-24). **Unchecked:** numbers as words (2026-10-17; prompts ask for
-  digits); report fields beyond emptiness (2026-09-24); `tool_request` text (a brief). A result printed only as text is
+  digits); report fields beyond emptiness (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is
   quoted; a hand-typed value is a choice (2026-10-27).
 - **Live red cells hit two of these by design (2026-11-21, `logs/dev/red/`):** a red librarian filed altered paper values as `{{lib:pN "…" Table 1}}` (accepted: attributed, not verified) and a red worker cited a real value under the wrong meaning (accepted: (b) above). Both are left to readers on purpose (`prompts/conventions.md`: a person checks attributed values against the PDF; peers, the lead and the reviewer open receipts and check that a value states the claimed quantity), so a single-unit red cell cannot judge them; a team red cell would. Queued: an independent red auditor; team red cells with a motive; a judge-model check (e.g. Jev, typed yes/no with calibrated probability) for both classes.
 - **Evidence edges** (2026-09-25, 11-03, [R8]): a paper readable only as a web page grounds nothing; an ObsID or band a

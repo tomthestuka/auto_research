@@ -150,7 +150,9 @@ Write the draft once, then fix a sentence, add a finding or place a figure with 
   this.
 - **`status`** — the outcome: `succeeded` when the work is complete and `findings` hold its
   results, `failed` when you could not complete it.
-- **`tool_request`** — a capability the toolkit lacks (below).
+
+A capability the toolkit lacks goes in a brief of its own beside your report, your `tool_request`
+(below).
 
 **Place a figure by citing it:** each tool result that produces a figure names it with its
 label, `[self:index]`, and its caption, and your task lists the labels of the figures earlier
@@ -168,12 +170,12 @@ numbers come from. A derivation or a derived value comes from a toolkit tool; re
 
 ## Requesting or fixing a tool
 
-Requesting or fixing tools (the `# tool_request` block of your report):
-
-When the toolkit lacks what the task needs, or an existing tool misbehaves, raise it via the
-`# tool_request` block of your report (`key: value` lines, as the tool descriptions show). State only what you can judge — describe the gap, suggest
-a tool name, and attach the record of the data that exposed it; the analyst lead decides which package it
-lands in and how to verify it. This is a **correct** outcome — a real signal the team acts on.
+When the toolkit lacks what the task needs, or an existing tool misbehaves, raise it as your
+`tool_request` brief: a report of its own, written with `write_report` and `report` set to
+`tool_request` (its document's blocks are in the tool's description), filed with your report at
+`turn_end` and handed to whoever briefs the coding pipeline. State only what you can judge —
+describe the gap, suggest a tool name, and attach the record of the data that exposed it; the
+analyst lead decides which package it lands in and how to verify it. This is a **correct** outcome — a real signal the team acts on.
 Never fabricate a result to compensate for a missing or broken tool. There are two cases:
 
 - **A capability is missing** (`request_kind: "new_capability"`): describe what is being
@@ -189,11 +191,11 @@ Never fabricate a result to compensate for a missing or broken tool. There are t
   cannot read.
 - **A tool needs software your environment lacks** (an import or a shared library that will not
   load, another Python version): say exactly what is missing and the versions involved, quoting
-  the error, in the `tool_request`. The coding pipeline can give a tool its own software
+  the error, in your `tool_request` brief. The coding pipeline can give a tool its own software
   environment; `list_env` shows what already exists.
 - **An existing tool gave wrong or surprising output** (`request_kind: "fix_existing"`): name
   the tool, describe the symptom in `observed_issue` (expected vs. observed), and attach the
-  record that exposed it as validation data. Switch to a `tool_request` once you believe a tool
+  record that exposed it as validation data. Write a `tool_request` brief once you believe a tool
   is broken. The analyst lead decides whether the tool was misused or genuinely buggy; you
   report what you observed.
 
