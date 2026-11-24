@@ -66,10 +66,19 @@ def _worker_reports(state: str, store, work: Path):
                 findings=[], status="failed",
             ),
         ]
-    # Real receipts behind the workers' numbers, as a live run has them.
-    r0 = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.xspec_utils.fit_pol",
+    # Real receipts behind the workers' numbers, as a live run has them: a tool the bound toolkit's
+    # manifest declares (`run_fit`), stamped with the toolkit and the commit it ran at (CLAUDE.md §9.3.3;
+    # without the stamp production reads them as navigation, not evidence).
+    from auto_research.provenance.capture import toolkit_commit
+    from auto_research.toolkit_contract import toolkits
+
+    [contract] = toolkits()
+    stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root)}
+    assert stamp["toolkit_commit"], f"toolkit {contract.name} at {contract.root} has no readable commit"
+    tool = f"{contract.name}.xspec_utils.run_fit"
+    r0 = store.mint(source="analyst_worker_0", kind="result", produced_by=tool, **stamp,
                     data="PD = 4.0 +/- 0.2 %, PA = -20.7 +/- 1.4 deg")
-    r1 = store.mint(source="analyst_worker_1", kind="result", produced_by="research_toolkit.xspec_utils.fit_pol",
+    r1 = store.mint(source="analyst_worker_1", kind="result", produced_by=tool, **stamp,
                     data="PD = 3.4 +/- 0.2 %, PA = -21.0 +/- 1.6 deg")
     return [
         AnalystReport(summary=f'Worker 1 measured {{{{{r0.handle} "PD = 4.0 +/- 0.2 %"}}}}.',

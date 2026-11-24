@@ -125,13 +125,14 @@ def test_the_value_must_be_the_argument_whole_sign_and_digits_included(tmp_path)
                                "0.51": f"{{{{{r1}#/$args/cl}}}}"}
 
 
-def test_a_setting_is_cited_as_what_its_call_was_given_too(tmp_path):
-    """User ruling 4 (2026-11-23): ``{{h#/$args/<name>}}`` names what call h was given, any argument
-    kind, so a setting typed in prose is offered its citation as a chosen value is."""
+def test_a_setting_is_not_offered_as_a_citation(tmp_path):
+    """Review RC0cd F2, ruled 2026-11-24: the hint offers ``{{h#/$args/<name>}}`` for a parameter
+    chosen with its reason or a value passed by reference, never for a setting typed without a
+    reason, so a refusal does not teach a writer to turn its own typed digit into a citation."""
     store = ReceiptStore(tmp_path / "receipts")
     r1 = _call(tmp_path, store, {"mission": 4, "n": _why(7)})
     _, (problem,) = _refusal(tmp_path, store, "Seen 7 times in 4 bins {{%s}}." % r1)
-    assert _hints(problem) == {"7": f"{{{{{r1}#/$args/n}}}}", "4": f"{{{{{r1}#/$args/mission}}}}"}
+    assert _hints(problem) == {"7": f"{{{{{r1}#/$args/n}}}}", "4": ""}
 
 
 def test_a_failed_call_and_a_shell_return_are_never_named(tmp_path):

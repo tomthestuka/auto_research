@@ -1366,7 +1366,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   leaving `filed_briefs` for a job, the kept turn kept on a failed answer (`_seat_react`, `_restore_kept`)
   and rebuilt for a filed one (`_materialize_kept`), `RECEIVED_KINDS`, `granted_tools` + `ask`;
   `SessionDriver.loop` keeps the kept session for a `job` turn.
-- 2026-11-24 — Row RC2 review (tmp_review_RC2.md): a wait edge counts while its waiter holds its turn lock
+- 2026-11-24 — Row RC2 review (stateless review): a wait edge counts while its waiter holds its turn lock
   (`Spawner._in_turn`), and a message resume a sender waits for is an edge (`resumed_by`); a re-issued job
   waits for every turn the run stopped in but its own key (`after_unfinished`, `_clear_unfinished` from
   `_reissued` and `resume`); an answer's scope admits what the unit's filed turns admitted (`_admitted_before`);

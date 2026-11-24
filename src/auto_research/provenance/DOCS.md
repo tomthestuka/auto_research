@@ -470,9 +470,11 @@ Rulings in force:
   `$args` reference without the call's returned value.
 - 2026-11-24 — Row RC0 review: a `{{h#/$args/<name>}}` whose argument was passed in by `$ref` keeps the flag
   rule (the call or the receipt it was read from flagged: refused under evidence; `_carried`), so a
-  flagged result is not laundered through a later call's arguments; `ARGS_HINT_EVERY_KIND` (True) says
-  whether a refusal's hint offers `$args` for a setting too, kept flippable pending the user's ruling (F2).
+  flagged result is not laundered through a later call's arguments; `ARGS_HINT_EVERY_KIND` says
+  whether a refusal's hint offers `$args` for a setting too (False since the F2 ruling, 2026-11-24).
 - 2026-11-24 — Review RC5 (wording only): the echo refusal shows the call's argument as a value given
   to that call (with its reason when one was typed); the uncited-number refusal says a `$args`
   citation describes the call, a result being the value a tool returned. `_given_as` unchanged
   (awaits the F2 ruling).
+- 2026-11-24 — F2 ruled (user): the refusal hint offers `{{h#/$args/<name>}}` only for a parameter typed
+  with its reason or a value passed by reference, never for a setting; `ARGS_HINT_EVERY_KIND = False`.

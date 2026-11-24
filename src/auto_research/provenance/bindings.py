@@ -511,8 +511,8 @@ def _context(prose: str, start: int, end: int) -> str:
 
 #: Whether a refusal's hint offers ``{{h#/$args/<name>}}`` for a value typed into a call without a
 #: reason (a setting) too, or only for a parameter chosen with its reason or a value passed by reference.
-#: Awaiting the user's ruling (review RC0cd F2); the citation itself resolves for any argument either way.
-ARGS_HINT_EVERY_KIND = True
+#: Ruled 2026-11-24 (review RC0cd F2): only those two; the citation itself resolves for any argument.
+ARGS_HINT_EVERY_KIND = False
 
 
 class _Resolved:

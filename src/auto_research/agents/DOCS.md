@@ -1247,7 +1247,7 @@ Rulings in force (detail in the body where it states current behaviour):
   `AgentRole._call_over_messages` (its only caller); `_structured_loop` lost its `tools`/
   `cache_prefix`. Fixes polevo-20261105 seq 2765 → 2768 (a loop's rejection composed into an
   approval).
-- 2026-11-23 — Row RC1 review fixes (`tmp_review_RC1.md` 1–6): written vs unset item fields kept apart
+- 2026-11-23 — Row RC1 review fixes (stateless review, findings 1–6): written vs unset item fields kept apart
   (`"default": null`), blank optional text reads as not written, NaN/Infinity/overflow and a key twice
   refused (`parse_jsonl`'s strict `json.loads` hooks), lines numbered below the header with blanks
   counted, blank names and record parts refused (names compared stripped); `author_chain` reads a
@@ -1270,7 +1270,7 @@ Rulings in force (detail in the body where it states current behaviour):
   the reviewer's `provenance_check` returns the `BindingResult`, the chain driver gives each link's
   session its dependency states; the named validators read one report's pipeline. The tool brief's
   `arguments` and `returns` blocks say "at least one" (ruling 1).
-- 2026-11-24 — Row RC0 review (tmp_review_RC0ab.md, tmp_review_RC0cd.md): `report_jobs` checks each
+- 2026-11-24 — Row RC0 review (stateless reviews RC0ab, RC0cd): `report_jobs` checks each
   class's floor (`required_jobs`: a result class always holds `report_written`, `citations_resolve`,
   `citations_evidence` and its role's rules; a brief `brief_handles`; the verdict `verdict_written`,
   `verdict_rules`) and each job's fit (`FITS`: a job on a class it was not written for is refused at
