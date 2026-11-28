@@ -755,10 +755,11 @@ def _reference_problem(resolved: "_Resolved", binding: Binding) -> tuple[str, st
     receipt, _, _ = resolved.entry(binding.handle)
     ref = f"{{{{{binding.handle}#{binding.pointer}}}}}"
     given = is_args(binding.pointer or "")
-    # A value typed into a call describes the call, so a flag on the call does not refuse it; a value
-    # passed in by reference carries what it was read from, so the flags rule applies to it (review).
+    # One rule for every flag (main's call on value boxes row 4, 2026-11-28): a flagged receipt
+    # describes, never grounds or boxes, so a value its call was given is refused too; a value passed
+    # in by reference carries what it was read from, so the flags rule applies to that source as well.
     carried = _carried(resolved, binding) if given else []
-    if receipt is not None and receipt.flags and (not given or carried):
+    if receipt is not None and receipt.flags:
         return "evidence", (f"{ref} reads {binding.handle}, which is marked {', '.join(receipt.flags)}; a value "
                             "from it cannot support a claim. Reference a result without that mark.")
     from auto_research.provenance.refs import passable

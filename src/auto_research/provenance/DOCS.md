@@ -87,7 +87,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   parameter or a reference is reachable that way (a setting, a path or a default carries no source;
   the 2026-11-03 rule). In a report, `{{h#/$args/<name>}}` names what call h was given, any argument
   kind (user ruling 4, 2026-11-23; `argument_value(given=True)`): a `resolve` reference that describes
-  the call and grounds no result (a flag on the call does not refuse it), rendered labelled as given
+  the call and grounds no result (a flag on the call refuses it, as every citation of a flagged
+  receipt: main's call, value boxes row 4, 2026-11-28), rendered labelled as given
   to call h (the model's `render_values`, the report's LaTeX and HTML). This
   replaced the copy refusal (`RetypeCheck`, 2026-10-26 → 2026-11-03), which compared typed floats
   with what results held: by ruling, a typed number now enters only with its reason, shown in every
@@ -215,6 +216,40 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   digit may not follow a digit, `.`, or a sign (`+/-` excepted, it is an error bar); one starting
   with a sign may not follow a digit or `.` (a range, not a minus); one ending in a digit may not
   precede a digit, `.digit` or an exponent.
+- **Value boxes** (value boxes row 4, rulings 2026-11-24 and 2026-11-28, main's calls on the row 4
+  review; `boxes.py`): every cited value is decided into one of four boxes by code, from the
+  receipt alone (`Receipt.returns`, the roles the manifest declared at the commit the tool ran at,
+  and `Receipt.defaulted`, the arguments its default filled), never by the writer: **evidence** (a
+  key declared `measured`; an undeclared key equal to no argument of its call), **choice**
+  (`{{h#/$args/x}}` the caller wrote or passed by `$ref`; the research request's words),
+  **fixed** (a key declared `constant`; `{{h#/$args/x}}` the default filled; a coding-pipeline
+  commit record), **paper** (a paper's attribution). A key declared an echo, or an undeclared key
+  equal to an argument's leaf, takes **that argument's box**: fixed when the default filled it or
+  the call was not given it (the value is the tool's own), a choice when the caller typed it, and
+  for a value that came in by `$ref` the box and lineage of the value it came from (at the same
+  place inside it); echoing several arguments, evidence or fixed only when every one is, else a
+  choice. The role at a pointer is the deepest covering pattern, a literal before a `*` at equal
+  depth (D1). A quote takes the role of the text the tool printed (`$stdout`) or of its declared
+  products (`$products`): a text declared a `log` is refused (logs are navigation: read them, cite
+  nothing from them); the JSON the runtime shows for a tool that printed nothing is refused ("cite it
+  as `{{h#/<pointer>}}`"); measured or undeclared text is evidence, a choice when every number in
+  the quote is one the caller typed (a number, or a string holding it whole; never a default, never
+  a value that came in by `$ref`). A receipt carrying any flag gets no box, its `$args` included
+  (a flagged receipt describes, never grounds or boxes; the citation check refuses it too). A
+  whole-receipt cite and a receipt that is no evidence get no box; scope and the evidence rule stay
+  with the citation checks. **The lineage walk** (`store_end`) goes breadth first over the run's
+  whole store from the cited receipt and ends at the first receipt whose call read a store object
+  pinned (an `object` input) or made one (a write that is not a delete marker: anything in the store
+  is science data), following parents (`$ref` receipts and in-run input bytes) except one the call
+  named only through `{"$ref": "h#/$args/…"}` (a parameter passed on carries no data: the walk
+  follows where that argument itself came from by `$ref`, none for a typed value), every
+  `inputs[].receipt` (already among the parents of every receipt `mint` writes), and from a product
+  or figure its call's result receipt (same source and call id, which holds the call's writes); a
+  visited set stops cycles; it reads receipts only, no catalog. **Residuals:** a folder passed as
+  a `path` is hashed as a listing and links no receipt, so a chain through a folder of products
+  reaches no store object (review C7); an echo of a whole container passed by `$ref` takes the
+  container's declared role, and reads a choice when none covers it; the arguments of a call
+  minted before 2026-11-28 whose tool returned no keys were never stored, so its quotes stay evidence.
 - **Exemptions** (numbers that name things): Figure/Table/Eq. references, 4-digit years (covering
   "et al. 2022"), astronomical source designations (`GRS 1915+105`). A markup caller passes
   further `exempt_spans` (e.g. a math index).
@@ -247,6 +282,20 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the agent view's printer:
   each reference followed by its value and source, `2.72 [h#/k]`, for a model (a number with no
   source was typed); a `⟦`/`⟧` the writer typed prints as `[`/`]`; `DISPLAY_DIGITS = 3`, `COPY_MIN_DIGITS = 3`.
+- `boxes.box_of(lookup, citation) -> Boxed` (`lookup`: the run's store or a lookup over it, read
+  through its `.store`; `citation`: anything with `handle`, `pointer`, `quote`, as
+  `bindings.bind_cite` gives it, `self:` resolved); `boxes.Boxed(box, why, store_object=None,
+  refusal=None)`: `box` a `boxes.Box` (`EVIDENCE`, `CHOICE`, `FIXED`, `PAPER`, a `StrEnum` whose
+  values are the words the views print) or `None`; `why` the decision in words (an evidence box
+  names the store object its chain reaches, `db raw/k@v3`, or "its chain reaches no store object";
+  a choice the argument's source, `refs.argument_source`; a fixed value the commit; a `$args`
+  citation that does not read, no box and the reading's error); `store_object`
+  the `StoreObject` an evidence value's chain reaches; `refusal` the text a check returns for a
+  quote from a declared log or of the JSON shown for a tool that printed nothing (its box `None`;
+  it names the receipt and pointer form to cite instead). A flagged receipt's `box` is `None`. `boxes.role_at(returns, pointer) -> str | None` (the
+  recorded role at a JSON pointer, or of `$stdout`/`$products`; `{"": "navigation"}` covers
+  everything). `boxes.store_end(lookup, handle) -> StoreObject | None` (the lineage walk).
+  `boxes.STDOUT`, `boxes.PRODUCTS`, `boxes.LOG`.
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every
   role gets its store here (two instances on one directory would mint duplicate handles).
@@ -554,3 +603,21 @@ Rulings in force:
   regexes lost to their value-first scan, is read (the stray `{{` before it still refused).
 - 2026-11-28 — Row 0 review (`tmp_review_value_boxes_0.md`): `reserved_problems` shared by the citation
   pass and every brief and job (`agents.react.brief_problems`); the grammar's hand-copied handle patterns pinned by a test.
+- 2026-11-28 — Value boxes row 4 (box decision and lineage walk): new `boxes.py` (`Box`, `Boxed`,
+  `role_at`, `box_of`, `store_end`), read by nothing yet (rows 5–7 print and check boxes through it).
+  Decided on the plan's §2.3 cases from the receipt alone; a returned value equal to a defaulted
+  argument reads fixed (main's call on row 3); every quote from a text declared a log is refused
+  (main's brief; user ruling 1 names a number). The walk also follows a product's or figure's call
+  result (same source and call id), since a call's writes are named on its result receipt only.
+- 2026-11-28 — Row 4 review (`tmp_review_value_boxes_4.md`): the walk does not follow a parent named
+  only by a `$args` reference (F2); a product's log-quote refusal names the call's result receipt (F3); a
+  `$args` citation that does not read has no box (F4); a quoted number held whole by a string
+  argument reads as given (F5). Design questions C1–C7 and residuals in the review file.
+- 2026-11-28 — Main's calls on the row 4 review: every toolkit call's arguments blob is stored, also
+  for a tool that returned no keys (`capture.receipt_call`, F1); a citation of a flagged receipt is
+  refused whatever its form, `$args` included (`bindings._reference_problem`: one rule for every flag),
+  which keeps the frozen cell's refusal of a failed call's `$args`; an echo of a value that came in by
+  `$ref` takes the box and lineage of its source (C1); a quote of the JSON shown for a tool that
+  printed nothing is refused, and quote demotion reads only what the caller typed (C2/C5); every
+  log quote refused (C3); a write ends the walk (C4); an echo of an argument the call was not given
+  is fixed (C6); a folder input is a residual (C7).

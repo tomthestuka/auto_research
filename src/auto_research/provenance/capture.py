@@ -308,8 +308,11 @@ def receipt_call(
     if returned:
         # Key order as the tool returned it: a consumer may iterate the dict.
         extra["returned_sha256"] = store.put_blob(json.dumps(dict(returned), default=str))[1]
+    if returned or toolkit is not None:
         # The call's arguments under their own hash (`args_sha256`), so a value the call was
-        # given and merely echoes is known as the caller's parameter (`refs.call_arguments`).
+        # given and merely echoes is known as the caller's parameter (`refs.call_arguments`), and
+        # `{{h#/$args/x}}` reads, for a toolkit tool that printed text and returned no keys too
+        # (value boxes row 4, review F1).
         from auto_research.provenance.calls import canonical_args
 
         store.put_blob(canonical_args(dict(args)))

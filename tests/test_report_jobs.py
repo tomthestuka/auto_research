@@ -369,12 +369,19 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
     returned = store.put_blob(json.dumps({"pd": 4.0213}))[1]
     call = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
                       toolkit_commit=RECORDED_COMMIT, data=json.dumps({"pd": 4.0213}), args=args,
-                      returned_sha256=returned, failed=True)
+                      returned_sha256=returned)
+    failed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                        toolkit_commit=RECORDED_COMMIT, data=json.dumps({"pd": 4.0213}), args=args,
+                        returned_sha256=returned, failed=True)
     scope = ScopedLookup(store, own_source="analyst_worker_0")
     text = (f"ObsID {{{{{call.handle}#/$args/obsid}}}} in {{{{{call.handle}#/$args/band/0}}}}-"
             f"{{{{{call.handle}#/$args/band/1}}}} keV at {{{{{call.handle}#/$args/cl}}}}.")
     checked = check_bindings(text, scope)
-    assert checked.problems == []  # a setting resolves; a flag on the call does not refuse what it was given
+    assert checked.problems == []  # a setting resolves
+    # A flagged receipt describes, never grounds: what its call was given is refused too (main's call,
+    # value boxes row 4, 2026-11-28).
+    given_to_failed = check_bindings(f"ObsID {{{{{failed.handle}#/$args/obsid}}}}.", scope)
+    assert given_to_failed.by_job("evidence") and "marked failed" in given_to_failed.problems[0]
     assert render_values(text, scope).startswith(f"ObsID 01002901 [given to call {call.handle}: {call.handle}#/$args/obsid]")
     missing = check_bindings(f"{{{{{call.handle}#/$args/nope}}}}", scope)
     assert missing.by_job("resolve") and "its call took no argument 'nope'" in missing.problems[0]
@@ -389,7 +396,7 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
                        toolkit_commit=RECORDED_COMMIT, data="ok", args=passed, parents=[parent.handle])
     laundered = check_bindings(f"PD = {{{{{child.handle}#/$args/x}}}} %.", scope)
     assert laundered.by_job("evidence") and "synthetic" in laundered.problems[0], laundered.problems
-    flagged = check_bindings(f"PD {{{{{call.handle}#/pd}}}}.", scope)
+    flagged = check_bindings(f"PD {{{{{failed.handle}#/pd}}}}.", scope)
     assert flagged.by_job("evidence") and "marked failed" in flagged.problems[0]  # a returned value still grounds nothing
     with pytest.raises(RefError, match="typed with no reason and no reference"):
         point(store, call.handle, "/$args/obsid")  # passed into another call, a setting stays refused

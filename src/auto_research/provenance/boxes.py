@@ -1,0 +1,547 @@
+"""Value boxes: what a cited value is, decided by code from the receipt it points at.
+
+Every value a report cites is shown in one of four boxes (value boxes plan §2.3; rulings
+2026-11-24 and 2026-11-28), never chosen by the writer:
+
+* **evidence**: a value a tool computed from data (the manifest declares the returned key
+  ``measured``; an undeclared key that equals no argument of its call reads the same); its chain
+  should reach a store object (:func:`store_end`, which the lineage job checks);
+* **choice**: what a call was given (``{{h#/$args/x}}``), a returned key echoing an argument the caller
+  wrote, the research request's words;
+* **fixed**: a constant of the tool's code (a key declared ``constant``, an argument the manifest's
+  default filled, an echo of one), a value in a coding-pipeline commit record;
+* **paper**: a value attributed to a paper with its place.
+
+:func:`box_of` reads only the receipt (its recorded roles, ``Receipt.returns``, and the arguments
+the manifest's default filled, ``Receipt.defaulted``), so the decision is the same at every check
+and in every view, on resume too. It judges no scope, flag or evidence rule (the citation checks
+do); a whole-receipt cite holds no value and gets no box. A quote from a text the tool declares a
+``log`` is refused (user ruling 1, 2026-11-28): :attr:`Boxed.refusal` says so.
+
+No third-party package; ``provenance.bindings`` (its ``normalise``) is read lazily, since bindings
+prints boxes through this module.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any, Protocol
+
+from auto_research.provenance.inputs import ECHO, TEXT_OUTPUTS, _pattern_segments
+from auto_research.provenance.refs import (
+    ARGS_POINTER,
+    RefError,
+    _ref_text,
+    argument_source,
+    argument_value,
+    call_arguments,
+    is_ref,
+    point,
+    received_arguments,
+    refs_in,
+    split_ref,
+    typed_parameter,
+)
+from auto_research.provenance.store import INPUT_SOURCE, REQUEST_PRODUCER, is_evidence, not_evidence_name
+from auto_research.provenance.syntax import NUMBER_RE
+from auto_research.schemas.artifacts import Receipt, StoreObject
+
+
+class Box(StrEnum):
+    """The four boxes a cited value is shown in."""
+
+    EVIDENCE = "evidence"
+    CHOICE = "choice"
+    FIXED = "fixed"
+    PAPER = "paper"
+
+
+@dataclass(frozen=True)
+class Boxed:
+    """What :func:`box_of` decided for one citation: its ``box`` (``None``: no box, a whole-receipt
+    cite or a receipt that is no evidence, which the citation checks refuse by name), ``why`` in
+    words, the store object an evidence value's chain reaches (``None``: it reaches none), and the
+    ``refusal`` text when the citation cannot stand whatever its scope (a quote from a declared log)."""
+
+    box: Box | None
+    why: str
+    store_object: StoreObject | None = None
+    refusal: str | None = None
+
+
+class Citation(Protocol):
+    """What :func:`box_of` reads of a citation (``provenance.bindings.Binding``, ``self:`` resolved)."""
+
+    handle: str
+    quote: str | None
+    pointer: str | None
+
+
+#: The text outputs' roles in ``Receipt.returns`` (``$stdout``: a result's text; ``$products``: its
+#: declared products' text).
+STDOUT, PRODUCTS = TEXT_OUTPUTS
+#: The role of a text the tool declares a log (``provenance.inputs.TEXT_ROLES``).
+LOG = "log"
+
+
+def _store(lookup: Any) -> Any:
+    """The run's receipt store behind a lookup (view is global: a reviewer's citation of a worker's
+    result is decided on the worker's receipts)."""
+    return getattr(lookup, "store", lookup)
+
+
+# ── roles ──────────────────────────────────────────────────────────────────────────────────────
+
+
+def _pointer_segments(pointer: str) -> list[str]:
+    """An RFC 6901 pointer's segments, unescaped (``""`` and ``"/"``: the whole value, none)."""
+    if pointer in ("", "/"):
+        return []
+    return [part.replace("~1", "/").replace("~0", "~") for part in pointer.lstrip("/").split("/")]
+
+
+def role_at(returns: Mapping[str, str], pointer: str) -> str | None:
+    """The recorded role of the value at ``pointer`` (``Receipt.returns``), or ``None`` when no
+    pattern covers it. ``$stdout`` and ``$products`` name the text outputs. A pattern covers the value
+    it names and everything under it (a ``*`` segment any key or index); the deepest covering pattern
+    wins, and among equally deep ones the first segment where they differ decides, a literal beating
+    ``*`` (D1: two such patterns with different roles are refused when the manifest is checked, so the
+    order only ranks equal roles). A listing's ``{"": "navigation"}`` covers everything."""
+    if pointer in TEXT_OUTPUTS:
+        return returns.get(pointer, returns.get(""))
+    target = _pointer_segments(pointer)
+    best: tuple[tuple, str] | None = None
+    for key, role in returns.items():
+        if key in TEXT_OUTPUTS:
+            continue
+        segments = [] if key == "" else _pattern_segments(key)
+        if segments is None or len(segments) > len(target):
+            continue
+        if not all(s == "*" or s == t for s, t in zip(segments, target)):
+            continue
+        # Deeper first; then, segment by segment, a literal (1) above a wildcard (0).
+        rank = (len(segments), tuple(0 if s == "*" else 1 for s in segments))
+        if best is None or rank > best[0]:
+            best = (rank, role)
+    return None if best is None else best[1]
+
+
+def _is_args(pointer: str) -> bool:
+    """Whether a pointer reads a call's arguments (``/$args…``), not what it returned."""
+    return pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/")
+
+
+def _argument_name(pointer: str) -> str:
+    """The argument a ``/$args/<name>/…`` pointer names, unescaped."""
+    return pointer[len(ARGS_POINTER) + 1:].split("/", 1)[0].replace("~1", "/").replace("~0", "~")
+
+
+def _echoed(role: str) -> list[str]:
+    return role[len(ECHO) + 1:].split(",") if role.startswith(f"{ECHO}:") else []
+
+
+# ── by value: what the call was given ─────────────────────────────────────────────────────────
+
+
+def _leaves(value: Any, tokens: tuple[str, ...] = ()) -> Iterable[tuple[Any, tuple[str, ...]]]:
+    """Every number, string and boolean in a value, with the keys and indices leading to it."""
+    if isinstance(value, (bool, int, float, str)):
+        yield value, tokens
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _leaves(item, (*tokens, str(key)))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _leaves(item, (*tokens, str(index)))
+
+
+def _key(value: Any) -> tuple | None:
+    """How a leaf compares: numbers by value (sign counted, ``2 == 2.0``), strings whole after
+    ``bindings.normalise``, booleans as themselves."""
+    from auto_research.provenance.bindings import normalise
+
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        return ("number", float(value))
+    if isinstance(value, str):
+        return ("text", normalise(value, "result"))
+    return None
+
+
+def _arguments(store: Any, handle: str) -> dict:
+    """The arguments the call recorded (``refs.call_arguments``: typed parameters with their reasons,
+    references as written); ``{}`` when none are recorded."""
+    try:
+        args = call_arguments(store, handle)
+    except (ValueError, OSError):
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def _given(store: Any, handle: str) -> dict[tuple, list[tuple[str, tuple[str, ...]]]]:
+    """``{leaf key: [(argument, path inside it)]}`` for every leaf of every argument the call
+    received (typed parameters unwrapped, ``$ref`` values resolved: ``refs.received_arguments``)."""
+    try:
+        received = received_arguments(store, handle)
+    except (ValueError, OSError, AttributeError):
+        received = {}
+    held: dict[tuple, list[tuple[str, tuple[str, ...]]]] = {}
+    for name, value in received.items():
+        for leaf, tokens in _leaves(value):
+            key = _key(leaf)
+            if key is not None:
+                held.setdefault(key, []).append((str(name), tokens))
+    return held
+
+
+def _typed(store: Any, receipt: Receipt) -> dict[tuple, set[str]]:
+    """``{leaf key: argument names}`` for what the caller typed into the call: every argument it
+    wrote (a manifest default is not typed), each typed parameter's value, never a value that came
+    in by ``$ref`` (main's call on review C2)."""
+    held: dict[tuple, set[str]] = {}
+
+    def walk(name: str, value: Any) -> None:
+        typed = typed_parameter(value)
+        if typed is not None:
+            value = typed[0]
+        if is_ref(value):
+            return
+        if isinstance(value, Mapping):
+            for item in value.values():
+                walk(name, item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(name, item)
+        elif (key := _key(value)) is not None:
+            held.setdefault(key, set()).add(name)
+
+    for name, value in _arguments(store, receipt.handle).items():
+        if name not in receipt.defaulted:
+            walk(str(name), value)
+    return held
+
+
+def _commit(receipt: Receipt) -> str:
+    return f"commit {receipt.toolkit_commit[:12]}" if receipt.toolkit_commit else "an unrecorded commit"
+
+
+def _tool(receipt: Receipt) -> str:
+    return receipt.produced_by.rsplit(".", 1)[-1]
+
+
+def _escape(token: str) -> str:
+    return token.replace("~", "~0").replace("/", "~1")
+
+
+def _argument_box(store: Any, receipt: Receipt, name: str, tokens: tuple[str, ...], depth: int) -> Boxed:
+    """The box of the value at ``tokens`` inside argument ``name`` of the call: fixed when the
+    manifest's default filled it, or when the call was not given it at all (the value is the tool's
+    own: review C6); a choice when the caller typed it; and for a value that came in by ``$ref``,
+    the box and lineage of the value it came from (main's call on review C1)."""
+    args = _arguments(store, receipt.handle)
+    if name in receipt.defaulted:
+        return Boxed(Box.FIXED, f"the argument {name}, filled by the manifest's default at {_commit(receipt)}")
+    if name not in args:
+        return Boxed(Box.FIXED, f"the tool's own value for the argument {name}, which call {receipt.handle} "
+                                f"was not given, at {_commit(receipt)}")
+    value, rest = args[name], list(tokens)
+    while True:
+        typed = typed_parameter(value)
+        if typed is not None:
+            return Boxed(Box.CHOICE, f"the argument {name} given to call {receipt.handle}: chosen by "
+                                     f"{receipt.source}: {typed[1]}")
+        text = _ref_text(value)
+        if text is not None:
+            named, pointer = split_ref(text)
+            pointer = (pointer.rstrip("/") if pointer not in ("", "/") else "") + "".join(f"/{_escape(t)}" for t in rest)
+            inner = _decide(store, named, pointer, None, depth + 1) if depth < _MAX_DEPTH else Boxed(None, "")
+            if inner.box is None:  # a file passed as its path, or a value that does not read
+                return Boxed(Box.CHOICE, f"the argument {name} given to call {receipt.handle}, passed from {text}")
+            return Boxed(inner.box, f"the argument {name}, passed from {text}: {inner.why}", inner.store_object)
+        if not rest:
+            break
+        token = rest.pop(0)
+        if isinstance(value, Mapping) and token in value:
+            value = value[token]
+        elif isinstance(value, list) and token.isdigit() and int(token) < len(value):
+            value = value[int(token)]
+        else:
+            break
+    return Boxed(Box.CHOICE, f"the argument {name} given to call {receipt.handle}")
+
+
+def _combined(parts: list[Boxed], what: str) -> Boxed:
+    """One box for a value several arguments hold: evidence only when every one is, fixed when every
+    one is, a choice otherwise."""
+    boxes = {part.box for part in parts}
+    why = f"{what} " + "; ".join(dict.fromkeys(part.why for part in parts))
+    if boxes == {Box.EVIDENCE}:
+        return Boxed(Box.EVIDENCE, why, next((p.store_object for p in parts if p.store_object), None))
+    if boxes == {Box.FIXED}:
+        return Boxed(Box.FIXED, why)
+    return Boxed(Box.CHOICE, why)
+
+
+# ── the decision ──────────────────────────────────────────────────────────────────────────────
+
+#: How deep a value is followed through the ``$ref`` arguments it came in by (receipts name earlier
+#: receipts only, so a chain ends; the bound keeps a damaged record finite).
+_MAX_DEPTH = 16
+
+
+def box_of(lookup: Any, citation: Citation) -> Boxed:
+    """The box of one citation, decided from the receipt it names (plan §2.3, main's calls on the
+    row 4 review; ``lookup``: the run's store, or a lookup over it):
+
+    * a receipt carrying a flag: no box, whatever the form (a flagged receipt describes, never
+      grounds or boxes);
+    * ``{{h#/$args/x}}``: fixed when the manifest's default filled ``x``, else a choice (no box when
+      the argument does not read);
+    * a paper: paper; a coding-pipeline commit record: fixed; the research request: a choice;
+    * ``{{h#/p}}`` on a toolkit result: by the role recorded at ``p`` (:func:`role_at`): measured →
+      evidence, constant → fixed, an echo → the box of the argument it echoes; no role → by value:
+      equal to a leaf of an argument the call received, that argument's box, else evidence. An
+      argument's box: fixed when the default filled it or the call was not given it, a choice when
+      the caller typed it, and for a value that came in by ``$ref`` the box and lineage of the value
+      it came from; several arguments: evidence or fixed only when every one is, else a choice;
+    * ``{{h "…"}}`` on a toolkit result's printed text (``$stdout``) or a declared product's text
+      (``$products``): a log is refused; a quote of the JSON the runtime showed for a tool that
+      printed nothing is refused (cite the value by its pointer); measured or undeclared text is
+      evidence, unless the quote holds numbers and every one is what the caller typed into an
+      argument (a number, or a string holding it whole): a choice;
+    * ``{{h}}``, a receipt that is no evidence (a listing, a page, the shell, a brief) or a value
+      that is not one leaf: no box.
+
+    An evidence value carries the store object its chain reaches (:func:`store_end`)."""
+    return _decide(_store(lookup), citation.handle, citation.pointer, citation.quote, 0)
+
+
+def _decide(store: Any, handle: str, pointer: str | None, quote: str | None, depth: int) -> Boxed:
+    receipt = store.get(handle)
+    if receipt is None:
+        return Boxed(None, f"{handle} is not a receipt of this run")
+    if pointer is None and quote is None:
+        return Boxed(None, "a whole receipt, no value")
+    if receipt.flags:
+        return Boxed(None, f"{handle} is marked {', '.join(receipt.flags)}: it describes what happened and "
+                           "grounds nothing")
+    if pointer is not None and _is_args(pointer):
+        try:  # what the call was given, as the citation reads it (review F4: one that does not read has no box)
+            argument_value(store, handle, pointer, given=True)
+        except (RefError, ValueError, OSError) as exc:
+            return Boxed(None, str(exc))
+        name = _argument_name(pointer)
+        if name in receipt.defaulted:
+            return Boxed(Box.FIXED, f"the default of argument {name} of {_tool(receipt)} at {_commit(receipt)}")
+        return Boxed(Box.CHOICE, f"given to call {handle}: {argument_source(store, handle, pointer)}")
+    if receipt.kind == "paper":
+        return Boxed(Box.PAPER, f"attributed to {receipt.title or handle}")
+    if receipt.kind == "commit":
+        return Boxed(Box.FIXED, "a record of the coding pipeline's commit")
+    if receipt.source == INPUT_SOURCE:
+        if receipt.produced_by == REQUEST_PRODUCER:
+            return Boxed(Box.CHOICE, "from the research request")
+        return Boxed(None, not_evidence_name(receipt, "a task text"))
+    if not is_evidence(receipt):
+        return Boxed(None, not_evidence_name(receipt, f"a {receipt.produced_by} return"))
+    if quote is not None:
+        return _quoted(store, receipt, quote)
+    if receipt.kind != "result":
+        return Boxed(None, f"{handle} is a {receipt.kind} receipt, not a result that returned values")
+    return _returned(store, receipt, pointer or "", depth)
+
+
+def _evidence(store: Any, receipt: Receipt, why: str) -> Boxed:
+    found = store_end(store, receipt.handle)
+    where = (f"its chain reaches {found.store} {found.bucket}/{found.key}@{found.version_id}"
+             if found is not None else "its chain reaches no store object")
+    return Boxed(Box.EVIDENCE, f"{why}; {where}", found)
+
+
+def _returned(store: Any, receipt: Receipt, pointer: str, depth: int) -> Boxed:
+    """A value reference into a toolkit result."""
+    tool = _tool(receipt)
+    role = role_at(receipt.returns, pointer)
+    if role == "measured":
+        return _evidence(store, receipt, f"computed by {tool}")
+    if role == "constant":
+        return Boxed(Box.FIXED, f"a constant of {tool} at {_commit(receipt)}")
+    if role is not None and not _echoed(role):  # a role this code does not know (the manifest check refuses it)
+        return Boxed(None, f"{tool} declares the role {role} for it")
+    try:
+        value = point(store, receipt.handle, pointer)
+    except (RefError, ValueError, OSError):
+        return Boxed(None, f"{receipt.handle}#{pointer} does not read")
+    key = _key(value)
+    if role is not None:
+        # An echo: where the value sits inside each argument it echoes (the whole argument when it is
+        # not one of its leaves), and that argument's box there.
+        given = _given(store, receipt.handle).get(key, []) if key is not None else []
+        parts = []
+        for name in _echoed(role):
+            tokens = next((t for n, t in given if n == name), ())
+            parts.append(_argument_box(store, receipt, name, tokens, depth))
+        return _combined(parts, f"{tool} returns it as an echo of")
+    if key is None:
+        return Boxed(None, f"{receipt.handle}#{pointer} is not one value")
+    matches = _given(store, receipt.handle).get(key)
+    if matches:
+        return _combined([_argument_box(store, receipt, n, t, depth) for n, t in matches],
+                         f"{tool} declares no role for it, and it equals")
+    return _evidence(store, receipt, f"computed by {tool} (no role declared; it equals no argument of the call)")
+
+
+def _rendered_json(store: Any, receipt: Receipt, quote: str) -> bool:
+    """Whether a quote of a result falls in the JSON the runtime showed for a tool that printed
+    nothing (``sandbox.runner.normalize_tool_raw``), not in text the tool printed."""
+    from auto_research.provenance.bindings import normalise
+    from auto_research.provenance.refs import CONSOLE_SEPARATOR, returned_value
+
+    if receipt.kind != "result" or not receipt.returned_sha256:
+        return False
+    text = store.text(receipt.handle) or ""
+    printed, _, console = text.partition(CONSOLE_SEPARATOR)
+    try:
+        shown = json.loads(printed)
+        returned = returned_value(store, receipt.handle)
+    except (ValueError, RefError, OSError):
+        return False
+    return shown == returned and normalise(quote, "result") not in normalise(console, "result")
+
+
+def _quoted(store: Any, receipt: Receipt, quote: str) -> Boxed:
+    """A quote of a toolkit result's text (``$stdout``) or of a declared product (``$products``)."""
+    tool = _tool(receipt)
+    if receipt.kind not in ("result", "data"):
+        return Boxed(None, f"{receipt.handle} is a {receipt.kind} receipt, which holds no text to quote")
+    output = STDOUT if receipt.kind == "result" else PRODUCTS
+    role = role_at(receipt.returns, output)
+    # A product holds a file; the values its call returned are on the call's result receipt (F3).
+    result = receipt.handle if receipt.kind == "result" else next(
+        (r.handle for r in _call_results(store, receipt)), "<result>")
+    if role == LOG:
+        return Boxed(None, f"quoted from the log of {tool}", refusal=(
+            f'{{{{{receipt.handle} "{quote}"}}}} quotes the log of {tool}, which describes the run: cite '
+            f"the value the tool returned, {{{{{result}#/<key>}}}}, or name the value in a "
+            "tool_request brief so a tool returns it."))
+    if _rendered_json(store, receipt, quote):
+        return Boxed(None, f"quoted from the values {tool} returned, shown as text", refusal=(
+            f'{{{{{receipt.handle} "{quote}"}}}} quotes the values {tool} returned, shown as text because '
+            f"it printed none: cite it as {{{{{receipt.handle}#/<pointer>}}}}, the key that holds it."))
+    numbers = [m.group().replace("−", "-") for m in NUMBER_RE.finditer(quote)]
+    if numbers:
+        typed = _typed(store, receipt)
+        # A number the caller typed as a number, or as a string holding it whole (an ID typed as
+        # text, review F5); never a default, never a value that came in by $ref (main's call, C2).
+        matched = [typed.get(("number", float(n))) or typed.get(_key(n)) for n in numbers]
+        if all(matched):
+            names = ", ".join(sorted(set().union(*matched)))
+            return Boxed(Box.CHOICE, f"every number in the quote is what the caller typed into {names} "
+                                     f"of call {receipt.handle}")
+    what = "the products" if output == PRODUCTS else "the text"
+    declared = "" if role is not None else " (no role declared)"
+    return _evidence(store, receipt, f"quoted from {what} of {tool}{declared}")
+
+
+# ── lineage ────────────────────────────────────────────────────────────────────────────────────
+
+
+def _reached(receipt: Receipt) -> StoreObject | None:
+    """The store object a receipt's call read pinned or made, if any: its first object input, else
+    its first write that is not a delete marker."""
+    for item in receipt.inputs:
+        if item.basis == "object" and item.object is not None:
+            return item.object
+    for written in receipt.writes:
+        if not written.delete_marker:
+            return written
+    return None
+
+
+def _call_results(store: Any, receipt: Receipt) -> list[Receipt]:
+    """The result receipt of the call a product or figure came from (same source and call id)."""
+    if not receipt.call_id:
+        return []
+    return [r for r in store.receipts(source=receipt.source, kind="result") if r.call_id == receipt.call_id]
+
+
+def _origins(store: Any, handle: str, pointer: str, depth: int = 0) -> list[str]:
+    """The receipts the argument a ``/$args/<name>`` pointer of ``handle``'s call names came from by
+    ``$ref`` (none for a value typed into the call), followed through further ``$args`` references."""
+    try:
+        args = call_arguments(store, handle)
+    except (ValueError, OSError):
+        args = {}
+    raw = args.get(_argument_name(pointer)) if isinstance(args, dict) else None
+    found: list[str] = []
+    for text in refs_in(raw):
+        named, inner = split_ref(text)
+        if _is_args(inner):
+            if depth < 8:
+                found += _origins(store, named, inner, depth + 1)
+        else:
+            found.append(named)
+    return found
+
+
+def _followed(store: Any, receipt: Receipt) -> list[str]:
+    """The receipts a call's values came through: its parents, except one the call named only by
+    ``$args`` references (a parameter passed on, never data: review F2), which gives way to where
+    that argument itself came from by ``$ref``."""
+    try:
+        args = call_arguments(store, receipt.handle)
+    except (ValueError, OSError):
+        args = {}
+    pointers: dict[str, list[str]] = {}
+    for text in refs_in(args):
+        named, inner = split_ref(text)
+        pointers.setdefault(named, []).append(inner)
+    inputs = {item.receipt for item in receipt.inputs if item.receipt}
+    followed: list[str] = []
+    for parent in receipt.parents:
+        named = pointers.get(parent)
+        if named and parent not in inputs and all(_is_args(p) for p in named):
+            for inner in named:
+                followed += _origins(store, parent, inner)
+        else:
+            followed.append(parent)
+    return followed
+
+
+def store_end(lookup: Any, handle: str) -> StoreObject | None:
+    """The store object ``handle``'s chain reaches, or ``None``. Breadth first over the run's whole
+    store (view is global): a receipt ends the walk when its call read a store object pinned (an
+    input of basis ``object``) or made one (a write that is not a delete marker); otherwise the walk
+    follows its parents (``$ref`` receipts and the receipts its inputs' bytes came from), except a
+    parent the call named only through ``{"$ref": "h#/$args/…"}`` (a parameter passed on: the walk
+    follows where that argument came from instead), every ``inputs[].receipt`` (already among the
+    parents for every receipt ``ReceiptStore.mint`` writes; kept for a record that lacks them), and
+    from a product or figure its call's result receipt (same source and call id), which holds the
+    call's writes. A visited set stops cycles. No catalog query."""
+    store = _store(lookup)
+    seen: set[str] = set()
+    queue: deque[str] = deque([handle])
+    while queue:
+        current = queue.popleft()
+        if current in seen:
+            continue
+        seen.add(current)
+        receipt = store.get(current)
+        if receipt is None:
+            continue
+        found = _reached(receipt)
+        if found is not None:
+            return found
+        queue.extend(_followed(store, receipt))
+        queue.extend(item.receipt for item in receipt.inputs if item.receipt)
+        if receipt.kind in ("data", "figure"):
+            queue.extend(r.handle for r in _call_results(store, receipt))
+    return None
+
+
+__all__ = ["Box", "Boxed", "Citation", "LOG", "PRODUCTS", "STDOUT", "box_of", "role_at", "store_end"]
