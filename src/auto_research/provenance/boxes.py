@@ -27,6 +27,7 @@ prints boxes through this module.
 from __future__ import annotations
 
 import json
+import os
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -606,16 +607,32 @@ def _chosen(value: Any) -> bool:
     return False
 
 
+def _linked_file(receipt: Receipt, value: Any) -> bool:
+    """Whether an argument value names files the call read whose bytes a receipt of the run holds
+    (``inputs[].receipt``: the walk follows it like a ``$ref``, main's call on review F4), as written
+    (the unit's own spelling) or relative to its working folder; a list of such names too."""
+    if isinstance(value, list):
+        return bool(value) and all(_linked_file(receipt, item) for item in value)
+    if not isinstance(value, str) or not value:
+        return False
+    name = os.path.normpath(value)
+    linked = [str(item.path) for item in receipt.inputs if item.receipt and item.path is not None]
+    return any(path == name or (not os.path.isabs(name) and path.endswith("/" + name)) for path in linked)
+
+
 def _chosen_only(store: Any, receipt: Receipt) -> bool:
     """Whether one receipt on a chain is a call that took only chosen inputs (user ruling 6,
     2026-11-28: "every input of its call is a typed parameter, a declared default, or a ``$ref`` to
-    such a value; no store read, no file"): an unflagged toolkit result whose call read no file and
-    no store object and wrote none, its arguments on record and each one a typed parameter, filled by
-    the manifest's default, a ``$ref`` (the walk visits its receipt; one through ``$args`` its
-    origin), or the output folder the runtime placed; a setting, a path or a record typed as written
-    is no choice (it names what the tool reads); a product or figure of such a call (the walk visits
-    its call's result)."""
-    if (receipt.flags or receipt.inputs or receipt.writes or receipt.source == INPUT_SOURCE
+    such a value; no store read, no file"): an unflagged toolkit result whose call read no store object
+    and wrote none, every file it read one whose bytes a receipt of the run holds (followed like a
+    ``$ref``: its lineage is its origin's, main's call on review F4; an untracked file is unknown), its
+    arguments on record and each one a typed parameter, filled by the manifest's default, a ``$ref``
+    (the walk visits its receipt; one through ``$args`` its origin), the name of such a linked file, or
+    the output folder the runtime placed; any other setting, path or record typed as written is no
+    choice (it names what the tool reads); a product or figure of such a call (the walk visits its
+    call's result)."""
+    if (receipt.flags or receipt.writes or receipt.source == INPUT_SOURCE
+            or any(item.receipt is None for item in receipt.inputs)
             or receipt.kind not in ("result", "data", "figure") or not is_evidence(receipt)):
         return False
     if receipt.kind != "result":
@@ -624,7 +641,7 @@ def _chosen_only(store: Any, receipt: Receipt) -> bool:
     if args is None:
         return False
     return all(name in receipt.defaulted or _chosen(value) or _placed_output(receipt, value)
-               for name, value in args.items())
+               or _linked_file(receipt, value) for name, value in args.items())
 
 
 def lineage(lookup: Any, handle: str) -> Lineage:

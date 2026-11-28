@@ -251,8 +251,11 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   parameters, declared defaults or such values)", `boxes.CHOSEN_CHAIN`), its quotes and its
   products' too, and the lineage job lets it stand. A setting, a path or a record typed as written
   is no choice for the walk (it names what the tool reads: an ObsID, a file; review F1/F2, the
-  ruling's own list), nor is a file anywhere on the chain (a path input, a typed parameter naming a
-  file, a product passed as a path included), a delete marker, a missing or flagged receipt or one
+  ruling's own list). A file the call read whose bytes a receipt of the run holds (`inputs[].receipt`,
+  named by a path argument as written or relative to the unit's folder) is followed like a `$ref`:
+  its lineage is its origin's (main's call on review F4), so a chosen-only product passed on as a file
+  stays a choice and a store-backed one evidence. No choice either: an untracked file anywhere on the
+  chain (no receipt holds its bytes; a typed parameter naming one), a delete marker, a missing or flagged receipt or one
   whose arguments are not on record: such a value stays evidence with no store object, which the
   lineage job refuses. **Residual (row 12 review F3):** "only choices" is read from what the receipt
   records, so a tool given only typed parameters that reads what no argument names (the network, a
@@ -671,3 +674,6 @@ Rulings in force:
   as a choice ("computed by <tool> from chosen inputs", `CHOSEN_CHAIN`: every argument on the chain a
   typed parameter, a declared default, a `$ref` or the placed output folder; a setting or path as
   written, or any file, keeps it evidence); `bindings.boxed_citation` draws it `⟦choice …⟧`.
+- 2026-11-28 — Value boxes row 12, main's call on review F4: a file a call read whose bytes a receipt
+  of the run holds is followed like a `$ref` (`boxes._linked_file`): a chosen-only product passed on
+  as a file stays a choice; only an untracked file makes a chain unknown.

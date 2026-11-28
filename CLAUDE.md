@@ -294,8 +294,9 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   every check and view agrees, on resume too): **evidence** (a key the manifest declares `measured`, an undeclared key
   equal to no argument of its call, a quote of measured text), **choice** (not from data: a `$args` value the caller
   typed or passed by `$ref`, a key echoing one, the request's words, a value a tool computed only from chosen inputs:
-  every call on its chain read no store object and no file, its arguments typed parameters, declared defaults or `$ref`s
-  to such values, never a setting or path as written; user ruling 6, 2026-11-28), **fixed** (a key declared `constant`, a `$args` value the manifest's
+  every call on its chain read no store object and no untracked file, its arguments typed parameters, declared defaults
+  or `$ref`s to such values, never a setting or path as written; a file whose bytes a receipt holds is followed like a
+  `$ref`; user ruling 6, 2026-11-28), **fixed** (a key declared `constant`, a `$args` value the manifest's
   default filled, an echo of one or of an argument the call was not given, a value in a commit record), **paper** (a
   paper's attribution). The role at a pointer is the deepest covering manifest pattern, a literal before `*` at equal
   depth (equal-depth patterns with different roles are refused at the manifest); a key declared an echo, or an

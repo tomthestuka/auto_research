@@ -572,9 +572,11 @@ def test_a_value_computed_only_from_choices_is_a_choice_and_any_file_keeps_it_ev
     """User ruling 6 (2026-11-28): a value a tool computed only from inputs an agent chose (every
     argument of every call on its chain a typed parameter, a declared default, or a ``$ref`` to such a
     value; no store read, no file; the output folder the runtime placed is no input) is a choice,
-    "computed by <tool> from chosen inputs", its quotes and its products' too. A chain holding a file
-    (a path, a product of a chosen-only call passed as a path included, a path the unit's opener does
-    not answer, a typed parameter naming a file), a setting or a path typed as written (it names what the tool reads, review F1/F2), a
+    "computed by <tool> from chosen inputs", its quotes and its products' too, and so is a value
+    computed from a chosen-only product passed on as a file (its lineage is its origin's, main's call
+    on review F4), absolute or relative. A chain holding an untracked file (a path no receipt of the
+    run holds, a path the unit's opener does not answer, a typed parameter naming one), a setting or a
+    path typed as written beside a linked file, (it names what the tool reads, review F1/F2), a
     delete marker, a missing receipt or one whose
     arguments are not on record is unknown and stays evidence with no store object, which the lineage
     job refuses."""
@@ -598,6 +600,10 @@ def test_a_value_computed_only_from_choices_is_a_choice_and_any_file_keeps_it_ev
     loose.write_text("a,b\n1,2\n", encoding="utf-8")
     on_file = unit.call("derive", {"csv_path": str(loose)})
     on_product = unit.call("derive", {"csv_path": str(product.path)})
+    on_product_rel = unit.call("derive", {"csv_path": str(product.path.relative_to(unit.cwd))})
+    product_and_loose = unit.call("derive", {"csv_path": str(product.path), "label": {"value": str(loose),
+                                                                                      "reason": "r"}})
+    product_and_setting = unit.call("derive", {"csv_path": str(product.path), "mode": "obs-0100"})
     unseen = unit.call("derive", {"csv_path": "/nowhere/the/opener/answers.fits"})
     typed_path = unit.call("derive", {"label": {"value": str(loose), "reason": "the table to read"}})
     after_file = unit.call("derive", {"ratios": {"$ref": f"{on_file.handle}#/value"}})
@@ -615,19 +621,21 @@ def test_a_value_computed_only_from_choices_is_a_choice_and_any_file_keeps_it_ev
     for text in (f"{{{{{typed.handle}#/value}}}}", f"{{{{{defaults.handle}#/value}}}}",
                  f"{{{{{chained.handle}#/value}}}}", f"{{{{{passed_on.handle}#/value}}}}",
                  f'{{{{{typed.handle} "flux = 4.25"}}}}', f'{{{{{product.handle} "flux = 4.25"}}}}',
-                 f"{{{{{chained.handle}#/echo/1}}}}"):
+                 f"{{{{{chained.handle}#/echo/1}}}}", f"{{{{{on_product.handle}#/value}}}}",
+                 f"{{{{{on_product_rel.handle}#/value}}}}"):
         boxed = unit.box(text)
         assert (boxed.box, boxed.store_object) == (Box.CHOICE, None), (text, boxed)
     assert unit.box(f"{{{{{typed.handle}#/value}}}}").why == f"computed by model from chosen inputs ({CHOSEN_CHAIN})"
     assert unit.box(f"{{{{{chained.handle}#/echo/1}}}}").why.endswith(
         f"computed by model from chosen inputs ({CHOSEN_CHAIN})")
     assert lineage(unit.store, chained.handle).only_choices
-    for receipt in (on_file, on_product, unseen, typed_path, after_file, setting, removed, old_only, orphan):
+    for receipt in (on_file, product_and_loose, product_and_setting, unseen, typed_path, after_file, setting, removed, old_only, orphan):
         boxed = unit.box(f"{{{{{receipt.handle}#/value}}}}")
         assert (boxed.box, boxed.store_object) == (Box.EVIDENCE, None), (receipt.handle, boxed)
         assert "reaches no store object" in boxed.why
         assert not lineage(unit.store, receipt.handle).only_choices
     assert [i.path.name for i in typed_path.inputs] == ["loose.csv"]
+    assert [i.receipt for i in on_product_rel.inputs] == [product.handle]
     assert unseen.inputs == [] and not unseen.flags  # the opener answered "absent": no input recorded
     assert unit.box(f"{{{{{unrecorded.handle}#/value}}}}").box is Box.EVIDENCE
 
