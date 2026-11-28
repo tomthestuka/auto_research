@@ -132,7 +132,8 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
   dataclasses as named there.
 - `receipt_box(lookup, receipt) -> Boxed | None` (`render.py`) — the box of a table or figure shown
   from its receipt: evidence with its chain's store object for a toolkit receipt that is evidence and
-  unflagged, else `None` (a figure parsed from a paper). `BOX_LETTER` — E, C, F, P.
+  unflagged, a choice when its chain reaches none and every call on it took only chosen inputs
+  (`provenance.boxes.lineage`, user ruling 6), else `None` (a figure parsed from a paper). `BOX_LETTER` — E, C, F, P.
 - `BOX_MEANING` (`render.py`) — each `provenance.boxes.Box` in the words both views print (the
   popovers, both legends). `BOX_LATEX` — each box's `xcolor` name and macro and its colour (the
   page's light values: evidence `0A7D33`, choice `0B57D0`, fixed `6B6B70`, paper `9A5400`).
@@ -234,3 +235,8 @@ Compacted 2026-10-19 (every entry); detail in git history.
   never framed, so it breaks at any length (F2); every box carries its letter in both views, E, C,
   F, P (D1); a table or figure shown from its receipt carries its box like a value (`receipt_box`;
   its lineage is row 6's) (D2).
+- 2026-11-28 — Value boxes row 12, user ruling 6: `BOX_MEANING[CHOICE]` reads "not from data: a value
+  someone chose (…), or one a tool computed only from choices" (both legends, the popovers); a value,
+  table or figure computed only from chosen inputs is drawn in the choice box, its popover saying
+  "computed by <tool> from chosen inputs" (`receipt_box`: "written/drawn by <tool> from chosen
+  inputs").

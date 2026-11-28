@@ -37,7 +37,9 @@ from pathlib import Path
 from urllib.parse import quote as url_quote
 
 from auto_research.provenance import ReceiptLookup, paper_attributions, parse_bindings
-from auto_research.provenance.boxes import LOG, PRODUCTS, STDOUT, Box, Boxed, box_of, role_at, store_end
+from auto_research.provenance.boxes import (
+    CHOSEN_CHAIN, LOG, PRODUCTS, STDOUT, Box, Boxed, box_of, lineage, role_at,
+)
 from auto_research.provenance.store import is_evidence, not_evidence_name
 from auto_research.toolkit_contract import is_toolkit_receipt
 from auto_research.report.figures import stage_figure_receipts
@@ -59,7 +61,8 @@ MAX_TABLE_ROWS = 60
 #: What each box means, in the words both views print (``provenance.boxes.Box``; plan §2.5).
 BOX_MEANING = {
     Box.EVIDENCE: "a value a toolkit tool computed from data",
-    Box.CHOICE: "a value someone chose: what a call was given, or the request's words",
+    Box.CHOICE: "not from data: a value someone chose (what a call was given, the request's words), or one "
+                "a tool computed only from choices",
     Box.FIXED: "a value fixed by code: a tool's default or constant at its commit, or a commit record",
     Box.PAPER: "a value attributed to a paper at the stated place, not checked against its text: verify it in the PDF",
 }
@@ -167,16 +170,21 @@ def _box(box: Box | None, latex: str, *, quote: bool = False) -> str:
 
 def receipt_box(lookup: ReceiptLookup, receipt: Receipt) -> Boxed | None:
     """The box of a table or figure a report shows from its receipt (main's call D2): evidence, with
-    the store object its chain reaches (``provenance.boxes.store_end``), for what a toolkit tool
-    produced (``check_table`` has already refused a listing, a log and anything not evidence); no
-    box for anything else (a figure parsed from a paper)."""
+    the store object its chain reaches (``provenance.boxes.lineage``), for what a toolkit tool
+    produced (``check_table`` has already refused a listing, a log and anything not evidence); a
+    choice when its chain reaches none and every call on it took only chosen inputs (user ruling 6,
+    2026-11-28); no box for anything else (a figure parsed from a paper)."""
     if receipt.flags or not (is_evidence(receipt) and is_toolkit_receipt(receipt)):
         return None
-    found = store_end(lookup, receipt.handle)
+    led = lineage(lookup, receipt.handle)
+    found = led.store_object
+    tool = receipt.produced_by.rsplit(".", 1)[-1]
+    made = f"{'drawn' if receipt.kind == 'figure' else 'written'} by {tool}"
+    if found is None and led.only_choices:
+        return Boxed(Box.CHOICE, f"{made} from chosen inputs ({CHOSEN_CHAIN})")
     where = (f"its chain reaches {found.store} {found.bucket}/{found.key}@{found.version_id}"
              if found is not None else "its chain reaches no store object")
-    tool = receipt.produced_by.rsplit(".", 1)[-1]
-    return Boxed(Box.EVIDENCE, f"{'drawn' if receipt.kind == 'figure' else 'written'} by {tool}; {where}", found)
+    return Boxed(Box.EVIDENCE, f"{made}; {where}", found)
 
 
 def _value_latex(binding, ctx: _Context) -> str:

@@ -54,8 +54,8 @@ A number you type is text: readers see it as typed, with no box, and it supports
 you cite reaches every reader in the **box** the runtime draws from its receipt:
 
 - `⟦evidence 2.72 analyst_worker_0:r12#/fit/kT⟧`: computed by a toolkit tool from data in the store.
-- `⟦choice 0.9 analyst_worker_0:r12#/$args/cl⟧`: what a call was given, a value following only from
-  it, or the request's words.
+- `⟦choice 0.9 analyst_worker_0:r12#/$args/cl⟧`: not from data: what a call was given, a value
+  computed only from choices, or the request's words.
 - `⟦fixed 2 analyst_worker_0:r12#/$args/band/0⟧`: fixed by the tool's code (a declared default or
   constant), or a value in a commit record.
 - `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧`: a paper's value with its place.

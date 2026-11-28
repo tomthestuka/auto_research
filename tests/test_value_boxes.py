@@ -300,7 +300,7 @@ def test_an_undeclared_value_equal_to_an_argument_takes_that_arguments_box_else_
     assert unit.box(f"{{{{{h}#/ratio}}}}").store_object.key == RECORD["key"]
     # A boolean is no number: ``true`` is not the defaulted threshold 1.0, while the number 1 is.
     unit.backend.answers["flags"] = lambda sent: {"flag": True, "one": 1}
-    flags = unit.call("flags", {}).handle
+    flags = unit.call("flags", {"src": RECORD}).handle
     assert (unit.box(f"{{{{{flags}#/flag}}}}").box, unit.box(f"{{{{{flags}#/one}}}}").box) == (Box.EVIDENCE, Box.FIXED)
     assert unit.box(f"{{{{{h}#/fit}}}}").box is None  # a key it did not return reads nothing
     assert unit.box(f"{{{{{h}#/nested}}}}").box is None  # an object is not one value
@@ -361,7 +361,7 @@ def test_a_quote_of_a_results_text_declared_a_log_is_refused_naming_the_result(u
 
     unit.backend.returns["logged"] = {"$stdout": "log", "/value": "measured"}
     unit.backend.answers["logged"] = lambda sent: {"stdout": "kT = 1.23", "value": 1.23}
-    logged = unit.call("logged", {}).handle
+    logged = unit.call("logged", {"src": RECORD}).handle
 
     refused = unit.box(f'{{{{{logged} "kT = 1.23"}}}}')
     assert refused.box is None and f"{{{{{logged}#/<key>}}}}" in refused.refusal
@@ -375,7 +375,7 @@ def test_a_text_only_tool_keeps_its_arguments_so_its_quotes_and_args_take_their_
 
     unit.backend.answers["say"] = lambda sent: {"stdout": f"threshold {sent['threshold']} applied, offset −3.5"}
     unit.backend.answers["note"] = lambda sent: {"files": {"note.txt": f"threshold {sent['threshold']}\n"}}
-    said = unit.call("say", {"threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
+    said = unit.call("say", {"src": RECORD, "threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
     (noted,) = unit.products(unit.call("note", {"threshold": {"value": 2.0, "reason": "r"}}))
 
     assert unit.box(f'{{{{{said} "offset −3.5"}}}}').box is Box.EVIDENCE
@@ -441,7 +441,7 @@ def test_a_quote_of_the_values_a_silent_tool_returned_is_refused_and_a_ref_value
     unit.backend.answers["silent"] = lambda sent: {"stdout": "", "store": "db-7", "value": 7.5}
     unit.backend.answers["say"] = lambda sent: {"stdout": f"kT {sent['threshold']}", "value": 1.0}
     unit.backend.answers["number"] = lambda sent: {"stdout": "1.5", "value": 2.0}
-    silent = unit.call("silent", {}).handle
+    silent = unit.call("silent", {"src": RECORD}).handle
     fitted = unit.call("fit", {"src": RECORD}).handle
     passed = unit.call("say", {"threshold": {"$ref": f"{fitted}#/fit/kT"}}).handle
 
@@ -451,7 +451,7 @@ def test_a_quote_of_the_values_a_silent_tool_returned_is_refused_and_a_ref_value
     assert unit.box(f"{{{{{silent}#/value}}}}").box is Box.EVIDENCE
     assert unit.box(f'{{{{{passed} "kT 1.23"}}}}').box is Box.EVIDENCE
     # A printed text that reads as JSON is the tool's own text, unless it is the rendering of its returns.
-    printed = unit.call("number", {}).handle
+    printed = unit.call("number", {"src": RECORD}).handle
     assert unit.box(f'{{{{{printed} "1.5"}}}}').box is Box.EVIDENCE
 
 
@@ -541,7 +541,7 @@ def _plain(sent: dict) -> dict:
 def test_the_walk_ends_at_a_store_read_or_a_store_write(unit):
     """A call that read a record reaches that object version; a call that only wrote reaches what it
     wrote; one that only removed a version (a delete marker) reaches nothing, as does a typed-only
-    call. An evidence box carries the object its chain reaches."""
+    call (a choice, ruling 6). An evidence box carries the object its chain reaches."""
     from auto_research.provenance.boxes import Box, store_end
 
     made = {"store": "db", "bucket": "products", "key": "spec/0100/ab12/spec.pha", "version_id": "w1"}
@@ -562,9 +562,82 @@ def test_the_walk_ends_at_a_store_read_or_a_store_write(unit):
     boxed = unit.box(f"{{{{{read.handle}#/value}}}}")
     assert boxed.box is Box.EVIDENCE and boxed.store_object.key == RECORD["key"]
     assert "its chain reaches db raw/obs/0100/evt.fits@v3" in boxed.why
-    unreached = unit.box(f"{{{{{typed.handle}#/value}}}}")
+    unreached = unit.box(f"{{{{{removed.handle}#/value}}}}")
     assert unreached.box is Box.EVIDENCE and unreached.store_object is None
     assert "reaches no store object" in unreached.why
+    assert unit.box(f"{{{{{typed.handle}#/value}}}}").box is Box.CHOICE
+
+
+def test_a_value_computed_only_from_choices_is_a_choice_and_any_file_keeps_it_evidence(unit):
+    """User ruling 6 (2026-11-28): a value a tool computed only from inputs an agent chose (every
+    argument of every call on its chain a typed parameter, a declared default, or a ``$ref`` to such a
+    value; no store read, no file; the output folder the runtime placed is no input) is a choice,
+    "computed by <tool> from chosen inputs", its quotes and its products' too, and so is a value
+    computed from a chosen-only product passed on as a file (its lineage is its origin's, main's call
+    on review F4), absolute or relative. A chain holding an untracked file (a path no receipt of the
+    run holds, a path the unit's opener does not answer, a typed parameter naming one), a setting or a
+    path typed as written beside a linked file, (it names what the tool reads, review F1/F2), a
+    delete marker, a missing receipt or one whose
+    arguments are not on record is unknown and stays evidence with no store object, which the lineage
+    job refuses."""
+    from auto_research.provenance.boxes import CHOSEN_CHAIN, Box, lineage
+    from auto_research.provenance.calls import canonical_args
+
+    unit.backend.returns["model"] = {"$stdout": "measured", "$products": "measured", "/value": "measured",
+                                     "/curve": "measured", "/threshold": {"role": "echo", "of": "threshold"}}
+    unit.backend.answers["model"] = lambda sent: {"stdout": "flux = 4.25", "value": 4.25, "curve": [1.5, 2.5],
+                                                  "threshold": sent["threshold"],
+                                                  "files": {"model.txt": "flux = 4.25\n"}}
+    unit.backend.answers["derive"] = lambda sent: {"value": 11.0, "echo": sent.get("ratios")}
+    unit.backend.answers["remove"] = lambda sent: {"value": 7.0, "writes": [{**RECORD, "delete": True}]}
+    typed = unit.call("model", {"threshold": {"value": 2.0, "reason": "the brief's cut"}})
+    defaults = unit.call("model", {})
+    chained = unit.call("derive", {"ratios": {"$ref": f"{typed.handle}#/curve"},
+                                   "scale": {"value": 3.0, "reason": "r"}})
+    passed_on = unit.call("derive", {"threshold": {"$ref": f"{typed.handle}#/$args/threshold"}})
+    (product,) = unit.products(typed)
+    loose = unit.cwd / "loose.csv"
+    loose.write_text("a,b\n1,2\n", encoding="utf-8")
+    on_file = unit.call("derive", {"csv_path": str(loose)})
+    on_product = unit.call("derive", {"csv_path": str(product.path)})
+    on_product_rel = unit.call("derive", {"csv_path": str(product.path.relative_to(unit.cwd))})
+    product_and_loose = unit.call("derive", {"csv_path": str(product.path), "label": {"value": str(loose),
+                                                                                      "reason": "r"}})
+    product_and_setting = unit.call("derive", {"csv_path": str(product.path), "mode": "obs-0100"})
+    unseen = unit.call("derive", {"csv_path": "/nowhere/the/opener/answers.fits"})
+    typed_path = unit.call("derive", {"label": {"value": str(loose), "reason": "the table to read"}})
+    after_file = unit.call("derive", {"ratios": {"$ref": f"{on_file.handle}#/value"}})
+    setting = unit.call("model", {"threshold": {"value": 2.0, "reason": "r"}, "mode": "obs-0100"})
+    removed = unit.call("remove", {})
+    unrecorded = unit.store.mint(source=UNIT, kind="result", produced_by=f"{TOOLKIT}.pkg.old",
+                                 toolkit_commit=RECORDED_COMMIT, data="value = 3",
+                                 returned_sha256=unit.store.put_blob('{"value": 3}')[1])
+    old_only = unit.call("derive", {"ratios": {"$ref": f"{unrecorded.handle}#/value"}})
+    unit.store.put_blob(canonical_args({}))
+    orphan = unit.store.mint(source=UNIT, kind="result", produced_by=f"{TOOLKIT}.pkg.old", args={},
+                             toolkit_commit=RECORDED_COMMIT, data="value = 3", parents=["ghost:r9"],
+                             returned_sha256=unit.store.put_blob('{"value": 3}')[1])
+
+    for text in (f"{{{{{typed.handle}#/value}}}}", f"{{{{{defaults.handle}#/value}}}}",
+                 f"{{{{{chained.handle}#/value}}}}", f"{{{{{passed_on.handle}#/value}}}}",
+                 f'{{{{{typed.handle} "flux = 4.25"}}}}', f'{{{{{product.handle} "flux = 4.25"}}}}',
+                 f"{{{{{chained.handle}#/echo/1}}}}", f"{{{{{on_product.handle}#/value}}}}",
+                 f"{{{{{on_product_rel.handle}#/value}}}}"):
+        boxed = unit.box(text)
+        assert (boxed.box, boxed.store_object) == (Box.CHOICE, None), (text, boxed)
+    assert unit.box(f"{{{{{typed.handle}#/value}}}}").why == f"computed by model from chosen inputs ({CHOSEN_CHAIN})"
+    assert unit.box(f"{{{{{chained.handle}#/echo/1}}}}").why.endswith(
+        f"computed by model from chosen inputs ({CHOSEN_CHAIN})")
+    assert lineage(unit.store, chained.handle).only_choices
+    for receipt in (on_file, product_and_loose, product_and_setting, unseen, typed_path, after_file, setting, removed, old_only, orphan):
+        boxed = unit.box(f"{{{{{receipt.handle}#/value}}}}")
+        assert (boxed.box, boxed.store_object) == (Box.EVIDENCE, None), (receipt.handle, boxed)
+        assert "reaches no store object" in boxed.why
+        assert not lineage(unit.store, receipt.handle).only_choices
+    assert [i.path.name for i in typed_path.inputs] == ["loose.csv"]
+    assert [i.receipt for i in on_product_rel.inputs] == [product.handle]
+    assert unseen.inputs == [] and not unseen.flags  # the opener answered "absent": no input recorded
+    assert unit.box(f"{{{{{unrecorded.handle}#/value}}}}").box is Box.EVIDENCE
 
 
 def test_the_walk_follows_a_ref_chain_and_a_product_passed_as_a_path(unit):

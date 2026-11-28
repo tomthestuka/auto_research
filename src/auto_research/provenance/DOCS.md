@@ -216,7 +216,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   receipt alone (`Receipt.returns`, the roles the manifest declared at the commit the tool ran at,
   and `Receipt.defaulted`, the arguments its default filled), never by the writer: **evidence** (a
   key declared `measured`; an undeclared key equal to no argument of its call), **choice**
-  (`{{h#/$args/x}}` the caller wrote or passed by `$ref`; the research request's words),
+  (`{{h#/$args/x}}` the caller wrote or passed by `$ref`; the research request's words; a value a
+  tool computed only from chosen inputs, user ruling 6, below),
   **fixed** (a key declared `constant`; `{{h#/$args/x}}` the default filled; a coding-pipeline
   commit record), **paper** (a paper's attribution). A key declared an echo, or an undeclared key
   equal to an argument's leaf, takes **that argument's box**: fixed when the default filled it or
@@ -240,7 +241,26 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   follows where that argument itself came from by `$ref`, none for a typed value), every
   `inputs[].receipt` (already among the parents of every receipt `mint` writes), and from a product
   or figure its call's result receipt (same source and call id, which holds the call's writes); a
-  visited set stops cycles; it reads receipts only, no catalog. **Residuals:** a folder passed as
+  visited set stops cycles; it reads receipts only, no catalog. Reaching no store object, the walk
+  (`lineage`) tells **only choices** from unknown (user ruling 6, 2026-11-28): every receipt it
+  visited is an unflagged toolkit result whose call read no file and no store object, wrote none and
+  has its arguments on record, each a typed parameter (`{"value", "reason"}`), filled by the
+  manifest's default, a `$ref` the walk visits, or the output folder the runtime placed
+  (`<workdir>/products/<fn>/<call id>`), or a product or figure of such a call; such a value is a
+  **choice** ("computed by <tool> from chosen inputs (every call on its chain was given only typed
+  parameters, declared defaults or such values)", `boxes.CHOSEN_CHAIN`), its quotes and its
+  products' too, and the lineage job lets it stand. A setting, a path or a record typed as written
+  is no choice for the walk (it names what the tool reads: an ObsID, a file; review F1/F2, the
+  ruling's own list). A file the call read whose bytes a receipt of the run holds (`inputs[].receipt`,
+  named by a path argument as written or relative to the unit's folder) is followed like a `$ref`:
+  its lineage is its origin's (main's call on review F4), so a chosen-only product passed on as a file
+  stays a choice and a store-backed one evidence. No choice either: an untracked file anywhere on the
+  chain (no receipt holds its bytes; a typed parameter naming one), a delete marker, a missing or flagged receipt or one
+  whose arguments are not on record: such a value stays evidence with no store object, which the
+  lineage job refuses. **Residual (row 12 review F3):** "only choices" is read from what the receipt
+  records, so a tool given only typed parameters that reads what no argument names (the network, a
+  REPL session's state, a file its code opens) shows as a choice: it supports no claim either
+  (`conventions.md`), but it is no longer refused. **Residuals:** a folder passed as
   a `path` is hashed as a listing and links no receipt, so a chain through a folder of products
   reaches no store object (review C7); an echo of a whole container passed by `$ref` takes the
   container's declared role, and reads a choice when none covers it; the arguments of a call
@@ -311,7 +331,10 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   toolkit result or product, without deciding a box or walking a chain (the citation check's
   reader). `boxes.role_at(returns, pointer) -> str | None` (the
   recorded role at a JSON pointer, or of `$stdout`/`$products`; `{"": "navigation"}` covers
-  everything). `boxes.store_end(lookup, handle) -> StoreObject | None` (the lineage walk).
+  everything). `boxes.lineage(lookup, handle) -> Lineage` (the lineage walk;
+  `boxes.Lineage(store_object=None, only_choices=False)`: the store object the chain reaches, else
+  whether every call on it took only chosen inputs) and `boxes.store_end(lookup, handle) ->
+  StoreObject | None` (its store object).
   `boxes.STDOUT`, `boxes.PRODUCTS`, `boxes.LOG`.
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every
@@ -646,3 +669,11 @@ Rulings in force:
 - 2026-11-28 — Value boxes row 9 (N1): `bindings.typed_numbers` deleted with its one reader, the
   compaction record's note of typed numbers; `_EXEMPT_RES`, `_scanned_numbers` and
   `ungrounded_numbers` stay for the CI pipeline's returned-value check (`sandbox.returns`).
+- 2026-11-28 — Value boxes row 12, user ruling 6: `boxes.lineage` / `Lineage` (the walk tells "only
+  choices" from unknown; `store_end` reads it); `box_of` boxes a value computed only from chosen inputs
+  as a choice ("computed by <tool> from chosen inputs", `CHOSEN_CHAIN`: every argument on the chain a
+  typed parameter, a declared default, a `$ref` or the placed output folder; a setting or path as
+  written, or any file, keeps it evidence); `bindings.boxed_citation` draws it `⟦choice …⟧`.
+- 2026-11-28 — Value boxes row 12, main's call on review F4: a file a call read whose bytes a receipt
+  of the run holds is followed like a `$ref` (`boxes._linked_file`): a chosen-only product passed on
+  as a file stays a choice; only an untracked file makes a chain unknown.

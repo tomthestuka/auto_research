@@ -237,3 +237,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   Kept to its earlier length (the drivers' worker turn sits about 900 tokens under the cold-cache
   floor, `compaction_cold_min_tokens`, so a longer `conventions.md` makes the turn-boundary
   compaction fork in scripted tests).
+- 2026-11-28 — Value boxes row 12, user ruling 6: `conventions.md`'s choice line reads "not from data: what
+  a call was given, a value computed only from choices, or the request's words" (about four tokens
+  longer).

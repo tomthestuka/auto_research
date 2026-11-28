@@ -468,3 +468,26 @@ def test_a_shown_table_or_figure_whose_chain_reaches_no_store_object_is_refused(
     lineage = [p for p in problems if "its chain reaches no store object" in p]
     assert [p.split(" is evidence")[0] for p in lineage] == [f"Figure 2, {{{{{plot.handle}}}}},",
                                                              f"Table 2, {{{{{table.handle}}}}},"], problems
+
+
+def test_a_shown_table_computed_only_from_choices_is_a_choice_and_not_refused(tmp_path):
+    """User ruling 6 (2026-11-28): a table a tool wrote only from chosen inputs is shown in the choice
+    box, so the lineage job lets it stand; the same tool's table from a file the store did not hand
+    out is refused. Receipts minted through ``guard_toolkit_call`` (``tests.test_value_boxes``)."""
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import _Unit
+
+    unit = _Unit(tmp_path)
+    try:
+        unit.backend.returns["model"] = {"$stdout": "measured", "$products": "measured"}
+        unit.backend.answers["model"] = lambda sent: {"stdout": "wrote", "files": {"curve.csv": "e,flux\n1,4.25\n"}}
+        (chosen,) = unit.products(unit.call("model", {"threshold": {"value": 2.0, "reason": "the brief's cut"}}))
+        loose = unit.cwd / "loose.csv"
+        loose.write_text("a,b\n1,2\n", encoding="utf-8")
+        (on_file,) = unit.products(unit.call("model", {"csv_path": str(loose)}))
+    finally:
+        close_openers()
+    problems = _problems(_final(tables=[ReviewerTable(caption="Model", receipt=chosen.handle),
+                                        ReviewerTable(caption="From a file", receipt=on_file.handle)]), unit.store)
+    lineage = [p for p in problems if "its chain reaches no store object" in p]
+    assert [p.split(" is evidence")[0] for p in lineage] == [f"Table 2, {{{{{on_file.handle}}}}},"], problems

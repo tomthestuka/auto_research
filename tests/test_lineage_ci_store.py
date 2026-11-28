@@ -23,15 +23,16 @@ pytestmark = pytest.mark.slow  # a store server per test
 
 
 #: The roles the run's handles are named by when two runs' refusals are compared.
-ROLES = ("<read>", "<wrote>", "<derived>", "<typed>", "<handed>")
+ROLES = ("<read>", "<wrote>", "<derived>", "<typed>", "<loose>", "<handed>")
 
 
 def _judged(tmp_path: Path, unit: _Unit, record: dict, get, put, handed) -> tuple[list[str], str]:
     """A unit reads ``record`` through its tool (``get`` the tool's body), stores an object (``put``),
-    takes the first result by ``$ref``, runs a tool given only a typed parameter, and one handed the
-    record that never reads it (``handed``); its lead-class report cites all five, ``turn_end`` judges
-    it, and the citations of the last two are dropped for a second ``turn_end``. Returns the handles
-    (in :data:`ROLES` order) and the refusal text."""
+    takes the first result by ``$ref``, runs a tool given only a typed parameter (a choice, user
+    ruling 6), one on a file the store did not hand out, and one handed the record that never reads it
+    (``handed``); its lead-class report cites all six, ``turn_end`` judges it, and the citations of the
+    last two are dropped for a second ``turn_end``. Returns the handles (in :data:`ROLES` order) and the
+    refusal text."""
     from auto_research.agents.report_edit import WRITE_REPORT_TOOL
 
     unit.backend.answers.update(read=get, write=put, derive=lambda sent: {"value": 11.5},
@@ -40,19 +41,22 @@ def _judged(tmp_path: Path, unit: _Unit, record: dict, get, put, handed) -> tupl
     wrote = unit.call("write", {}).handle
     derived = unit.call("derive", {"ratios": {"$ref": f"{read}#/value"}}).handle
     typed = unit.call("typed", {"threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
+    loose_file = unit.cwd / "loose.csv"
+    loose_file.write_text("a,b\n1,2\n", encoding="utf-8")
+    loose = unit.call("typed", {"csv_path": str(loose_file)}).handle
     unopened = unit.call("handed", {"src": record}).handle
     provider, _, _ = _lead(tmp_path, unit.store, source=UNIT)
-    unread = (f"- The typed-only call gives {{{{{typed}#/value}}}}.\n"
+    unread = (f"- The call on a loose file gives {{{{{loose}#/value}}}}.\n"
               f"- The call handed the record gives {{{{{unopened}#/value}}}}.\n")
     asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": (
         "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n"
         f"- The read gives {{{{{read}#/value}}}}, the stored product {{{{{wrote}#/value}}}}; derived, "
-        f"{{{{{derived}#/value}}}}.\n" + unread)}))
+        f"{{{{{derived}#/value}}}}; the typed-only call {{{{{typed}#/value}}}}.\n" + unread)}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
     asyncio.run(provider.execute("edit_report", {"old_string": unread, "new_string": ""}))
     accepted = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error and not accepted.is_error, (refused.text, accepted.text)
-    return [read, wrote, derived, typed, unopened], refused.text
+    return [read, wrote, derived, typed, loose, unopened], refused.text
 
 
 def _shape(handles: list[str], text: str) -> str:
@@ -64,9 +68,10 @@ def _shape(handles: list[str], text: str) -> str:
 
 def test_a_lineage_judgment_on_a_real_stores_records_matches_the_stand_in(tmp_path):
     """A value whose tool GET its pinned record (the store's access log), one whose tool PUT an object
-    (the version listing) and one derived from the first by ``$ref`` are accepted; a value of a call
-    that read and wrote nothing, and one of a call handed the record that never read it, are refused
-    under ``result · evidence``. The stand-in for the store's records, told what each tool read, gives
+    (the version listing), one derived from the first by ``$ref`` and one computed only from a typed
+    parameter (a choice, user ruling 6) are accepted; a value of a call that read a file the store did
+    not hand out, and one of a call handed the record that never read it, are refused under
+    ``result · evidence``. The stand-in for the store's records, told what each tool read, gives
     the very same judgment."""
     import boto3
     from botocore.config import Config
@@ -128,9 +133,9 @@ def test_a_lineage_judgment_on_a_real_stores_records_matches_the_stand_in(tmp_pa
     finally:
         close_openers()
 
-    read, wrote, derived, typed, unopened = handles
+    read, wrote, derived, typed, loose, unopened = handles
     assert "result · evidence:" in text and "its chain reaches no store object" in text
-    assert f"{{{{{typed}#/value}}}} is evidence from typed" in text
+    assert f"{{{{{loose}#/value}}}} is evidence from typed" in text and typed not in text
     # Handed a record is not reading it: the store's access log shows no GET by that call.
     assert f"{{{{{unopened}#/value}}}} is evidence from handed" in text
     assert read not in text and wrote not in text and derived not in text
