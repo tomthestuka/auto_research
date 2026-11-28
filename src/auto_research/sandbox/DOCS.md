@@ -2175,3 +2175,9 @@ says otherwise.
   `toolkit_returns`, registered before `toolkit_manifests`, which refuses the same problems; each names
   the tool (`<toolkit>.<package>.<tool>`), the toolkit's root and what to declare. The shared test
   fixture toolkit (`tests/fixtures/toolkit.py`) and the registry fixtures declare `returns`.
+- 2026-11-28 — `env_build.CONDA_FORGE_ONLY` (`--override-channels -c conda-forge`) on every conda command the
+  builder runs (`build`'s and `replay`'s `conda create --file`, the solve dry-run), so a host `.condarc` listing
+  `defaults` no longer trips Anaconda's Terms-of-Service check (user ruling, option c; conda docs: `--override-channels`
+  "Do not search default or .condarc channels"; `CONDA_CHANNELS` alone only adds, which is why it did not help). The
+  user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
+  the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
