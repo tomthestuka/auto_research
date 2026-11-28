@@ -31,7 +31,8 @@ _MANIFEST = (
     '        "out_dir": {"kind": "output", "shape": "folder"},\n'
     '        "out_path": {"kind": "output", "shape": "file"},\n'
     '        "data_path": {"kind": "path"}, "save_path": {"kind": "path"},\n'
-    '        "log_path": {"kind": "path"}}}}}\n'
+    '        "log_path": {"kind": "path"}}},\n'
+    '    "returns": {"$stdout": "measured", "$products": "log", "/*": "measured"}}}\n'
 )
 _FIG = ('{"path": png, "caption": "c", "mime_type": "image/png", "produced_by": "t", '
         '"created_at": "2026-01-01T00:00:00Z", "sha256": hashlib.sha256(open(png, "rb").read()).hexdigest()}')
@@ -564,8 +565,8 @@ def test_a_tool_with_no_output_argument_is_told_to_take_one(tmp_path, analysis_e
             "    return {'stdout': 'pd=0.0412', 'products': [{'path': p, 'caption': 'PD per band'}]}\n")
     manifest = _MANIFEST.replace(
         '        "out_dir": {"kind": "output", "shape": "folder"},\n'
-        '        "out_path": {"kind": "output", "shape": "file"},\n', "").replace(', "save_path": {"kind": "path"}', "")
-    assert "output" not in manifest
+        '        "out_path": {"kind": "output", "shape": "file"},\n', "").replace(', "save_path": {"kind": "path"}', "").replace(' "$products": "log",', "")
+    assert "output" not in manifest and "$products" not in manifest
     report = _gate(_repo(tmp_path, tool, "    res = my_tool(tmp_path)\n",
                          extra_files={"demo_utils/skills/__init__.py": manifest}))
     assert any("Take an output-kind argument" in c.detail for c in _failed(report)), [c.detail for c in _failed(report)]
@@ -705,7 +706,7 @@ def test_earlier_tests_run_in_the_environment_their_package_names(tmp_path, monk
     (other / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {\n  "research_toolkit.other_utils.my_tool": {\n'
         '    "module": "other_utils.lib.other_help", "fn": "my_tool",\n'
-        '    "description": "d", "args_schema": {}}}\n')
+        '    "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     (other / "tests" / "test_other.py").write_text(
         "from other_utils.lib.other_help import my_tool\n\n\n"
         "def test_my_tool():\n    assert my_tool('synth240611-aa') == 1\n")
@@ -855,3 +856,179 @@ def test_a_conditional_xfail_whose_condition_is_false_is_a_plain_test(tmp_path, 
     report = _gate(repo)
     assert report.passed, report.reason
     assert next(c for c in report.layer_b if c.name == "layer_b.skipped").passed
+
+
+# -- roles: what each returned value is, against the manifest's "returns" (value boxes row 8) -----
+
+def _roles_manifest(returns: str, *, output: bool = True) -> str:
+    """my_tool's manifest entry with ``returns`` as written: arguments obsid (a setting), data_path
+    (a path) and, when asked, out_dir (an output folder)."""
+    out = '"out_dir": {"kind": "output", "shape": "folder"}, ' if output else ""
+    return ('TOOL_MANIFEST = {\n  "research_toolkit.demo_utils.my_tool": {\n'
+            '    "module": "demo_utils.lib.demo_help", "fn": "my_tool",\n'
+            '    "description": "d", "args_schema": {"properties": {' + out +
+            '"obsid": {"kind": "setting"}, "data_path": {"kind": "path"}}},\n'
+            f'    "returns": {returns}}}}}\n')
+
+
+_MEASURED = '{"$stdout": "measured", "$products": "log", "/*": "measured"}'
+#: Two calls on other observations (and other data), as a test of a tool does.
+_TWO_CALLS = ("    (tmp_path / 'a').mkdir()\n    (tmp_path / 'b').mkdir()\n"
+              "    res = my_tool(tmp_path / 'a', '100', 'one.csv'), my_tool(tmp_path / 'b', '200', 'two.csv')\n")
+_ONE_CALL = "    res = my_tool(tmp_path, '100', 'one.csv')\n"
+
+
+def _roles_gate(tmp_path, tool: str, test: str, returns: str = _MEASURED, *, output: bool = True):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return _gate(_repo(tmp_path, tool, test,
+                       extra_files={"demo_utils/skills/__init__.py": _roles_manifest(returns, output=output)}))
+
+
+def test_a_returned_value_no_declared_role_covers_fails_naming_it(tmp_path, analysis_env):
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': 'pd=0.0412 n=17 q=3 q=4', 'pd': 0.0412, 'n': 17, 'bins': [{'q': 3}, {'q': 4}]}\n")
+    returns = '{"$stdout": "measured", "$products": "log", "/pd": "measured"}'
+    report = _roles_gate(tmp_path, tool, _ONE_CALL, returns)
+    bad = [c for c in _failed(report) if c.name == "layer_b.returns.roles"]
+    assert not report.passed and len(bad) == 1, [(c.name, c.detail) for c in _failed(report)]
+    assert "/n, /bins/*/q" in bad[0].detail and "/pd" not in bad[0].detail.split("which")[0], bad[0].detail
+    # A pattern covers everything under it: declared, the same call passes.
+    assert _roles_gate(tmp_path / "covered", tool, _ONE_CALL,
+                       '{"$stdout": "measured", "$products": "log", "/pd": "measured", "/n": "measured", '
+                       '"/bins": "measured"}').passed
+
+
+def test_a_value_declared_measured_that_follows_an_argument_fails_as_an_echo(tmp_path, analysis_env):
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': f'obsid={obsid} pd=0.0412', 'obsid': obsid, 'pd': 0.0412}\n")
+    report = _roles_gate(tmp_path, tool, _TWO_CALLS)
+    bad = [c for c in _failed(report) if c.name == "layer_b.returns.roles"]
+    assert not report.passed and len(bad) == 1, [(c.name, c.detail) for c in _failed(report)]
+    assert "/obsid" in bad[0].detail and '{"role": "echo", "of": "obsid"}' in bad[0].detail, bad[0].detail
+    # Declared an echo, it passes; nested under a measured pattern, the deeper declaration wins.
+    assert _roles_gate(tmp_path / "echo", tool, _TWO_CALLS,
+                       '{"$stdout": "measured", "$products": "log", "/pd": "measured", '
+                       '"/obsid": {"role": "echo", "of": "obsid"}}').passed
+    nested = ("def my_tool(out_dir, obsid, data_path):\n"
+              "    return {'stdout': f'obsid={obsid} pd=0.0412', 'meta': {'obsid': obsid}, 'pd': 0.0412}\n")
+    assert _roles_gate(tmp_path / "nested", nested, _TWO_CALLS,
+                       '{"$stdout": "measured", "$products": "log", "/*": "measured", '
+                       '"/meta/obsid": {"role": "echo", "of": "obsid"}}').passed
+
+
+def test_an_echo_the_tests_never_vary_is_a_finding_for_the_co_lead(tmp_path, analysis_env):
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': f'obsid={obsid}', 'obsid': obsid}\n")
+    report = _roles_gate(tmp_path, tool, _ONE_CALL)
+    assert report.passed, report.reason
+    found = [f for f in report.findings if f.name == "finding.returns_roles"]
+    assert found and "/obsid" in found[0].detail and "never vary" in found[0].detail, report.findings
+
+
+def test_a_value_declared_constant_that_varies_fails(tmp_path, analysis_env):
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    model = 'tbabs*powerlaw' if obsid == '100' else 'tbabs*diskbb'\n"
+            "    return {'stdout': f'model={model}', 'model': model}\n")
+    returns = '{"$stdout": "measured", "$products": "log", "/model": "constant"}'
+    report = _roles_gate(tmp_path, tool, _TWO_CALLS, returns)
+    bad = [c for c in _failed(report) if c.name == "layer_b.returns.roles"]
+    assert not report.passed and len(bad) == 1 and "/model" in bad[0].detail and "constant" in bad[0].detail, \
+        [(c.name, c.detail) for c in _failed(report)]
+    steady = tool.replace("if obsid == '100' else 'tbabs*diskbb'", "if obsid else 'none'")
+    assert _roles_gate(tmp_path / "steady", steady, _TWO_CALLS, returns).passed
+
+
+def test_a_measured_value_the_same_on_other_data_is_a_finding(tmp_path, analysis_env):
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': 'pd=0.0412', 'pd': 0.0412}\n")
+    report = _roles_gate(tmp_path, tool, _TWO_CALLS)
+    assert report.passed, report.reason
+    found = [f for f in report.findings if f.name == "finding.returns_roles"]
+    assert found and "/pd" in found[0].detail and "a constant, perhaps" in found[0].detail, report.findings
+    # Called on one data path only, nothing suggests a constant.
+    once = _roles_gate(tmp_path / "once", tool, _ONE_CALL)
+    assert once.passed and not [f for f in once.findings if f.name == "finding.returns_roles"], once.findings
+
+
+def test_a_value_meeting_a_data_argument_or_another_place_of_a_parameter_is_no_echo(tmp_path, analysis_env):
+    """Review R8-2: a measured peak equals the same entry of the data it was computed from in both
+    calls, and a count meets some entry of a parameter grid at another place in each call; neither
+    is an echo."""
+    tool = ("def my_tool(out_dir, obsid, data_path, counts, grid):\n"
+            "    return {'stdout': f'peak={max(counts)} n={len(counts)}', 'peak': max(counts), 'n': len(counts)}\n")
+    test = ("    (tmp_path / 'a').mkdir()\n    (tmp_path / 'b').mkdir()\n"
+            "    res = (my_tool(tmp_path / 'a', '100', 'one.csv', [3, 7, 5], [1, 2, 3, 4]),\n"
+            "           my_tool(tmp_path / 'b', '200', 'two.csv', [1, 9, 4, 2], [4, 3, 2, 1]))\n")
+    manifest = _roles_manifest(_MEASURED).replace(
+        '"data_path": {"kind": "path"}',
+        '"data_path": {"kind": "path"}, "counts": {"kind": "data"}, "grid": {"kind": "parameter", "default": [1]}')
+    report = _gate(_repo(tmp_path, tool, test, extra_files={"demo_utils/skills/__init__.py": manifest}))
+    assert report.passed, report.reason
+
+
+def test_an_echoed_list_is_named_once_as_a_column_and_an_empty_one_is_covered(tmp_path, analysis_env):
+    """Review R8-3, R8-4: one message per column of an echoed list, with the number of places; an
+    empty list where a deeper pattern begins is covered."""
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': 'bands', 'bands': [obsid, obsid, obsid], 'bins': []}\n")
+    returns = '{"$stdout": "log", "$products": "log", "/bands": "measured", "/bins/*/q": "measured"}'
+    report = _roles_gate(tmp_path, tool, _TWO_CALLS, returns)
+    bad = [c for c in _failed(report) if c.name == "layer_b.returns.roles"]
+    assert len(bad) == 1 and "/bands/* (at 3 places)" in bad[0].detail, [(c.name, c.detail) for c in _failed(report)]
+    assert '"of": "obsid"' in bad[0].detail and "/bins" not in bad[0].detail, bad[0].detail
+
+
+def test_a_flag_is_no_number_a_count_can_echo(tmp_path, analysis_env):
+    """A flag argument never makes a returned 1 or 0 an echo (True is not the count 1)."""
+    tool = ("def my_tool(out_dir, obsid, data_path, strict):\n"
+            "    n = 1 if obsid == '100' else 0\n"
+            "    return {'stdout': f'n={n}', 'n': n}\n")
+    test = ("    (tmp_path / 'a').mkdir()\n    (tmp_path / 'b').mkdir()\n"
+            "    res = my_tool(tmp_path / 'a', '100', 'one.csv', True), my_tool(tmp_path / 'b', '200', 'two.csv', False)\n")
+    manifest = _roles_manifest(_MEASURED).replace('"data_path": {"kind": "path"}',
+                                                  '"data_path": {"kind": "path"}, "strict": {"kind": "setting"}')
+    report = _gate(_repo(tmp_path, tool, test, extra_files={"demo_utils/skills/__init__.py": manifest}))
+    assert report.passed, report.reason
+
+
+def test_an_output_argument_is_no_argument_a_value_can_echo(tmp_path, analysis_env):
+    """The recorder writes each call's arguments without its outputs: a returned path inside the
+    call's own folder follows the folder, and is the call's, not an echo."""
+    tool = ("def my_tool(out_dir, obsid, data_path):\n"
+            "    return {'stdout': f'folder={out_dir}', 'folder': str(out_dir)}\n")
+    report = _roles_gate(tmp_path, tool, _TWO_CALLS)
+    assert report.passed, report.reason
+    assert not [f for f in report.findings if f.name == "finding.returns_roles"], report.findings
+
+
+def test_a_listing_declares_navigation_and_its_values_are_not_judged(tmp_path, analysis_env):
+    tool = ("def my_tool(obsid, data_path):\n"
+            "    return {'stdout': f'rows for {obsid}: n=3', 'rows': [{'obsid': obsid, 'n': 3}]}\n")
+    test = "    res = my_tool('100', 'one.csv'), my_tool('200', 'two.csv')\n"
+    assert _roles_gate(tmp_path, tool, test, '"navigation"', output=False).passed
+
+
+# -- the toolkit's root-level checks run with every change (value boxes row 8; review S1) ----------
+
+_ROOT_CHECK = {
+    "support/tests/test_every_tool.py": (
+        "import importlib\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[2]\n\n\n"
+        "def test_every_tool_describes_itself_in_a_sentence():\n"
+        "    for package in sorted(p.name for p in ROOT.glob('*_utils') if (p / 'skills' / '__init__.py').is_file()):\n"
+        "        for key, entry in importlib.import_module(f'{package}.skills').TOOL_MANIFEST.items():\n"
+        "            assert entry['description'].endswith('.'), f'{key}: describe the tool in a sentence'\n"),
+}
+
+
+@pytest.mark.parametrize("description,passes", [("d", False), ("Demo tool.", True)])
+def test_a_root_level_check_of_the_toolkit_judges_the_change(tmp_path, analysis_env, description, passes):
+    """A check outside every package (a support package's tests, as the store helper's store-access
+    check) runs with the change, in the regression job: a new tool it refuses fails the change."""
+    manifest = _MANIFEST.replace('"description": "d"', f'"description": "{description}"')
+    report = _gate(_repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK,
+                         extra_files={"demo_utils/skills/__init__.py": manifest}))
+    regression = next(c for c in report.layer_b if c.name == "layer_b.regression")
+    assert regression.passed is passes and report.passed is passes, regression.detail
+    if not passes:
+        assert "test_every_tool_describes_itself_in_a_sentence" in regression.detail
+        assert "research_toolkit.demo_utils.my_tool: describe the tool in a sentence" in regression.detail

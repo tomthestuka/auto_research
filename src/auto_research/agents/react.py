@@ -73,6 +73,7 @@ from auto_research.schemas import (
     ValidationDataset,
     document_from_file,
 )
+from auto_research.schemas.toolspec import BriefReturnRole
 
 
 # Cap on distinct PDFs the reviewer may open in one ReAct loop. Each opened PDF is
@@ -3075,6 +3076,8 @@ def _returns_schema() -> dict:
                 "key": _string(ToolReturn, "key"),
                 "type": _string(ToolReturn, "type", nullable=True),
                 "description": _string(ToolReturn, "description", nullable=True),
+                "role": _nullable({"type": "string", "enum": list(get_args(BriefReturnRole)),
+                                   "description": _field_desc(ToolReturn, "role")}),
             },
         },
     }

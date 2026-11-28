@@ -1312,3 +1312,7 @@ Rulings in force (detail in the body where it states current behaviour):
   is refused by `citations_resolve` with its line:col.
 - 2026-11-28 — Row 0 review F1: `react.brief_problems` also refuses a reserved delimiter in each text field
   (`bindings.reserved_problems`), so every brief class and a job's brief refuse `⟦ ⟧` as a result report does.
+- 2026-11-28 — Value boxes row 8: `_returns_schema` (author_chain's strict form) offers each returned
+  key's `role` (nullable enum of `schemas.toolspec.BriefReturnRole`); the tool brief's `returns` block
+  hint and example name the role (`report_edit.TOOLSPEC_BLOCKS`; the worker's tool_request inherits the
+  example). `tests/fixtures/report_tool_definitions.json` regenerated for that text.

@@ -176,6 +176,32 @@ products sit beside the earlier ones. A tool that reads a store without a `recor
 three and the stores they name; a package's tests get a throwaway store only when one of its
 tools declares `"writes"`, `"reads"` or a `record` argument.
 
+**Every tool declares what it returns** — a `"returns"` key on its manifest entry, beside
+`args_schema`, giving each returned value its role. The runtime records the roles on every receipt
+the call mints, and every report shows each value it cites by its role, so a reader knows whether a
+number was measured, chosen or fixed:
+
+- each returned key, as a JSON pointer into the returned dict (`"/fit_stat"`, `"/free"`; a segment
+  `*` matches any key or list index, and a pattern covers everything under it, so `"/bins"` covers
+  `"/bins/3/q"`), with its role:
+  - `"measured"` — computed from the data the call read;
+  - `{"role": "echo", "of": "<argument>"}` (or `"of": ["<argument>", ...]`) — a copy of an
+    argument, or a value computed from the arguments alone;
+  - `"constant"` — fixed by the tool's code, the same in every call;
+- `"$stdout"` — the printed text: `"measured"` when it states values computed from the data,
+  `"log"` when it records the run (progress, a session's echo). A report cites a number from a
+  measured text; it cites a log's numbers through the keys that return them, so return every value a
+  report needs under a key of its own;
+- `"$products"` — the declared products' text, the same way, for a tool with an output argument (a
+  plotter's figures carry no value: `"log"`);
+- a tool whose whole output is a listing (a catalog query) declares `"returns": "navigation"` and
+  takes no output argument.
+
+The deepest pattern covering a value gives its role; two patterns of one depth that can name the
+same value take the same role. A constant that shapes a result (an energy band, an initial value, a
+frozen parameter) is an argument with a declared `"default"` equal to the signature's default, so
+the runtime records the value the call ran with.
+
 ## What a tool writes — three classes
 
 Every file a tool writes is one of three kinds, and each has its own path:
@@ -317,8 +343,17 @@ write each tool to meet all five:
    `stdout`/`stderr`/`exit_code`/`figures`/`products` also appears in `stdout` — printed at the full
    precision it is returned with — or in a product the call declares. A tool that returns no `stdout` has its other
    keys shown as its result text, which meets this by construction.
+6. **Declare the role of every returned value** in `"returns"` (above), with `"$stdout"`, and
+   `"$products"` when the tool has an output argument. The `minting` job asks it of every tool you
+   add or change, and checks the roles on what the calls return: every returned value lies under a
+   declared pattern; a value declared measured that equals an argument in every call, following it
+   as the tests vary that argument, is declared an echo of it; a value declared constant takes one
+   value in every call.
 
-Call each tool you add from its tests with a real input, so the recorder sees what it returns.
+Call each tool you add from its tests with a real input, so the recorder sees what it returns, and on
+at least two inputs that differ, so its roles are checked across calls. The `regression` job also runs
+the toolkit's checks outside its packages (a support package's `tests/`, as the store helper's),
+which judge every tool, yours included.
 
 ## What the brief tells you, and what is yours to decide
 

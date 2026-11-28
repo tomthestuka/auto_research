@@ -138,8 +138,10 @@ TOOLSPEC_BLOCKS: tuple[Block, ...] = (
           "they apply (leave default out when it has none; \"default\": null is a default of None)",
           ToolArgument, '{"name": "band_keV", "kind": "parameter", "type": "list[float]", "default": [2, 8]}',
           unique="name", required=True),
-    Block("returns", "returns", "jsonl", "the keys the tool returns, an object per key, or [] when it returns none",
-          ToolReturn, '{"key": "pa_deg", "type": "float", "description": "polarization angle in degrees"}',
+    Block("returns", "returns", "jsonl",
+          "the keys the tool returns, an object per key, or [] when it returns none; role, when you know it: "
+          "measured (computed from the data), echo (a copy of an argument) or constant (fixed by the code)",
+          ToolReturn, '{"key": "pa_deg", "type": "float", "description": "polarization angle in degrees", "role": "measured"}',
           unique="key", required=True),
     Block("depends_on", "depends_on", "jsonl",
           "what this link builds on: an earlier link of this chain by brief id, or a tool "

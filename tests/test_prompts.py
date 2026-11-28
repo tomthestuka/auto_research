@@ -396,6 +396,19 @@ def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
         assert retired not in coder, f"coder.md still says {retired!r}"
 
 
+def test_the_coder_is_taught_to_declare_the_roles_of_what_a_tool_returns() -> None:
+    """Value boxes row 8: every role ``provenance.inputs`` accepts, both text outputs and a listing's
+    declaration are what the coder reads, beside the check the minting job runs on them."""
+    from auto_research.provenance.inputs import ECHO, TEXT_OUTPUTS, TEXT_ROLES, VALUE_ROLES
+    from auto_research.schemas.artifacts import NAVIGATION
+
+    coder = " ".join(load_prompt("coder").split())
+    for taught in ('`"returns"`', *(f'`"{r}"`' for r in (*VALUE_ROLES, *TEXT_ROLES, *TEXT_OUTPUTS)),
+                   f'`{{"role": "{ECHO}", "of": "<argument>"}}`', f'`"returns": "{NAVIGATION}"`',
+                   "declared an echo of it", "on at least two inputs that differ"):
+        assert taught in coder, f"coder.md does not teach {taught!r}"
+
+
 def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists(tmp_path) -> None:
     """The co-lead's prompt names every job and the payload key the review hands it the change's
     live tests under, driven through production's review hook (``sandbox.review.make_review_hook``

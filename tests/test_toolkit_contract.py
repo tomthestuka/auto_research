@@ -572,6 +572,7 @@ _TOTALS_ENTRY = '''\
             },
             "required": ["csv_path", "out_dir"],
         },
+        "returns": {"$stdout": "measured", "$products": "measured"},
     },
 '''
 
@@ -671,6 +672,11 @@ def test_the_gate_fails_a_change_that_breaks_an_earlier_fast_test(make_toolkit, 
     lib = root / fixture.OTHER_PKG / "lib" / "other_help.py"
     lib.write_text(lib.read_text(encoding="utf-8").replace("rows.extend(reader)", "rows.extend(list(reader)[:0])"),
                    encoding="utf-8")
+    # A changed tool declares its roles (value boxes row 8), as the coder changing it would.
+    manifest = root / fixture.OTHER_PKG / "skills" / "__init__.py"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        '"fn": "merge_tables",', '"fn": "merge_tables", "returns": {"$stdout": "measured", "$products": "measured"},'),
+        encoding="utf-8")
     report = _gate(root, brief_store["record"])
     regression = next(c for c in report.layer_b if c.name == "layer_b.regression")
     assert not report.passed and not regression.passed

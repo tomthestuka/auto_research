@@ -964,7 +964,7 @@ def test_a_session_commits_only_what_its_gate_judged(tmp_path):
         "from demo_utils.lib.retbb import add_retbb\n\ndef test_r():\n    assert add_retbb(2) == 2\n")
     (repo / "demo_utils" / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {"research_toolkit.demo_utils.fit_retbb_hss": {"module": "demo_utils.lib.retbb", '
-        '"fn": "add_retbb", "description": "d", "args_schema": {}}}\n')
+        '"fn": "add_retbb", "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     gate = asyncio.run(session.run_gate_step())
     assert gate.passed, gate.reason
     (repo / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return -i\n")
@@ -1000,7 +1000,7 @@ def test_a_commit_that_cannot_clear_bytecode_is_not_made(tmp_path, monkeypatch):
         "from demo_utils.lib.retbb import add_retbb\n\ndef test_r():\n    assert add_retbb(2) == 2\n")
     (repo / "demo_utils" / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {"research_toolkit.demo_utils.fit_retbb_hss": {"module": "demo_utils.lib.retbb", '
-        '"fn": "add_retbb", "description": "d", "args_schema": {}}}\n')
+        '"fn": "add_retbb", "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     gate = asyncio.run(session.run_gate_step())
     assert gate.passed, gate.reason
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout

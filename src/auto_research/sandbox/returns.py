@@ -30,6 +30,16 @@ the files the call wrote are written down. The gate process then judges those re
                              every other object of the hash, key, version, sha256 and size). A
                              raised or failed call is judged too, all but the recipe file
 
+  layer_b.returns.roles      each returned value against the roles its manifest's ``returns``
+                             declares (value boxes 2.6): every value lies under a declared pattern;
+                             a value declared measured that equals one place of the call's own
+                             parameter, setting, path or record argument in every call and follows
+                             it (two values or more) is an echo; a value declared
+                             constant takes one value. The recorder writes each call's arguments
+                             (outputs left out) for it. Findings for the co-lead: a measured value
+                             equal to an argument the tests never vary, and a measured value
+                             identical across calls on other data (a constant, perhaps)
+
   layer_b.returns.unclassified  every file a call writes is in exactly one class (user rule
                              2026-11-04): inside an output folder (declared, else ``.placed``
                              fails), or scratch (interpreter bytecode; the home's caches:
@@ -112,6 +122,20 @@ _seq = itertools.count()
 _STORE = os.environ.get("AR_STORE_CALLS") or None
 #: Seconds the recorder waits for the runtime to list the store before or after a call.
 _STORE_WAIT = 600
+
+
+def _json_safe(value):
+    """``value`` as JSON reads it back (an array or a numpy scalar by ``tolist``, any other object as
+    its text); its text when it cannot be written at all."""
+    def plain(obj):
+        try:
+            return obj.tolist() if hasattr(obj, "tolist") else str(obj)
+        except Exception:
+            return str(obj)
+    try:
+        return json.loads(json.dumps(value, default=plain))
+    except Exception:
+        return str(value)
 
 
 def _write(rec):
@@ -352,7 +376,10 @@ def _wrap(key, fn, placed, path_args=None):
         # before the call is marked as running, so a failure here leaves nothing half-set.
         private_env, made = private_folders(os.environ)
         private_before = {k: os.environ.get(k) for k in private_env if os.environ.get(k) != private_env[k]}
-        rec = {"tool": key, "started_ns": started, "before": before}
+        # The call's arguments as run (signature defaults filled; outputs left out), JSON-safe: what
+        # `layer_b.returns.roles` compares the returned values with.
+        rec = {"tool": key, "started_ns": started, "before": before,
+               "arguments": {n: _json_safe(v) for n, v in full.items() if n not in placed}}
         # The runtime's bracket of the store (a run with a store): opened once the store is listed.
         conn, lines, store = _store_open(key)
         if store is not None:
@@ -899,6 +926,173 @@ def judge_record(rec: dict, out_dir: Path, calls: dict[str, dict] | None = None)
     return out
 
 
+def _leaves(value, at: tuple[str, ...] = (), shown: tuple[str, ...] = ()):
+    """``(segments, shown, value)`` for every leaf under ``value``: a scalar, or an empty list or
+    object. ``shown`` writes a list index as ``*``, so one message names a whole column once."""
+    if isinstance(value, dict) and value:
+        for key, item in value.items():
+            yield from _leaves(item, (*at, str(key)), (*shown, str(key)))
+    elif isinstance(value, list) and value:
+        for index, item in enumerate(value):
+            yield from _leaves(item, (*at, str(index)), (*shown, "*"))
+    else:
+        yield at, shown, value
+
+
+def _pointer(segments) -> str:
+    return "".join("/" + s.replace("~", "~0").replace("/", "~1") for s in segments)
+
+
+def _role_at(patterns: list[tuple[list[str], str]], segments: tuple[str, ...]) -> str | None:
+    """The role ``returns`` gives the value at ``segments`` (value boxes 2.1): the deepest pattern
+    covering it wins; among equally deep ones, the first segment where they differ decides, a
+    literal beating ``*``. ``None`` when no pattern covers it."""
+    best: tuple | None = None
+    for pattern, role in patterns:
+        if len(pattern) <= len(segments) and all(p in ("*", s) for p, s in zip(pattern, segments)):
+            rank = (len(pattern), tuple(p != "*" for p in pattern))
+            if best is None or rank > best[0]:
+                best = (rank, role)
+    return None if best is None else best[1]
+
+
+def _comparable(value):
+    """``value`` as a returned value is compared with an argument (value boxes 2.3), or ``None``:
+    a number by value with its sign (``("n", float)``: 3 and 3.0 are one value), a text whole once
+    trimmed (``("s", text)``); never a flag, a null or an empty text."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return ("n", float(value))
+    if isinstance(value, str) and value.strip():
+        return ("s", value.strip())
+    return None
+
+
+def _shown_value(value) -> str:
+    text = json.dumps(value, default=str)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+#: The argument kinds a returned value is not compared with for an echo: a data argument is another
+#: tool's output, whose many values a measured count or maximum meets by coincidence. (An output, the
+#: call's own folder, is not recorded at all.)
+_ECHO_KINDS_LEFT_OUT = ("data",)
+
+
+def _role_checks(tool: str, records: list[dict], entry: tuple) -> list[CheckResult]:
+    """``layer_b.returns.roles`` over one watched tool's successful calls, judged against the roles
+    its manifest declares (value boxes 2.6): every returned value lies under a declared pattern (an
+    empty list or object, or a null, where a deeper pattern begins counts as covered); a value
+    declared measured that equals the same place of one argument (a parameter, setting, path or
+    record) in every call, and follows it across calls (two values or more), is an echo; a value
+    declared constant takes one value in every call. Findings for the co-lead
+    (``finding.returns_roles``): a measured value equal to an argument in every call that never
+    varies it, and a measured value identical across calls whose data, record or path arguments
+    differ (a constant, perhaps). Each message names a column once (list indices as ``*``), with the
+    number of places it holds."""
+    from auto_research.provenance.inputs import ECHO, _pattern_segments
+    from auto_research.schemas.artifacts import NAVIGATION
+
+    roles = entry[4] if len(entry) > 4 else {}
+    kinds = entry[5] if len(entry) > 5 and isinstance(entry[5], dict) else {}
+    inputs = sorted(n for n, k in kinds.items() if k in _INPUT_KINDS)
+    if not roles or roles == {"": NAVIGATION}:
+        return []  # undeclared (the structural job asks for them) or a listing: nothing to judge
+    patterns = [(segments, role) for key, role in roles.items()
+                if key.startswith("/") and (segments := _pattern_segments(key)) is not None]
+    out: list[CheckResult] = []
+    uncovered: dict[str, None] = {}
+    # Per returned value (its pointer): what each call returned there, the argument places it
+    # equals, the call's inputs, its role; and the pointer with list indices as `*`.
+    seen: dict[tuple[str, ...], list[tuple[object, set[tuple[str, ...]], str, str]]] = {}
+    shown_of: dict[tuple[str, ...], str] = {}
+    for rec in records:
+        payload = rec.get("payload") or {}
+        arguments = rec.get("arguments") or {}
+        # Each argument value, by what it compares as, to the places holding it: one look-up per
+        # returned value, however long the arrays on either side.
+        held: dict[tuple, set[tuple[str, ...]]] = {}
+        for segments, _s, value in _leaves(arguments):
+            if (segments and kinds.get(segments[0]) not in _ECHO_KINDS_LEFT_OUT
+                    and (key := _comparable(value)) is not None):
+                held.setdefault(key, set()).add(segments)
+        call_inputs = json.dumps({n: arguments.get(n) for n in inputs}, sort_keys=True, default=str)
+        returned = {k: v for k, v in payload.items() if k not in PROTOCOL_KEYS}
+        for segments, shown, value in _leaves(returned):
+            if not segments:
+                continue
+            role = _role_at(patterns, segments)
+            if role is None:
+                empty = value is None or value == [] or value == {}
+                if not (empty and any(len(p) > len(segments) and all(x in ("*", y) for x, y in zip(p, segments))
+                                      for p, _r in patterns)):
+                    uncovered[_pointer(shown)] = None
+                continue
+            if role in ("measured", "constant"):
+                shown_of[segments] = _pointer(shown)
+                key = _comparable(value)
+                equal = set(held.get(key, ())) if key is not None else set()
+                seen.setdefault(segments, []).append((value, equal, call_inputs, role))
+    if uncovered:
+        listed = list(uncovered)
+        more = f" and {len(listed) - 8} more" if len(listed) > 8 else ""
+        out.append(_fail("roles", (
+            f"{tool} returns {', '.join(listed[:8])}{more}, which no key of its manifest's \"returns\" "
+            "covers. Declare the role of each returned value there: \"measured\" (computed from the "
+            f"data), \"constant\" (fixed by the code) or {{\"role\": \"{ECHO}\", \"of\": \"<argument>\"}} "
+            "(a copy of an argument, or computed from the arguments alone); a pattern such as "
+            "\"/bins\" or \"/*/value\" covers everything under it.")))
+    # One verdict per value, gathered per column: {(verdict, column, arguments): [places, an example]}.
+    verdicts: dict[tuple[str, str, tuple[str, ...]], list] = {}
+
+    def note(verdict: str, segments, names=(), example=None) -> None:
+        held = verdicts.setdefault((verdict, shown_of[segments], tuple(names)), [0, example, len(seen[segments])])
+        held[0] += 1
+
+    for segments, calls in seen.items():
+        role = calls[0][3]
+        values = {json.dumps(v, sort_keys=True, default=str) for v, _e, _i, _r in calls}
+        if role == "constant":
+            if len(values) > 1:
+                note("constant", segments, example=", ".join(sorted(values)[:3]))
+            continue
+        common = set.intersection(*(equal for _v, equal, _i, _r in calls))
+        if common:
+            names = sorted({place[0] for place in common})
+            note("echo" if len(values) > 1 else "echo?", segments, names, _shown_value(calls[0][0]))
+            continue
+        if len({i for _v, _e, i, _r in calls}) > 1 and len(values) == 1:
+            note("constant?", segments, example=_shown_value(calls[0][0]))
+    for (verdict, where, names), (places, example, n_calls) in verdicts.items():
+        at = f" (at {places} places)" if places > 1 else ""
+        shown_names = " or ".join(names)
+        of = json.dumps(names[0] if len(names) == 1 else list(names))
+        fix = (f"Declare it {{\"role\": \"{ECHO}\", \"of\": {of}}} when it copies {shown_names}, or is "
+               "computed from the arguments alone")
+        if verdict == "constant":
+            out.append(_fail("roles", (
+                f"{tool} returns {where}{at}, declared \"constant\", with different values across {n_calls} "
+                f"calls ({example}). Declare it \"measured\" when the tool computes it, or "
+                f"{{\"role\": \"{ECHO}\", \"of\": \"<argument>\"}} when it follows an argument.")))
+        elif verdict == "echo":
+            out.append(_fail("roles", (
+                f"{tool} returns {where}{at}, declared \"measured\", and in each of its {n_calls} calls it "
+                f"equals the argument {shown_names} the call was given, at the same place. {fix}.")))
+        elif verdict == "echo?":
+            out.append(CheckResult(name="finding.returns_roles", layer="B", passed=True, detail=(
+                f"{tool} returns {where}{at}, declared \"measured\", equal to the argument {shown_names} in "
+                f"every call ({example}); the tests never vary it, so whether it is an echo is the "
+                f"co-lead's judgement. {fix}.")))
+        else:
+            out.append(CheckResult(name="finding.returns_roles", layer="B", passed=True, detail=(
+                f"{tool} returns {where}{at}, declared \"measured\", identical ({example}) across calls whose "
+                "data, record or path arguments differ: a constant, perhaps. A constant of the code that "
+                "shapes a result is an argument with a declared default; one that does not is declared "
+                "\"constant\".")))
+    return out
+
+
 def judge(out_dir: Path, tools: dict[str, tuple],
           store_calls: list[dict] | None = None) -> tuple[list[CheckResult], list[CheckResult]]:
     """``(checks, findings)`` for one Layer-B run's records. No record of the plugin loading is a
@@ -917,6 +1111,7 @@ def judge(out_dir: Path, tools: dict[str, tuple],
         )], []
     checks: list[CheckResult] = []
     called: set[str] = set()
+    succeeded: dict[str, list[dict]] = {}  # the calls whose returns the role check reads
     for rec in records:
         if rec.get("event") == "import_error":
             checks.append(_fail("recorder", f"{rec['tool']} could not be imported to watch: {rec['error']}"))
@@ -927,6 +1122,12 @@ def judge(out_dir: Path, tools: dict[str, tuple],
         elif "tool" in rec and "event" not in rec:
             called.add(rec["tool"])
             checks.extend(judge_record(rec, Path(out_dir), calls))
+            if ("raised" not in rec and "transmit_error" not in rec
+                    and tool_text(normalize_tool_raw(rec["payload"]))[1] == 0):
+                succeeded.setdefault(rec["tool"], []).append(rec)
+    for tool, recs in succeeded.items():
+        if tool in tools:
+            checks.extend(_role_checks(tool, recs, tools[tool]))
     # One line per distinct problem: a test that calls a tool twenty times reports it once.
     checks = list({c.detail: c for c in checks}.values())
     noted = [c for c in checks if c.name.startswith("finding.")]  # for the co-lead, not a failure
@@ -948,10 +1149,13 @@ def watched_tools(worktree: Path, targets: dict[Path, set[int] | None], head_man
     ``path``-kind arguments (:func:`manifest_paths`): what the recorder needs for the class checks.
 
     New = a key the working-tree manifest has and ``head_manifest(rel)`` (the committed one) lacks;
-    changed = a key whose function body contains an added line. Legacy tools in a touched package
-    are left alone, since the toolkit predates this contract.
+    changed = a key whose manifest entry differs from the committed one (its roles, its arguments)
+    or whose function body contains an added line. Legacy tools in a touched package are left
+    alone, since the toolkit predates this contract.
     """
     import ast
+
+    from auto_research.sandbox.registry import manifest_literal
 
     watched: dict[str, tuple] = {}
     manifests = {p for p in targets if p.name == "__init__.py" and p.parent.name == "skills"}
@@ -964,9 +1168,14 @@ def watched_tools(worktree: Path, targets: dict[Path, set[int] | None], head_man
         manifest_source = manifest.read_text(encoding="utf-8")
         entries = manifest_entries(manifest_source)
         out: dict[str, tuple[str, str]] = {}
-        old = manifest_entries(head_manifest(str(manifest.relative_to(worktree))))
+        head_source = head_manifest(str(manifest.relative_to(worktree)))
+        old = manifest_entries(head_source)
+        literal, old_literal = manifest_literal(manifest_source) or {}, manifest_literal(head_source or "") or {}
         for key, (module, fn) in entries.items():
             if old.get(key) != (module, fn):  # new, or re-pointed to another module or function
+                out[key] = (module, fn)
+                continue
+            if literal.get(key) != old_literal.get(key):  # its entry changed: a role, an argument
                 out[key] = (module, fn)
                 continue
             base = worktree / module.replace(".", "/")
@@ -1001,11 +1210,39 @@ def watched_tools(worktree: Path, targets: dict[Path, set[int] | None], head_man
 
 def watch_entries(source: str, keys) -> dict[str, tuple]:
     """The recorder's watch list for ``keys`` of one ``TOOL_MANIFEST`` source: ``{key: (module, fn,
-    placed, paths)}`` (:func:`manifest_placed`, :func:`manifest_paths`), the 4-tuple ``install`` and
-    the class checks need. The one builder, used by the gate (:func:`watched_tools`) and by any
-    re-judge of a committed tool, so neither can lose a tool's output kinds."""
+    placed, paths, roles, kinds)}`` (:func:`manifest_placed`, :func:`manifest_paths`,
+    :func:`manifest_roles`), what ``install`` and the class and role checks need. The one builder,
+    used by the gate (:func:`watched_tools`) and by any re-judge of a committed tool, so neither can
+    lose a tool's output kinds or its declared roles."""
     entries, placed, paths = manifest_entries(source), manifest_placed(source), manifest_paths(source)
-    return {key: (*entries[key], placed.get(key, {}), paths.get(key, [])) for key in keys}  # a stale key raises
+    roles = manifest_roles(source)
+    return {key: (*entries[key], placed.get(key, {}), paths.get(key, []),
+                  *roles.get(key, ({}, {})))
+            for key in keys}  # a stale key raises
+
+
+#: The argument kinds a call reads its inputs through: calls differing in one of them read other data.
+_INPUT_KINDS = ("data", "record", "path")
+
+
+def manifest_roles(source: str) -> dict[str, tuple[dict[str, str], dict[str, str]]]:
+    """``{key: (roles, kinds)}`` from a ``TOOL_MANIFEST`` literal: the tool's ``returns`` as a
+    receipt records it (``provenance.inputs.flat_returns``; ``{}`` when it declares none or the
+    declaration is malformed) and each argument's kind (``{}`` for an unreadable schema)."""
+    from auto_research.provenance.inputs import RETURNS_KEY, declared_kinds, flat_returns, returns_problems
+    from auto_research.sandbox.registry import manifest_literal
+
+    out: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
+    for key, entry in (manifest_literal(source or "") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        schema = entry.get("args_schema")
+        declared = entry.get(RETURNS_KEY)
+        ok = not returns_problems(str(key), declared, schema, entry.get("writes"))
+        readable = isinstance(schema, dict) and isinstance(schema.get("properties"), dict)
+        kinds = {str(n): str(k) for n, k in declared_kinds(schema if readable else None).items()}
+        out[str(key)] = (flat_returns(declared) if ok else {}, kinds)
+    return out
 
 
 def _manifest_schemas(source: str) -> dict[str, dict]:

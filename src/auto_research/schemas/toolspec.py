@@ -143,12 +143,25 @@ class ToolArgument(TypedItem):
     description: str | None = Field(default=None, description="What the argument means.")
 
 
+#: What a returned value is, as the tool's manifest ``returns`` declares it (value boxes): computed
+#: from the data, a copy of an argument (or computed from arguments alone), or fixed by the code.
+BriefReturnRole = Literal["measured", "echo", "constant"]
+
+
 class ToolReturn(TypedItem):
-    """One key of the value the tool returns (row RC1)."""
+    """One key of the value the tool returns (row RC1), with its role when the brief states it
+    (value boxes row 8; the coder declares it in the manifest's ``returns``)."""
 
     key: Word = Field(description="The key in the tool's returned value.")
     type: str | None = Field(default=None, description="Its type, e.g. float, list[float], str.")
     description: str | None = Field(default=None, description="What the value is, with its unit.")
+    role: BriefReturnRole | None = Field(
+        default=None,
+        description=(
+            "What the value is: measured (computed from the data), echo (a copy of an argument, or "
+            "computed from the arguments alone) or constant (fixed by the tool's code)."
+        ),
+    )
 
 
 class Dependency(TypedItem):

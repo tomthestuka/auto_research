@@ -108,7 +108,9 @@ Runtime prompt files:
   under an `output` argument with its `shape`, returned under `products`/`figures`; a store product
   stored once per recipe through the toolkit's store helper by the manifest tool that declares
   `writes` + `algorithm_version`, its record returned, tested on the CI pipeline's throwaway store with
-  inputs staged through the `seed` fixture; scratch), the `record` argument kind and `reads`,
+  inputs staged through the `seed` fixture; scratch), the `record` argument kind and `reads`, the
+  manifest's `returns` (each returned value's role, `$stdout`/`$products`, `"navigation"`; value boxes
+  row 8) and what the minting job checks of it,
   the real package layout (`lib/` + `skills/` + wrapped-asset subdirs
   + `tests/` + `README.md`), the two-halves split and design-for-extension principle, the
   **build-the-general-capability principle** (parameterize the variable axis with sensible
@@ -214,3 +216,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   brief only where the report tools list one; `analyst_lead.md`: a tool request's records when it has
   them, and an answer's receipts among what it may cite; `coder.md`: the brief's `arguments`/`returns`
   are the interface, and a link marked `not committed` is built as briefed with the lead told.
+- 2026-11-28 — Value boxes row 8: `coder.md` teaches `returns` on every manifest entry (each returned
+  key's role as a JSON pointer pattern: measured, echo with `of`, constant; `$stdout` and `$products`
+  measured or log; `"navigation"` for a listing), constants that shape a result as declared defaults,
+  return rule 6 (what the minting job checks of the roles) and the regression job's root-level checks;
+  tests call each tool on two inputs that differ.

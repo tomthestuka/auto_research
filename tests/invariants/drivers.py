@@ -299,6 +299,7 @@ _NEW_TOOL_ENTRY = '''\
             },
             "required": ["csv_path", "out_dir"],
         },
+        "returns": {"$stdout": "measured", "$products": "measured"},
     },
 '''
 

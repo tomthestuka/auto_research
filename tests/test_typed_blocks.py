@@ -150,7 +150,7 @@ def test_the_lead_keeps_at_least_one_record_and_names_dependencies_on_earlier_li
 def test_author_chain_offers_the_typed_fields_under_strict_mode():
     link = author_chain_tool_def()["input_schema"]["properties"]["first_link"]
     for name, keys in (("arguments", ["name", "kind", "type", "default", "description"]),
-                       ("returns", ["key", "type", "description"]), ("depends_on", ["link", "tool"])):
+                       ("returns", ["key", "type", "description", "role"]), ("depends_on", ["link", "tool"])):
         items = link["properties"][name]["items"]
         assert items["required"] == keys and items["additionalProperties"] is False, name
     assert link["properties"]["arguments"]["items"]["properties"]["kind"]["enum"] == list(ARG_KINDS)

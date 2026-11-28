@@ -14,9 +14,10 @@ jobs alone (:func:`_passed`). The jobs, by the checks each runs:
   environments    structural.env_resolves, structural.env_definition.<name>, layer_b.env.<name>
   no_fabrication  no_fabrication.*
   structural      structural.test_present, .tool_manifest_entry, .manifest_keys, .manifest_literal
-  minting         structural.argument_kinds, provenance.figure_shape, layer_b.returns.* (G15)
+  minting         structural.argument_kinds, structural.return_roles, provenance.figure_shape,
+                  layer_b.returns.* (G15; .roles: what each tool returns against its declared roles)
   tests           layer_b.pytest, determinism, layer_b.data, layer_b.export
-  regression      layer_b.regression
+  regression      layer_b.regression (the earlier fast tests, the toolkit's root-level checks included)
 The test jobs run the toolkit's test classes (the contract's ``test_classes``): a change's own
 tests of every class but ``live`` (no network here), twice; the earlier ``fast`` ones once; each
 ``data("<name>")`` test on the data set config ``test_data`` names, bound read-only and named by
@@ -951,6 +952,7 @@ def check_structural(
     except ValueError:
         configured = []
     unchecked.extend(ci.undeclared_store_names(worktree, packages, configured))
+    out.append(_return_roles(worktree, targets, packages))
     out.append(CheckResult(
         name="structural.argument_kinds", layer="A", passed=not unchecked,
         detail="" if not unchecked else (
@@ -964,6 +966,47 @@ def check_structural(
         ),
     ))
     return out
+
+
+def _return_roles(worktree: Path, targets: dict[Path, set[int] | None], packages: dict[str, Path]) -> CheckResult:
+    """``structural.return_roles`` (value boxes 2.6): every new or changed tool
+    (``returns.watched_tools``) declares ``returns``, with its ``$stdout`` and, when it has an output
+    argument, its ``$products``; or ``"navigation"`` for a listing. The form of every tool's
+    ``returns`` is ``structural.argument_kinds``' (``spec_problems``)."""
+    from auto_research.provenance.inputs import NAVIGATION, RETURNS_KEY, declared_kinds
+
+    watched = returns.watched_tools(worktree, targets, partial(_head_file, worktree))
+    problems: list[str] = []
+    for pkg_root in packages.values():
+        manifest = pkg_root / "skills" / "__init__.py"
+        entries = manifest_literal(manifest.read_text(encoding="utf-8")) if manifest.is_file() else None
+        for tool, spec in (entries or {}).items():
+            if str(tool) not in watched or not isinstance(spec, dict):
+                continue
+            declared = spec.get(RETURNS_KEY)
+            schema = spec.get("args_schema")
+            kinds = declared_kinds(schema if isinstance(schema, dict) and isinstance(schema.get("properties"), dict)
+                                   else None)
+            if declared is None:
+                problems.append(f"{tool} declares no \"{RETURNS_KEY}\"")
+            elif declared != NAVIGATION and isinstance(declared, dict):
+                if "$stdout" not in declared:
+                    problems.append(f"{tool}'s \"{RETURNS_KEY}\" names no \"$stdout\"")
+                if "output" in kinds.values() and "$products" not in declared:
+                    problems.append(f"{tool} has an output argument and its \"{RETURNS_KEY}\" names no \"$products\"")
+    return CheckResult(
+        name="structural.return_roles", layer="A", passed=not problems,
+        detail="" if not problems else (
+            "; ".join(problems) + ". Each new or changed tool declares \"returns\" on its manifest entry: "
+            "each returned key as a JSON pointer (\"/fit_stat\"; a segment * matches any key or index) with "
+            "its role, \"measured\" (computed from the data), \"constant\" (fixed by the code) or "
+            "{\"role\": \"echo\", \"of\": \"<argument>\"} (a copy of an argument, or computed from the "
+            "arguments alone); \"$stdout\", the printed text, \"measured\" when it states values computed "
+            "from the data, else \"log\"; \"$products\", the declared products' text, the same way, when the "
+            "tool has an output argument. A tool whose whole output is a listing declares \"returns\": "
+            "\"navigation\"."
+        ),
+    )
 
 
 def untracked_ignore_files(worktree: Path) -> list[str]:
@@ -1895,6 +1938,7 @@ _JOB_OF_CHECK = {
     "structural.tests_left_tree_unchanged": "change_scope",
     "structural.env_resolves": "environments",
     "structural.argument_kinds": "minting",
+    "structural.return_roles": "minting",
     "layer_b.regression": "regression",
 }
 
@@ -2296,9 +2340,17 @@ async def _run_layer_b(
 
 def _earlier_tests(export: Path) -> list[str]:
     """The toolkit's test folders, relative to ``export``: every package's ``tests/`` (the toolkit's
-    layout). The runner selects their fast tests (the toolkit contract's ``test_classes.fast``) and
-    leaves out the change's own test files, which ran already."""
-    return sorted(f"{p}/tests" for p in pipeline_toolkit().packages(export) if (export / p / "tests").is_dir())
+    layout) and its root-level checks, the ``tests/`` of every other top-level folder (a support
+    package such as the store helper, whose checks judge every tool: value boxes row 8) and a
+    ``tests/`` at the root. The runner selects their fast tests (the toolkit contract's
+    ``test_classes.fast``) and leaves out the change's own test files, which ran already."""
+    folders = {f"{p}/tests" for p in pipeline_toolkit().packages(export) if (export / p / "tests").is_dir()}
+    folders |= {f"{d.name}/tests" for d in export.iterdir()
+                if d.is_dir() and not d.is_symlink() and not d.name.startswith((".", "_"))
+                and (d / "tests").is_dir() and not (d / "tests").is_symlink()}
+    if (export / "tests").is_dir() and not (export / "tests").is_symlink():
+        folders.add("tests")
+    return sorted(folders)
 
 
 async def _gate_environment(export: Path, env_id: str) -> tuple[Any | None, str]:

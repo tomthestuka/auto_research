@@ -41,7 +41,7 @@ _WRITES = '"writes": ["db"], "algorithm_version": "1", '
 _MANIFEST = (
     'TOOL_MANIFEST = {\n  "research_toolkit.demo_utils.my_tool": {\n'
     '    "module": "demo_utils.lib.demo_help", "fn": "my_tool",\n'
-    '    "description": "d", %s"args_schema": {"properties": {\n'
+    '    "description": "d", "returns": {"$stdout": "measured", "/*": "measured"}, %s"args_schema": {"properties": {\n'
     '        "src": {"kind": "record"}, "subject": {"kind": "setting"}}}}}\n'
 )
 

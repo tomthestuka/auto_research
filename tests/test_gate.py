@@ -381,7 +381,7 @@ def _write_pkg(repo, *, with_test=True, manifest_name="my_tool", lib_body="    r
     (pkg / "skills" / "__init__.py").write_text(
         '%s = {\n  "research_toolkit.demo_utils.%s": {\n'
         '    "module": "demo_utils.lib.demo_help", "fn": "my_tool",\n'
-        '    "description": "d", "args_schema": {}}}\n' % (lhs, manifest_name)
+        '    "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n' % (lhs, manifest_name)
     )
     if with_test:
         (pkg / "lib" / "test_demo.py").write_text(
@@ -1755,7 +1755,7 @@ def test_each_environment_group_watches_only_its_own_tools(tmp_path, monkeypatch
     (other / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {\n  "research_toolkit.other_utils.other_tool": {\n'
         '    "module": "other_utils.lib.other_help", "fn": "other_tool",\n'
-        '    "description": "d", "args_schema": {}}}\n')
+        '    "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     (other / "lib" / "test_other.py").write_text(
         "from other_utils.lib.other_help import other_tool\n"
         "def test_other():\n    assert other_tool('x') == {'stdout': 'fine'}\n")
@@ -1839,8 +1839,9 @@ def test_a_failed_structure_skips_the_test_jobs_with_the_reason_and_fails(tmp_pa
     ("structural.env_resolves", "environments"), ("structural.env_definition.x", "environments"),
     ("layer_b.env.x", "environments"), ("no_fabrication.vocabulary", "no_fabrication"),
     ("structural.manifest_keys", "structural"), ("structural.manifest_literal", "structural"),
-    ("structural.argument_kinds", "minting"), ("provenance.figure_shape", "minting"),
-    ("layer_b.returns.placed", "minting"), ("layer_b.returns", "minting"),
+    ("structural.argument_kinds", "minting"), ("structural.return_roles", "minting"),
+    ("provenance.figure_shape", "minting"), ("layer_b.returns.placed", "minting"),
+    ("layer_b.returns.roles", "minting"), ("layer_b.returns", "minting"),
     ("layer_b.pytest", "tests"), ("determinism", "tests"), ("layer_b.data", "tests"),
     ("layer_b.export", "tests"), ("layer_b.regression", "regression"),
 ])
@@ -2016,3 +2017,77 @@ def test_a_changed_default_environment_with_no_package_running_in_it_says_how_to
     check = next(c for c in report.layer_a if c.name == "structural.env_definition.stack")
     assert not check.passed and "the toolkit's default environment, and no touched package runs in it" in check.detail
     assert "add `env: stack`" not in check.detail
+
+
+# ── the roles of what a tool returns (value boxes row 8, static half) ──────────────────────────
+
+
+def _roles_entry(returns: str | None, *, output: bool = False) -> str:
+    """One manifest entry for demo_utils' my_tool, with ``returns`` written as given (``None``:
+    none), and an output argument when asked."""
+    properties = '{"obsid": {"kind": "setting"}' + (', "out_dir": {"kind": "output", "shape": "folder"}' if output else "") + "}"
+    roles = "" if returns is None else f', "returns": {returns}'
+    return ('TOOL_MANIFEST = {\n  "research_toolkit.demo_utils.my_tool": {\n'
+            '    "module": "demo_utils.lib.demo_help", "fn": "my_tool",\n'
+            f'    "description": "d", "args_schema": {{"properties": {properties}}}{roles}}}}}\n')
+
+
+def _return_roles(repo):
+    return next(c for c in check_structural(repo, _spec(), collect_targets(repo)) if c.name == "structural.return_roles")
+
+
+@pytest.mark.parametrize("returns,output,needle", [
+    (None, False, 'declares no "returns"'),
+    ('{"/y": "measured"}', False, 'names no "$stdout"'),
+    ('{"$stdout": "log", "/y": "measured"}', True, 'names no "$products"'),
+])
+def test_a_new_tool_without_its_roles_fails_the_minting_job_before_its_tests_run(tmp_path, returns, output, needle):
+    repo = _make_repo(tmp_path)
+    _write_pkg(repo)
+    (repo / "demo_utils" / "skills" / "__init__.py").write_text(_roles_entry(returns, output=output))
+    check = _return_roles(repo)
+    assert not check.passed and needle in check.detail and "research_toolkit.demo_utils.my_tool" in check.detail
+    assert 'Each new or changed tool declares "returns"' in check.detail
+    report = asyncio.run(run_gate(repo, _spec(), test_runner=_pass_runner))
+    status = {j.name: j for j in report.jobs}
+    assert not report.passed and status["minting"].status == "fail" and "structural.return_roles" in status["minting"].reason
+    assert status["tests"].status == "skip"
+
+
+@pytest.mark.parametrize("returns,output", [
+    ('{"$stdout": "measured", "/y": "measured"}', False),
+    ('{"$stdout": "log", "$products": "measured", "/*": {"role": "echo", "of": "obsid"}}', True),
+    ('"navigation"', False),
+])
+def test_a_new_tool_declaring_its_roles_passes(tmp_path, returns, output):
+    repo = _make_repo(tmp_path)
+    _write_pkg(repo)
+    (repo / "demo_utils" / "skills" / "__init__.py").write_text(_roles_entry(returns, output=output))
+    assert _return_roles(repo).passed, _return_roles(repo).detail
+    assert asyncio.run(run_gate(repo, _spec(), test_runner=_pass_runner)).passed
+
+
+def test_a_legacy_tool_keeps_its_entry_and_a_changed_entry_makes_its_tool_new_again(tmp_path):
+    """Only new or changed tools are asked for roles: a committed tool the change leaves alone is
+    not; a change to its manifest entry alone (its roles, an argument) is a change to the tool."""
+    repo = _make_repo(tmp_path)
+    _write_pkg(repo)
+    manifest = repo / "demo_utils" / "skills" / "__init__.py"
+    manifest.write_text(_roles_entry(None))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a tool from before the roles")
+    (repo / "demo_utils" / "lib" / "helper.py").write_text("X = 1\n")
+    assert _return_roles(repo).passed
+    manifest.write_text(_roles_entry(None).replace('"description": "d"', '"description": "a demo"'))
+    check = _return_roles(repo)
+    assert not check.passed and 'declares no "returns"' in check.detail
+
+
+def test_the_earlier_tests_hold_the_toolkits_root_level_checks(tmp_path):
+    """The regression run reads every top-level folder's tests/ (a support package's checks judge
+    every tool, value boxes row 8) and a tests/ at the root; hidden and private folders are not."""
+    for folder in ("demo_utils/tests", "demo_utils/skills", "storelib/tests", "tests", ".cache/tests",
+                   "__pycache__/tests", "envs/demo"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "demo_utils" / "skills" / "__init__.py").write_text("TOOL_MANIFEST = {}\n")
+    assert gate._earlier_tests(tmp_path) == ["demo_utils/tests", "storelib/tests", "tests"]

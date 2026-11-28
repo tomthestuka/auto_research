@@ -1118,9 +1118,9 @@ alone (`schemas.merge.jobs_pass`: every job listed, none failed, the `tests` job
 | `environments` | `structural.env_resolves`, `structural.env_definition.<name>`, `layer_b.env.<name>` |
 | `no_fabrication` | `no_fabrication.*` |
 | `structural` | `structural.test_present`, `.tool_manifest_entry`, `.manifest_keys`, `.manifest_literal` |
-| `minting` | `structural.argument_kinds`, `provenance.figure_shape`, `layer_b.returns*` (G15) |
+| `minting` | `structural.argument_kinds`, `structural.return_roles`, `provenance.figure_shape`, `layer_b.returns*` (G15; `.roles`) |
 | `tests` | `layer_b.pytest`, `determinism`, `layer_b.data`, `layer_b.skipped`, `layer_b.live`, `layer_b.export` |
-| `regression` | `layer_b.regression` |
+| `regression` | `layer_b.regression` (the earlier fast tests, the toolkit's root-level checks included) |
 
 A failed check fails its job, whatever else holds. Otherwise a job skips only for a reason the gate
 states: `tests`/`regression` when an earlier job failed (the reason names it); `regression` when a
@@ -1239,8 +1239,9 @@ with an injected Layer-B runner — no live science stack).
 
 During the gate's Layer-B pytest run a recorder plugin (`-p ar_returns`, written into the JUnit temp
 dir, loaded in both runs) wraps every **new or changed** `TOOL_MANIFEST` tool (new = a key absent from
-HEAD's manifest; changed = its function body holds an added line; legacy tools are not judged). Per
-call it records the REPL payload, stats for every argument-named path and every declared figure
+HEAD's manifest; changed = its manifest entry differs from HEAD's, or its function body holds an added
+line; legacy tools are not judged). Per call it records the REPL payload, the call's arguments as run
+(signature defaults filled, output arguments left out, JSON-safe: `_json_safe`), stats for every argument-named path and every declared figure
 and product, files written during the call (a Python `open` audit hook) and copies of them. The gate process judges each record
 with the runtime's own functions, as Layer-B checks:
 - `layer_b.returns.transmit` — `persistent.repl_payload` + `json.dumps`;
@@ -1314,6 +1315,20 @@ with the runtime's own functions, as Layer-B checks:
   `finding.returns_unwalked`), so a subprocess's, a thread's or a rename's file there is seen; a
   file the call also returns undeclared is named once. A raised call is judged too. Limit: a
   subprocess or C-code write outside the walked folders is not seen;
+- `.roles` (value boxes row 8) — each watched tool's successful calls against the roles its
+  manifest's `returns` declares (`watch_entries`' roles: `provenance.inputs.flat_returns`; a listing,
+  `"navigation"`, is not judged): every returned leaf (protocol keys aside; an empty list or object is
+  a leaf, covered with a null when a deeper pattern begins there) lies under a declared pattern
+  (`_role_at`: the deepest covering pattern wins, a literal beating `*` at the first segment where
+  equal-depth ones differ); a leaf declared `measured` that equals one place of an argument (not a
+  `data` one, whose many values a count or a maximum meets by coincidence; `_comparable`: numbers by
+  value with their sign, text whole once trimmed, never a flag or null) at the same place in every
+  call, and takes two values or more across the calls, fails ("declare it an echo of <argument>");
+  one that never varies is `finding.returns_roles` for the co-lead; a leaf declared `constant` with
+  two values or more fails; a leaf declared `measured`, identical across calls whose `data`, `record`
+  or `path` arguments differ, is `finding.returns_roles` (a constant, perhaps). Each message names a
+  column once (list indices as `*`) with the number of places. The static half,
+  `structural.return_roles`, is the gate's (below);
 - `.recorder` — the plugin never loaded, or a watched tool failed to import.
 
 A watched tool no test calls is `finding.returns_unobserved` (for the co-lead), not a failure.
@@ -1324,8 +1339,10 @@ recorder is assembled from runtime source via `inspect.getsource` (`repl_payload
 only what the tests call; C-level writes (cfitsio/XSPEC) are invisible; it shares a process with the
 coder's tests. Public: `recorder_source`, `install`, `judge(out_dir, tools, store_calls=None)`
 (`store_calls`: the run's `CIStore.calls`, joined to each record by its call id), `judge_record(rec,
-out_dir, calls=None)`, `watched_tools` (now `{key: (module, fn, placed)}`), `manifest_entries`,
-`manifest_placed(source) -> {key: {argument: shape}}`.
+out_dir, calls=None)`, `watched_tools` (`{key: (module, fn, placed, paths, roles, kinds)}`, built by
+`watch_entries(source, keys)`), `manifest_entries`, `manifest_placed(source) -> {key: {argument:
+shape}}`, `manifest_paths(source)`, `manifest_roles(source) -> {key: (roles, kinds)}` (the flat
+`returns`, `{}` when none or malformed; each argument's kind).
 
 ### `review.make_review_hook` (Phase 2 step 4 — provider-decorrelated co-lead review)
 
@@ -1427,6 +1444,11 @@ the hook mapping a fake-model verdict — no live LLM).
   a manifest that is not a pure literal fails). Accepted limit: a manifest changed after its
   literal (`TOOL_MANIFEST[...] = …`, `.update`) passes the gate; the registry's `manifest_errors`
   and the call-time refusal still stop the tool, so it commits a tool that never runs.
+- `gate._return_roles(worktree, targets, packages)` → `CheckResult` `structural.return_roles` (minting
+  job; value boxes row 8): every new or changed tool (`returns.watched_tools`) declares `returns`, with
+  `$stdout` and, when it has an output argument, `$products`; `"navigation"` for a listing. The form
+  of every tool's `returns` stays `structural.argument_kinds`' (`spec_problems`). A legacy tool the
+  change leaves alone is not asked (launch requires roles from row 10).
   - `.kind_for_function(name)` → `str` — map a sanitized tool-call name back to
     the canonical dotted `kind`.
 - `PersistentSandbox(toolkit_root, workdir, *, environment, environments=None, label="repl", default_timeout_s=300, mcp_client=None, store_env=None, reach=None, tmp=None)` —
@@ -1712,8 +1734,11 @@ the hook mapping a fake-model verdict — no live LLM).
   `{}` when absent or unparseable.
 - `gate._bounded_text(text, cap)` → `str` — head two thirds and tail third with an elision marker
   (`_bounded_pytest_output` is it at the configured cap).
-- `gate._earlier_tests(export)` → `list[str]` — every `<pkg>_utils/tests` folder of the judged
-  export; `_run_layer_b` groups them by the environment each package names.
+- `gate._earlier_tests(export)` → `list[str]` — every package's `tests/` folder of the judged
+  export and the toolkit's root-level checks: the `tests/` of every other top-level folder (not hidden,
+  not `_`-prefixed, not a link; the store helper's `storelib/tests`, whose store-access check judges
+  every tool: value boxes row 8, review S1) and a root `tests/`; `_run_layer_b` groups them by the
+  environment each folder names (a support folder naming none runs in the default one).
 - `gate._parse_junit_outcomes(junit_path)` → `dict[str,str]` — pure: parse a JUnit XML report
   into `{"<classname>::<name>": PASSED/FAILED/ERROR/SKIPPED}` (read from each `<testcase>`'s
   child element). Returns `{}` on an absent/unparseable report.
@@ -2135,3 +2160,12 @@ says otherwise.
   malformed `returns` is a `manifest_errors` entry (via `spec_problems`) and `check_toolkit_manifests`'
   refusal names it; `SandboxToolProvider.tool_entry` (in `agents.react`) passes it to the guard. A tool
   declaring no `returns` still loads (launch requires roles only from row 10).
+- 2026-11-28 — Value boxes row 8 (the CI pipeline checks roles): `structural.return_roles` (minting
+  job) asks every new or changed tool for `returns` with `$stdout` (and `$products` with an output
+  argument), or `"navigation"`; the recorder writes each call's arguments (outputs left out) and
+  `layer_b.returns.roles` judges each watched tool's returns against its declared roles (uncovered
+  value, an echo declared measured, a constant that varies; two findings for the co-lead); a tool
+  whose manifest entry alone changed is watched; `watch_entries` carries the roles and input
+  arguments (`manifest_roles`); the regression job also runs the toolkit's root-level checks (every
+  top-level folder's `tests/`, a root `tests/`), so the store helper's store-access check judges the
+  change.

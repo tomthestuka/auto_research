@@ -286,8 +286,11 @@ carried by **reference** (`FigureRef`), never embedded
 - `ToolArgument(name: str, kind: ArgumentKind, type: str | None = None, default: JsonScalar |
   list[JsonScalar | None] | None = None, description: str | None = None)` — one argument of the tool
   a brief asks for (row RC1).
-- `ToolReturn(key: str, type: str | None = None, description: str | None = None)` — one key of the
-  value the tool returns (row RC1).
+- `ToolReturn(key: str, type: str | None = None, description: str | None = None, role: BriefReturnRole |
+  None = None)` — one key of the value the tool returns (row RC1), with its role when the brief states
+  it (value boxes row 8; `BriefReturnRole = Literal["measured", "echo", "constant"]`, distinct from a
+  receipt's recorded `ReturnRole`). Advisory: the coder declares the roles in the manifest's `returns`,
+  and nothing compares the two (§13 residual).
 - `Dependency(link: str | None = None, tool: str | None = None)` — what a chain link builds on:
   exactly one of an earlier link's brief id (`spec<n>`) or a committed tool's name (row RC1; that
   the link is earlier is checked by `agents.react.depends_on_problems`, which knows the chain).
@@ -443,3 +446,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 3: `Receipt.returns` (`dict[str, ReturnRole]`, default `{}`) and
   `Receipt.defaulted` (`list[str]`, default `[]`); `NAVIGATION = "navigation"`; `ReturnRole` (one
   recorded role). Older receipt lines load with both empty.
+- 2026-11-28 — Value boxes row 8: `ToolReturn.role` (`BriefReturnRole`: measured, echo, constant;
+  optional), so a brief can state each returned value's role; `GATE_JOBS`' minting comment names the
+  return roles.

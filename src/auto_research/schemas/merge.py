@@ -38,7 +38,7 @@ GATE_JOBS: tuple[str, ...] = (
     "environments",      # each environment definition the change touches or its packages name
     "no_fabrication",    # the no-fabrication scan of every changed file
     "structural",        # a test, a manifest entry, manifest keys and the one manifest literal
-    "minting",           # argument kinds, figure shape, the dynamic return check (G15): every result mintable
+    "minting",           # argument kinds, return roles, figure shape, the dynamic return check (G15): every result mintable
     "tests",             # the change's own tests, twice, every one run and passed, the same outcomes
     "regression",        # the toolkit's earlier fast tests, once
 )
