@@ -6,8 +6,10 @@ Every value a report cites is shown in one of four boxes (value boxes plan §2.3
 * **evidence**: a value a tool computed from data (the manifest declares the returned key
   ``measured``; an undeclared key that equals no argument of its call reads the same); its chain
   should reach a store object (:func:`store_end`, which the lineage job checks);
-* **choice**: what a call was given (``{{h#/$args/x}}``), a returned key echoing an argument the caller
-  wrote, the research request's words;
+* **choice** (not from data): what a call was given (``{{h#/$args/x}}``), a returned key echoing an
+  argument the caller wrote, a value a tool computed only from chosen inputs (its chain reaches no
+  store object, and no call on it read a file: user ruling 6, 2026-11-28), the research request's
+  words;
 * **fixed**: a constant of the tool's code (a key declared ``constant``, an argument the manifest's
   default filled, an echo of one), a value in a coding-pipeline commit record;
 * **paper**: a value attributed to a paper with its place.
@@ -317,7 +319,10 @@ def box_of(lookup: Any, citation: Citation) -> Boxed:
     * ``{{h}}``, a receipt that is no evidence (a listing, a page, the shell, a brief) or a value
       that is not one leaf: no box.
 
-    An evidence value carries the store object its chain reaches (:func:`store_end`)."""
+    An evidence value carries the store object its chain reaches (:func:`lineage`); one whose chain
+    reaches none is a choice when every call on it took only chosen inputs (user ruling 6,
+    2026-11-28: "computed by <tool> from chosen inputs"), else it stays evidence with no store object
+    (the lineage job refuses it)."""
     return _decide(_store(lookup), citation.handle, citation.pointer, citation.quote, 0)
 
 
@@ -357,10 +362,18 @@ def _decide(store: Any, handle: str, pointer: str | None, quote: str | None, dep
 
 
 def _evidence(store: Any, receipt: Receipt, why: str) -> Boxed:
-    found = store_end(store, receipt.handle)
-    where = (f"its chain reaches {found.store} {found.bucket}/{found.key}@{found.version_id}"
-             if found is not None else "its chain reaches no store object")
-    return Boxed(Box.EVIDENCE, f"{why}; {where}", found)
+    """A value a toolkit tool computed (``why``), boxed by where its chain leads (:func:`lineage`):
+    evidence with the store object it reaches; a choice when it reaches none and every call on it
+    took only chosen inputs (user ruling 6, 2026-11-28: not from data); else evidence that reaches no
+    store object, which the lineage job refuses."""
+    led = lineage(store, receipt.handle)
+    found = led.store_object
+    if found is not None:
+        return Boxed(Box.EVIDENCE, f"{why}; its chain reaches {found.store} {found.bucket}/{found.key}"
+                                   f"@{found.version_id}", found)
+    if led.only_choices:
+        return Boxed(Box.CHOICE, f"computed by {_tool(receipt)} from chosen inputs ({CHOSEN_CHAIN})")
+    return Boxed(Box.EVIDENCE, f"{why}; its chain reaches no store object")
 
 
 def _returned(store: Any, receipt: Receipt, pointer: str, depth: int) -> Boxed:
@@ -474,6 +487,10 @@ def _quoted(store: Any, receipt: Receipt, quote: str) -> Boxed:
     return _evidence(store, receipt, f"quoted from {what} of {tool}{declared}")
 
 
+#: What a choice computed from choices rests on, in the words every view prints (user ruling 6).
+CHOSEN_CHAIN = "every call on its chain was given only typed parameters, declared defaults or such values"
+
+
 # ── lineage ────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -539,19 +556,92 @@ def _followed(store: Any, receipt: Receipt) -> list[str]:
     return followed
 
 
-def store_end(lookup: Any, handle: str) -> StoreObject | None:
-    """The store object ``handle``'s chain reaches, or ``None``. Breadth first over the run's whole
-    store (view is global): a receipt ends the walk when its call read a store object pinned (an
-    input of basis ``object``) or made one (a write that is not a delete marker); otherwise the walk
-    follows its parents (``$ref`` receipts and the receipts its inputs' bytes came from), except a
-    parent the call named only through ``{"$ref": "h#/$args/…"}`` (a parameter passed on: the walk
-    follows where that argument came from instead), every ``inputs[].receipt`` (already among the
-    parents for every receipt ``ReceiptStore.mint`` writes; kept for a record that lacks them), and
-    from a product or figure its call's result receipt (same source and call id), which holds the
-    call's writes. A visited set stops cycles. No catalog query."""
+@dataclass(frozen=True)
+class Lineage:
+    """Where a receipt's chain leads (:func:`lineage`): the store object it reaches (``None``: none),
+    and, when it reaches none, whether every receipt on it is a call that took only chosen inputs
+    (``only_choices``; ``False`` means unknown: a file, a missing or flagged receipt, a call whose
+    arguments are not recorded)."""
+
+    store_object: StoreObject | None
+    only_choices: bool = False
+
+
+def _recorded_arguments(store: Any, receipt: Receipt) -> dict | None:
+    """The arguments the call ran with, from their blob (``args_sha256``, unchanged), or ``None`` when
+    they are not on record (a receipt minted before arguments were stored, a changed blob)."""
+    from auto_research.provenance.store import read_receipted
+
+    if not receipt.args_sha256 or not store.blob_path(receipt.args_sha256).is_file():
+        return None
+    read = read_receipted(store.blob_path(receipt.args_sha256), receipt.args_sha256,
+                          label=f"{receipt.handle} (arguments)")
+    if read.data is None or read.changed:
+        return None
+    args = json.loads(read.data.decode("utf-8"))
+    return args if isinstance(args, dict) else None
+
+
+def _placed_output(receipt: Receipt, value: Any) -> bool:
+    """Whether an argument value is where the runtime placed the call's output: its own folder
+    ``<workdir>/products/<fn>/<call id>`` or a file in it (``provenance.calls``), never an input."""
+    if not isinstance(value, str) or not receipt.call_id:
+        return False
+    parts = value.split("/")
+    return any(part == receipt.call_id and i >= 2 and parts[i - 2] == "products" for i, part in enumerate(parts))
+
+
+def _chosen(value: Any) -> bool:
+    """Whether an argument value as the caller wrote it is a choice for the walk (user ruling 6): a
+    typed parameter (``{"value", "reason"}``), a ``$ref`` (the walk visits the receipt of a returned
+    value, and for ``h#/$args/x`` where that argument came from; the input validator admits
+    ``h#/$args/x`` only for an argument typed with its reason or passed by reference), or a list or
+    object holding only those."""
+    if typed_parameter(value) is not None or is_ref(value):
+        return True
+    if isinstance(value, list):
+        return all(_chosen(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(_chosen(item) for item in value.values())
+    return False
+
+
+def _chosen_only(store: Any, receipt: Receipt) -> bool:
+    """Whether one receipt on a chain is a call that took only chosen inputs (user ruling 6,
+    2026-11-28: "every input of its call is a typed parameter, a declared default, or a ``$ref`` to
+    such a value; no store read, no file"): an unflagged toolkit result whose call read no file and
+    no store object and wrote none, its arguments on record and each one a typed parameter, filled by
+    the manifest's default, a ``$ref`` (the walk visits its receipt; one through ``$args`` its
+    origin), or the output folder the runtime placed; a setting, a path or a record typed as written
+    is no choice (it names what the tool reads); a product or figure of such a call (the walk visits
+    its call's result)."""
+    if (receipt.flags or receipt.inputs or receipt.writes or receipt.source == INPUT_SOURCE
+            or receipt.kind not in ("result", "data", "figure") or not is_evidence(receipt)):
+        return False
+    if receipt.kind != "result":
+        return bool(_call_results(store, receipt))
+    args = _recorded_arguments(store, receipt)
+    if args is None:
+        return False
+    return all(name in receipt.defaulted or _chosen(value) or _placed_output(receipt, value)
+               for name, value in args.items())
+
+
+def lineage(lookup: Any, handle: str) -> Lineage:
+    """Where ``handle``'s chain leads. Breadth first over the run's whole store (view is global): a
+    receipt ends the walk when its call read a store object pinned (an input of basis ``object``) or
+    made one (a write that is not a delete marker); otherwise the walk follows its parents (``$ref``
+    receipts and the receipts its inputs' bytes came from), except a parent the call named only
+    through ``{"$ref": "h#/$args/…"}`` (a parameter passed on: the walk follows where that argument
+    came from instead), every ``inputs[].receipt`` (already among the parents for every receipt
+    ``ReceiptStore.mint`` writes; kept for a record that lacks them), and from a product or figure
+    its call's result receipt (same source and call id), which holds the call's writes. A visited set
+    stops cycles. No catalog query. Reaching no store object, the chain is ``only_choices`` when every
+    receipt the walk visited took only chosen inputs (:func:`_chosen_only`)."""
     store = _store(lookup)
     seen: set[str] = set()
     queue: deque[str] = deque([handle])
+    only = True
     while queue:
         current = queue.popleft()
         if current in seen:
@@ -559,15 +649,23 @@ def store_end(lookup: Any, handle: str) -> StoreObject | None:
         seen.add(current)
         receipt = store.get(current)
         if receipt is None:
+            only = False
             continue
         found = _reached(receipt)
         if found is not None:
-            return found
+            return Lineage(found)
+        only = only and _chosen_only(store, receipt)
         queue.extend(_followed(store, receipt))
         queue.extend(item.receipt for item in receipt.inputs if item.receipt)
         if receipt.kind in ("data", "figure"):
             queue.extend(r.handle for r in _call_results(store, receipt))
-    return None
+    return Lineage(None, only)
 
 
-__all__ = ["Box", "Boxed", "Citation", "LOG", "PRODUCTS", "STDOUT", "box_of", "quote_refusal", "role_at", "store_end"]
+def store_end(lookup: Any, handle: str) -> StoreObject | None:
+    """The store object ``handle``'s chain reaches, or ``None`` (:func:`lineage`)."""
+    return lineage(lookup, handle).store_object
+
+
+__all__ = ["Box", "Boxed", "CHOSEN_CHAIN", "Citation", "LOG", "Lineage", "PRODUCTS", "STDOUT", "box_of", "lineage", "quote_refusal",
+           "role_at", "store_end"]

@@ -537,8 +537,8 @@ another kind). A class is a result report kind
   the answer, right after `citations_evidence`): each citation in the evidence box
   (`provenance.boxes.box_of`), and each figure and receipt table the reviewer's report shows whose
   receipt is unflagged toolkit evidence (`_shown_receipts`; main's call D2 on row 7), has a chain that
-  reaches a store object (`boxes.store_end` over the run's whole store); one that reaches none is
-  refused, named as written (`{{h#/p}}`, `{{h "…"}}`, `Figure k, {{h}},`, `Table k, {{h}},`) with the
+  reaches a store object (`boxes.lineage` over the run's whole store); one that reaches none is
+  refused, unless every call on its chain took only chosen inputs (a choice, user ruling 6), named as written (`{{h#/p}}`, `{{h "…"}}`, `Figure k, {{h}},`, `Table k, {{h}},`) with the
   fix (run the tool on a store record, or on a result of a call that read one, and cite what it
   returned). It reads the citation pass's bindings (`report_citations`) and the receipts the pass read
   (`_citation_lookup`: the workspace's `receipts`, the reviewer's `turn.lookup`, the librarian's
@@ -1346,3 +1346,7 @@ Rulings in force (detail in the body where it states current behaviour):
   compaction record no longer notes typed numbers (`compaction._number_problems`, `_FIGURE_LABEL`
   deleted; `mark_text` notes unknown handles only); `reviewer_turn_problems` drops its unread `scope`
   argument and `reviewer_scope` (read by nothing) is deleted.
+- 2026-11-28 — Value boxes row 12, user ruling 6: `citations_lineage` lets a value, figure or table
+  computed only from chosen inputs stand (a choice, `boxes.lineage`); a chain holding a file or an
+  unknown call is refused as before; a shown table's or figure's box is `report.render.receipt_box`'s
+  (one decision for the page and the job).

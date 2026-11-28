@@ -1224,20 +1224,20 @@ _FROM_THE_STORE = ("a worker runs a tool on a store record, or on a result of a 
 
 def citations_lineage(turn: Any, report: Any) -> list[str]:
     """Job ``evidence``, the lineage job (value boxes row 6): every citation in the evidence box
-    (``provenance.boxes.box_of``) has a chain that reaches a store object (``boxes.store_end``, over
+    (``provenance.boxes.box_of``) has a chain that reaches a store object (``boxes.lineage``, over
     the run's whole store: view is global, so a reviewer citing a worker's value walks the worker's
     chain), and so does every figure and receipt table the report shows whose receipt a toolkit tool
     produced (unflagged evidence, the box the page draws it in: main's call D2). Each one whose chain
     reaches none is refused, named where it is written (field, line and column) and as written, with
-    what to cite instead. A choice, a fixed value, a paper value and a whole-receipt cite in prose are
-    not walked; nor is a citation of a receipt the citation pass already refused (its fix comes
+    what to cite instead, unless every call on its chain took only chosen inputs (``boxes.lineage``:
+    then it is a choice, user ruling 6, 2026-11-28; a shown receipt's box is ``render.receipt_box``'s). A choice, a fixed value, a paper value and a
+    whole-receipt cite in prose are not walked; nor is a citation of a receipt the citation pass already refused (its fix comes
     first, and ``turn_end`` is refused anyway: the next one walks it), nor a figure or table that is
     no toolkit evidence (the render job names it)."""
     import re
 
-    from auto_research.provenance.boxes import Box, box_of, store_end
-    from auto_research.provenance.store import is_evidence
-    from auto_research.toolkit_contract import is_toolkit_receipt
+    from auto_research.provenance.boxes import Box, box_of
+    from auto_research.report.render import receipt_box
 
     checked = report_citations(turn, report)
     shown = _shown_receipts(report)
@@ -1267,8 +1267,9 @@ def citations_lineage(turn: Any, report: Any) -> list[str]:
             f"without resting a claim on it, cite it whole as {{{{{binding.handle}}}}}.")))
     for named, handle in shown:
         receipt = store.get(handle)
-        if (receipt is not None and not receipt.flags and is_evidence(receipt) and is_toolkit_receipt(receipt)
-                and store_end(lookup, handle) is None):
+        # The box the page draws it in (one decision, ``render.receipt_box``): only evidence is walked.
+        boxed = receipt_box(lookup, receipt) if receipt is not None else None
+        if boxed is not None and boxed.box is Box.EVIDENCE and boxed.store_object is None:
             what = "figure" if named.startswith("Figure") else "table"
             unreached.append((named, receipt, (
                 f"Show a {what} made from the store: {_FROM_THE_STORE}. Or take this one out of {what}s.")))

@@ -460,8 +460,9 @@ def _box_shape(box: str) -> tuple[str, str, bool]:
 def test_the_conventions_teach_the_boxes_the_runtime_draws(tmp_path) -> None:
     """Value boxes row 9: every box ``conventions.md`` shows a reader is one the agent view's printer
     (``provenance.bindings.render_values``) draws, in the same form, for receipts minted through
-    ``guard_toolkit_call`` (the store's records stand-in outside it), the request's words a choice, a
-    whole cite and a value with no store end left in braces; every box kind is taught; the retired
+    ``guard_toolkit_call`` (the store's records stand-in outside it), the request's words and a value
+    computed only from choices a choice, a whole cite and a value read from a file with no store end
+    left in braces; every box kind is taught; the retired
     ``value [handle#/pointer]`` form is gone."""
     import re
 
@@ -486,7 +487,12 @@ def test_the_conventions_teach_the_boxes_the_runtime_draws(tmp_path) -> None:
                                 source_path=pdf, source_sha256=sha256_file(pdf)).handle
         request = unit.store.mint_input("Measure the slope in the 2-8 keV band.", kind="human",
                                         produced_by="research_request").handle
-        storeless = unit.call("say", {}).handle
+        # A call on a file the store did not hand out reaches no store object and took more than
+        # choices; a call given only choices computed its value from them (ruling 6: a choice).
+        loose = unit.cwd / "loose.csv"
+        loose.write_text("a,b\n1,2\n", encoding="utf-8")
+        storeless = unit.call("say", {"csv_path": str(loose)}).handle
+        chosen = unit.call("say", {"threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
         text = (f'{{{{{typed}#/fit/kT}}}} {{{{{printed} "chi2 = 3.21"}}}} {{{{{typed}#/$args/threshold}}}} '
                 f'{{{{{defaulted}#/$args/threshold}}}} {{{{{paper} "4.0" Table 2}}}} {{{{{request} "2-8 keV"}}}}')
         drawn = re.findall(r"⟦[^⟧]*⟧", render_values(text, unit.store))
@@ -494,6 +500,7 @@ def test_the_conventions_teach_the_boxes_the_runtime_draws(tmp_path) -> None:
         # object, read in braces.
         unboxed = f"{{{{{typed}}}}} {{{{{storeless}#/value}}}}"
         assert render_values(unboxed, unit.store) == unboxed
+        assert render_values(f"{{{{{chosen}#/value}}}}", unit.store) == f"⟦choice 0.500 {chosen}#/value⟧"
     finally:
         close_openers()
     assert [b.split(" ", 1)[0][1:] for b in drawn] == [

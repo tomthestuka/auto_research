@@ -292,8 +292,10 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   `[` `]` (F2); the HTML and LaTeX views escape all written text, so no writer draws a box.
 - **Value boxes** (rulings 2026-11-24, 2026-11-28; `provenance/boxes.py` `box_of`, decided from the receipt alone, so
   every check and view agrees, on resume too): **evidence** (a key the manifest declares `measured`, an undeclared key
-  equal to no argument of its call, a quote of measured text), **choice** (a `$args` value the caller typed or passed by
-  `$ref`, a key echoing one, the request's words), **fixed** (a key declared `constant`, a `$args` value the manifest's
+  equal to no argument of its call, a quote of measured text), **choice** (not from data: a `$args` value the caller
+  typed or passed by `$ref`, a key echoing one, the request's words, a value a tool computed only from chosen inputs:
+  every call on its chain read no store object and no file, its arguments typed parameters, declared defaults or `$ref`s
+  to such values, never a setting or path as written; user ruling 6, 2026-11-28), **fixed** (a key declared `constant`, a `$args` value the manifest's
   default filled, an echo of one or of an argument the call was not given, a value in a commit record), **paper** (a
   paper's attribution). The role at a pointer is the deepest covering manifest pattern, a literal before `*` at equal
   depth (equal-depth patterns with different roles are refused at the manifest); a key declared an echo, or an
@@ -301,7 +303,8 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   box and lineage), and an echo of several arguments is evidence or fixed only when every one is. A quote takes its text's role: a quote from a text declared
   `log` is refused (ruling 1; every log quote, main's call C3), as is a quote of the JSON shown for a tool that printed nothing; a
   quote whose every number the caller typed is a choice. A flagged receipt gets no box; the evidence box is drawn only
-  for a value whose chain reaches a store object (`boxes.store_end`, the walk the lineage job runs); a value citation
+  for a value whose chain reaches a store object (`boxes.lineage`, the walk the lineage job runs, which tells a chain of
+  only choices from one holding a file or an unknown call: the latter stays evidence and is refused); a value citation
   given no box reads as written, in braces. Neither the request nor a commit record is lineage-checked. **Readers:**
   agents see `⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`,
   `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧` (`bindings.render_values`, through `roles._for_reader`); the HTML page draws

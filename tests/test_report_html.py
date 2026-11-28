@@ -735,6 +735,74 @@ def _png(path: Path) -> Path:
 
 
 @pytest.mark.parametrize("view", ["html", "tex"])
+def test_a_value_a_table_and_a_figure_computed_only_from_choices_are_drawn_as_choices(tmp_path, view):
+    """User ruling 6 (2026-11-28): a value a tool computed only from chosen inputs, and a table and a
+    figure it made from them, are in the choice box, the popover saying "computed by <tool> from chosen inputs";
+    the legend of both views says a choice is not from data; a value read from a file the store did
+    not hand out stays evidence that reaches no store object (the lineage job refuses it)."""
+    from auto_research.report.html import render_html
+    from auto_research.report.render import _anchor, latex_escape, render_report
+    from datetime import datetime, timezone
+
+    from auto_research.provenance import sha256_file
+    from auto_research.schemas.artifacts import FigureRef
+    from tests.test_value_boxes import _Unit
+
+    def answer(sent):
+        png = _png(Path(sent["out_dir"]) / "curve.png")
+        figure = FigureRef(path=png, caption="Model curve", mime_type="image/png", produced_by="model",
+                           created_at=datetime.now(timezone.utc), sha256=sha256_file(png))
+        return {"stdout": "flux = 4.25", "flux": 4.25, "files": {"curve.csv": "e,flux\n1,4.25\n"},
+                "figures": [figure.model_dump(mode="json")]}
+
+    unit = _Unit(tmp_path)
+    try:
+        unit.backend.returns["model"] = {"$stdout": "measured", "$products": "measured", "/flux": "measured"}
+        unit.backend.answers["model"] = answer
+        called = unit.call("model", {"threshold": {"value": 2.0, "reason": "the brief's cut"}})
+        model = called.handle
+        (table,) = unit.products(called)
+        (plot,) = [r for r in unit.store.receipts(kind="figure") if r.call_id == called.call_id]
+        loose = unit.cwd / "loose.csv"
+        loose.write_text("a,b\n1,2\n", encoding="utf-8")
+        on_file = unit.call("model", {"csv_path": str(loose)}).handle
+    finally:
+        close_openers()
+    store = unit.store
+    report = _report(rationale="r", abstract=f"The model gives {{{{{model}#/flux}}}} and {{{{{on_file}#/flux}}}}.",
+                     sections=[ReviewerSection(heading="Model", body="Text.")], key_findings=["Found."],
+                     tables=[ReviewerTable(caption="Model curve", receipt=table.handle)], figures=[plot.handle])
+    lookup = ScopedLookup(store, own_source="rev", admitted=[model, on_file, table.handle, plot.handle])
+    choices = "not from data: a value someone chose (what a call was given, the request&#x27;s words), or one a tool computed only from choices"
+    if view == "html":
+        result = render_html(report, lookup, tmp_path / "report", run_id="run1", ledger=None)
+        page = result.html_path.read_text()
+        scan = _Boxes()
+        scan.feed(page)
+        drawn = {b["text"]: b for b in scan.buttons if b.get("data-box") or b["text"] == "4.25"}
+        values = [b for b in scan.buttons if b["text"] == "4.25"]
+        assert [b.get("data-box") for b in values] == ["choice", "evidence"]
+        pop = _pop(page, values[0]["popovertarget"])
+        assert f"Choice</span> {choices}: computed by model from chosen inputs" in pop
+        assert "its chain reaches no store object" in _pop(page, values[1]["popovertarget"])
+        shown = drawn[f"[{table.handle}]"]
+        assert shown["data-box"] == "choice"
+        assert "written by model from chosen inputs" in _pop(page, shown["popovertarget"])
+        figure = drawn[f"[{plot.handle}]"]
+        assert figure["data-box"] == "choice"
+        assert "drawn by model from chosen inputs" in _pop(page, figure["popovertarget"])
+        assert choices in page[page.index('<p class="legend">'):]
+    else:
+        result = render_report(report, lookup, tmp_path / "report", run_id="run1")
+        tex = result.tex_path.read_text()
+        assert "The model gives \\arChoice{4.25} and \\arEvidence{4.25}." in tex
+        for handle in (table.handle, plot.handle):
+            assert f"\\arChoice{{\\protect\\hyperlink{{{_anchor(handle)}}}{{[{latex_escape(handle)}]}}}}" in tex
+        assert "not from data: a value someone chose (what a call was given, the request's words), or one a " \
+               "tool computed only from choices" in tex
+
+
+@pytest.mark.parametrize("view", ["html", "tex"])
 def test_a_table_and_a_figure_shown_from_their_receipts_carry_their_box(tmp_path, boxed, view):
     """Main's call D2: a table or figure a report shows from its receipt carries its box like a value
     (evidence, with the store object its chain reaches), while a figure no toolkit drew carries none."""

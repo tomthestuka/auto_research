@@ -598,3 +598,42 @@ def test_the_lineage_refusal_names_each_place_as_written_and_leaves_a_refused_ci
     assert peer.handle in refused.text and misquoted.handle in refused.text  # their own jobs name them
     assert not [line for line in lineage if peer.handle in line or misquoted.handle in line]
 
+
+def test_a_value_computed_only_from_choices_is_a_choice_the_lineage_job_lets_stand(tmp_path):
+    """User ruling 6 (2026-11-28): a value a tool computed only from chosen inputs (typed parameters,
+    declared defaults, ``$ref`` values of such calls; no store read, no file) is a choice, so the
+    lineage job lets it stand at ``turn_end``; a value of the same tool read from a file the store did
+    not hand out keeps its evidence box and is refused, and a peer reads the first as a choice.
+    Receipts minted through ``guard_toolkit_call`` (``tests.test_value_boxes``)."""
+    from auto_research.provenance.bindings import render_values
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import UNIT, _Unit
+
+    unit = _Unit(tmp_path)
+    try:
+        unit.backend.returns["model"] = {"$stdout": "measured", "/flux": "measured"}
+        unit.backend.answers["model"] = lambda sent: {"stdout": "flux = 4.25", "flux": 4.25}
+        unit.backend.answers["scale"] = lambda sent: {"value": 8.5}
+        model = unit.call("model", {"threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
+        scaled = unit.call("scale", {"ratios": {"$ref": f"{model}#/flux"}}).handle
+        loose = unit.cwd / "loose.csv"
+        loose.write_text("a,b\n1,2\n", encoding="utf-8")
+        on_file = unit.call("model", {"csv_path": str(loose)}).handle
+    finally:
+        close_openers()
+    provider, workspace, _ = _lead(tmp_path, unit.store, source=UNIT)
+    chosen = f"- The model gives {{{{{model}#/flux}}}}, scaled {{{{{scaled}#/value}}}}.\n"
+    loose_finding = f"- The file gives {{{{{on_file}#/flux}}}}.\n"
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
+        "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n" + chosen + loose_finding)}))
+    refused = _run(provider.execute("turn_end", {"summary": "s"}))
+
+    assert refused.is_error and "result · evidence:" in refused.text, refused.text
+    assert f"{{{{{on_file}#/flux}}}} is evidence from model, and its chain reaches no store object" in refused.text
+    assert model not in refused.text and scaled not in refused.text
+    _run(provider.execute("edit_report", {"old_string": loose_finding, "new_string": ""}))
+    accepted = _run(provider.execute("turn_end", {"summary": "s"}))
+    assert not accepted.is_error, accepted.text
+    assert render_values(chosen, unit.store) == (
+        f"- The model gives ⟦choice 4.25 {model}#/flux⟧, scaled ⟦choice 8.50 {scaled}#/value⟧.\n")
+

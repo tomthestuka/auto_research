@@ -914,7 +914,8 @@ def boxed_citation(lookup: ReceiptLookup, binding: Binding, *, _resolved: "_Reso
     drawn only for a citation that stands, the same :func:`check_bindings` a report's ``turn_end``
     runs, against ``lookup`` (the reader's scope): a brief's citation, checked for its handle only,
     gets no box for a quote its receipt does not hold (review F1). An evidence box is drawn only for
-    a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5). ``None`` for a
+    a value whose chain reaches a store object (``boxes.store_end``; row 6 review F5); a value a tool
+    computed only from chosen inputs is drawn ``⟦choice …⟧`` (``boxes.lineage``, ruling 6). ``None`` for a
     citation with no box (a whole receipt, one that does not stand, a receipt that grounds nothing,
     evidence whose chain reaches no store object): it reads as written. The value comes from the
     receipt, never from the writer."""
