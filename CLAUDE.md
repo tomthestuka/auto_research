@@ -1104,6 +1104,8 @@ when closed.
   should close with `indices`, unrun (IXPE data absent); `tests/dry_sandbox_protocol.py` and
   `tests/dry_analyst_env.py` still call `xspec_status()` without `indices`, and that cell's docstring says `run_fit`
   takes no data argument.
+- **A tool given only typed parameters that reads what no argument names** (network, session state) shows its value
+  as a choice (value boxes, decision 6; review row 12 F3).
 - **Ledger and receipts are flushed, not fsynced** (ruling 2026-11-23): a killed process loses nothing; a host or VM
   loss can leave the ledger a few seconds behind receipts, store and git, and a resume re-runs from there (measured:
   fdatasync per line 4.3 ms, +17% quick tier). Torn or NUL lines are skipped by `monitor.events.read_rows` and recorded

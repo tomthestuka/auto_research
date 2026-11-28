@@ -58,7 +58,7 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   formal grammar, `provenance/citation.lark`), rendered at three significant digits with the full
   value one click away, in one of four **boxes** the runtime decides from the receipt, never the
   writer: **evidence** (computed by a toolkit tool from data in the store), **choice** (what a call
-  was given), **fixed** (a declared default or constant of the tool's code) and **paper** (a paper's
+  was given, or a value computed only from choices), **fixed** (a declared default or constant of the tool's code) and **paper** (a paper's
   value with its place). Agents read `⟦evidence 2.72 analyst_worker_0:r12#/fit/kT⟧`; the HTML and
   LaTeX views draw coloured, lettered boxes. Every toolkit tool's manifest declares the role of each
   value it returns (`returns`: measured, constant, or an echo of an argument; its printed text
