@@ -1926,8 +1926,10 @@ def _brief_viewable(workspace: ReportWorkspace | None) -> Callable[[str], bool]:
 
 def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[str]:
     """A brief's validator (C3, §9.8): the handles its text fields name are receipts of this run the
-    unit can open (its type's ``texts``). Its schema is checked on every edit; its numbers are
-    prescriptions, so nothing grounds them."""
+    unit can open (its type's ``texts``), and no text holds a reserved delimiter (``⟦ ⟧``, drawn by
+    the runtime only). Its schema is checked on every edit; its numbers are prescriptions, so nothing
+    grounds them."""
+    from auto_research.provenance.bindings import reserved_problems
     from auto_research.provenance.refs import brief_handle_problems
 
     texts = {}
@@ -1937,7 +1939,8 @@ def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[
         texts[name] = ("\n".join(str(getattr(c, "description", None) or "") + (
                                      f" {{{{{c.handle}}}}}" if getattr(c, "handle", None) else "") for c in value)
                        if isinstance(value, list) else str(value))
-    return [p for name, text in texts.items() for p in brief_handle_problems(name, text, viewable)]
+    return [p for name, text in texts.items()
+            for p in [*reserved_problems(text, name), *brief_handle_problems(name, text, viewable)]]
 
 
 def brief_handles(turn: Any, brief: BriefReport) -> list[str]:
@@ -3526,7 +3529,7 @@ class SandboxToolProvider:
             return ToolEntry(producer=kind, mcp=True)
         spec = self.registry.spec(kind)
         return ToolEntry(producer=kind, schema=spec.get("args_schema"), module=spec.get("module"),
-                         fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()))
+                         fn=spec.get("fn"), writes=tuple(spec.get("writes") or ()), returns=spec.get("returns"))
 
     def refused(self, entry: ToolEntry, arguments: Mapping[str, Any]) -> ToolOutcome | None:
         """The builtin listing answers the same reach as ``read_file``: its target is asked of the

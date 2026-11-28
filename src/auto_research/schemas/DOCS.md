@@ -165,9 +165,17 @@ carried by **reference** (`FigureRef`), never embedded
   image for a text-only member (A3).
 - `Receipt(handle, kind, path, sha256, produced_by, created_at, call_id=None, toolkit=None,
   toolkit_commit=None, toolkit_root=None, env=None, env_untested=False, args_sha256=None, inputs=[], writes=[], parents=[], flags=[], caption=None,
-  mime_type=None, title=None, ids={}, source_sha256=None, parser=None, commit_sha=None, returned_sha256=None)` — the
+  mime_type=None, title=None, ids={}, source_sha256=None, parser=None, commit_sha=None, returned_sha256=None,
+  returns={}, defaulted=[])` — the
   runtime's record of one artifact (`returned_sha256`: the JSON blob of the keys a toolkit tool
   returned beside its stdout, what a `$ref` resolves against); `.source` is the handle's source; `.to_figure_ref()`.
+- `Receipt.returns` (value boxes row 3, 2026-11-28): the roles the producing toolkit tool's manifest
+  declares for what it returns, at the commit it ran at, flattened (`provenance.inputs.flat_returns`):
+  a pointer pattern, `$stdout` or `$products` → `measured` | `constant` | `log` |
+  `echo:<argument>[,<argument>…]` (`ReturnRole`, a pattern-checked string); `{"": "navigation"}` for a
+  listing tool (`NAVIGATION`); `{}` when none is declared (receipts minted before, harness calls).
+  Every receipt a call mints carries it. `Receipt.defaulted`: the arguments the manifest's declared
+  default filled because the caller left them out. Both default empty, so an older receipt loads.
 - `InputFile(path=None, object=None, sha256, basis="content"|"listing"|"object", receipt=None)` — one
   input a call read: a file or folder (`path`), or a store object version (`object`, basis `object`,
   its `sha256` the object's); exactly one of the two. `receipt`: the in-run receipt whose bytes these
@@ -432,3 +440,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   `JobBrief` (`question`, `wanted`, `start_from`: a job one unit asks another; grounds nothing) and
   `AnswerReport` (`status` succeeded|failed, default failed; `answer`; `findings`), in `schemas/analysis.py`,
   exported.
+- 2026-11-28 — Value boxes row 3: `Receipt.returns` (`dict[str, ReturnRole]`, default `{}`) and
+  `Receipt.defaulted` (`list[str]`, default `[]`); `NAVIGATION = "navigation"`; `ReturnRole` (one
+  recorded role). Older receipt lines load with both empty.

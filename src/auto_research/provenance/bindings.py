@@ -18,6 +18,10 @@ grounds a neighbouring typed number (the former ``[src:r12]`` scoping, retired 2
 written ``[src:r12]`` is refused as markup). A receipt flagged ``failed`` or ``synthetic`` grounds
 nothing.
 
+The forms are the grammar ``citation.lark`` (:mod:`.syntax` parses a text into its tree); this
+module binds each parsed citation to its receipt and checks it. A written ``⟦`` or ``⟧`` (the
+delimiters only the runtime draws) is refused with its line and column.
+
 Everything here is pure: the caller supplies the prose and a :class:`ReceiptLookup`. The same
 functions serve every unit (worker, lead, reviewer, librarian); a caller with markup (LaTeX)
 extracts prose first and passes ``exempt_spans`` for what is not prose.
@@ -33,22 +37,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from auto_research.provenance.store import INPUT_SOURCE, NOT_EVIDENCE_NAMES, is_evidence
-from auto_research.schemas.artifacts import HANDLE_PATTERN, PaperAttribution, Receipt
+from auto_research.provenance.store import INPUT_SOURCE, is_evidence, not_evidence_name
+from auto_research.provenance.syntax import NUMBER_RE, RESERVED, Cite, Doc, Number, parse, print_text
+from auto_research.schemas.artifacts import PaperAttribution, Receipt
 
-_H = rf"(?:self|{HANDLE_PATTERN.split(':', 1)[0]}):[frdpwhc][1-9][0-9]*"
-#: A whole-receipt citation: ``{{analyst_worker_0:r12}}`` (or ``{{self:r12}}``).
-CITE_RE = re.compile(rf"\{{\{{\s*(?P<h>{_H})\s*\}}\}}")
-QUOTE_RE = re.compile(rf'\{{\{{\s*(?P<h>{_H})\s+"(?P<q>[^"\n]+)"(?P<loc>[^}}\n]*)\}}\}}')
-#: A value reference: ``{{analyst_worker_0:r12#/pd/value}}`` (RFC 6901 pointer, no spaces).
-#: ``{{h#}}`` names the whole returned value; a key may hold spaces (``#/2-3 keV/q``). A full handle
-#: only: ``self:`` would resolve to whoever copies the reference.
-VALUE_RE = re.compile(rf"\{{\{{\s*(?P<h>{HANDLE_PATTERN})#(?P<p>(?:/[^{{}}\n]*?)?)\s*\}}\}}")
-#: What is left of ``{{`` markup once every binding is taken out: written as a binding, read as none.
-#: Also a value's source as the runtime renders it for a reader (``2.72 [h#/k]``): typed by a
-#: writer it would pass for a referenced value, so it is markup to rewrite as ``{{h#/k}}``; and the
-#: retired bracket citation ``[h]``, rewritten ``{{h}}``.
-_MARKUP_LEFT = re.compile(rf"\{{\{{|\}}\}}|\[{HANDLE_PATTERN}#[^\]\n]*\]|\[[^\]\n]*?(?<![\w:]){_H}(?![\w])[^\]\n]*\]")
+#: The citing syntax itself is the grammar ``citation.lark``, read by :mod:`.syntax` (rulings
+#: 2026-11-28; ``NUMBER_RE`` is the parser's second lexical pass); this module binds and checks what
+#: it parses.
 
 #: A paper's place, the only text a locator holds (review 2026-11-03: words or a typed number after
 #: a paper's quote were masked from the number scan): "Table 2", "Fig. 3b", "Eq. 4", "§2.1", "p. 7",
@@ -61,13 +56,6 @@ LOCATOR_RE = re.compile(rf"(?:{_PLACE})(?:\s*(?:[–\-,;]|and|of|in)?\s*(?:{_PLA
 #: cited, never text-checked). ``{{lib:p3 "4.0 ± 0.2 %" Table 2}}`` names the paper and where in it;
 #: the value is recorded for a human to verify against the PDF, not matched against any text.
 ATTRIBUTION_KINDS = frozenset({"paper"})
-
-#: A number in prose. A sign counts only when it is not glued to a word or a closing bracket, so
-#: the hyphen in "DU-3" is not read as a minus.
-NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])(?<![A-Za-z]-)(?:(?<![A-Za-z0-9_.)\]])[+\-−](?=\.?\d))?"
-    r"\d+(?:\.\d+)?(?:[eE][+\-−]?\d+)?"
-)
 
 #: Numbers that name things rather than state results. Kept deliberately short (2026-09-24).
 _EXEMPT_RES = (
@@ -108,7 +96,7 @@ _EXEMPT_RES = (
         re.IGNORECASE,
     ),
     # an astronomical source designation: "GRS 1915+105", "4U 1630−47", "Swift J1727.8−1613"
-    re.compile(r"\b[0-9]?[A-Z][A-Za-z]{0,6}\s?J?\d{3,4}(?:\.\d+)?[+\-−]\d{1,4}(?:\.\d+)?\b"),
+    re.compile(r"\b[0-9]?[A-Z][A-Za-z]{0,6}\s?J?\d{3,4}(?:\.\d+)?[+\-−–]\d{1,4}(?:\.\d+)?\b"),
 )
 
 _LIGATURES = str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"})
@@ -373,11 +361,25 @@ def ungrounded_numbers(
 
 
 def _scanned_numbers(prose: str, masked: Sequence[tuple[int, int]]) -> list[re.Match]:
-    """The numbers the grounding rule checks: every number outside ``masked`` and the exempt shapes."""
+    """The numbers the grounding rule checks in a plain text (a tool's output, a page's text): every
+    number outside ``masked`` and the exempt shapes."""
+    spans = _exempt(prose, masked)
+    return [m for m in NUMBER_RE.finditer(prose) if not any(s <= m.start() < e for s, e in spans)]
+
+
+def _exempt(prose: str, masked: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     spans = list(masked)
     for pattern in _EXEMPT_RES:
         spans.extend(m.span() for m in pattern.finditer(prose))
-    return [m for m in NUMBER_RE.finditer(prose) if not any(s <= m.start() < e for s, e in spans)]
+    return spans
+
+
+def typed_numbers(doc: Doc, masked: Sequence[tuple[int, int]] = ()) -> list[Number]:
+    """The numbers the grounding rule checks in a parsed text: its :class:`~.syntax.Number` nodes
+    (every number outside a citation) outside ``masked`` and the exempt shapes, which are read over
+    the whole text."""
+    spans = _exempt(doc.source, masked)
+    return [n for n in doc.numbers if not any(s <= n.start < e for s, e in spans)]
 
 
 def number_sources(
@@ -388,36 +390,31 @@ def number_sources(
 ) -> list[NumberSource]:
     """Each number the grounding rule checks, with every receipt in ``usable`` (in its order) that
     carries it on token boundaries — what a reader is shown as the number's source."""
+    return _sources([Number(m.start(), m.end(), m.group()) for m in _scanned_numbers(prose, masked)], usable)
+
+
+def _sources(numbers: Iterable[Number], usable: Mapping[str, str]) -> list[NumberSource]:
     out: list[NumberSource] = []
-    for m in _scanned_numbers(prose, masked):
-        token = normalise(m.group(), "result")
+    for number in numbers:
+        token = normalise(number.text, "result")
         held = tuple(h for h, hay in usable.items() if bounded_find(hay, token))
-        out.append(NumberSource(m.start(), m.end(), m.group(), held))
+        out.append(NumberSource(number.start, number.end, number.text, held))
     return out
 
 
+def bind_cite(cite: Cite, own_source: str | None) -> Binding:
+    """A parsed citation bound to its writer: ``self:`` resolved to ``own_source`` in a quote or a
+    whole cite (a value reference takes a full handle: ``self:`` would resolve to whoever copies it)."""
+    handle = cite.handle
+    if cite.pointer is None and handle.startswith("self:") and own_source:
+        handle = f"{own_source}:{handle.split(':', 1)[1]}"
+    return Binding(cite.start, cite.end, handle, cite.quote, cite.locator, cite.pointer)
+
+
 def parse_bindings(prose: str, *, own_source: str | None = None) -> list[Binding]:
-    """Every citation in ``prose``, in order, with ``self:`` resolved to ``own_source``."""
-
-    def resolve(handle: str) -> str:
-        if handle.startswith("self:") and own_source:
-            return f"{own_source}:{handle.split(':', 1)[1]}"
-        return handle
-
-    found = [
-        Binding(m.start(), m.end(), m.group("h"), None, pointer=m.group("p"))  # a full handle, never self:
-        for m in VALUE_RE.finditer(prose)
-    ]
-    covered = [(b.start, b.end) for b in found]
-    for m in QUOTE_RE.finditer(prose):
-        if not any(s < m.end() and m.start() < e for s, e in covered):
-            found.append(Binding(m.start(), m.end(), resolve(m.group("h")), m.group("q"),
-                                 (m.group("loc") or "").strip() or None))
-    covered = [(b.start, b.end) for b in found]
-    for m in CITE_RE.finditer(prose):
-        if not any(s <= m.start() < e for s, e in covered):
-            found.append(Binding(m.start(), m.end(), resolve(m.group("h")), None))
-    return sorted(found, key=lambda b: b.start)
+    """Every citation in ``prose`` (:func:`.syntax.parse`), in order, with ``self:`` resolved to
+    ``own_source``."""
+    return [bind_cite(cite, own_source) for cite in parse(prose).cites]
 
 
 def _quote_hint(resolved: "_Resolved", handle: str, quote: str, kind: str) -> str:
@@ -563,7 +560,7 @@ class _Resolved:
                 # Recorded, never evidence (human ruling 2026-09-25): what a role read, searched,
                 # was told or ran in the shell shows where to look; only what the analysis produced
                 # backs a number. In scope it is skipped silently; cited, it is named.
-                what = NOT_EVIDENCE_NAMES.get(receipt.produced_by, f"a {receipt.produced_by} return")
+                what = not_evidence_name(receipt, f"a {receipt.produced_by} return")
                 self._entries[handle] = (None, (
                     f"cites {handle}, {what}: it shows where to look, not evidence. Cite the toolkit "
                     "result the value came from, or attribute the paper with its place in it; state "
@@ -934,7 +931,7 @@ def _rounded_from(resolved: "_Resolved", token: str, handles: Iterable[str]) -> 
     return f"it rounds {found[0]}; write that reference if that is the value meant" if len(found) == 1 else ""
 
 
-def _quotable(token: str, usable: Mapping[str, str], prose: str, m: re.Match) -> str:
+def _quotable(token: str, usable: Mapping[str, str]) -> str:
     """The quote to write for a typed number a readable text receipt prints (a result with no
     returned values, the request): ``{{handle "<the number>"}}``, for up to three receipts that
     hold it (the writer picks the one the value came from)."""
@@ -948,6 +945,19 @@ def _quotable(token: str, usable: Mapping[str, str], prose: str, m: re.Match) ->
 def _labelled(label: str, problem: tuple[str, str]) -> tuple[str, str]:
     job, text = problem
     return job, f"{label}: {text}"
+
+
+def reserved_problems(text: str | Doc, label: str) -> list[str]:
+    """A reserved delimiter (``⟦`` or ``⟧``, drawn only by the runtime) written in ``text``: each named
+    by its line:col, up to ``_MAX_LISTED``, then a count (rulings 2026-11-28). Every written text a
+    report class judges runs this: the citation pass, and a brief's or a job's own check."""
+    doc = text if isinstance(text, Doc) else parse(text)
+    reserved = [d for d in doc.diagnostics if d.code == "reserved"]
+    named = [f"{label}, {d.range}: {d.message}; {d.fix}." for d in reserved[:_MAX_LISTED]]
+    if len(reserved) > _MAX_LISTED:
+        named.append(f"{label}: and {len(reserved) - _MAX_LISTED} more ⟦ or ⟧; write each value as "
+                     "{{handle#/pointer}}.")
+    return named
 
 
 def check_bindings(
@@ -972,7 +982,8 @@ def check_bindings(
     (markup) and are skipped by the number scan.
     """
     resolved = _resolved or _Resolved(lookup)
-    result = BindingResult(bindings=parse_bindings(prose, own_source=own_source))
+    doc = parse(prose)
+    result = BindingResult(bindings=[bind_cite(cite, own_source) for cite in doc.cites])
     usable: dict[str, str] = {}  # handle -> normalised text, for receipts that may ground numbers
     cited_here: list[str] = []
 
@@ -1057,20 +1068,21 @@ def check_bindings(
                 f'{label}: the quote "{binding.quote}" is not in {binding.handle} as written. Copy '
                 f"it exactly from that receipt, sign and digits included.{hint}"
             )
-    rest = prose
-    for binding in reversed(result.bindings):
-        rest = rest[: binding.start] + " " * (binding.end - binding.start) + rest[binding.end :]
-    if (left := _MARKUP_LEFT.search(rest)) is not None:
-        token = prose[left.start():left.end()] if left.group().startswith("[") else ""
-        shown = f"`{token}`" if token else f"…{_context(prose, left.start(), left.start() + 2)}…"
+    # What the parser read as no citation: the first is named (its text shows every form).
+    if (left := next((d for d in doc.diagnostics if d.code in ("open", "close", "markup")), None)) is not None:
+        start, end = left.range.start.offset, left.range.end.offset
+        shown = (f"`{prose[start:end]}`" if left.code == "markup"
+                 else f"…{_context(prose, start, start + 2)}…")
         result.add("resolve", 
             f"{label}: {shown} is markup the check reads as nothing. Every citation is written "
             "inside {{ }}: one value a tool returned is {{handle#/key}} with the full handle (a value "
             'shown to you as "2.72 [handle#/key]" is written {{handle#/key}}); a whole result is '
             '{{handle}}; a quote is {{handle "exact text"}}; a paper\'s value {{lib:p4 "value" Table 2}}.'
         )
-    masked = [(b.start, b.end) for b in result.bindings] + list(exempt_spans)
-    scanned = _scanned_numbers(prose, masked)
+    for text in reserved_problems(doc, label):
+        result.add("resolve", text)
+    masked = list(exempt_spans)
+    scanned = typed_numbers(doc, masked)
     if scanned:
         # Scope and support only suggest a citation (2026-11-03), so they are read only when a
         # number needs one.
@@ -1090,7 +1102,7 @@ def check_bindings(
             if receipt is not None and not receipt.flags and hay is not None:
                 usable.setdefault(handle, hay)
     if sources:
-        result.numbers[prose] = number_sources(prose, usable, masked=masked)
+        result.numbers[prose] = _sources(scanned, usable)
     # A number is grounded by its own binding only (user ruling 2026-11-03): every number outside one
     # is unbound. The receipts this text cites, its scope and its support only suggest the binding.
     hint_from = list(dict.fromkeys([*cited_here, *usable]))
@@ -1101,22 +1113,22 @@ def check_bindings(
     scope_handles = getattr(lookup, "handles", None)
     args_from: list[str] | None = None
     unbound: list[str] = []
-    for i, m in enumerate(scanned):
+    for i, n in enumerate(scanned):
         given_from = hint_from
-        if _significant_digits(m.group()) >= COPY_MIN_DIGITS and callable(scope_handles):
+        if _significant_digits(n.text) >= COPY_MIN_DIGITS and callable(scope_handles):
             if args_from is None:
                 args_from = list(dict.fromkeys([*hint_from, *scope_handles()]))
             given_from = args_from
         # A number typed beside it ("2-8", "2 to 8"): a band's other edge.
-        before = scanned[i - 1] if i and m.start() - scanned[i - 1].end() <= 4 else None
-        after = scanned[i + 1] if i + 1 < len(scanned) and scanned[i + 1].start() - m.end() <= 4 else None
-        neighbours = [n.group() for n in (before, after) if n is not None]
-        refs = (_copies(resolved, m.group(), hint_from)
-                or _given_as(resolved, m.group(), given_from, neighbours))
+        before = scanned[i - 1] if i and n.start - scanned[i - 1].end <= 4 else None
+        after = scanned[i + 1] if i + 1 < len(scanned) and scanned[i + 1].start - n.end <= 4 else None
+        neighbours = [b.text for b in (before, after) if b is not None]
+        refs = (_copies(resolved, n.text, hint_from)
+                or _given_as(resolved, n.text, given_from, neighbours))
         hint = (f" → {refs}" if refs else
-                f" — {near}" if (near := _rounded_from(resolved, m.group(), cited_here)) else
-                f" → {quoted}" if (quoted := _quotable(m.group(), usable, prose, m)) else "")
-        unbound.append(f'"{m.group()}" (…{_context(prose, m.start(), m.end())}…){hint}')
+                f" — {near}" if (near := _rounded_from(resolved, n.text, cited_here)) else
+                f" → {quoted}" if (quoted := _quotable(n.text, usable)) else "")
+        unbound.append(f'"{n.text}" (…{_context(prose, n.start, n.end)}…){hint}')
     if unbound:
         shown = "; ".join(unbound[:_MAX_LISTED])
         more = f" and {len(unbound) - _MAX_LISTED} more" if len(unbound) > _MAX_LISTED else ""
@@ -1199,40 +1211,46 @@ def render_bindings(
     value: Callable[[Binding], str] | None = None,
 ) -> str:
     """Replace each binding with its rendered form: a quote by ``quote(text)``, a cite by
-    ``cite(handle)``, a value reference by ``value(binding)`` (left as written without one)."""
-    out = prose
-    for binding in reversed(parse_bindings(prose, own_source=own_source)):
-        if binding.pointer is not None:
-            if value is None:
-                continue
-            text = value(binding)
-        else:
-            text = quote(binding.quote) if binding.quote is not None else cite(binding.handle)
-        out = out[: binding.start] + text + out[binding.end :]
-    return out
+    ``cite(handle)``, a value reference by ``value(binding)`` (left as written without one); the
+    text between them as written."""
+    doc = parse(prose)
+    printed: dict[int, str] = {}
+    for c in reversed(doc.cites):
+        binding = bind_cite(c, own_source)
+        if binding.pointer is None:
+            printed[c.start] = quote(binding.quote) if binding.quote is not None else cite(binding.handle)
+        elif value is not None:
+            printed[c.start] = value(binding)
+    return print_text(doc, lambda c: printed.get(c.start), lambda text: text)
+
+
+#: How the model's view prints a reserved delimiter a writer typed: as a plain bracket, so only the
+#: runtime ever shows a reader ⟦ ⟧ (rulings 2026-11-28).
+_AGENT_ESCAPE = str.maketrans({"⟦": "[", "⟧": "]"})
 
 
 def render_values(prose: str, lookup: ReceiptLookup, *, own_source: str | None = None) -> str:
-    """The text a model reads: each value reference as its value followed by its source,
-    ``2.72 [h#/k]`` (user ruling 2026-11-03), so a reader reasons with the number, opens the source
-    with ``view_receipt``, and sees every number that carries no source as typed by its writer; a
-    value a call was given reads ``8 [given to call h: h#/$args/x]`` (user ruling 4, 2026-11-23). A
-    reference that cannot be read stays as written."""
+    """The text a model reads (the agent view's printer, from the parsed text only): each value
+    reference as its value followed by its source, ``2.72 [h#/k]`` (user ruling 2026-11-03), so a
+    reader reasons with the number, opens the source with ``view_receipt``, and sees every number
+    that carries no source as typed by its writer; a value a call was given reads ``8 [given to call
+    h: h#/$args/x]`` (user ruling 4, 2026-11-23). A reference that cannot be read, a quote and a
+    whole cite stay as written; a reserved ``⟦`` or ``⟧`` the writer typed prints as a bracket."""
+    if "{{" not in prose and not any(mark in prose for mark in RESERVED):
+        return prose
+    resolved = _Resolved(lookup)
 
-    def show(binding: Binding) -> str:
-        written = prose[binding.start:binding.end]
+    def show(c: Cite) -> str | None:
+        if c.pointer is None:
+            return None
+        binding = bind_cite(c, own_source)
         given = f"given to call {binding.handle}: " if is_args(binding.pointer or "") else ""
         try:
             return f"{display_value(referenced_value(resolved, binding))} [{given}{binding.handle}#{binding.pointer}]"
         except Exception:  # noqa: BLE001 — the writer's check already named it
-            return written
+            return None
 
-    resolved = _Resolved(lookup)
-    out = prose
-    for binding in reversed(parse_bindings(prose, own_source=own_source)):
-        if binding.pointer is not None:  # a quote or a cite stays as written, handle and place
-            out = out[: binding.start] + show(binding) + out[binding.end :]
-    return out
+    return print_text(parse(prose), show, lambda text: text.translate(_AGENT_ESCAPE))
 
 
 def paper_attributions(

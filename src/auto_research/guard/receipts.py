@@ -397,9 +397,15 @@ async def guard_toolkit_call(
         # The runtime's receipts, not the tool's word: figures come back carrying the hash of the
         # file on disk, and a figure whose file is absent is dropped here.
         stamps = await backend.stamps(entry, ran)
+        from auto_research.provenance.inputs import flat_returns
+
         minted = await asyncio.to_thread(
             receipt_call, scope.store, source=scope.source, produced_by=entry.producer,
             args=args, text=text, failed=exit_code != 0, state=state, figures=figures,
+            # What each value the tool returns is, as its manifest declares at the commit it ran at
+            # (a shell call has no manifest: no roles), and the arguments its manifest's default filled.
+            returns=None if entry.mcp else flat_returns(entry.returns),
+            defaulted=[name for name in context.get("defaults") or {} if name not in arguments],
             cwd=scope.cwd, toolkit_root=stamps.toolkit_root, env=stamps.env,
             env_default=stamps.env_default, env_untested=untested, parents=parents,
             # What a toolkit tool returned beside its stdout: what a later `$ref` resolves.

@@ -245,3 +245,22 @@ def test_a_manifest_changed_after_its_literal_is_not_read_as_that_literal(tmp_pa
     reg = ToolkitRegistry(tmp_path)
     reg.load()
     assert reg.list_tools() == [] and "late_utils" in reg.import_errors
+
+
+def test_returns_reads_the_manifests_roles_as_written_and_none_when_undeclared(tmp_path, cleanup_modules):
+    """``ToolkitRegistry.returns``: a tool's manifest ``returns`` as written (a mapping of roles, or
+    ``"navigation"``), ``None`` for a tool that declares none; the shape check is the launch's."""
+    _write_pkg(tmp_path, "alpha_utils", {"research_toolkit.alpha_utils.t1": "plain",
+                                         "research_toolkit.alpha_utils.t2": "listing"})
+    manifest = tmp_path / "alpha_utils" / "skills" / "__init__.py"
+    manifest.write_text(manifest.read_text().replace(
+        '"description": "listing",', '"description": "listing", "returns": "navigation",').replace(
+        '"description": "plain",', '"description": "plain", "returns": {"$stdout": "log", "/n": "measured"},'))
+    reg = ToolkitRegistry(tmp_path)
+    reg.load()
+    assert reg.manifest_errors == []
+    assert reg.returns("research_toolkit.alpha_utils.t1") == {"$stdout": "log", "/n": "measured"}
+    assert reg.returns("research_toolkit.alpha_utils.t2") == "navigation"
+    _write_pkg(tmp_path, "beta_utils", {"research_toolkit.beta_utils.t3": "none"})
+    reg.reload()
+    assert reg.returns("research_toolkit.beta_utils.t3") is None

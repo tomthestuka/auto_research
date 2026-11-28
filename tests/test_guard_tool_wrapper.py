@@ -372,17 +372,18 @@ class _Backend:
     }}
 
     def __init__(self, *, route_error: str | None = None, fence: bool = False, writes: tuple = (),
-                 untested: bool = False) -> None:
+                 untested: bool = False, returns: Any = None, manifest: dict | None = None) -> None:
         self.calls: list = []
         self.route_error, self.fence, self.writes, self.untested = route_error, fence, writes, untested
+        self.returns, self.manifest = returns, manifest or self.MANIFEST
 
     def tool_entry(self, name):
         from auto_research.guard.inputs import ToolEntry
 
         if name == "absent":
             return ToolEntry(producer="research_toolkit.pkg.absent", known=False)
-        return ToolEntry(producer=f"research_toolkit.pkg.{name}", schema=self.MANIFEST, module="pkg.lib",
-                         fn=name, writes=self.writes)
+        return ToolEntry(producer=f"research_toolkit.pkg.{name}", schema=self.manifest, module="pkg.lib",
+                         fn=name, writes=self.writes, returns=self.returns)
 
     def refused(self, entry, arguments):
         from auto_research.harness.tools import ToolOutcome
@@ -397,6 +398,8 @@ class _Backend:
 
     async def run(self, call):
         self.calls.append(call)
+        if "out_dir" not in call.sent:  # a manifest without the output folder: a listing, no products
+            return {"exit_code": 0, "stdout": "made", "ratios": [0.25, 0.5]}
         table = Path(call.sent["out_dir"]) / "table.csv"
         table.write_text("a,b\n1,2\n", encoding="utf-8")
         return {"exit_code": 0, "stdout": "made", "ratios": [0.25, 0.5],
@@ -634,3 +637,132 @@ def test_the_guard_loads_neither_the_loop_nor_a_provider(tmp_path):
     assert "auto_research.guard.receipts" in loaded
     assert [m for m in loaded if m.startswith(("auto_research.harness.loop", "auto_research.models",
                                                "auto_research.agents"))] == []
+
+
+# ── roles on receipts (value boxes, row 3) ──────────────────────────────────────────────────────
+
+
+#: The backend's manifest plus a setting with a declared default (``mode``), which the runtime now
+#: fills, runs with and records as it does a parameter's.
+_WITH_SETTING = {"type": "object", "properties": {
+    **_Backend.MANIFEST["properties"], "mode": {"kind": "setting", "type": "string", "default": "fast"}}}
+
+#: Every role a ``returns`` mapping records, wildcard and text outputs included.
+#: The backend's manifest without its output folder: what a listing tool may take (it writes no products).
+_NO_OUTPUT = {"type": "object", "properties": {k: v for k, v in _Backend.MANIFEST["properties"].items() if k != "out_dir"}}
+
+_ROLES = {"$stdout": "measured", "$products": "log", "/ratios": "measured", "/*/store": "constant",
+          "/threshold": {"role": "echo", "of": "threshold"}, "/band": {"role": "echo", "of": ["threshold", "mode"]}}
+
+
+def test_a_toolkit_call_records_its_roles_and_its_defaulted_arguments_on_every_receipt(tmp_path):
+    """``guard_toolkit_call``: every receipt the call mints (its result and its product) records the
+    manifest's ``returns`` flattened and the arguments the manifest's default filled (the parameter
+    and the setting the model left out, never the one it typed); a setting's declared default is
+    sent and recorded in the call's context like a parameter's; the result's header names the roles
+    on a line of its own."""
+    from auto_research.guard.inputs import Scope
+    from auto_research.guard.receipts import guard_toolkit_call
+
+    cwd = tmp_path / UNIT
+    cwd.mkdir()
+    store = _store(tmp_path)
+    backend = _Backend(returns=_ROLES, manifest=_WITH_SETTING)
+    from tests.fixtures.reach import close_openers, opener_for
+
+    scope = Scope(store=store, source=UNIT, cwd=cwd, opener=opener_for(tmp_path))
+
+    async def go():
+        left_out = await guard_toolkit_call(backend, "make", {"out_dir": "x"}, scope)
+        typed = await guard_toolkit_call(backend, "make", {"out_dir": "x", "mode": "slow",
+                                                           "threshold": {"value": 2.0, "reason": "r"}}, scope)
+        return left_out, typed
+
+    try:
+        left_out, typed = asyncio.run(go())
+    finally:
+        close_openers()
+
+    assert not left_out.is_error and not typed.is_error, (left_out.text, typed.text)
+    assert backend.calls[0].sent["mode"] == "fast" and backend.calls[0].sent["threshold"] == 1.0
+    assert left_out.call_context["defaults"] == {"threshold": 1.0, "mode": "fast"}
+    flat = {"$stdout": "measured", "$products": "log", "/ratios": "measured", "/*/store": "constant",
+            "/threshold": "echo:threshold", "/band": "echo:threshold,mode"}
+    first = [r for r in store.receipts(source=UNIT) if r.call_id == backend.calls[0].call_id]
+    second = [r for r in store.receipts(source=UNIT) if r.call_id == backend.calls[1].call_id]
+    assert sorted(r.kind for r in first) == ["data", "result"] == sorted(r.kind for r in second)
+    assert all(r.returns == flat and r.defaulted == ["threshold", "mode"] for r in first)
+    assert all(r.returns == flat and r.defaulted == [] for r in second)
+    header = left_out.text.splitlines()[1]
+    assert header == ("[roles: $stdout measured · $products log · /ratios measured · /*/store constant · "
+                      "/threshold echo of threshold · /band echo of threshold, mode]")
+    # The receipt store replays what it recorded (a resume reads the roles back unchanged).
+    from auto_research.provenance import ReceiptStore
+
+    replayed = ReceiptStore(tmp_path / "receipts").get(first[0].handle)
+    assert (replayed.returns, replayed.defaulted) == (flat, ["threshold", "mode"])
+
+
+@pytest.mark.parametrize("returns, line", [
+    (None, "[roles: none declared]"),
+    ("navigation", "[roles: navigation]"),
+])
+def test_an_undeclared_tool_and_a_listing_say_so_on_the_roles_line(tmp_path, returns, line):
+    """A tool declaring no ``returns`` records ``{}`` and says "none declared"; a listing tool records
+    ``{"": "navigation"}``."""
+    from auto_research.guard.inputs import Scope
+    from auto_research.guard.receipts import guard_toolkit_call
+
+    from tests.fixtures.reach import close_openers, opener_for
+
+    cwd = tmp_path / UNIT
+    cwd.mkdir()
+    store = _store(tmp_path)
+    listing = returns == "navigation"
+    try:
+        out = asyncio.run(guard_toolkit_call(
+            _Backend(returns=returns, manifest=_NO_OUTPUT if listing else None), "make",
+            {} if listing else {"out_dir": "x"},
+            Scope(store=store, source=UNIT, cwd=cwd, opener=opener_for(tmp_path))))
+    finally:
+        close_openers()
+    assert out.text.splitlines()[1] == line
+    recorded = {"": "navigation"} if listing else {}
+    assert [r.returns for r in store.receipts(source=UNIT)] == [recorded] * (1 if listing else 2)
+
+
+def test_a_tool_whose_returns_cannot_be_recorded_never_runs(tmp_path):
+    """A ``returns`` the static check refuses (here an echo of an argument the tool does not take)
+    refuses the call before it runs, as an argument with no kind does: nothing runs, nothing is minted."""
+    from auto_research.guard.inputs import Scope
+    from auto_research.guard.receipts import guard_toolkit_call
+
+    cwd = tmp_path / UNIT
+    cwd.mkdir()
+    store = _store(tmp_path)
+    backend = _Backend(returns={"/x": {"role": "echo", "of": "nope"}})
+    out = asyncio.run(guard_toolkit_call(backend, "make", {"out_dir": "x"}, Scope(store=store, source=UNIT, cwd=cwd)))
+    assert out.is_error and "This tool cannot run" in out.text and "nope" in out.text and "tool_request" in out.text
+    assert backend.calls == [] and store.receipts() == []
+
+
+def test_a_shell_call_records_no_roles_and_no_roles_line(tmp_path):
+    """The builtin shell has no manifest: its receipt records no roles and its text gains no line."""
+    from auto_research.guard.inputs import Scope, ToolEntry
+    from auto_research.guard.receipts import guard_toolkit_call
+
+    class Shell(_Backend):
+        def tool_entry(self, name):
+            return ToolEntry(producer="mcp.builtin.bash_exec", mcp=True)
+
+        async def run(self, call):
+            self.calls.append(call)
+            return {"exit_code": 0, "stdout": "ok"}
+
+    store = _store(tmp_path)
+    out = asyncio.run(guard_toolkit_call(Shell(), "bash_exec", {"command": "true"},
+                                         Scope(store=store, source=UNIT, cwd=tmp_path)))
+    (receipt,) = store.receipts(source=UNIT)
+    assert (receipt.returns, receipt.defaulted) == ({}, [])
+    assert "[roles:" not in out.text
+

@@ -12,10 +12,25 @@ from the receipts it cites runs at the role's single exit, `turn_end` (CLAUDE.md
 ```
 tool call / fetch / ask_human ──► ReceiptStore.mint ──► receipts.jsonl (append-only) + blobs/<sha>
                                          │ handle "<source>:<letter><n>"
-report prose ──► check_bindings / check_report_fields ──► problems (turn_end refuses) + bindings
+report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc[Text | Number | Cite] + diagnostics
+                     │
+                     ├ check_bindings / check_report_fields (bind + check) ──► problems (turn_end refuses)
                      ├ render_bindings (quote → text, cite → marker, value → display) for a page
                      └ render_values ({{h#/k}} → "2.72 [h#/k]") for a model reading the report
+                       (each view prints from the tree through syntax.print_text, escaping its text)
 ```
+
+- **The citing syntax is one grammar** (rulings 2026-11-28): `citation.lark`, read by the `lark`
+  wheel (LALR, contextual lexer), is the formal spec of CLAUDE.md §7's forms, versioned
+  (`syntax.GRAMMAR_VERSION`). `syntax.parse` lexes and parses a text into a `Doc`: its nodes tile the
+  source (`Text`, `Number`: `NUMBER_RE` outside every citation, `Cite`), every problem a
+  `Diagnostic` (`code`, `severity`, `range` with line:col, `message`, `fix`) found in one pass. The
+  top level reads every character; what a writer may not leave is a token class the checks refuse:
+  `⟦`/`⟧` (`RESERVED`, the delimiters only the runtime draws), a `}}` closing nothing, a `{{` that
+  opens no valid citation (the parser's syntax error, naming the forms it expected; reading resumes
+  right after it), and a bracketed handle outside every citation (the grammar's second start rule,
+  `outside`, read over the text with each citation replaced by spaces). A value reference written
+  inside a quote or a locator is read as itself, never as quoted text.
 
 - **Receipts are runtime-minted.** The sha256 is computed over the bytes the runtime stored; the
   producer, call id, toolkit commit and args hash are stamped by the caller that ran the work. A
@@ -214,16 +229,33 @@ report prose ──► check_bindings / check_report_fields ──► problems (
 - `check_report_fields(fields, lookup, *, own_source, itemised=("findings",)) -> BindingResult`.
 - `render_bindings(prose, *, own_source, quote, cite, value=None) -> str` — `value(binding)`
   renders a value reference (left as written without one).
-- `bindings.VALUE_RE`; `Binding.pointer` (a value reference's JSON pointer, else `None`);
+- `syntax.parse(source) -> Doc` (cached; immutable); `Doc(source, nodes, diagnostics)`, `.cites`,
+  `.numbers`; `Text`/`Number(start, end, text)`; `Cite(start, end, handle, pointer=None, quote=None,
+  locator=None)`, `.form` (`value`, `quote`, `whole`; the handle as written, `self:` unresolved);
+  `Diagnostic(code, severity, range, message, fix, expected=())`, `code` one of `reserved`, `open`,
+  `close`, `markup`; `Range(start, end)` of `Position(offset, line, column)`, printed
+  `line L:C`; `syntax.print_text(doc, cite, escape, start=0, end=None) -> str` — one view's
+  printer: each citation beginning in the range as `cite(c)` (`None`: as written), every other
+  character through `escape`; `GRAMMAR_VERSION`, `GRAMMAR_PATH`, `RESERVED`, `NUMBER_RE`.
+- `bindings.bind_cite(cite, own_source) -> Binding` (`self:` resolved in a quote or a whole cite);
+  `bindings.reserved_problems(text | doc, label) -> list[str]` (each written `⟦`/`⟧` by line:col, the
+  one refusal the citation pass and a brief's check share);
+  `bindings.typed_numbers(doc, masked=()) -> list[Number]` (the numbers the grounding rule checks:
+  outside citations, `masked` and the exempt shapes); `Binding.pointer` (a value reference's JSON pointer, else `None`);
   `bindings.display_value(value) -> str` (an int whole, a float to `DISPLAY_DIGITS` significant
   digits, `e` notation outside 1e-3..1e6); `bindings.referenced_value(lookup, binding)`;
-  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — each reference followed by
-  its value and source, `2.72 [h#/k]`, for a model (a number with no source was typed); `DISPLAY_DIGITS = 3`, `COPY_MIN_DIGITS = 3`.
+  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the agent view's printer:
+  each reference followed by its value and source, `2.72 [h#/k]`, for a model (a number with no
+  source was typed); a `⟦`/`⟧` the writer typed prints as `[`/`]`; `DISPLAY_DIGITS = 3`, `COPY_MIN_DIGITS = 3`.
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every
   role gets its store here (two instances on one directory would mint duplicate handles).
 - `store.is_evidence(receipt) -> bool` (a toolkit result per `toolkit_contract.is_toolkit_receipt`:
-  recorded toolkit declared, recorded toolkit commit);
+  recorded toolkit declared, recorded toolkit commit; never a receipt of a listing tool,
+  `store.is_navigation(receipt)`: `Receipt.returns == {"": "navigation"}`);
+  `store.not_evidence_name(receipt, default=None)` (how a refusal names a non-evidence receipt:
+  `NAVIGATION_NAME = "a listing a tool returned"` for a listing, else `NOT_EVIDENCE_NAMES` by producer,
+  else `default`; used by `_Resolved.entry` and `refs.resolve_one`);
   `REQUEST_PRODUCER = "research_request"`, `NOT_EVIDENCE_NAMES` (producer → how a refusal names it);
   `HARNESS_PRODUCERS` — every producer the runtime mints that is not a toolkit tool (`mcp` for every
   MCP kind, `docling` for a parsed document's figures): a toolkit's declared name equals and prefixes
@@ -251,7 +283,11 @@ report prose ──► check_bindings / check_report_fields ──► problems (
   and figures' reachability) (`reads`/`writes`/`flags`: a `store.records.CallIO`'s) — one tool call to receipts (`products` minted as above, inside `products_dir`); `call_id` is the id the caller allocated before the call ran (it names the
   call's products folder), a fresh one otherwise; `parents`
   (the call's `$ref` receipts) go on every receipt it mints; `.header()` is the line the model sees
-  (`[receipt h] ← parents`). Every receipt of a toolkit producer records its toolkit
+  (`[receipt h] ← parents`), and for a toolkit call a second line naming its roles
+  (`capture.roles_line`: `[roles: /fit_stat measured · /obsid echo of obsid · $products log]`,
+  `[roles: navigation]`, `[roles: none declared]`). `returns=` (the manifest's roles, flattened;
+  `None` for a call with no manifest: recorded `{}`, no line) and `defaulted=` (the arguments the
+  manifest's default filled) go on every receipt the call mints (value boxes row 3). Every receipt of a toolkit producer records its toolkit
   (`Receipt.toolkit`, `toolkit_contract.owner`). The recorded name decides no evidence status:
   `owner` is the producer's first segment and `is_toolkit_receipt` requires the producer inside the
   recorded toolkit, so evidence is the producer-name rule plus a recorded commit; the field serves the
@@ -281,7 +317,8 @@ report prose ──► check_bindings / check_report_fields ──► problems (
 ## Dependencies
 
 `schemas.artifacts` (Receipt, InputFile, handle pattern), `schemas.figures` (FigureRef, via
-`Receipt.to_figure_ref`). Standard library only otherwise. Used by `agents.react` (minting in the
+`Receipt.to_figure_ref`), the `lark` wheel (`syntax`, pinned in `environment.yml`). Standard
+library only otherwise. Used by `agents.react` (minting in the
 tool providers, the report tools, `turn_end`), the librarian tools, the reviewer tools and the
 report renderer.
 
@@ -303,7 +340,7 @@ report renderer.
 - `ReceiptStore.verify(handle) -> str | None` — re-hash; a problem sentence or `None`.
 - `ReceiptStore.ancestors(handle) -> list[Receipt]` — transitive parents.
 - `normalise(text, kind) -> str`; `bounded_find(hay, needle) -> bool`.
-- `parse_bindings(prose, *, own_source) -> list[Binding]` — `self:` resolves to `own_source`.
+- `parse_bindings(prose, *, own_source) -> list[Binding]` — the tree's citations (`syntax.parse`), `self:` resolved to `own_source` in a quote or a whole cite.
 - `Binding(start, end, handle, quote)`; `BindingResult(problems, bindings, numbers, jobs)`, `.cited`,
   `.add(job, problem)`, `.by_job(job)` — each problem tagged with its report-validation job (row
   RC0, `guard.jobs`): `resolve` (the citation names something readable as written: a handle that is
@@ -365,16 +402,29 @@ report renderer.
   `inputs.WRITES_KEY = "writes"`, `inputs.ALGORITHM_VERSION_KEY = "algorithm_version"`;
   `inputs.spec_problems(tool, spec) -> list[str]` (the whole manifest entry: `manifest_problems` of
   its `args_schema`, a `writes` that is not a non-empty list of distinct store names, an
-  `algorithm_version` that is not text or is absent beside `writes`; used by the registry and the
-  gate's `structural.argument_kinds`);
+  `algorithm_version` that is not text or is absent beside `writes`, `returns_problems` of its
+  `returns`; used by the registry and the gate's `structural.argument_kinds`);
+  `inputs.RETURNS_KEY = "returns"`, `inputs.TEXT_OUTPUTS = ("$stdout", "$products")`,
+  `inputs.VALUE_ROLES = ("measured", "constant")`, `inputs.TEXT_ROLES = ("measured", "log")`,
+  `inputs.ECHO = "echo"`; `inputs.returns_problems(tool, returns, schema=None, writes=None) ->
+  list[str]` (value boxes row 3: `None` declares nothing; else `"navigation"` (refused beside
+  `writes` or an `output` argument: a listing writes no products) or a non-empty mapping whose keys are `$stdout`/`$products` (role `measured` or `log`;
+  `$products` only on a tool with an `output` argument) or RFC 6901 pointer patterns (`/`-led, no
+  empty segment, `~0`/`~1` escapes, a `*` segment any key or index) with role `measured`,
+  `constant` or `{"role": "echo", "of": <argument> | [<argument>, …]}` naming declared arguments;
+  two patterns of equal depth that can name one value with different roles are refused (an echo of
+  the same arguments in another order is one role); checked at
+  launch, by the CI pipeline and at the call, `guard.inputs.validated`); `inputs.flat_returns(returns)
+  -> dict[str, str]` (what `Receipt.returns` records: an echo as `echo:<a>[,<b>…]`, a listing as
+  `{"": "navigation"}`, none as `{}`);
   `inputs.RETIRED_KINDS = ("store",)` (refused by `manifest_problems`, naming `record`);
   `inputs.OUTPUT_SHAPE_KEY = "shape"`, `inputs.OUTPUT_SHAPES = ("folder", "file", "prefix")`;
   `inputs.declared_outputs(schema) -> {argument: shape}` (what `guard.inputs.call_context` records as
   `output_args`); `inputs.declared_output_names(schema) -> {argument: file name}` (a file or
   prefix output's manifest `default`, recorded as `output_names`); `inputs.output_name(value) ->
   str` (the file name an output keeps, `""` for none); `inputs.declared_kinds(schema)`,
-  `inputs.declared_defaults(schema)` (parameters with a `default`, which `guard.inputs.call_context` records as
-  `defaults`); `inputs.manifest_problems(tool, schema) -> list[str]` (no kind, an unknown kind, an
+  `inputs.declared_defaults(schema)` (parameters and settings with a `default`, `inputs.DEFAULTED_KINDS`,
+  which `guard.inputs.call_context` records as `defaults`; a setting's since value boxes row 3); `inputs.manifest_problems(tool, schema) -> list[str]` (no kind, an unknown kind, an
   optional parameter without a default, an output without a known shape, a store's location: refused
   at launch, at the gate and at the call).
 - `refs.VALUE_KEY, refs.REASON_KEY = "value", "reason"`; `refs.typed_parameter(value) -> (value,
@@ -478,3 +528,29 @@ Rulings in force:
   (awaits the F2 ruling).
 - 2026-11-24 — F2 ruled (user): the refusal hint offers `{{h#/$args/<name>}}` only for a parameter typed
   with its reason or a value passed by reference, never for a setting; `ARGS_HINT_EVERY_KIND = False`.
+- 2026-11-28 — en-dash fix (value boxes row 1): the source-designation exemption in `bindings._EXEMPT_RES` accepts U+2013 as the sign ("Swift J1727.8–1613", "4U 1630–47", "GX 339–4"); `NUMBER_RE` unchanged, so "2–8 keV" and "PD 2–8" stay refused. Residual: "ABC 1000–2000" now exempt in the en-dash spelling too, as it already was with hyphen and U+2212.
+- 2026-11-28 — Value boxes row 3 (roles on receipts): a manifest entry's `returns` (`inputs.RETURNS_KEY`)
+  is shape-checked by `returns_problems` inside `spec_problems` (launch, CI pipeline, call) and
+  recorded flattened on every receipt the call mints (`flat_returns`, `receipt_call(returns=,
+  defaulted=)`, `Receipt.returns`/`defaulted`); a toolkit call's header gains a roles line
+  (`capture.roles_line`); `declared_defaults` fills settings' declared defaults too (no shipped
+  manifest declared one); a listing tool's receipts are no evidence (`store.is_navigation`), refused
+  as "a listing a tool returned" in a citation and a `$ref` (`store.not_evidence_name`, used by
+  `bindings._Resolved.entry` and `refs.resolve_one`). Equal-depth overlapping patterns with different
+  roles are refused outright (the plan's precedence tie-break then only orders equal roles).
+- 2026-11-28 — Row 3 review (`tmp_review_value_boxes_3.md`): `"navigation"` refused beside an `output`
+  argument (a listing's product read by a later call would ground it, navigation being no flag);
+  an echo of the same arguments in another order is not a conflict; the conflict hint names the fix
+  that always applies (replace the `*` pattern by its keys). Residuals and rulings in the review file.
+- 2026-11-28 — Report-text parser (value boxes row 0, rulings 2026-11-28: `lark`, one versioned
+  grammar, `⟦ ⟧` reserved): new `syntax.py` + `citation.lark` (lex → parse → `Doc[Text | Number |
+  Cite]` with diagnostics as data, all in one pass); `CITE_RE`, `QUOTE_RE`, `VALUE_RE`, `_MARKUP_LEFT`
+  and `_H` deleted, `parse_bindings`, `check_bindings` (markup, numbers), `render_bindings`,
+  `render_values` read the tree (`bind_cite`, `typed_numbers`); `NUMBER_RE` moved to `syntax` (the
+  parser's number pass, unchanged; `_EXEMPT_RES` unchanged). Parity: every refusal and view
+  byte-identical on the suites' reports; a written `⟦`/`⟧` is refused (`resolve`) by its line:col,
+  and the agent view prints one as a bracket. Deviation from the regexes (differential fuzz, 600k
+  texts): a quote citation following an unclosed quote and a value reference on one line, which the
+  regexes lost to their value-first scan, is read (the stray `{{` before it still refused).
+- 2026-11-28 — Row 0 review (`tmp_review_value_boxes_0.md`): `reserved_problems` shared by the citation
+  pass and every brief and job (`agents.react.brief_problems`); the grammar's hand-copied handle patterns pinned by a test.

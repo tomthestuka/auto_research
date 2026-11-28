@@ -117,6 +117,7 @@ class ToolSpec(TypedDict):
     args_schema: dict # JSON Schema for the args dict
     writes: NotRequired[list[str]]     # the stores the tool creates products in (step 0b)
     algorithm_version: NotRequired[str]  # part of a product's identity; required with writes
+    returns: NotRequired[dict | str]   # what each returned value is, or "navigation" (value boxes)
 ```
 
 **The manifest is the agent-facing interface, verbatim.** `description` and `args_schema` are
@@ -1415,6 +1416,10 @@ the hook mapping a fake-model verdict — no live LLM).
   - `.manifest_errors` → `list[str]` — why loaded tool entries cannot be validated (`provenance.inputs.spec_problems`).
   - `.writes(name)` → `list[str]` — the stores the tool creates products in (`[]` for none).
   - `.algorithm_version(name)` → `str | None` — the tool's declared algorithm version.
+  - `.returns(name)` → `dict | str | None` — the tool's manifest `returns` as written (roles by
+    pointer pattern, `$stdout`, `$products`; or `"navigation"`); `None` when it declares none. Its shape
+    is checked by `provenance.inputs.returns_problems` inside `spec_problems`, so a malformed one is in
+    `manifest_errors` and refused at launch.
 - `provider_schema(schema)` → `dict`; `REF_NOTE`, `_KIND_NOTES`,
   `_OUTPUT_NOTES` (by output shape), `_RECORD_NOTE`.
 - `gate.check_structural` check (d) `structural.argument_kinds` — every tool in a touched package
@@ -2126,3 +2131,7 @@ says otherwise.
   (`run_review(dependencies=)` → `review_tool`'s payload `links_this_builds_on`);
   `AuthoringSession.dependencies` / `dependency_states()`, set by the lead's chain driver; control flow
   unchanged.
+- 2026-11-28 — Value boxes row 3: `ToolSpec.returns` (optional), `ToolkitRegistry.returns(name)`; a
+  malformed `returns` is a `manifest_errors` entry (via `spec_problems`) and `check_toolkit_manifests`'
+  refusal names it; `SandboxToolProvider.tool_entry` (in `agents.react`) passes it to the guard. A tool
+  declaring no `returns` still loads (launch requires roles only from row 10).

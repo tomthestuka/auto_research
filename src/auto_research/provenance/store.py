@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from auto_research.monitor.events import TornLine, read_rows
-from auto_research.schemas.artifacts import KIND_LETTER, InputFile, Receipt
+from auto_research.schemas.artifacts import KIND_LETTER, NAVIGATION, InputFile, Receipt
 from auto_research.provenance.calls import args_digest
 from auto_research.toolkit_contract import is_toolkit_receipt
 
@@ -57,7 +57,29 @@ def is_evidence(receipt: Receipt) -> bool:
         return True
     if receipt.source == INPUT_SOURCE:
         return receipt.produced_by == REQUEST_PRODUCER
+    if is_navigation(receipt):
+        # A toolkit tool whose manifest declares its whole output a listing (``returns:
+        # "navigation"``, value boxes row 3): it shows where the records are, like a directory listing.
+        return False
     return is_toolkit_receipt(receipt)
+
+
+def is_navigation(receipt: Receipt) -> bool:
+    """Whether the receipt was minted from a tool whose manifest declares its whole output a listing
+    (``Receipt.returns == {"": "navigation"}``, recorded at mint)."""
+    return receipt.returns.get("") == NAVIGATION
+
+
+#: How a refusal names a receipt of a listing tool (:func:`is_navigation`).
+NAVIGATION_NAME = "a listing a tool returned"
+
+
+def not_evidence_name(receipt: Receipt, default: str | None = None) -> str | None:
+    """How a refusal names a receipt that is not evidence: a listing tool's by
+    :data:`NAVIGATION_NAME`, any other by its producer (:data:`NOT_EVIDENCE_NAMES`), else ``default``."""
+    if is_navigation(receipt):
+        return NAVIGATION_NAME
+    return NOT_EVIDENCE_NAMES.get(receipt.produced_by, default)
 
 
 #: How a refusal names a receipt that is not evidence, by producer (the rest: "a tool return").

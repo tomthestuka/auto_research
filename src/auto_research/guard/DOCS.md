@@ -165,14 +165,18 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   - *Tool inputs* (`inputs.py`, §9.3.9): the call's context (`call_context`: the shell's folder and
     environment, record pins with the store's bound, the manifest's defaults, figure and `output`
     arguments in the call's own folder `<cwd>/products/<fn>/<call id>`, `runtime_only`); the
-    validator (`validated`: argument kinds, then `$ref`s resolved against the unit's own receipts
-    only, typed reasons set aside); the products folder made (`made_products_dir`); no `path`
+    validator (`validated`: a tool whose `returns` cannot be recorded refused as one whose kinds
+    cannot be checked, `provenance.inputs.returns_problems`; then argument kinds, then `$ref`s
+    resolved against the unit's own receipts only, typed reasons set aside); the manifest's
+    defaults in the context cover parameters and settings (`declared_defaults`); the products folder made (`made_products_dir`); no `path`
     argument inside a store's folders (`store_location_problem`).
   - *Receipts* (`receipts.py`): an in-process tool (`guard_call`) mints by its `Mint` rule after it
     ran; a toolkit or shell call an execution backend runs (`guard_toolkit_call`) is prepared, its
     inputs hashed (`hash_inputs`), bracketed in the unit's store (`bracket`), receipted
     (`provenance.capture.receipt_call`) with the environment, commit and toolkit root the backend
-    reports (`Stamps`), and its products' flags stamped; a coding-pipeline submission mints its
+    reports (`Stamps`), the manifest's roles (`flat_returns(entry.returns)`, none for the shell) and
+    the arguments its default filled (`defaulted`: the context's `defaults` the model left out) on
+    every receipt, and its products' flags stamped; a coding-pipeline submission mints its
     `commit` (`guard_commit`); a paper's receipt is reused run-wide or minted and admitted
     (`paper_receipt`); a page's `web` receipt (`mint_page`).
   - *Refusal order and side effects are the providers' before B23*: a reach refusal, then the
@@ -476,8 +480,9 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   may name). `opener`: the unit's (`sandbox.opener.Opener`, step 3 L1d), through which `hash_inputs`
   hashes a call's inputs and `guard_toolkit_call` finds its products and figures reachable, in the
   unit's own view (without one, no input is hashed and no product minted).
-- `ToolEntry(producer, known=True, mcp=False, schema=None, module=None, fn=None, writes=())` — frozen;
-  what the guard reads of a tool. `toolkit` (known, not MCP), `shell` (the builtin shell).
+- `ToolEntry(producer, known=True, mcp=False, schema=None, module=None, fn=None, writes=(), returns=None)` — frozen;
+  what the guard reads of a tool. `toolkit` (known, not MCP), `shell` (the builtin shell). `returns`:
+  the manifest's `returns` as written (value boxes row 3; the provider passes `spec.get("returns")`).
 - `async call_context(entry, call_id, arguments, scope, shell=None) -> (context, shell environment,
   refusal | None)` — see Architecture; `shell()` is the backend's lookup.
 - `sendable(entry, args)`, `validated(entry, arguments, completed, scope) -> (sent, parents, refusal
@@ -803,3 +808,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   `guard/jobs.py` `NAMED` (`result`, `answer`, `job` named by their id) and `UnitTurn.report_class` (the
   result report's class when it is not the unit's kind); `guard/exit.py` reads the answer's draft for
   `unfiled_draft`.
+- 2026-11-28 — Value boxes row 3: `ToolEntry.returns`; `validated` refuses a tool whose `returns` cannot
+  be recorded before it runs ("This tool cannot run …", nothing minted); `guard_toolkit_call` passes
+  `receipt_call(returns=flat_returns(entry.returns), defaulted=…)` (no roles for an MCP tool), so every
+  receipt records the roles and the arguments a declared default filled, and the result's header gains
+  the roles line; `call_context`'s `defaults` include settings' declared defaults.

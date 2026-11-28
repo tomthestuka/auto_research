@@ -475,3 +475,131 @@ def test_a_chosen_value_is_stated_through_its_calls_argument_never_the_tools_ech
     assert any("{{analyst_worker_0:r1#/$args/cl}}" in p for p in typed.problems), typed.problems
     assert not check_bindings("At {{analyst_worker_0:r1#/$args/cl}} confidence.", store,
                               own_source="analyst_worker_0").problems
+
+
+# -- what a tool returns: its manifest's roles (value boxes, row 3) --------------------------------
+
+
+#: Every shape a ``returns`` mapping may take (tmp_value_boxes.md §2.1), on a tool with an output.
+_ALL_ROLES = {
+    "$stdout": "measured", "$products": "log", "/fit_stat": "measured", "/free": "measured",
+    "/*/store": "constant", "/*/bucket": {"role": "echo", "of": "label"},
+    "/grid": {"role": "echo", "of": ["grid", "cl"]}, "/a~1b/~0c": "constant",
+}
+
+
+@pytest.mark.parametrize("returns", [_ALL_ROLES, "navigation",
+                                     # equal depth, no value both can name: no conflict
+                                     {"/*/store": "constant", "/*/bucket": "measured"},
+                                     # a literal and a wildcard of different depths: the deeper one wins
+                                     {"/*": "measured", "/fit/kT": "constant"},
+                                     # equal depth and overlapping, but one role: no conflict
+                                     {"/*": "measured", "/fit": "measured"},
+                                     # one echo, its arguments listed in another order: one role
+                                     {"/*": {"role": "echo", "of": ["grid", "cl"]}, "/fit": {"role": "echo", "of": ["cl", "grid"]}}])
+def test_launch_accepts_each_shape_of_returns_and_the_registry_keeps_it_as_written(tmp_path, returns, _fresh_demo_modules):
+    # A listing writes no products: its tool takes no output argument.
+    props = {k: v for k, v in SCHEMA["properties"].items() if returns != "navigation" or k != "outdir"}
+    root = _toolkit(tmp_path / "tk", props, ("grid",), returns=returns)
+    registry = ToolkitRegistry(root)
+    registry.load()
+    assert registry.manifest_errors == []
+    assert registry.returns("research_toolkit.demo_utils.fit") == returns
+    check_toolkit_manifests(root)
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"returns": {}}, "returns is {}; declare a mapping"),
+    ({"returns": ["/x"]}, "returns is [\"/x\"]; declare a mapping"),
+    ({"returns": "listing"}, "returns is \"listing\"; declare a mapping"),
+    ({"returns": {"fit_stat": "measured"}}, 'returns "fit_stat" is not a JSON pointer'),
+    ({"returns": {"": "measured"}}, 'returns "" is not a JSON pointer'),
+    ({"returns": {"/": "measured"}}, 'returns "/" is not a JSON pointer'),
+    ({"returns": {"/a//b": "measured"}}, "is not a JSON pointer"),
+    ({"returns": {"/a~2": "measured"}}, "is not a JSON pointer"),
+    ({"returns": {"$stdout": "constant"}}, 'returns "$stdout" is "constant"; a text output is "measured" or "log"'),
+    ({"returns": {"$stderr": "log"}}, 'returns "$stderr" is not a JSON pointer'),
+    ({"returns": {"/x": "log"}}, 'returns "/x" is "log"; a returned value is "measured", "constant"'),
+    ({"returns": {"/x": "echo"}}, 'returns "/x" is "echo"; a returned value is'),
+    ({"returns": {"/x": {"role": "echo"}}}, "an echo is written"),
+    ({"returns": {"/x": {"role": "measured", "of": "cl"}}}, "an echo is written"),
+    ({"returns": {"/x": {"role": "echo", "of": []}}}, "name one argument, or a list of distinct arguments"),
+    ({"returns": {"/x": {"role": "echo", "of": ["cl", "cl"]}}}, "a list of distinct arguments"),
+    ({"returns": {"/x": {"role": "echo", "of": "nope"}}}, "is an echo of nope, which this tool does not take"),
+    ({"returns": "navigation", "writes": ["db"], "algorithm_version": "1"}, "returns is \"navigation\" and the tool declares writes"),
+    ({"returns": "navigation", "outdir_only": True}, "returns is \"navigation\" and the tool has an output argument"),
+    ({"returns": {"/*": "measured", "/fit": "constant"}}, "returns /* and /fit can name one value with different roles (measured, constant)"),
+    ({"returns": {"/*/kT": "measured", "/fit/*": {"role": "echo", "of": "cl"}}}, "returns /*/kT and /fit/* can name one value"),
+    ({"returns": {"/*": {"role": "echo", "of": ["grid", "cl"]}, "/fit": {"role": "echo", "of": ["grid", "label"]}}},
+     "(echo:grid,cl, echo:grid,label)"),
+])
+def test_launch_refuses_a_returns_that_cannot_be_recorded(tmp_path, entry, said, _fresh_demo_modules):
+    entry = dict(entry)
+    # Every case but one runs on a tool without an output argument (SCHEMA's reducer folder set aside).
+    with_output = entry.pop("outdir_only", False)
+    props = {k: v for k, v in SCHEMA["properties"].items() if with_output or k != "outdir"}
+    root = _toolkit(tmp_path / "tk", props, ("grid",), **entry)
+    registry = ToolkitRegistry(root)
+    registry.load()
+    assert any(said in e for e in registry.manifest_errors), registry.manifest_errors
+    with pytest.raises(RuntimeError, match="input validator cannot check"):
+        check_toolkit_manifests(root)
+
+
+def test_returns_names_products_only_for_a_tool_with_an_output(tmp_path, _fresh_demo_modules):
+    root = _toolkit(tmp_path / "tk", {"cl": {"kind": "parameter", "default": 0.68}}, (),
+                    returns={"$stdout": "measured", "$products": "measured"})
+    registry = ToolkitRegistry(root)
+    registry.load()
+    assert any("no output argument" in e and "$products" in e for e in registry.manifest_errors)
+
+
+def test_a_call_through_the_registry_records_the_manifests_roles_and_defaults(tmp_path, _fresh_demo_modules):
+    """The production path from a manifest to a receipt: the registry reads ``returns`` and a
+    setting's ``default`` from the toolkit's manifest, the worker's provider hands both to the guard,
+    and the call's receipts record the roles and the defaulted names; the setting's default reaches
+    the tool and the call's record. A manifest whose ``returns`` cannot be recorded is listed for the
+    launch and refused at the call."""
+    props = {**SCHEMA["properties"], "mode": {"kind": "setting", "type": "string", "default": "fast"}}
+    returns = {"$stdout": "measured", "/received": {"role": "echo", "of": ["grid", "cl", "mode", "label"]}}
+    root = _toolkit(tmp_path / "tk", props, ("grid",), returns=returns)
+    registry = ToolkitRegistry(root)
+    store = ReceiptStore(tmp_path / "receipts")
+    tools = SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
+                                cwd=tmp_path / "analyst_worker_0", receipts=store, receipt_source="analyst_worker_0",
+                                opener=opener_for(tmp_path))
+    out = _run(tools, "research_toolkit.demo_utils.fit", {"grid": {"value": [2.0], "reason": "r"}, "label": "soft"})
+    assert not out.is_error, out.text
+    received = tools.sandbox.tool_calls[-1][2]
+    assert received["mode"] == "fast" and received["cl"] == 0.68
+    receipt = store.get("analyst_worker_0:r1")
+    assert receipt.returns == {"$stdout": "measured", "/received": "echo:grid,cl,mode,label"}
+    assert receipt.defaulted == ["cl", "mode"]
+    assert call_arguments(store, receipt.handle)["mode"] == "fast"
+    assert "[roles: $stdout measured · /received echo of grid, cl, mode, label]" in out.text
+
+    # The same tool with a returns the static check refuses: listed for the launch, refused at the call.
+    for name in [m for m in sys.modules if m.split(".")[0] == "demo_utils"]:
+        del sys.modules[name]
+    broken = _toolkit(tmp_path / "tk2", props, ("grid",), returns={"$stdout": "constant"})
+    registry = ToolkitRegistry(broken)
+    registry.load()
+    assert registry.manifest_errors
+    tools = SandboxToolProvider(registry, _FakeSandbox(tool_fn=_tool(tmp_path), commit=RECORDED_COMMIT),
+                                cwd=tmp_path / "analyst_worker_1", receipts=store, receipt_source="analyst_worker_1",
+                                opener=opener_for(tmp_path))
+    out = _run(tools, "research_toolkit.demo_utils.fit", {"grid": {"value": [2.0], "reason": "r"}})
+    assert out.is_error and "This tool cannot run" in out.text and "a text output is" in out.text
+    assert tools.sandbox.tool_calls == [] and store.receipts(source="analyst_worker_1") == []
+
+
+def test_a_setting_default_is_filled_and_recorded_like_a_parameters(tmp_path):
+    """``declared_defaults`` covers settings: a setting's manifest default is what the runtime passes
+    when the model leaves the setting out; a setting without one is left to the tool; an output's
+    default (a file name) is not an argument default."""
+    from auto_research.provenance.inputs import declared_defaults
+
+    schema = {"properties": {"cl": {"kind": "parameter", "default": 0.68}, "mode": {"kind": "setting", "default": "fast"},
+                             "label": {"kind": "setting"}, "log": {"kind": "output", "shape": "file", "default": "fit.log"},
+                             "p": {"kind": "path", "default": "x"}}}
+    assert declared_defaults(schema) == {"cl": 0.68, "mode": "fast"}

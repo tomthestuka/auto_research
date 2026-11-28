@@ -1675,7 +1675,7 @@ def _for_reader(item: Any, store: ReceiptStore | None) -> Any:
 
     def walk(value: Any) -> Any:
         if isinstance(value, str):
-            return render_values(value, store) if "{{" in value else value
+            return render_values(value, store)
         if isinstance(value, list):
             return [walk(v) for v in value]
         if isinstance(value, dict):

@@ -28,6 +28,15 @@ and ``algorithm_version`` (text the tool changes whenever its outputs change; pa
 identity), required with ``writes`` (:func:`spec_problems`). A tool names records, never a store's
 location: the retired kind ``store`` is refused with ``record`` as their replacement.
 
+A tool entry may declare ``returns`` (value boxes, row 3): what each value it returns is, as a
+mapping from a JSON pointer pattern into the returned value (a ``*`` segment matches any key or list
+index; a pattern covers the value it names and everything under it), or ``$stdout`` (its printed
+text) / ``$products`` (its declared products' text), to a role: ``"measured"``, ``"constant"`` or
+``{"role": "echo", "of": <argument> | [<argument>, …]}`` for a value, ``"measured"`` or ``"log"``
+for a text; or the string ``"navigation"`` for a tool whose whole output is a listing.
+:func:`returns_problems` checks its shape (launch, the CI pipeline and the call agree);
+:func:`flat_returns` is what every receipt the call mints records (``Receipt.returns``).
+
 :func:`check_arguments` judges the arguments as the model wrote them, before the runtime completes
 the call. :func:`tool_values` then turns the completed arguments into the plain values the tool
 receives: references resolved (``provenance.refs``, owner must be the caller), each typed
@@ -40,6 +49,7 @@ leaves the unit (CLAUDE.md §9.3.9). Standard library only.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -55,6 +65,7 @@ from auto_research.provenance.refs import (
     typed_parameter,
 )
 from auto_research.provenance.store import ReceiptStore
+from auto_research.schemas.artifacts import NAVIGATION
 
 #: The kinds an argument declares (the toolkit README's four, ``output`` 2026-11-04, ``record`` 2026-11-10).
 ARG_KINDS: tuple[str, ...] = ("data", "parameter", "path", "setting", "output", "record")
@@ -72,6 +83,17 @@ WRITES_KEY = "writes"
 #: ``writes``, so its package counts as a store package (the CI pipeline gives its tests a store).
 READS_KEY = "reads"
 ALGORITHM_VERSION_KEY = "algorithm_version"
+#: What each returned value is (value boxes): a mapping of pointer patterns and text outputs to
+#: roles, or :data:`NAVIGATION` for a listing (:func:`returns_problems`, :func:`flat_returns`).
+RETURNS_KEY = "returns"
+#: The two text outputs a ``returns`` mapping may name: the tool's printed text and its declared
+#: products' text (a figure carries no citable value).
+TEXT_OUTPUTS: tuple[str, ...] = ("$stdout", "$products")
+#: The roles of a returned value (beside an echo) and of a text output.
+VALUE_ROLES: tuple[str, ...] = ("measured", "constant")
+TEXT_ROLES: tuple[str, ...] = ("measured", "log")
+#: The role of a value that copies the call's arguments, or is computed from them alone.
+ECHO = "echo"
 
 #: Argument names that once received a store's location filled in by the runtime (the obs-db root,
 #: retired in step 0b): a tool names records instead (kind ``record``).
@@ -131,12 +153,17 @@ def declared_output_names(schema: Mapping[str, Any] | None) -> dict[str, str]:
             if shape != "folder" and output_name(properties[name].get("default"))}
 
 
+#: The kinds whose manifest ``default`` the runtime fills, runs with and records (a setting's since
+#: value boxes row 3: a default that shapes a result is on the receipt, as a parameter's is).
+DEFAULTED_KINDS: tuple[str, ...] = ("parameter", "setting")
+
+
 def declared_defaults(schema: Mapping[str, Any] | None) -> dict[str, Any]:
-    """``{argument: default}`` for every parameter that declares one: what the runtime passes when
-    the model leaves the argument out."""
+    """``{argument: default}`` for every parameter and setting that declares one: what the runtime
+    passes when the model leaves the argument out."""
     properties = (schema or {}).get("properties") or {}
     return {name: prop["default"] for name, prop in properties.items()
-            if isinstance(prop, Mapping) and prop.get("kind") == "parameter" and "default" in prop}
+            if isinstance(prop, Mapping) and prop.get("kind") in DEFAULTED_KINDS and "default" in prop}
 
 
 def declared_records(schema: Mapping[str, Any] | None) -> list[str]:
@@ -216,10 +243,131 @@ def record_pins(
     return pins
 
 
+def _pattern_segments(key: str) -> list[str] | None:
+    """The segments of a ``returns`` pointer pattern (``/a/*/b`` → ``["a", "*", "b"]``, ``~1`` read as
+    ``/`` and ``~0`` as ``~``), or ``None`` when it is not one: it starts with ``/``, names at least one
+    key, no segment is empty, and a ``~`` is followed by ``0`` or ``1`` (RFC 6901)."""
+    if not key.startswith("/"):
+        return None
+    raw = key[1:].split("/")
+    if any(not part or re.search(r"~(?![01])", part) for part in raw):
+        return None
+    return [part.replace("~1", "/").replace("~0", "~") for part in raw]
+
+
+def _role_text(role: Any, arguments: set[str]) -> tuple[str | None, str | None]:
+    """``(the role as a receipt records it, problem)`` for one returned value's role."""
+    if isinstance(role, str):
+        if role in VALUE_ROLES:
+            return role, None
+        return None, (f"is {_shown(role)}; a returned value is \"measured\", \"constant\" or "
+                      f'{{"role": "{ECHO}", "of": "<argument>"}}')
+    if not (isinstance(role, Mapping) and set(role) == {"role", "of"} and role.get("role") == ECHO):
+        return None, (f'is {_shown(role)}; an echo is written {{"role": "{ECHO}", "of": "<argument>"}} '
+                      'or with "of" a list of arguments')
+    of = role["of"]
+    names = [of] if isinstance(of, str) else of
+    if not (isinstance(names, list) and names and all(isinstance(n, str) and n for n in names)
+            and len(set(names)) == len(names)):
+        return None, f"is an echo of {_shown(of)}; name one argument, or a list of distinct arguments"
+    unknown = [n for n in names if n not in arguments]
+    if unknown:
+        listed = ", ".join(sorted(arguments)) or "none"
+        return None, (f"is an echo of {', '.join(unknown)}, which this tool does not take; its "
+                      f"arguments: {listed}")
+    return f"{ECHO}:" + ",".join(names), None
+
+
+def _argument_names(schema: Any) -> set[str]:
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    return {str(name) for name in properties} if isinstance(properties, Mapping) else set()
+
+
+def returns_problems(tool: str, returns: Any, schema: Any = None, writes: Any = None) -> list[str]:
+    """Why a tool's ``returns`` cannot be recorded (empty when it can, or when it declares none):
+    neither a non-empty mapping nor ``"navigation"``; a key that is neither ``$stdout``, ``$products``
+    nor a pointer pattern; an unknown role; an echo of an argument ``schema`` does not declare;
+    ``$products`` on a tool with no ``output`` argument; ``"navigation"`` beside ``writes``; two
+    patterns of equal depth that can name one value with different roles."""
+    if returns is None:
+        return []
+    if returns == NAVIGATION:
+        if writes:
+            return [f"{tool}: {RETURNS_KEY} is \"{NAVIGATION}\" and the tool declares {WRITES_KEY}; a tool "
+                    "that creates products in a store returns more than a listing: declare the role of "
+                    "each value it returns"]
+        if any(k == "output" for k in declared_kinds(schema if isinstance(schema, Mapping)
+                                                    and isinstance(schema.get("properties"), Mapping) else None).values()):
+            # A listing's product read by a later call would ground that call's result: navigation is
+            # no flag and does not pass to descendants, so a listing writes no products.
+            return [f"{tool}: {RETURNS_KEY} is \"{NAVIGATION}\" and the tool has an output argument; a "
+                    "listing writes no products: drop the output, or declare the role of each value it returns"]
+        return []
+    if not isinstance(returns, Mapping) or not returns:
+        return [f"{tool}: {RETURNS_KEY} is {_shown(returns)}; declare a mapping from each returned key "
+                '(a JSON pointer such as "/fit_stat", "$stdout", "$products") to its role, or '
+                f'"{NAVIGATION}" for a tool whose whole output is a listing']
+    arguments = _argument_names(schema)
+    outputs = [n for n, k in declared_kinds(schema if isinstance(schema, Mapping)
+                                            and isinstance(schema.get("properties"), Mapping) else None).items()
+               if k == "output"]
+    problems: list[str] = []
+    patterns: list[tuple[str, list[str], str]] = []
+    for key, role in returns.items():
+        where = f"{tool}: {RETURNS_KEY} {_shown(key)}"
+        if key in TEXT_OUTPUTS:
+            if role not in TEXT_ROLES:
+                problems.append(f"{where} is {_shown(role)}; a text output is \"measured\" or \"log\"")
+            elif key == "$products" and not outputs:
+                problems.append(f"{where}: the tool has no output argument, so it declares no products; "
+                                "leave $products out")
+            continue
+        segments = _pattern_segments(key) if isinstance(key, str) else None
+        if segments is None:
+            problems.append(f'{where} is not a JSON pointer: write "/<key>[/<key>…]" (a segment * matches '
+                            'any key or index; ~1 stands for / and ~0 for ~), or "$stdout" or "$products"')
+            continue
+        flat, problem = _role_text(role, arguments)
+        if problem is not None:
+            problems.append(f"{where} {problem}")
+            continue
+        patterns.append((key, segments, flat))
+    def same(x: str, y: str) -> bool:  # an echo of the same arguments in another order is one role
+        return x == y or (x.startswith(f"{ECHO}:") and y.startswith(f"{ECHO}:")
+                          and sorted(x[len(ECHO) + 1:].split(",")) == sorted(y[len(ECHO) + 1:].split(",")))
+
+    for i, (a, sa, ra) in enumerate(patterns):
+        for b, sb, rb in patterns[i + 1:]:
+            if not same(ra, rb) and len(sa) == len(sb) and all(x == y or "*" in (x, y) for x, y in zip(sa, sb)):
+                problems.append(f"{tool}: {RETURNS_KEY} {a} and {b} can name one value with different roles "
+                                f"({ra}, {rb}); give them one role, or replace the * pattern by the keys it "
+                                "should cover, each with its own role")
+    return problems
+
+
+def flat_returns(returns: Any) -> dict[str, str]:
+    """What a receipt records of a tool's ``returns`` (``Receipt.returns``), one that
+    :func:`returns_problems` accepts: each key → ``measured`` | ``constant`` | ``log`` |
+    ``echo:<argument>[,<argument>…]``; ``{"": "navigation"}`` for a listing; ``{}`` when the tool
+    declares none."""
+    if returns is None:
+        return {}
+    if returns == NAVIGATION:
+        return {"": NAVIGATION}
+    flat: dict[str, str] = {}
+    for key, role in returns.items():
+        if isinstance(role, Mapping):
+            of = role["of"]
+            role = f"{ECHO}:" + ",".join([of] if isinstance(of, str) else of)
+        flat[key] = role
+    return flat
+
+
 def spec_problems(tool: str, spec: Any) -> list[str]:
     """Why a tool's manifest entry cannot be validated: its ``args_schema``
     (:func:`manifest_problems`), a ``writes`` or ``reads`` that is not a list of distinct store names,
-    or an ``algorithm_version`` that is not text (required when the tool writes). Empty when it can."""
+    an ``algorithm_version`` that is not text (required when the tool writes), or a ``returns`` that
+    cannot be recorded (:func:`returns_problems`). Empty when it can."""
     if not isinstance(spec, Mapping):
         return manifest_problems(tool, None)
     problems = manifest_problems(tool, spec.get("args_schema"))
@@ -242,6 +390,7 @@ def spec_problems(tool: str, spec: Any) -> list[str]:
     elif version is None and writes:
         problems.append(f"{tool}: it declares {WRITES_KEY} and no {ALGORITHM_VERSION_KEY}; add one, "
                         "such as \"1\", and change it whenever the tool's outputs change")
+    problems += returns_problems(tool, spec.get(RETURNS_KEY), spec.get("args_schema"), writes)
     return problems
 
 
@@ -394,9 +543,11 @@ def tool_values(
 
 
 __all__ = [
-    "ALGORITHM_VERSION_KEY", "ARG_KINDS", "CurrentVersion", "NoSuchRecord", "OUTPUT_SHAPES", "OUTPUT_SHAPE_KEY", "REASON_KEY",
-    "RECORD_KEYS", "RETIRED_KINDS", "RecordPinError", "RefError", "ToolValues", "VALUE_KEY",
+    "ALGORITHM_VERSION_KEY", "ARG_KINDS", "CurrentVersion", "DEFAULTED_KINDS", "ECHO", "NoSuchRecord",
+    "OUTPUT_SHAPES", "OUTPUT_SHAPE_KEY", "REASON_KEY",
+    "RECORD_KEYS", "RETIRED_KINDS", "RETURNS_KEY", "RecordPinError", "RefError", "TEXT_OUTPUTS", "TEXT_ROLES",
+    "ToolValues", "VALUE_KEY", "VALUE_ROLES",
     "READS_KEY", "WRITES_KEY", "check_arguments", "declared_defaults", "declared_kinds", "declared_output_names",
-    "declared_outputs", "declared_records", "manifest_problems", "output_name", "record_pins", "record_value",
-    "spec_problems", "tool_values", "typed_parameter",
+    "declared_outputs", "declared_records", "flat_returns", "manifest_problems", "output_name", "record_pins",
+    "record_value", "returns_problems", "spec_problems", "tool_values", "typed_parameter",
 ]

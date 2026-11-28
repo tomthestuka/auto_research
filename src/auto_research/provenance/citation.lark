@@ -1,0 +1,59 @@
+// The citing syntax of a report's text: the formal spec of CLAUDE.md §7 "One citing syntax".
+// Version 1 (2026-11-28, row 0 of the value boxes plan). Read by auto_research.provenance.syntax,
+// which pins this version (GRAMMAR_VERSION); change the two together.
+//
+// A text is prose with citations inside {{ }}:
+//   {{handle}}                      a whole receipt
+//   {{handle#/json/pointer}}        a value a tool returned (RFC 6901 pointer; "#" alone: all of it)
+//   {{handle#/$args/<name>}}        a value the call was given (a pointer under /$args)
+//   {{handle "exact text"}}         an exact span of a text receipt
+//   {{handle "value" Table 2}}      a paper's value, with its place (the locator)
+// A handle is <source>:<kind letter><n> (schemas.artifacts.HANDLE_PATTERN), or self:<kind><n> in a
+// quote or a whole cite. Whitespace (newlines included) may stand after "{{" and before "}}"; at
+// least one space stands between a handle and its quote. A quote and a locator stay on one line.
+//
+// Every character of a text reads as something: no input is refused by the lexer at the top level.
+// What a writer may not leave in a text is a token class of its own, which the checks refuse:
+//   RESERVED  ⟦ and ⟧, the delimiters the runtime draws around a value it shows a reader;
+//   CLOSE     "}}" closing no citation;
+//   an OPEN that starts no valid citation (the parser's syntax error; the reader resumes right
+//   after it, so every problem of a text is found in one pass);
+//   MARKUP    a bracketed handle outside every citation: "[h#/k]", a value's source as the runtime
+//             shows it, or "[… h …]", the retired bracket citation. It is read by the second start
+//             rule, `outside`, over the text with each citation replaced by spaces.
+
+start: _item*
+
+_item: TEXT | LBRACE | RBRACE | RESERVED | CLOSE | cite
+
+cite: OPEN _WS? HANDLE POINTER _WS? CLOSE        -> value
+    | OPEN _WS? HANDLE _WS QUOTE LOCATOR? CLOSE   -> quote
+    | OPEN _WS? HANDLE _WS? CLOSE                 -> whole
+
+outside: (PLAIN | LBRACKET | MARKUP_VALUE | MARKUP_CITE)*
+
+// ── inside a citation ───────────────────────────────────────────────────────────────────────────
+HANDLE: /[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*/
+// "#", then a pointer of "/"-led keys (spaces allowed), up to the closing "}}" (trailing spaces
+// are not the pointer's).
+POINTER: /#(?:\/[^{}\n⟦⟧]*?)?(?=\s*\}\})/
+// A quote holds no value citation: one written inside a quote is read as itself (a value
+// reference is always a reference). The locator likewise.
+QUOTE: /"(?:(?!\{\{\s*[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#(?:\/[^{}\n]*?)?\s*\}\})[^"\n⟦⟧])+"/
+LOCATOR: /(?:(?!\{\{\s*[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#(?:\/[^{}\n]*?)?\s*\}\})[^}\n⟦⟧])+/
+_WS: /\s+/
+
+// ── between citations ───────────────────────────────────────────────────────────────────────────
+// A run of braces opens a citation at its last two ("{{{h}}" is "{" then "{{h}}").
+OPEN.2: /\{*\{\{/
+CLOSE.2: "}}"
+RESERVED: /[⟦⟧]/
+TEXT: /[^{}⟦⟧]+/
+LBRACE: "{"
+RBRACE: "}"
+
+// ── outside every citation (the `outside` rule) ───────────────────────────────────────────────
+MARKUP_VALUE.3: /\[[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#[^\]\n]*\]/
+MARKUP_CITE.2: /\[[^\]\n]*?(?<![\w:])[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*(?![\w])[^\]\n]*\]/
+PLAIN: /[^\[]+/
+LBRACKET: "["

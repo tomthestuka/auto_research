@@ -42,6 +42,16 @@ Handle = Annotated[str, Field(pattern=rf"^{HANDLE_PATTERN}$")]
 #: store's own checksum or with the receipt that wrote them), or the toolkit commit a toolkit tool ran at.
 ReceiptFlag = Literal["failed", "synthetic", "undeclared_write", "unverified"]
 
+#: The role a toolkit tool's manifest gives its whole output when it is a listing (``returns:
+#: "navigation"``), recorded on its receipts as ``{"": NAVIGATION}``: a place to look, never evidence
+#: (``provenance.store.is_evidence``).
+NAVIGATION = "navigation"
+
+#: One recorded role (``Receipt.returns``): ``measured``, ``constant``, ``log`` (a text output),
+#: ``echo:<argument>[,<argument>…]`` (a copy of the call's arguments, or computed from them alone),
+#: or ``navigation`` under the key ``""``.
+ReturnRole = Annotated[str, Field(pattern=r"^(measured|constant|log|navigation|echo:[^,]+(,[^,]+)*)$")]
+
 
 class StoreObject(MessageModel):
     """One object version in a store, as the runtime recorded it from the store's own records
@@ -169,6 +179,19 @@ class Receipt(MessageModel):
         default=None,
         description="The JSON blob of the keys a toolkit tool returned beside its stdout, stored by the "
         "runtime; what a `$ref` argument resolves against (provenance.refs).",
+    )
+    returns: dict[str, ReturnRole] = Field(
+        default_factory=dict,
+        description="The roles the producing toolkit tool's manifest declares for what it returns, at the "
+        "commit it ran at, flattened (`provenance.inputs.flat_returns`): a JSON pointer pattern (a `*` "
+        "segment matches any key or index), `$stdout` or `$products` -> its role; `{\"\": \"navigation\"}` "
+        "for a tool whose whole output is a listing. Every receipt the call mints carries it. Empty: none "
+        "declared (a receipt minted before 2026-11-28, a harness call, a tool that declares none).",
+    )
+    defaulted: list[str] = Field(
+        default_factory=list,
+        description="The arguments the manifest's declared default filled because the caller left them "
+        "out (the call's `defaults` context minus the arguments the model wrote). Empty before 2026-11-28.",
     )
 
     @model_validator(mode="after")

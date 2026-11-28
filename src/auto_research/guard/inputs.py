@@ -74,7 +74,9 @@ class ToolEntry:
     ``producer``: the receipt producer (a toolkit key ``<toolkit>.<package>.<tool>``, or
     ``mcp.<server>.<tool>``); ``known``: the backend has the tool; ``mcp``: an MCP server's tool (the
     builtin shell and listing), which has no manifest; ``schema`` / ``module`` / ``fn`` / ``writes``:
-    a toolkit tool's manifest entry."""
+    a toolkit tool's manifest entry; ``returns``: its manifest's ``returns`` as written (a mapping of
+    roles, ``"navigation"``, or ``None`` when it declares none), recorded on its receipts
+    (``provenance.inputs.flat_returns``)."""
 
     producer: str
     known: bool = True
@@ -83,6 +85,7 @@ class ToolEntry:
     module: str | None = None
     fn: str | None = None
     writes: tuple[str, ...] = ()
+    returns: Any = None
 
     @property
     def toolkit(self) -> bool:
@@ -113,8 +116,8 @@ async def call_context(
     - ``records``: each ``record`` argument of ``arguments`` (the model's) holding a record without a
       version, pinned to the version its store holds now (``scope.record_versions``,
       ``provenance.inputs.record_pins``); a record that cannot be pinned refuses the call;
-    - ``defaults``: the defaults the tool's manifest declares for its parameters, passed when the
-      model leaves one out, so the call records the value the tool ran with;
+    - ``defaults``: the defaults the tool's manifest declares for its parameters and settings,
+      passed when the model leaves one out, so the call records the value the tool ran with;
     - ``module`` / ``fn``: where a toolkit tool's code is (its manifest entry);
     - ``figure_args``: figure outputs (any toolkit tool following the ``FIGURE_PATH_ARGS`` convention)
       are placed in the call's own folder ``products_dir``; an unnamed figure is called ``<fn>``;
@@ -225,11 +228,17 @@ def validated(
 ) -> tuple[dict[str, Any], list[str], str | None]:
     """The input validator for one toolkit call: ``(the values the tool receives, parent handles,
     refusal text or None)``. ``arguments`` are the model's, ``completed`` the call's arguments after
-    the runtime filled paths and defaults. Each argument, as the model wrote it, arrives the way its
-    kind allows; then references become the values the unit's own receipts hold (the call's
+    the runtime filled paths and defaults. A tool whose ``returns`` cannot be recorded does not run
+    (as one whose argument kinds cannot be checked). Each argument, as the model wrote it, arrives the
+    way its kind allows; then references become the values the unit's own receipts hold (the call's
     parents) and each typed parameter's reason is set aside."""
-    from auto_research.provenance.inputs import RefError, check_arguments, tool_values
+    from auto_research.provenance.inputs import RefError, check_arguments, returns_problems, tool_values
 
+    unrecorded = returns_problems(entry.producer, entry.returns, entry.schema, list(entry.writes))
+    if unrecorded:
+        return dict(completed), [], (
+            "This tool cannot run: its manifest does not say what each returned value is ("
+            + "; ".join(unrecorded) + "). Raise it as a toolkit defect in a tool_request brief.")
     problem = check_arguments(entry.producer, arguments, entry.schema, runtime=RUNTIME_ARGUMENTS)
     if problem is not None:
         return dict(completed), [], problem

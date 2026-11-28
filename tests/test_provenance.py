@@ -181,6 +181,14 @@ def test_exemptions_figures_years_and_source_names(store):
     assert res.problems == []
 
 
+def test_source_designations_pass_with_any_sign_and_ranges_stay_refused(store):
+    """En dash (U+2013) designations are exempt like hyphen and U+2212 ones; an en-dash range is not."""
+    for name in ("Swift J1727.8–1613", "4U 1630–47", "GX 339–4", "4U 1630-47", "4U 1630−47", "GX 339-4"):
+        assert check_bindings(f"We observed {name}.", store).problems == [], name
+    for prose in ("The 2–8 keV band.", "PD 2–8 was used.", "between 3–5 sources"):
+        assert check_bindings(prose, store).problems, prose
+
+
 def test_exempt_spans_from_a_markup_caller(store):
     prose = "$\\chi^2$ is small"
     assert check_bindings(prose, store).problems
@@ -846,3 +854,77 @@ def test_scope_is_read_only_when_a_number_needs_a_citation(store, monkeypatch):
     scope = [_result(store, f"v {i}.5").handle for i in range(5)]
     assert check_bindings("No number here.", store, scope=scope).problems == []
     assert seen == []
+
+
+# -- roles on receipts (value boxes, row 3) ------------------------------------------------------
+
+
+def _listing_call(tmp_path, arguments=None, returns="navigation"):
+    """A toolkit call through the production guard (``guard_toolkit_call``) of a tool whose manifest
+    declares its whole output a listing; its store, and the guard's answer."""
+    import asyncio
+
+    from auto_research.guard.inputs import Scope
+    from auto_research.guard.receipts import guard_toolkit_call
+    from tests.test_guard_tool_wrapper import UNIT, _Backend
+
+    cwd = tmp_path / UNIT
+    cwd.mkdir(parents=True, exist_ok=True)
+    store = ReceiptStore(tmp_path / "receipts")
+    from tests.test_guard_tool_wrapper import _NO_OUTPUT
+
+    backend = _Backend(returns=returns, manifest=_NO_OUTPUT)  # a listing writes no products
+    out = asyncio.run(guard_toolkit_call(backend, "make", arguments or {},
+                                         Scope(store=store, source=UNIT, cwd=cwd)))
+    return store, backend, out
+
+
+def test_a_listing_tools_result_is_navigation_refused_by_its_name_when_cited(tmp_path):
+    """A result of a tool declaring ``returns: "navigation"`` is no evidence (``is_evidence``): cited
+    as a value or a quote it is refused as "a listing a tool returned"; passed to a later call by
+    ``$ref`` it is refused the same way and the call never runs. The same call of a tool declaring
+    roles grounds the value."""
+    from auto_research.provenance.store import is_evidence
+
+    store, backend, out = _listing_call(tmp_path)
+    assert not out.is_error, out.text
+    (result,) = store.receipts(kind="result")
+    assert not is_evidence(result)
+    for text in (f"Ratio {{{{{result.handle}#/ratios/0}}}}.", f'It printed {{{{{result.handle} "made"}}}}.'):
+        problems = check_bindings(text, store, own_source=result.source).problems
+        assert any(f"cites {result.handle}, a listing a tool returned" in p for p in problems), problems
+
+    import asyncio
+
+    from auto_research.guard.inputs import Scope
+    from auto_research.guard.receipts import guard_toolkit_call
+
+    again = asyncio.run(guard_toolkit_call(backend, "make", {"ratios": {"$ref": f"{result.handle}#/ratios"}},
+                                           Scope(store=store, source=result.source, cwd=tmp_path / result.source)))
+    assert again.is_error and f"{result.handle} is a listing a tool returned, a place to look" in again.text
+    assert len(backend.calls) == 1
+
+    measured, _, _ = _listing_call(tmp_path / "roles", returns={"$stdout": "measured", "/ratios": "measured"})
+    (grounded,) = measured.receipts(kind="result")
+    assert is_evidence(grounded)
+    assert check_bindings(f"Ratio {{{{{grounded.handle}#/ratios/0}}}}.", measured, own_source=grounded.source).problems == []
+
+
+def test_a_receipt_minted_before_roles_loads_with_none_declared(tmp_path):
+    """A receipts line written before ``returns``/``defaulted`` existed replays: no roles declared,
+    nothing defaulted, still evidence, and a citation of it checks as before (tmp_value_boxes §2.7:
+    read by value)."""
+    from auto_research.provenance.store import is_evidence
+
+    root = tmp_path / "receipts"
+    old = _result(ReceiptStore(root), "PD 2.5 per cent")
+    lines = (root / "receipts.jsonl").read_text(encoding="utf-8").splitlines()
+    rows = [json.loads(line) for line in lines]
+    for row in rows:
+        row.pop("returns"), row.pop("defaulted")
+    (root / "receipts.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    replayed = ReceiptStore(root).get(old.handle)
+    assert (replayed.returns, replayed.defaulted) == ({}, [])
+    assert is_evidence(replayed)
+    assert check_bindings(f'{{{{{old.handle} "PD 2.5"}}}} per cent.', ReceiptStore(root)).problems == []

@@ -28,7 +28,7 @@ BINDING_CLAUSES = (
     "unresolved", "flagged_reference", "flagged_quote", "unreadable_reference",
     "attribution_without_locator", "locator_not_a_place", "locator_on_result", "bare_quote",
     "quoted_copy", "quote_without_text",
-    "misquoted_span", "leftover_markup", "ungrounded_number",
+    "misquoted_span", "leftover_markup", "reserved_delimiter", "ungrounded_number",
 )
 
 _NO_RESULTS = (
@@ -77,6 +77,8 @@ TRIGGERS: dict[str, tuple[dict | None, str]] = {
         "holds more than a place"),
     "leftover_markup": (_report(claims=[("The lag is {{lib:p1 12.5 ± 3.1 Table 2}} days.", ["lib:p1"])]),
                         "markup the check reads as nothing"),
+    "reserved_delimiter": (_report(claims=[('The lag is ⟦{{lib:p1 "12.5 ± 3.1 days" Table 2}}⟧.', ["lib:p1"])]),
+                           "⟦ is drawn by the runtime"),
     "ungrounded_number": (_report(claims=[("The paper reports a lag of 99.9 days {{lib:p1}}.", ["lib:p1"])]),
                           "types numbers outside a citation"),
 }

@@ -190,15 +190,15 @@ assert tuple(k for k in CompactionSections.model_fields if k != "analysis") == (
 def _number_problems(text: str) -> list[str]:
     """Each number in ``text`` outside a citation (the rule every report follows), with the words
     around it, so a retry can find each one."""
-    from auto_research.provenance.bindings import parse_bindings, ungrounded_numbers
+    from auto_research.provenance.bindings import typed_numbers
+    from auto_research.provenance.syntax import parse
 
-    spans = [(b.start, b.end) for b in parse_bindings(text)]
     # A figure's catalog label (`[self:1]`, `[analyst_worker_1:2]`) names a figure, as a handle does.
-    spans += [m.span() for m in _FIGURE_LABEL.finditer(text)]
+    spans = [m.span() for m in _FIGURE_LABEL.finditer(text)]
     out = []
-    for m in ungrounded_numbers(text, {}, masked=spans):
-        around = " ".join(text[max(0, m.start() - 30):m.end() + 20].split())
-        out.append(f"{m.group()} (in \"…{around}…\")")
+    for n in typed_numbers(parse(text), spans):
+        around = " ".join(text[max(0, n.start - 30):n.end + 20].split())
+        out.append(f"{n.text} (in \"…{around}…\")")
     return out
 
 
@@ -218,22 +218,22 @@ def _known(role: Any, handle: str) -> bool:
 def mark_text(role: Any, text: str) -> tuple[str, list[str]]:
     """``text`` with every citation of an unknown handle marked in place, and the notes: each
     unknown handle, and each number written outside a citation (left as written)."""
-    from auto_research.provenance.bindings import parse_bindings
+    from auto_research.provenance.syntax import parse, print_text
 
     notes: list[str] = []
-    out, last = [], 0
-    for b in parse_bindings(text):
-        out.append(text[last:b.end])
-        if not _known(role, b.handle):
-            out.append(UNKNOWN_HANDLE_MARK)
-            notes.append(f"{b.handle} names no receipt of this run (marked in place)")
-        last = b.end
-    out.append(text[last:])
+
+    def marked(cite) -> str | None:  # the record's printer: each citation as written, then its mark
+        if _known(role, cite.handle):
+            return None
+        notes.append(f"{cite.handle} names no receipt of this run (marked in place)")
+        return text[cite.start:cite.end] + UNKNOWN_HANDLE_MARK
+
+    printed = print_text(parse(text), marked, lambda written: written)
     numbers = _number_problems(text)
     if numbers:
         notes.append("numbers written outside a citation (left as written): "
                      + "; ".join(dict.fromkeys(numbers)))
-    return "".join(out), notes
+    return printed, notes
 
 
 def check_sections(role: Any, sections: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:

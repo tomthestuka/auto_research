@@ -48,7 +48,8 @@ BRIEF_CLAUSES = ("brief_handle",)
 BINDING_CLAUSES = (
     "unresolved", "flagged_reference", "flagged_quote", "unreadable_reference",
     "attribution_without_locator", "locator_not_a_place", "locator_on_result", "bare_quote",
-    "quoted_copy", "quote_without_text", "misquoted_span", "leftover_markup", "ungrounded_number",
+    "quoted_copy", "quote_without_text", "misquoted_span", "leftover_markup", "reserved_delimiter",
+    "ungrounded_number",
 )
 
 
@@ -180,6 +181,7 @@ def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
         "misquoted_span": (_finding(f'{{{{{h["printed"]} "PD = 4.2 +/- 0.2 %"}}}}.'), {}, "is not in"),
         "leftover_markup": (_finding(f"PD {{{{{h['returned']} / pd_pct}}}} %."), {},
                             "markup the check reads as nothing"),
+        "reserved_delimiter": (_finding(f"PD ⟦{{{{{h['returned']}#/pd_pct}}}}⟧ %."), {}, "⟦ is drawn by the runtime"),
         "ungrounded_number": (_finding("The combined PD is 3.7 +/- 0.14 %."), {}, "types numbers outside a citation"),
     }
 

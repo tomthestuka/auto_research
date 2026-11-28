@@ -156,6 +156,14 @@ def test_every_number_opens_the_chain_that_produced_it(tmp_path, run):
     assert "← the number is here" in chain
 
 
+def test_an_en_dash_source_designation_renders_while_an_en_dash_range_is_refused(tmp_path, run):
+    store, ledger, _, _ = run
+    problems, render = _render(tmp_path, store, ledger, _report(title="Polarisation of Swift J1727.8–1613 and 4U 1630–47"))
+    assert problems == [] and render.html_errors == []
+    problems, _ = _render(tmp_path, store, ledger, _report(title="Polarisation in the 2–8 keV band"))
+    assert any("uncited" in p or "number" in p for p in problems), problems
+
+
 def test_a_numbered_list_keeps_its_page(tmp_path, run):
     store, ledger, _, _ = run
     problems, render = _render(tmp_path, store, ledger, _report(sections=[ReviewerSection(

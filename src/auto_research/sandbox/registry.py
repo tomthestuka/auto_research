@@ -12,6 +12,9 @@ where ToolSpec is a TypedDict with keys:
   writes      – optional: the stores the tool creates products in (list of store names)
   algorithm_version – the version of the tool's algorithm, part of a product's identity (str);
                 required with ``writes`` (``provenance.inputs.spec_problems``)
+  returns     – optional: what each returned value is, a mapping from a JSON pointer pattern,
+                ``$stdout`` or ``$products`` to its role, or ``"navigation"`` for a listing
+                (``provenance.inputs.returns_problems``); recorded on every receipt the call mints
 
 The registry reads each manifest **statically**: ``<package>/skills/__init__.py`` is parsed and its
 one ``TOOL_MANIFEST = {...}`` dict literal evaluated as data (:func:`manifest_literal`; the gate's
@@ -45,6 +48,7 @@ class ToolSpec(TypedDict):
     args_schema: dict
     writes: NotRequired[list[str]]
     algorithm_version: NotRequired[str]
+    returns: NotRequired[dict | str]
 
 
 # Sandbox per-tool-call timeout. A tool's call is SIGTERM-killed by the sandbox at this many
@@ -391,6 +395,11 @@ class ToolkitRegistry:
         version = self.spec(tool_name).get("algorithm_version")
         return version if isinstance(version, str) else None
 
+    def returns(self, tool_name: str) -> dict | str | None:
+        """What ``tool_name``'s manifest declares each returned value is (its ``returns``: a mapping of
+        pointer patterns and text outputs to roles, or ``"navigation"``); ``None`` when it declares none."""
+        return self.spec(tool_name).get("returns")
+
     def _load_tool_config(self, root: Path, pkg: str, tool_names: list[str]) -> None:
         """Read ``<root>/<pkg>/tool_config.yaml`` (optional) for per-tool sandbox call-timeout ceilings.
 
@@ -568,8 +577,8 @@ def check_toolkit_manifests(root: Path | None = None) -> None:
     if registry.manifest_errors:
         raise RuntimeError(
             "toolkit manifest entries the input validator cannot check: " + "; ".join(registry.manifest_errors)
-            + f". Declare each argument's kind (and each optional parameter's default), and each "
-            f"writing tool's writes and algorithm_version, in {where}."
+            + f". Declare each argument's kind (and each optional parameter's default), each "
+            f"writing tool's writes and algorithm_version, and each tool's returns as roles, in {where}."
         )
     names: dict[str, list[str]] = {}
     for tool in registry.list_tools():

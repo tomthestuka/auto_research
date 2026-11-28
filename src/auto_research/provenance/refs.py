@@ -27,6 +27,7 @@ from auto_research.provenance.store import (
     NOT_EVIDENCE_NAMES,
     ReceiptStore,
     is_evidence,
+    not_evidence_name,
 )
 from auto_research.schemas.artifacts import HANDLE_PATTERN
 
@@ -272,7 +273,7 @@ def resolve_one(store: ReceiptStore, text: str, usable: Callable[[str], bool]) -
             "reproduce the value with a tool run of yours, then pass your result by reference."
         )
     if not passable(store, handle):
-        what = NOT_EVIDENCE_NAMES.get(receipt.produced_by, f"a {receipt.kind} receipt")
+        what = not_evidence_name(receipt, f"a {receipt.kind} receipt")
         raise RefError(
             f"{handle} is {what}, a place to look: pass the result of a toolkit tool, or run the "
             "tool that produces these values and pass its result."

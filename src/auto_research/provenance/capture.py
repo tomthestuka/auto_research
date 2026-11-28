@@ -84,9 +84,13 @@ class CallReceipts:
     #: differ from what its in-run writer recorded): what is stamped on its products in the store's
     #: catalog. The receipt's ``flags`` add what it carried from its inputs and parents.
     own_flags: frozenset[str] = frozenset()
+    #: The roles recorded for a toolkit call (``Receipt.returns``; ``{}``: none declared), shown on a
+    #: line of its own under the header; ``None`` for a call with no manifest (no line).
+    roles: dict[str, str] | None = None
 
     def header(self) -> str:
-        """The line the model sees first, naming what it can cite from this call."""
+        """The line the model sees first, naming what it can cite from this call, and for a toolkit
+        call a second line naming the roles its manifest declares (:func:`roles_line`)."""
         parts = [f"[receipt {self.result.handle}]"]
         if self.result.parents:
             parts[0] += " ← " + ", ".join(self.result.parents)
@@ -95,7 +99,23 @@ class CallReceipts:
             # One line, whatever the tool put in a caption or a file name: a newline there would
             # forge a runtime line below the header.
             parts.append(f"[{product.handle}] {' '.join(str(label or '').split())}")
-        return " · ".join(parts)
+        line = " · ".join(parts)
+        return line if self.roles is None else f"{line}\n{roles_line(self.roles)}"
+
+
+def roles_line(roles: Mapping[str, str]) -> str:
+    """The line naming a toolkit call's recorded roles (``Receipt.returns``):
+    ``[roles: /fit_stat measured · /obsid echo of obsid · $products log]``, ``[roles: navigation]``
+    for a listing, ``[roles: none declared]``."""
+    if not roles:
+        return "[roles: none declared]"
+
+    def said(role: str) -> str:
+        return f"echo of {', '.join(role.split(':', 1)[1].split(','))}" if role.startswith("echo:") else role
+
+    # One line, whatever a manifest key holds (a newline would forge a runtime line).
+    return "[roles: " + " · ".join(" ".join(f"{key} {said(role)}".split()) if key else said(role)
+                                   for key, role in roles.items()) + "]"
 
 
 def call_started_ns():
@@ -206,6 +226,8 @@ def receipt_call(
     carried: Iterable[str] = (),
     commit: Any = ...,
     opener: Any | None = None,
+    returns: Mapping[str, str] | None = None,
+    defaulted: Sequence[str] = (),
 ) -> CallReceipts:
     """Mint the call's result receipt and one receipt per figure and declared product.
 
@@ -242,6 +264,11 @@ def receipt_call(
     HEAD now (:func:`toolkit_commit`). A toolkit tool's receipts record its toolkit
     (``Receipt.toolkit``, ``toolkit_contract.owner``); one whose commit is unknown on a call that did
     not fail is marked ``unverified``, so neither it nor a descendant grounds a number.
+
+    ``returns``: the roles the tool's manifest declares (``provenance.inputs.flat_returns``), recorded
+    on every receipt the call mints (``Receipt.returns``) and named on the header's second line;
+    ``None`` for a call with no manifest (recorded empty, no line). ``defaulted``: the arguments the
+    manifest's default filled (``Receipt.defaulted``), on every receipt the call mints.
     """
     reachable = reachable or _reachable(opener)
     state = state or CallInputs(started_ns=call_started_ns())
@@ -275,6 +302,7 @@ def receipt_call(
         args=dict(args), inputs=[*state.inputs, *linked], failed=failed, env=env, env_default=env_default,
         parents=list(parents), flags=sorted(marks),
         **({"env_untested": True} if env_untested else {}),
+        returns=dict(returns or {}), defaulted=list(defaulted),
     )
     extra = dict(fields or {})
     if returned:
@@ -288,7 +316,8 @@ def receipt_call(
     if writes:
         extra["writes"] = list(writes)
     result = store.mint(kind=kind, data=text, **common, **extra)
-    out = CallReceipts(result=result, notes=link_notes, own_flags=frozenset(own))
+    out = CallReceipts(result=result, notes=link_notes, own_flags=frozenset(own),
+                       roles=None if returns is None else dict(returns))
 
     # One decision for both kinds, shared with the gate's return check (`admit_artifacts`).
     def joined(path: Path) -> Path:

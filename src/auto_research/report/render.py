@@ -3,8 +3,8 @@
 The reviewer writes plain text; this module is the only author of LaTeX (human 2026-09-24). That
 split is what lets the quote check run on the very text the model wrote: a model that wrote LaTeX
 would write ``\\%`` and ``$\\pm$`` where the receipt says ``%`` and ``±``, and the check would compare
-different characters. Here every quote is substituted by :func:`render_bindings` and escaped by one
-fixed map, so the typeset number is the receipt's number.
+different characters. Here every quote is printed from the parsed text (``provenance.syntax``) and
+escaped by one fixed map, so the typeset number is the receipt's number.
 
 What the renderer decides, and the model cannot:
 
@@ -57,9 +57,6 @@ _SPECIALS = {
     "^": r"\textasciicircum{}", "_": r"\_", "%": r"\%", "~": r"\textasciitilde{}",
 }
 _SPECIALS_RE = re.compile("|".join(re.escape(c) for c in _SPECIALS))
-# A placeholder the escape map leaves alone: NUL never occurs in model text that reached here.
-_SLOT = "\x00{}\x00"
-_SLOT_RE = re.compile("\x00(\\d+)\x00")
 _MISSING_GLYPH = re.compile(r"Missing character: There is no (.+?) \((U\+[0-9A-Fa-f]+)\) in font")
 
 
@@ -103,15 +100,15 @@ class _Context:
 
 
 def _inline(text: str, ctx: _Context) -> str:
-    """One run of prose → LaTeX: bindings rendered, everything else escaped."""
-    rendered: list[str] = []
+    """One run of prose → LaTeX (the LaTeX view's printer, from the parsed text only): bindings
+    rendered, every other character escaped."""
+    from auto_research.provenance.bindings import bind_cite
+    from auto_research.provenance.syntax import parse, print_text
 
-    def slot(latex: str) -> str:
-        rendered.append(latex)
-        return _SLOT.format(len(rendered) - 1)
-
-    marked = text
-    for binding in reversed(parse_bindings(text, own_source=ctx.own_source)):
+    doc = parse(text)
+    printed: dict[int, str] = {}
+    for cite in reversed(doc.cites):  # last first: the order the cited list was always noted in
+        binding = bind_cite(cite, ctx.own_source)
         ctx.note(binding.handle)
         if binding.pointer is not None:
             latex = _value_latex(binding, ctx)
@@ -123,8 +120,8 @@ def _inline(text: str, ctx: _Context) -> str:
             latex = f"{latex_escape(binding.quote)}~{ctx.cite(binding.handle)}"
         else:
             latex = latex_escape(binding.quote)
-        marked = marked[: binding.start] + slot(latex) + marked[binding.end :]
-    return _SLOT_RE.sub(lambda m: rendered[int(m.group(1))], latex_escape(marked))
+        printed[cite.start] = latex
+    return print_text(doc, lambda cite: printed[cite.start], latex_escape)
 
 
 def _value_latex(binding, ctx: _Context) -> str:
@@ -269,9 +266,9 @@ def check_table(
 def _unbalanced(cell: str) -> bool:
     """A cell holding part of a quote binding: once its whole bindings are taken out (a quote may
     itself hold braces, a dict a tool printed), a ``{{`` or ``}}`` is left over."""
-    from auto_research.provenance.bindings import CITE_RE, QUOTE_RE, VALUE_RE
+    from auto_research.provenance.syntax import parse, print_text
 
-    rest = CITE_RE.sub("", QUOTE_RE.sub("", VALUE_RE.sub("", cell)))
+    rest = print_text(parse(cell), lambda cite: "", lambda text: text)
     return bool(re.search(r"\{\{\s*[\w-]+:[a-z]\d", rest)) or '"}}' in rest
 
 

@@ -29,14 +29,16 @@ from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 
-from auto_research.provenance import ReceiptLookup, parse_bindings
+from auto_research.provenance import ReceiptLookup
 from auto_research.provenance.bindings import (
     ATTRIBUTION_KINDS,
     NumberSource,
+    bind_cite,
     _Resolved,
     display_value,
     referenced_value,
 )
+from auto_research.provenance.syntax import parse, print_text
 from auto_research.provenance.calls import LedgerCall, calls_by_receipt, ledger_calls
 from auto_research.provenance.store import NOT_EVIDENCE_NAMES, is_evidence
 from auto_research.report.figures import stage_figure_receipts
@@ -486,8 +488,7 @@ class _Prose:
         """The buttons in one field, as ``(start, end, html)`` over the exact text the grounding
         check scanned (``numbers`` is keyed by it)."""
         segments: list[tuple[int, int, str]] = []
-        bindings = parse_bindings(text, own_source=self.own_source)
-        cited_here = {b.handle for b in bindings}
+        bindings = [bind_cite(cite, self.own_source) for cite in parse(text).cites]
         for binding in bindings:
             self.note(binding.handle)
             pid = self.chains.want(binding.handle)
@@ -599,16 +600,11 @@ def _number_html(shown: str, value: object) -> str:
 
 
 def _render_range(text: str, segments: Sequence[tuple[int, int, str]], start: int, end: int) -> str:
-    """``text[start:end]`` escaped, with the segments that begin inside it rendered."""
-    out, at = [], start
-    for seg_start, seg_end, html in segments:
-        if seg_start < at or seg_start >= end:
-            continue
-        out.append(escape(text[at:seg_start]))
-        out.append(html)
-        at = min(seg_end, end) if seg_end <= end else end
-    out.append(escape(text[at:end]))
-    return "".join(out)
+    """``text[start:end]`` as HTML (the page view's printer, from the parsed text only): each
+    citation that begins inside the range as its segment's HTML (its source when it has none),
+    every other character escaped."""
+    html = {seg_start: rendered for seg_start, _, rendered in segments}
+    return print_text(parse(text), lambda cite: html.get(cite.start), escape, start, end)
 
 
 def _table_html(table, number: int, prose: _Prose) -> tuple[str, list[str]]:

@@ -9,8 +9,9 @@ published file a receipt, so the report is an artifact like any other (human 202
 The reviewer writes plain text with receipt bindings and never writes LaTeX; this module is the
 only author of LaTeX (human 2026-09-24). That split is what lets the quote check run on the very
 text the model wrote.
-- `render.py` — `render_report` substitutes each quote through `provenance.render_bindings`,
-  escapes LaTeX's specials with one fixed map, and writes `report.tex` for **lualatex** (DejaVu
+- `render.py` — `render_report` prints each run of prose from its parsed tree (`provenance.syntax`:
+  `_inline` renders each citation, `syntax.print_text` escapes every other character with LaTeX's
+  one fixed map; the page's `_render_range` is the same printer with HTML escaping), and writes `report.tex` for **lualatex** (DejaVu
   Serif plus luaotfload fallbacks, so χ², ± and ≲ typeset as written). Figures are copied into
   `figures/<sha12><ext>` after re-hashing against their receipt ([D4]+[D5]); a tool-computed table
   is typeset from its receipt's stored bytes; references come from the cited paper/web receipts'
@@ -182,3 +183,7 @@ Compacted 2026-10-19 (every entry); detail in git history.
   given to call h: in the LaTeX the value, then "(given to call [ref])" (`render._value_latex`); on the
   page its popover opens "Given to call [h]: argument …" and says it describes the call and no result
   rests on it (`html._value_pop`).
+- 2026-11-28 — Report-text parser (value boxes row 0): `render._inline`, `render._unbalanced` and
+  `html._Prose.segments`/`_render_range` read the parsed tree (`provenance.syntax.parse`), each view
+  printing through `syntax.print_text` with its own escape; the citation regexes and the NUL slot
+  markers are gone. Output byte-identical on the suites' reports.

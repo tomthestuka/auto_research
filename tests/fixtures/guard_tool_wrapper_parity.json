@@ -32,6 +32,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null
    },
@@ -64,6 +66,8 @@
     "parser": "tavily-extract",
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "# A page\nThe page describes how band ratios are tabulated.\n"
@@ -95,6 +99,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null
    },
@@ -125,6 +131,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
@@ -156,6 +164,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "[\"product.csv\"]"
@@ -187,6 +197,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "<root>/runtime/papers/arxiv_2101.00001.pdf"
@@ -218,6 +230,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "(no results)"
@@ -251,6 +265,8 @@
     "parser": "tavily-extract",
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
@@ -282,6 +298,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\n  research_toolkit.other_utils.count_lines: How many lines an object in the data store holds.\n  research_toolkit.other_utils.copy_record: Store a copy of an object as a product of kind copy, once per object version.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nin a `tool_request` brief so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
@@ -321,6 +339,10 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": "<64:24>",
+    "returns": {},
+    "defaulted": [
+     "min_total_counts"
+    ],
     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0}",
     "returned": "{\"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"n_rows_read\": 2, \"n_rows_used\": 2, \"low_counts\": 900.0, \"high_counts\": 1600.0, \"ratio\": 0.28, \"ratio_err\": 0.0192, \"mean_pa_deg\": 21.842547694442388}",
     "data": "{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}"
@@ -360,6 +382,10 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": "<64:28>",
+    "returns": {},
+    "defaulted": [
+     "min_total_counts"
+    ],
     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>\"}",
     "returned": "{\"ratios\": [0.38461538461538464, 0.16666666666666666]}",
     "data": "2 rows written to <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv"
@@ -399,6 +425,10 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [
+     "min_total_counts"
+    ],
     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": 0.0, \"out_dir\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>\"}",
     "returned": null
    },
@@ -431,6 +461,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "Figure saved: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png"
@@ -464,6 +496,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null
    },
@@ -502,6 +536,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "rows: 2"
@@ -541,6 +577,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": "<64:24>",
+    "returns": {},
+    "defaulted": [],
     "args": "{\"csv_path\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"min_total_counts\": {\"reason\": \"keep bright rows\", \"value\": 1000}}",
     "returned": "{\"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\", \"n_rows_read\": 2, \"n_rows_used\": 2, \"low_counts\": 900.0, \"high_counts\": 1600.0, \"ratio\": 0.28, \"ratio_err\": 0.0192, \"mean_pa_deg\": 21.842547694442388}",
     "data": "{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}"
@@ -580,6 +618,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "figures\nproducts\n"
@@ -619,6 +659,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "{\n  \"path\": \"<root>/runtime/runs/freeze-<12:2>/analyst_worker_0\",\n  \"entries\": [\n    \"figures\",\n    \"products\"\n  ]\n}"
@@ -650,6 +692,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
@@ -683,6 +727,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "FileNotFoundError: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/missing.txt does not exist"
@@ -714,6 +760,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "(no results)"
@@ -747,6 +795,8 @@
     "parser": "tavily-extract",
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
@@ -778,9 +828,11 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
-    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.13\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
+    "data": "{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}"
    },
    {
     "handle": "analyst_worker_0:r12",
@@ -811,6 +863,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "No environment named 'no-such-environment'; available: ar-demo."
@@ -842,6 +896,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "Your shell runs in ar-demo, your tools' own environment."
@@ -873,6 +929,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# produced_by=invariant_freeze\n     2\tobsid,low_counts,high_counts,pa_deg,pa_err_deg\n     3\tsynth260817-4d1f7a,400.0,900.0,20.0,2.0\n     4\tsynth260817-9c3b02,500.0,700.0,26.0,3.0"
@@ -904,6 +962,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "[\"product.csv\"]"
@@ -935,6 +995,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "(no results)"
@@ -968,6 +1030,8 @@
     "parser": "tavily-extract",
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "     1\t# A page\n     2\tThe page describes how band ratios are tabulated."
@@ -1979,7 +2043,7 @@
      "is_error": false,
      "iteration": 1,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r1]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "text": "[receipt analyst_worker_0:r1]\n[roles: none declared]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
      "tool": "research_toolkit_demo_utils_band_pa_summary",
      "tool_call_id": "c1_0"
     }
@@ -2030,7 +2094,7 @@
      "is_error": false,
      "iteration": 2,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r2] · [analyst_worker_0:d1] band_table.csv\n[ran in ar-demo @ env:<12:54>]\n2 rows written to <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv",
+     "text": "[receipt analyst_worker_0:r2] · [analyst_worker_0:d1] band_table.csv\n[roles: none declared]\n[ran in ar-demo @ env:<12:54>]\n2 rows written to <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/write_band_table/<32:26>/band_table.csv",
      "tool": "research_toolkit_demo_utils_write_band_table",
      "tool_call_id": "c2_0"
     }
@@ -2094,7 +2158,7 @@
      "is_error": false,
      "iteration": 3,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r3] ← analyst_worker_0:r2 · [analyst_worker_0:f1] Band ratio per row\n[ran in ar-demo @ env:<12:54>]\nFigure saved: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png\n[figures — place one with its label under # figures] [self:1] Band ratio per row",
+     "text": "[receipt analyst_worker_0:r3] ← analyst_worker_0:r2 · [analyst_worker_0:f1] Band ratio per row\n[roles: none declared]\n[ran in ar-demo @ env:<12:54>]\nFigure saved: <root>/runtime/runs/freeze-<12:2>/analyst_worker_0/products/plot_band_ratio/<32:31>/ratios.png\n[figures — place one with its label under # figures] [self:1] Band ratio per row",
      "tool": "research_toolkit_demo_utils_plot_band_ratio",
      "tool_call_id": "c3_0"
     }
@@ -2208,7 +2272,7 @@
      "is_error": false,
      "iteration": 6,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r4]\n[ran in ar-demo @ env:<12:54>]\nrows: 2",
+     "text": "[receipt analyst_worker_0:r4]\n[roles: none declared]\n[ran in ar-demo @ env:<12:54>]\nrows: 2",
      "tool": "research_toolkit_demo_utils_count_rows",
      "tool_call_id": "c6_0"
     }
@@ -2395,7 +2459,7 @@
      "is_error": false,
      "iteration": 11,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r5]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
+     "text": "[receipt analyst_worker_0:r5]\n[roles: none declared]\n[ran in ar-demo @ env:<12:54>]\n{\n  \"source\": \"<root>/runtime/runs/freeze-<12:2>/inputs/product.csv\",\n  \"n_rows_read\": 2,\n  \"n_rows_used\": 2,\n  \"low_counts\": 900.0,\n  \"high_counts\": 1600.0,\n  \"ratio\": 0.28,\n  \"ratio_err\": 0.0192,\n  \"mean_pa_deg\": 21.842547694442388\n}",
      "tool": "research_toolkit_demo_utils_band_pa_summary",
      "tool_call_id": "c11_0"
     }
@@ -2791,7 +2855,7 @@
      "is_error": false,
      "iteration": 22,
      "model": "fake",
-     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.13\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
+     "text": "[receipt analyst_worker_0:r11]\n{\n \"environments\": [\n  {\n   \"name\": \"ar-demo\",\n   \"owner\": \"pipeline\",\n   \"python\": \"3.13.18\",\n   \"fingerprint\": \"env:<12:54>\",\n   \"active\": true,\n   \"shell\": true\n  }\n ]\n}",
      "tool": "list_env",
      "tool_call_id": "c22_0"
     }
@@ -3578,6 +3642,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "Tabulate the band ratios of the reduced product and state what they show.\nAvailable sandbox tools:\nAvailable tools in research_toolkit:\n  research_toolkit.demo_utils.band_pa_summary: Band ratio and error-weighted mean position angle from a reduced product CSV.\n  research_toolkit.demo_utils.write_band_table: Per-row band ratio and its error from a reduced product CSV, as a table.\n  research_toolkit.demo_utils.plot_band_ratio: Bar plot of per-row band ratios, as a PNG figure.\n  research_toolkit.demo_utils.count_rows: How many rows of a reduced product CSV reach a total count.\n  research_toolkit.other_utils.merge_tables: Merge band tables that share one header into one CSV table.\nAvailable MCP tools:\n  mcp.builtin.bash_exec: Run a shell command for read-only inspection; returns stdout, stderr, and exit_code.\n\nScope this to inspection: list files, read a data-file header, check an array shape\nor a path, and probe the analysis environment. Every real analysis step —\nreduction, fitting, computation, figure production — and any result that\npersists run through the toolkit tools; a capability the toolkit lacks is raised\nin a `tool_request` brief so the coder authors a tested tool, rather than computed here.\nKeep the filesystem as you found it (the toolkit tools own what lands on disk).\n\nInvoke every command so it runs to completion on its own, with each parameter\nsupplied up front — stdin is closed, so a command that waits for prompted input\nreceives EOF immediately and exits. Run any interactive analysis tool\nnon-interactively: pass all parameters on the command line, or set the tool's\nhidden/batch mode, rather than relying on it to prompt.\n\nInline Python via `python -c \"...\"` is for inspection too. Separate multiple\nstatements with a semicolon — an escaped newline is a literal two-character\nsequence, not a newline, and raises SyntaxError (good: `python -c \"import os;\nprint(os.getcwd())\"`). Probe the analysis env by importing your toolkit package.\n  mcp.builtin.list_dir: List entries in a directory, sorted alphabetically."
@@ -3609,6 +3675,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "# proposed_tool_name\nband_totals\n# request_kind\nnew_capability\n# target_domain\ndemo_utils\n# disposition\nextend_existing\n# science_context\nTotal counts per band are the denominator of every band ratio.\n# expected_behavior\nband_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\n# arguments\n{\"name\": \"csv_path\", \"kind\": \"path\"}\n{\"name\": \"out_dir\", \"kind\": \"output\"}\n# returns\n{\"key\": \"totals\", \"description\": \"the summed counts per band\"}\n# depends_on\n# observed_issue\n# validation_data\n{\"store\": \"db\", \"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"version_id\": \"v1\"}\n# proposed_checks\n# replication_tolerance\n# notes\n"
@@ -3642,6 +3710,8 @@
     "parser": null,
     "commit_sha": null,
     "returned_sha256": null,
+    "returns": {},
+    "defaulted": [],
     "args": null,
     "returned": null,
     "data": "{\"branch\": \"ai\", \"commit_sha\": \"<40:5>\", \"gate_passed\": true, \"review_approved\": true, \"submissions_used\": 1, \"submit_cap\": 1, \"tool\": \"band_totals\", \"toolspec\": \"analyst_lead:r1\", \"toolspec_sha256\": \"<64:2>\"}"

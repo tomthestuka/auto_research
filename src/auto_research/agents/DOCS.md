@@ -891,9 +891,10 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     registry it raises `RuntimeError` before any model call (a wiring error, ruling Q3
     2026-11-21: the tool-less structured call it fell back to composed a report outside
     `turn_end`). Its `$ref`s resolve its own results only.
-  - The task and peer reports reach the model through `_for_reader`: each value reference
-    followed by its value (`provenance.bindings.render_values`); the lead's `worker_reports` and
-    the reviewer's `analysis_report` / `literature_reports` the same way.
+  - The task and peer reports reach the model through `_for_reader`: every string through the
+    agent view's printer (`provenance.bindings.render_values`: each value reference followed by its
+    value, a written `⟦`/`⟧` as a bracket); the lead's `worker_reports` and the reviewer's
+    `analysis_report` / `literature_reports` the same way.
   - `last_tool_results` → `list[ToolResult]` — populated by the latest ReAct loop for
     consensus peer summaries.
   - `is_alive` → `bool` (on `Unit`) — `True` when no sandbox attached; delegates to
@@ -1304,3 +1305,10 @@ Rulings in force (detail in the body where it states current behaviour):
   record; `roles.verdict_rules` no longer invites a note on an approval with issues; the co-lead's
   `reconsider_semantics` states the bar positively, keeping the no-fabrication ban.
 - 2026-11-24 — RC6 (docs): the dependants line names `units`' use of the report classes' jobs (`report_jobs.turn_problems`), no longer "validators".
+- 2026-11-28 — Report-text parser (value boxes row 0): `compaction.mark_text` prints the record from
+  the parsed tree (`provenance.syntax`), `_number_problems` reads its `Number` nodes
+  (`bindings.typed_numbers`); `roles._for_reader` passes every string to `render_values`, which
+  returns a text holding neither `{{` nor a reserved delimiter as it is. A report holding `⟦` or `⟧`
+  is refused by `citations_resolve` with its line:col.
+- 2026-11-28 — Row 0 review F1: `react.brief_problems` also refuses a reserved delimiter in each text field
+  (`bindings.reserved_problems`), so every brief class and a job's brief refuse `⟦ ⟧` as a result report does.
