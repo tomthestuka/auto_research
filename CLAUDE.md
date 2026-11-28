@@ -1443,4 +1443,7 @@ ruling; detail in git history.
   typed inputs (F7), conda's Terms of Service in the jail.
 - 2026-11-28 — Ruling (user): the README describes what the codebase does and holds, never what agents should do; its
   contributor-rules section removed (those rules live in §3).
-\n- 2026-11-28 — Rulings (user): XSPEC kept as it is (no model mark; a move to a stateless fit tool or Sherpa deferred, §13);\n  the builder uses conda-forge only; a value computed only from chosen inputs is a choice; only `acquire` and\n  `data_catalog` turn an identifier into a store record; a read refuses a record naming a store its toolkit does not\n  declare.\n
+- 2026-11-28 — Rulings (user): XSPEC kept as it is (no model mark; a move to a stateless fit tool or Sherpa deferred, §13);
+  the builder uses conda-forge only; a value computed only from chosen inputs is a choice; only `acquire` and
+  `data_catalog` turn an identifier into a store record; a read refuses a record naming a store its toolkit does not
+  declare.
