@@ -326,8 +326,9 @@ required keys (and, where it matters, that the figure reflects its input), not a
 
 ## Results the runtime can cite — the return contract every tool meets
 
-A report may state a number only when a **receipt** carries it: the runtime receipts each call's
-`stdout` and the products and figures the call declares, and a finding cites those. The `minting` job runs your
+A finding rests on values a **receipt** carries: the runtime receipts each call's `stdout` and the
+products and figures the call declares, and readers see each cited value in its box (evidence, choice,
+fixed, paper) by the roles your manifest declares. The `minting` job runs your
 tests with a recorder on every tool you add or change and applies these rules exactly as the runtime does, so
 write each tool to meet all five:
 

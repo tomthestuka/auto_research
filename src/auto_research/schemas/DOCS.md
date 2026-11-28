@@ -449,3 +449,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 8: `ToolReturn.role` (`BriefReturnRole`: measured, echo, constant;
   optional), so a brief can state each returned value's role; `GATE_JOBS`' minting comment names the
   return roles.
+- 2026-11-28 — Value boxes row 9: field descriptions a model reads say each value a claim rests on is a
+  citation (`AnalystReport.findings`, `AnswerReport.answer`, `ReviewerReport.abstract`,
+  `LiteratureFinding.claim`), replacing "every number its own citation".

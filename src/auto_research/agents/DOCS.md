@@ -454,7 +454,7 @@ shown). **The fork** is the seat's own model over its unchanged live conversatio
 compaction instruction `prompts/session_compactor.md`, then the tag index, appended; the tools its
 last call declared refused with `tool_choice="none"`, `CompactionSections` through native
 structured output, `cache_prefix`); code checks the answer (`check_sections`: every handle a receipt
-of the run, every number inside a citation; the harness marks unknown tags), marking problems in
+of the run, a typed number left as text; the harness marks unknown tags), marking problems in
 place; one retry for a missing section, else a code-only record. **When:** forced near the window
 limit (window − min(max output, 20k) − 13k) or by media pressure (R3, `_media_trigger`); when the
 cache is already cold (idle past `compaction_cache_ttl_s`, or a key rotation) and the prompt is at
@@ -792,7 +792,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
 `ReviewerAgent.review`):
 - `REVIEWER_REPORT_FIELDS`, `REVIEWER_STATUS_VALUES` (empty: `assign_to` is the decision),
   `REVIEWER_SOURCE = "rev"` (the reviewer's own receipts: papers it opens, reports it renders).
-- `reviewer_turn_problems(report, *, lookup, scope, budgets, render=None, briefs=None) -> list[str]`
+- `reviewer_turn_problems(report, *, lookup, budgets, render=None, briefs=None) -> list[str]`
   — the reviewer's `turn_end` door. Refuses: no report; empty `rationale`; no `assign_to`; a report
   to the librarian or analysts with no `follow_up` brief among `briefs` or no passes left (`budgets`,
   cap named; the brief's handles are `turn_brief_problems`', and its numbers are not grounded); a
@@ -800,15 +800,11 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   every citation in the report's claims (`reviewer_claims`: every prose field) that does not stand,
   an earlier published report (`report_renderer`) being a record cited for nothing
   (`check_report_fields`); then, for a report to the human only, whatever `render` returns.
-  `scope` is read by nothing since value boxes row 5 (kept for its test callers).
 - `ReviewerRender(report_dir, run_id, formats=("tex",), ledger=None)` — callable used as
   `render(report, lookup)`: each listed format runs its own path (`tex`: render + compile;
   `html`: `report.html.render_html`, every cited value in its box, arguments rebuilt from `ledger`);
   returns model-fixable problems and keeps the last `render`/`compile`/`html` result,
   `renderer_errors` (all formats) and `html_errors` for the graph.
-- `reviewer_scope(lookup) -> list[str]` — every readable handle except `input:` ones; since
-  2026-11-03 a number is grounded by its own citation only, so this scope only suggests the
-  citation a typed number needs.
 - `READ_PAPER_TOOL`, `REVIEWER_EDIT_DESCRIPTION`.
 
 ## Dependencies
@@ -956,8 +952,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   ask=None, guide=None)` (the seat's model, `tool_choice="none"`, `cache_prefix=True`,
   `_image_viewers`), `fork_instruction(guide=None, ask=None) -> str` (the message a fork reads after
   the conversation: the session compactor, the tag index, the ask; `fork_call`'s, and a session
-  runtime's fork's, `units.runtime.session_context`), `check_sections(role, sections)` (unknown handles marked, numbers outside a
-  citation noted), `mark_text(role, text)`, `chain_block(role)`, `peer_text(message)`,
+  runtime's fork's, `units.runtime.session_context`), `check_sections(role, sections)` (unknown handles marked; a number outside a
+  citation is text, left as written and unnoted), `mark_text(role, text)`, `chain_block(role)`, `peer_text(message)`,
   `speaker(message) -> (sender, words) | None`, `seat_timeline(role) -> harness.context.Timeline |
   None`, `seat_links(role) -> list[dict]`, `open_link_record(role, messages, definitions, link) ->
   str | None`, `report_copies_folder(role) -> str | None`, `link_narrative(lead, messages,
@@ -1343,3 +1339,10 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-28 — Value boxes row 5 review: `roles._payload_text` serialises with `ensure_ascii=False`, so a model
   reads a box as `⟦evidence …⟧` on graph edges as on inbox paths (F3; every non-ASCII prompt character is now
   sent as itself); the reviewer workspace's unused `reviewer_scope` import removed.
+- 2026-11-28 — Value boxes row 9: model-read texts say a value a claim rests on is a citation and a
+  typed number is plain text (`react._ANALYST_EVIDENCE`, `ANSWER_DESCRIPTION`, `answer_rules`, the
+  `use_env`, `ask` and `catalog_query` descriptions, `report_edit` findings and answer hints,
+  `REVIEWER_EDIT_DESCRIPTION`; `tests/fixtures/report_tool_definitions.json` regenerated); N1: the
+  compaction record no longer notes typed numbers (`compaction._number_problems`, `_FIGURE_LABEL`
+  deleted; `mark_text` notes unknown handles only); `reviewer_turn_problems` drops its unread `scope`
+  argument and `reviewer_scope` (read by nothing) is deleted.

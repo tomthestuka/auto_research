@@ -308,7 +308,7 @@ def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str = "
 def reviewer_check(reviewer: Any) -> Any:
     """The reviewer's own ``turn_end`` check over the scope its turn had (``admitted_receipts``,
     widened by the reports of its children it was shown, ``Unit.citable``), as a function of a report."""
-    from auto_research.agents.reviewer_tools import reviewer_scope, reviewer_turn_problems
+    from auto_research.agents.reviewer_tools import reviewer_turn_problems
     from auto_research.provenance import ScopedLookup
 
     store = reviewer.receipts
@@ -319,8 +319,7 @@ def reviewer_check(reviewer: Any) -> Any:
         from tests.briefs import handle_problems
 
         briefs = dict(reviewer.filed_briefs)  # its follow_up brief, when it assigned a team (§9.8)
-        return [*reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup),
-                                        budgets=budgets or NO_PASSES, briefs=briefs),
+        return [*reviewer_turn_problems(filed, lookup=lookup, budgets=budgets or NO_PASSES, briefs=briefs),
                 *handle_problems(briefs, lambda h: store.get(h) is not None)]
 
     return validate

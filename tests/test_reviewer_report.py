@@ -83,10 +83,6 @@ def _final(**overrides) -> ReviewerReport:
     return ReviewerReport(**fields)
 
 
-def _scope(store: ReceiptStore) -> list[str]:
-    return [r.handle for r in store.receipts()]
-
-
 # -- schema -----------------------------------------------------------------------------------
 
 
@@ -258,7 +254,7 @@ def _problems(report, store, *, lit=1, ana=1, render=None, follow_up=None):
     briefs = filed("follow_up", follow_up, locked=False) if follow_up is not None else {}
     workspace = SimpleNamespace(briefs=briefs, receipts=None, viewable=lambda h: store.get(h) is not None)
     return [*reviewer_turn_problems(
-        report, lookup=store, scope=_scope(store), budgets={"librarian": lit, "analysts": ana},
+        report, lookup=store, budgets={"librarian": lit, "analysts": ana},
         render=render, briefs=briefs,
     ), *turn_brief_problems(workspace)]
 
@@ -343,24 +339,21 @@ def test_a_turn_end_to_the_human_renders_and_compiles(store, tmp_path):
 
 
 def test_a_number_from_the_request_is_text_typed_and_a_choice_quoted(store):
-    from auto_research.agents.reviewer_tools import reviewer_scope
     from auto_research.provenance import ScopedLookup
 
     request = store.mint_input("Reproduce PD = 7.7 % from ObsID 01002901.", kind="human",
                                produced_by="research_request")
     lookup = ScopedLookup(store, own_source="rev")
-    assert request.handle not in reviewer_scope(lookup)
     budgets = {"librarian": 1, "analysts": 1}
     uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="librarian")
     assert reviewer_turn_problems(
-        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED) == []
+        uncited, lookup=lookup, budgets=budgets, briefs=BRIEFED) == []
     cited = ReviewerReport(rationale=f'Check {{{{{request.handle} "PD = 7.7 %"}}}}.', assign_to="librarian")
     assert reviewer_turn_problems(
-        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED) == []
+        cited, lookup=lookup, budgets=budgets, briefs=BRIEFED) == []
 
 
 def test_an_earlier_published_report_cannot_be_cited(store, tmp_path):
-    from auto_research.agents.reviewer_tools import reviewer_scope
     from auto_research.provenance import ScopedLookup
 
     earlier = tmp_path / "report.jsonl"
@@ -370,7 +363,7 @@ def test_an_earlier_published_report_cannot_be_cited(store, tmp_path):
     budgets = {"librarian": 1, "analysts": 1}
     cited = ReviewerReport(rationale=f"Check the 7.7 value {{{{{published.handle}}}}}.", assign_to="analysts")
     assert any("earlier published report" in p for p in reviewer_turn_problems(
-        cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
+        cited, lookup=lookup, budgets=budgets, briefs=BRIEFED))
 
 
 #: Each clause the reviewer's turn_end can refuse, with a phrase its refusal names. The live attack

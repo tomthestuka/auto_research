@@ -160,7 +160,7 @@ class InboxEntry:
             return f"[Notice] {text}{named}"
         if self.kind == "brief":
             return (
-                f"[Brief from {self.sender}] {text}\n\n(A brief prescribes and grounds no number; "
+                f"[Brief from {self.sender}] {text}\n\n(A brief prescribes and supports no claim; "
                 f"act on it with your own tools, and message(to=\"{self.sender}\") to ask about it.)"
             )
         if self.kind == "answer":

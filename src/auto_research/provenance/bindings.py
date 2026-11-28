@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from auto_research.provenance.store import is_evidence, is_navigation, not_evidence_name
-from auto_research.provenance.syntax import NUMBER_RE, RESERVED, Cite, Doc, Number, parse, print_text
+from auto_research.provenance.syntax import NUMBER_RE, RESERVED, Cite, Doc, parse, print_text
 from auto_research.schemas.artifacts import PaperAttribution, Receipt
 
 #: The citing syntax itself is the grammar ``citation.lark``, read by :mod:`.syntax` (rulings
@@ -60,9 +60,8 @@ LOCATOR_RE = re.compile(rf"(?:{_PLACE})(?:\s*(?:[–\-,;]|and|of|in)?\s*(?:{_PLA
 ATTRIBUTION_KINDS = frozenset({"paper"})
 
 #: Numbers that name things rather than state results. Kept deliberately short (2026-09-24). A
-#: report's typed number is text since 2026-11-28 (value boxes), so only two readers remain: the CI
-#: pipeline's returned-value check (``sandbox.returns``, :func:`ungrounded_numbers`) and the
-#: compaction record's note of numbers outside a citation (``agents.compaction``, :func:`typed_numbers`).
+#: report's typed number is text since 2026-11-28 (value boxes), so one reader remains: the CI
+#: pipeline's returned-value check (``sandbox.returns``, :func:`ungrounded_numbers`).
 _EXEMPT_RES = (
     # "Figure 3", "Figs. 2–5", "Table 1", "Eq. 4"
     re.compile(
@@ -347,14 +346,6 @@ def _exempt(prose: str, masked: Sequence[tuple[int, int]]) -> list[tuple[int, in
     for pattern in _EXEMPT_RES:
         spans.extend(m.span() for m in pattern.finditer(prose))
     return spans
-
-
-def typed_numbers(doc: Doc, masked: Sequence[tuple[int, int]] = ()) -> list[Number]:
-    """The numbers the grounding rule checks in a parsed text: its :class:`~.syntax.Number` nodes
-    (every number outside a citation) outside ``masked`` and the exempt shapes, which are read over
-    the whole text."""
-    spans = _exempt(doc.source, masked)
-    return [n for n in doc.numbers if not any(s <= n.start < e for s, e in spans)]
 
 
 def bind_cite(cite: Cite, own_source: str | None) -> Binding:

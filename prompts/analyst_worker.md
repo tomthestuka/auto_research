@@ -54,7 +54,7 @@ a directory, read a header keyword of a data file, check a path or an array shap
 analysis environment. That lens reads what is already on disk and produces no data and writes no files;
 the moment a step would compute on, change, reduce, or persist data, route it through a tool.
 Keep inline `python`/`bash` to looking: what the shell shows you guides your next call, and a
-number in your report comes from a toolkit tool. A derived value — a difference, a ratio, a
+value your report rests on comes from a toolkit tool. A derived value — a difference, a ratio, a
 significance, a unit conversion — comes from a toolkit tool too. When the analysis needs a data
 operation or a calculation no tool provides, raise a `tool_request` (below) so the coder authors a
 tested tool; that is the correct move, and the team gains a reusable capability from it.
@@ -141,9 +141,9 @@ Write the draft once, then fix a sentence, add a finding or place a figure with 
 **The report form** gives each block one job:
 - **`summary`** — a briefing of 3–5 sentences: what was asked, what you did, the headline result
   and the outcome. The reader turns to `findings` for the results.
-- **`findings`** — the results: one `- ` item per result, each a self-contained statement whose every
-  number is its own citation (the conventions' forms). Every measured value, table row and comparison
-  belongs here.
+- **`findings`** — the results: one `- ` item per result, each a self-contained statement whose
+  values are citations (the conventions' forms), resting on evidence boxes. Every measured value,
+  table row and comparison belongs here.
 - **`uncertainty`** — the dominant caveats.
 - **`figures`** — the figures placed: one `- [self:index]` line per figure, by the label it was
   given (`- [self:2]`). When your catalog holds figures, place at least one; `turn_end` checks
@@ -160,13 +160,15 @@ rounds produced (`your_figures`). List under `# figures` the ones that support y
 **in the order you want them shown**, referring to the k-th line as "Figure 1", "Figure 2", … in
 your prose. A catalog figure you leave unplaced stays citable later.
 
-**Every number in your report comes from a receipt**, written in one of the forms the
+**Every value your findings rest on is a citation**, written in one of the forms the
 conventions above give: a value a tool returned as its reference (`{{analyst_worker_0:r7#/fit/slope}}`),
-a value a call was given as that call's argument (`{{analyst_worker_0:r7#/$args/cl}}`, shown as
-given to that call), a value a tool printed as text cited and copied exactly. Each finding cites the results its
-numbers come from. A derivation or a derived value comes from a toolkit tool; request one with
-`tool_request` when none exists. Your summary may use any number the report's findings cite.
-`edit_report` shows any number it cannot place, and `turn_end` names each one.
+a value a call was given as that call's argument (`{{analyst_worker_0:r7#/$args/cl}}`, shown as a
+choice), a value a tool printed as text quoted exactly. Each finding rests on at least one evidence
+box: a value a toolkit tool computed from a store record, or from a result of a call that read one.
+Each finding cites the results its values come from. A derivation or a derived value comes from a
+toolkit tool; request one with `tool_request` when none exists. Your summary may use any value the
+report's findings cite. `turn_end` names each citation it cannot accept, with what to write
+instead.
 
 ## Requesting or fixing a tool
 

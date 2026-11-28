@@ -197,7 +197,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_os_jail_harness,
     )
     from auto_research.sandbox.opener import check_opener_available
-    from auto_research.sandbox.registry import check_toolkit_manifests
+    from auto_research.sandbox.registry import check_toolkit_manifests, check_toolkit_returns
     from auto_research.sandbox.review import check_author_reviewer_decorrelation
     from auto_research.sandbox.runner import check_analysis_probe
     from auto_research.storage import check_database_health
@@ -245,6 +245,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("toolkit_test_data", check_toolkit_test_data)
     preflight.register("toolkit_git_identity", check_toolkits_git_identity)
     preflight.register("toolkit_branch_clean", check_toolkits_clean)
+    # Every toolkit tool declares the role of each value it returns (value boxes).
+    preflight.register("toolkit_returns", check_toolkit_returns)
     preflight.register("toolkit_manifests", check_toolkit_manifests)
     # The unit definitions name toolkits, so they are loaded after the toolkit contract.
     preflight.register("unit_definitions", check_unit_definitions)

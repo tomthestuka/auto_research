@@ -15,12 +15,11 @@ What ``turn_end`` refuses, and why each is here:
   ``turn_brief_problems``), so an assignment without one is not a decision.
 * **An assignment with no passes left**, naming the cap, which is Python's.
 * **A report to the human missing its parts** (title, abstract, a section, a finding).
-* **A number no evidence grounds**, anywhere in the report (the brief, ``follow_up``, is a
-  prescription, not a claim, human 2026-09-25, and no field of the report). Evidence is what the analysis produced — toolkit
-  results, commits, papers by attribution — never what a role read (``is_evidence``). Any receipt the reviewer can read grounds
-  any field, except an input (the request, a dispatched task, a file the human sent), which grounds
-  a text only when that text cites it (:func:`reviewer_scope`). The human's reply text is a nudge,
-  never a receipt, so it grounds nothing.
+* **A citation that does not stand**, anywhere in the report (the brief, ``follow_up``, is a
+  prescription, not a claim, human 2026-09-25, and no field of the report): every citation resolves,
+  lies in the reviewer's citable scope, quotes exactly and, in the evidence box, reaches the store
+  (the lineage job). A number typed outside a citation is text (value boxes, 2026-11-28). The
+  human's reply text is a nudge, never a receipt, so it grounds nothing.
 * **A citation of anything that is not evidence** — a file read, a search, a web page, the shell,
   a brief, a file the human sent, an earlier published report — named by what it is.
 * **A report the renderer cannot place** (an unparseable table receipt, a figure handle that is not
@@ -55,17 +54,6 @@ REVIEWER_STATUS_VALUES: tuple[str, ...] = ()
 
 #: What each team's pass is called when its cap is named in a refusal.
 _PASS_NAMES = {"librarian": "research passes", "analysts": "analysis passes"}
-
-
-def reviewer_scope(lookup: ReceiptLookup) -> list[str]:
-    """The receipts that ground the reviewer's numbers without being cited in the same text.
-
-    Everything the reviewer can read, except its inputs (the request, a dispatched task), whose
-    words a text quotes as ``{{input:hN "…"}}``. Since 2026-11-03 a number is grounded by its own
-    citation only, so this scope suggests the citation a typed number needs; it grounds nothing.
-    """
-    handles = getattr(lookup, "handles", None)
-    return [h for h in (handles() if callable(handles) else []) if not h.startswith("input:")]
 
 
 def _own_source(lookup: Any) -> str:
@@ -197,15 +185,13 @@ def reviewer_turn_problems(
     report: ReviewerReport | None,
     *,
     lookup: ReceiptLookup,
-    scope: Sequence[str],
     budgets: Mapping[str, int],
     render: ReviewerRender | None = None,
     briefs: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """The reviewer's result report as its ``turn_end`` judges it (its class's jobs), texts.
 
-    ``scope`` is every handle the reviewer can read (``ScopedLookup.handles()``); ``budgets`` is
-    how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
+    ``budgets`` is how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
     runs only for a report to the human, and only once every other problem is fixed. ``briefs`` are
     the turn's briefs by id: an assignment to a team needs its ``follow_up`` brief (whose own jobs
     check its handles).
@@ -232,9 +218,10 @@ READ_PAPER_TOOL = "read_paper"
 #: The description the reviewer's ``edit_report`` carries; its field prose comes from the model.
 REVIEWER_EDIT_DESCRIPTION = (
     "Write plain text: the harness typesets the final report from it. Write a value a tool "
-    "returned as its reference, {{handle#/key}}, which the runtime fills in; quote a value a tool "
+    "returned as its reference, {{handle#/key}}, which the runtime fills in and boxes; quote a value a tool "
     'printed as text, {{handle "exact text"}}; cite a whole result as {{handle}}; attribute a '
-    'paper\'s value with its place, {{lib:p4 "value" Table 2}}. Place figures by their receipt handle, one "- handle" '
+    'paper\'s value with its place, {{lib:p4 "value" Table 2}}. A number typed outside a citation is '
+    'plain text and supports no finding. Place figures by their receipt handle, one "- handle" '
     "line under # figures."
 )
 

@@ -89,8 +89,8 @@ ANALYST_BLOCKS: tuple[Block, ...] = (
           "true to send the analysts back for one more round, false when this report is the result"),
     Block("rationale", "rationale", "text", "why another round is warranted (with rework true)"),
     Block("findings", "findings", "list",
-          "the results: one '- ' item per result, each number its own citation ({{handle#/key}}, "
-          "{{handle \"exact text\"}}), a statement without a number citing what it rests on as {{handle}}"),
+          "the results: one '- ' item per result, each value a citation ({{handle#/key}}, "
+          "{{handle \"exact text\"}}), a statement without a value citing what it rests on as {{handle}}"),
     Block("figures", "cited_figures", "figures",
           "the figures placed: one '- [source:index]' line per figure, by the label it was shown with; "
           "the k-th line is 'Figure k' in your prose"),
@@ -196,7 +196,7 @@ JOB_BLOCKS: tuple[Block, ...] = (
 ANSWER_BLOCKS: tuple[Block, ...] = (
     Block("status", "status", "value", "succeeded when the answer holds what the job wants, else failed"),
     Block("answer", "answer", "text",
-          "the answer in prose, each number its own citation, in the forms your report tools give; "
+          "the answer in prose, each value a citation, in the forms your report tools give; "
           "with failed, why it cannot be answered"),
     Block("findings", "findings", "list",
           "one '- ' item per result the answer rests on, each citing its receipts"),

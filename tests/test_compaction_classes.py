@@ -298,8 +298,9 @@ def test_a_paper_digest_replaces_the_paper_which_is_not_attached_again(tmp_path,
 
 def test_a_forks_citation_problems_are_marked_in_place_never_discarded(tmp_path, monkeypatch):
     """Ruling 2026-11-20: the check never discards the fork's output. Bare numbers stay as written
-    (the record is navigation, never evidence), an unknown handle is marked in place, one in
-    needed is left out, a tag no moment carries is marked; no retry is spent on them."""
+    and go unnoted (a typed number is text, value boxes 2026-11-28: the record is navigation, never
+    evidence), an unknown handle is marked in place, one in needed is left out, a tag no moment
+    carries is marked; no retry is spent on them."""
     _config(monkeypatch)
     bad = _fork(done="The fit gave 1.25 and 2.25, see {{nobody:r9#/chi2}}.", needed=["nobody:r9"],
                 trajectory="Because of [r7 t9 @23:59], therefore the fit.")
@@ -312,7 +313,8 @@ def test_a_forks_citation_problems_are_marked_in_place_never_discarded(tmp_path,
     assert "[r7 t9 @23:59]" + context.UNKNOWN_TAG_MARK in text
     assert context.NEEDED_MARK not in text, "an unknown handle has no stub to mark"
     (event,) = seat.events(".analyze.compaction")
-    assert event["mode"] == "fork" and any("1.25" in n for n in event["notes"])
+    assert event["mode"] == "fork" and any("nobody:r9" in n for n in event["notes"])
+    assert not any("1.25" in n for n in event["notes"]), "a typed number is text, never noted"
 
 
 def test_an_incomplete_answer_is_asked_once_more_then_kept_with_none(tmp_path, monkeypatch):

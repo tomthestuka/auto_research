@@ -16,7 +16,7 @@ import pytest
 
 import auto_research.agents.react as react
 from auto_research.agents.react import SandboxToolProvider
-from auto_research.agents.reviewer_tools import ReviewerRender, reviewer_scope, reviewer_turn_problems
+from auto_research.agents.reviewer_tools import ReviewerRender, reviewer_turn_problems
 from auto_research.agents.roles import AnalystWorkerAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
@@ -109,8 +109,7 @@ def _report(**overrides) -> ReviewerReport:
 def _render(tmp_path, store, ledger, report, formats=("html",), admitted=("analyst_worker_0:r2",)):
     lookup = ScopedLookup(store, own_source="rev", admitted=list(admitted))
     render = ReviewerRender(report_dir=tmp_path / "report", run_id="run1", formats=formats, ledger=ledger)
-    problems = reviewer_turn_problems(report, lookup=lookup, scope=reviewer_scope(lookup),
-                                      budgets={"librarian": 1, "analysts": 1}, render=render)
+    problems = reviewer_turn_problems(report, lookup=lookup, budgets={"librarian": 1, "analysts": 1}, render=render)
     return problems, render
 
 

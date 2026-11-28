@@ -12,7 +12,7 @@ import pytest
 from auto_research.sandbox.registry import ToolkitRegistry, _discover_manifest_packages
 
 
-def _write_pkg(root, name, tools: dict[str, str]):
+def _write_pkg(root, name, tools: dict[str, str], returns: str | None = '"navigation"'):
     """Create ``<root>/<name>/`` with a skills TOOL_MANIFEST exposing ``tools`` (tool→desc)."""
     pkg = root / name
     (pkg / "lib").mkdir(parents=True, exist_ok=True)
@@ -21,7 +21,8 @@ def _write_pkg(root, name, tools: dict[str, str]):
     (pkg / "lib" / "help.py").write_text("def do(**kw):\n    return kw\n")
     entries = ",\n".join(
         f'    "{tk}": {{"module": "{name}.lib.help", "fn": "do", '
-        f'"description": "{desc}", "args_schema": {{"type": "object", "properties": {{}}}}}}'
+        f'"description": "{desc}", "args_schema": {{"type": "object", "properties": {{}}}}'
+        + ("" if returns is None else f', "returns": {returns}') + "}"
         for tk, desc in tools.items()
     )
     (pkg / "skills" / "__init__.py").write_text(
@@ -229,6 +230,29 @@ def test_a_toolkit_whose_packages_all_load_passes_the_launch_check(tmp_path, cle
     check_toolkit_manifests(tmp_path)
 
 
+def test_the_launch_refuses_a_tool_without_returns_and_names_what_to_declare(tmp_path, cleanup_modules):
+    from auto_research.sandbox.registry import check_toolkit_manifests, check_toolkit_returns
+
+    _write_pkg(tmp_path, "delta_utils", {"research_toolkit.delta_utils.t1": "first"}, returns=None)
+    for launch_check in (check_toolkit_manifests, check_toolkit_returns):
+        with pytest.raises(RuntimeError) as refused:
+            launch_check(tmp_path)
+        text = str(refused.value)
+        assert "research_toolkit.delta_utils.t1: it declares no returns" in text
+        assert str(tmp_path) in text and '"navigation"' in text and "$stdout" in text
+
+
+def test_the_launch_refuses_a_malformed_returns_with_the_shared_rule(tmp_path, cleanup_modules):
+    from auto_research.provenance.inputs import returns_problems
+    from auto_research.sandbox.registry import check_toolkit_returns
+
+    _write_pkg(tmp_path, "delta_utils", {"research_toolkit.delta_utils.t1": "first"}, returns='{"/n": "guess"}')
+    [problem] = returns_problems("research_toolkit.delta_utils.t1", {"/n": "guess"})
+    with pytest.raises(RuntimeError) as refused:
+        check_toolkit_returns(tmp_path)
+    assert problem in str(refused.value)
+
+
 def test_a_manifest_changed_after_its_literal_is_not_read_as_that_literal(tmp_path, cleanup_modules):
     """The data read is the manifest the package exposes: a later assignment or mutation of
     `TOOL_MANIFEST` (the gate's `structural.manifest_literal` rule) leaves the package with no tools."""
@@ -251,7 +275,7 @@ def test_returns_reads_the_manifests_roles_as_written_and_none_when_undeclared(t
     """``ToolkitRegistry.returns``: a tool's manifest ``returns`` as written (a mapping of roles, or
     ``"navigation"``), ``None`` for a tool that declares none; the shape check is the launch's."""
     _write_pkg(tmp_path, "alpha_utils", {"research_toolkit.alpha_utils.t1": "plain",
-                                         "research_toolkit.alpha_utils.t2": "listing"})
+                                         "research_toolkit.alpha_utils.t2": "listing"}, returns=None)
     manifest = tmp_path / "alpha_utils" / "skills" / "__init__.py"
     manifest.write_text(manifest.read_text().replace(
         '"description": "listing",', '"description": "listing", "returns": "navigation",').replace(
@@ -261,6 +285,6 @@ def test_returns_reads_the_manifests_roles_as_written_and_none_when_undeclared(t
     assert reg.manifest_errors == []
     assert reg.returns("research_toolkit.alpha_utils.t1") == {"$stdout": "log", "/n": "measured"}
     assert reg.returns("research_toolkit.alpha_utils.t2") == "navigation"
-    _write_pkg(tmp_path, "beta_utils", {"research_toolkit.beta_utils.t3": "none"})
+    _write_pkg(tmp_path, "beta_utils", {"research_toolkit.beta_utils.t3": "none"}, returns=None)
     reg.reload()
     assert reg.returns("research_toolkit.beta_utils.t3") is None

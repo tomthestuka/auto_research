@@ -256,6 +256,9 @@ class ToolkitRegistry:
         self.import_errors: dict[str, str] = {}
         #: why a loaded tool's entry cannot be validated (``provenance.inputs.spec_problems``).
         self.manifest_errors: list[str] = []
+        #: tools declaring no ``returns``, or a malformed one (``required_returns_problems``); launch
+        #: refuses them (preflight ``toolkit_returns``).
+        self.returns_errors: list[str] = []
         #: manifest keys outside ``<toolkit name>.<package>.<tool>`` (``ToolkitContract.key_problem``);
         #: their tools are not served.
         self.key_errors: list[str] = []
@@ -303,10 +306,12 @@ class ToolkitRegistry:
             self._load_toolkit(contract)
         for name in self._disabled:
             self._tools.pop(name, None)
-        from auto_research.provenance.inputs import spec_problems
+        from auto_research.provenance.inputs import required_returns_problems, spec_problems
 
         self.manifest_errors = [problem for name, spec in self._tools.items()
                                 for problem in spec_problems(name, spec)]
+        self.returns_errors = [problem for name, spec in self._tools.items()
+                               for problem in required_returns_problems(name, spec)]
         self._loaded = True
 
     def _load_toolkit(self, contract: Any) -> None:
@@ -542,15 +547,25 @@ def with_catalogue(task: Any, registry: Any) -> Any:
     return task.model_copy(update={"instructions": "\n\n".join(filter(None, [task.instructions, part]))})
 
 
-def check_toolkit_manifests(root: Path | None = None) -> None:
-    """Launch-time preflight (no LLM): every package of every declared toolkit holds a
-    ``TOOL_MANIFEST`` dict literal in ``skills/__init__.py`` (read statically, no import) and keys
-    each tool ``<toolkit name>.<package>.<tool>`` (the toolkit contract), and no two tools of the
-    run's toolkits reach a model under one function name. A package that does not would reach the
-    analysts as missing tools and nothing else (found 2026-10-27: the loader skipped such a package
-    silently). ``root``: one checkout instead, read as the first declared toolkit there. Registered
-    in ``auto_research.preflight``.
-    """
+def check_toolkit_returns(root: Path | None = None) -> None:
+    """Launch-time preflight (no LLM, item ``toolkit_returns``): every tool of every declared toolkit
+    declares ``returns`` (the roles of its keys, the shape ``provenance.inputs.returns_problems``
+    checks), so a returned value is a measurement, a constant, a log or an echo by declaration and
+    never by default. Each problem names the tool (``<toolkit>.<package>.<tool>``) and what to declare.
+    ``root``: one checkout instead, as :func:`check_toolkit_manifests`."""
+    registry = _loaded_registry(root)
+    _refuse_returns(registry)
+
+
+def _refuse_returns(registry: "ToolkitRegistry") -> None:
+    if registry.returns_errors:
+        raise RuntimeError(
+            "toolkit tools without a valid returns declaration: " + "; ".join(registry.returns_errors)
+            + f". Declare each tool's returns in its package's skills/__init__.py under {_where(registry)}."
+        )
+
+
+def _loaded_registry(root: Path | None) -> "ToolkitRegistry":
     disabled: list[str] = []
     if root is None:
         from auto_research.config_paths import load_orchestration_config
@@ -562,7 +577,24 @@ def check_toolkit_manifests(root: Path | None = None) -> None:
         source = root
     registry = ToolkitRegistry(source, disabled_tools=disabled)  # the tools the run will load
     registry.load()
-    where = ", ".join(str(contract.root) for contract in registry.contracts())
+    return registry
+
+
+def _where(registry: "ToolkitRegistry") -> str:
+    return ", ".join(str(contract.root) for contract in registry.contracts())
+
+
+def check_toolkit_manifests(root: Path | None = None) -> None:
+    """Launch-time preflight (no LLM): every package of every declared toolkit holds a
+    ``TOOL_MANIFEST`` dict literal in ``skills/__init__.py`` (read statically, no import) and keys
+    each tool ``<toolkit name>.<package>.<tool>`` (the toolkit contract), and no two tools of the
+    run's toolkits reach a model under one function name. A package that does not would reach the
+    analysts as missing tools and nothing else (found 2026-10-27: the loader skipped such a package
+    silently). ``root``: one checkout instead, read as the first declared toolkit there. Registered
+    in ``auto_research.preflight``.
+    """
+    registry = _loaded_registry(root)
+    where = _where(registry)
     if registry.import_errors:
         raise RuntimeError(
             "toolkit packages expose no tools: "
@@ -580,6 +612,7 @@ def check_toolkit_manifests(root: Path | None = None) -> None:
             + f". Declare each argument's kind (and each optional parameter's default), each "
             f"writing tool's writes and algorithm_version, and each tool's returns as roles, in {where}."
         )
+    _refuse_returns(registry)  # the same rule as preflight's toolkit_returns
     names: dict[str, list[str]] = {}
     for tool in registry.list_tools():
         names.setdefault(ToolkitRegistry._function_name(tool), []).append(tool)

@@ -105,7 +105,7 @@ question, and state in `rationale` how the answer shaped the decision.
 
 A report to the human is sent to them as a document, and their reply comes back to you in
 `human_nudges`. Read it as guidance on the next step: the human nudges, and you assign. A nudge is
-direction, not evidence: every number you write still comes from a receipt, so when the human
+direction, not evidence: every value your report rests on is still a citation, so when the human
 names a value to check, assign the team that can produce it. Files the human sends arrive in
 `human_files`: look at them for direction, as with the text. When `human` is among
 `message`'s addresses, discuss the reply with `message` (`to: "human"`) until the next step is
@@ -118,12 +118,15 @@ The conventions above say how to write each number. For your report:
 
 - A value the analysts' tools returned is written as its reference, `{{analyst_worker_0:r15#/fit/slope}}`;
   the runtime puts the value in the sentence. A paper's value is attributed with its place.
-- Your `follow_up` brief to the next team prescribes (a band, a grid, starting values) and is
-  exempt from grounding. When the next step builds on a result, name the result by its handle
+- Your `follow_up` brief to the next team prescribes (a band, a grid, starting values) and
+  supports no claim. When the next step builds on a result, name the result by its handle
   ("rerun the scan with the bounds in {{analyst_worker_0:r15}}"); the analyst that made it passes it
   to its tools by reference, so the value arrives exactly as produced.
 - The request has a receipt (its handle is in your task data, `input:hN`); a number restated from
-  it is quoted from it, `{{input:hN "exact text"}}`.
+  it is quoted from it, `{{input:hN "exact text"}}`, and shows as a choice.
+- A result you report rests on evidence boxes. An analysis result that rests on plain numbers, or
+  only on choice, fixed or paper boxes, is unsupported until the analysts show its evidence: assign
+  them the tool run that produces it, or report it as an open question.
 - **Figures**: list figure receipt handles in `figures`, in the order the prose refers to them.
 - **Tables**: for a table a tool computed, cite its data or result receipt in the table's
   `receipt` and the runtime typesets its bytes. For a table you assemble yourself (this work

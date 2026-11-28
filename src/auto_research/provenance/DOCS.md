@@ -257,9 +257,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   The reserved delimiters are refused by each report class's parse job (`agents.react.report_written`,
   `agents.roles.verdict_written`, through `reserved_problems`), not here.
 - **Exemptions** (numbers that name things: Figure/Table/Eq. references, 4-digit years, source
-  designations, …, `bindings._EXEMPT_RES`) remain only for two readers outside the report checks:
-  the CI pipeline's returned-value check (`ungrounded_numbers`, `sandbox.returns`) and the compaction
-  record's note of numbers outside a citation (`typed_numbers`, `agents.compaction`).
+  designations, …, `bindings._EXEMPT_RES`) remain only for one reader outside the report checks:
+  the CI pipeline's returned-value check (`ungrounded_numbers`, `sandbox.returns`).
 
 ## Interfaces / Contracts
 
@@ -284,8 +283,7 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
 - `bindings.bind_cite(cite, own_source) -> Binding` (`self:` resolved in a quote or a whole cite);
   `bindings.reserved_problems(text | doc, label) -> list[str]` (each written `⟦`/`⟧` outside a quote's
   span by line:col, up to `_MAX_LISTED`; the one refusal every report class's parse job runs);
-  `bindings.typed_numbers(doc, masked=()) -> list[Number]` (numbers outside citations, `masked` and the
-  exempt shapes; the compaction note's reader); `Binding.pointer` (a value reference's JSON pointer, else `None`);
+  `Binding.pointer` (a value reference's JSON pointer, else `None`);
   `syntax.Doc.at(offset) -> Position` (a problem's line:col);
   `bindings.display_value(value) -> str` (an int whole, a float to `DISPLAY_DIGITS` significant
   digits, `e` notation outside 1e-3..1e6); `bindings.referenced_value(lookup, binding)`;
@@ -643,3 +641,8 @@ Rulings in force:
 - 2026-11-28 — Row 6 review F5 (main's call): `boxed_citation` draws the evidence box only for a value
   whose chain reaches a store object (`boxes.store_end`, as the lineage job requires); one that reaches
   none reads as written.
+- 2026-11-28 — Row 10: `inputs.required_returns_problems(tool, spec)`: launch's rule that a declared
+  toolkit tool declares `returns` (absent, or `returns_problems` of it); read by the registry.
+- 2026-11-28 — Value boxes row 9 (N1): `bindings.typed_numbers` deleted with its one reader, the
+  compaction record's note of typed numbers; `_EXEMPT_RES`, `_scanned_numbers` and
+  `ungrounded_numbers` stay for the CI pipeline's returned-value check (`sandbox.returns`).

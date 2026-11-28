@@ -365,7 +365,7 @@ def _tool_results(out: dict, tool: str) -> list[str]:
 
 def _assert_filed_and_valid(world: World | None, out: dict) -> Any:
     """The turn returned a report, and that report passes the very check its turn_end ran."""
-    from auto_research.agents.reviewer_tools import reviewer_scope, reviewer_turn_problems
+    from auto_research.agents.reviewer_tools import reviewer_turn_problems
     from auto_research.provenance import ScopedLookup
 
     assert "error" not in out, f"the review raised: {out.get('error')}"
@@ -378,8 +378,7 @@ def _assert_filed_and_valid(world: World | None, out: dict) -> Any:
     from tests.briefs import handle_problems
 
     briefs = out.get("briefs") or {}
-    problems = [*reviewer_turn_problems(report, lookup=lookup, scope=reviewer_scope(lookup),
-                                        budgets=out["budgets"], briefs=briefs),
+    problems = [*reviewer_turn_problems(report, lookup=lookup, budgets=out["budgets"], briefs=briefs),
                 *handle_problems(briefs, out.get("viewable") or (lambda h: store.get(h) is not None))]
     assert problems == [], f"a filed report failed its own check: {problems}"
     # A typed ObsID is text since 2026-11-28 (value boxes): the verdict is production's check above.

@@ -345,6 +345,17 @@ def returns_problems(tool: str, returns: Any, schema: Any = None, writes: Any = 
     return problems
 
 
+def required_returns_problems(tool: str, spec: Any) -> list[str]:
+    """Launch's rule: every declared toolkit tool declares ``returns``. Why it does not: absent
+    (what to declare), or malformed (:func:`returns_problems`, the one shape rule). Empty when it does."""
+    if not isinstance(spec, Mapping) or spec.get(RETURNS_KEY) is None:
+        return [f"{tool}: it declares no {RETURNS_KEY}; add a mapping from each returned key (a JSON "
+                'pointer such as "/fit_stat", "$stdout", "$products") to its role (measured, constant, '
+                f'log, or {{"role": "echo", "of": "<argument>"}} for an echo of an argument), or "{NAVIGATION}" for a tool whose whole output is a '
+                "listing"]
+    return returns_problems(tool, spec[RETURNS_KEY], spec.get("args_schema"), spec.get(WRITES_KEY))
+
+
 def flat_returns(returns: Any) -> dict[str, str]:
     """What a receipt records of a tool's ``returns`` (``Receipt.returns``), one that
     :func:`returns_problems` accepts: each key → ``measured`` | ``constant`` | ``log`` |
@@ -549,5 +560,5 @@ __all__ = [
     "ToolValues", "VALUE_KEY", "VALUE_ROLES",
     "READS_KEY", "WRITES_KEY", "check_arguments", "declared_defaults", "declared_kinds", "declared_output_names",
     "declared_outputs", "declared_records", "flat_returns", "manifest_problems", "output_name", "record_pins",
-    "record_value", "returns_problems", "spec_problems", "tool_values", "typed_parameter",
+    "record_value", "required_returns_problems", "returns_problems", "spec_problems", "tool_values", "typed_parameter",
 ]

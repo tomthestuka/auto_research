@@ -430,3 +430,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   text (a message, a reply, a steer, a brief, the coder's question) as [ or ], so only the runtime
   draws a value's box; a child's report and an answer keep the boxes `_for_reader` drew; the entry's
   `text` keeps what was written.
+- 2026-11-28 — Row 10 (value boxes): preflight item `toolkit_returns` (`sandbox.registry.check_toolkit_returns`),
+  registered before `toolkit_manifests`: a declared toolkit tool with no `returns` (or a malformed one)
+  refuses the launch, before any model call.

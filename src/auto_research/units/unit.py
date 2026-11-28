@@ -1371,8 +1371,8 @@ class Unit(AgentRole):
             "your_turn": (
                 f"{sender} started you with this brief. Do the work it asks with your tools, write "
                 "your report with write_report and edit_report, then call turn_end: your filed report "
-                f"and the receipts it cites go to {sender}. Rest every number on a receipt you "
-                "produced or one a report you received cites."
+                f"and the receipts it cites go to {sender}. Rest every value on a citation of a receipt "
+                "you produced or one a report you received cites."
             ),
         }
         history, base = await self._history_seed()
@@ -1489,8 +1489,8 @@ class Unit(AgentRole):
             "your_turn": (
                 f"{sender} asks you this job. Answer it with your tools, write your answer with "
                 "write_report and edit_report, then call turn_end: your filed answer and the receipts it "
-                f"cites go to {sender}. Your result report stands as filed. Rest every number on a "
-                "receipt you produced or one a report you received cites; the receipts the job names "
+                f"cites go to {sender}. Your result report stands as filed. Rest every value on a "
+                "citation of a receipt you produced or one a report you received cites; the receipts the job names "
                 "are for you to open with view_receipt."
             ),
         }

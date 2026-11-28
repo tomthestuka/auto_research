@@ -105,7 +105,7 @@ class ReviewerReport(MessageModel):
         default="",
         description=(
             "The final report's abstract: the question, what was done, what was found, and what "
-            "limits it, in plain prose with every number grounded in a receipt."
+            "limits it, in plain prose with every value it rests on a citation."
         ),
     )
     sections: list[ReviewerSection] = Field(

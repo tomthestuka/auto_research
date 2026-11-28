@@ -440,3 +440,67 @@ def test_the_colead_reads_the_ci_jobs_and_the_live_tests_its_payload_lists(tmp_p
     assert listed and all(f"`{key}`" in system for key in listed)
     for job in GATE_JOBS:
         assert f"`{job}`" in system, f"analyst_colead.md does not name the CI job {job!r}"
+
+
+def _box_shape(box: str) -> tuple[str, str, bool]:
+    """A drawn box's form: its kind, whether it holds a value or a quote, and whether a place
+    follows the handle (``⟦paper "…" lib:p4 Table 2⟧``)."""
+    import re
+
+    inner = box[1:-1]
+    kind, _, rest = inner.partition(" ")
+    if rest.startswith('"'):
+        after = rest[rest.index('"', 1) + 1:].split()
+        return kind, "quote", len(after) > 1
+    value, ref = rest.rsplit(" ", 1)
+    assert re.fullmatch(r"[\w:.-]+#/\S*", ref), box
+    return kind, "value", False
+
+
+def test_the_conventions_teach_the_boxes_the_runtime_draws(tmp_path) -> None:
+    """Value boxes row 9: every box ``conventions.md`` shows a reader is one the agent view's printer
+    (``provenance.bindings.render_values``) draws, in the same form, for receipts minted through
+    ``guard_toolkit_call`` (the store's records stand-in outside it), the request's words a choice, a
+    whole cite and a value with no store end left in braces; every box kind is taught; the retired
+    ``value [handle#/pointer]`` form is gone."""
+    import re
+
+    from auto_research.agents.prompts import prompts_dir
+    from auto_research.provenance import sha256_file
+    from auto_research.provenance.bindings import render_values
+    from auto_research.provenance.boxes import Box
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import FIT_ROLES, RECORD, _fit, _Unit
+
+    try:
+        unit = _Unit(tmp_path)
+        unit.backend.returns["fit"], unit.backend.answers["fit"] = FIT_ROLES, _fit
+        defaulted = unit.call("fit", {"src": RECORD}).handle
+        typed = unit.call("fit", {"src": RECORD, "threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
+        unit.backend.returns["say"] = {"$stdout": "measured", "/value": "measured"}
+        unit.backend.answers["say"] = lambda sent: {"stdout": "chi2 = 3.21 over 9 bins", "value": 0.5}
+        printed = unit.call("say", {"src": RECORD}).handle
+        pdf = tmp_path / "p.pdf"
+        pdf.write_bytes(b"%PDF-1.7\nPD = 4.0 plain ascii body")
+        paper = unit.store.mint(source="lib", kind="paper", produced_by="read_paper", path=pdf, title="T",
+                                source_path=pdf, source_sha256=sha256_file(pdf)).handle
+        request = unit.store.mint_input("Measure the slope in the 2-8 keV band.", kind="human",
+                                        produced_by="research_request").handle
+        storeless = unit.call("say", {}).handle
+        text = (f'{{{{{typed}#/fit/kT}}}} {{{{{printed} "chi2 = 3.21"}}}} {{{{{typed}#/$args/threshold}}}} '
+                f'{{{{{defaulted}#/$args/threshold}}}} {{{{{paper} "4.0" Table 2}}}} {{{{{request} "2-8 keV"}}}}')
+        drawn = re.findall(r"⟦[^⟧]*⟧", render_values(text, unit.store))
+        # As the conventions say: a whole-receipt cite, and a value whose chain reaches no store
+        # object, read in braces.
+        unboxed = f"{{{{{typed}}}}} {{{{{storeless}#/value}}}}"
+        assert render_values(unboxed, unit.store) == unboxed
+    finally:
+        close_openers()
+    assert [b.split(" ", 1)[0][1:] for b in drawn] == [
+        "evidence", "evidence", "choice", "fixed", "paper", "choice"], drawn
+
+    conventions = (prompts_dir() / "conventions.md").read_text(encoding="utf-8")
+    taught = re.findall(r"⟦[^⟧ ]+ [^⟧]*⟧", conventions)
+    assert {b.split(" ", 1)[0][1:] for b in taught} == {box.value for box in Box}
+    assert {_box_shape(b) for b in taught} <= {_box_shape(b) for b in drawn}, (taught, drawn)
+    assert not re.search(r"\d \[[\w:.-]+#/", conventions), "the retired 'value [handle#/pointer]' form"

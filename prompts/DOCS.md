@@ -26,11 +26,15 @@ runtime prompt text that names build-time governance files.
 Runtime prompt files:
 - `conventions.md` — what every unit follows, loaded before the role's own file for the
   reviewer, librarian, worker and lead (`agents.prompts.UNIT_ROLES`): the report and `turn_end`
-  as the one exit, receipts and handles (the same string for everyone; `view_receipt` opens any),
-  evidence versus where to look, the ways to write a number (a value reference `{{h#/key}}`, a
-  value a call was given `{{h#/$args/<name>}}`, shown as given to that call and describing how a
-  result was made, a printed value cited and copied, a paper attribution, a derived number from a
-  tool), derivations in sympy inside toolkit tools carrying their conventions, writing prose (a
+  as the one exit, receipts and handles (the same string for everyone; `view_receipt` opens any; a
+  toolkit reply's `[roles: …]` line), what can be cited versus where to look, a result of the
+  analysis resting on evidence boxes and a peer's finding resting on plain numbers or only on
+  choice, fixed or paper boxes treated as unsupported until its evidence is shown, writing a number
+  (value boxes: a typed number is text; a cited value is shown in the box the runtime draws,
+  `⟦evidence …⟧`, `⟦choice …⟧`, `⟦fixed …⟧`, `⟦paper …⟧`, the forms `provenance.bindings.render_values`
+  prints, pinned by `tests/test_prompts.py`; the writer writes the citation: a value reference
+  `{{h#/key}}`, a value a call was given `{{h#/$args/<name>}}`, a quote of a text the tool marks
+  measured, the request quoted, a paper attribution, a derived number from a tool), derivations in sympy inside toolkit tools carrying their conventions, writing prose (a
   scientist's paper register; terms coined during the run are described in plain words), working
   with the data store (tools are the one way in; a record `{store, bucket, key, version_id}` names a
   store file; reads pinned to a version; products written once under recipe-built names, reused for
@@ -221,3 +225,15 @@ Compacted 2026-11-21 (D1); detail in git history.
   measured or log; `"navigation"` for a listing), constants that shape a result as declared defaults,
   return rule 6 (what the minting job checks of the roles) and the regression job's root-level checks;
   tests call each tool on two inputs that differ.
+- 2026-11-28 — Value boxes row 9: `conventions.md` "Evidence" and "Writing a number" rewritten for
+  the rules as built (a typed number is text; a cited value is shown in its box, drawn only by the
+  runtime from a citation it resolved; a result rests on evidence boxes; a peer's finding resting on
+  plain numbers or only on choice, fixed or paper boxes is asked for its evidence and treated as
+  unsupported until it is shown; the `[roles: …]` line; a log is cited through the tool's returned
+  values); "How the team talks" says values are cited. `analyst_worker.md`, `analyst_lead.md`,
+  `reviewer.md`, `librarian_io.md` drop the old number rule (every number its own citation, the
+  brief "exempt from grounding", `edit_report` placing numbers) and carry the evidence-box rule;
+  `session_compactor.md` says a typed number is plain text (the record no longer notes them).
+  Kept to its earlier length (the drivers' worker turn sits about 900 tokens under the cold-cache
+  floor, `compaction_cold_min_tokens`, so a longer `conventions.md` makes the turn-boundary
+  compaction fork in scripted tests).

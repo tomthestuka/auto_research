@@ -35,9 +35,9 @@ class AnalystReport(FiguredReport):
     findings: list[str] = Field(
         default_factory=list,
         description=(
-            "The results: one item per result, each a self-contained statement whose every number "
-            "is its own citation ({{handle#/key}}, {{handle \"exact text\"}}); cite what a statement "
-            "without a number rests on as {{handle}}. Every measured value, table row and "
+            "The results: one item per result, each a self-contained statement whose values are "
+            "citations ({{handle#/key}}, {{handle \"exact text\"}}); cite what a statement "
+            "without a value rests on as {{handle}}. Every measured value, table row and "
             "comparison belongs here."
         ),
     )
@@ -144,7 +144,7 @@ class JobBrief(MessageModel):
 class AnswerReport(MessageModel):
     """The report a unit files on a job it was asked (row RC2): the job's answer, filed with
     ``write_report`` and ``turn_end`` in a turn of its own, beside its result report, which stands as
-    filed. Every number in ``answer`` and ``findings`` is its own citation, as in every result report;
+    filed. Every value ``answer`` and ``findings`` rest on is a citation, as in every result report;
     a figure is cited by its receipt handle."""
 
     status: Literal["succeeded", "failed"] = Field(
@@ -153,7 +153,7 @@ class AnswerReport(MessageModel):
     )
     answer: str = Field(
         default="",
-        description="The answer in prose, every number its own citation; with failed, why it cannot be answered.",
+        description="The answer in prose, each value a citation; with failed, why it cannot be answered.",
     )
     findings: list[str] = Field(
         default_factory=list,

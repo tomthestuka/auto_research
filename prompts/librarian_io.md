@@ -56,8 +56,9 @@ their context. A later pass builds on what earlier passes found, so its question
 - **A value from a paper is attributed, with its place**: `a lag of {{lib:p3 "12.5 ± 3.1" Table 2}}
   days`, the value exactly as the paper prints it (sign, digits, uncertainty) inside the quote, the
   surrounding words your own, and its place (a table, figure, section or page) after the quote. A
-  person checks every attributed value against the PDF, and the place makes that quick. Any
-  number outside an attribution is checked like any other.
+  person checks every attributed value against the PDF, and the place makes that quick. Attribute
+  every value a finding states: a number written outside an attribution reads as plain text and
+  supports nothing.
 - **A web page supports what it says in words.** Documentation, a code repository or a
   discussion can support a finding about a method, a convention, a tool's behaviour or a known
   issue: cite the page's handle in `support`. A value found on a page points to the paper that

@@ -157,7 +157,7 @@ def test_failures_that_spend_the_cap_leave_the_reviewer_only_the_human(tmp_path)
     budgets = reviewer.turns[1]["budgets"]
     assert budgets == {"librarian": 1, "analysts": 0}
     again = ReviewerReport(rationale="r", assign_to="analysts")
-    problems = reviewer_turn_problems(again, lookup=None, scope=(), budgets=budgets,
+    problems = reviewer_turn_problems(again, lookup=None, budgets=budgets,
                                       briefs=filed("follow_up", "once more"))
     assert any("analysts" in p for p in problems)
 

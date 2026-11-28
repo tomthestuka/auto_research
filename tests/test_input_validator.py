@@ -78,7 +78,8 @@ def _toolkit(root: Path, properties: dict, required=(), **entry) -> Path:
     (pkg / "skills").mkdir(parents=True)
     manifest = {"research_toolkit.demo_utils.fit": {
         "module": "demo_utils.lib", "fn": "fit", "description": "Fit a demo model.",
-        "args_schema": {"type": "object", "properties": properties, "required": list(required)}, **entry}}
+        "args_schema": {"type": "object", "properties": properties, "required": list(required)},
+        "returns": {"$stdout": "measured"}, **entry}}
     (pkg / "skills" / "__init__.py").write_text(f"TOOL_MANIFEST = {manifest!r}\n")
     (pkg / "__init__.py").write_text("from demo_utils.skills import TOOL_MANIFEST\n")
     return root
@@ -91,7 +92,10 @@ def _fresh_demo_modules():
         del sys.modules[name]
 
 
-def test_the_real_toolkit_declares_every_kind():
+def test_the_real_toolkit_declares_every_kind_and_every_return():
+    from auto_research.sandbox.registry import check_toolkit_returns
+
+    check_toolkit_returns()  # preflight's toolkit_returns on the configured research_toolkit
     check_toolkit_manifests()  # the configured research_toolkit: raises on any undeclared kind
 
 

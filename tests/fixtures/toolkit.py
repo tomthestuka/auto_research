@@ -174,6 +174,11 @@ TOOL_MANIFEST: dict = {
             },
             "required": ["csv_path"],
         },
+        "returns": {
+            "/source": {"role": "echo", "of": "csv_path"}, "/n_rows_read": "measured", "/n_rows_used": "measured",
+            "/low_counts": "measured", "/high_counts": "measured", "/ratio": "measured",
+            "/ratio_err": "measured", "/mean_pa_deg": "measured",
+        },
     },
 %(extra)s}
 '''
@@ -457,6 +462,7 @@ PRODUCTS_MANIFEST = '''\
             },
             "required": ["csv_path", "out_dir"],
         },
+        "returns": {"$stdout": "measured", "$products": "measured", "/ratios": "measured"},
     },
     "%(toolkit)s.demo_utils.plot_band_ratio": {
         "module": "demo_utils.lib.demo_products",
@@ -486,6 +492,7 @@ PRODUCTS_MANIFEST = '''\
             },
             "required": ["ratios"],
         },
+        "returns": {"$stdout": "log", "$products": "measured"},
     },
     "%(toolkit)s.demo_utils.count_rows": {
         "module": "demo_utils.lib.demo_products",
@@ -512,6 +519,7 @@ PRODUCTS_MANIFEST = '''\
             },
             "required": ["csv_path", "min_counts"],
         },
+        "returns": {"$stdout": "measured"},
     },
 '''
 
@@ -638,6 +646,7 @@ TOOL_MANIFEST: dict = {
             },
             "required": ["tables"],
         },
+        "returns": {"$stdout": "log", "$products": "measured"},
     },
     "%(toolkit)s.other_utils.count_lines": {
         "module": "other_utils.lib.other_store",
@@ -653,6 +662,7 @@ TOOL_MANIFEST: dict = {
             },
             "required": ["src"],
         },
+        "returns": {"$stdout": "measured", "/lines": "measured"},
     },
     "%(toolkit)s.other_utils.copy_record": {
         "module": "other_utils.lib.other_store",
@@ -675,6 +685,7 @@ TOOL_MANIFEST: dict = {
             },
             "required": ["src", "subject"],
         },
+        "returns": {"$stdout": "log", "/record": "measured"},
     },
 }
 '''

@@ -2169,3 +2169,9 @@ says otherwise.
   arguments (`manifest_roles`); the regression job also runs the toolkit's root-level checks (every
   top-level folder's `tests/`, a root `tests/`), so the store helper's store-access check judges the
   change.
+- 2026-11-28 — Row 10 (value boxes, launch requires roles): `ToolkitRegistry.returns_errors` (every tool
+  without `returns`, or with a malformed one, from `provenance.inputs.required_returns_problems`, which
+  shares `returns_problems`); `check_toolkit_returns(root=None)` is preflight's own item
+  `toolkit_returns`, registered before `toolkit_manifests`, which refuses the same problems; each names
+  the tool (`<toolkit>.<package>.<tool>`), the toolkit's root and what to declare. The shared test
+  fixture toolkit (`tests/fixtures/toolkit.py`) and the registry fixtures declare `returns`.

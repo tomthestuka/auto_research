@@ -58,6 +58,7 @@ def _entry(toolkit: str, package: str, tool: str, fn: str = "count_words") -> st
             }},
             "required": ["path"],
         }},
+        "returns": {{"$stdout": "measured"}},
     }},
 '''
 
@@ -176,6 +177,25 @@ def test_the_launch_refuses_two_tools_reaching_a_model_under_one_name(tmp_path, 
     configure(_contract("x_y", one, "z_utils", "one"), _contract("x", two, "y_z_utils", "two"), worker_b=["x"])
     with pytest.raises(RuntimeError, match=r"x_y_z_utils_t \(x_y\.z_utils\.t, x\.y_z_utils\.t\)"):
         _check("toolkit_manifests")()
+
+
+def test_the_launch_refuses_a_toolkit_tool_without_returns_as_its_own_preflight_item(tmp_path, configure):
+    from auto_research.preflight import build_default_preflight
+
+    names = build_default_preflight().names()
+    assert names.index("toolkit_returns") < names.index("toolkit_manifests")
+    b = build_mini(tmp_path / "b")
+    manifest = b / BETA_PKG / "skills" / "__init__.py"
+    manifest.write_text(manifest.read_text().replace('        "returns": {"$stdout": "measured"},\n', ""))
+    configure(_contract(BETA, b, BETA_PKG, BETA_ENV), worker_b=[BETA])
+    with pytest.raises(RuntimeError) as refused:
+        _check("toolkit_returns")()
+    text = str(refused.value)
+    assert f"{BETA}.{BETA_PKG}.count_words: it declares no returns" in text and str(b) in text
+    manifest.write_text(manifest.read_text().replace(
+        '"description": "Count the words of a text file.",',
+        '"description": "Count the words of a text file.", "returns": {"$stdout": "measured"},'))
+    _check("toolkit_returns")()
 
 
 def test_an_executing_unit_naming_two_toolkits_is_refused_at_launch(tmp_path, configure):

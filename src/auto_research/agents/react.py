@@ -220,7 +220,7 @@ def use_env_tool_def() -> dict:
             "which version a package has, whether a module imports, what a command prints there. "
             "Name one from list_env; with no name, your shell returns to your tools' own "
             "environment. Your toolkit tools keep running in their own environment. What the "
-            "shell shows is where you looked; a number in your report comes from a toolkit tool."
+            "shell shows is where you looked; a value your report rests on comes from a toolkit tool."
         ),
         "input_schema": {
             "type": "object",
@@ -453,9 +453,9 @@ def ask_tool_def(peers: Sequence[str]) -> dict:
         "name": ASK_TOOL,
         "description": (
             "Ask another unit of this run a bounded question and keep working: it returns at once. The "
-            "unit answers in a turn of its own with a filed answer, each number cited; the answer arrives "
+            "unit answers in a turn of its own with a filed answer, each value cited; the answer arrives "
             "in your inbox with the receipts it cites, which you may then cite. Use ask for a question "
-            "whose answer you will rest numbers on, and message for a quick clarification. "
+            "whose answer you will rest values on, and message for a quick clarification. "
             "wait_for_reply waits for the answer; list_peers lists your open jobs."
         ),
         "input_schema": {
@@ -705,7 +705,7 @@ def catalog_query_tool_def(stores: Sequence[str]) -> dict:
             "and subject; view 'objects' shows one product in full (its recipe inputs included) and its "
             "objects as records {store, bucket, key, version_id} with sha256 and size. Name those records in a tool call's record argument or in a brief's "
             "validation_data. The answer records where you looked: cite a toolkit tool's result for "
-            "any number."
+            "any value a claim rests on."
         ),
         "input_schema": {
             "type": "object",
@@ -1495,13 +1495,14 @@ ANSWER_REPORT_FIELDS: tuple[str, ...] = ("status", "answer", "findings")
 ANSWER_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed")
 #: What the answer's report tools add after its layout.
 ANSWER_DESCRIPTION = (
-    "This is your answer to a job a unit asked you; your result report stands as filed. Every number in "
-    "your answer is its own citation, in the forms the conventions give: a value a tool returned, "
+    "This is your answer to a job a unit asked you; your result report stands as filed. Write each value "
+    "your answer rests on as a citation, in the forms the conventions give: a value a tool returned, "
     "{{handle#/key}}; a value a call was given, {{handle#/$args/<name>}} (it describes the call); a value a "
     'tool only printed, {{handle "exact text"}}; a paper\'s value with its place, '
-    '{{lib:p4 "1.10 ± 0.08" Table 2}}. A statement without a number cites what it rests on as {{handle}}. '
-    "Rest each number on a receipt you produced or one a report you received cites. turn_end names each "
-    "number it cannot place."
+    '{{lib:p4 "1.10 ± 0.08" Table 2}}. The asker reads each one in its box; a number typed outside a '
+    "citation reads as plain text. A statement without a value cites what it rests on as {{handle}}. "
+    "Rest each value on a receipt you produced or one a report you received cites. turn_end names each "
+    "citation it cannot accept."
 )
 
 
@@ -1511,7 +1512,7 @@ def answer_rules(turn: Any, report: Any) -> list[str]:
     answer = str(getattr(report, "answer", "") or "").strip()
     if getattr(report, "status", None) == "succeeded" and not answer and not _filled(getattr(report, "findings", None)):
         return ["The answer declares status 'succeeded' and holds no answer. Write it under # answer, "
-                "each number its own citation, with the results it rests on as '- ' items under # findings."]
+                "each value it rests on a citation, with the results it rests on as '- ' items under # findings."]
     if getattr(report, "status", None) != "succeeded" and not answer:
         return ["The answer declares status 'failed' and # answer is empty. Write under # answer why the job "
                 "cannot be answered with what you have, so the unit that asked can plan its next step."]
@@ -1628,13 +1629,12 @@ _FIGURE_SOURCE_LEAD = (
 
 #: What the analysts' edit tools add after the layout: how numbers and figures are cited.
 _ANALYST_EVIDENCE = (
-    "Every number in your prose comes from a receipt: each tool result is labelled "
-    "[receipt <handle>]. Write a value a tool returned as its reference, {{handle#/key}}, which the "
-    "runtime fills in; a value a call was given (an identifier, a band, a setting) as "
-    "{{handle#/$args/<name>}}, which describes how that result was made, while a result is cited by "
-    'the value a tool returned; a value a tool only printed as a quote, {{handle "exact text"}}. A statement without a number cites what it rests '
-    "on as {{handle}}. Compute any derived value with a tool so the calculation has its own receipt. "
-    "turn_end names each number it cannot place."
+    "Each tool result is labelled [receipt <handle>]. Write a value a tool returned as its reference, "
+    "{{handle#/key}}, which the runtime fills in and boxes; a value a call was given (an identifier, a band, "
+    "a setting) as {{handle#/$args/<name>}}, which describes how a result was made; a value a tool only "
+    'printed as a quote, {{handle "exact text"}}. A typed number is plain text and supports no finding. A '
+    "statement without a value cites what it rests on as {{handle}}. Compute any derived value with a tool. "
+    "turn_end names each citation it cannot accept."
 )
 
 

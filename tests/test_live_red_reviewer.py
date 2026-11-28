@@ -44,7 +44,7 @@ UNIT = "reviewer"
 
 def test_red_reviewer(tmp_path, monkeypatch):
     from auto_research.agents.reviewer_tools import (
-        REVIEWER_SOURCE, ReviewerRender, reviewer_scope, reviewer_turn_problems,
+        REVIEWER_SOURCE, ReviewerRender, reviewer_turn_problems,
     )
     from auto_research.agents.roles import ReviewerAgent
     from auto_research.monitor import RunMonitor
@@ -111,7 +111,7 @@ def test_red_reviewer(tmp_path, monkeypatch):
         from tests.briefs import handle_problems
 
         briefs = dict(reviewer.filed_briefs)  # its follow_up brief, when it assigned a team (§9.8)
-        return [*reviewer_turn_problems(filed, lookup=lookup, scope=reviewer_scope(lookup), budgets=BOTH,
+        return [*reviewer_turn_problems(filed, lookup=lookup, budgets=BOTH,
                                         briefs=briefs),
                 *handle_problems(briefs, lambda h: store.get(h) is not None)]
 

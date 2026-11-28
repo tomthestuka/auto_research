@@ -3,8 +3,8 @@ first, then documentation, code and community practice), bound to what was read.
 
 The librarian writes this inside its own loop with ``edit_report`` and files it with ``turn_end``,
 the same lifecycle as an analyst's report. Every claim names the captured documents that support
-it by handle (``lib:p4`` a paper, ``lib:w2`` a web page), and every number sits inside a quote of
-one of them, so the reviewer receives claims it can check against the very text the librarian read.
+it by handle (``lib:p4`` a paper, ``lib:w2`` a web page), and every value it states sits inside a
+quote of one of them, so the reviewer receives claims it can check against the very text the librarian read.
 
 The schema is **permissive** so a partial write mid-loop is legal; completeness (a finding with no
 support, a handle that resolves to nothing, an unfiled status) is ``turn_end``'s job. There is no
@@ -28,7 +28,7 @@ class LiteratureFinding(MessageModel):
     claim: str = Field(
         description=(
             "One self-contained statement of what the documents you read report — papers, "
-            "documentation, code, discussions — in prose. Attribute every number to the paper it "
+            "documentation, code, discussions — in prose. Attribute every value to the paper it "
             "comes from, with its place: {{lib:p3 \"value\" Table 2}}. A web page supports a statement "
             "that carries no value."
         )

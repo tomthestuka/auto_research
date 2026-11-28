@@ -1381,3 +1381,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   turn never re-issued, the wait outside the cycle rule, no `$args` oracle cell).
 - 2026-11-28 — Value boxes row 5 (review F2): `Unit.run_brief` hands the child its brief with each ⟦ ⟧ the
   parent wrote printed as [ ] (`provenance.bindings.escape_reserved`): only the runtime draws a value's box.
+- 2026-11-28 — Value boxes row 9: `Unit.run_brief` and the answer turn's `your_turn` text ask the unit
+  to rest every value on a citation (was "every number on a receipt").

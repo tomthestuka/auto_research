@@ -10,7 +10,7 @@ or the human channel, handed to the harness through :func:`context_host`:
   compaction instruction (``prompts/session_compactor.md``) and the tag index, its tools declared and
   refused, the sections through native structured output (:class:`CompactionSections`);
 * the **check** of the fork's answer (:func:`check_sections`): every handle a receipt of this run,
-  every number inside a citation (``provenance.bindings``), problems marked in place;
+  an unknown one marked in place (a number typed outside a citation is text, value boxes 2026-11-28);
 * the seat's **moments** (:func:`seat_timeline`: each turn's pass and round, each call, result and
   text shown, from the run ledger) and its **coding links** (:func:`seat_links`: each link's facts
   and the lead's own summary, from the ledger's rows), both read up to a replay's bound;
@@ -52,9 +52,6 @@ from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
 HUMAN_HEADS = ("[Reply from the human]", "[Human steer]", "[Message from human]")
 #: How another member's text opens (``InboxEntry.render``); the human's and a notice's do not count.
 _PEER_HEAD = re.compile(r"^\[Message from (?!human\])[^\]]+\]")
-
-#: A figure's catalog label, which names a figure (``[self:1]``, ``[analyst_worker_1:2]``).
-_FIGURE_LABEL = re.compile(r"\[(?:self|[a-z_][a-z0-9_]*):\d+\]")
 
 #: The heading of a retired segment boundary's summary (old ledgers' replay).
 RECEIPT_SUMMARY_NOTE = (
@@ -187,21 +184,6 @@ assert tuple(k for k in CompactionSections.model_fields if k != "analysis") == (
 ), "the fork's schema and the harness's sections drift"
 
 
-def _number_problems(text: str) -> list[str]:
-    """Each number in ``text`` outside a citation (the rule every report follows), with the words
-    around it, so a retry can find each one."""
-    from auto_research.provenance.bindings import typed_numbers
-    from auto_research.provenance.syntax import parse
-
-    # A figure's catalog label (`[self:1]`, `[analyst_worker_1:2]`) names a figure, as a handle does.
-    spans = [m.span() for m in _FIGURE_LABEL.finditer(text)]
-    out = []
-    for n in typed_numbers(parse(text), spans):
-        around = " ".join(text[max(0, n.start - 30):n.end + 20].split())
-        out.append(f"{n.text} (in \"…{around}…\")")
-    return out
-
-
 #: How an unknown handle is marked in place in the fork's text (the record is navigation, never
 #: evidence: nothing the fork wrote is discarded for a citation problem).
 UNKNOWN_HANDLE_MARK = " [no receipt of this run has this handle]"
@@ -217,7 +199,7 @@ def _known(role: Any, handle: str) -> bool:
 
 def mark_text(role: Any, text: str) -> tuple[str, list[str]]:
     """``text`` with every citation of an unknown handle marked in place, and the notes: each
-    unknown handle, and each number written outside a citation (left as written)."""
+    unknown handle. A number written outside a citation is text and stays as written."""
     from auto_research.provenance.syntax import parse, print_text
 
     notes: list[str] = []
@@ -229,10 +211,6 @@ def mark_text(role: Any, text: str) -> tuple[str, list[str]]:
         return text[cite.start:cite.end] + UNKNOWN_HANDLE_MARK
 
     printed = print_text(parse(text), marked, lambda written: written)
-    numbers = _number_problems(text)
-    if numbers:
-        notes.append("numbers written outside a citation (left as written): "
-                     + "; ".join(dict.fromkeys(numbers)))
     return printed, notes
 
 
@@ -240,7 +218,7 @@ def check_sections(role: Any, sections: Mapping[str, Any]) -> tuple[dict[str, An
     """The fork's answer with its problems marked in place, and the notes (ruling 2026-11-20: the
     check never discards the fork's output). An unknown handle in a text is marked; one in
     ``needed`` is left out (nothing to reopen); a digest under an unknown handle is kept with
-    its handle marked; a number outside a citation stays as written and is noted."""
+    its handle marked; a number outside a citation is text and stays as written."""
     marked: dict[str, Any] = dict(sections)
     notes: list[str] = []
     for key in context.FORK_TEXT_SECTIONS:

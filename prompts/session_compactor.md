@@ -45,9 +45,10 @@ Then fill each section. A section with nothing to say holds the single word `Non
 
 - **Every value is a citation.** Write a value a tool returned as its reference,
   `{{handle#/json-pointer}}`, a value a call was given as `{{handle#/$args/name}}`, a quoted span as
-  `{{handle "exact words"}}`, and a paper's value as its attribution. A number written any other way
-  is refused, counts and settings included, so describe a quantity in words ("the three scenarios",
-  "the full grid") and point to the receipt that holds it. Write every list with `-` bullets.
+  `{{handle "exact words"}}`, and a paper's value as its attribution, so your next turn reopens each
+  value from its receipt. A number typed any other way stays plain text that traces to nothing, so
+  describe a count or a setting in words ("the three scenarios", "the full grid") and point to the
+  receipt that holds it. Write every list with `-` bullets.
 - **Tags are copied as written.** Cite a moment with a tag from the tag index or from the
   earlier record exactly as it is written there.
 - **Who said what.** Only a turn headed as a text from the human is the human. A line headed
