@@ -98,9 +98,10 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
 - **Plan and debate before coding**, to convergence with the human, **except** when the human told or permitted you to
   proceed (a go-ahead, an approved plan, a change waved on). Use a plan mode where offered. Reading and searching to form
   the plan are always allowed.
-- **No git operation that writes** (`add`, `commit`, `push`, branch create/delete, `checkout`, `stash`, `reset`, tags),
-  in either repo. **Read-only git is allowed** (ruling 2026-11-21): `status`, `diff`, `log`, `show`, `blame`,
-  `ls-files`, `rev-parse`, listing branches. The human runs all writing git; finish by summarising what changed in
+- **Git: read and write, never destructive** (ruling 2026-11-28, both repos; replacing 2026-11-21's read-only rule):
+  `add`, `commit`, creating a branch or worktree and other non-force operations are allowed; never `reset --hard`, a
+  force push, deleting a branch or tag, rewriting history, `clean -f`, dropping a stash, or a checkout or restore that
+  discards work. Stage explicit paths (never a secret); push only when the human asks; summarise what changed in
   which files. (The runtime's git workflow, P2 §9.9, is application code.)
 - **Keep every `DOCS.md` synced** in the same session, with a changelog entry (out-of-sync docs are a bug), and
   **`README.md`** whenever a change touches what it describes (build status, architecture, model defaults, getting
@@ -1294,3 +1295,11 @@ ruling; detail in git history.
   then a run incident; a failed dependency a fact in the dependent brief; `ask` with the ruled out-of-turns text (Q1);
   the asker may end its turn with a job open (Q2); units prompted on every channel. Value boxes (measured, chosen,
   fixed, paper) and the lineage job decided, not built (row VB).
+- 2026-11-28 — Rulings (user): build-time coding agents may use git read-write in both repos, never destructively
+  (§3); value boxes: plain numbers are accepted as text, `turn_end` no longer refuses an uncited number, boxes
+  ([evidence], [choice], [fixed], [paper]) drawn only by the runtime and visible to agents and humans, box syntax in
+  written text refused, a number quoted from a declared log refused, the toolkit's store access formalised (plan
+  `tmp_value_boxes.md` §5–§6; built at row VB's close); step 6: kind B wraps any agentic coding pipeline, one credit
+  pool per toolkit, a merge queue per toolkit (a session per worktree, landing under a lock, a conflict sent back to
+  its coder at no credit), vendors coder ≠ holder ≠ co-lead checked at spawn, any holder starts a pipeline at any
+  time, lead and worker merge into one analyst definition at step 6a (plan `tmp_step567_K_design.md` §7–§8).
