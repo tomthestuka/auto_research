@@ -213,6 +213,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.toolkit_contract import (
         check_toolkit_contract,
         check_toolkit_grants,
+        check_toolkit_stores,
         check_toolkit_test_data,
         check_toolkits_clean,
         check_toolkits_git_identity,
@@ -256,6 +257,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("reach_excludes_other_toolkits", check_reach_excludes_other_toolkits)
     # Each toolkit a definition names is a toolkit: a checkout whose commit reads, with a tool.
     preflight.register("toolkit_grants", check_toolkit_grants)
+    # Each store a unit holds keys to is one its toolkit says it is used on (before any store server starts).
+    preflight.register("toolkit_stores", check_toolkit_stores)
     # The data stores (step 0b): a local store's servers are started here, then each is checked.
     preflight.register("store_config", check_store_config)
     preflight.register("store_servers", check_store_servers)

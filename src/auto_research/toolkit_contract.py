@@ -334,6 +334,63 @@ def check_toolkit_grants() -> None:
         raise RuntimeError("; ".join(problems))
 
 
+def check_toolkit_stores() -> None:
+    """Launch-time preflight (no LLM, ``toolkit_stores``): a store a unit holds keys to
+    (``reach.stores``) is one of the stores each toolkit that unit names says it is used on. The
+    toolkit lists them in its own config, read as data (``storelib/tool_config.yaml`` ``stores:``,
+    user ruling 2026-11-28); its helper refuses every record of another store, so a run on one
+    launches cleanly and then fails every store call. A toolkit that lists no stores and has no
+    store tool (a ``writes``/``reads`` key or a ``record`` argument in its manifests) passes. A unit naming
+    no toolkit (the lead, which reads the catalog) is not checked; an unreadable file counts as naming no stores."""
+    import yaml
+
+    from auto_research.sandbox.registry import manifest_literal
+    from auto_research.units.definitions import load_definitions
+
+    problems: list[str] = []
+    for definition in load_definitions().values():
+        run_stores = [name for name, _role in definition.reach.stores]
+        for toolkit_name in definition.toolkits:
+            if not run_stores:
+                continue
+            contract = toolkit_named(toolkit_name)
+            declared = None
+            try:
+                data = yaml.safe_load((contract.root / "storelib" / "tool_config.yaml").read_text(encoding="utf-8"))
+                declared = data.get("stores") if isinstance(data, dict) else None
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                pass
+            declared = [str(n) for n in declared] if isinstance(declared, list) else []
+            if declared:
+                missing = [n for n in run_stores if n not in declared]
+            else:
+                missing = run_stores if _has_store_tools(contract, manifest_literal) else []
+            for store in missing:
+                problems.append(
+                    f"unit {definition.name} holds keys to the store {store!r}, but toolkit {toolkit_name} "
+                    f"({contract.root}) names stores {declared or 'none (file missing, unreadable or empty)'} (storelib/tool_config.yaml `stores:`); add "
+                    f"{store!r} to that list, or point the unit's reach.stores at one of them")
+    if problems:
+        raise RuntimeError("; ".join(problems))
+
+
+def _has_store_tools(contract: ToolkitContract, manifest_literal) -> bool:
+    """Whether any manifest tool of ``contract`` reads or writes a store (read as data)."""
+    for package in contract.packages():
+        try:
+            literal = manifest_literal((contract.root / package / "skills" / "__init__.py").read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for tool in (literal or {}).values():
+            if not isinstance(tool, dict):
+                continue
+            arguments = tool.get("arguments")
+            if tool.get("writes") or tool.get("reads") or any(
+                    isinstance(a, dict) and a.get("kind") == "record" for a in (arguments if isinstance(arguments, list) else [])):
+                return True
+    return False
+
+
 class ToolkitUnreadable(RuntimeError):
     """The toolkit's authoring branch does not read (git failed): a fault of the infrastructure, never
     the brief's (row RC0 review: "not committed" is said only of a tool the branch truly lacks)."""

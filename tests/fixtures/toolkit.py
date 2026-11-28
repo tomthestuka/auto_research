@@ -1022,6 +1022,8 @@ def build_toolkit(
         encoding="utf-8")
     for pkg in (demo, other):
         (pkg / "tool_config.yaml").write_text(f"env: {ENV_ID}\ndefault_call_timeout_s: 60\n", encoding="utf-8")
+    (root / "storelib").mkdir()
+    (root / "storelib" / "tool_config.yaml").write_text("stores: [db]\n", encoding="utf-8")  # the stores it is used on
     env = root / "envs" / ENV_ID
     env.mkdir(parents=True)
     (env / "env.yaml").write_text(ENV_YAML % {"base": env_base}, encoding="utf-8")

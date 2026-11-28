@@ -442,3 +442,54 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     assert f"{BETA}.{BETA_PKG}.count_lines" in tools_b and f"{BETA}.{BETA_PKG}.count_lines" in tools_run
     assert not any(t.startswith(f"{BETA}.") for t in tools_a)
     assert after_b == fixture.git(b, "rev-parse", "HEAD").strip() and after_a == booted_a and same_repl_a
+
+
+# ── the stores a toolkit says it is used on (preflight `toolkit_stores`) ─────
+
+
+def test_toolkit_stores_passes_fixture_toolkits_and_the_real_toolkit(two_toolkits, monkeypatch):
+    _check("toolkit_stores")()  # fixture: lists [db]; mini: no stores, no store tool
+    real = Path(__file__).resolve().parents[2] / "research_toolkit"
+    if not (real / "storelib" / "tool_config.yaml").exists():
+        pytest.skip("the real toolkit is not beside this repository")
+    from auto_research.config_paths import CONFIG_DIR_ENV as _env
+
+    monkeypatch.delenv(_env, raising=False)
+    toolkit_contract.reset()
+    try:
+        _check("toolkit_stores")()  # the repository's own configuration, run on the real toolkit
+    finally:
+        toolkit_contract.reset()
+
+
+def test_toolkit_stores_refuses_a_run_store_the_toolkit_does_not_name(tmp_path, configure):
+    a = fixture.build_toolkit(tmp_path / "a", env_base=ANALYSIS_PREFIX.name)
+    (a / "storelib" / "tool_config.yaml").write_text("stores: [other]\n", encoding="utf-8")
+    fixture.git(a, "add", "-A")
+    fixture.git(a, "commit", "-qm", "another store")
+    b = build_mini(tmp_path / "b")
+    configure(A_CONTRACT(a), B_CONTRACT(b))
+    with pytest.raises(RuntimeError) as refused:
+        _check("toolkit_stores")()
+    text = str(refused.value)
+    assert "toolkit research_toolkit" in text and "'db'" in text and "['other']" in text
+    assert "unit analyst_worker " in text and WORKER_B not in text
+
+
+def test_toolkit_stores_refuses_a_store_tool_in_a_toolkit_that_names_no_store(tmp_path, configure):
+    a = fixture.build_toolkit(tmp_path / "a", env_base=ANALYSIS_PREFIX.name)
+    b = build_mini(tmp_path / "b")
+    manifest = b / BETA_PKG / "skills" / "__init__.py"
+    manifest.write_text(manifest.read_text().replace('"description":', '"reads": ["db"], "description":', 1))
+    fixture.git(b, "add", "-A")
+    fixture.git(b, "commit", "-qm", "a store reader")
+    configure(A_CONTRACT(a), B_CONTRACT(b))
+    with pytest.raises(RuntimeError, match=rf"unit {WORKER_B} holds keys to the store 'db', but toolkit {BETA} "):
+        _check("toolkit_stores")()
+
+
+def test_toolkit_stores_runs_before_any_store_server_starts():
+    from auto_research.preflight import build_default_preflight
+
+    names = build_default_preflight().names()
+    assert names.index("toolkit_stores") < names.index("store_servers")

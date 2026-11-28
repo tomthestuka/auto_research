@@ -433,3 +433,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Row 10 (value boxes): preflight item `toolkit_returns` (`sandbox.registry.check_toolkit_returns`),
   registered before `toolkit_manifests`: a declared toolkit tool with no `returns` (or a malformed one)
   refuses the launch, before any model call.
+- 2026-11-28 — Preflight item `toolkit_stores` (`toolkit_contract.check_toolkit_stores`), registered after
+  `toolkit_grants` and before the store servers: a store a unit holds keys to (`reach.stores`) must be in
+  `stores:` of each toolkit the unit names (`storelib/tool_config.yaml`, read as data; a toolkit naming none with
+  no store tool passes). The fixture toolkit now carries `storelib/tool_config.yaml`.

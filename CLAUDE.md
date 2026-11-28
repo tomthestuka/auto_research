@@ -706,6 +706,7 @@ state under the data dir).
     versions it forms the recipe whose hash names the product); a store reader without a `record` argument declares
     `reads: [<store>]`; every store named is declared in `stores:` (refused at launch and by the CI
     pipeline's structural job);
+  - the toolkit names the stores it is used on in its own config (`storelib/tool_config.yaml` `stores:`, read as data); preflight `toolkit_stores` refuses a launch whose unit holds keys to a store its toolkit does not name;
   - the helper (`storelib`, outside the glob, no manifest) writes create-once under
     `<bucket>/<kind>/<subject>/<short hash>[.<n>]/`, five `x-amz-meta-*` entries per object, `recipe.json` last; bucket,
     kind and subject are opaque strings the toolkit chooses (no mission, ObsID or "raw" in `src/`);
