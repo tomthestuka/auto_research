@@ -1084,15 +1084,21 @@ when closed.
   row or column; (c) a figure shape hidden by one indirection (G15 covers what tests call; C-level writes and uncalled
   tools stay with the co-lead); (d) exemption shapes (only the CI pipeline's returned-value check still exempts); (e) a toolkit tool writing model-chosen content; (f)
   `FigureRef`'s fields stay the media carrier. The flagged-quote shape is pinned deterministically only.
-- **XSPEC session tools carry the data's ancestry, not the model's** (XSPEC to be retired, 2026-11-10): `load_data`
-  returns a load mark and `run_fit`, `xspec_status`, `plot_fit`/`plot_iqu` take its `indices` by `$ref` and refuse a
-  session whose mark differs (ruling 3, 2026-11-28; toolkit `9b4dd6f`), so their chain reaches the store; the model a
-  previous fit tool set up (its `start`, `spec_pref`) is in no chain (a model mark, R-1, awaiting the user);
-  `xspec_status` `/model_expression` is declared `constant` though it is session state (roles of non-number values,
-  R-2, awaiting the user); whether the fit tools' `$stdout` is a `log` awaits the user;
-  `test_live_blue_ref_chain.py` B1 should close with `indices`, unrun (IXPE data absent); `tests/dry_sandbox_protocol.py`
-  and `tests/dry_analyst_env.py` still call `xspec_status()` without `indices`, and that cell's docstring says
-  `run_fit` takes no data argument.
+- **XSPEC stays as it is, its move deferred** (user, 2026-11-28: "keep xspec as it is today, and we move to sherpa
+  some other time"; replacing "XSPEC to be retired", 2026-11-10). Built: `load_data` returns a load mark and `run_fit`,
+  `xspec_status`, `plot_fit`/`plot_iqu` take its `indices` by `$ref` and refuse a session whose mark differs (toolkit
+  `9b4dd6f`), so their chain reaches the store. Left: the model a previous fit tool set up (`start`, `spec_pref`) is in
+  no chain (no model mark, ruled); `xspec_status` `/model_expression` is declared `constant` though it is session
+  state; the fit tools' `$stdout` stays result text, quotable, though XSPEC prints banners and iteration lines into
+  it. Future options (research 2026-11-28, `tmp_research_xspec.md`): one stateless `fit` tool at the call boundary
+  (clear, set every global setting, load, fit, errors, fluxes, return one dict; tested 0.06 s, deterministic on a
+  dirtied session) replacing the session tools; Sherpa's object API (no IXPE polarization models in CIAO 4.18: user
+  models and Q/U through the modulation response by hand, relxill rebuilt, validated against XSPEC on a known data
+  set first); 3ML + ixpepy (joint I/Q/U fitting advertised, unverified). XSPEC's model library alone cannot do IXPE
+  polarization (the pol models read the Stokes type from the loaded spectrum). `test_live_blue_ref_chain.py` B1
+  should close with `indices`, unrun (IXPE data absent); `tests/dry_sandbox_protocol.py` and
+  `tests/dry_analyst_env.py` still call `xspec_status()` without `indices`, and that cell's docstring says `run_fit`
+  takes no data argument.
 - **Ledger and receipts are flushed, not fsynced** (ruling 2026-11-23): a killed process loses nothing; a host or VM
   loss can leave the ledger a few seconds behind receipts, store and git, and a resume re-runs from there (measured:
   fdatasync per line 4.3 ms, +17% quick tier). Torn or NUL lines are skipped by `monitor.events.read_rows` and recorded
@@ -1437,3 +1443,4 @@ ruling; detail in git history.
   typed inputs (F7), conda's Terms of Service in the jail.
 - 2026-11-28 — Ruling (user): the README describes what the codebase does and holds, never what agents should do; its
   contributor-rules section removed (those rules live in §3).
+\n- 2026-11-28 — Rulings (user): XSPEC kept as it is (no model mark; a move to a stateless fit tool or Sherpa deferred, §13);\n  the builder uses conda-forge only; a value computed only from chosen inputs is a choice; only `acquire` and\n  `data_catalog` turn an identifier into a store record; a read refuses a record naming a store its toolkit does not\n  declare.\n
