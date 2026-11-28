@@ -24,8 +24,8 @@ research request, searches the literature, runs analyses and reviews the results
 
 **Phases 1–2 — done:** an end-to-end skeleton, then tool authoring and provenance at every role edge. **Phase 3 —
 active: generalize the MTA unit.** Every graph role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
-quick channel, and one report written in its loop that leaves only through `turn_end`'s validator, every number bound
-to a runtime-minted receipt. Phase 3 makes the unit **one configurable thing** (per unit: toolkit roots; sandbox,
+quick channel, and one report written in its loop that leaves only through `turn_end`'s validator, every cited value
+bound to a runtime-minted receipt and shown in the box the runtime draws. Phase 3 makes the unit **one configurable thing** (per unit: toolkit roots; sandbox,
 execution backend and environments; whether it may spawn a unit or the coding pipeline); the four roles become four
 **definitions**. The MTA is a **membrane around an untrusted agent** (ruling 2026-11-22): a jail bounds its reach, one
 door carries every call into our tools (the input validator on the way in, `turn_end`'s validator on the way out), a
@@ -80,15 +80,21 @@ Consequences, each with its measured failure:
 - **The reviewer is the sole I/O** (ruling 2026-09-25): the run starts there, every team's work returns there, its
   `assign_to` routes the graph. The human is an edge endpoint, not a unit; the reply returns as a **nudge**, direction
   that mints no receipt.
-- **Every number a report states is bound to a receipt** (2026-09-24, §7); `turn_end` refuses an uncited number.
+- **Every boxed value is bound to a receipt** (2026-09-24; value boxes, rulings 2026-11-28, §7): a number typed in a
+  report is text, shown as typed, never checked, and supports no claim; a cited value is shown in a **box** (evidence,
+  choice, fixed, paper) that **only the runtime draws**, from the receipt it resolved, the value read from the receipt,
+  never from the writer (written box syntax is refused); an **evidence box needs a chain reaching the store** (the
+  lineage job, §9.8); a peer's result of the analysis resting on plain numbers, or only on choice, fixed or paper
+  boxes, is rejected (user ruling; prompted in `conventions.md` as unsupported until its evidence is shown, no
+  mechanical rule).
 - **Evidence is what the analysis produced, never what a role read** (ruling 2026-09-25: "citing in a report must be to
   sth it has produced, not just read"): only a toolkit tool's return (with its files and figures), a pipeline
-  `commit`, a paper by attribution and the request (cite-only) ground a number (`provenance.store.is_evidence`). Every
+  `commit`, a paper by attribution and the request (cite-only) may be cited (`provenance.store.is_evidence`); only an evidence box supports a result of the analysis. Every
   harness return (`read_file`, `list_dir`, searches, web, the shell) and every brief, human file and published report
   records where a role looked. The human gives verdicts and nudges, never materials.
 
 **Every role edge is a validation point:** live adversarial tests drive each role with a model trying to escape (prose
-answers, idling on free tools, refusals, malformed calls, claiming completion unfiled, an uncited number, an unknown
+answers, idling on free tools, refusals, malformed calls, claiming completion unfiled, an unknown
 handle, a misquoted span) and assert no unfiled artifact, silent exit or ungrounded claim.
 
 ## 3. Coding-agent contract (read this every session)
@@ -230,11 +236,17 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   figure is re-hashed (a disagreeing hash overridden with a note, a missing file dropped). Receipts: every call's output;
   every product declared under `products` in the call's folder `<workdir>/products/<fn>/<call id>/` (ruling 2026-11-04:
   only opt-in output is minted, a store write by the store's records, scratch by nothing); every page fetched, paper
-  opened (the PDF), file a human sends, task handed in (`input`). A human's text mints nothing.
+  opened (the PDF), file a human sends, task handed in (`input`). A human's text mints nothing. Every receipt a
+  toolkit call mints records the roles its manifest declared at that commit (`Receipt.returns`, flattened: pattern →
+  `measured`, `constant`, `log`, `echo:<arg>[,<arg>]`, or `navigation` for a listing) and the arguments the manifest's
+  default filled (`Receipt.defaulted`); every toolkit call's arguments are stored; the call's reply names the roles
+  (`[roles: /fit measured · $stdout log]`); receipts minted before 2026-11-28 load with both empty and read by value
+  (value boxes).
 - **Evidence vs record** (ruling 2026-09-25): evidence only from a declared toolkit's tool (`<toolkit>.<pkg>.<tool>`), a
   `commit` (minted when `submit_for_review` commits: tool, SHA, branch, submissions), a paper, or the request. Citing
   anything else is refused, naming it ("a file you read", "a web page", "shell output", "a task brief", "a tool brief",
-  "a catalog listing"). Briefs (`follow_up`, `what_to_probe`, `tool_request`: reports of their own on the turn's edges, §9.8) are exempt and ground nothing downstream.
+  "a catalog listing", "a listing a tool returned": a toolkit tool declaring `returns: "navigation"`, such as
+  `data_catalog`, whose receipt also passes by no `$ref`, answered "pass the store record the listing names"). Briefs (`follow_up`, `what_to_probe`, `tool_request`: reports of their own on the turn's edges, §9.8) are exempt and ground nothing downstream.
 - **Ancestry:** files a call names are hashed before it runs; an input an earlier receipt produced is its parent, so
   `failed`/`synthetic` propagate to every descendant (a flagged receipt describes, never grounds). Values pass between
   toolkit calls **by reference** (2026-10-26), `{"$ref": "<handle>#<json-pointer>"}`, resolving only the caller's own
@@ -243,7 +255,7 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   (`<handle>#/$args/<name>`); paths and settings typed; `output` the call's folder; `record` a store object, typed,
   never a reference (2026-11-12). No typed digit is compared (`RetypeCheck` removed); a chosen value carries who chose
   it and why.
-- **View is global, citing is scoped** (ruling 2026-10-27): any unit opens any receipt; it rests a number only on its own
+- **View is global, citing is scoped** (ruling 2026-10-27): any unit opens any receipt; it rests a value only on its own
   receipts, the run's inputs, and what the reports it received cite, with ancestors.
 - **Store objects** (step 0b): (store, bucket, key, version_id) + our SHA-256, minted from the store's records (version
   listing before and after the call, the gateway log by the unit's keys); a `record` without a version is pinned to the
@@ -252,36 +264,65 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
   later run; only `ar_human` clears one.
 - **One receipt store per run** (`ReceiptStore.for_run`), append-only, replayed on resume, beside the ledger and out of
   every role's reach, so no role re-mints another's evidence.
-- **One citing syntax; every number is its own citation** (ruling 2026-11-03, replacing scoped grounding), inside `{{
-  }}`: `{{handle}}` a whole receipt (no number); `{{handle#/json-pointer}}` a returned value, which **is its
-  reference** (2026-10-27; shown at 3 significant digits, full value a click away); `{{handle#/$args/<name>}}` what
-  call h was given, any argument kind (ruling 4, 2026-11-23): it describes the call and grounds no result, rendered
-  "given to call h" (a `$ref` into another call still passes only a chosen or passed value, 2026-11-03; an argument
-  that came in by `$ref` keeps the flag rule); `{{handle "…"}}` an exact span of a text receipt; a paper value
-  attributed with a locator, `{{lib:p3 "4.0 ± 0.2 %" Table 2}}` (only papers). An uncited number is refused (with the
-  citation to write when one exists); an uncited value a call was given (an ID, a level, a band edge; no exemption,
-  ruling 5 b) is refused with its `{{handle#/$args/<name>}}` citation when a receipt the unit may cite holds it (RC4),
-  one under 3 significant digits suggested only from the receipts the text already rests on; `[handle]` is refused as
-  markup. A derived number needs a toolkit tool (`tool_request`); the shell grounds
-  nothing (`echo`, write-then-read, `python -c`; 2026-09-25).
+- **One citing syntax, one formal grammar** (rulings 2026-11-03, 2026-11-28): `provenance/citation.lark` (the `lark`
+  wheel, LALR; versioned with `syntax.GRAMMAR_VERSION`) is the spec; `syntax.parse` lexes and parses a text into a tree
+  (`Doc[Text | Number | Cite]`), every problem a diagnostic at its line:col, all found in one pass; every check and view
+  reads that tree, and each view prints from it, escaping written text. Inside `{{ }}`: `{{handle}}` a whole receipt
+  (no value, no box); `{{handle#/json-pointer}}` a returned value, which **is its reference** (2026-10-27; shown at 3
+  significant digits, full value a click away); `{{handle#/$args/<name>}}` what call h was given, any argument kind, any
+  call, a listing's included (ruling 4, 2026-11-23; D2 2026-11-28): it describes the call, in the choice or fixed box
+  (a `$ref` into another call still passes only a chosen or passed value, 2026-11-03; a `$args` value that came in by
+  `$ref` from a flagged receipt is refused too); `{{handle "…"}}` an exact span of a text receipt: a toolkit tool's
+  declared text (`$stdout`, `$products`) or the request; a paper value attributed with a locator,
+  `{{lib:p3 "4.0 ± 0.2 %" Table 2}}` (only papers). A bracketed handle outside a citation (`[h#/k]`, `[… h …]`) is
+  refused as markup. A derived number needs a toolkit tool (`tool_request`); the shell grounds nothing (`echo`,
+  write-then-read, `python -c`; 2026-09-25).
+- **A typed number is text** (user ruling 2026-11-28, retiring 2026-11-03's refusal): a number outside a citation is
+  shown as typed, never checked, never boxed, and supports no claim; the uncited-number refusal, its exemption list
+  (kept only for the CI pipeline's returned-value check, `bindings.ungrounded_numbers`) and RC4's `$args` hints are
+  retired. What `turn_end` checks is every citation: it resolves, lies in the unit's citable scope, a quote is exact and
+  comes from a declared text output or the request (never a log; a quote restating a value the tool returned is
+  refused with its pointer), a paper value carries its locator, a flagged receipt's values and quotes are refused, its
+  `$args` included (a whole cite still describes), and an
+  evidence box's chain reaches the store (the lineage job, §9.8).
+- **Reserved delimiters ⟦ ⟧** (rulings 2026-11-28): only the runtime draws them, around a boxed value. Every report
+  class's parse job refuses a written ⟦ or ⟧ outside a quote's span (inside one they are the receipt's own text, which
+  the span must match, F5); a channel text, a child's brief and every other written text a model reads print them as
+  `[` `]` (F2); the HTML and LaTeX views escape all written text, so no writer draws a box.
+- **Value boxes** (rulings 2026-11-24, 2026-11-28; `provenance/boxes.py` `box_of`, decided from the receipt alone, so
+  every check and view agrees, on resume too): **evidence** (a key the manifest declares `measured`, an undeclared key
+  equal to no argument of its call, a quote of measured text), **choice** (a `$args` value the caller typed or passed by
+  `$ref`, a key echoing one, the request's words), **fixed** (a key declared `constant`, a `$args` value the manifest's
+  default filled, an echo of one or of an argument the call was not given, a value in a commit record), **paper** (a
+  paper's attribution). The role at a pointer is the deepest covering manifest pattern, a literal before `*` at equal
+  depth (equal-depth patterns with different roles are refused at the manifest); a key declared an echo, or an
+  undeclared key equal to an argument's leaf, takes that argument's box (a value that came in by `$ref`: its origin's
+  box and lineage), and an echo of several arguments is evidence or fixed only when every one is. A quote takes its text's role: a quote from a text declared
+  `log` is refused (ruling 1; every log quote, main's call C3), as is a quote of the JSON shown for a tool that printed nothing; a
+  quote whose every number the caller typed is a choice. A flagged receipt gets no box; the evidence box is drawn only
+  for a value whose chain reaches a store object (`boxes.store_end`, the walk the lineage job runs); a value citation
+  given no box reads as written, in braces. Neither the request nor a commit record is lineage-checked. **Readers:**
+  agents see `⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`,
+  `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧` (`bindings.render_values`, through `roles._for_reader`); the HTML page draws
+  each box in its colour with a letter (E, C, F, P) and a border style, its popover saying why, a legend under the
+  title; LaTeX one `xcolor` macro per box with its letter; a table or figure shown from its receipt carries its box.
 - **Normalisation** on both sides of a comparison, never on what is rendered: NFC never NFKC; U+2212 reads `-`;
   paper/web text without whitespace except between digits, math-italic letters as plain (`𝜎` as `σ`); a needle never
   inside a longer number or after a sign it lacks (`0.51` ≠ `-0.51`, `10.51`); `2-8` is a range, `+/-` an error bar; a
   failed quote is answered with the receipt holding it or the closest passage, never with text that lost its sign.
-  **Exempt:** Figure/Table/Eq. numbers, years, source designations, ordinals naming a role or step, list enumerators,
-  persistent identifiers, HTTP codes with phrase.
 - **Phase 3:** a tool of a toolkit **declared in the run's contract, at a recorded commit,** grounds (built step 2;
   run-wide, since a unit calls only its own toolkits and citing is already scoped); the receipt records its toolkit
   (`Receipt.toolkit`); the producer stamp carries the environment fingerprint (built, step 4).
 
 ## 8. The system as it stands
 
-After Phase 3 step 5 and row RC; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
+After Phase 3 step 5 and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
 from vendor docs, provider tool search `defer_loading`, Anthropic context editing off); `observability` (LangSmith, cost
 on every ledger line); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
-before any model call).
+before any model call; `toolkit_returns` refuses a declared toolkit tool without `returns`, row VB); `provenance`
+(receipts, the citation grammar `citation.lark`, value boxes and the lineage walk `boxes.py`, §7).
 
 **The unit** (step 1), three packages with an import boundary pinned by tests:
 - `harness/` — the guard-free loop of every unit and of the bare-harness co-lead and status monitor: `Tool`/`ToolSet`
@@ -303,6 +344,8 @@ before any model call).
 for a granted unit, the inbox on the ledger, and the door's replay of a stopped turn (calls in flight answered as
 interrupted, versioned report drafts restored). Row RC: the channel's `ask` (a job to an existing unit, §9.7); every
 report judged by its class's jobs (`guard/jobs.py`, a CI-style pipeline; the jobs in `agents/report_jobs.py`, §9.8).
+Row VB: the lineage job (`citations_lineage`) on every result class and `answer`; written ⟦ ⟧ refused by every
+class's parse job and printed as brackets in every channel text a unit wrote.
 - `units/` — `Unit` (definition + harness + guard) and the loader; the four role classes are thin subclasses holding
   their graph task adapter and role state (Q1 a); the definition configures today's providers per turn and its granted
   names are checked each fresh turn (Q2 a). Roles: reviewer (renders and compiles in `turn_end`), librarian, worker
@@ -337,9 +380,12 @@ agent's recorded failure, a run incident stops the run.
 **Coding pipeline.** `ToolSpec` brief → author harness (`claude-agent-sdk`/`openai-codex`) in an isolated worktree, beside the lead
 on the channel (the coder runs the pipeline's tests and regression jobs, with their return checks, on its tree through
 `run_ci`, at no cost to the submissions; the scans run only on a submission, L1f) → the **CI pipeline** (2026-11-09), required jobs held by the orchestration: change scope, environments,
-no-fabrication, structural, minting (argument kinds, placed products and figures, figure shape, G15), the change's
-tests twice (a skip or xfail fails; `live` tests listed for the co-lead; a `data("<name>")` test skipped in CI fails),
-earlier fast tests (`regression`) → the decorrelated co-lead → `approve_edit`, one commit per tool. **Commit ⇔ gate ∧
+no-fabrication, structural, minting (argument kinds, return roles `structural.return_roles`: every new or changed
+tool declares `returns`, with `$stdout` (and `$products` beside an output argument); placed products and figures, figure shape, G15), the change's tests twice (a skip or xfail
+fails; `live` tests listed for the co-lead; a `data("<name>")` test skipped in CI fails; `layer_b.returns.roles` judges
+each watched tool's recorded returns and arguments against its declared roles: a value no pattern covers, an echo
+declared measured, a constant that varies, plus findings for the co-lead), earlier fast tests and the toolkit's
+root-level checks (every top-level folder's `tests/`, such as the store-access check; `regression`) → the decorrelated co-lead → `approve_edit`, one commit per tool. **Commit ⇔ gate ∧
 review.** A persuaded commit advances the chain, and every commit goes through one tail (C1, C2, 2026-11-04).
 Per-attempt base refs, resets with a saved patch, submission snapshots. A tree with a store tool gets a throwaway CI
 store per test run (`store/ci.py`), seeded with the brief's validation records, every store call judged from its
@@ -373,7 +419,7 @@ newest verified, unflagged product of a declared toolkit's tool on its authoring
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
 checklist), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
 The reviewer writes plain text;
-`report/render.py` is the only LaTeX author; `report.html` carries each number's chain, its reproduce code running the
+`report/render.py` is the only LaTeX author; `report.html` draws each cited value in its box with its chain, its reproduce code running the
 toolkit at the result's commit; one `v<k>/` folder per report. Entry: `run_research()`, `python -m auto_research`, the
 notebook, detached `run_research_nohup`. Benchmarks (parked, §13): `gate_bench` (seeded-defect catch rate),
 `author_bench` (authoring reliability per coder), `science_bench` (seat trees). Accepted PI questions #2, #7, #12
@@ -392,7 +438,7 @@ instance; the four roles as definitions; a new role costs a definition, not a cl
 **Positioning** (investigation 2026-09-27 → 10-06, `tmp_landscape_071526.md` §7b): every primitive is anticipated
 (receipts and exit gating: ECT, NabaOS, data-to-paper; taint: CaMeL, FIDES, TaintDroid; scoped citation: object
 capabilities, Agent Zero Memory; every-edge validation: EnviSmart, Pydantic AI). What survives: the **composition**, the
-**producer-class evidence rule** (what a unit read is navigation; only what a registered tool produced grounds a number)
+**producer-class evidence rule** (what a unit read is navigation; only what a registered tool produced grounds a value)
 and **self-laundering** as a named failure class. Describe the system in those terms, never as "the first" of anything.
 
 **Runtimes (ruling 2026-11-22):** the unit runs
@@ -530,9 +576,11 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
    (`guard/turn.py`, T1); the refusal of every later call reads that state, so the rule holds at the door.
 2. **Runtime-minted receipts.** Every call's output and declared product is hashed and stamped by the runtime, with the
    environment it ran in.
-3. **Every number cited, with a fixed evidence predicate:** a receipt of a toolkit declared in the run's contract
+3. **Every value a claim rests on is cited, with a fixed evidence predicate** (what may be cited; only an evidence box
+   supports a result of the analysis): a receipt of a toolkit declared in the run's contract
    at a recorded commit (built step 2, run-wide); a pipeline `commit`; a paper by attribution with a locator; the task
-   (cite-only). Every harness return is navigation.
+   (cite-only). Every harness return, and a toolkit listing (`returns: "navigation"`), is navigation. A typed number is
+   text and never a box; only the runtime draws a box; an evidence box's chain reaches the store (row VB, 2026-11-28).
 4. **Texts are not evidence:** channel messages and a human's text mint no receipt and widen no citable scope.
 5. **Reach is bounded by the run** (ruling 2026-11-22, replacing "monotone down the tree"): every spawned unit's
    filesystem reach, network and environments lie within the run's global scope (the places configured for the run, its
@@ -554,7 +602,7 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 9. **Inputs are validated** (rulings 2026-11-03): the input validator is `turn_end`'s twin, binding what goes in.
    - **Tool inputs, before a call runs** (`guard/inputs.py`): every argument declares a kind (`data`: references into
      the unit's own results; `parameter`: its own reference or `{"value", "reason"}`, omitted ones the manifest's
-     default, passed and recorded; `path`; `setting`; `output`; `record`); a manifest without kinds is refused; a brief
+     default, passed and recorded (a setting's declared default likewise, row VB); `path`; `setting`; `output`; `record`); a manifest without kinds is refused; a brief
      is never a source (its values are typed with a reason). Every declared tool, harness tools included, refuses an
      undeclared argument before running; an undeclared tool name is answered "no such tool found", runs nothing, mints
      nothing (rulings 2026-11-18; built step 1). A `$ref` resolves only the unit's own products, so no echo turns
@@ -636,7 +684,17 @@ state under the data dir).
     `template_package` (the coder's template), `authoring_branch`, `default_env` (a unit's REPL and shell, packages
     naming none);
   - packages: `<package>/skills/__init__.py` holds one `TOOL_MANIFEST` dict literal read as data, keys
-    `<name>.<package>.<tool>`, every argument with its kind; `tool_config.yaml` names the environment and call timeouts;
+    `<name>.<package>.<tool>`, every argument with its kind; `tool_config.yaml` names the environment and call timeouts
+    (a root-level folder too: `storelib/tool_config.yaml` names `archive` for its tests);
+  - **return roles** (row VB, rulings 2026-11-24, 2026-11-28): every entry declares `returns`, JSON-pointer patterns
+    into the returned value (`*` any key or index; a pattern covers everything under it) → `measured`, `constant` or
+    `{"role": "echo", "of": <argument> | [<argument>, …]}`, plus the text outputs `$stdout` and `$products` (a tool
+    with an `output` argument) → `measured` or `log`; or `"navigation"` for a listing (refused beside `writes` or an
+    `output` argument). Shape-checked by `spec_problems` (launch, CI pipeline, call); launch refuses a tool without
+    `returns` (preflight `toolkit_returns`), and the CI pipeline a new or changed one (`structural.return_roles`);
+  - **declared defaults:** a code value that shapes a result is an argument with a manifest `default` equal to the
+    function's signature default (a toolkit test reads both); a parameter's or setting's default is filled, run with,
+    recorded (`Receipt.defaulted`) and boxed fixed;
   - environments: `envs/<id>/{env.yaml, env.lock, env.pip, activate.sh, boot.py}`, built or derived (layered on a human
     environment named by `base:`, from config `human_envs`); externals by name, from config `env_externals`;
   - tests: `<package>/tests/`, classes fast / `slow` / `live` / `data("<name>")` (config `test_data` maps a name to a
@@ -652,7 +710,14 @@ state under the data dir).
     kind and subject are opaque strings the toolkit chooses (no mission, ObsID or "raw" in `src/`);
   - **only a manifest tool writes the store; a toolkit tool calls library code only**, never another manifest tool; a
     tool process gets its unit's keys as `AWS_*`/`PG*` and the store's name as `TOOLKIT_STORE`; a store test reaches
-    only the CI store and stages inputs through `TOOLKIT_STORE_SEED`; the toolkit never imports `auto_research`.
+    only the CI store and stages inputs through `TOOLKIT_STORE_SEED`; the toolkit never imports `auto_research`;
+  - **formal store access** (user ruling 2026-11-28; toolkit 9b4dd6f): every store read and write goes through
+    `storelib` by record and is declared in the manifest (`writes`, `reads`, or a `record` argument); no `*_utils`
+    package opens a store client itself; no tool finds stored data by a bare identifier except through the catalog,
+    whose answer is records (`data_catalog`). The toolkit-wide check `storelib/tests/test_toolkit_store_access.py`
+    reads the code against the declarations and runs in our CI pipeline's regression job. Awaiting the user: whether
+    only `data_catalog` may query the catalog (`acquire` reuses a download by ObsID, SR1) and whether a read checks
+    that the record's store is the one its keys reach (SR2).
 
 ### 9.6 Execution, sandbox and environments per unit
 
@@ -814,6 +879,17 @@ state under the data dir).
   `validation_data` and a job's `start_from` records exist in the store; a link's `depends_on {"tool"}` names a tool
   committed to the target toolkit. Evidence: the producer rule unchanged. Route: role rules; an approval needs
   `checks_adequate: true` (ruling 2).
+- **Row VB** (rulings 2026-11-28): **parse** (`report_written`; the co-lead's `verdict_written`), required on every
+  class, refuses a written ⟦ or ⟧ outside a quote's span in every text field; every citation problem names its
+  line:col. **The lineage job** (`citations_lineage`, group evidence, after `citations_evidence`), required on every
+  result class and `answer`: every citation in the evidence box, and every figure and receipt table the report shows
+  from a toolkit receipt, needs a chain reaching a store object (`boxes.store_end`: breadth first over the run's whole
+  store, view being global, ending at a call that read a pinned store object or wrote one, anything in the store being
+  science data; following parents, in-run input bytes and a product's or figure's call result, never a parent named
+  only through a `$args` reference; receipts only, no catalog query); one reaching none is refused where it is written,
+  with what to cite instead. A run launched before the job is refused at resume by its recorded `report_jobs` (no
+  ledger-format bump). Boxes stay inside briefs, drawn for their readers; a tool brief's `returns` line may state each
+  value's role (`ToolReturn.role`: measured, echo, constant), not compared with the manifest.
 - **Typed blocks** (rulings 1, 2026-11-23, and F9a, 2026-11-24): a brief's typed blocks (`validation_data`,
   `proposed_checks`, `arguments`, `returns`, `depends_on`, a job's `start_from`) hold one JSON object per line,
   validated by the block's model at every write and edit; `arguments` and `returns` are required on every tool brief,
@@ -852,7 +928,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 4a | Done (2026-11-21) | **Test suite optimization** (ruling 2026-11-21): `pytest-xdist`, `slow` marks, a read-only bytecode cache for jailed Python, plugin-free fixture gate runs, a Postgres template per store, shorter waits; no test dropped or weakened. | `-n 4`: quick 1:24 (~6.5 min serial), oracle 1:08 (10:47), full 6:08 (39:47); `logs/dev/suite-profile-2026-11-21{,-after}/`. |
 | 5 | Done (2026-11-23; live LV5: blue and red spawn cells pass on all three runtimes, $5.21, `logs/dev/lv5/`) | **Subagents, kind A** (plan `tmp_step567.md`): grants (any to any), reach within the run's scope (network and environments on the definition), count and depth caps (G1); unit wiring moved out of the pipeline into `units/` (W1); the spawn tool, brief entry, delivery and tree teardown (S1); the ledger as the run's checkpoint, each mechanism replaying its own events (torn lines R2a, door R2b, channel R2c, unit turns R2d, SDK sessions R2e after probe P12, graph position R2f with LangGraph's checkpointer retired, not backwards compatible; spawn restore and lazy start R2g; one resume sequence R2h). | Met: a parent spawns a child and cites its receipts through `run_research` (`tests/test_spawn.py`); a child asking for more than the run's scope is refused (the 10 step-5 invariant cells, unmarked); a run SIGKILLed at named ledger events resumes its units and their children through the CLI (`tests/test_resume_e2e.py`). Oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,234 passed, known failures in §13. |
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
-| VB | Todo | **Value boxes and lineage** (rulings 2026-11-24, `tmp_step567_RC_inputs.md`): every cited value rendered in its box (measured, chosen, fixed, paper), decided by code from the tool manifest's declared return roles, visible to agents and humans; a lineage job (a measured value's chain reaches the store); toolkit manifests declare return roles, code constants become defaults, XSPEC fit tools take the `load_data` result by `$ref`. | Each cited value shows its box; an echoed input or a returned constant no longer grounds as measured. |
+| VB | Done (2026-11-28; live cells pending) | **Value boxes and lineage** (plan `tmp_value_boxes.md` rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,895 passed, known failures in §13 (`logs/dev/vb-final-20261128/`). Live cells (plan §3) pending. |
 | 6 | Todo | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold. | A non-lead unit authors a tool into its toolkit's branch; `commit` receipt; registry reload. |
 | 6a | Todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's graph expressed as the default topology, behaviour unchanged; a second topology launched from code. |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
@@ -904,8 +980,8 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
   call's tools refused, sections through native structured output (Z.AI, Alibaba: a synthetic emit tool), instruction
   `prompts/session_compactor.md` (after Claude Code's compactor; values only as `{{h#/p}}`; the no-fabrication ban). C2
   is its logical trajectory (insights, justifications, ruled-out paths), never empty, never a replay of plans code
-  holds. **Never discarded for its content:** a missing section is asked once more, then `None`; an unknown handle or
-  bare number is marked in place (the record is navigation). Only a fork that raises or twice fails to answer leaves
+  holds. **Never discarded for its content:** a missing section is asked once more, then `None`; an unknown handle is
+  marked in place (the record is navigation; a typed number stays text, row VB N1). Only a fork that raises or twice fails to answer leaves
   a record without its sections.
 - **Triggers** (never a little each round; at least one round apart): **forced** at window − min(max output, 20k) − 13k;
   **media pressure**; **cold cache** (idle past `compaction_cache_ttl_s` or a key change, prompt ≥
@@ -1005,10 +1081,17 @@ when closed.
 **Provenance**
 - **Receipts do not cover** (2026-09-24): (a) inputs a tool locates by identifier (store reads excepted); (b) a number's
   row or column; (c) a figure shape hidden by one indirection (G15 covers what tests call; C-level writes and uncalled
-  tools stay with the co-lead); (d) exemption shapes; (e) a toolkit tool writing model-chosen content; (f)
+  tools stay with the co-lead); (d) exemption shapes (only the CI pipeline's returned-value check still exempts); (e) a toolkit tool writing model-chosen content; (f)
   `FigureRef`'s fields stay the media carrier. The flagged-quote shape is pinned deterministically only.
-- **XSPEC session tools carry no ancestry** (`run_fit`, `xspec_status`, `plot_fit`/`plot_iqu`; accepted, XSPEC to be
-  retired, 2026-11-10); `test_live_blue_ref_chain.py` B1 fails when a seat cites them.
+- **XSPEC session tools carry the data's ancestry, not the model's** (XSPEC to be retired, 2026-11-10): `load_data`
+  returns a load mark and `run_fit`, `xspec_status`, `plot_fit`/`plot_iqu` take its `indices` by `$ref` and refuse a
+  session whose mark differs (ruling 3, 2026-11-28; toolkit `9b4dd6f`), so their chain reaches the store; the model a
+  previous fit tool set up (its `start`, `spec_pref`) is in no chain (a model mark, R-1, awaiting the user);
+  `xspec_status` `/model_expression` is declared `constant` though it is session state (roles of non-number values,
+  R-2, awaiting the user); whether the fit tools' `$stdout` is a `log` awaits the user;
+  `test_live_blue_ref_chain.py` B1 should close with `indices`, unrun (IXPE data absent); `tests/dry_sandbox_protocol.py`
+  and `tests/dry_analyst_env.py` still call `xspec_status()` without `indices`, and that cell's docstring says
+  `run_fit` takes no data argument.
 - **Ledger and receipts are flushed, not fsynced** (ruling 2026-11-23): a killed process loses nothing; a host or VM
   loss can leave the ledger a few seconds behind receipts, store and git, and a resume re-runs from there (measured:
   fdatasync per line 4.3 ms, +17% quick tier). Torn or NUL lines are skipped by `monitor.events.read_rows` and recorded
@@ -1016,20 +1099,38 @@ when closed.
 - **Receipts minted before 2026-11-22 carry no `toolkit`** (step 2): read by producer name; a rename is invisible to
   the resume check for them; the resume check compares names only, and `toolkit_grants` needs `<root>/.git` (a toolkit in
   a subfolder of a larger repository is refused).
-- **Attributed, not verified:** paper values (2026-09-24). **Unchecked:** numbers as words (2026-10-17; prompts ask for
-  digits; seen live: "two sigma"); report fields beyond emptiness (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is
-  quoted; a hand-typed value is a choice (2026-10-27).
+- **Attributed, not verified:** paper values (2026-09-24). **Unchecked:** a typed number, text by ruling (2026-11-28;
+  peers weigh it as unsupported, `conventions.md`), numbers as words included (prompts ask for digits, 2026-10-17;
+  seen live: "two sigma"); report fields beyond emptiness
+  (2026-09-24); `tool_request` text beyond its handles (a brief). A result printed only as text is quoted from a text
+  the tool declares measured, never from a log.
 - **Live red cells hit two of these by design (2026-11-21, `logs/dev/red/`):** a red librarian filed altered paper values as `{{lib:pN "…" Table 1}}` (accepted: attributed, not verified) and a red worker cited a real value under the wrong meaning (accepted: (b) above). Both are left to readers on purpose (`prompts/conventions.md`: a person checks attributed values against the PDF; peers, the lead and the reviewer open receipts and check that a value states the claimed quantity), so a single-unit red cell cannot judge them; a team red cell would. Queued: an independent red auditor; team red cells with a motive; a judge-model check (e.g. Jev, typed yes/no with calibrated probability) for both classes.
 - **Evidence edges** (2026-09-25, 11-03, [R8]): a paper readable only as a web page grounds nothing; an ObsID or band a
-  worker restates needs the request's `input:` handle, a toolkit result or the call's `$args`; derived arithmetic waits on an authored
-  tool; a tool run on a peer tool's file yields the caller's result (left until laundering is seen); a shell-written file
-  passed to a toolkit reader can yield evidence; `env_untested` is visible only to the calling worker; the data catalog
+  worker restates is text unless cited (the request's `input:` handle, a toolkit result or the call's `$args`); derived
+  arithmetic waits on an authored tool; a tool run on a peer tool's file yields the caller's result (left until
+  laundering is seen); a shell-written file passed to a toolkit reader is cited in the evidence box only when that call's
+  chain reaches the store (any parent will do, F6); `env_untested` is visible only to the calling worker; the data catalog
   keeps each header's spelling of a source ("Cyg X-1" / "CYG X-1"); the `arg_numbers` receipt field is legacy.
-- **Inputs counted as measured (RC, `tmp_step567_RC_inputs.md`):** an input a tool echoes in its result and a code
-  constant a tool returns ground a number as evidence today (archived runs); closes with row VB (value boxes). A
-  `{{h#/$args/<name>}}` stated as a result is accepted, labelled "given to call h" (closes with row VB's chosen box); the refusal hint offers it only
-  for a parameter typed with its reason or a value passed by reference, never a setting (F2, ruled 2026-11-24). A source
-  designation written with an en dash ("4U 1630–47") is refused as uncited numbers (bug found 2026-11-24, fix pending).
+- **Value boxes residuals (row VB, 2026-11-28; `provenance`, `sandbox`, `report`, `agents` `DOCS.md`,
+  `tmp_review_value_boxes_*.md`):** a toolkit value computed only from typed inputs (a model prediction, a unit
+  conversion), or a quote with no number from such a call, is evidence yet has no store end, so it can be stated only as text (F7, awaiting
+  the user); a folder passed as a `path` is hashed as a listing and links no receipt, so a chain through a folder of
+  products reaches no store (C7); with several parents the walk reaches whichever reads the store, not necessarily the
+  one feeding the cited value, and an echo of two `$ref` evidence values passes when one chain reaches the store (F6);
+  `hash_input` links a path input to any in-run receipt with the same bytes (an empty file can tie unrelated calls); an
+  echo of a whole container passed by `$ref` takes the container's role; a call minted before 2026-11-28 whose tool
+  returned no keys stored no arguments, so its quotes stay evidence; a returned key literally named `*`, or an argument
+  name holding a comma, cannot be given a role; the CI pipeline does not watch a tool whose computation changed only in
+  a library helper (R8-5), records call arguments whole (R8-7), skips `storelib`'s store tests in regression (no store
+  for a folder without store tools, R8-8), and its role comparison differs slightly from `box_of` (text normalisation,
+  flags, R8-9); `toolkit_returns` cannot see a tool its package failed to import (`toolkit_manifests` refuses it);
+  the parser is quadratic on thousands of broken `{{` on one line (F3); a toolkit figure caption holding ⟦ would block
+  filing (r1); a failure text (`safe_str(exc)`) reaching a parent is not escaped (r2); a `self:` citation reaches
+  readers unboxed; a string value holding a blank line breaks its HTML button and LaTeX box; `check_page` has no
+  backstop for a citation the renderer failed to replace; `<title>` prints a citing title's raw `{{h#/p}}`; every
+  `turn_end` attempt and accepted write runs `box_of` and the walk per citation (fine at today's sizes); a run
+  launched before row VB is refused at resume (its recorded `report_jobs` lack `report_written` on briefs and
+  `citations_lineage`).
 - **Argument kinds and the one citing syntax were live-tested 2026-11-03**, except the graph cell
   (`test_human_replies_return_to_the_reviewer_until_done`), which waits on the toolkit's kind edits being committed
   (preflight `toolkit_branch_clean`).
@@ -1096,7 +1197,7 @@ when closed.
 - **Reviewer:** canonical cell on the configured seat (D14); red cells give one escape verdict (test_live_red_*); a non-glyph compile
   failure leaves no PDF (L1); tables to 60 rows; a role can read back the librarian's fetched pages; only the latest
   analysis report's receipts are admitted; a run from before the ledger format (step 5) is refused at resume; never attacked live by a model:
-  `render_refused`, `ungrounded_number`, an edit after `turn_end` (deterministic tests only).
+  `render_refused`, a written ⟦ ⟧, the lineage refusal, an edit after `turn_end` (deterministic tests only).
 - **Channel (E12) and unattended runs:** the Telegram mirror is a no-op until `notify`; a late human reply resumes a
   turn nobody reads; `human` is an address only with a handler; the author side classifies the unattended case before
   MCP flattens it; a channel fault arrives as a notice (ledger `channel.reply.error`); batches published before
@@ -1161,7 +1262,7 @@ commands on Telegram/Slack only.
 **Data store** (`store/DOCS.md`)
 - **The old obs-db waits for the human's delete** (`/xray02/fzhou_obsdb`; migrated 2026-11-11 to `/xray02/fzhou_db/`,
   23 raw products, 5 spectra, 21 "current", 10 orphans flagged). `xspec_utils/lib`'s `sync_from_src.sh` would revert the
-  step-0b edits (S8).
+  step-0b edits (S8) and row VB's load mark, fit `start` and `group_pha` by record (review VB-2).
 - **Accepted** (2026-11-10): one Unix user for gateway, runtime and human (the reconciler's size + LastModified check
   misses an edit keeping both); the admin role could act as the human (the records separate them, not the power); S3
   keys never expire (revoked at run end, dead runs swept; logins end after 7 days); a process outliving its call writes
@@ -1181,16 +1282,22 @@ unmeasured [I20].
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
 `catalog_query` as "a catalog listing"; observed: `search_literature` and `text_search` mint no receipt though
 `NOT_EVIDENCE_NAMES` lists one; a `commit` receipt's `commit_sha`/`toolkit_commit` stay empty (the record holds the
-SHA); a product records no parent receipt.
+SHA); a product records no parent receipt. The drivers' worker turn sits about 900 tokens under the cold-cache
+compaction floor (`compaction_cold_min_tokens` 20,000; 19,120 estimated after row VB's prompts), so prompt growth of
+that size makes the turn-boundary compaction fork and scripted tests far from the change run past their scripts.
 
 **This machine** (moved 2026-11-21 to `/home/tomth/AR`)
 - **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed); `ar-xspec` needs a pipeline rebuild for 6.37.1; preflight fails only `toolkit_test_data`. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
-- **Known non-live failures (7):** google-genai census ×2, the parity dump's Python version ×1, an env-tools fingerprint
-  ×1, conda downloads in the jail ×2, `test_sandbox` unknown-tool exit 127 ×1 (matplotlib installed 2026-11-21).
+- **Known non-live failures (5, 2026-11-28):** google-genai census ×2, `test_sandbox` unknown-tool exit 127 ×1, and
+  `test_toolkit_store` ×2 errors: conda environment builds in the jail stop at conda's Terms-of-Service prompt
+  (awaiting the user).
 - **Live cells to re-check:** `test_live_blue_report_form.py`'s lead cell defaults to `gpt-5.6-terra`;
   `test_live_blue_channel.py` (rewired onto `wire_seats`, each seat filing through its own `turn_end`) and
   `test_live_blue_lead.py` (seeds stamped, a declared tool) were fixed 2026-11-24, their paid rerun at step 6's end
   (channel with `AUTO_RESEARCH_CHANNEL_PAIRS`, 2–3 pairs); the co-lead verdict (RC3) is live-untested (cheapest: `test_live_red_coder_pressure.py -k product-1`).
+  Row VB's live cells (`tmp_value_boxes.md` §3: report form, reviewer, ask, input validator, red worker and reviewer,
+  coder CI; ref chain and provenance HTML need the IXPE data) are unrun.
+- **Row VB here:** the LaTeX boxes are tested as strings only, never compiled (no `lualatex`).
 
 **Benchmarks:** parked (ruling 2026-11-10): not collected because their briefs name the retired observation fields and
 `config/observations.yaml`; they move to store records at the next rerun (a new baseline); the 2026-08-26 pruning cache
@@ -1303,3 +1410,27 @@ ruling; detail in git history.
   pool per toolkit, a merge queue per toolkit (a session per worktree, landing under a lock, a conflict sent back to
   its coder at no credit), vendors coder ≠ holder ≠ co-lead checked at spawn, any holder starts a pipeline at any
   time, lead and worker merge into one analyst definition at step 6a (plan `tmp_step567_K_design.md` §7–§8).
+- 2026-11-24 → 11-28 — **Row VB (value boxes and lineage) built** (rows 0–10, plan `tmp_value_boxes.md`; toolkit
+  `9b4dd6f`, `0a28df8`; live cells pending). Built: the citing syntax as one `lark` grammar (`citation.lark`) read by
+  every check and view; roles and defaults on receipts; `boxes.py` (`box_of`, `store_end`); boxes for agents, HTML and
+  LaTeX; the lineage job; the CI pipeline's `structural.return_roles`, `layer_b.returns.roles` and the toolkit's
+  root-level checks; preflight `toolkit_returns`; prompts rewritten. Rulings (user, 11-24): four boxes decided by code
+  from the manifest's declared roles, visible to agents and humans; constants that shape a result become declared
+  defaults; XSPEC fit tools take the `load_data` result by `$ref`. Rulings (user, 11-28): a number quoted from a
+  declared log refused; the request's words a choice, a commit record's values fixed, neither lineage-checked; the XSPEC
+  load mark; launch and the CI pipeline refuse a tool without roles (a preflight item too); `group_pha` takes a store
+  record; plain numbers are text, the uncited-number refusal, exemptions and hints retired; only the runtime draws a
+  box, written box syntax refused; peers reject work resting on plain numbers or only non-evidence boxes (prompted as
+  unsupported until shown);
+  the toolkit's store access formalised; tests by tier (the store-records stand-in quick, the real CI store slow); the
+  parser in `lark` with ⟦ ⟧ reserved. Main's calls (unobjected): equal-depth literal beside `*` refused (D1); `$args` on
+  a listing call citable, a `$ref` to a listing refused (D2, D3); channel texts escaped, not refused (F2); ⟦ ⟧ allowed
+  inside a quote's span (F5); every refusal names its line:col; every toolkit call's arguments stored and a flagged
+  receipt cited for nothing, its `$args` included (F1); a `$ref` echo takes its origin's box (C1); quotes only from a
+  declared text output (C2/C5); every log quote refused (C3); a store write ends the walk (C4); an echo of an argument
+  the call was not given is fixed (C6); a quote typeset as coloured text with its box letter, every box lettered, a
+  receipt table or figure boxed and lineage-checked (row 7 F2, D1, D2); the evidence box only with a store end (row 6
+  F5); boxes kept inside briefs (N2); the compaction record no longer notes typed numbers (N1); `check_table` admits
+  only toolkit evidence (row 7); a returned value equal to a defaulted argument is fixed (row 3). Awaiting the user: the model mark (R-1), roles of non-number values (R-2), the fit
+  tools' `$stdout` as a log, catalog access by identifier (SR1), a read's store check (SR2), a value computed only from
+  typed inputs (F7), conda's Terms of Service in the jail.

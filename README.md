@@ -3,7 +3,8 @@
 `auto_research` is an automated research assistant: a team of LLM agents, orchestrated with
 **LangGraph**, that takes a research request, searches the literature, runs real analyses on real
 data, and reviews the results against prior work. It produces a report for a human (an HTML page
-whose every number opens the chain that produced it, and optionally LaTeX/PDF) and a machine handle
+whose every cited value sits in a coloured box that opens the chain that produced it, and optionally
+LaTeX/PDF) and a machine handle
 (JSONL).
 
 When an analysis needs a capability its domain tool library lacks, the team **authors the tool
@@ -11,8 +12,9 @@ itself**: a coding agent writes it on a branch of the toolkit (`research_toolkit
 the toolkit's CI pipeline and a provider-decorrelated code review judge it, and one commit lands on
 the authoring branch. Nothing reaches the toolkit's trusted branch except by a human merge, and the
 runtime cannot write to this repository at all. The design goal is **verifiability, not trust**:
-every number in a report is bound to a receipt the runtime minted for the work that produced it,
-and honest failure is a first-class outcome.
+every value a report cites is bound to a receipt the runtime minted for the work that produced it
+and shown in the box the runtime draws from that receipt (a typed number stays plain text and
+supports no claim), and honest failure is a first-class outcome.
 
 Coding agents: read **`CLAUDE.md`** first. It is the single source of truth for how this project is
 built, its rules and its build order.
@@ -44,24 +46,33 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   call into its tools passing one door that holds the MTA rules (the guard), its lifecycle (budgets
   with a grace window, fault containment, compaction) owned by a driver outside the agent. A unit writes one report inside its loop and leaves only through
   `turn_end`, whose validator runs the report's class jobs as a CI-style pipeline (configured per report class in
-  `orchestration.yaml`): the schema, every handle a receipt of the run, the role's conditions, and every number its
-  own citation of a receipt. No step composes a report on a model's behalf. A unit may `spawn` another unit from a
+  `orchestration.yaml`): the schema, every handle a receipt of the run, every citation resolved and in the unit's
+  scope, every evidence value's chain reaching the data store (the lineage job), and the role's conditions. No step composes a report on a model's behalf. A unit may `spawn` another unit from a
   brief (any definition, within the run's scope, at most 20 agents and 5 generations per run); the child's filed
   report returns to its parent's inbox, and the parent may cite what it cites.
 - **Receipts.** Every tool call's output, every product and figure it declares, every paper or page
   read and every task handed in is hashed and stamped by the runtime (producer, toolkit commit,
   environment, inputs, parents). Only what a toolkit tool produced (plus a coding-pipeline commit, a
-  paper by attribution, and the request) can ground a number; what a role only read is navigation.
-  A value is cited as its reference, `{{analyst_worker_0:r12#/fit/kT}}`, rendered at three
-  significant digits with the full value one click away. Every toolkit argument declares a kind
-  (data by reference to the caller's own result, a parameter by reference or typed with its reason,
-  paths and settings typed), checked before the call runs.
+  paper by attribution, and the request) can be cited; what a role only read is navigation.
+  A value is cited as its reference, `{{analyst_worker_0:r12#/fit/kT}}` (the citing syntax is one
+  formal grammar, `provenance/citation.lark`), rendered at three significant digits with the full
+  value one click away, in one of four **boxes** the runtime decides from the receipt, never the
+  writer: **evidence** (computed by a toolkit tool from data in the store), **choice** (what a call
+  was given), **fixed** (a declared default or constant of the tool's code) and **paper** (a paper's
+  value with its place). Agents read `⟦evidence 2.72 analyst_worker_0:r12#/fit/kT⟧`; the HTML and
+  LaTeX views draw coloured, lettered boxes. Every toolkit tool's manifest declares the role of each
+  value it returns (`returns`: measured, constant, or an echo of an argument; its printed text
+  measured or a log) and the defaults that shape a result, and every toolkit argument declares a
+  kind (data by reference to the caller's own result, a parameter by reference or typed with its
+  reason, paths and settings typed), checked before the call runs.
 - **The analysts.** Workers run the toolkit's tools in persistent jailed REPLs, each call in its
   package's tested software environment, and debate to convergence (hard cap 3 rounds). The lead's
   report is its decision: `rework` with a probe, or the analysis result. A missing capability is a
   `tool_request` the lead may turn into a coding chain (`author_chain`): an author harness (Codex or
   the Claude Agent SDK) writes the tool, the CI pipeline (change scope, environments,
-  no-fabrication scan, structure, minting checks, the change's tests twice, earlier fast tests) and
+  no-fabrication scan, structure, minting checks including the tool's declared return roles, the
+  change's tests twice with its returns judged against those roles, earlier fast tests and the
+  toolkit's root-level checks) and
   a co-lead from another vendor judge it, and a commit reloads the workers' tools.
 - **Channel.** Every seat can `message` any other seat or the human; texts never block, never mint a
   receipt, and resume a seat that already filed.
@@ -70,7 +81,8 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   conversation becomes one record (the first task and the human's rulings word for word, a
   time-ordered thread with the human and the team, each coding link's facts, the seat's own account
   of where the work stands, and a stub of every call naming its receipt).
-- **Data stores.** S3 objects plus a Postgres catalog, reached only through toolkit tools; each unit
+- **Data stores.** S3 objects plus a Postgres catalog, reached only through toolkit tools (every read
+  and write through the toolkit's store helper, by record, declared in the manifest); each unit
   holds its own keys for the run, reads are pinned to a version, writes are create-once.
 - **The jail.** Every process run for a unit (REPL, shell, an SDK unit's agent process, author
   harness, the CI pipeline's test run, environment builds) runs inside `bwrap`; a host without a working jail is refused at launch.
@@ -198,9 +210,10 @@ receipts, the report records, out of every agent's reach). The ledger is the run
 every field written whole, every turn of every seat (each seat's next turn is rebuilt from it), and
 every priced call with the run's accumulated spend on each line (litellm prices first,
 `priceMTk` in `models.yaml` for the gaps). Every run ends on a `run.summary` block, a crashed one
-included. The HTML report shows, for each number, the toolkit call that produced it (commit,
-environment, exact arguments, inputs, the results it took by `$ref`) with a "copy reproduce code"
-button; replay is the reader's.
+included. The HTML report shows each cited value in its box with why it is in that box (for an
+evidence value, the store object its chain reaches) and, for a tool's value, the toolkit call that
+produced it (commit, environment, exact arguments, inputs, the results it took by `$ref`) with a
+"copy reproduce code" button; replay is the reader's.
 
 ---
 
@@ -211,8 +224,8 @@ yours):
 
 | Tier | Marker | What it is | Command | When |
 |---|---|---|---|---|
-| quick | none | in-process; no real server, gateway, network or long wait (~3,670 tests) | `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min) | while building |
-| full | `slow` | adds real servers and jailed runs (CI pipeline runs, store servers, environment builds, launch) and the parity oracle (~4,520 tests) | `pytest tests -m "not live" -n 4` (<= 10 min); the oracle alone `pytest tests/invariants -n 4` (480 tests on two legs, <= 3:00) | after each module, before the stateless review |
+| quick | none | in-process; no real server, gateway, network or long wait (~4,020 tests) | `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min) | while building |
+| full | `slow` | adds real servers and jailed runs (CI pipeline runs, store servers, environment builds, launch) and the parity oracle (~4,970 tests) | `pytest tests -m "not live" -n 4` (<= 10 min); the oracle alone `pytest tests/invariants -n 4` (488 tests on two legs, <= 3:00) | after each module, before the stateless review |
 | live | `live` | real provider APIs, the network or a person | `pytest <file> --live` | at a step's end |
 
 - Every new test lands in one tier. `slow` files and tests are listed by path in `tests/conftest.py`
@@ -276,9 +289,12 @@ config file per seat. Step 5 is done (live on all three runtimes): any unit may 
 unit starts its processes at its first turn, and the run's ledger is its checkpoint (LangGraph runs without a
 checkpointer; a run killed mid-turn resumes its units and their children mid-turn). Row RC, report categories, is
 done (its live cells pending): each report class's validation jobs in `orchestration.yaml`, typed brief blocks, `ask`
-(a job to an existing unit) with its answer report, the co-lead's verdict through its own `turn_end`. Next: value
-boxes and lineage (each cited value shown as measured, chosen, fixed or paper), the coding pipeline as a
-grant (6), topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
+(a job to an existing unit) with its answer report, the co-lead's verdict through its own `turn_end`. Row VB, value
+boxes and lineage, is done (its live cells pending): the citing syntax as one formal grammar, a typed number is plain
+text, each cited value shown in an evidence, choice, fixed or paper box drawn only by the runtime (for agents, on the
+HTML page and in LaTeX), every evidence value's chain required to reach the data store, and every toolkit tool
+declaring the roles of what it returns (refused at launch and by the CI pipeline otherwise). Next: the coding
+pipeline as a grant (6), topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 
 ---
