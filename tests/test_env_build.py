@@ -1058,3 +1058,20 @@ def test_a_conda_dir_an_unjailed_build_ran_in_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="unjailed build ran in"):
         B.replay(_replay_lock(tmp_path, [_PKG]), conda_dir=tmp_path / "conda", conda_exe=_conda(tmp_path),
                  runner=_fake_conda([]))
+
+
+def _forge_only(argv):
+    i = argv.index("--override-channels")
+    return argv[i:i + 3] == ["--override-channels", "-c", "conda-forge"] and argv.count("-c") == 1
+
+
+def test_a_build_and_a_replay_create_from_conda_forge_alone_whatever_the_host_configures(tmp_path):
+    calls: list = []
+    _build(tmp_path, _definition(tmp_path / "defs"), calls)
+    creates = [c[0] for c in calls if "create" in c[0]]
+    assert creates and all(_forge_only(a) for a in creates)
+    calls = []
+    B.replay(_replay_lock(tmp_path, [_PKG]), conda_dir=tmp_path / "conda", conda_exe=_conda(tmp_path),
+             runner=_fake_conda(calls))
+    creates = [c[0] for c in calls if "create" in c[0]]
+    assert creates and all(_forge_only(a) for a in creates)

@@ -2091,3 +2091,9 @@ says otherwise.
   it carried (user ruling S2: unified exec as Codex ships it). The coder's Codex sessions keep
   `danger-full-access` and their network (the units' network-off permission profile is not applied
   to the coder; open question).
+- 2026-11-28 — `env_build.CONDA_FORGE_ONLY` (`--override-channels -c conda-forge`) on every conda command the
+  builder runs (`build`'s and `replay`'s `conda create --file`, the solve dry-run), so a host `.condarc` listing
+  `defaults` no longer trips Anaconda's Terms-of-Service check (user ruling, option c; conda docs: `--override-channels`
+  "Do not search default or .condarc channels"; `CONDA_CHANNELS` alone only adds, which is why it did not help). The
+  user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
+  the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.

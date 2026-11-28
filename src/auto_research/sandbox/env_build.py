@@ -34,6 +34,11 @@ from pathlib import Path
 from auto_research.sandbox.envs import Environment, External
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+#: Every conda command the builder runs names conda-forge alone and ignores the host's configured
+#: channels (conda docs, "--override-channels: Do not search default or .condarc channels"), so
+#: Anaconda's ``defaults`` Terms-of-Service check never fires; locks hold conda-forge packages only.
+CONDA_FORGE_ONLY = ("--override-channels", "-c", "conda-forge")
+
 _CONDA_LINE = re.compile(
     r"^https://conda\.anaconda\.org/conda-forge/(?:noarch|linux-64|linux-aarch64|osx-64|osx-arm64)/"
     r"[A-Za-z0-9_.+-]+\.(?:conda|tar\.bz2)#(?:[0-9a-f]{32}|sha256:[0-9a-f]{64})$"
@@ -540,7 +545,7 @@ def build(
                 log = work / "output.log"  # in work, which no build binds
                 _check_pkgs_dirs(runner, wrap, conda_exe, pkgs, timeout_s, log, package_archive)
                 _run(runner, *wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
-                                    "--file", str(staged.lock_path)]), timeout_s, log)
+                                    *CONDA_FORGE_ONLY, "--file", str(staged.lock_path)]), timeout_s, log)
                 if _pins(staged):
                     _run(runner, *wrap([str(target / "bin" / "python"), "-m", "pip", "install", "--isolated",
                                         "--no-deps", "--no-input", "--no-cache-dir", "--require-hashes",
@@ -829,7 +834,7 @@ def solve(
     env = {k: os.environ[k] for k in _BUILD_PASS if k in os.environ}
     env.update({"HOME": str(home), "CONDA_PKGS_DIRS": str(pkgs), "CONDA_REGISTER_ENVS": "false",
                 "CONDA_SSL_VERIFY": "true", "PYTHONNOUSERSITE": "1"})
-    argv = [conda_exe, "create", "--dry-run", "--json", "--override-channels", "-c", "conda-forge",
+    argv = [conda_exe, "create", "--dry-run", "--json", *CONDA_FORGE_ONLY,
             "--prefix", str(work / "target"), *specs]
     from auto_research.sandbox.jail import JAIL_HOME_AT, JailPolicy, command
 
@@ -1071,7 +1076,7 @@ def replay(
                 log = work / "output.log"
                 _check_pkgs_dirs(runner, wrap, conda_exe, work / "pkgs", timeout_s, log)
                 _run(runner, *wrap([conda_exe, "create", "--yes", "--quiet", "--prefix", str(target),
-                                    "--file", str(root / "env.lock")]), timeout_s, log)
+                                    *CONDA_FORGE_ONLY, "--file", str(root / "env.lock")]), timeout_s, log)
             finally:
                 _remove_tree(work, missing_ok=True)
         rebuilt = sorted(_conda_records(target, follow=False))
