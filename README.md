@@ -299,13 +299,9 @@ archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 
 ---
 
-## For contributors and coding agents
-
-`CLAUDE.md` is mandatory reading and the single source of truth; `AGENTS.md`-style files are
-symlinks to it. In short: plan and debate before coding; coding agents run **no writing git** (read-only git is allowed); every module
-keeps its `DOCS.md` (and this README) synced in the same session; `CLAUDE.md` and `DOCS.md` never
-reach a runtime model; a stateless adversarial review follows every module change; every test drives
-the module API; unexpected failures go to the human before any workaround.
+## Not built yet
 
 Deferred beyond Phase 3 (CLAUDE.md §12): vector retrieval, durable HITL suspend, egress control
 for jailed processes, `bash_exec` figure capture, the lead-scientist group.
+
+Working rules for anyone changing this code are in `CLAUDE.md` (`AGENTS.md`-style files are symlinks to it).

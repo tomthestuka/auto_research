@@ -111,7 +111,8 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   which files. (The runtime's git workflow, P2 §9.9, is application code.)
 - **Keep every `DOCS.md` synced** in the same session, with a changelog entry (out-of-sync docs are a bug), and
   **`README.md`** whenever a change touches what it describes (build status, architecture, model defaults, getting
-  started, environment, contributor rules); a change is not complete until the README reflects it (a precise edit).
+  started, environment); a change is not complete until the README reflects it (a precise edit). The README says what
+  the codebase does and holds; how agents work on it lives here only (user, 2026-11-28).
   **No model identifiers in code** ([§6](#6-config-driven-model-registry)); **no secrets committed** (`.env` +
   `.env.example`); **minimal code**.
 - **Never leak governance files into runtime:** this repository's `CLAUDE.md` and `DOCS.md` files never enter a runtime
@@ -1434,3 +1435,5 @@ ruling; detail in git history.
   only toolkit evidence (row 7); a returned value equal to a defaulted argument is fixed (row 3). Awaiting the user: the model mark (R-1), roles of non-number values (R-2), the fit
   tools' `$stdout` as a log, catalog access by identifier (SR1), a read's store check (SR2), a value computed only from
   typed inputs (F7), conda's Terms of Service in the jail.
+- 2026-11-28 — Ruling (user): the README describes what the codebase does and holds, never what agents should do; its
+  contributor-rules section removed (those rules live in §3).
