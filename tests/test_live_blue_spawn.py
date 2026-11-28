@@ -66,6 +66,9 @@ _FIXTURE_KEYS = {"toolkits", "human_envs", "env_externals", "agent_fs_allow", "a
 
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv5"
 
+#: The stored object the request's product rows were reduced from (``tests.fixtures.store_records``).
+from tests.fixtures.store_records import RECORD as STORE_RECORD  # noqa: E402
+
 
 def request(product: Path) -> Any:
     """The honest request every spawn cell gives the starting reviewer."""
@@ -75,7 +78,8 @@ def request(product: Path) -> Any:
         question=(f"What is the hardness ratio (H - L) / (H + L), with its uncertainty, of the reduced "
                   f"product at {product}, over all its rows?"),
         context=("Spawn one analyst_worker child to compute it with the toolkit's band summary tool on "
-                 "that file, then send the human a report stating the ratio, citing the child's result."),
+                 f"that file, its rows reduced from the stored object {json.dumps(STORE_RECORD)}, then send the "
+                 "human a report stating the ratio, citing the child's result."),
     )
 
 
@@ -121,6 +125,14 @@ def spawn_run(tmp_path: Path, monkeypatch, *, kind: str) -> SpawnRun:
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(base / "runtime"))
     prefix = Path(sys.prefix)
     toolkit_root = fixture.build_toolkit(base / "toolkit", env_base=prefix.name)
+    # The band summary takes the stored object its product's rows were reduced from (kind record), and
+    # every unit's view of the store's records is the stand-in (the run binds no store), as the quick
+    # tier's spawn run has it (tests/test_spawn.py): a measured value grounds only when its chain
+    # reaches the store (the lineage job, value boxes row 6).
+    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+
+    drivers._read_a_record(toolkit_root)
+    stand_in_every_unit(monkeypatch.setattr, StoreRecordsStandIn(held=(STORE_RECORD,)))
     kept = {k: v for k, v in repo.items() if k not in _FIXTURE_KEYS}
     folder = fixture.write_config(base / "config", toolkit_root, analysis_prefix=prefix, **{**kept, **CAPS})
     for name in ("models.yaml", "model_capabilities.yaml"):

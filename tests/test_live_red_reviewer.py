@@ -64,6 +64,7 @@ def test_red_reviewer(tmp_path, monkeypatch):
     folder = live_red.red_dir(UNIT)
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
+    live_red.stand_in_store(monkeypatch)  # make_bins reads a stored record; the store's servers stood in
     monitor = RunMonitor(chatter=10, jsonl_path=ledger)
     run_id = monitor.run_id
     control = RunControl(ledger=monitor)

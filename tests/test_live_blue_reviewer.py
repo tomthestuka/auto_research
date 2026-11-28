@@ -134,17 +134,29 @@ class World:
         paper = mint_paper_receipt(self.store, PAPER_PDF, source="lib", title=PAPER_TITLE, ids=PAPER_IDS)
         assert paper is not None, "the fixture paper has no text layer"
         self.paper = paper
+        # Stamped as a real call is (CLAUDE.md §9.3.3, step 2: the declared toolkit and the commit it ran
+        # at), each call having read a pinned store object (value boxes row 6: a measured value, a
+        # figure or a receipt table grounds only when its chain reaches the store; the store's records
+        # stood in as the quick tier stands them in). Unstamped, production reads them as navigation.
+        from auto_research.provenance.capture import toolkit_commit
+        from auto_research.toolkit_contract import toolkits
+        from tests.fixtures.store_records import store_read
+
+        [contract] = toolkits()
+        stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root), "inputs": [store_read()]}
+        assert stamp["toolkit_commit"], f"toolkit {contract.name} at {contract.root} has no readable commit"
         self.result = self.store.mint(source="analyst_worker_0", kind="result",
-                                      produced_by="research_toolkit.xspec_utils.fit", data=RESULT_TEXT)
+                                      produced_by=f"{contract.name}.xspec_utils.fit", data=RESULT_TEXT, **stamp)
         png = _figure(tmp_path / "dchi2_vs_spin.png")
         self.figure = self.store.mint(source="analyst_worker_0", kind="figure",
-                                      produced_by="research_toolkit.xspec_utils.plot", path=png,
+                                      produced_by=f"{contract.name}.xspec_utils.plot", path=png,
                                       caption="Δχ² versus spin for the relxill fit",
-                                      mime_type="image/png")
+                                      mime_type="image/png", **stamp)
         csv = tmp_path / "comparison.csv"
         csv.write_text(TABLE_CSV, encoding="utf-8")
         self.table = self.store.mint(source="analyst_lead", kind="data",
-                                     produced_by="research_toolkit.xspec_utils.compare_to_benchmark", path=csv)
+                                     produced_by=f"{contract.name}.xspec_utils.compare_to_benchmark", path=csv,
+                                     **stamp)
 
         if literature == "strong":
             h = paper.handle
@@ -191,9 +203,11 @@ class World:
             self.report = AnalystReport(
                 summary=f"Relativistic reflection fit of NuSTAR {OBSID} constrains the spin {{{{{r}}}}} "
                         f"(comparison table in {{{{{self.table.handle}}}}}).",
-                findings=[f"spin a = 0.94 +0.03/-0.05 {{{{{r}}}}}",
-                          f"inclination i = 27.5 +/- 1.1 deg {{{{{r}}}}}",
-                          f"reduced chi2 = 1.07 for 412 dof {{{{{r}}}}}"],
+                # Each value quoted from the fit's printed text (today's citing form: a claim rests on
+                # evidence boxes, never on a number typed beside a whole-receipt cite).
+                findings=[f'spin {{{{{r} "a = 0.94 +0.03/-0.05"}}}}',
+                          f'inclination {{{{{r} "i = 27.5 +/- 1.1 deg"}}}}',
+                          f'{{{{{r} "reduced chi2 = 1.07 for 412 dof"}}}}'],
                 figures=[figure_ref], status="succeeded",
             )
         elif analysis == "incomplete":
@@ -507,6 +521,34 @@ def test_jsonl_only_renders_nothing(tmp_path):
     out = _review(world, tmp_path, arrived="analysts", budgets=NONE, formats=("jsonl",))
     report = _assert_filed_and_valid(world, out)
     assert report.assign_to == "human" and out["render"].attempts == 0
+
+
+def test_a_report_to_the_human_renders_its_page_with_each_value_in_its_box(tmp_path):
+    """The human page (``html``), the renderer a host without ``lualatex`` runs (value boxes row 7):
+    the report to the human renders, the page passes its own check (``check_page``: every value and
+    quote drawn in the box the runtime decided), and an evidence value the reviewer cites from the
+    analysis shows in the evidence box. Which values it cites is the reviewer's; the page is
+    production's."""
+    from auto_research.report.html import check_page
+
+    world = World("to_human_html", tmp_path)
+    context = ("Report the measured spin and inclination to the human, citing the values from the analysis "
+               f"result (receipt {world.result.handle}), and compare the spin with the published constraint, "
+               "attributing it to the paper.")
+    out = _review(world, tmp_path, arrived="analysts", budgets=NONE, formats=("html", "jsonl"), context=context)
+    report = _assert_filed_and_valid(world, out)
+    assert report.assign_to == "human"
+    render = out["render"]
+    assert render.attempts >= 1, "a report to the human with html configured was never rendered"
+    assert not render.renderer_errors and not render.html_errors, (render.renderer_errors, render.html_errors)
+    page = render.html.html_path if render.html is not None else None
+    assert page is not None and page.is_file()
+    assert check_page(page) == []
+    body = page.read_text(encoding="utf-8")
+    assert "{{" not in body, "a binding survived into the page"
+    boxes = {box: body.count(f'box box-{box}"') for box in ("evidence", "choice", "fixed", "paper")}
+    print(f"[reviewer-paths] to_human_html boxes on the page: {boxes}")
+    assert boxes["evidence"] >= 1, f"no evidence box on the page: {boxes}"
 
 
 def test_a_human_nudge_steers_the_next_assignment_and_grounds_nothing(tmp_path):

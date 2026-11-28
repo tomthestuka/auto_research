@@ -111,7 +111,11 @@ def _seed_worker_world(root: Path, store, key: str):
     # Stamped as a real call is (CLAUDE.md §9.3.3, step 2): the declared toolkit and the commit it ran at;
     # without them production rightly reads these results as navigation, not evidence.
     [contract] = toolkits()
-    stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root)}
+    # Each call read a pinned store object (value boxes row 6: a measured value grounds only when its
+    # chain reaches the store); the store's records stood in as the quick tier stands them in.
+    from tests.fixtures.store_records import store_read
+
+    stamp = {"toolkit": contract.name, "toolkit_commit": toolkit_commit(contract.root), "inputs": [store_read()]}
     assert stamp["toolkit_commit"], f"toolkit {contract.name} at {contract.root} has no readable commit"
     results = [
         store.mint(source=key, kind="result", produced_by=f"{contract.name}.timing_utils.period_search", **stamp,

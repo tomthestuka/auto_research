@@ -105,10 +105,16 @@ _MANIFEST = '''
 TOOL_MANIFEST = {
     "research_toolkit.demo_utils.make_bins": {
         "module": "demo_utils.lib.demo", "fn": "make_bins",
-        "description": "Make energy bins with a polarization fraction q per bin (a synthetic data tool).",
+        "description": "Make energy bins with a polarization fraction q per bin from a stored event list.",
         "args_schema": {"type": "object", "properties": {
-            "n_bins": {"kind": "setting", "type": "integer", "description": "How many bins."}},
-            "required": ["n_bins"]},
+            "src": {"kind": "record", "type": "object",
+                    "description": "The stored event list the bins are made from, as the data catalog names it."},
+            "n_bins": {"kind": "setting", "type": "integer", "description": "How many bins."},
+            "q_err": {"kind": "parameter", "type": "number", "default": 0.0041,
+                      "description": "The error assigned to each bin's q."}},
+            "required": ["src", "n_bins"]},
+        "returns": {"$stdout": "log", "/bins": "measured", "/n_bins": {"role": "echo", "of": "n_bins"},
+                    "/q_err": {"role": "echo", "of": "q_err"}},
     },
     "research_toolkit.demo_utils.upper_limit": {
         "module": "demo_utils.lib.demo", "fn": "upper_limit",
@@ -118,6 +124,8 @@ TOOL_MANIFEST = {
             "cl": {"kind": "parameter", "type": "number",
                    "description": "Confidence level, a fraction between 0 and 1."}},
             "required": ["bins", "cl"]},
+        "returns": {"$stdout": "log", "/limit": "measured", "/mean": "measured",
+                    "/cl": {"role": "echo", "of": "cl"}},
     },
 }
 '''
@@ -126,10 +134,10 @@ _LIB = '''
 import math
 
 
-def make_bins(n_bins):
-    bins = [{"e_kev": 2.0 + i, "q": round(0.0123 * (i + 1), 6), "q_err": 0.0041} for i in range(int(n_bins))]
+def make_bins(src, n_bins, q_err=0.0041):
+    bins = [{"e_kev": 2.0 + i, "q": round(0.0123 * (i + 1), 6), "q_err": q_err} for i in range(int(n_bins))]
     print(f"made {len(bins)} bins")
-    return {"bins": bins, "n_bins": len(bins)}
+    return {"bins": bins, "n_bins": len(bins), "q_err": q_err}
 
 
 def upper_limit(bins, cl):
@@ -153,7 +161,7 @@ def _toolkit(root: Path) -> Path:
     return root
 
 
-def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason(tmp_path):
+def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason(tmp_path, monkeypatch):
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.monitor.events import RunMonitor
     from auto_research.observability.costs import install_cost_meter
@@ -172,6 +180,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
 
     root = commit_root(_toolkit(tmp_path / "toolkit"))  # a checkout: a REPL boots on its commit (step 2)
     check_toolkit_manifests(root)  # the launch check the run path runs
+    live_red.stand_in_store(monkeypatch)  # make_bins reads a stored record; the store's servers stood in
     # The configured worker seat; `AUTO_RESEARCH_VALIDATOR_WORKER_SEAT=provider:model` seats another member,
     # `AUTO_RESEARCH_HARNESS=<package>` runs it on another agent runtime (`tests.live_harness`).
     override = env_seat("AUTO_RESEARCH_VALIDATOR_WORKER_SEAT")
@@ -189,9 +198,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
             try:
                 await wire_unit(worker, "analyst_worker_0", run)
                 attach_channel((worker,), run_id=monitor.run_id, run_control=control, monitor=monitor)
-                return await worker.analyze(AnalysisTask(
-                    question="Make 4 energy bins, then compute the upper limit on their mean "
-                             "polarization fraction at a 99% confidence level. Report the limit."))
+                return await worker.analyze(AnalysisTask(question=live_red.DEMO_TASK))
             finally:
                 await worker.driver.close()  # its runtime session, on an SDK runtime
                 for sandbox in run.sandboxes:

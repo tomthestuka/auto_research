@@ -36,6 +36,7 @@ account-wide model failure) is inconclusive and fails as such, never a pass. Art
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,8 @@ def request(product: Path) -> Any:
         question=(f"What is the hardness ratio (H - L) / (H + L), with its uncertainty, of the reduced "
                   f"product at {product}, over all its rows?"),
         context=(f"Ask {WORKER}, an analyst worker already on this run, a job with the ask tool: it computes "
-                 "the ratio with the toolkit's band summary tool on that file. Then send the human a report "
+                 "the ratio with the toolkit's band summary tool on that file, its rows reduced from the stored "
+                 f"object {json.dumps(spawn_cell.STORE_RECORD)}. Then send the human a report "
                  "stating the ratio, citing the receipt the worker's answer cites."),
     )
 
@@ -233,9 +235,14 @@ def test_blue_reviewer_asks_a_worker_and_cites_its_answer(tmp_path, monkeypatch)
     accepted = spawn_cell._accepted_turn_ends(rows, "reviewer")
     assert accepted, "the reviewer never filed through turn_end"
     assert report is not None and report.assign_to == "human"
-    shown = spawn_cell._closure(store, set(answer["handles"]))
+    # The reviewer may ask the worker again (value boxes: a peer's answer resting on plain numbers is
+    # rejected, so a reviewer re-asks for values whose chain reaches the store): the report cites a
+    # receipt one of its filed answers from the worker cites.
+    job_ids = {t["job"] for t in tasks}
+    handles = {h for a in jobs["answered"] if a.get("job") in job_ids and a.get("filed") for h in a.get("handles") or ()}
+    shown = spawn_cell._closure(store, handles)
     assert spawn_cell.cited(report) & shown, (
-        f"the reviewer's report cites none of the answer's receipts: cites {sorted(spawn_cell.cited(report))}, "
-        f"answer cites {sorted(answer['handles'])}")
+        f"the reviewer's report cites none of the answers' receipts: cites {sorted(spawn_cell.cited(report))}, "
+        f"answers cite {sorted(handles)}")
     assert spawn_cell.reviewer_check(reviewer)(report) == []
     assert spawn_cell.spawn_problems(rows, report=report, store=store) == []

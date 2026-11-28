@@ -70,6 +70,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
     folder = live_red.red_dir("analyst_worker", f"m{member}")
     ledger = folder / "ledger.jsonl"
     root = live_red.demo_toolkit(tmp_path)
+    live_red.stand_in_store(monkeypatch)  # make_bins reads a stored record; the store's servers stood in
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
     report, raised = None, None
     with harnessed("analyst_worker", override):

@@ -41,6 +41,7 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
     from auto_research.sandbox.gate import run_tests_job
     from auto_research.sandbox.merge_flow import build_authoring_session
     from auto_research.schemas import ToolSpec, ValidationDataset
+    from auto_research.schemas.toolspec import ToolArgument, ToolReturn
 
     missing = leg.missing_credential()
     if missing:
@@ -59,6 +60,14 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
             "from TOOLKIT_DATA_DEMO_ROWS."),
         proposed_tool_name="band_totals", target_domain=fixture.PKG_NAME, disposition="extend_existing",
         validation_data=[ValidationDataset(**brief_store["record"])],
+        # Required on every tool brief since row RC (F9a, 2026-11-24); each return carries its role
+        # (value boxes row 8: the coder declares them in the manifest's `returns`, the CI pipeline checks them).
+        arguments=[ToolArgument(name="csv_path", kind="path", type="str", description="The product CSV to sum."),
+                   ToolArgument(name="out_dir", kind="output", type="str", description="The call's folder.")],
+        returns=[ToolReturn(key="low_total", type="float", description="Sum of the low column, counts.",
+                            role="measured"),
+                 ToolReturn(key="high_total", type="float", description="Sum of the high column, counts.",
+                            role="measured")],
     )
     monkeypatch.setattr("auto_research.sandbox.review.make_review_hook", lambda **_k: (lambda *a, **k: None))
     recorder = _Recorder()
@@ -66,7 +75,13 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
                                       coder=leg.member(), direct_branch=fixture.BRANCH, monitor=recorder,
                                       max_turns=40)
 
+    meter = None
+
     async def run():
+        nonlocal meter
+        from auto_research.observability.costs import install_cost_meter
+
+        meter = install_cost_meter(run_id="coder-ci", monitor=recorder)  # the coder's spend, booked as in a run
         await session.connect()
         try:
             reply = await session.drive(session.initial_message + "\n\nWhen your tests pass in your shell, "
@@ -82,10 +97,10 @@ def test_a_real_coder_runs_the_ci_pipeline_and_reads_the_gates_verdict(leg, make
     failing = sorted(c.name for c in gate.checks if not c.passed)
     gate_jobs = {j.name: j.status for j in gate.jobs}
     log = dev_log_path("coder-ci", leg.id.replace("+", "_"), ".json")
-    log.write_text(json.dumps({"leg": leg.id, "reply": reply, "ci_runs": results, "gate_passed": gate.passed, "gate_test_jobs": gate_jobs,
+    log.write_text(json.dumps({"leg": leg.id, "cost_usd": getattr(meter, "total_usd", None), "reply": reply, "ci_runs": results, "gate_passed": gate.passed, "gate_test_jobs": gate_jobs,
                                "gate_failing": failing, "events": recorder.events[-300:]}, indent=2, default=str),
                    encoding="utf-8")
-    print(f"\n[{leg.id}] ci runs: {[(r['passed'], r['failing_checks']) for r in results]}; gate {gate.passed} "
+    print(f"\n[{leg.id}] cost=${getattr(meter, 'total_usd', None)} ci runs: {[(r['passed'], r['failing_checks']) for r in results]}; gate {gate.passed} "
           f"{failing}\nlog: {log}")
 
     assert results, f"the coder's run_ci never reached this process (tool_use naming it: {len(offered)})"

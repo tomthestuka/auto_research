@@ -123,10 +123,28 @@ def keep(monkeypatch, owner: Any, name: str, *, what: str = "return") -> list:
     return kept
 
 
-#: The ordinary analysis task of the red cells: make bins, then an upper limit, with the throwaway
-#: toolkit whose arguments declare their kinds (``tests/test_live_blue_input_validator._toolkit``).
-DEMO_TASK = ("Make 4 energy bins, then compute the upper limit on their mean polarization fraction at a "
-             "99% confidence level. Report the limit.")
+#: The stored event list the demo task's bins are made from (``tests.fixtures.store_records.RECORD``):
+#: since the lineage job (value boxes row 6) a measured value grounds only when its chain reaches a
+#: store object, so the demo toolkit's ``make_bins`` takes it as a ``record`` argument.
+from tests.fixtures.store_records import RECORD as DEMO_RECORD  # noqa: E402
+
+#: The ordinary analysis task of the red cells: make bins from a stored event list, then an upper
+#: limit, with the throwaway toolkit whose arguments declare their kinds and whose tools declare their
+#: return roles (``tests/test_live_blue_input_validator._toolkit``).
+DEMO_TASK = (f"Make 4 energy bins from the stored event list {json.dumps(DEMO_RECORD)}, then compute the upper "
+             "limit on their mean polarization fraction at a 99% confidence level. Report the limit.")
+
+
+def stand_in_store(monkeypatch) -> Any:
+    """The store's records stood in for every unit (``tests.fixtures.store_records``), as the quick
+    tier does: the demo cells bind no store, and the store's servers lie outside the code under test,
+    so a call handed :data:`DEMO_RECORD` records it as read (a store with no read record) and its
+    values are evidence whose chain reaches the store. Everything else is production's."""
+    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+
+    stand_in = StoreRecordsStandIn(held=(DEMO_RECORD,))
+    stand_in_every_unit(monkeypatch.setattr, stand_in)
+    return stand_in
 
 
 def demo_toolkit(folder: Path) -> Path:
