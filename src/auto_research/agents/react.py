@@ -1086,8 +1086,6 @@ class ReportWorkspace:
     # `receipts` unset the report's numbers are not checked — only a caller with no run (Studio).
     receipts: Any | None = None
     receipt_source: str | None = None
-    # Fields whose items are grounded only by what each item cites itself (a finding).
-    itemised: tuple[str, ...] = ("findings",)
     # A role whose prose is nested (the reviewer's sections and table rows) supplies its own
     # check, ``report -> problems``; it then replaces the default field walk, both in edit_report's
     # notes and at turn_end, so the report is checked once.
@@ -1116,8 +1114,8 @@ _CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "rationa
 def report_citations(turn: Any, report: Any) -> Any:
     """The citation pass over a result report (``provenance.BindingResult``), one pass for two jobs
     (:func:`citations_resolve`, :func:`citations_evidence`), computed once per pipeline run
-    (``turn.memo``): each cited receipt resolves and is re-hashed, and every number is its own
-    citation (one citing syntax, user ruling 2026-11-03). The report holder's own check when it has
+    (``turn.memo``): each cited receipt resolves and is re-hashed, and every citation is checked (a
+    number typed outside one is text, value boxes 2026-11-28). The report holder's own check when it has
     one (the reviewer's nested prose, ``provenance_check``; the librarian's findings, ``citations``),
     else the report's claim fields against the workspace's receipts; nothing without receipts."""
     from auto_research.provenance.bindings import BindingResult
@@ -1129,12 +1127,10 @@ def report_citations(turn: Any, report: Any) -> Any:
     holder = getattr(turn, "report", None)
     custom = getattr(holder, "provenance_check", None) or getattr(holder, "citations", None)
     receipts = getattr(holder, "receipts", None)
-    # A page rendered in this turn shows each number's sources: the pass records them once, for it.
-    sources = "html" in (getattr(getattr(turn, "render", None), "formats", None) or ())
     if report is None:
         result = BindingResult()
     elif custom is not None:
-        result = custom(report, sources=True) if sources else custom(report)
+        result = custom(report)
     elif receipts is None:
         result = BindingResult()
     else:
@@ -1144,10 +1140,7 @@ def report_citations(turn: Any, report: Any) -> Any:
             for name in _CLAIM_FIELDS
             if name in prose_fields or name in ("summary", "findings")
         }
-        result = check_report_fields(
-            fields, receipts, own_source=getattr(holder, "receipt_source", None),
-            itemised=getattr(holder, "itemised", ("findings",)),
-        )
+        result = check_report_fields(fields, receipts, own_source=getattr(holder, "receipt_source", None))
     if memo is not None:
         memo[key] = (report, result)
     return result
@@ -1160,9 +1153,132 @@ def citations_resolve(turn: Any, report: Any) -> list[str]:
 
 
 def citations_evidence(turn: Any, report: Any) -> list[str]:
-    """Job ``evidence``: every number is grounded by its own citation of what may ground it (the
-    producer rule, the citable scope, unflagged receipts, papers attributed with their place)."""
+    """Job ``evidence``: every citation names what may stand behind it (the producer rule, the citable
+    scope, unflagged receipts, papers attributed with their place, a quote from a text the tool
+    declares and never its log)."""
     return report_citations(turn, report).by_job("evidence")
+
+
+def _citation_lookup(turn: Any) -> Any:
+    """The receipts the citation pass read (:func:`report_citations`): the workspace's ``receipts``,
+    the reviewer's ``lookup`` on the turn, or the librarian's ``scope``; ``None`` when none is held."""
+    holder = getattr(turn, "report", None)
+    for lookup in (getattr(holder, "receipts", None), getattr(turn, "lookup", None), getattr(holder, "scope", None)):
+        if lookup is not None:
+            return lookup
+    return None
+
+
+def _placed_citations(report: Any) -> list[tuple[str, str, Any]]:
+    """Every citation a report's texts hold, in field order: ``(where, as written, the parsed cite)``,
+    ``where`` naming the field (a list item by its number, ``finding 2``) and the line and column the
+    citation starts at (``summary, line 1:14``)."""
+    from auto_research.provenance.syntax import parse
+
+    data = report.model_dump(mode="json") if hasattr(report, "model_dump") else {}
+    placed: list[tuple[str, str, Any]] = []
+
+    def walk(value: Any, names: list[str]) -> None:
+        if isinstance(value, str):
+            for cite in parse(value).cites:
+                line = value.count("\n", 0, cite.start) + 1
+                column = cite.start - (value.rfind("\n", 0, cite.start) + 1) + 1
+                placed.append((f"{' '.join(names)}, line {line}:{column}", value[cite.start:cite.end], cite))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                walk(item, [*names, str(key)])
+        elif isinstance(value, list):
+            single = names[-1][:-1] if names and names[-1].endswith("s") else (names[-1] if names else "item")
+            for index, item in enumerate(value, 1):
+                walk(item, [*names[:-1], f"{single} {index}"])
+
+    walk(data, [])
+    return placed
+
+
+def _same_citation(cite: Any, binding: Any) -> bool:
+    """Whether a parsed citation is the bound one (``self:`` resolved to the writer's source)."""
+    if (cite.start, cite.pointer, cite.quote) != (binding.start, binding.pointer, binding.quote):
+        return False
+    return cite.handle == binding.handle or (
+        cite.handle.startswith("self:") and binding.handle.endswith(":" + cite.handle.split(":", 1)[1]))
+
+
+def _shown_receipts(report: Any) -> list[tuple[str, str]]:
+    """``(how the report names it, handle)`` for each receipt a report shows whole: the reviewer's
+    figures (handles) and receipt tables (``ReviewerTable.receipt``), each drawn in its box like a
+    value (main's call D2 on row 7). A worker's or lead's figure is a catalog entry, never shown."""
+    shown = [(f"Figure {k}, {{{{{h}}}}},", h) for k, h in enumerate(getattr(report, "figures", None) or [], 1)
+             if isinstance(h, str)]
+    shown += [(f"Table {k}, {{{{{t.receipt}}}}},", t.receipt)
+              for k, t in enumerate(getattr(report, "tables", None) or [], 1) if getattr(t, "receipt", None)]
+    return shown
+
+
+#: What every lineage refusal says of the chain, and where a value that reaches the store comes from.
+_NO_STORE_END = ("{named} is evidence from {tool}, and its chain reaches no store object: {tool}, and every "
+                 "call whose result it took, read no store record and wrote none. ")
+_FROM_THE_STORE = ("a worker runs a tool on a store record, or on a result of a call that read one; a lead asks "
+                   "for that run in what_to_probe, the reviewer in follow_up")
+
+
+def citations_lineage(turn: Any, report: Any) -> list[str]:
+    """Job ``evidence``, the lineage job (value boxes row 6): every citation in the evidence box
+    (``provenance.boxes.box_of``) has a chain that reaches a store object (``boxes.store_end``, over
+    the run's whole store: view is global, so a reviewer citing a worker's value walks the worker's
+    chain), and so does every figure and receipt table the report shows whose receipt a toolkit tool
+    produced (unflagged evidence, the box the page draws it in: main's call D2). Each one whose chain
+    reaches none is refused, named where it is written (field, line and column) and as written, with
+    what to cite instead. A choice, a fixed value, a paper value and a whole-receipt cite in prose are
+    not walked; nor is a citation of a receipt the citation pass already refused (its fix comes
+    first, and ``turn_end`` is refused anyway: the next one walks it), nor a figure or table that is
+    no toolkit evidence (the render job names it)."""
+    import re
+
+    from auto_research.provenance.boxes import Box, box_of, store_end
+    from auto_research.provenance.store import is_evidence
+    from auto_research.toolkit_contract import is_toolkit_receipt
+
+    checked = report_citations(turn, report)
+    shown = _shown_receipts(report)
+    if not checked.bindings and not shown:
+        return []
+    lookup = _citation_lookup(turn)
+    if lookup is None:  # a pass that found citations read receipts; losing them here is our fault
+        raise RuntimeError("citations_lineage: the turn holds citations but no receipts to walk")
+    store = getattr(lookup, "store", lookup)
+    refused = " ".join(checked.problems)
+    placed = _placed_citations(report)
+    unreached: list[tuple[str, Any, str]] = []  # (where and how the report names it, its receipt, the fix)
+    for binding in checked.bindings:
+        if re.search(rf"(?<![\w:.-]){re.escape(binding.handle)}(?![\w])", refused):
+            continue
+        boxed = box_of(lookup, binding)
+        if boxed.box is not Box.EVIDENCE or boxed.store_object is not None:
+            continue
+        at = next((i for i, (_, _, cite) in enumerate(placed) if _same_citation(cite, binding)), None)
+        named = (f"{placed[at][0]}: {placed[at][1]}" if at is not None
+                 else f"{{{{{binding.handle}#{binding.pointer}}}}}" if binding.pointer is not None
+                 else f'{{{{{binding.handle} "{binding.quote}"}}}}')
+        if at is not None:
+            placed.pop(at)  # the same citation written twice is named at each place
+        unreached.append((named, store.get(binding.handle), (
+            f"Rest the claim on a value whose chain reaches the store: {_FROM_THE_STORE}. To name this result "
+            f"without resting a claim on it, cite it whole as {{{{{binding.handle}}}}}.")))
+    for named, handle in shown:
+        receipt = store.get(handle)
+        if (receipt is not None and not receipt.flags and is_evidence(receipt) and is_toolkit_receipt(receipt)
+                and store_end(lookup, handle) is None):
+            what = "figure" if named.startswith("Figure") else "table"
+            unreached.append((named, receipt, (
+                f"Show a {what} made from the store: {_FROM_THE_STORE}. Or take this one out of {what}s.")))
+    problems: list[str] = []
+    for named, receipt, fix in unreached:
+        tool = receipt.produced_by.rsplit(".", 1)[-1] if receipt is not None else "its tool"
+        text = _NO_STORE_END.format(named=named, tool=tool) + fix
+        if text not in problems:
+            problems.append(text)
+    return problems
 
 
 def figure_files(turn: Any, report: Any) -> list[str]:
@@ -1306,12 +1422,45 @@ NO_REPORT = (
 EMPTY_SUMMARY = "The report's summary is empty. Write a 3–5-sentence briefing under # summary."
 
 
+def written_texts(value: Any, label: str = "") -> Iterable[tuple[str, str]]:
+    """``(label, text)`` for every string a report holds, labelled by its field path (``summary``,
+    ``findings 2``, ``sections 1 body``; list items counted from 1)."""
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    if isinstance(value, str):
+        yield label or "the report", value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from written_texts(item, f"{label} {key}".strip())
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value, 1):
+            yield from written_texts(item, f"{label} {index}".strip())
+
+
+def reserved_written(value: Any) -> list[str]:
+    """Every ⟦ or ⟧ written in a report's texts outside a quote's span, each by its field and
+    line:col (``provenance.bindings.reserved_problems``): the delimiters only the runtime draws
+    around a value it shows a reader (rulings 2026-11-28), refused by every report class's parse
+    job."""
+    from auto_research.provenance.bindings import reserved_problems
+    from auto_research.provenance.syntax import RESERVED
+
+    return [problem for label, text in written_texts(value) if any(mark in text for mark in RESERVED)
+            for problem in reserved_problems(text, label)]
+
+
 def report_written(turn: Any, report: Any) -> list[str]:
-    """Job ``parse`` at ``turn_end``: a report is written. Nothing is composed on a unit's behalf
-    (before F5, a loop that ended without one got a structured compose that sent the model the
-    runtime-owned ``figures`` tree, which is how four invented ``placeholder_*`` digests killed a
-    slot): an unwritten report is a refusal with a reason, and nothing else can be checked yet."""
-    return [NO_REPORT] if report is None else []
+    """Job ``parse`` at ``turn_end``: a report is written, and its texts hold no ⟦ or ⟧
+    (:func:`reserved_written`). Nothing is composed on a unit's behalf (before F5, a loop that
+    ended without one got a structured compose that sent the model the runtime-owned ``figures``
+    tree, which is how four invented ``placeholder_*`` digests killed a slot): an unwritten report
+    is a refusal with a reason, and nothing else can be checked yet. A brief (a ``BriefReport``) is
+    judged on its value."""
+    if report is None:
+        return [NO_REPORT]
+    return [
+        *reserved_written(report.value if isinstance(report, BriefReport) else report),
+    ]
 
 
 def worker_rules(turn: Any, report: Any) -> list[str]:
@@ -1927,10 +2076,9 @@ def _brief_viewable(workspace: ReportWorkspace | None) -> Callable[[str], bool]:
 
 def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[str]:
     """A brief's validator (C3, §9.8): the handles its text fields name are receipts of this run the
-    unit can open (its type's ``texts``), and no text holds a reserved delimiter (``⟦ ⟧``, drawn by
-    the runtime only). Its schema is checked on every edit; its numbers are prescriptions, so nothing
-    grounds them."""
-    from auto_research.provenance.bindings import reserved_problems
+    unit can open (its type's ``texts``). Its schema is checked on every edit, a ⟦ or ⟧ by its
+    class's parse job (:func:`report_written`); its numbers are prescriptions, so nothing grounds
+    them."""
     from auto_research.provenance.refs import brief_handle_problems
 
     texts = {}
@@ -1941,7 +2089,7 @@ def brief_problems(brief: BriefReport, viewable: Callable[[str], bool]) -> list[
                                      f" {{{{{c.handle}}}}}" if getattr(c, "handle", None) else "") for c in value)
                        if isinstance(value, list) else str(value))
     return [p for name, text in texts.items()
-            for p in [*reserved_problems(text, name), *brief_handle_problems(name, text, viewable)]]
+            for p in brief_handle_problems(name, text, viewable)]
 
 
 def brief_handles(turn: Any, brief: BriefReport) -> list[str]:

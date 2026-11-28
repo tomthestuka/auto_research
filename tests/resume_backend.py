@@ -16,6 +16,8 @@ Faked, and nothing else (the boundaries the in-process slow tests fake too):
   the scripted connector is the person) and the six ``store_*`` checks (the fixture configuration
   declares no store: these runs hold no store keys, and a store needs its local servers, which this
   harness does not start; the CI leftovers notice runs);
+- the data store's records: every unit's view is the stand-in (``tests.fixtures.store_records``), as
+  the in-process slow tests have it;
 - the person at the human channel (``resolve_handler``): a connector answering from this leg's script,
   taking the run's commands as Telegram's does (so ``/stop`` goes through ``dispatch_command``);
 - the process's death: ``AR_RESUME_KILL`` names a ledger event (its suffix, actor and a text its data
@@ -78,6 +80,13 @@ def _brief(brief: str, text: str) -> tuple[str, dict]:
 END = ("turn_end", {"summary": "filed"})
 
 
+def stored_record() -> dict:
+    """The stored object the worker's data tool is handed (``tests.fixtures.store_records.RECORD``)."""
+    from tests.fixtures.store_records import RECORD
+
+    return RECORD
+
+
 def child_name(leg: int, n: int = 1, member: str = "rev") -> str:
     """The instance the reviewer's spawn on its ``n``-th call of leg ``leg`` starts (the call id is
     one path segment as it is)."""
@@ -94,7 +103,7 @@ def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
 
     if leg == 1:
         return {"rev": [[_write("reviewer", assign_to="analysts"), _brief("follow_up", "Tabulate the band ratios.")], END],
-                "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+                "w0": [lambda sent: [(tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())}),
                                      ("list_env", {})]]}
     if leg == 2:
         return {"w0": [_write("worker"), END]}
@@ -117,7 +126,7 @@ def spawn(leg: int, product: Path, human: "Human") -> dict[str, Any]:
         return {"rev": [("spawn", {"definition": "analyst_worker",
                                    "brief": f"Run the band position-angle summary on {product} and report it."}),
                         ("wait_for_reply", {"timeout_s": 300})],
-                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())}),
                        _write("worker"), END]}
     if leg == 3:
         return {"rev": [stop_run(human)]}
@@ -184,7 +193,7 @@ def job(leg: int, product: Path, human: "Human") -> dict[str, Any]:
                 "w0": [_write("worker"), END]}
     if leg == 2:
         return {"rev": [("wait_for_reply", {"timeout_s": 300})],
-                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)})]}
+                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(stored_record())})]}
     if leg == 3:
         return {"rev": [("wait_for_reply", {"timeout_s": 300})],
                 "w0": [lambda sent: ("write_report", {"content": (
@@ -350,6 +359,11 @@ def install(argv: list[str]) -> None:
     roles._default_sources = drivers._sources
 
     runtime.run_preflight = preflight
+    # The store's records: every unit's view is the stand-in (these runs bind no store), so the worker's
+    # value, handed the stored object, is evidence whose chain reaches the store (value boxes row 6).
+    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+
+    stand_in_every_unit(setattr, StoreRecordsStandIn(held=(drivers.STORE_RECORD, drivers.VALIDATION_RECORD)))
     runtime.resolve_handler = lambda handler=None, channel=None: human
     kill = os.environ.get("AR_RESUME_KILL")
     if kill:

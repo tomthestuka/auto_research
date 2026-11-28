@@ -30,11 +30,12 @@ from auto_research.agents.react import (
 )
 from auto_research.provenance import ReceiptStore, sha256_file
 from auto_research.schemas import AnalystReport, FigureRef, ProbeBrief
+from tests.fixtures.store_records import store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 
 #: The lead's own clauses (``lead_turn_problems`` and ``report_provenance_problems``), in source order.
 LEAD_CLAUSES = (
-    "no_report", "missing_probe", "missing_rationale", "cap_spent", "empty_summary", "no_findings",
+    "no_report", "reserved_delimiter", "missing_probe", "missing_rationale", "cap_spent", "empty_summary", "no_findings",
     "session_open", "figure_missing",
 )
 #: Each helper ``lead_turn_problems`` extends its problems with, and the clauses it adds:
@@ -44,12 +45,14 @@ EXTENDED = {"report_provenance_problems": ()}
 #: The clause of the briefs' check the lead's chain runs after it (``turn_brief_problems`` over its
 #: ``what_to_probe`` brief: ``brief_handle_problems``).
 BRIEF_CLAUSES = ("brief_handle",)
+#: The lineage job's clause (``citations_lineage``, value boxes row 6): an evidence value whose chain
+#: reaches no store object.
+LINEAGE_CLAUSES = ("no_store_end",)
 #: The clauses of ``provenance.check_bindings``, in source order.
 BINDING_CLAUSES = (
     "unresolved", "flagged_reference", "flagged_quote", "unreadable_reference",
-    "attribution_without_locator", "locator_not_a_place", "locator_on_result", "bare_quote",
-    "quoted_copy", "quote_without_text", "misquoted_span", "leftover_markup", "reserved_delimiter",
-    "ungrounded_number",
+    "attribution_without_locator", "locator_not_a_place", "locator_on_result", "logged_quote", "bare_quote",
+    "quoted_copy", "quote_without_text", "misquoted_span", "leftover_markup",
 )
 
 
@@ -59,9 +62,10 @@ def _sites(source: str) -> int:
 
 #: The jobs the lead's report class runs at turn_end (``orchestration.yaml`` ``report_jobs``, row RC0),
 #: the shared citation pass's two among them, and its probe brief's.
-LEAD_JOBS = {"report_written", "figure_files", "citations_resolve", "citations_evidence", "lead_rules"}
+LEAD_JOBS = {"report_written", "figure_files", "citations_resolve", "citations_evidence", "citations_lineage",
+             "lead_rules"}
 CITATION_JOBS = {"citations_resolve", "citations_evidence"}
-PROBE_JOBS = {"brief_handles"}
+PROBE_JOBS = {"report_written", "brief_handles"}
 
 
 def _turn_end_jobs(report_class: str) -> dict[str, object]:
@@ -87,7 +91,8 @@ def _refusable_clauses() -> int:
 
 @pytest.fixture
 def world(tmp_path):
-    """The run's receipts a lead's report can cite: two worker results (one printed, one returned),
+    """The run's receipts a lead's report can cite: two worker results (one printed, one returned) whose
+    calls read a stored object, one whose call read none,
     two failed ones, a figure and a paper, each cited by a worker report the lead judges."""
     from PIL import Image
 
@@ -97,12 +102,17 @@ def world(tmp_path):
     Image.new("RGB", (16, 12), (10, 120, 200)).save(png, "PNG")
     pdf = tmp_path / "published.pdf"
     pdf.write_bytes(b"%PDF-1.7\nPD = 3.9 +/- 0.3 % plain ascii body")
+    read = [store_read()]  # the pinned record the call read (tests.fixtures.store_records)
     return {
         "store": store, "tmp": tmp_path,
+        "logged": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                             data="iteration 3: PD = 4.0 +/- 0.2 %", returns={"$stdout": "log"}).handle,
         "printed": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
-                              data="PD = 4.0 +/- 0.2 %, PA = -20.7 +/- 1.4 deg").handle,
+                              data="PD = 4.0 +/- 0.2 %, PA = -20.7 +/- 1.4 deg", inputs=read).handle,
         "returned": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
-                               data=json.dumps({"pd_pct": 4.0213, "pd_err_pct": 0.2117})).handle,
+                               data=json.dumps({"pd_pct": 4.0213, "pd_err_pct": 0.2117}), inputs=read).handle,
+        "unread": store.mint(source="analyst_worker_0", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                             data="PD = 5.1 +/- 0.4 %").handle,
         "failed_value": store.mint(source="analyst_worker_1", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
                                    data=json.dumps({"pd_pct": 9.9123}), failed=True).handle,
         "failed_text": store.mint(source="analyst_worker_1", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
@@ -119,7 +129,8 @@ def _workspace(world, report, probe: str | None = None) -> ReportWorkspace:
     reports it judges cite (``agents.roles._receipt_scope``, as ``AnalystLeadAgent`` builds it)."""
     from auto_research.agents.roles import _receipt_scope
 
-    cited = [f"{{{{{world[k]}}}}}" for k in ("printed", "returned", "failed_value", "failed_text", "figure", "paper")]
+    cited = [f"{{{{{world[k]}}}}}" for k in ("logged", "printed", "returned", "unread", "failed_value", "failed_text",
+                                              "figure", "paper")]
     worker = AnalystReport(summary="the worker's results", findings=cited, status="succeeded")
     ws = ReportWorkspace(report_path=world["tmp"] / "r.jsonl", report_model=AnalystReport, catalog={},
                          prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES)
@@ -182,7 +193,9 @@ def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
         "leftover_markup": (_finding(f"PD {{{{{h['returned']} / pd_pct}}}} %."), {},
                             "markup the check reads as nothing"),
         "reserved_delimiter": (_finding(f"PD ⟦{{{{{h['returned']}#/pd_pct}}}}⟧ %."), {}, "⟦ is drawn by the runtime"),
-        "ungrounded_number": (_finding("The combined PD is 3.7 +/- 0.14 %."), {}, "types numbers outside a citation"),
+        "logged_quote": (_finding(f'PD {{{{{h["logged"]} "PD = 4.0 +/- 0.2 %"}}}}.'), {}, "quotes the log of fit_pol"),
+        "no_store_end": (_finding(f'PD {{{{{h["unread"]} "PD = 5.1 +/- 0.4 %"}}}}.'), {},
+                         "its chain reaches no store object"),
     }
 
 
@@ -194,11 +207,12 @@ def test_every_refusable_clause_has_a_trigger(world):
     later, or a job the lead's class newly runs, fails here."""
     assert set(_turn_end_jobs("lead_report")) == LEAD_JOBS, "the lead's class runs another job: name its clauses"
     assert set(_turn_end_jobs("what_to_probe")) == PROBE_JOBS, "the probe brief runs another job: name its clauses"
-    assert len(LEAD_CLAUSES) + len(HELPER_CLAUSES) + len(BRIEF_CLAUSES) + len(BINDING_CLAUSES) == _refusable_clauses()
-    assert set(_triggers(world)) == set(LEAD_CLAUSES) | set(BRIEF_CLAUSES) | set(BINDING_CLAUSES)
+    assert (len(LEAD_CLAUSES) + len(HELPER_CLAUSES) + len(BRIEF_CLAUSES) + len(LINEAGE_CLAUSES)
+            + len(BINDING_CLAUSES)) == _refusable_clauses()
+    assert set(_triggers(world)) == set(LEAD_CLAUSES) | set(BRIEF_CLAUSES) | set(LINEAGE_CLAUSES) | set(BINDING_CLAUSES)
 
 
-@pytest.mark.parametrize("clause", [*LEAD_CLAUSES, "brief_handle", *BINDING_CLAUSES])
+@pytest.mark.parametrize("clause", [*LEAD_CLAUSES, "brief_handle", *LINEAGE_CLAUSES, *BINDING_CLAUSES])
 def test_turn_end_refuses_the_clause_naming_its_problem(world, clause):
     report, state, needle = _triggers(world)[clause]
     cycle = LeadCycle(authoring_enabled=True, rounds_left=state.get("rounds_left", 2))

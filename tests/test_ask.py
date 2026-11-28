@@ -16,6 +16,7 @@ import asyncio
 
 import pytest
 
+from tests.fixtures.store_records import RECORD as STORE_RECORD
 from tests.test_ask_reports import JOB
 from tests.test_spawn import _Connector, _human_report, _launch, _ledger, _research_run
 
@@ -48,7 +49,7 @@ def test_the_reviewer_asks_a_worker_and_cites_the_answers_receipt(tmp_path, monk
     ])
     child_net.load([
         *_brief_turn(),
-        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
         lambda sent: ("write_report", {"content": (
             "# status\nsucceeded\n# answer\nThe band ratio is "
             f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")}),

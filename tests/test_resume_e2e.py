@@ -68,6 +68,7 @@ class _Run:
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
         prefix = Path(sys.prefix)
         root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
+        drivers._read_a_record(root)  # the worker's data tool is handed the stored object (value boxes row 6)
         config = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix, **drivers._DEFAULT_CONFIG)
         # Every member a model the capability table knows (its media checks are production's), named so
         # the backend's scripted network answers each seat from its own script.
@@ -397,6 +398,37 @@ def test_a_run_whose_recorded_report_jobs_this_runtime_cannot_bind_is_refused(tm
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
     assert "report_jobs.job: list the class's job names" in refused["data"]["error"]
+
+
+def test_a_run_started_before_the_lineage_job_is_refused_at_resume(tmp_path, monkeypatch):
+    """Value boxes row 6: a run launched before ``citations_lineage`` recorded job lists without it, which
+    this runtime refuses to bind (the job is required of every result class and the answer), so the run
+    is refused at resume before anything is written, the refusal naming the job, its result.json
+    untouched; its reports are never judged without the lineage job."""
+    from auto_research.cli.main import main
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import ResumeRefused
+    from auto_research.monitor.events import LEDGER_FORMAT
+    from auto_research.sandbox.workspace import resolve_record
+    from tests.fixtures.toolkit import repo_report_jobs
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
+    ledger.parent.mkdir(parents=True)
+    jobs = {k: [j for j in v if j != "citations_lineage"] for k, v in repo_report_jobs().items()}
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": LEDGER_FORMAT, "request": {"question": QUESTION},
+                                            "max_iterations": 3, "report_formats": ["jsonl"], "report_jobs": jobs}},
+            {"event": "run.interrupted", "data": {"run_id": "r1"}}]
+    ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
+                                          "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
+    result.write_text('{"status": "interrupted"}', encoding="utf-8")
+    with pytest.raises(ResumeRefused, match="recorded report jobs this runtime cannot bind"):
+        main(["--run-id", "r1", "--resume", "--human", "none"])
+    assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
+    (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
+                  if json.loads(line)["event"] == "run.resume.refused"]
+    for name in ("worker_report", "lead_report", "reviewer_report", "literature_report", "answer"):
+        assert f"report_jobs.{name}: the class always holds citations_lineage" in refused["data"]["error"]
 
 
 @pytest.mark.slow  # two detached backends, one spawned child, the librarian

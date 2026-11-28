@@ -1184,7 +1184,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
   answer's workspace, called with the turn's scope), `_brief_turn(payload, *, answer=None)`;
   `units.unit.JOB_ACTION` (`job`), `JOB_ENTRY` (`_answer_job`), `RECEIVED_KINDS` (`report`, `answer`).
 - On `Unit` (step 5 S1): `parent_instance`, `instance_source`, `spawn_right`; `mint_brief(brief)`,
-  `run_brief(brief, *, sender)` (the one entry from a brief), `_brief_turn(payload)` (per role class:
+  `run_brief(brief, *, sender)` (the one entry from a brief; the payload's brief with each written ⟦ ⟧
+  printed as [ ], the minted receipt as written), `_brief_turn(payload)` (per role class:
   source, `UnitTurn`, read-back), `citable(lookup)` and `admit_received(handles)` (the citable scope
   widened by children's reports). `units.seats.add_seat(run_id, instance, definition)`.
 - `units.unit` (step 5 R2d): `TURN_START`, `TURN_END`, `TURN_RESULT`, `TURN_EVENTS`, `TURN_DIVERGED`,
@@ -1378,3 +1379,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   `message(to="<unit>")`.
 - 2026-11-24 — RC6 (docs): the jobs' residuals recorded under Residuals (queue without a cap, a stopped keyed
   turn never re-issued, the wait outside the cycle rule, no `$args` oracle cell).
+- 2026-11-28 — Value boxes row 5 (review F2): `Unit.run_brief` hands the child its brief with each ⟦ ⟧ the
+  parent wrote printed as [ ] (`provenance.bindings.escape_reserved`): only the runtime draws a value's box.

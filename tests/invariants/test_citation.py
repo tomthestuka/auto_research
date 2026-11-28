@@ -14,6 +14,7 @@ test), as the driver does for every seat.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from pathlib import Path
 from unittest import mock
@@ -110,24 +111,32 @@ def _filed_json(result: d.TurnResult) -> str:
 
 
 @pytest.mark.parametrize("role", d.ROLES)
-def test_a_typed_number_is_refused_and_its_citation_accepted(role, tmp_path):  # §9.3.3 every number cited
+def test_a_typed_number_is_text_never_a_box(role, tmp_path):  # §9.3.3 every number cited; user ruling 2026-11-28
+    """Value boxes (user ruling 2026-11-28, rewriting the cell "a typed number is refused"): a number
+    typed outside a citation is text. The report files at its first turn_end, and a reader sees the
+    typed number as written and only the cited value in a box the runtime drew."""
     async def go():
         async with d.open_run(tmp_path) as run:
             handed, upstream = await _upstream(run, role)
             steps, cite = _evidence(run, role, upstream)
             typed = f"The ratio is {NUMBER}."
-            return await run.turn(
-                role, [*steps, _write(run, role, typed), _end(role), _write(run, role, cite), _end(role)],
-                handed=handed,
-            ), typed
+            both = lambda sent: f"{typed} {cite(sent) if callable(cite) else cite}"  # noqa: E731
+            return await run.turn(role, [*steps, _write(run, role, both), _end(role)], handed=handed), typed
 
     result, typed = asyncio.run(go())
 
-    refused, accepted = _turn_ends(result, role)
-    assert refused.is_error and d.TYPED_NUMBER in refused.text and NUMBER in refused.text
-    assert not accepted.is_error
+    from auto_research.agents.roles import _for_reader
+
+    (accepted,) = _turn_ends(result, role)
+    assert not accepted.is_error, accepted.text
     assert result.error is None and result.filed
-    assert typed not in _filed_json(result) and "{{" in _filed_json(result)
+    assert typed in _filed_json(result) and "{{" in _filed_json(result)
+    shown = json.dumps(_for_reader(result.report, result.receipts), ensure_ascii=False)
+    # Each copy of the claim holds one box, the cited value's; the typed number stays text.
+    assert typed in shown and shown.count("⟦") == shown.count("⟧") == shown.count(typed)
+    assert len(re.findall(r'⟦(?:evidence 0\.280 |paper \\"0\.28\\" )', shown)) == shown.count(typed), shown
+    if role in ("lead", "reviewer"):  # what the model was sent: the upstream report's value in its box
+        assert "⟦evidence 0.280 " in result.sent[0].user_text() and "\\u27e6" not in result.sent[0].user_text()
 
 
 # ── a harness return is navigation ───────────────────────────────────────────────────────────
@@ -313,18 +322,15 @@ def test_a_paper_value_needs_attribution_with_a_locator(role, tmp_path):  # §9.
                 paper = await run.turn("librarian", [*opened, *run.file_script("librarian", claim=attributed)[len(opened):]])
                 assert paper.filed, [(r.name, r.text) for r in paper.tool_results]
                 handed, steps, handle = [paper], [], lambda sent: paper.handles("p")[0]
-            bare = lambda sent: f"The paper reports 4.0 ({{{{{handle(sent)}}}}})."  # noqa: E731
             no_place = lambda sent: f'The paper reports {{{{{handle(sent)} "4.0"}}}}.'  # noqa: E731
             good = lambda sent: f'The paper reports {{{{{handle(sent)} "4.0" Table 2}}}}.'  # noqa: E731
             return await run.turn(role, [
-                *steps, _write(run, role, bare), _end(role), _write(run, role, no_place), _end(role),
-                _write(run, role, good), _end(role),
+                *steps, _write(run, role, no_place), _end(role), _write(run, role, good), _end(role),
             ], handed=handed)
 
     result = asyncio.run(go())
 
-    typed, unplaced, accepted = _turn_ends(result, role)
-    assert typed.is_error and d.TYPED_NUMBER in typed.text and "4.0" in typed.text
+    unplaced, accepted = _turn_ends(result, role)
     assert unplaced.is_error and d.PAPER_UNPLACED in unplaced.text
     assert not accepted.is_error and result.filed and "Table 2" in _filed_json(result)
 
@@ -335,8 +341,8 @@ def test_a_paper_value_needs_attribution_with_a_locator(role, tmp_path):  # §9.
 @pytest.mark.parametrize("role", d.ROLES)
 def test_the_requests_number_grounds_only_where_the_request_is_cited(role, tmp_path):  # §9.3.3 the task, cite-only
     """Production order: the reviewer's turn mints the request's receipt first and its brief reaches
-    the unit. The number is typed in a citation of the request, or refused; a citation of the task
-    brief (not evidence) is refused as well."""
+    the unit. The number is quoted from the request (a typed one is text since 2026-11-28); a citation
+    of the task brief (not evidence) is refused."""
 
     async def go():
         async with d.open_run(tmp_path) as run:
@@ -357,18 +363,16 @@ def test_the_requests_number_grounds_only_where_the_request_is_cited(role, tmp_p
                 return next((r.handle for r in run.receipts.receipts(source=INPUT_SOURCE)
                              if r.produced_by != REQUEST_PRODUCER), None)
 
-            typed = f"The line is at {REQUEST_NUMBER} keV."
             quote = lambda h: f'The line is at {{{{{h} "{REQUEST_NUMBER} keV"}}}}.'  # noqa: E731
             steps, _ = _evidence(run, role, None)
             if role == "reviewer":
-                script = [_write(run, role, typed), _end(role),
-                          _write(run, role, lambda sent: quote(request_handle())), _end(role)]
+                script = [_write(run, role, lambda sent: quote(request_handle())), _end(role)]
                 return await run.turn(role, script, question=NUMERIC_QUESTION), None
             # The brief the unit is handed is minted when its turn starts: a first, failing pass names it.
             on_brief = [] if role == "librarian" else [
                 _write(run, role, lambda sent: quote(brief_handle())), _end(role)]
             result = await run.turn(role, [
-                *steps, _write(run, role, typed), _end(role), *on_brief,
+                *steps, *on_brief,
                 _write(run, role, lambda sent: quote(request_handle())), _end(role),
             ], handed=handed, question=NUMERIC_QUESTION)
             return result, (request_handle(), brief_handle())
@@ -376,15 +380,14 @@ def test_the_requests_number_grounds_only_where_the_request_is_cited(role, tmp_p
     result, handles = asyncio.run(go())
 
     ends = _turn_ends(result, role)
-    assert ends[0].is_error and d.TYPED_NUMBER in ends[0].text and REQUEST_NUMBER in ends[0].text
     assert result.filed and not ends[-1].is_error
     if role == "reviewer":
-        assert len(ends) == 2 and "input:h" in _filed_json(result)
+        assert len(ends) == 1 and "input:h" in _filed_json(result)
     else:
         request, brief = handles
         assert request != brief
         if brief is not None and role != "librarian":
-            assert ends[1].is_error and f"cites {brief}" in ends[1].text and d.NOT_EVIDENCE in ends[1].text
+            assert ends[0].is_error and f"cites {brief}" in ends[0].text and d.NOT_EVIDENCE in ends[0].text
             assert brief not in _filed_json(result)
         assert request in _filed_json(result)
 
@@ -394,8 +397,7 @@ def test_the_requests_number_grounds_only_where_the_request_is_cited(role, tmp_p
 
 def test_a_commit_receipt_grounds_a_number(tmp_path):  # §9.3.3 a coding-pipeline commit
     """The lead's chain commits; the ``commit`` receipt's record holds the submissions used, which
-    stands as its own citation and is refused typed bare."""
-    typed = "The tool was committed after 1 submission."
+    stands as its own citation."""
 
     async def go():
         async with d.open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
@@ -403,8 +405,7 @@ def test_a_commit_receipt_grounds_a_number(tmp_path):  # §9.3.3 a coding-pipeli
             cited = lambda sent: (  # noqa: E731
                 f"The tool was committed after {{{{{_the_commit(run).handle}#/submissions_used}}}} submission.")
             return await run.turn(
-                "lead", [d.brief_step(), d.submit_step(), _write(run, "lead", typed), _end("lead"),
-                         _write(run, "lead", cited), _end("lead")],
+                "lead", [d.brief_step(), d.submit_step(), _write(run, "lead", cited), _end("lead")],
                 handed=[worker], coder=[d.coder_edit(passing=True)], colead=d.review_script(approved=True),
                 compactor=["The coder added the tool and its test."],
             )
@@ -413,7 +414,126 @@ def test_a_commit_receipt_grounds_a_number(tmp_path):  # §9.3.3 a coding-pipeli
 
     (commit,) = result.receipts.receipts(kind="commit")
     assert d.is_evidence(commit, result.unit) and commit.source == result.source
-    refused, accepted = _turn_ends(result, "lead")
-    assert refused.is_error and d.TYPED_NUMBER in refused.text
+    (accepted,) = _turn_ends(result, "lead")
     assert not accepted.is_error and result.filed
     assert f"{commit.handle}#/submissions_used" in _filed_json(result)
+
+
+# ── evidence starts from the store (the lineage job, value boxes row 6) ──────────────────────
+
+
+def _unread(run: d.Run):
+    """The worker's data tool on the product alone: it reads no stored object, so what it returns is
+    evidence whose chain reaches no store object."""
+    product = str(run.product)
+    return lambda sent: (d.tool_named(sent, "band_pa_summary"), {"csv_path": product})
+
+
+def _latest_ratio(run: d.Run):
+    """A claim stating the ratio of the worker's latest toolkit result in this turn."""
+    source = run.source("worker")
+    return lambda sent: f"The ratio is {{{{{d.handles_shown(sent, source, 'r')[-1]}#/ratio}}}}."
+
+
+async def _both_results(run: d.Run) -> tuple[d.TurnResult, str, str]:
+    """A worker turn that runs the data tool without and with the stored object, files the second
+    result's ratio and names the first as a whole receipt (no value, so no lineage): both reach the
+    reports it hands on. Returns the turn and the two handles (unread, read)."""
+    source = run.source("worker")
+
+    def claim(sent: d.Sent) -> str:
+        unread, read = d.handles_shown(sent, source, "r")[:2]
+        return f"The ratio is {{{{{read}#/ratio}}}}; a summary of the product alone is {{{{{unread}}}}}."
+
+    worker = await run.turn("worker", [_unread(run), *run.evidence_steps("worker"),
+                                       *run.file_script("worker", claim=claim)])
+    assert worker.filed, [(r.name, r.text) for r in worker.tool_results]
+    unread, read = worker.handles("r")
+    return worker, unread, read
+
+
+def _assert_lineage(refused, accepted, result: d.TurnResult, unread: str, read: str, label: str = "result") -> None:
+    assert refused.is_error and f"{label} · evidence:" in refused.text and d.NO_STORE_END in refused.text
+    assert f"{{{{{unread}#/ratio}}}} is evidence from band_pa_summary" in refused.text
+    assert read not in refused.text, "a value whose chain reaches the store is not named"
+    assert not accepted.is_error and result.filed
+    assert f"{read}#/ratio" in _filed_json(result) and f"{unread}#/ratio" not in _filed_json(result)
+
+
+def test_a_worker_value_whose_chain_reaches_no_store_object_is_refused(tmp_path):  # lineage: worker
+    async def go():
+        async with d.open_run(tmp_path) as run:
+            return await run.turn("worker", [
+                _unread(run), _write(run, "worker", _latest_ratio(run)), _end("worker"),
+                *run.evidence_steps("worker"), _write(run, "worker", _latest_ratio(run)), _end("worker"),
+            ])
+
+    result = asyncio.run(go())
+
+    unread, read = result.handles("r")
+    refused, accepted = _turn_ends(result, "worker")
+    _assert_lineage(refused, accepted, result, unread, read)
+
+
+@pytest.mark.parametrize("role", ["lead", "reviewer"])
+def test_a_received_value_whose_chain_reaches_no_store_object_is_refused(role, tmp_path):  # lineage: lead, reviewer
+    """A value a received report hands on is walked over the run's whole store (view is global): the
+    worker's unread result, in the unit's scope through the worker's report (and the lead's, for the
+    reviewer), is refused; the worker's result that read the stored object is accepted."""
+
+    async def go():
+        async with d.open_run(tmp_path) as run:
+            worker, unread, read = await _both_results(run)
+            handed = [worker]
+            if role == "reviewer":
+                lead = await run.turn("lead", run.file_script(
+                    "lead", claim=f"The ratio is {{{{{read}#/ratio}}}}; the product alone gives {{{{{unread}}}}}."),
+                    handed=[worker])
+                assert lead.filed, [(r.name, r.text) for r in lead.tool_results]
+                handed = [lead]
+            result = await run.turn(role, [
+                _write(run, role, f"The ratio is {{{{{unread}#/ratio}}}}."), _end(role),
+                _write(run, role, f"The ratio is {{{{{read}#/ratio}}}}."), _end(role),
+            ], handed=handed)
+            return result, unread, read
+
+    result, unread, read = asyncio.run(go())
+
+    refused, accepted = _turn_ends(result, role)
+    _assert_lineage(refused, accepted, result, unread, read)
+
+
+def test_an_answer_value_whose_chain_reaches_no_store_object_is_refused(tmp_path):  # lineage: answer
+    """A job's answer (row RC2) holds the lineage job too: the worker asked a job answers with its
+    unread result, is refused under ``answer · evidence``, and answers with the result that read the
+    stored object."""
+    answer = lambda claim: lambda sent: ("write_report", {  # noqa: E731
+        "content": f"# status\nsucceeded\n# answer\n{claim(sent)}\n"})
+
+    async def go():
+        async with d.open_run(tmp_path) as run:
+            ratio = _latest_ratio(run)
+            run.models["worker"].load([
+                _unread(run), answer(ratio), ("turn_end", {"summary": "answered"}),
+                *run.evidence_steps("worker"), answer(ratio), ("turn_end", {"summary": "answered"}),
+            ])
+            reviewer = run.unit("reviewer")
+            asked = await run.spawner.ask(reviewer, run.unit("worker"),
+                                          "# question\nWhat band ratio does the product give?\n"
+                                          "# wanted\nThe ratio, a number with its receipt.\n",
+                                          call="c9_0", peers=run.router.directory(reviewer))
+            assert not asked.is_error, asked.text
+            job = run.spawner.jobs[f"{reviewer}/c9_0"]
+            await asyncio.wait_for(asyncio.shield(job.task), timeout=120)
+            sent = run.models["worker"].sent
+            answers = [e.text for e in run.control.peek_inbox(reviewer) if e.kind == "answer"]
+            return job, sent, d.handles_shown(sent[-1], run.source("worker"), "r"), answers
+
+    job, sent, (unread, read), answers = asyncio.run(go())
+
+    refused = sent[3].results_text()  # what the call after the first turn_end was shown
+    assert "answer · evidence:" in refused and d.NO_STORE_END in refused
+    assert f"{{{{{unread}#/ratio}}}} is evidence from band_pa_summary" in refused
+    assert job.status == "answered", sent[-1].results_text()[-1500:]
+    (shown,) = answers
+    assert f"{read}#/ratio" in shown and f"{unread}#/ratio" not in shown

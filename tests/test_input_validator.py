@@ -372,8 +372,8 @@ def test_a_report_writes_a_chosen_value_as_its_calls_argument(tmp_path):
     text = "The scan used a {{analyst_worker_0:r1#/$args/cl}} confidence level."
     result = check_bindings(text, store, own_source="analyst_worker_0")
     assert not result.problems, result.problems
-    assert render_values(text, store) == ("The scan used a 0.990 [given to call analyst_worker_0:r1: "
-                                          "analyst_worker_0:r1#/$args/cl] confidence level.")
+    assert render_values(text, store) == ("The scan used a ⟦choice 0.990 analyst_worker_0:r1#/$args/cl⟧ "
+                                          "confidence level.")
     whole = check_bindings("Bands {{analyst_worker_0:r1#/$args/grid}}.", store, own_source="analyst_worker_0")
     assert any("not one value" in p for p in whole.problems)
 
@@ -460,21 +460,22 @@ def test_a_file_referenced_twice_is_read_once_while_it_stays_as_it_was(tmp_path,
     assert len(call()) == first  # later references read nothing more while the file stays as it was
 
 
-def test_a_chosen_value_is_stated_through_its_calls_argument_never_the_tools_echo(tmp_path):
-    """User ruling 2026-11-03: a tool echoing a value its call was given is no source for it; the
-    report writes `{{h#/$args/<name>}}`, the one form that carries who chose it and why."""
+def test_a_tools_echo_of_a_chosen_value_is_accepted_and_read_as_a_choice(tmp_path):
+    """Value boxes (rulings 2026-11-28; replacing the echo refusal of 2026-11-03): a returned value
+    equal to what the call was given is cited like any returned value and shown as a choice, as its
+    ``{{h#/$args/<name>}}`` is; a number typed beside a citation is text."""
     from auto_research.provenance import check_bindings
+    from auto_research.provenance.bindings import render_values
 
     store = ReceiptStore(tmp_path / "receipts")
     tools = _provider(tmp_path, store)  # FIT echoes what it received under "received"
     _run(tools, FIT, {"grid": {"value": [2.0, 8.0], "reason": "the band"},
                       "cl": {"value": 0.9973, "reason": "3 sigma"}})
-    echo = check_bindings("At {{analyst_worker_0:r1#/received/cl}} confidence.", store, own_source="analyst_worker_0")
-    assert any("{{analyst_worker_0:r1#/$args/cl}}" in p and "echo" in p for p in echo.problems), echo.problems
-    typed = check_bindings("At 0.9973 confidence {{analyst_worker_0:r1}}.", store, own_source="analyst_worker_0")
-    assert any("{{analyst_worker_0:r1#/$args/cl}}" in p for p in typed.problems), typed.problems
-    assert not check_bindings("At {{analyst_worker_0:r1#/$args/cl}} confidence.", store,
-                              own_source="analyst_worker_0").problems
+    for text in ("At {{analyst_worker_0:r1#/received/cl}} confidence.", "At {{analyst_worker_0:r1#/$args/cl}} confidence.",
+                 "At 0.9973 confidence {{analyst_worker_0:r1}}."):
+        assert not check_bindings(text, store, own_source="analyst_worker_0").problems, text
+    assert render_values("At {{analyst_worker_0:r1#/received/cl}} confidence.", store) == (
+        "At ⟦choice 0.997 analyst_worker_0:r1#/received/cl⟧ confidence.")
 
 
 # -- what a tool returns: its manifest's roles (value boxes, row 3) --------------------------------

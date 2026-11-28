@@ -20,6 +20,7 @@ from auto_research.agents.react import (
 from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.schemas import AnalystReport
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn, store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -33,12 +34,15 @@ def _openers_closed():
 
 
 def _provider(tmp_path, store, tool_fn, schema=None):
+    """The worker's toolkit provider over a fake sandbox; its tool may read a stored object (``src``, a
+    record), the store's records stood in for (``tests.fixtures.store_records``)."""
     reg = _FakeRegistry(known={"research_toolkit.tk.fit"}, mcp=set(), schema=schema or {"properties": {
         "out_path": {"kind": "output", "shape": "file"}, "out_dir": {"kind": "output", "shape": "folder"},
-        "csv_path": {"kind": "path"}}})
+        "csv_path": {"kind": "path"}, "src": dict(RECORD_SCHEMA)}})
     return SandboxToolProvider(
         reg, _FakeSandbox(tool_fn=tool_fn, commit=RECORDED_COMMIT), cwd=tmp_path,
         receipts=store, receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
+        store_records=StoreRecordsStandIn(),
     )
 
 
@@ -199,21 +203,24 @@ def _workspace(tmp_path, lookup, source="analyst_worker_0"):
     )
 
 
-def test_worker_turn_end_refuses_an_ungrounded_number_then_accepts_it_cited(tmp_path):
+def test_worker_turn_end_refuses_a_misquote_then_accepts_it_fixed_and_a_typed_number_is_text(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     prov = _provider(tmp_path, store, lambda m, f, a: {"exit_code": 0, "stdout": "PD=3.453 +/- 0.194 %"})
-    asyncio.run(prov.execute("research_toolkit.tk.fit", {}))
+    asyncio.run(prov.execute("research_toolkit.tk.fit", {"src": dict(RECORD)}))
     ws = _workspace(tmp_path, ScopedLookup(store, own_source="analyst_worker_0"))
 
     draft = asyncio.run(execute_write_report(ws, {"content": (
-        "# summary\nPolarisation measured.\n# status\nsucceeded\n# findings\n- PD is 3.45 %.\n"
+        "# summary\nPolarisation measured.\n# status\nsucceeded\n# findings\n"
+        '- PD is {{analyst_worker_0:r1 "PD=3.45 +/- 0.194 %"}}.\n'
     )}))
-    assert "turn_end will refuse until these are fixed:\nresult · evidence:" in draft.text
-    assert any('"3.45"' in p for p in worker_report_problems(ws))
+    assert "turn_end will refuse until these are fixed:\nresult · resolve:" in draft.text
+    assert any("finding 1, line 1:7: the quote" in p for p in worker_report_problems(ws))
 
     asyncio.run(execute_edit_report(ws, {  # A7: fix the one finding with an Edit
-        "old_string": "- PD is 3.45 %.", "new_string": '- PD is {{analyst_worker_0:r1 "PD=3.453 +/- 0.194 %"}}.',
+        "old_string": "PD=3.45 +/-", "new_string": "PD=3.453 +/-",
     }))
+    assert worker_report_problems(ws) == []
+    asyncio.run(execute_edit_report(ws, {"old_string": "- PD is", "new_string": "- At 3 sigma, PD is"}))
     assert worker_report_problems(ws) == []
 
 
@@ -231,7 +238,8 @@ def test_the_lead_may_cite_what_a_received_worker_report_cites(tmp_path):
     from auto_research.agents.roles import _receipt_scope
 
     store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit", toolkit_commit=RECORDED_COMMIT, data="PD=3.453")
+    r = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.tk.fit",
+                   toolkit_commit=RECORDED_COMMIT, data="PD=3.453", inputs=[store_read()])
     worker_report = AnalystReport(summary="s", findings=[f'PD {{{{{r.handle} "PD=3.453"}}}}'], status="succeeded")
     ws = _workspace(tmp_path, _receipt_scope(store, "analyst_lead", [worker_report]), "analyst_lead")
     ws.prose_fields = react.LEAD_REPORT_FIELDS

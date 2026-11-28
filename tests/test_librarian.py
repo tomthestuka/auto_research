@@ -285,23 +285,19 @@ def test_a_paper_receipt_is_the_pdf_itself_and_is_cited_not_quoted(tmp_path):
     assert not attributed.problems  # attributed, not text-matched
 
 
-def test_a_paper_citation_never_exempts_the_numbers_beside_it(tmp_path):
-    """Human ruling 2026-09-24: each paper value is attributed; every other number is checked."""
+def test_a_paper_value_is_attributed_and_a_typed_number_is_text(tmp_path):
+    """Human ruling 2026-09-24: a paper value is attributed with its place and collected for a person
+    to check; a number typed outside a citation is text (value boxes, 2026-11-28)."""
     p = _read_one(tmp_path)
     _run(p.execute("web_fetch", {"url": "https://docs.example.org/lag"}))  # lib:w1: "12 . 5 days"
     report = _report(summary="Two sources.", claims=[
-        # An unattributed paper number: refused, with the attribution hint.
         ("The paper reports a lag of 99.9 days {{lib:p1}}.", ["lib:p1"]),
-        # Attributed to the paper: accepted, collected for a person to check.
         ('The paper reports {{lib:p1 "a lag of 12.5 ± 3.1 days" Table 1}}.', ["lib:p1"]),
-        # A web-only number no page carries: refused.
         ("The page reports a lag of 77.7 days.", ["lib:w1"]),
     ])
     _run(p.execute("write_report", report))
     outcome = _run(p.execute("turn_end", {"summary": "done"}))
-    assert outcome.is_error and "99.9" in outcome.text and "77.7" in outcome.text
-    assert "attributed with where it is in the paper" in outcome.text
-    assert "Finding 2" not in outcome.text  # the attributed finding raised nothing
+    assert not outcome.is_error, outcome.text
     values = p.attributed_values(p.written_report)
     assert [(v.handle, v.value, v.locator) for v in values] == [("lib:p1", "a lag of 12.5 ± 3.1 days", "Table 1")]
     assert p.scope.get(values[0].handle).title == "Lag paper"  # title resolves from the receipt

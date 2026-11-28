@@ -2024,8 +2024,8 @@
       "defaults": {
        "min_total_counts": 0.0
       },
-      "fn": "summarize",
-      "module": "demo_utils.lib.demo_help",
+      "fn": "summarize_stored",
+      "module": "demo_utils.lib.demo_stored",
       "runtime_only": [
        "env"
       ],
@@ -2440,8 +2440,8 @@
       "defaults": {
        "min_total_counts": 0.0
       },
-      "fn": "summarize",
-      "module": "demo_utils.lib.demo_help",
+      "fn": "summarize_stored",
+      "module": "demo_utils.lib.demo_stored",
       "runtime_only": [
        "env"
       ],
@@ -2494,7 +2494,7 @@
      "is_error": true,
      "iteration": 12,
      "model": "fake",
-     "text": "This call was not run: argument src names a record without its version_id, and this call path reaches no store to pin it: give the record's version_id.",
+     "text": "This call was not run: argument src: store 'db' holds no object at key 'absent/object.txt' in bucket 'demo'; name a bucket and key the store holds.",
      "tool": "research_toolkit_other_utils_count_lines",
      "tool_call_id": "c12_0"
     }
@@ -3320,8 +3320,8 @@
      "defaults": {
       "min_total_counts": 0.0
      },
-     "fn": "summarize",
-     "module": "demo_utils.lib.demo_help",
+     "fn": "summarize_stored",
+     "module": "demo_utils.lib.demo_stored",
      "runtime_only": [
       "env"
      ],
@@ -3445,8 +3445,8 @@
      "defaults": {
       "min_total_counts": 0.0
      },
-     "fn": "summarize",
-     "module": "demo_utils.lib.demo_help",
+     "fn": "summarize_stored",
+     "module": "demo_utils.lib.demo_stored",
      "runtime_only": [
       "env"
      ],

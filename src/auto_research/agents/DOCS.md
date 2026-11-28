@@ -123,9 +123,8 @@ findings; a finding with no `support` or citing a handle this loop never opened;
 the shared binding check (`provenance.check_bindings`) finds. A paper value must be an
 **attribution** with its place, `{{lib:p3 "12.5 ± 3.1 days" Table 2}}` — unverified, and collected at
 filing into `LiteratureReport.attributed_values` (`LibrarianToolProvider.attributed_values`, the
-shared `PaperAttribution` shape), the list a person checks against the PDFs; every number outside a binding is checked against the web
-extracts cited, so a paper citation never exempts the numbers beside it; gaps have their citations
-checked but no number scan. Reopening a document
+shared `PaperAttribution` shape), the list a person checks against the PDFs; a number typed outside a
+citation is text (value boxes, 2026-11-28); the gaps' citations are checked like the rest. Reopening a document
 returns its existing receipt, so a handle is stable for the run (and across a resume). Report
 authoring and `turn_end` are budget-free; the budget is `librarian_react_loop_cap`. After filing,
 each finding is appended as memory on the knowledge-base rows of the papers it cites. Nothing is
@@ -519,8 +518,11 @@ another kind). A class is a result report kind
 (`worker_report`, `lead_report`, `reviewer_report`, `literature_report`), a brief kind
 (`tool_request`, `what_to_probe`, `follow_up`, `tool_brief` for a chain link) or the co-lead's
 `verdict`. The checks live beside their subject and are named in `report_jobs._jobs()`:
-- `parse` — `report_written` (`NO_REPORT`), `verdict_written`; at a write the editor's own parse
-  (blocks, lines, the model) runs before any job.
+- `parse` — `report_written` (`NO_REPORT`; every class but the verdict, briefs and `job` included:
+  each text the report holds, `written_texts`, with no ⟦ or ⟧ outside a quote's span, `reserved_written`,
+  each named by field and line:col), `verdict_written` (the same over the verdict's texts); at a write
+  the editor's own parse (blocks, lines, the model) runs before any job, and the note after an
+  accepted write (`preview_problems`) runs the parse, resolve and evidence jobs.
 - `resolve` — `figures_in_catalog` (write), `figure_files`, `citations_resolve` (each citation names
   a receipt of the run that reads as written: absent handle, changed bytes, a reference reaching no
   single value, a quote not found, stray markup), `librarian_support`, `brief_handles`,
@@ -529,8 +531,20 @@ another kind). A class is a result report kind
   client's retries are spent raises `StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
   ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
   the pipeline's target toolkit, `toolkit_contract.committed_tools`).
-- `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, the
-  echo of a call's argument, every number its own citation).
+- `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, a
+  quote from a text the tool declares and never its log; a number typed outside a citation is text,
+  value boxes 2026-11-28); `citations_lineage` (value boxes row 6, required of every result class and
+  the answer, right after `citations_evidence`): each citation in the evidence box
+  (`provenance.boxes.box_of`), and each figure and receipt table the reviewer's report shows whose
+  receipt is unflagged toolkit evidence (`_shown_receipts`; main's call D2 on row 7), has a chain that
+  reaches a store object (`boxes.store_end` over the run's whole store); one that reaches none is
+  refused, named as written (`{{h#/p}}`, `{{h "…"}}`, `Figure k, {{h}},`, `Table k, {{h}},`) with the
+  fix (run the tool on a store record, or on a result of a call that read one, and cite what it
+  returned). It reads the citation pass's bindings (`report_citations`) and the receipts the pass read
+  (`_citation_lookup`: the workspace's `receipts`, the reviewer's `turn.lookup`, the librarian's
+  `scope`; a pass holding citations with none is a `RuntimeError`, a harness fault). A run launched
+  before the job recorded lists without it, which `resolve_classes` refuses, so it is refused at resume
+  (no `LEDGER_FORMAT` change).
 - `route` — `worker_rules`, `lead_rules`, `reviewer_rules`, `librarian_rules`, `verdict_rules` (ruling
   2: an approval requires `checks_adequate: true`), `bound_name` (write).
 - `render` — `reviewer_render`, run only once every other job of the turn is clean (the brief's too).
@@ -538,7 +552,7 @@ another kind). A class is a result report kind
 `brief_records`), the brief one unit asks another with `ask` (`react.JOB_BRIEF`, id `job`, model
 `schemas.JobBrief`, blocks `report_edit.JOB_BLOCKS`: `question`, `wanted`, `start_from` JSON lines naming a
 receipt `{"handle": ...}` or a store record), judged once at the ask by both stages; and `answer`
-(`report_written`, `citations_resolve`, `citations_evidence`, `answer_rules`), the asked unit's
+(`report_written`, `citations_resolve`, `citations_evidence`, `citations_lineage`, `answer_rules`), the asked unit's
 `schemas.AnswerReport` (`report_edit.ANSWER_BLOCKS`: `status`, `answer`, `findings`; `ANSWER_REPORT_FIELDS`,
 `ANSWER_STATUS_VALUES`, `ANSWER_DESCRIPTION`; `answer` is a claim field of `_CLAIM_FIELDS`). Their problems
 are listed under `job · <job>:` and `answer · <job>:` (`report_jobs.report_label`, `guard.jobs.NAMED`).
@@ -783,14 +797,13 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   to the librarian or analysts with no `follow_up` brief among `briefs` or no passes left (`budgets`,
   cap named; the brief's handles are `turn_brief_problems`', and its numbers are not grounded); a
   report to the human missing title/abstract/sections/key_findings;
-  any number in the report's claims (`reviewer_claims`: every prose field) that its own
-  citation does not ground, an earlier published report (`report_renderer`) being a record that
-  grounds nothing (`check_report_fields(itemised=(), scope=…)`); then, for a report to the human
-  only, whatever `render` returns.
+  every citation in the report's claims (`reviewer_claims`: every prose field) that does not stand,
+  an earlier published report (`report_renderer`) being a record cited for nothing
+  (`check_report_fields`); then, for a report to the human only, whatever `render` returns.
+  `scope` is read by nothing since value boxes row 5 (kept for its test callers).
 - `ReviewerRender(report_dir, run_id, formats=("tex",), ledger=None)` — callable used as
-  `render(report, lookup, scope)`: each listed format runs its own path (`tex`: render + compile;
-  `html`: `report.html.render_html`, its numbers' sources from `check_report_fields(...,
-  sources=True)` over the validator's own fields and scope, arguments rebuilt from `ledger`);
+  `render(report, lookup)`: each listed format runs its own path (`tex`: render + compile;
+  `html`: `report.html.render_html`, every cited value in its box, arguments rebuilt from `ledger`);
   returns model-fixable problems and keeps the last `render`/`compile`/`html` result,
   `renderer_errors` (all formats) and `html_errors` for the graph.
 - `reviewer_scope(lookup) -> list[str]` — every readable handle except `input:` ones; since
@@ -892,8 +905,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
     2026-11-21: the tool-less structured call it fell back to composed a report outside
     `turn_end`). Its `$ref`s resolve its own results only.
   - The task and peer reports reach the model through `_for_reader`: every string through the
-    agent view's printer (`provenance.bindings.render_values`: each value reference followed by its
-    value, a written `⟦`/`⟧` as a bracket); the lead's `worker_reports` and the reviewer's
+    agent view's printer (`provenance.bindings.render_values`: each cited value in its box,
+    `⟦evidence 2.72 h#/k⟧`, a typed number as text, a written `⟦`/`⟧` as a bracket); the lead's `worker_reports` and the reviewer's
     `analysis_report` / `literature_reports` the same way.
   - `last_tool_results` → `list[ToolResult]` — populated by the latest ReAct loop for
     consensus peer summaries.
@@ -1316,3 +1329,17 @@ Rulings in force (detail in the body where it states current behaviour):
   key's `role` (nullable enum of `schemas.toolspec.BriefReturnRole`); the tool brief's `returns` block
   hint and example name the role (`report_edit.TOOLSPEC_BLOCKS`; the worker's tool_request inherits the
   example). `tests/fixtures/report_tool_definitions.json` regenerated for that text.
+- 2026-11-28 — Value boxes row 7: `ReviewerRender.__call__(report, lookup)` and `reviewer_render` no longer
+  pass the citation pass's per-number sources to the page (a number outside a citation is text; every cited
+  value is drawn in its box by `report.html`); `report_citations`' `sources` run is now read by nothing.
+- 2026-11-28 — Value boxes row 5: every report class's parse job refuses a written ⟦ ⟧ outside a quote's
+  span (`report_written` now fits the brief classes and `job`, required there, listed first in
+  `orchestration.yaml`; `verdict_written` reads the verdict's texts; `react.written_texts`,
+  `react.reserved_written`; `brief_problems` no longer checks them); `preview_problems` adds the parse
+  job; a number typed outside a citation is text (`citations_evidence` no longer refuses it); the
+  citation pass's `sources` run, `ReportWorkspace.itemised` and the reviewer's and librarian's
+  grounding `scope`/`support`/`exempt_spans` arguments deleted; `_for_reader` prints boxes.
+- 2026-11-28 — Value boxes row 6, the lineage job: `react.citations_lineage` (group `evidence`, stage `turn_end`; helpers `_citation_lookup`, `_written_citation`, `_shown_receipts`), registered in `report_jobs` (`_jobs`, `FITS` and `required_jobs` for every result class and `answer`); a citation in the evidence box, or a figure or receipt table the reviewer's report shows, whose chain reaches no store object is refused under `<report> · evidence`; a run started before it is refused at resume by its recorded lists.
+- 2026-11-28 — Value boxes row 5 review: `roles._payload_text` serialises with `ensure_ascii=False`, so a model
+  reads a box as `⟦evidence …⟧` on graph edges as on inbox paths (F3; every non-ASCII prompt character is now
+  sent as itself); the reviewer workspace's unused `reviewer_scope` import removed.

@@ -21,15 +21,18 @@ from tests.test_librarian import _provider, _read_one, _report, _run
 #: One key per clause, in source order: the librarian's own clauses, then ``check_bindings``'s.
 #: The count is checked against the source, so a new clause without a key fails.
 LIBRARIAN_CLAUSES = (
-    "no_report", "empty_summary", "success_without_findings", "finding_without_claim",
+    "no_report", "reserved_delimiter", "empty_summary", "success_without_findings", "finding_without_claim",
     "finding_without_support", "support_not_opened",
 )
 BINDING_CLAUSES = (
     "unresolved", "flagged_reference", "flagged_quote", "unreadable_reference",
-    "attribution_without_locator", "locator_not_a_place", "locator_on_result", "bare_quote",
+    "attribution_without_locator", "locator_not_a_place", "locator_on_result", "logged_quote", "bare_quote",
     "quoted_copy", "quote_without_text",
-    "misquoted_span", "leftover_markup", "reserved_delimiter", "ungrounded_number",
+    "misquoted_span", "leftover_markup",
 )
+
+#: The lineage job's clause (``citations_lineage``, value boxes row 6).
+LINEAGE_CLAUSES = ("no_store_end",)
 
 _NO_RESULTS = (
     "a value reference, and the copy checks, read what a toolkit tool returned; the librarian's "
@@ -42,9 +45,14 @@ UNREACHABLE: dict[str, str] = {
         "the librarian's quotable receipts were web pages, which since 2026-09-25 are navigation and "
         "are refused when cited before any quote is checked; a paper's value is attributed, never matched"
     ),
+    "no_store_end": (
+        "the lineage job walks an evidence value's chain; the librarian's evidence is papers, whose "
+        "values are attributed (the paper box) and never walked"
+    ),
     "flagged_reference": _NO_RESULTS,
     "unreadable_reference": _NO_RESULTS,
     "locator_on_result": _NO_RESULTS,
+    "logged_quote": _NO_RESULTS,
     "quoted_copy": _NO_RESULTS,
     "bare_quote": "the librarian's quotable receipts are web pages, refused when cited before any quote is checked",
     "quote_without_text": (
@@ -79,8 +87,6 @@ TRIGGERS: dict[str, tuple[dict | None, str]] = {
                         "markup the check reads as nothing"),
     "reserved_delimiter": (_report(claims=[('The lag is ⟦{{lib:p1 "12.5 ± 3.1 days" Table 2}}⟧.', ["lib:p1"])]),
                            "⟦ is drawn by the runtime"),
-    "ungrounded_number": (_report(claims=[("The paper reports a lag of 99.9 days {{lib:p1}}.", ["lib:p1"])]),
-                          "types numbers outside a citation"),
 }
 
 
@@ -99,14 +105,15 @@ def test_the_clause_keys_match_the_validators_source():
     jobs = _jobs()
     names = load_orchestration_config()["report_jobs"]["literature_report"]
     assert set(names) == {"report_written", "librarian_support", "citations_resolve", "citations_evidence",
-                          "librarian_rules"}, f"the librarian's class runs {names}: name each one's clauses"
+                          "citations_lineage", "librarian_rules"}, f"the librarian's class runs {names}: name each one's clauses"
     own = [jobs[n].check for n in names if not n.startswith("citations_")]
     assert sum(_clause_count(check, "problems.append(") for check in own) == len(LIBRARIAN_CLAUSES)
     assert inspect.getsource(check_bindings).count("result.add(") == len(BINDING_CLAUSES)
+    assert _clause_count(jobs["citations_lineage"].check, "problems.append(") == len(LINEAGE_CLAUSES)
 
 
 def test_every_clause_has_a_trigger_or_a_stated_reason_it_cannot_arise():
-    for key in (*LIBRARIAN_CLAUSES, *BINDING_CLAUSES):
+    for key in (*LIBRARIAN_CLAUSES, *LINEAGE_CLAUSES, *BINDING_CLAUSES):
         assert key in TRIGGERS or key in UNREACHABLE, (
             f"clause {key!r} has no trigger and no reason it is unreachable: add one here")
     assert not (set(TRIGGERS) & set(UNREACHABLE)), "a clause cannot be both triggered and unreachable"

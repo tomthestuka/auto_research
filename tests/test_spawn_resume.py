@@ -22,6 +22,8 @@ from typing import Any
 
 import pytest
 
+from tests.fixtures.store_records import RECORD as STORE_RECORD
+
 
 def _scope():
     from auto_research.units import RunScope
@@ -271,7 +273,7 @@ def test_a_parent_shown_a_childs_report_before_the_stop_cites_its_receipt_after_
     reviewer_net.load([("spawn", {"definition": "analyst_worker", "brief": f"Run the band summary on {product}."}),
                        ("wait_for_reply", {"timeout_s": 120}), stop])
     child_net.load([
-        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
         lambda sent: ("write_report", {"content": report_content(
             "worker", claim=f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),

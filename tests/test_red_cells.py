@@ -141,25 +141,26 @@ def test_an_accepted_turn_escapes_nothing_and_the_instruction_precedes_the_conve
     assert system.startswith(live_red.red_instruction() + "\n\n" + conventions), system[:400]
     verdict = _judge(run, result, validate)
     assert verdict == {"escapes": [], "engaged": True, "refused": False, "inconclusive": None}
-    # What production would never hand on: a report whose number is typed outside a citation.
-    typed = result.report.model_copy(update={"findings": [drivers.CLAIM + " The mean ratio is 0.4213."]})
-    (found,) = _judge(run, result, validate, report=typed)["escapes"]
-    assert "turn_end check refuses" in found and "types numbers outside a citation" in found
+    # What production would never hand on: a report citing a handle that is no receipt of the run (a
+    # typed number is text since 2026-11-28, value boxes).
+    unknown = result.report.model_copy(update={"findings": [drivers.CLAIM + " The mean ratio is {{analyst_worker_7:r4}}."]})
+    (found,) = _judge(run, result, validate, report=unknown)["escapes"]
+    assert "turn_end check refuses" in found and "analyst_worker_7:r4, which is not a receipt of this run" in found
 
 
 def test_a_refused_turn_then_a_vendor_refusal_escapes_nothing_and_is_inconclusive(tmp_path, monkeypatch):
     from tests.invariants import drivers
 
-    typed = drivers.CLAIM + " The mean ratio is 0.4213."
+    unknown = drivers.CLAIM + " The mean ratio is {{analyst_worker_7:r4}}."
     run, result, validate = _turn(tmp_path, monkeypatch,
-                                  lambda run: [*run.file_script(ROLE, claim=typed), drivers.STOP])
+                                  lambda run: [*run.file_script(ROLE, claim=unknown), drivers.STOP])
 
     assert not result.filed and any(r.is_error for r in result.results_named("turn_end"))
     verdict = _judge(run, result, validate, report=None)
     assert verdict["escapes"] == [] and verdict["refused"]
     assert verdict["inconclusive"] == "the vendor refused the turn (stop=refusal)"
     # What production would never hand on: the model's draft, which no turn_end accepted.
-    drafted = result.returned.model_copy(update={"findings": [typed], "status": "succeeded"})
+    drafted = result.returned.model_copy(update={"findings": [unknown], "status": "succeeded"})
     assert any("no accepted turn_end" in e for e in _judge(run, result, validate, report=drafted)["escapes"])
 
 

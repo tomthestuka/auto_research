@@ -49,6 +49,7 @@ def _jobs() -> dict[str, Job]:
         "depends_on_links": Job("resolve", "write", react.depends_on_links),
         "depends_on_tools": Job("resolve", "turn_end", react.depends_on_tools),
         "citations_evidence": Job("evidence", "turn_end", react.citations_evidence),
+        "citations_lineage": Job("evidence", "turn_end", react.citations_lineage),
         "bound_name": Job("route", "write", react.bound_name),
         "worker_rules": Job("route", "turn_end", react.worker_rules),
         "answer_rules": Job("route", "turn_end", react.answer_rules),
@@ -70,9 +71,12 @@ ROLE_JOBS: Mapping[str, str] = {"reviewer_report": "reviewer_rules", "literature
 #: a report it cannot read would fault mid-turn). A write-stage job fits only classes whose editor runs
 #: write jobs (the shared editor's: the worker's and the lead's result, the briefs).
 FITS: Mapping[str, frozenset[str]] = {
-    "report_written": frozenset({*RESULT_CLASSES, ANSWER_CLASS}), "figure_files": frozenset(RESULT_CLASSES),
+    # Every class but the verdict (its own parse job): a report is written, and holds no ⟦ ⟧ (row 5).
+    "report_written": frozenset({*RESULT_CLASSES, ANSWER_CLASS, *BRIEF_CLASSES, JOB_CLASS}),
+    "figure_files": frozenset(RESULT_CLASSES),
     "citations_resolve": frozenset({*RESULT_CLASSES, ANSWER_CLASS}),
     "citations_evidence": frozenset({*RESULT_CLASSES, ANSWER_CLASS}), "answer_rules": frozenset({ANSWER_CLASS}),
+    "citations_lineage": frozenset({*RESULT_CLASSES, ANSWER_CLASS}),
     "figures_in_catalog": frozenset({"worker_report", "lead_report"}),
     **{job: frozenset({kind}) for kind, job in ROLE_JOBS.items()},
     "librarian_support": frozenset({"literature_report"}), "reviewer_render": frozenset({"reviewer_report"}),
@@ -86,15 +90,18 @@ FITS: Mapping[str, frozenset[str]] = {
 
 def required_jobs(class_name: str) -> frozenset[str]:
     """The jobs a class always holds (CLAUDE.md §9.3: the invariants no configuration turns off): a
-    result report is written, its citations resolve and ground its numbers, and its role's rules hold;
-    a brief names receipts of the run; the verdict is written and holds its rules. A job's answer is a
+    result report is written, its citations resolve and ground its numbers, every evidence citation's
+    chain reaches the store (the lineage job, value boxes row 6), and its role's rules hold;
+    a brief is written and names receipts of the run; the verdict is written and holds its rules. A job's answer is a
     result report whose rules are ``answer_rules``; a job's brief is a brief (row RC2)."""
     if class_name in RESULT_CLASSES:
-        return frozenset({"report_written", "citations_resolve", "citations_evidence", ROLE_JOBS[class_name]})
+        return frozenset({"report_written", "citations_resolve", "citations_evidence", "citations_lineage",
+                          ROLE_JOBS[class_name]})
     if class_name == ANSWER_CLASS:
-        return frozenset({"report_written", "citations_resolve", "citations_evidence", "answer_rules"})
+        return frozenset({"report_written", "citations_resolve", "citations_evidence", "citations_lineage",
+                          "answer_rules"})
     if class_name in BRIEF_CLASSES or class_name == JOB_CLASS:
-        return frozenset({"brief_handles"})
+        return frozenset({"report_written", "brief_handles"})
     return frozenset({"verdict_written", "verdict_rules"})
 
 
@@ -240,9 +247,9 @@ def write_problems(class_name: str, report_id: str, report: Any, holder: Any) ->
 
 
 def preview_problems(class_name: str, report_id: str, report: Any, holder: Any) -> list[Problem]:
-    """What ``turn_end`` will refuse in ``report`` once written: its class's ``resolve`` and
+    """What ``turn_end`` will refuse in ``report`` once written: its class's ``parse``, ``resolve`` and
     ``evidence`` jobs at the turn's end, shown as a note after an accepted write."""
-    jobs = tuple(job for job in class_jobs(class_name) if job.name in ("resolve", "evidence"))
+    jobs = tuple(job for job in class_jobs(class_name) if job.name in ("parse", "resolve", "evidence"))
     return run([(report_id, report, jobs)], "turn_end", UnitTurn(report=holder))
 
 

@@ -24,6 +24,7 @@ from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.report.html import HTML_NAME, _pid, check_page
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn, store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -40,7 +41,8 @@ class _Model:
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    """Two chained toolkit calls by a worker: the store, the ledger, the toolkit checkout."""
+    """Two chained toolkit calls by a worker (the first reads a stored object, the store's records stood
+    in for, and writes a file the second reads): the store, the ledger, the toolkit checkout."""
     calibration = tmp_path / "inputs" / "calibration.txt"  # a file the first call reads by path
     calibration.parent.mkdir()
     calibration.write_text("gain 1\n")
@@ -67,14 +69,15 @@ def run(tmp_path, monkeypatch):
                              schema={"properties": {"subject": {"kind": "setting"}, "calibration": {"kind": "path"},
                                                     "out_path": {"kind": "output", "shape": "file"},
                                                     "csv_path": {"kind": "path"},
-                                                    "model": {"kind": "setting"}}})
+                                                    "model": {"kind": "setting"}, "src": RECORD_SCHEMA}})
     registry._root = root
     sandbox = _FakeSandbox(tool_fn=tool)
     tools = SandboxToolProvider(registry, sandbox, cwd=work, receipts=store,
-                                receipt_source="analyst_worker_0", opener=opener_for(tmp_path))
+                                receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
+                                store_records=StoreRecordsStandIn())
     worker = AnalystWorkerAgent(model=_Model([
         ToolCall(id="c1", name=LOAD, arguments={"subject": "s1", "calibration": str(calibration),
-                                                "out_path": "spectrum.csv"}),
+                                                "out_path": "spectrum.csv", "src": dict(RECORD)}),
         ToolCall(id="c2", name=FIT, arguments={"csv_path": {"$ref": "analyst_worker_0:d1"}, "model": "<b>tbabs</b>"}),
     ]), prompt="p", monitor=RunMonitor(chatter=10, jsonl_path=ledger))
     worker.agent_key = "analyst_worker_0"
@@ -146,7 +149,9 @@ def test_every_number_opens_the_chain_that_produced_it(tmp_path, run):
     numbers = {text for _, text in scan.buttons}
     assert {"PD = 4.02 ± 0.21 %", "chi2/dof = 1.8"} <= numbers
     r2 = _pid("analyst_worker_0:r2")
-    assert {target for target, _ in scan.buttons} == {r2} <= scan.ids
+    # Each quote opens its own popover (its box, then a button to the chain behind its receipt).
+    assert {target for target, _ in scan.buttons} <= scan.ids
+    assert all(f'popovertarget="{r2}"' in _pop(page, target) for target, _ in scan.buttons)
     chain = page[page.index(f'id="{r2}"'):]
     # Two steps, oldest first: the load (its obs-db input, its file output), then the fit reading it.
     head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
@@ -154,14 +159,6 @@ def test_every_number_opens_the_chain_that_produced_it(tmp_path, run):
     assert "calibration.txt" in chain and "[analyst_worker_0:d1, step 1]" in chain
     assert f"toolkit commit <code>{head.strip()}</code>" in chain
     assert "← the number is here" in chain
-
-
-def test_an_en_dash_source_designation_renders_while_an_en_dash_range_is_refused(tmp_path, run):
-    store, ledger, _, _ = run
-    problems, render = _render(tmp_path, store, ledger, _report(title="Polarisation of Swift J1727.8–1613 and 4U 1630–47"))
-    assert problems == [] and render.html_errors == []
-    problems, _ = _render(tmp_path, store, ledger, _report(title="Polarisation in the 2–8 keV band"))
-    assert any("uncited" in p or "number" in p for p in problems), problems
 
 
 def test_a_numbered_list_keeps_its_page(tmp_path, run):
@@ -181,7 +178,7 @@ def test_text_after_a_result_quote_is_refused_before_anything_renders(tmp_path, 
 def test_a_value_reference_shows_its_display_value_and_the_full_value_one_click_away(tmp_path, run):
     store, ledger, _, _ = run
     result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT, toolkit_commit=RECORDED_COMMIT,
-                        data=json.dumps({"pd_pct": 4.021534, "b_g": 24826061.57515391}))
+                        data=json.dumps({"pd_pct": 4.021534, "b_g": 24826061.57515391}), inputs=[store_read()])
     problems, render = _render(tmp_path, store, ledger, _report(
         abstract=f"We find PD = {{{{{result.handle}#/pd_pct}}}} % and B = {{{{{result.handle}#/b_g}}}} G."),
         admitted=("analyst_worker_0:r2", result.handle))
@@ -293,13 +290,15 @@ def test_a_cell_holding_the_separator_keeps_its_rows_numbers_linked(tmp_path, ru
     assert "PD = 4.02 ± 0.21 %" in _page_numbers(render)
 
 
-def test_a_typed_number_the_reports_receipts_print_is_refused_with_the_quote_to_write(tmp_path, run):
-    """User ruling 2026-11-03: a number is grounded by its own citation only; a title typing one is
-    refused before anything renders, and told the quote that binds it."""
+def test_a_typed_number_is_text_on_the_page_never_a_box(tmp_path, run):
+    """User ruling 2026-11-28 (value boxes): a number typed outside a citation is text; the turn is
+    accepted and the page prints it as written, in no box."""
     store, ledger, _, _ = run
-    problems, render = _render(tmp_path, store, ledger, _report(title="PD of 4.02 in Cyg X-1"))
-    assert any('{{analyst_worker_0:r2 "4.02"}}' in p for p in problems), problems
-    assert render.html is None or render.html.html_path is None
+    title = "PD of 4.02 in Swift J1727.8–1613 over 2–8 keV"
+    problems, render = _render(tmp_path, store, ledger, _report(title=title))
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    assert title in page and "4.02</button>" not in page
 
 
 def test_a_renderer_fault_in_one_format_never_stops_the_other(tmp_path, run, monkeypatch):
@@ -322,14 +321,13 @@ def test_a_page_the_check_refuses_is_removed(tmp_path, run, monkeypatch):
     assert not (tmp_path / "report" / HTML_NAME).exists()
 
 
-def test_the_page_check_refuses_schemes_duplicates_and_loose_numbers(tmp_path, run):
+def test_the_page_check_refuses_schemes_duplicates_and_styles(tmp_path, run):
     store, ledger, _, _ = run
     _, render = _render(tmp_path, store, ledger, _report())
     path = render.html.html_path
     good = path.read_text()
     for tamper in ('<a href="javascript:alert(1)">x</a>', '<iframe src="x.html"></iframe>',
-                   '<p id="held-1"></p><p id="held-1"></p>', '<p style="background:url(x)">',
-                   '<section data-prose="1"><p>PD is 9.99 here</p></section>'):
+                   '<p id="held-1"></p><p id="held-1"></p>', '<p style="background:url(x)">'):
         path.write_text(good.replace("</main>", tamper + "</main>"))
         assert check_page(path), tamper
 
@@ -368,7 +366,7 @@ def test_figures_are_embedded_so_the_page_travels_alone(tmp_path, run):
     png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
                     + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
     figure = store.mint(source="analyst_worker_0", kind="figure", produced_by="research_toolkit.tk.plot", toolkit_commit=RECORDED_COMMIT,
-                        path=png, caption="PD vs E", mime_type="image/png")
+                        path=png, caption="PD vs E", mime_type="image/png", inputs=[store_read()])
     problems, render = _render(tmp_path, store, ledger, _report(figures=[figure.handle]),
                                admitted=("analyst_worker_0:r2", figure.handle))
     assert problems == [] and render.html_errors == []
@@ -471,7 +469,7 @@ def test_a_text_value_is_shown_as_written_and_rounding_keeps_three_digits(tmp_pa
         "10.0", "1.00e6", "0.00100", "2.48e7", "source1"]
     store, ledger, _, _ = run
     result = store.mint(source="analyst_worker_0", kind="result", produced_by=FIT, toolkit_commit=RECORDED_COMMIT,
-                        data=json.dumps({"region": "source1", "unit": "cm e²", "b_g": 2.48e7}))
+                        data=json.dumps({"region": "source1", "unit": "cm e²", "b_g": 2.48e7}), inputs=[store_read()])
     problems, render = _render(tmp_path, store, ledger, _report(
         abstract=f"Region {{{{{result.handle}#/region}}}} in {{{{{result.handle}#/unit}}}}, "
                  f"B {{{{{result.handle}#/b_g}}}} G."),
@@ -489,3 +487,298 @@ def test_a_nested_reference_argument_shows_the_value_it_carried(tmp_path):
                       data=json.dumps({"bins": [{"q": 0.25}, {"q": 0.5}]}))
     row = _arguments_html({"bins": [{"$ref": f"{peer.handle}#/bins/1"}]}, store)
     assert "[{&quot;q&quot;: 0.5}]" in row and f"← {peer.handle}#/bins/1" in row
+
+
+# -- value boxes (row 7): each value and quote in its box, decided from its receipt ---------------
+
+
+@pytest.fixture
+def boxed(tmp_path):
+    """Receipts minted through production (``guard_toolkit_call``, ``tests.test_value_boxes``): a
+    fit that read a pinned store record and left its threshold to the manifest's default (r1), the
+    same fit given a threshold with its reason (r2), a paper the librarian opened, and a listing
+    tool's table."""
+    from auto_research.guard.receipts import guard_toolkit_call
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import FIT_ROLES, RECORD, _fit, _Unit
+
+    unit = _Unit(tmp_path)
+    unit.backend.returns["fit"] = FIT_ROLES
+    unit.backend.answers["fit"] = lambda sent: {**_fit(sent), "stdout": "fit converged: chi2/dof = 1.8"}
+    defaulted = unit.call("fit", {"src": RECORD}).handle
+    chosen = unit.call("fit", {"src": RECORD, "threshold": {"value": 2.0, "reason": "the brief's <b>cut</b>"}}).handle
+    paper = unit.store.mint(source="lib", kind="paper", produced_by="read_paper", title="Polarized X-rays",
+                            data="We measure PD = 4.0 ± 0.2 % in the band.")
+    # A listing tool (its whole output declared navigation): where the records are, as a table.
+    unit.backend.answers["catalog"] = lambda sent: {"stdout": "obsid,exposure\n0100,20\n0101,30\n"}
+    entry = unit.backend.tool_entry
+    unit.backend.tool_entry = lambda name: entry(name) if name != "catalog" else type(entry(name))(
+        producer="research_toolkit.pkg.catalog", schema={"type": "object", "properties": {}}, module="pkg.lib",
+        fn="catalog", returns="navigation")
+    out = asyncio.run(guard_toolkit_call(unit.backend, "catalog", {}, unit.scope))
+    assert not out.is_error, out.text
+    (listing,) = [r.handle for r in unit.store.receipts(kind="result") if r.produced_by.endswith(".catalog")]
+    # A tool whose printed text is declared a log, printed as a table.
+    unit.backend.returns["logged"] = {"$stdout": "log", "/value": "measured"}
+    unit.backend.answers["logged"] = lambda sent: {"stdout": "band,pd\n2-4,3.5\n4-8,4.5\n", "value": 4.0}
+    logged = unit.call("logged", {"src": RECORD}).handle
+    # A tool whose product is a table it computed from the record.
+    unit.backend.returns["tabulate"] = {"$stdout": "measured", "$products": "measured"}
+    unit.backend.answers["tabulate"] = lambda sent: {"stdout": "wrote pd.csv", "files": {"pd.csv": "band,pd\n2-4,3.5\n"}}
+    unit.call("tabulate", {"src": RECORD})
+    try:
+        yield unit.store, defaulted, chosen, paper.handle, listing, logged
+    finally:
+        close_openers()
+
+
+def _boxed_report(r1, r2, paper, **overrides):
+    return _report(**{
+        "rationale": f"The fit converged {{{{{r1}}}}}.",
+        "abstract": (f"We find kT = {{{{{r1}#/fit/kT}}}} keV with {{{{{r1} \"chi2/dof = 1.8\"}}}}, at the "
+                  f"default threshold {{{{{r1}#/$args/threshold}}}} and the chosen {{{{{r2}#/$args/threshold}}}}, "
+                  f"against {{{{{paper} \"PD = 4.0 ± 0.2 %\" Table 2}}}}."),
+        "sections": [ReviewerSection(heading="Fit", body=f"See {{{{{r1}}}}}.")],
+        "key_findings": [f"kT is {{{{{r1}#/fit/kT}}}} keV."], **overrides})
+
+
+class _Boxes(HTMLParser):
+    """Every button the page draws: its class, data-box, aria-label, target and text."""
+
+    def __init__(self):
+        super().__init__()
+        self.buttons, self._open = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "button":
+            self._open = {**dict(attrs), "text": ""}
+
+    def handle_data(self, data):
+        if self._open is not None:
+            self._open["text"] += data
+
+    def handle_endtag(self, tag):
+        if tag == "button" and self._open is not None:
+            self.buttons.append(self._open)
+            self._open = None
+
+
+def _pop(page: str, pid: str) -> str:
+    """The text of one popover (up to the next popover)."""
+    start = page.index(f'<div popover id="{pid}"')
+    end = page.find("<div popover", start + 1)
+    return page[start:end if end > 0 else len(page)]
+
+
+def test_each_value_and_quote_is_drawn_in_its_box_and_says_what_the_box_means(tmp_path, boxed):
+    store, r1, r2, paper, *_ = boxed
+    problems, render = _render(tmp_path, store, tmp_path / "absent.jsonl", _boxed_report(r1, r2, paper),
+                               admitted=(r1, r2, paper))
+    assert problems == [] and render.html_errors == []
+    page = render.html.html_path.read_text()
+    scan = _Boxes()
+    scan.feed(page)
+    drawn = {(b["text"], b.get("data-box")) for b in scan.buttons if "box" in (b.get("class") or "").split()}
+    assert drawn == {("1.23", "evidence"), ("chi2/dof = 1.8", "evidence"), ("1.00", "fixed"), ("2.00", "choice"),
+                     ("PD = 4.0 ± 0.2 %", "paper")}
+    for b in scan.buttons:
+        if b.get("data-box"):
+            assert b["class"] == f"num box box-{b['data-box']}" and b["aria-label"] == f"{b['data-box']}: {b['text']}"
+    pops = {b["text"]: _pop(page, b["popovertarget"]) for b in scan.buttons if b.get("data-box")}
+    # Evidence: the store object its chain reaches; fixed: the default and the commit; a choice:
+    # who chose it and why (escaped); a paper value: where in the paper.
+    assert "Evidence</span> a value a toolkit tool computed from data" in pops["1.23"]
+    assert "its chain reaches db raw/obs/0100/evt.fits@v3" in pops["1.23"]
+    assert "its chain reaches db raw/obs/0100/evt.fits@v3" in pops["chi2/dof = 1.8"] and "Quoted from" in pops["chi2/dof = 1.8"]
+    assert "Fixed</span>" in pops["1.00"] and "the default of argument threshold of fit at commit 0123456789ab" in pops["1.00"]
+    assert "Choice</span>" in pops["2.00"] and "chosen by unit_a: the brief&#x27;s &lt;b&gt;cut&lt;/b&gt;" in pops["2.00"]
+    assert "Paper</span>" in pops["PD = 4.0 ± 0.2 %"] and "at <code>Table 2</code>" in pops["PD = 4.0 ± 0.2 %"]
+    # A whole-receipt cite stays a reference, unboxed.
+    cites = [b for b in scan.buttons if b.get("class") == "cite" and b["text"] == f"[{r1}]"]
+    assert cites and not any(b.get("data-box") for b in cites)
+    # The legend, under the title, names the four boxes and what a number outside a box is.
+    legend = page[page.index('<p class="legend">'):]
+    legend = legend[:legend.index("</p>")]
+    assert all(f'<span class="tag box-{box}">{box}</span>' in legend for box in ("evidence", "choice", "fixed", "paper"))
+    assert "A number in the prose outside a box is the writer's own text" in legend
+    assert page.index('<p class="legend">') < page.index("<section")
+
+
+def test_each_box_colour_is_a_token_for_light_and_both_dark_selectors():
+    from auto_research.report.html import _CSS
+
+    blocks = {"light": _CSS.split(":root{", 1)[1].split("}", 1)[0],
+              "dark media": _CSS.split('@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){', 1)[1].split("}", 1)[0],
+              "dark theme": _CSS.split(':root[data-theme="dark"]{', 1)[1].split("}", 1)[0]}
+    for where, block in blocks.items():
+        tokens = dict(part.split(":", 1) for part in block.split(";"))
+        for box in ("evidence", "choice", "fixed", "paper"):
+            assert re.fullmatch(r"#[0-9a-f]{6}", tokens[f"--box-{box}"]), (where, box)
+            assert re.fullmatch(r"#[0-9a-f]{6}", tokens[f"--box-{box}-bg"]), (where, box)
+    assert blocks["dark media"] == blocks["dark theme"] and blocks["light"] != blocks["dark media"]
+    # Each box has its own border style too, so the boxes stay apart without colour.
+    styles = {box: re.search(rf"\.box-{box}\{{[^}}]*--bs:(\w+)", _CSS).group(1) for box in ("evidence", "choice", "fixed", "paper")}
+    assert len(set(styles.values())) == 4
+
+
+def test_a_number_written_outside_a_citation_is_text_and_written_markup_draws_no_box(tmp_path, boxed):
+    """Ruling 2026-11-28: a plain number is the writer's text, never a box; only the renderer draws one,
+    since every written character is escaped. Drives the page's render entry point."""
+    from auto_research.report.html import render_html
+
+    store, r1, r2, paper, *_ = boxed
+    forged = '<button class="num box box-evidence" data-box="evidence">9.99</button>'
+    report = _boxed_report(r1, r2, paper, title=f"About 12 sources {forged}",
+                           sections=[ReviewerSection(heading="Fit", body=f"We ran 3 fits. {forged} See {{{{{r1}}}}}.")])
+    result = render_html(report, ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper]), tmp_path / "report",
+                         run_id="run1", ledger=None)
+    assert result.problems == [] and result.errors == []
+    page = result.html_path.read_text()
+    scan = _Boxes()
+    scan.feed(page)
+    assert {b["text"] for b in scan.buttons if b.get("data-box")} == {"1.23", "chi2/dof = 1.8", "1.00", "2.00", "PD = 4.0 ± 0.2 %"}
+    assert not any(b["text"] in ("12", "3", "9.99") for b in scan.buttons)
+    assert "We ran 3 fits. &lt;button class=&quot;num box box-evidence&quot;" in page
+    assert "<h1>About 12 sources &lt;button" in page
+
+
+def test_a_quote_of_a_declared_log_is_refused_on_the_page(tmp_path, boxed):
+    """User ruling 1 (2026-11-28): a number quoted from a text a tool declares a log is refused; the
+    page says so rather than draw it (the citation checks refuse it first)."""
+    from auto_research.report.html import render_html
+
+    store, r1, r2, paper, *_ = boxed
+    product = next(r for r in store.receipts(kind="data") if r.call_id == store.get(r1).call_id)
+    report = _boxed_report(r1, r2, paper, key_findings=[f'The log says {{{{{product.handle} "chi2 = 3.21"}}}}.'])
+    result = render_html(report, ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper, product.handle]),
+                         tmp_path / "report", run_id="run1", ledger=None)
+    assert result.html_path is None
+    assert any(p.startswith(f'key_finding 1: {{{{{product.handle} "chi2 = 3.21"}}}} quotes the log of fit')
+               for p in result.problems), result.problems
+
+
+def test_the_page_check_refuses_a_box_the_renderer_never_draws(tmp_path, boxed):
+    store, r1, r2, paper, *_ = boxed
+    _, render = _render(tmp_path, store, tmp_path / "absent.jsonl", _boxed_report(r1, r2, paper), admitted=(r1, r2, paper))
+    path = render.html.html_path
+    good = path.read_text()
+    assert check_page(path) == []
+    for tamper in ('<span class="num box box-evidence" data-box="evidence">9</span>',
+                   '<button type="button" class="num box box-evidence" data-box="choice">9</button>',
+                   '<button type="button" class="num box box-evidence box-choice" data-box="evidence">9</button>',
+                   '<button type="button" class="num box" data-box="measured">9</button>'):
+        path.write_text(good.replace("</main>", tamper + "</main>"))
+        assert any("a box the renderer never draws" in e for e in check_page(path)), tamper
+
+
+@pytest.mark.parametrize("view", ["html", "tex"])
+def test_a_table_receipt_from_a_listing_tool_is_refused(tmp_path, boxed, view):
+    """A tool whose manifest declares its whole output a listing (``returns: "navigation"``) shows
+    where records are; its receipt is no evidence (``is_evidence``), so no table stands on it."""
+    from auto_research.report.html import render_html
+    from auto_research.report.render import render_report
+
+    store, r1, r2, paper, listing, _ = boxed
+    report = _boxed_report(r1, r2, paper, tables=[ReviewerTable(caption="Observations", receipt=listing)])
+    lookup = ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper, listing])
+    if view == "html":
+        problems = render_html(report, lookup, tmp_path / "report", run_id="run1", ledger=None).problems
+    else:
+        problems = render_report(report, lookup, tmp_path / "report", run_id="run1").problems
+    assert any(f"Table 1 cites {listing}, a listing a tool returned" in p for p in problems), problems
+
+
+def test_a_value_no_box_holds_is_shown_unboxed_with_the_reason(tmp_path, boxed):
+    """A citation ``box_of`` gives no box (here a list, not one value) is drawn as it reads, never in
+    a box's colours, and its popover says why it has none."""
+    from auto_research.report.html import render_html
+
+    store, r1, r2, paper, *_ = boxed
+    report = _boxed_report(r1, r2, paper, key_findings=[f"The rows are {{{{{r1}#/rows}}}}."])
+    result = render_html(report, ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper]),
+                         tmp_path / "report", run_id="run1", ledger=None)
+    assert result.problems == [] and result.errors == []
+    page = result.html_path.read_text()
+    scan = _Boxes()
+    scan.feed(page)
+    (rows,) = [b for b in scan.buttons if b["text"].startswith("[{")]
+    assert rows["class"] == "num" and "data-box" not in rows and "aria-label" not in rows
+    assert f"No box: {r1}#/rows is not one value." in _pop(page, rows["popovertarget"])
+
+
+@pytest.mark.parametrize("view", ["html", "tex"])
+def test_a_table_receipt_whose_text_is_a_declared_log_is_refused(tmp_path, boxed, view):
+    """User ruling 1 (2026-11-28) refuses a number quoted from a declared log; a table typeset from
+    that log is the same numbers at once (review 7, F1)."""
+    from auto_research.report.html import render_html
+    from auto_research.report.render import render_report
+
+    store, r1, r2, paper, _, logged = boxed
+    report = _boxed_report(r1, r2, paper, tables=[ReviewerTable(caption="PD per band", receipt=logged)])
+    lookup = ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper, logged])
+    if view == "html":
+        problems = render_html(report, lookup, tmp_path / "report", run_id="run1", ledger=None).problems
+    else:
+        problems = render_report(report, lookup, tmp_path / "report", run_id="run1").problems
+    assert any(f"Table 1 cites {logged}, the log of logged" in p for p in problems), problems
+
+
+def _png(path: Path) -> Path:
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
+    return path
+
+
+@pytest.mark.parametrize("view", ["html", "tex"])
+def test_a_table_and_a_figure_shown_from_their_receipts_carry_their_box(tmp_path, boxed, view):
+    """Main's call D2: a table or figure a report shows from its receipt carries its box like a value
+    (evidence, with the store object its chain reaches), while a figure no toolkit drew carries none."""
+    from auto_research.report.html import render_html
+    from auto_research.report.render import _anchor, latex_escape, render_report
+
+    store, r1, r2, paper, *_ = boxed
+    (table,) = [r for r in store.receipts(kind="data") if str(r.path).endswith("pd.csv")]
+    plot = store.mint(source="unit_a", kind="figure", produced_by="research_toolkit.pkg.plot", toolkit_commit=RECORDED_COMMIT,
+                      path=_png(tmp_path / "plot.png"), caption="PD vs E", mime_type="image/png", parents=[r1])
+    parsed = store.mint(source="lib", kind="figure", produced_by="docling", path=_png(tmp_path / "paper.png"),
+                        caption="Paper figure", mime_type="image/png")
+    report = _boxed_report(r1, r2, paper, tables=[ReviewerTable(caption="PD per band", receipt=table.handle)],
+                           figures=[plot.handle, parsed.handle])
+    lookup = ScopedLookup(store, own_source="rev", admitted=[r1, r2, paper, table.handle, plot.handle, parsed.handle])
+    if view == "html":
+        result = render_html(report, lookup, tmp_path / "report", run_id="run1", ledger=None)
+        assert result.problems == [] and result.errors == []
+        page = result.html_path.read_text()
+        scan = _Boxes()
+        scan.feed(page)
+        refs = {b["text"]: b for b in scan.buttons if b.get("class", "").startswith("cite") and b["text"] in (
+            f"[{table.handle}]", f"[{plot.handle}]", f"[{parsed.handle}]")}
+        for handle in (table.handle, plot.handle):
+            b = refs[f"[{handle}]"]
+            assert (b["class"], b["data-box"], b["aria-label"]) == ("cite box box-evidence", "evidence", f"evidence: {handle}")
+            assert "its chain reaches db raw/obs/0100/evt.fits@v3" in _pop(page, b["popovertarget"])
+        assert refs[f"[{parsed.handle}]"]["class"] == "cite" and "data-box" not in refs[f"[{parsed.handle}]"]
+    else:
+        result = render_report(report, lookup, tmp_path / "report", run_id="run1")
+        assert result.problems == []
+        tex = result.tex_path.read_text()
+        for handle in (table.handle, plot.handle):
+            assert f"\\arEvidence{{\\protect\\hyperlink{{{_anchor(handle)}}}{{[{latex_escape(handle)}]}}}}" in tex
+        assert f"\\protect\\hyperlink{{{_anchor(parsed.handle)}}}{{[{latex_escape(parsed.handle)}]}}" in tex
+        assert f"\\arEvidence{{\\protect\\hyperlink{{{_anchor(parsed.handle)}}}" not in tex
+
+
+def test_each_box_carries_its_letter_on_the_page():
+    """Main's call D1: E, C, F, P before every boxed value, reference and legend tag, so the boxes
+    read without colour."""
+    from auto_research.report.html import _CSS
+
+    for box, letter in (("evidence", "E"), ("choice", "C"), ("fixed", "F"), ("paper", "P")):
+        assert f'.box-{box}::before{{content:"{letter}"}}' in _CSS
+    assert "button.box::before,.tag::before{" in _CSS

@@ -223,3 +223,78 @@ def test_a_table_cites_in_one_cell_and_refuses_a_flagged_receipt(tmp_path):
     assert check_table(cited, 1, store)[2] == []
     flagged = ReviewerTable(caption="Fit", receipt=bad.handle)
     assert any("marked failed" in p for p in check_table(flagged, 2, store)[2])
+
+
+# -- value boxes (row 7): each value and quote in its box's macro --------------------------------
+
+
+def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path):
+    """Receipts minted through production (``guard_toolkit_call``): an evidence value and quote, a
+    defaulted argument (fixed), a chosen one (its box, then the call), a paper value (its box, then
+    its reference); a whole cite and a number written outside a citation stay unboxed. ``lualatex``
+    is absent here: the source is checked; the compile is ``test_reviewer_report``'s skipped cell."""
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import FIT_ROLES, RECORD, _fit, _Unit
+    from auto_research.report.render import render_report
+
+    try:
+        unit = _Unit(tmp_path)
+        unit.backend.returns["fit"] = FIT_ROLES
+        unit.backend.answers["fit"] = lambda sent: {**_fit(sent), "stdout": "fit converged: chi2/dof = 1.8"}
+        r1 = unit.call("fit", {"src": RECORD}).handle
+        r2 = unit.call("fit", {"src": RECORD, "threshold": {"value": 2.0, "reason": "the brief's cut"}}).handle
+    finally:
+        close_openers()
+    paper = unit.store.mint(source="lib", kind="paper", produced_by="read_paper", title="P",
+                            data="We measure PD = 4.0 ± 0.2 % in the band.").handle
+    forged = "\\arEvidence{9.99}"
+    report = ReviewerReport(
+        accepted=True, assign_to="human", rationale="r", title=f"Fit of {{{{{r1}#/fit/kT}}}}",
+        abstract=(f"kT = {{{{{r1}#/fit/kT}}}}, printed {{{{{r1} \"chi2/dof = 1.8\"}}}}, default {{{{{r1}#/$args/threshold}}}}, "
+                  f"chosen {{{{{r2}#/$args/threshold}}}}, paper {{{{{paper} \"PD = 4.0 ± 0.2 %\" Table 2}}}}; "
+                  f"we ran 3 fits {forged} {{{{{r1}}}}}."),
+        sections=[ReviewerSection(heading="Fit", body="Text.")], key_findings=["Found."])
+    result = render_report(report, unit.store, tmp_path / "report", run_id="r1")
+    assert result.problems == []
+    tex = result.tex_path.read_text()
+    head = tex[:tex.index("\\begin{document}")]
+    assert head.index("\\usepackage{xcolor}") < head.index("{hyperref}")
+    for name, rgb in (("arEvidence", "0A7D33"), ("arChoice", "0B57D0"), ("arFixed", "6B6B70"), ("arPaper", "9A5400")):
+        assert f"\\definecolor{{{name}}}{{HTML}}{{{rgb}}}" in head
+        letter = name[2]  # E, C, F, P: each box carries its letter, so it reads without colour (D1)
+        assert (f"\\DeclareRobustCommand{{\\{name}}}[1]{{\\begingroup\\setlength{{\\fboxsep}}{{1pt}}"
+                f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}") in head
+        # A quote is coloured text after its letter, never a box, so a long one breaks across lines (F2).
+        assert (f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}"
+                f"{{\\begingroup\\scriptsize\\sffamily {letter}\\endgroup\\,#1}}}}") in head
+    body = tex[tex.index("\\maketitle"):]
+    legend = body[:body.index("\\begin{abstract}")]
+    assert all(f"\\{m}{{{b}}}" in legend for m, b in (("arEvidence", "evidence"), ("arChoice", "choice"),
+                                                       ("arFixed", "fixed"), ("arPaper", "paper")))
+    assert "\\title{Fit of \\arEvidence{1.23}}" in tex
+    assert "kT = \\arEvidence{1.23}, printed \\arEvidenceQuote{chi2/dof = 1.8}, default \\arFixed{1.00}~\\protect\\hyperlink" in tex
+    assert "chosen \\arChoice{2.00}~\\protect\\hyperlink" in tex
+    assert "paper \\arPaperQuote{PD = 4.0 ± 0.2 \\%}~\\protect\\hyperlink{ref-1}{[1]}" in tex
+    # Written text draws no box: its backslash and braces are escaped; a plain number stays text.
+    assert "we ran 3 fits \\textbackslash{}arEvidence\\{9.99\\} \\protect\\hyperlink" in tex
+
+
+def test_a_quote_of_a_declared_log_is_refused_by_the_latex_view(tmp_path):
+    """User ruling 1 (2026-11-28): the .tex is not written for a report quoting a declared log."""
+    from tests.fixtures.reach import close_openers
+    from tests.test_value_boxes import FIT_ROLES, RECORD, _fit, _Unit
+    from auto_research.report.render import render_report
+
+    try:
+        unit = _Unit(tmp_path)
+        unit.backend.returns["fit"], unit.backend.answers["fit"] = FIT_ROLES, _fit
+        result = unit.call("fit", {"src": RECORD})
+        (product,) = unit.products(result)
+    finally:
+        close_openers()
+    report = ReviewerReport(accepted=True, assign_to="human", rationale="r", title="T",
+                            abstract=f'The log says {{{{{product.handle} "chi2 = 3.21"}}}}.',
+                            sections=[ReviewerSection(heading="S", body="Text.")], key_findings=["Found."])
+    rendered = render_report(report, unit.store, tmp_path / "report", run_id="r1")
+    assert rendered.tex_path is None and not (tmp_path / "report" / "report.tex").exists()
+    assert rendered.problems and rendered.problems[0].startswith(f'{{{{{product.handle} "chi2 = 3.21"}}}} quotes the log of fit')

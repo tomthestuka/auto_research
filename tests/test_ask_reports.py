@@ -17,7 +17,7 @@ import pytest
 
 from auto_research.agents.report_jobs import ReportJobsError, class_jobs, resolve_classes
 from tests.fixtures.toolkit import repo_report_jobs
-from tests.invariants.drivers import OWN_LEG, SESSION_LEG, handles_shown, open_run, tool_named
+from tests.invariants.drivers import OWN_LEG, SESSION_LEG, STORE_RECORD, handles_shown, open_run, tool_named
 
 #: A job brief, as the ``ask`` tool's description lays it out.
 JOB = "# question\nWhat band ratio does the product give?\n# wanted\nThe ratio, a number with its receipt.\n"
@@ -55,8 +55,8 @@ def test_a_configuration_missing_the_job_or_answer_class_is_refused(missing):
     with pytest.raises(ReportJobsError, match="answer: the class always holds answer_rules"):
         resolve_classes({"report_jobs": {**jobs, "answer": ["report_written", "citations_resolve",
                                                            "citations_evidence"]}})
-    assert [j.name for j in class_jobs("answer")] == ["parse", "resolve", "evidence", "route"]
-    assert [j.name for j in class_jobs("job")] == ["resolve", "resolve"]
+    assert [j.name for j in class_jobs("answer")] == ["parse", "resolve", "evidence", "evidence", "route"]
+    assert [j.name for j in class_jobs("job")] == ["parse", "resolve", "resolve"]
 
 
 # ── the job's brief, judged at the ask ─────────────────────────────────────────────────────────
@@ -184,24 +184,22 @@ def test_each_role_answers_a_job_in_a_turn_of_its_own_its_report_and_counters_un
         assert sessions == 1, "the earlier kept turn's session ended once the answer was kept (review RC2 9)"
 
 
-def test_an_uncited_number_in_an_answer_is_refused_under_answer_evidence(tmp_path):
+def test_a_number_typed_in_an_answer_is_text(tmp_path):
+    """Value boxes (user ruling 2026-11-28): a number typed outside a citation is text, so the answer
+    files at its first turn_end."""
     async def go():
         async with open_run(tmp_path) as run:
             lead = run._seat("lead")
             run.models["lead"].load([
                 ("write_report", {"content": "# status\nsucceeded\n# answer\nThe band ratio is 2.5.\n"}),
                 ("turn_end", {"summary": "answered"}),
-                ("write_report", {"content": ANSWER}),
-                ("turn_end", {"summary": "answered"}),
             ])
             report = await lead.run_job(JOB, sender=run.unit("reviewer"), job="reviewer/c1", key="job/reviewer/c1")
             return report, run.models["lead"].sent
 
     report, sent = _run(go())
-    refused = sent[2].results_text()
-    assert "Your turn cannot be ended yet:\nanswer · evidence:" in refused
-    assert "types numbers outside a citation" in refused
     assert type(report).__name__ == "AnswerReport" and report.status == "succeeded"
+    assert report.answer.strip() == "The band ratio is 2.5." and len(sent) == 2
 
 
 def test_a_worker_answers_with_a_toolkit_result_and_the_asker_may_cite_it(tmp_path):
@@ -214,7 +212,7 @@ def test_a_worker_answers_with_a_toolkit_result_and_the_asker_may_cite_it(tmp_pa
             reviewer = run._seat("reviewer")
             run.models["reviewer"].load([("turn_end", {"summary": "read"})])
             run.models["worker"].load([
-                lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(run.product)}),
+                lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(run.product), "src": dict(STORE_RECORD)}),
                 lambda sent: ("write_report", {"content": (
                     "# status\nsucceeded\n# answer\nThe band ratio is "
                     f"{{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.\n")}),
@@ -316,7 +314,7 @@ def test_the_lead_answers_citing_a_workers_report_it_received(tmp_path):
             source = run.source("worker")
             ratio = lambda sent: f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}."
             worker = await run.turn("worker", [
-                lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(run.product)}),
+                lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(run.product), "src": dict(STORE_RECORD)}),
                 *run.file_script("worker", claim=ratio)])
             assert (await run.turn("lead", run.file_script("lead", claim=CLAIM), handed=[worker])).filed
             (handle,) = set(re.findall(r"\{\{([^#}]+)#", " ".join(worker.report.findings)))

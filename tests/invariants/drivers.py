@@ -76,13 +76,18 @@ Role-neutral access a clause test uses instead of naming a role's internals:
   :meth:`~TurnResult.sent_with`: a tool result or a model call found by what it holds; the event
   helpers (:meth:`~TurnResult.grace_opened`, ``grace_exhausted``, ``nudges``, ``silent_turns``,
   ``commits``, ``tree_resets``);
-- production's words and event names, written once (:data:`NOT_RUN`, :data:`TYPED_NUMBER`, ...,
+- production's words and event names, written once (:data:`NOT_RUN`, :data:`NOT_CITABLE`, ...,
   :data:`COMMIT_EVENT`), and :func:`is_evidence` (production's predicate, run-wide);
 - reach probes that write nothing: :meth:`Run.repl_writable` (the worker's REPL),
   :func:`writability_probe` / :func:`probed_writable` (the worker's shell), and
   :func:`tree_snapshot` / :func:`tree_changes` (the repository and the analysis environment);
 - ``shapes=True``: the run's toolkit copy gains :data:`FAILING_PRODUCT_TOOL` and
   :data:`MISDECLARED_FIGURE_TOOL`, whose returns the runtime corrects;
+- the worker's data tool is handed one pinned store record (:data:`STORE_RECORD`, the ``src`` argument
+  of the run's ``band_pa_summary``), which the stand-in for the store's records
+  (``tests.fixtures.store_records``) records as the call's read, as production records a store with no
+  read record, so a value it returns is evidence whose chain reaches the store (the lineage job, value
+  boxes row 6); a run with the coding pipeline keeps a tree with no store tool;
 - ``ScriptedHuman(optional=True)``: replies the run may leave unused;
 - :data:`ModelCallFailed`, :data:`ReactBudgetExhausted`: the production exceptions, re-exported.
 
@@ -129,6 +134,7 @@ from unittest import mock
 # a model call that raised (contained, the unit's honest failure) and an exhausted budget (never caught).
 from auto_research.agents.roles import ModelCallFailed, ReactBudgetExhausted  # noqa: F401
 from auto_research.models.types import ModelResponse, RoleModelConfig, ToolCall
+from tests.fixtures import store_records
 
 #: The four graph roles the freeze drives.
 ROLES = ("reviewer", "librarian", "worker", "lead")
@@ -195,8 +201,6 @@ WEB_PAGE = "# A page\nThe page describes how band ratios are tabulated.\n"
 #: A call placed after an accepted ``turn_end`` in the same batch (``guard/exit.py``, ``SameBatchRefusal``:
 #: "``<tool>`` was not run: your turn already ended with an accepted ``<terminal>``").
 NOT_RUN = "was not run: your turn already ended with an accepted"
-#: A number typed outside a citation (``provenance/bindings.py``, the typed-number problem).
-TYPED_NUMBER = "types numbers outside a citation"
 #: A cited handle that names no receipt in the citer's reach (``provenance/bindings.py``, ``entry``).
 #: The report's figure and table checks (``report/``) use the same words, so a clause matches it after
 #: "cites <handle>, ".
@@ -204,6 +208,8 @@ NOT_CITABLE = "which is not a receipt you can cite"
 #: A cited receipt that is a record of where a role looked (``provenance/bindings.py``, ``entry``),
 #: after "cites <handle>, <what it is>:" (:attr:`HarnessCall.named`).
 NOT_EVIDENCE = "it shows where to look, not evidence"
+#: The lineage job's refusal of an evidence value whose chain reaches no store object (value boxes row 6).
+NO_STORE_END = "its chain reaches no store object"
 #: A place written after a quote of a receipt that is no paper (``provenance/bindings.py``).
 LOCATOR_NOT_PAPER = "Only a paper takes a place there"
 #: A paper attribution with no place in the paper (``provenance/bindings.py``).
@@ -265,6 +271,9 @@ _DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cool
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
 NEW_TOOL = "band_totals"
 VALIDATION_RECORD = {"store": "db", "bucket": "demo", "key": "counts/s1/1a2b3c4d/rows.csv", "version_id": "v1"}
+#: The record the worker's data tool reads (``evidence_steps``): the object its product's rows were
+#: reduced from, held by the stand-in for the store's records with :data:`VALIDATION_RECORD`.
+STORE_RECORD: dict[str, str] = dict(store_records.RECORD)
 
 _NEW_TOOL_LIB = '''\
 """Total counts per band over a reduced product CSV."""
@@ -1175,6 +1184,8 @@ class Run:
             _drop_store_tools(self.toolkit_root)
         if self.shapes:
             _add_shape_tools(self.toolkit_root)
+        if not self.pipeline:
+            _read_a_record(self.toolkit_root)
         fixture.git(self.toolkit_root, "branch", TRUSTED_BRANCH)
         self.trusted_tip = fixture.git(self.toolkit_root, "rev-parse", TRUSTED_BRANCH).strip()
         config_dir = fixture.write_config(
@@ -1248,6 +1259,10 @@ class Run:
             human_handler=self.human, monitor=monitor, spawner=seats.spawner,
         )
         self.workers = seats.workers
+        # The store's servers lie outside the code under test: each worker's view of the store's
+        # records is the stand-in (the run binds no store), where production wires its own.
+        for worker in seats.workers:
+            worker.store_records = store_records.StoreRecordsStandIn(held=(STORE_RECORD, VALIDATION_RECORD))
         self.sandboxes = seats.sandboxes
         self.registry = seats.registry
         self.router = seats.router
@@ -1667,7 +1682,10 @@ class Run:
         _check(role)
         if role == "worker":
             product = str(self.product)
-            return [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": product})]
+            # It reads the stored object the product was reduced from (a pinned record), so what it
+            # returns is evidence whose chain reaches the store; the pipeline's tree has no store tool.
+            read = {} if self.pipeline else {"src": dict(STORE_RECORD)}
+            return [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": product, **read})]
         if role == "librarian":
             return [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1})]
         return []
@@ -2093,6 +2111,41 @@ def _add_shape_tools(root: Path) -> None:
     (package / "lib" / "demo_shapes.py").write_text(_SHAPES_SOURCE, encoding="utf-8")
     fixture.git(root, "add", "-A")
     fixture.git(root, "commit", "-qm", "the toolkit with the runtime-corrected shapes")
+
+
+_STORED_SOURCE = '''\
+"""The band summary of a product whose rows were reduced from a stored object."""
+
+from demo_utils.lib.demo_help import summarize
+
+
+def summarize_stored(csv_path, src=None, min_total_counts=0.0):
+    """``summarize`` of ``csv_path``, the rows reduced from the stored object ``src``."""
+    return summarize(csv_path, min_total_counts)
+'''
+
+
+def _read_a_record(root: Path) -> None:
+    """The run's own copy of the fixture toolkit's ``band_pa_summary`` takes ``src``, the stored object
+    its product's rows were reduced from (kind ``record``, optional), committed; the manifest is read
+    and written as data."""
+    import pprint
+
+    from auto_research.sandbox.registry import manifest_literal
+    from tests.fixtures import toolkit as fixture
+
+    package = root / fixture.PKG_NAME
+    manifest = package / "skills" / "__init__.py"
+    entries = manifest_literal(manifest.read_text(encoding="utf-8")) or {}
+    entry = entries[f"{fixture.TOOLKIT_NAME}.{fixture.PKG_NAME}.{fixture.TOOL_NAME}"]
+    entry.update(module=f"{fixture.PKG_NAME}.lib.demo_stored", fn="summarize_stored")
+    entry["args_schema"]["properties"][store_records.RECORD_ARGUMENT] = dict(store_records.RECORD_SCHEMA)
+    manifest.write_text('"""The AI-half: a pure-data tool manifest (no domain imports)."""\n\n'
+                        "TOOL_MANIFEST: dict = " + pprint.pformat(entries, sort_dicts=False) + "\n",
+                        encoding="utf-8")
+    (package / "lib" / "demo_stored.py").write_text(_STORED_SOURCE, encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "commit", "-qm", "the summary reads the stored object its rows came from")
 
 
 def _drop_store_tools(root: Path) -> None:

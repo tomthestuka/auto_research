@@ -376,7 +376,7 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
 
     tools, cycle = lead_with_brief(tmp_path / "a")
     refused = _run(tools.get(TURN_END_TOOL).execute({"summary": "s"}))
-    assert refused.is_error and "brief spec1 · resolve:\n  - science_context names analyst_worker_0:r99" in refused.text
+    assert refused.is_error and "brief spec1 · resolve:\n  - science_context, line 1:22: names analyst_worker_0:r99" in refused.text
     assert cycle.briefs["spec1"].locked_by is None
 
     async def no_brief_problems(workspace):

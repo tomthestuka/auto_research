@@ -1,5 +1,5 @@
 // The citing syntax of a report's text: the formal spec of CLAUDE.md §7 "One citing syntax".
-// Version 1 (2026-11-28, row 0 of the value boxes plan). Read by auto_research.provenance.syntax,
+// Version 2 (2026-11-28; version 1: row 0 of the value boxes plan; 2: a quote's span may hold ⟦ ⟧, row 5). Read by auto_research.provenance.syntax,
 // which pins this version (GRAMMAR_VERSION); change the two together.
 //
 // A text is prose with citations inside {{ }}:
@@ -14,7 +14,8 @@
 //
 // Every character of a text reads as something: no input is refused by the lexer at the top level.
 // What a writer may not leave in a text is a token class of its own, which the checks refuse:
-//   RESERVED  ⟦ and ⟧, the delimiters the runtime draws around a value it shows a reader;
+//   RESERVED  ⟦ and ⟧, the delimiters the runtime draws around a value it shows a reader (inside a
+//             quote's span they are the quoted text's own: the span must match its receipt);
 //   CLOSE     "}}" closing no citation;
 //   an OPEN that starts no valid citation (the parser's syntax error; the reader resumes right
 //   after it, so every problem of a text is found in one pass);
@@ -38,8 +39,10 @@ HANDLE: /[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*/
 // are not the pointer's).
 POINTER: /#(?:\/[^{}\n⟦⟧]*?)?(?=\s*\}\})/
 // A quote holds no value citation: one written inside a quote is read as itself (a value
-// reference is always a reference). The locator likewise.
-QUOTE: /"(?:(?!\{\{\s*[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#(?:\/[^{}\n]*?)?\s*\}\})[^"\n⟦⟧])+"/
+// reference is always a reference). The locator likewise. A quote's span may hold ⟦ ⟧ (main's call
+// F5, 2026-11-28: a receipt's text may print them; the span is matched against it and every view
+// prints it escaped); a locator may not.
+QUOTE: /"(?:(?!\{\{\s*[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#(?:\/[^{}\n]*?)?\s*\}\})[^"\n])+"/
 LOCATOR: /(?:(?!\{\{\s*[A-Za-z][A-Za-z0-9_\-]*:[frdpwhc][1-9][0-9]*#(?:\/[^{}\n]*?)?\s*\}\})[^}\n⟦⟧])+/
 _WS: /\s+/
 

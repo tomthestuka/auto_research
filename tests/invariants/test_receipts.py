@@ -222,7 +222,7 @@ def test_a_ref_links_the_units_own_result_as_parent_and_a_failed_one_is_refused(
             count = lambda ref: lambda sent: (d.tool_named(sent, "count_rows"), {  # noqa: E731
                 "csv_path": str(run.product), "min_counts": {"$ref": ref(sent)}})
             result = await run.turn("worker", [
-                _tool_call(run, "band_pa_summary"),                                     # r1: no parent
+                _tool_call(run, "band_pa_summary", src=dict(d.STORE_RECORD)),           # r1: no parent
                 _tool_call(run, "band_pa_summary", **failing),                          # r2: failed
                 count(lambda sent: f"{at(sent, 1)}#/$args/min_total_counts"),           # refused
                 count(lambda sent: f"{at(sent, 0)}#/ratio"),                            # r3: parent r1
@@ -423,7 +423,6 @@ def test_a_humans_reply_is_a_nudge_and_its_file_is_the_seats_own_navigation_rece
             steps = run.evidence_steps(role) if role == "librarian" else []
             result = await run.turn(role, [
                 ("message", {"to": "human", "text": "Which ratio do you expect?"}), ("wait_for_reply", {}), *steps,
-                _write(run, role, "The ratio is 0.28 per the human."), _end(role),
                 _write(run, role, lambda sent: f'The ratio is {{{{{sent_handle(sent)} "0.28"}}}}.'), _end(role),
                 _write(run, role, d.CLAIM), _end(role),
             ])
@@ -438,8 +437,7 @@ def test_a_humans_reply_is_a_nudge_and_its_file_is_the_seats_own_navigation_rece
     assert minted.sha256 == sha256_bytes(notes.encode()) and minted.path.read_text(encoding="utf-8") == notes
     assert not [r for r in run.receipts.receipts() if MARKER in (run.receipts.text(r.handle) or "")]
     assert result.sent_with(reply)  # the model read the text, as direction
-    typed, quoted, accepted = _ends(result, role)
-    assert typed.is_error and d.TYPED_NUMBER in typed.text
+    quoted, accepted = _ends(result, role)
     assert quoted.is_error and f"cites {minted.handle}, a file the human sent" in quoted.text
     assert not accepted.is_error and "0.28" not in result.report.model_dump_json()
 

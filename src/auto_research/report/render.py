@@ -9,6 +9,9 @@ escaped by one fixed map, so the typeset number is the receipt's number.
 What the renderer decides, and the model cannot:
 
 * **the preamble** — lualatex with a Unicode text font, so χ², ± and ≲ typeset as written;
+* **the boxes** — every value and quote the prose cites in the box ``provenance.boxes.box_of``
+  decides from its receipt, one ``xcolor`` macro per box, a legend under the title (a number
+  written outside a citation is text);
 * **figures** — staged into the report folder by content hash, re-hashed first ([D4]+[D5]);
 * **tool-computed tables** — typeset from the receipt's stored bytes, never retyped;
 * **references** — built from the cited paper/web receipts' titles and identifiers ([C4]);
@@ -34,7 +37,8 @@ from pathlib import Path
 from urllib.parse import quote as url_quote
 
 from auto_research.provenance import ReceiptLookup, paper_attributions, parse_bindings
-from auto_research.provenance.store import NOT_EVIDENCE_NAMES
+from auto_research.provenance.boxes import LOG, PRODUCTS, STDOUT, Box, Boxed, box_of, role_at, store_end
+from auto_research.provenance.store import is_evidence, not_evidence_name
 from auto_research.toolkit_contract import is_toolkit_receipt
 from auto_research.report.figures import stage_figure_receipts
 from auto_research.report.writers import _errors_with_context
@@ -51,6 +55,27 @@ LATEX_COMPILER = "lualatex"
 
 #: Rows typeset from one table receipt; the rest are counted in a note naming the receipt.
 MAX_TABLE_ROWS = 60
+
+#: What each box means, in the words both views print (``provenance.boxes.Box``; plan §2.5).
+BOX_MEANING = {
+    Box.EVIDENCE: "a value a toolkit tool computed from data",
+    Box.CHOICE: "a value someone chose: what a call was given, or the request's words",
+    Box.FIXED: "a value fixed by code: a tool's default or constant at its commit, or a commit record",
+    Box.PAPER: "a value attributed to a paper at the stated place, not checked against its text: verify it in the PDF",
+}
+
+#: The letter each box carries in both views, so the boxes read without colour (main's call D1).
+BOX_LETTER = {Box.EVIDENCE: "E", Box.CHOICE: "C", Box.FIXED: "F", Box.PAPER: "P"}
+
+#: The LaTeX colour (``xcolor``, the page's light values) and macro name of each box: a value is
+#: ``\arEvidence{…}`` (framed, its letter first), a quote ``\arEvidenceQuote{…}`` (coloured text
+#: after its letter, which breaks across lines; main's call F2).
+BOX_LATEX = {
+    Box.EVIDENCE: ("arEvidence", "0A7D33"),
+    Box.CHOICE: ("arChoice", "0B57D0"),
+    Box.FIXED: ("arFixed", "6B6B70"),
+    Box.PAPER: ("arPaper", "9A5400"),
+}
 
 _SPECIALS = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$", "&": r"\&", "#": r"\#",
@@ -84,6 +109,7 @@ class _Context:
     figure_numbers: dict[str, int] = field(default_factory=dict)
     reference_numbers: dict[str, int] = field(default_factory=dict)
     cited: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
 
     def note(self, handle: str) -> None:
         if handle not in self.cited:
@@ -100,9 +126,11 @@ class _Context:
 
 
 def _inline(text: str, ctx: _Context) -> str:
-    """One run of prose → LaTeX (the LaTeX view's printer, from the parsed text only): bindings
-    rendered, every other character escaped."""
-    from auto_research.provenance.bindings import bind_cite
+    """One run of prose → LaTeX (the LaTeX view's printer, from the parsed text only): a whole
+    receipt as its reference, every value and quote in the box ``provenance.boxes.box_of`` decides
+    from its receipt (``\\arEvidence{…}``, ``\\arChoice{…}``, ``\\arFixed{…}``, ``\\arPaper{…}``),
+    every other character escaped, so no written text can draw a box."""
+    from auto_research.provenance.bindings import bind_cite, is_args
     from auto_research.provenance.syntax import parse, print_text
 
     doc = parse(text)
@@ -110,36 +138,57 @@ def _inline(text: str, ctx: _Context) -> str:
     for cite in reversed(doc.cites):  # last first: the order the cited list was always noted in
         binding = bind_cite(cite, ctx.own_source)
         ctx.note(binding.handle)
+        if binding.pointer is None and binding.quote is None:
+            printed[cite.start] = ctx.cite(binding.handle)
+            continue
+        boxed = box_of(ctx.lookup, binding)
+        if boxed.refusal:  # the citation checks refuse it first (a quote of a declared log)
+            ctx.problems.append(boxed.refusal)
         if binding.pointer is not None:
-            latex = _value_latex(binding, ctx)
-        elif binding.quote is None:
-            latex = ctx.cite(binding.handle)
-        elif binding.locator:
-            # A value attributed to a paper: typeset as written, followed by its reference, so the
-            # reader sees the source; the value itself was never text-checked (human 2026-09-24).
-            latex = f"{latex_escape(binding.quote)}~{ctx.cite(binding.handle)}"
+            latex = _box(boxed.box, _value_latex(binding, ctx))
+            if is_args(binding.pointer):  # a value given to the call: its box, then the call (user ruling 4)
+                latex = f"{latex}~{ctx.cite(binding.handle)}"
         else:
-            latex = latex_escape(binding.quote)
+            latex = _box(boxed.box, latex_escape(binding.quote or ""), quote=True)
+            if binding.locator:
+                # A value attributed to a paper: followed by its reference, so the reader sees the
+                # source; the value itself was never text-checked (human 2026-09-24).
+                latex = f"{latex}~{ctx.cite(binding.handle)}"
         printed[cite.start] = latex
     return print_text(doc, lambda cite: printed[cite.start], latex_escape)
+
+
+def _box(box: Box | None, latex: str, *, quote: bool = False) -> str:
+    """Typeset LaTeX in its box's macro (a quote in its breakable form); with no box, as it is."""
+    if box is None:
+        return latex
+    return f"\\{BOX_LATEX[box][0]}{'Quote' if quote else ''}{{{latex}}}"
+
+
+def receipt_box(lookup: ReceiptLookup, receipt: Receipt) -> Boxed | None:
+    """The box of a table or figure a report shows from its receipt (main's call D2): evidence, with
+    the store object its chain reaches (``provenance.boxes.store_end``), for what a toolkit tool
+    produced (``check_table`` has already refused a listing, a log and anything not evidence); no
+    box for anything else (a figure parsed from a paper)."""
+    if receipt.flags or not (is_evidence(receipt) and is_toolkit_receipt(receipt)):
+        return None
+    found = store_end(lookup, receipt.handle)
+    where = (f"its chain reaches {found.store} {found.bucket}/{found.key}@{found.version_id}"
+             if found is not None else "its chain reaches no store object")
+    tool = receipt.produced_by.rsplit(".", 1)[-1]
+    return Boxed(Box.EVIDENCE, f"{'drawn' if receipt.kind == 'figure' else 'written'} by {tool}; {where}", found)
 
 
 def _value_latex(binding, ctx: _Context) -> str:
     """A value reference typeset at its display form (``2.48e7`` → $2.48\\times10^{7}$)."""
     from auto_research.provenance.bindings import display_value, referenced_value
 
-    from auto_research.provenance.bindings import is_args
-
     value = referenced_value(ctx.lookup, binding)
     shown = display_value(value)
     mantissa, sep, power = shown.partition("e")
     if isinstance(value, float) and sep and re.fullmatch(r"-?[0-9]+", power):
-        typeset = f"${latex_escape(mantissa)}\\times10^{{{int(power)}}}$"
-    else:
-        typeset = latex_escape(shown)
-    if is_args(binding.pointer or ""):  # a value given to the call, labelled as such (user ruling 4)
-        return f"{typeset}~(given to call~{ctx.cite(binding.handle)})"
-    return typeset
+        return f"${latex_escape(mantissa)}\\times10^{{{int(power)}}}$"
+    return latex_escape(shown)
 
 
 def _block(text: str, ctx: _Context) -> str:
@@ -219,14 +268,23 @@ def check_table(
                 f"{label} cites {table.receipt}, which is marked {', '.join(receipt.flags)}: its values "
                 "cannot stand in a table. Cite a result without that mark."
             ]
-        if receipt is not None and not is_toolkit_receipt(receipt):
+        if receipt is not None and not (is_evidence(receipt) and is_toolkit_receipt(receipt)):
             # The table stands for what a tool computed (user ruling 2026-10-17): a toolkit result or
-            # file, never a read, the shell, a paper, a commit or the request.
-            what = NOT_EVIDENCE_NAMES.get(receipt.produced_by) or f"a {receipt.kind}, not a toolkit result"
+            # file that is evidence, never a read, the shell, a listing, a paper, a commit or the request.
+            what = not_evidence_name(receipt) or f"a {receipt.kind}, not a toolkit result"
             return None, None, [
                 f"{label} cites {table.receipt}, {what}: a table a tool computed comes from a "
                 "toolkit result or the data file it wrote. Cite that receipt, or build the table "
                 "from columns and rows."
+            ]
+        if receipt is not None and role_at(receipt.returns, STDOUT if receipt.kind == "result" else PRODUCTS) == LOG:
+            # A number quoted from a text the tool declares a log is refused (user ruling 1,
+            # 2026-11-28); a table of that text is the same numbers at once.
+            tool = receipt.produced_by.rsplit(".", 1)[-1]
+            return None, None, [
+                f"{label} cites {table.receipt}, the log of {tool}, which describes the run: build "
+                "the table from columns and rows citing the values the tool returned, "
+                "{{handle#/key}}, or name the table in a tool_request brief so a tool writes it."
             ]
         text, changed = (
             lookup.text_with_note(table.receipt)
@@ -287,7 +345,9 @@ def _table(table: ReviewerTable, number: int, ctx: _Context, problems: list[str]
             more = latex_escape(f"{len(data) - MAX_TABLE_ROWS} further rows are in {table.receipt}.")
             note = f"{note} {more}".strip()
             data = data[:MAX_TABLE_ROWS]
-        source = f"{caption} (from \\protect\\hyperlink{{{_anchor(table.receipt)}}}{{[{latex_escape(table.receipt)}]}})"
+        link = f"\\protect\\hyperlink{{{_anchor(table.receipt)}}}{{[{latex_escape(table.receipt)}]}}"
+        boxed = receipt_box(ctx.lookup, ctx.lookup.get(table.receipt))  # its box, as a value's (main's call D2)
+        source = f"{caption} (from {_box(boxed.box if boxed else None, link)})"
         return _longtable(
             source, number,
             [latex_escape(h) for h in header],
@@ -304,6 +364,8 @@ def _table(table: ReviewerTable, number: int, ctx: _Context, problems: list[str]
 def _figure(receipt: Receipt, relpath: str, number: int, ctx: _Context) -> str:
     caption = latex_escape(receipt.caption or receipt.handle)
     link = f"\\protect\\hyperlink{{{_anchor(receipt.handle)}}}{{[{latex_escape(receipt.handle)}]}}"
+    boxed = receipt_box(ctx.lookup, receipt)  # its box, as a value's (main's call D2)
+    link = _box(boxed.box if boxed else None, link)
     return (
         "\\begin{figure}[htbp]\n\\centering\n"
         f"\\includegraphics[width=\\linewidth,height=0.45\\textheight,keepaspectratio]{{{relpath}}}\n"
@@ -392,6 +454,17 @@ def _verify_list(attributions: list[PaperAttribution], ctx: "_Context") -> str:
     )
 
 
+def _letter(box: Box) -> str:
+    """A box's letter as LaTeX: small, sans serif, before the value."""
+    return f"\\begingroup\\scriptsize\\sffamily {BOX_LETTER[box]}\\endgroup\\,"
+
+
+def _legend() -> str:
+    """The boxes in words, under the title: each box's macro and what it means."""
+    items = "; ".join(f"{_box(box, box.value)} {latex_escape(meaning)}" for box, meaning in BOX_MEANING.items())
+    return f"\\noindent{{\\small Values: {items}. A number in the prose outside a box is the writer's own text.}}"
+
+
 def _preamble(title: str, run_id: str) -> str:
     return (
         "\\documentclass[11pt]{article}\n"
@@ -404,7 +477,21 @@ def _preamble(title: str, run_id: str) -> str:
         "\\usepackage{graphicx}\n"
         "\\usepackage{longtable}\n"
         "\\usepackage{booktabs}\n"
-        "\\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}\n"
+        "\\usepackage{xcolor}\n"
+        + "".join(f"\\definecolor{{{name}}}{{HTML}}{{{rgb}}}\n" for name, rgb in BOX_LATEX.values())
+        # One macro per box: the value framed in its colour on a tint of it (robust, so it may sit in
+        # a title or a heading).
+        # Two macros per box, each led by the box's letter: a value framed in its colour on a tint of
+        # it, a quote as coloured text that breaks across lines (robust, so either may sit in a
+        # title or a heading).
+        + "".join(f"\\DeclareRobustCommand{{\\{name}}}[1]{{\\begingroup\\setlength{{\\fboxsep}}{{1pt}}"
+                  f"\\fcolorbox{{{name}}}{{{name}!12}}{{\\strut{_letter(box)}#1}}\\endgroup}}\n"
+                  f"\\DeclareRobustCommand{{\\{name}Quote}}[1]{{\\textcolor{{{name}}}{{{_letter(box)}#1}}}}\n"
+                  for box, (name, _) in BOX_LATEX.items())
+        + "\\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}\n"
+        # A box in a heading reaches the PDF's bookmarks as its text.
+        + "\\pdfstringdefDisableCommands{"
+        + "".join(f"\\def\\{name}#1{{#1}}\\def\\{name}Quote#1{{#1}}" for name, _ in BOX_LATEX.values()) + "}\n"
         f"\\title{{{title}}}\n"
         f"\\author{{auto\\_research run \\texttt{{{latex_escape(run_id)}}}}}\n"
         "\\date{}\n"
@@ -471,6 +558,7 @@ def render_report(
     body: list[str] = [
         _preamble(_inline(report.title, ctx) if report.title.strip() else "Research report", run_id),
         "\\begin{document}\n\\maketitle",
+        _legend(),
     ]
     if report.abstract.strip():
         body.append(f"\\begin{{abstract}}\n{_block(report.abstract, ctx)}\n\\end{{abstract}}")
@@ -492,6 +580,8 @@ def render_report(
     body.append(_appendix(ctx.cited, lookup))
     body.append(_verify_list(report_attributions(report, lookup, own_source=own_source), ctx))
     body.append("\\end{document}\n")
+    if ctx.problems:
+        return RenderResult(tex_path=None, problems=list(dict.fromkeys(ctx.problems)))
 
     report_dir.mkdir(parents=True, exist_ok=True)
     tex_path = report_dir / TEX_NAME

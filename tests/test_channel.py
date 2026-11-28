@@ -139,6 +139,26 @@ def test_a_text_to_a_live_seat_lands_in_its_inbox_and_returns_at_once():
     assert "[Message from analyst_lead] which band?" in entry.render()
 
 
+def test_a_written_box_delimiter_reaches_the_receiver_as_a_bracket_and_a_reports_box_as_drawn():
+    """Value boxes (main's call F2, 2026-11-28): only the runtime draws ⟦ ⟧. A seat's text holding them
+    is delivered, not refused, each printed as a bracket; a child's report carries the boxes the
+    runtime drew (``agents.roles._for_reader``) and keeps them."""
+    control = RunControl()
+    router = SeatRouter(control)
+    router.register("analyst_lead", SimpleNamespace())
+    router.register("analyst_worker_0", SimpleNamespace(has_kept_turn=lambda: True))
+    control.set_live("analyst_worker_0", True)
+    text, is_error = _run(router.send("analyst_lead", "analyst_worker_0", "kT was ⟦evidence 1.23 a:r1#/kT⟧?"))
+    assert not is_error
+    control.add_steer("analyst_worker_0", "⟦choice 2 h#/$args/x⟧ please")
+    control.add_steer("analyst_worker_0", "kT ⟦evidence 1.23 a:r1#/kT⟧", sender="analyst_worker_1", kind="report")
+    message, steer, report = control.drain_inbox("analyst_worker_0")
+    assert "[Message from analyst_lead] kT was [evidence 1.23 a:r1#/kT]?" in message.render()
+    assert "[Human steer] [choice 2 h#/$args/x] please" in steer.render()
+    assert "[Report from analyst_worker_1] kT ⟦evidence 1.23 a:r1#/kT⟧" in report.render()
+    assert message.text == "kT was ⟦evidence 1.23 a:r1#/kT⟧?"  # the record keeps what was written
+
+
 def test_a_text_to_a_seat_that_has_not_started_waits_in_its_inbox():
     control = RunControl()
     router = SeatRouter(control)

@@ -19,6 +19,7 @@ from auto_research.provenance.syntax import (
 )
 from auto_research.schemas import AnalystReport
 from auto_research.schemas.artifacts import HANDLE_PATTERN
+from tests.fixtures.store_records import store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.test_report_jobs import _lead
 
@@ -76,11 +77,14 @@ def test_a_value_reference_inside_a_quote_is_read_as_itself_and_a_bracket_spanni
     assert [d.code for d in parse("[{{a:r1#/k}}]").diagnostics] == []  # a citation in brackets is one
 
 
-def test_the_reserved_delimiters_are_a_lexical_error_with_line_and_column_wherever_written():
-    text = 'PD ⟦evidence 2.72 a:r1#/k⟧\n{{a:r1 "⟦"}}'
-    assert _codes(text) == [("reserved", 1, 4), ("reserved", 1, 26), ("open", 2, 1), ("reserved", 2, 9),
-                            ("close", 2, 11)]
-    assert not parse(text).cites  # a quote holding one is no citation
+def test_the_reserved_delimiters_are_a_lexical_error_with_line_and_column_outside_a_quote():
+    text = 'PD ⟦evidence 2.72 a:r1#/k⟧\n{{a:r1 "⟦x⟧"}} {{a:r1#/⟦}} {{lib:p1 "v" Table ⟦2⟧}}'
+    assert _codes(text) == [("reserved", 1, 4), ("reserved", 1, 26), ("open", 2, 16), ("reserved", 2, 24),
+                            ("close", 2, 25), ("open", 2, 28), ("reserved", 2, 47), ("reserved", 2, 49),
+                            ("close", 2, 50)]
+    # A quote's span is the quoted text's own (main's call F5): it may hold them, and is matched
+    # against its receipt; a pointer or a locator may not.
+    assert [(c.handle, c.quote) for c in parse(text).cites] == [("a:r1", "⟦x⟧")]
 
 
 def test_a_report_holding_a_reserved_delimiter_is_refused_at_turn_end_with_its_place(tmp_path):
@@ -93,32 +97,48 @@ def test_a_report_holding_a_reserved_delimiter_is_refused_at_turn_end_with_its_p
     written = asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": content}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error
-    expected = ("result · resolve:\n  - summary, line 2:14: ⟦ is drawn by the runtime; write {{handle#/pointer}}.\n"
+    expected = ("result · parse:\n  - summary, line 2:14: ⟦ is drawn by the runtime; write {{handle#/pointer}}.\n"
                 f"  - summary, line 2:{second.index('⟧') + 1}: ⟧ is drawn by the runtime; write {{{{handle#/pointer}}}}.")
     assert expected in refused.text
     assert expected in written.text  # the write already names what turn_end will refuse
 
 
-def test_every_reserved_delimiter_is_named_up_to_the_listing_cap(tmp_path):
-    lookup = ScopedLookup(ReceiptStore(tmp_path / "r"), own_source="analyst_worker_0")
-    result = check_bindings("⟦" * 10, lookup, label="finding 1")
-    assert len(result.by_job("resolve")) == 9
-    assert result.by_job("resolve")[:2] == [
-        "finding 1, line 1:1: ⟦ is drawn by the runtime; write {{handle#/pointer}}.",
-        "finding 1, line 1:2: ⟦ is drawn by the runtime; write {{handle#/pointer}}."]
-    assert result.by_job("resolve")[-1] == ("finding 1: and 2 more ⟦ or ⟧; write each value as "
-                                            "{{handle#/pointer}}.")
+def test_every_reserved_delimiter_is_named_up_to_the_listing_cap():
+    from auto_research.agents.react import report_written
+
+    problems = report_written(None, AnalystReport(summary="s", findings=["ok", "⟦" * 10]))
+    assert len(problems) == 9
+    assert problems[:2] == [
+        "findings 2, line 1:1: ⟦ is drawn by the runtime; write {{handle#/pointer}}.",
+        "findings 2, line 1:2: ⟦ is drawn by the runtime; write {{handle#/pointer}}."]
+    assert problems[-1] == "findings 2: and 2 more ⟦ or ⟧; write each value as {{handle#/pointer}}."
 
 
 def test_a_reader_sees_a_written_delimiter_as_a_bracket_so_only_the_runtime_draws_one(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     fit = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
-                     toolkit_commit=RECORDED_COMMIT, data='{"kT": 1.2345}')
+                     toolkit_commit=RECORDED_COMMIT, data='{"kT": 1.2345}', inputs=[store_read()])
     report = AnalystReport(summary=f"kT {{{{{fit.handle}#/kT}}}} ⟦evidence 9 x⟧", findings=["plain ⟦x⟧"])
     shown = _for_reader(report, store)
-    assert shown["summary"] == f"kT 1.23 [{fit.handle}#/kT] [evidence 9 x]"
+    assert shown["summary"] == f"kT ⟦evidence 1.23 {fit.handle}#/kT⟧ [evidence 9 x]"
     assert shown["findings"] == ["plain [x]"]  # no citation in it, still printed by the view
     assert render_values("no markup here", store) == "no markup here"
+
+
+def test_a_quote_may_hold_the_delimiters_its_receipt_prints_and_a_reader_sees_brackets(tmp_path):
+    """Main's call F5 (2026-11-28): inside a quote's span ⟦ ⟧ are the quoted text's own; the span must
+    match its receipt, and every view prints it escaped."""
+    store = ReceiptStore(tmp_path / "receipts")
+    printed = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.demo_utils.fit",
+                         toolkit_commit=RECORDED_COMMIT, data="mask ⟦3:7⟧ applied", inputs=[store_read()])
+    text = f'The fit used {{{{{printed.handle} "mask ⟦3:7⟧ applied"}}}}.'
+    assert check_bindings(text, store).problems == []
+    assert check_bindings(f'The fit used {{{{{printed.handle} "mask ⟦3:8⟧ applied"}}}}.', store).problems
+    assert render_values(text, store) == f'The fit used ⟦evidence "mask [3:7] applied" {printed.handle}⟧.'
+    # A quote its receipt does not hold gets no box, wherever it is read (a brief's citation is checked
+    # for its handle only; review F1): it reads as written, escaped.
+    wrong = f'The fit used {{{{{printed.handle} "mask ⟦3:8⟧ applied"}}}}.'
+    assert render_values(wrong, store) == f'The fit used {{{{{printed.handle} "mask [3:8] applied"}}}}.'
 
 
 def test_a_view_prints_from_the_tree_escaping_its_text_and_stopping_at_its_range():
@@ -139,8 +159,22 @@ def test_a_brief_holding_a_reserved_delimiter_is_refused_at_turn_end(tmp_path):
                                                      "content": "# what_to_probe\nRefit: kT was ⟦evidence 1.23⟧.\n"}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error
-    assert ("brief what_to_probe · resolve:\n  - what_to_probe, line 1:15: ⟦ is drawn by the runtime; "
+    assert ("brief what_to_probe · parse:\n  - what_to_probe, line 1:15: ⟦ is drawn by the runtime; "
             "write {{handle#/pointer}}.") in refused.text
+
+
+def test_the_co_leads_verdict_holding_a_reserved_delimiter_is_refused_by_its_parse_job():
+    """Every report class's parse job refuses a written ⟦ ⟧, the co-lead's verdict included (main's
+    call on the row 0 review, 2026-11-28), naming its field and line:col."""
+    from auto_research.agents.roles import VerdictDraft, verdict_problems
+
+    clean = VerdictDraft(approved=False, issues=["the test pins no value"], rationale="Reads 2 of 3 rows.")
+    assert verdict_problems(clean) == []
+    boxed = VerdictDraft(approved=False, issues=["the value ⟦evidence 2.72 a:r1#/k⟧ is unchecked"],
+                         rationale="See the issue.")
+    assert verdict_problems(boxed) == [
+        "issues 1, line 1:11: ⟦ is drawn by the runtime; write {{handle#/pointer}}.",
+        "issues 1, line 1:33: ⟧ is drawn by the runtime; write {{handle#/pointer}}."]
 
 
 def test_a_job_brief_holding_a_reserved_delimiter_is_refused_at_the_ask(tmp_path):
@@ -152,5 +186,5 @@ def test_a_job_brief_holding_a_reserved_delimiter_is_refused_at_the_ask(tmp_path
                               JOB.replace("What band ratio", "What ⟦evidence⟧ band ratio"))
 
     refused = _run(go())
-    assert refused.is_error and "job · resolve:" in refused.text
+    assert refused.is_error and "job · parse:" in refused.text
     assert "question, line 1:6: ⟦ is drawn by the runtime" in refused.text

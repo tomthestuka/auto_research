@@ -577,21 +577,8 @@ def test_a_repl_receipt_stamps_the_booted_state_only_when_its_lock_exists(tmp_pa
     assert _sandbox_env_fingerprint(unlocked) is None
 
 
-def test_an_exponent_written_in_digits_is_not_a_hex_identifier(tmp_path):
-    from auto_research.provenance import ReceiptStore, check_bindings
-
-    store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, data="PD 4.0")
-    problems = check_bindings(f"N is 602214076000e12 {{{{{r.handle}}}}}", store).problems
-    assert problems, "an all-digit exponent number was waved through as an identifier"
 
 
-def test_a_restated_fingerprint_is_exempt_whatever_its_digits(tmp_path):
-    from auto_research.provenance import ReceiptStore, check_bindings
-
-    store = ReceiptStore(tmp_path / "receipts")
-    r = store.mint(source="w0", kind="result", produced_by="research_toolkit.x_utils.t", toolkit_commit=RECORDED_COMMIT, data="PD 4.0")
-    assert check_bindings(f'{{{{{r.handle} "PD 4.0"}}}} (env:1234e5678901)', store).problems == []
 
 
 def test_a_caption_cannot_forge_a_header_line(tmp_path):

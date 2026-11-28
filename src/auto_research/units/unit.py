@@ -1360,9 +1360,12 @@ class Unit(AgentRole):
         source, report and validator inputs the unit's report kind takes (:meth:`_brief_turn`), so
         its prompt, tools and report are its definition's, its report's jobs its class's. Returns the filed report;
         raises when the turn ends without an accepted ``turn_end`` (nothing is composed for it)."""
+        from auto_research.provenance.bindings import escape_reserved
+
         task_receipt = self.mint_brief(brief)
         payload: dict[str, Any] = {
-            "brief": brief,
+            # A ⟦ ⟧ the parent wrote prints as a bracket: only the runtime draws a box (review F2, row 5).
+            "brief": escape_reserved(brief),
             "brief_receipt": task_receipt,
             "from": sender,
             "your_turn": (

@@ -100,12 +100,7 @@ class ReviewerRender:
     html: HtmlResult | None = None
     attempts: int = 0
 
-    def __call__(
-        self, report: ReviewerReport, lookup: ReceiptLookup, scope: Sequence[str] = (),
-        numbers: Mapping[str, list] | None = None,
-    ) -> list[str]:
-        """``numbers``: the validator's own per-number answer (``check_report_fields(...,
-        sources=True).numbers``), computed here over ``scope`` when not given."""
+    def __call__(self, report: ReviewerReport, lookup: ReceiptLookup) -> list[str]:
         if not {"tex", "html"} & set(self.formats):
             return []
         self.attempts += 1
@@ -125,15 +120,10 @@ class ReviewerRender:
                 self.compile = CompileResult(pdf_path=None, errors=[f"the LaTeX renderer raised {type(exc).__name__}: {exc}"])
         if "html" in self.formats:
             try:
-                if numbers is None:
-                    numbers = check_report_fields(
-                        reviewer_claims(report), lookup, own_source=_own_source(lookup), itemised=(),
-                        scope=scope, sources=True,
-                    ).numbers
                 # Written only when no format has a problem this attempt: a page is never left for
                 # a report the turn has not accepted.
                 self.html = render_html(report, lookup, self.report_dir, run_id=self.run_id,
-                                        numbers=numbers, ledger=self.ledger, own_source=_own_source(lookup),
+                                        ledger=self.ledger, own_source=_own_source(lookup),
                                         write=not problems)
                 problems.extend(self.html.problems)
             except Exception as exc:  # noqa: BLE001 — a renderer fault is recorded, never the model's
@@ -197,14 +187,10 @@ def reviewer_rules(turn: Any, report: ReviewerReport) -> list[str]:
 def reviewer_render(turn: Any, report: ReviewerReport) -> list[str]:
     """Job ``render`` of the reviewer's report: a report to the human is rendered and compiled (its
     run's formats, ``ReviewerRender``), once every other job of the turn is clean."""
-    from auto_research.agents.react import report_citations
-
     render = turn.render
     if report.assign_to != "human" or render is None:
         return []
-    # The page's numbers from the turn's own citation pass (memoised, run with sources for a page).
-    numbers = report_citations(turn, report).numbers if "html" in render.formats else None
-    return render(report, turn.lookup, reviewer_scope(turn.lookup), numbers)
+    return render(report, turn.lookup)
 
 
 def reviewer_turn_problems(
@@ -231,9 +217,7 @@ def reviewer_turn_problems(
 
     holder = SimpleNamespace(
         written_report=report, briefs=dict(briefs or {}),
-        provenance_check=lambda r, sources=False: check_report_fields(
-            reviewer_claims(r), lookup, own_source=_own_source(lookup), itemised=(), scope=scope,
-            sources=sources),
+        provenance_check=lambda r: check_report_fields(reviewer_claims(r), lookup, own_source=_own_source(lookup)),
     )
     turn = UnitTurn(report=holder, lookup=lookup, budgets=budgets, render=render)
     return [p.text for p in run([(RESULT, report, class_jobs("reviewer_report"))], "turn_end", turn)]

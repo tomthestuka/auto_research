@@ -1,7 +1,9 @@
 """Render the reviewer's accepted report as one self-contained HTML page with provenance popovers.
 
-Beside the ``.tex`` when ``report_formats`` lists ``html``. Every number in the prose opens (tap, or
-hover with a mouse) the chain that produced it, drawn as a two-column z-chain, data | tool:
+Beside the ``.tex`` when ``report_formats`` lists ``html``. Every value and quote the prose cites is
+drawn in its box (``provenance.boxes.box_of``: evidence, choice, fixed, paper; a number written
+outside a citation is text) and opens (tap, or hover with a mouse) what its box means, then the
+chain that produced it, drawn as a two-column z-chain, data | tool:
 
     <input data> ─► <toolkit root>/<package>.<function>  (commit, environment, arguments)
     <output data> ◄─(environment)─┘ ─► <next tool> … ─► the receipt holding the number
@@ -11,10 +13,11 @@ toolkit root, the commit, the environment, the exact arguments (rebuilt from the
 proven by the receipt's hash), the inputs with their hashes — and a "copy reproduce code" button
 per tool. The runtime re-runs nothing (user ruling 2026-10-16: replay is the human's).
 
-Text from the model, a tool or a receipt reaches the page only through :func:`html.escape`; the
-page loads nothing external and carries one script of its own. :func:`check_page` parses the
-written file back and refuses anything else (``on*`` attributes, external sources, a second
-script, an unresolved popover, copy code whose arguments do not parse).
+Text from the model, a tool or a receipt reaches the page only through :func:`html.escape`, so no
+written text can draw a box; the page loads nothing external and carries one script of its own.
+:func:`check_page` parses the written file back and refuses anything else (``on*`` attributes,
+external sources, a second script, an unresolved popover, copy code whose arguments do not parse,
+a box other than one the renderer draws).
 """
 
 from __future__ import annotations
@@ -32,17 +35,19 @@ from pathlib import Path
 from auto_research.provenance import ReceiptLookup
 from auto_research.provenance.bindings import (
     ATTRIBUTION_KINDS,
-    NumberSource,
     bind_cite,
     _Resolved,
     display_value,
     referenced_value,
 )
+from auto_research.provenance.boxes import Box, Boxed, box_of
 from auto_research.provenance.syntax import parse, print_text
 from auto_research.provenance.calls import LedgerCall, calls_by_receipt, ledger_calls
-from auto_research.provenance.store import NOT_EVIDENCE_NAMES, is_evidence
+from auto_research.provenance.store import NOT_EVIDENCE_NAMES
 from auto_research.report.figures import stage_figure_receipts
-from auto_research.report.render import MAX_TABLE_ROWS, parse_delimited, report_attributions
+from auto_research.report.render import (
+    BOX_LETTER, BOX_MEANING, MAX_TABLE_ROWS, receipt_box, report_attributions,
+)
 from auto_research.schemas.artifacts import InputFile, Receipt
 from auto_research.schemas.review import ReviewerReport
 from auto_research.toolkit_contract import is_toolkit_producer
@@ -465,15 +470,20 @@ def _reference_body(receipt: Receipt) -> str:
 
 # -- prose ----------------------------------------------------------------------------------------
 
-#: Containers whose text is the reviewer's prose: every number in them must sit in a button.
-_PROSE = 'data-prose="1"'
+#: The legend under the title: each box, then what a number outside a box is.
+_LEGEND = ('<p class="legend">' + " · ".join(
+    f'<span class="tag box-{box.value}">{box.value}</span> {escape(meaning)}' for box, meaning in BOX_MEANING.items())
+    + ". A number in the prose outside a box is the writer's own text.</p>")
+
+
+def _box_tag(box: Box) -> str:
+    return f'<span class="tag box-{box.value}">{box.value.capitalize()}</span>'
 
 
 @dataclass
 class _Prose:
     lookup: ReceiptLookup
     own_source: str
-    numbers: Mapping[str, list[NumberSource]]
     chains: _Chains
     problems: list[str] = field(default_factory=list)
     cited: list[str] = field(default_factory=list)
@@ -485,13 +495,24 @@ class _Prose:
             self.cited.append(handle)
 
     def segments(self, text: str, label: str) -> list[tuple[int, int, str]]:
-        """The buttons in one field, as ``(start, end, html)`` over the exact text the grounding
-        check scanned (``numbers`` is keyed by it)."""
+        """The citations in one field, as ``(start, end, html)`` over the parsed text: a whole
+        receipt as its handle, every value and quote in the box ``provenance.boxes.box_of`` decides
+        from its receipt (a number written outside a citation stays text, never a box)."""
         segments: list[tuple[int, int, str]] = []
         bindings = [bind_cite(cite, self.own_source) for cite in parse(text).cites]
         for binding in bindings:
             self.note(binding.handle)
             pid = self.chains.want(binding.handle)
+            if binding.pointer is None and binding.quote is None:
+                segments.append((binding.start, binding.end, (
+                    f'<button type="button" class="cite" popovertarget="{pid}" popovertargetaction="show">'
+                    f"[{escape(binding.handle)}]</button>")))
+                continue
+            boxed = box_of(self.lookup, binding)
+            if boxed.refusal:  # the citation checks refuse it first (a quote of a declared log)
+                self.problems.append(f"{label}: {boxed.refusal}")
+                continue
+            value: object = None
             if binding.pointer is not None:
                 try:
                     if self._values is None:
@@ -500,62 +521,96 @@ class _Prose:
                 except Exception as exc:  # noqa: BLE001 — the turn_end check refuses these first
                     self.problems.append(f"{label}: {{{{{binding.handle}#{binding.pointer}}}}} cannot be read ({exc}).")
                     continue
-                shown = display_value(value)
-                html = (f'<button type="button" class="num" popovertarget="{self._value_pop(binding, value, shown, pid)}" '
-                        f'popovertargetaction="show">{_number_html(shown, value)}</button>')
-            elif binding.quote is None:
-                html = (f'<button type="button" class="cite" popovertarget="{pid}" popovertargetaction="show">'
-                        f"[{escape(binding.handle)}]</button>")
+                plain = display_value(value)
+                shown = _number_html(plain, value)
             else:
-                html = (f'<button type="button" class="num" popovertarget="{pid}" popovertargetaction="show">'
-                        f"{escape(binding.quote)}</button>")
-                receipt = self.lookup.get(binding.handle)
-                if binding.locator and receipt is not None and receipt.kind in ATTRIBUTION_KINDS:
-                    # Where in the paper: masked by the grounding check with its binding (a locator
-                    # on any other quote is not shown, as in the .tex).
-                    html += f' <span class="muted" data-loc="1">({escape(binding.locator)})</span>'
+                plain = binding.quote or ""
+                shown = escape(plain)
+            pop = self._value_pop(binding, boxed, value, shown, pid)
+            if boxed.box is None:  # no box: the value shows as it reads, never coloured as one
+                html = (f'<button type="button" class="num" popovertarget="{pop}" popovertargetaction="show">'
+                        f"{shown}</button>")
+            else:
+                box = boxed.box.value
+                html = (f'<button type="button" class="num box box-{box}" data-box="{box}" '
+                        f'aria-label="{escape(box)}: {escape(plain)}" popovertarget="{pop}" '
+                        f'popovertargetaction="show">{shown}</button>')
+            receipt = self.lookup.get(binding.handle)
+            if binding.quote is not None and binding.locator and receipt is not None and receipt.kind in ATTRIBUTION_KINDS:
+                # Where in the paper (a locator on any other quote is not shown, as in the .tex).
+                html += f' <span class="muted" data-loc="1">({escape(binding.locator)})</span>'
             segments.append((binding.start, binding.end, html))
-        for number in self.numbers.get(text, []):
-            # Every number is its own citation (2026-11-03): one the check left unbound is a
-            # renderer-side refusal, never a button that would present it as sourced.
-            self.problems.append(
-                f'{label}: "{number.value}" is typed outside a citation. Write it as its own '
-                'citation, {{handle#/key}} or {{handle "exact text"}}.'
-            )
         return sorted(segments)
 
-    def _value_pop(self, binding, value: object, shown: str, chain: str) -> str:
-        """A referenced value's popover, value first: the full value, the field and the result it
-        is read from, and a button to the chain that produced that result."""
+    def _value_pop(self, binding, boxed: Boxed, value: object, shown: str, chain: str) -> str:
+        """A value's or quote's popover: the value, its box in words and why
+        (``provenance.boxes.box_of``: an evidence value's chain to the store object it reaches, a
+        choice's chooser and reason, a fixed value's default and commit, a paper value's place),
+        then where it is read and a button to the chain behind that receipt."""
+        from auto_research.provenance.refs import ARGS_POINTER, argument_source
+
         pid = f"val-{len(self.held) + 1}"
         receipt = self.lookup.get(binding.handle)
         tool = _tool_name(receipt)[0] if receipt is not None else binding.handle
-        full = repr(value) if isinstance(value, float) else json.dumps(value, ensure_ascii=False)
-        from auto_research.provenance.refs import ARGS_POINTER, argument_source
-
-        pointer = binding.pointer or ""
         cite = (f'<button type="button" class="cite" popovertarget="{chain}" popovertargetaction="show">'
                 f"[{escape(binding.handle)}]</button>")
-        if pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/"):
-            # A value the call was given, not one it returned (user ruling 4, 2026-11-23): it
-            # describes the call and grounds no result; who set it and why.
-            name = pointer[len(ARGS_POINTER) + 1:]
-            store = getattr(self.lookup, "store", self.lookup)
-            where = (f"<p>Given to call {cite}: argument <code>{escape(name)}</code> of the {escape(tool)} "
-                     f"call, {escape(argument_source(store, binding.handle, pointer))}. It describes the call; "
-                     "no result rests on it.</p>")
+        if boxed.box is None:
+            what = f"<p>No box: {escape(boxed.why.rstrip('.'))}.</p>"
         else:
-            where = (f"<p>Field <code>{escape(pointer)}</code> of what {escape(tool)} returned, "
-                     f"result {cite}, which shows how it was produced.</p>")
+            what = f"<p>{_box_tag(boxed.box)} {escape(BOX_MEANING[boxed.box])}: {escape(boxed.why.rstrip('.'))}.</p>"
+        pointer = binding.pointer
+        if pointer is None:
+            full = ""
+            if binding.locator and receipt is not None and receipt.kind in ATTRIBUTION_KINDS:
+                where = f"<p>Attributed to {cite}, at <code>{escape(binding.locator)}</code>.</p>"
+            else:
+                where = f"<p>Quoted from {cite}, which shows how it was produced.</p>"
+        else:
+            full = repr(value) if isinstance(value, float) else json.dumps(value, ensure_ascii=False)
+            full = f"<p>Full value <code>{escape(full)}</code></p>"
+            if pointer == ARGS_POINTER or pointer.startswith(ARGS_POINTER + "/"):
+                # A value the call was given, not one it returned (user ruling 4, 2026-11-23): it
+                # describes the call and grounds no result; who set it and why.
+                name = pointer[len(ARGS_POINTER) + 1:]
+                store = getattr(self.lookup, "store", self.lookup)
+                where = (f"<p>Given to call {cite}: argument <code>{escape(name)}</code> of the {escape(tool)} "
+                         f"call, {escape(argument_source(store, binding.handle, pointer))}. It describes the call; "
+                         "no result rests on it.</p>")
+            else:
+                where = (f"<p>Field <code>{escape(pointer)}</code> of what {escape(tool)} returned, "
+                         f"result {cite}, which shows how it was produced.</p>")
         self.held.append(
-            f'<div popover id="{pid}" class="chain-pop"><div class="pop-head"><strong>{_number_html(shown, value)}</strong>'
+            f'<div popover id="{pid}" class="chain-pop"><div class="pop-head"><strong>{shown}</strong>'
             f'<button type="button" class="close" popovertarget="{pid}" popovertargetaction="hide" '
-            f'aria-label="Close">×</button></div><p>Full value <code>{escape(full)}</code></p>{where}</div>'
+            f'aria-label="Close">×</button></div>{what}{full}{where}</div>'
         )
         return pid
 
+    def receipt_cite(self, handle: str, chain: str) -> str:
+        """The reference of a table or figure shown from its receipt, in the receipt's box (main's
+        call D2: ``render.receipt_box``), opening what the box means and then the chain; with no
+        box, a plain reference to the chain."""
+        receipt = self.lookup.get(handle)
+        boxed = receipt_box(self.lookup, receipt) if receipt is not None else None
+        if boxed is None:
+            return (f'<button type="button" class="cite" popovertarget="{chain}" popovertargetaction="show">'
+                    f"[{escape(handle)}]</button>")
+        pid = f"val-{len(self.held) + 1}"
+        box = boxed.box.value
+        self.held.append(
+            f'<div popover id="{pid}" class="chain-pop"><div class="pop-head"><strong>[{escape(handle)}]</strong>'
+            f'<button type="button" class="close" popovertarget="{pid}" popovertargetaction="hide" '
+            f'aria-label="Close">×</button></div><p>{_box_tag(boxed.box)} {escape(BOX_MEANING[boxed.box])}: '
+            f"{escape(boxed.why)}.</p><p>Shown from {escape(handle)}: "
+            f'<button type="button" class="cite" popovertarget="{chain}" popovertargetaction="show">'
+            f"how it was produced</button>.</p></div>")
+        return (f'<button type="button" class="cite box box-{box}" data-box="{box}" '
+                f'aria-label="{escape(box)}: {escape(handle)}" popovertarget="{pid}" '
+                f'popovertargetaction="show">[{escape(handle)}]</button>')
+
     def inline(self, text: str, label: str) -> str:
-        """One field → HTML: bindings and numbers become buttons; everything else is escaped.
+        """One field → HTML: citations become buttons (values and quotes in their boxes); everything
+        else, numbers included, is escaped text.
         Newlines are kept, so blocks can be split afterwards."""
         return _render_range(text, self.segments(text, label), 0, len(text))
 
@@ -624,16 +679,15 @@ def _table_html(table, number: int, prose: _Prose) -> tuple[str, list[str]]:
                        for row in data[:MAX_TABLE_ROWS])
         notes = "".join(f'<p class="muted">{escape(text)}</p>' for text in (
             note, f"{more} further rows are in {table.receipt}." if more > 0 else None) if text)
-        return (f'<figure class="table"><figcaption {_PROSE}>Table {number}. {caption} '
-                f'<button type="button" class="cite" popovertarget="{pid}" popovertargetaction="show">'
-                f'[{escape(table.receipt)}]</button></figcaption><div class="scroll"><table><thead><tr>'
+        return (f'<figure class="table"><figcaption>Table {number}. {caption} '
+                f'{prose.receipt_cite(table.receipt, pid)}</figcaption><div class="scroll"><table><thead><tr>'
                 + "".join(f"<th>{escape(h)}</th>" for h in header)
                 + f"</tr></thead><tbody>{body}</tbody></table></div>{notes}</figure>"), []
     head = prose.cells(table.columns, f"{label} columns", "th")
     body = "".join("<tr>" + prose.cells(row, f"{label} row {j}", "td") + "</tr>"
                    for j, row in enumerate(table.rows, 1))
-    return (f'<figure class="table"><figcaption {_PROSE}>Table {number}. {caption}</figcaption>'
-            f'<div class="scroll"><table {_PROSE}><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+    return (f'<figure class="table"><figcaption>Table {number}. {caption}</figcaption>'
+            f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
             "</div></figure>"), []
 
 
@@ -654,16 +708,14 @@ def render_html(
     report_dir: Path,
     *,
     run_id: str,
-    numbers: Mapping[str, list[NumberSource]],
     ledger: Path | None,
     own_source: str = "rev",
     write: bool = True,
 ) -> HtmlResult:
     """Write ``report_dir/report.html`` from a verified report.
 
-    ``numbers`` is the grounding check's own answer for every field (``check_report_fields(...,
-    sources=True).numbers``), so each number on the page points at a receipt the check accepted.
-    ``ledger`` is the run's ``monitor.jsonl``: the arguments each call ran with are rebuilt from it.
+    Every value and quote the report cites is drawn in its box (``provenance.boxes.box_of``); a
+    number written outside a citation is text. ``ledger`` is the run's ``monitor.jsonl``: the arguments each call ran with are rebuilt from it.
     Nothing is written while a model-fixable problem stands, nor with ``write=False`` (another
     format of the same attempt has one); a written page the check refuses is removed.
     """
@@ -674,20 +726,20 @@ def render_html(
         calls = []
         ledger_error = f"the run ledger could not be read ({exc}); arguments are not shown"
     chains = _Chains(lookup, calls)
-    prose = _Prose(lookup=lookup, own_source=own_source, numbers=numbers, chains=chains)
+    prose = _Prose(lookup=lookup, own_source=own_source, chains=chains)
     staged, problems = stage_figure_receipts(report.figures, lookup, report_dir) if write else ([], [])
 
     parts: list[str] = []
     title = prose.inline(report.title, "title").strip() if report.title.strip() else "Research report"
     if report.abstract.strip():
-        parts.append(f'<section class="abstract" {_PROSE}><h2>Abstract</h2>{prose.block(report.abstract, "abstract")}</section>')
+        parts.append(f'<section class="abstract"><h2>Abstract</h2>{prose.block(report.abstract, "abstract")}</section>')
     for i, section in enumerate(report.sections, 1):
-        parts.append(f"<section {_PROSE}><h2>{prose.inline(section.heading, f'section {i} heading').strip()}</h2>"
+        parts.append(f"<section><h2>{prose.inline(section.heading, f'section {i} heading').strip()}</h2>"
                      f"{prose.block(section.body, f'section {i}')}</section>")
     if report.key_findings:
         items = "".join(f"<li>{prose.inline(f, f'key_finding {k}').strip()}</li>"
                         for k, f in enumerate(report.key_findings, 1))
-        parts.append(f"<section {_PROSE}><h2>Key findings</h2><ul>{items}</ul></section>")
+        parts.append(f"<section><h2>Key findings</h2><ul>{items}</ul></section>")
     for number, (receipt, relpath) in enumerate(staged, 1):
         prose.note(receipt.handle)
         pid = chains.want(receipt.handle)
@@ -699,8 +751,7 @@ def render_html(
                  else f'<a href="{escape(relpath)}">open the figure ({escape(receipt.mime_type or "file")})</a>')
         parts.append(
             f"<figure>{shown}<figcaption>Figure {number}. {escape(receipt.caption or '')} "
-            f'<button type="button" class="cite" popovertarget="{pid}" popovertargetaction="show">'
-            f"[{escape(receipt.handle)}]</button></figcaption></figure>"
+            f"{prose.receipt_cite(receipt.handle, pid)}</figcaption></figure>"
         )
     for number, table in enumerate(report.tables, 1):
         html, found = _table_html(table, number, prose)
@@ -732,7 +783,7 @@ def render_html(
     popovers = "".join(chains.popover(h) for h in chains.wanted) + "".join(prose.held)
     page = _PAGE.format(
         title_text=escape(report.title or "Research report"), title=title, run_id=escape(run_id),
-        body="".join(parts), popovers=popovers, css=_CSS, js=_JS, prose=_PROSE,
+        body="".join(parts), popovers=popovers, css=_CSS, js=_JS, legend=_LEGEND,
     )
     report_dir.mkdir(parents=True, exist_ok=True)
     path = report_dir / HTML_NAME
@@ -780,9 +831,7 @@ class _PageScan(HTMLParser):
         self.handlers: list[str] = []
         self.forbidden: list[str] = []
         self.codes: list[tuple[str, str]] = []
-        self.loose: list[str] = []
-        self._stack: list[tuple[str, bool, bool]] = []  # (tag, opens prose, opens a no-scan region)
-        self._prose = self._skip = 0
+        self.boxes: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {k: v or "" for k, v in attrs}
@@ -802,27 +851,14 @@ class _PageScan(HTMLParser):
         self.handlers.extend(name for name in values if name.lower().startswith("on") or name.lower() == "style")
         if "data-code" in values:
             self.codes.append((values["data-code"], values.get("data-args", "")))
-        if tag in _VOID:
-            return
-        prose = values.get("data-prose") == "1"
-        skip = tag in ("button", "code", "pre", "script", "style") or "data-loc" in values
-        self._prose += prose
-        self._skip += skip
-        self._stack.append((tag, prose, skip))
-
-    def handle_endtag(self, tag: str) -> None:
-        while self._stack:
-            open_tag, prose, skip = self._stack.pop()
-            self._prose -= prose
-            self._skip -= skip
-            if open_tag == tag:
-                break
-
-    def handle_data(self, data: str) -> None:
-        if self._prose and not self._skip and data.strip():
-            from auto_research.provenance.bindings import _scanned_numbers
-
-            self.loose.extend(m.group() for m in _scanned_numbers(data, ()))
+        classes = values.get("class", "").split()
+        if "box" in classes or "data-box" in values:
+            # Only the renderer draws a box: a button naming one of the four boxes, its class and
+            # its data-box agreeing.
+            box = values.get("data-box", "")
+            if tag != "button" or box not in {b.value for b in Box} or "box" not in classes \
+                    or f"box-{box}" not in classes or any(c.startswith("box-") and c != f"box-{box}" for c in classes):
+                self.boxes.append(f"<{tag} class={values.get('class', '')!r} data-box={box!r}>")
 
 
 def check_page(path: Path) -> list[str]:
@@ -831,7 +867,7 @@ def check_page(path: Path) -> list[str]:
     Refused: a popover target that does not exist, a duplicate id, anything loaded from outside
     the report folder, a link with a scheme other than http(s), a forbidden tag, an inline handler
     or ``style`` attribute, other than exactly one script, a copy block whose arguments do not
-    parse back to the recorded JSON, and a number in the reviewer's prose outside a button.
+    parse back to the recorded JSON, and a box other than a button naming one of the four boxes.
     """
     scan = _PageScan()
     try:
@@ -877,24 +913,34 @@ def check_page(path: Path) -> list[str]:
         except (ValueError, SyntaxError) as exc:
             errors.append(f"report.html: a reproduce block's arguments do not parse ({exc})")
             break
-    if scan.loose:
-        errors.append(f"report.html: numbers in the prose outside a provenance button: {', '.join(scan.loose[:8])}")
+    if scan.boxes:
+        errors.append(f"report.html: a box the renderer never draws: {', '.join(scan.boxes[:4])}")
     return errors
 
 
 _CSS = """
-:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#d8d8dc;--accent:#0b57d0;--chip:#eef3fd;--pop:#fff;--grey:#8a8a8f;--here:#0a7d33}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#141416;--fg:#ececf0;--muted:#a0a0a8;--line:#3a3a40;--accent:#8ab4f8;--chip:#1f2a3d;--pop:#1c1c20;--grey:#7c7c84;--here:#5fd38a}}
-:root[data-theme="dark"]{--bg:#141416;--fg:#ececf0;--muted:#a0a0a8;--line:#3a3a40;--accent:#8ab4f8;--chip:#1f2a3d;--pop:#1c1c20;--grey:#7c7c84;--here:#5fd38a}
+:root{--bg:#fff;--fg:#1d1d1f;--muted:#6b6b70;--line:#d8d8dc;--accent:#0b57d0;--chip:#eef3fd;--pop:#fff;--grey:#8a8a8f;--here:#0a7d33;--box-evidence:#0a7d33;--box-evidence-bg:#e6f4ea;--box-choice:#0b57d0;--box-choice-bg:#e8f0fe;--box-fixed:#6b6b70;--box-fixed-bg:#f1f1f3;--box-paper:#9a5400;--box-paper-bg:#fef3e0}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#141416;--fg:#ececf0;--muted:#a0a0a8;--line:#3a3a40;--accent:#8ab4f8;--chip:#1f2a3d;--pop:#1c1c20;--grey:#7c7c84;--here:#5fd38a;--box-evidence:#5fd38a;--box-evidence-bg:#12301d;--box-choice:#8ab4f8;--box-choice-bg:#1f2a3d;--box-fixed:#a0a0a8;--box-fixed-bg:#26262b;--box-paper:#fbbc04;--box-paper-bg:#3a2c10}}
+:root[data-theme="dark"]{--bg:#141416;--fg:#ececf0;--muted:#a0a0a8;--line:#3a3a40;--accent:#8ab4f8;--chip:#1f2a3d;--pop:#1c1c20;--grey:#7c7c84;--here:#5fd38a;--box-evidence:#5fd38a;--box-evidence-bg:#12301d;--box-choice:#8ab4f8;--box-choice-bg:#1f2a3d;--box-fixed:#a0a0a8;--box-fixed-bg:#26262b;--box-paper:#fbbc04;--box-paper-bg:#3a2c10}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 Georgia,"DejaVu Serif",serif}
 main{max-width:46rem;margin:0 auto;padding:1.5rem 16px 4rem}
 h1{font-size:1.6rem;line-height:1.25}h2{font-size:1.2rem;margin-top:2rem}
 .muted{color:var(--muted);font-size:.9em}
 code,pre{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
-button.num,button.cite{font:inherit;color:var(--accent);background:var(--chip);border:0;border-radius:4px;padding:0 .2em;cursor:pointer}
+button.num,button.cite{font:inherit;color:var(--fg);background:none;border:0;border-radius:4px;padding:0 .2em;cursor:pointer;text-decoration:underline dotted}
+button.box{text-decoration:none}
 button.cite{font-size:.85em}
-button.num.scoped{background:none;text-decoration:underline dotted}
+.box-evidence{--b:var(--box-evidence);--bb:var(--box-evidence-bg);--bs:solid}
+.box-choice{--b:var(--box-choice);--bb:var(--box-choice-bg);--bs:dashed}
+.box-fixed{--b:var(--box-fixed);--bb:var(--box-fixed-bg);--bs:dotted}
+.box-paper{--b:var(--box-paper);--bb:var(--box-paper-bg);--bs:double}
+button.box,.tag{color:var(--b);background:var(--bb);border:1px var(--bs) var(--b);border-radius:4px}
+button.box-paper,.tag.box-paper{border-width:3px}
+.tag{padding:0 .25em;font-size:.85em;white-space:nowrap}
+button.box::before,.tag::before{font:600 .62em ui-monospace,Menlo,Consolas,monospace;margin-right:.25em;vertical-align:.12em}
+""" + "".join(f'.box-{box.value}::before{{content:"{letter}"}}\n' for box, letter in BOX_LETTER.items()) + """
+.legend{font-size:.85em;color:var(--muted)}
 figure{margin:1.5rem 0}img{max-width:100%;height:auto}
 .scroll{overflow-x:auto}table{border-collapse:collapse;font-size:.9em}td,th{border-bottom:1px solid var(--line);padding:.25rem .5rem;text-align:left}
 [popover].chain-pop{width:min(48rem,94vw);max-height:85vh;overflow:auto;background:var(--pop);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;font-size:14px}
@@ -948,6 +994,6 @@ _JS = """
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title_text}</title><style>{css}</style></head>
-<body><main><h1 {prose}>{title}</h1><p class="muted">auto_research run <code>{run_id}</code>. Tap a number (or hover it) to see the chain that produced it.</p>
-{body}</main>{popovers}<script>{js}</script></body></html>
+<body><main><h1>{title}</h1><p class="muted">auto_research run <code>{run_id}</code>. Tap a boxed value (or hover it) to see what its box means and the chain that produced it.</p>
+{legend}{body}</main>{popovers}<script>{js}</script></body></html>
 """

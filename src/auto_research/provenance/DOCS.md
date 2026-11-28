@@ -14,9 +14,9 @@ tool call / fetch / ask_human ──► ReceiptStore.mint ──► receipts.jso
                                          │ handle "<source>:<letter><n>"
 report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc[Text | Number | Cite] + diagnostics
                      │
-                     ├ check_bindings / check_report_fields (bind + check) ──► problems (turn_end refuses)
+                     ├ check_bindings / check_report_fields (bind + check each citation) ──► problems, each at line:col
                      ├ render_bindings (quote → text, cite → marker, value → display) for a page
-                     └ render_values ({{h#/k}} → "2.72 [h#/k]") for a model reading the report
+                     └ render_values ({{h#/k}} → "⟦evidence 2.72 h#/k⟧", box from boxes.box_of) for a model
                        (each view prints from the tree through syntax.print_text, escaping its text)
 ```
 
@@ -26,7 +26,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   source (`Text`, `Number`: `NUMBER_RE` outside every citation, `Cite`), every problem a
   `Diagnostic` (`code`, `severity`, `range` with line:col, `message`, `fix`) found in one pass. The
   top level reads every character; what a writer may not leave is a token class the checks refuse:
-  `⟦`/`⟧` (`RESERVED`, the delimiters only the runtime draws), a `}}` closing nothing, a `{{` that
+  `⟦`/`⟧` (`RESERVED`, the delimiters only the runtime draws; inside a quote's span they are the quoted
+  text's own, grammar version 2, main's call F5), a `}}` closing nothing, a `{{` that
   opens no valid citation (the parser's syntax error, naming the forms it expected; reading resumes
   right after it), and a bracketed handle outside every citation (the grammar's second start rule,
   `outside`, read over the text with each citation replaced by spaces). A value reference written
@@ -196,17 +197,11 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   caught; a link is, by `_product_problem`'s host resolve); inputs only the REPL mounts (an
   environment's prefix, the bytecode cache) are not hashed; `open_paper` hashes through the opener
   but `document_from_file` stats on the host.
-- **Every number is its own citation** (user ruling 2026-11-03, one citing syntax, replacing the
-  2026-09-24 *scoped grounding* under which a `[src:r12]` let any number its receipts held stand
-  beside it). Citations are `{{src:r12}}` (a whole receipt), `{{src:r12#/p}}` (a returned value;
-  `#/$args/<name>` a value the call was given), `{{src:r12 "…"}}` (a bounded substring of a text
-  receipt) and a paper's attribution with its place. A number outside one is refused; the receipts a
-  text cites, its scope and its support suggest the citation to write. A typed value a call was
-  given (an observation ID, a confidence level, a band edge; no exemption, user ruling 5 = b,
-  2026-11-23) is refused with its `{{h#/$args/<name>}}` citation, found in every receipt the unit
-  may cite (`ScopedLookup.handles()`: its own, the run's inputs, what received reports cite), the
-  text's own citations first; a number under `COPY_MIN_DIGITS` significant digits only in the
-  receipts the text already rests on (row RC4).
+- **One citing syntax** (user ruling 2026-11-03). Citations are `{{src:r12}}` (a whole receipt),
+  `{{src:r12#/p}}` (a returned value; `#/$args/<name>` a value the call was given), `{{src:r12 "…"}}`
+  (a bounded substring of a text receipt) and a paper's attribution with its place. Each is checked
+  on its own and drawn in its box for a reader; a number typed outside one is text (value boxes,
+  2026-11-28: the refusal of 2026-11-03 and its `$args` hints of row RC4 are retired).
 - **Normalisation** applies to both sides of a comparison and never to what is rendered: NFC (not
   NFKC, which turns `10²³` into `1023`); U+2212 before a digit → `-` (sign-preserving); whitespace
   collapses; paper/web additionally rejoin line-end hyphens, expand ligatures, and drop whitespace
@@ -250,9 +245,21 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   reaches no store object (review C7); an echo of a whole container passed by `$ref` takes the
   container's declared role, and reads a choice when none covers it; the arguments of a call
   minted before 2026-11-28 whose tool returned no keys were never stored, so its quotes stay evidence.
-- **Exemptions** (numbers that name things): Figure/Table/Eq. references, 4-digit years (covering
-  "et al. 2022"), astronomical source designations (`GRS 1915+105`). A markup caller passes
-  further `exempt_spans` (e.g. a math index).
+- **A typed number is text** (user ruling 2026-11-28, value boxes): a number outside a citation is
+  never checked and is shown as written, never in a box. What `check_bindings` holds is every
+  citation: it resolves, lies in the unit's citable scope, a quote is exact and comes from a text the
+  tool declares (`boxes.quote_refusal`: never its log, never the values it returned shown as text), a
+  paper's value carries its place, a receipt carrying any flag is cited for nothing (a whole cite of
+  it describes what happened). A returned value equal to an argument of its call is no echo to
+  refuse: its box says it is a choice (or fixed, when the manifest's default gave it). What a
+  listing's call was given (`{{h#/$args/…}}`) is citable, a choice (D2); a `$ref` to a listing is
+  refused with "pass the store record the listing names" (D3). Every problem names its line:col.
+  The reserved delimiters are refused by each report class's parse job (`agents.react.report_written`,
+  `agents.roles.verdict_written`, through `reserved_problems`), not here.
+- **Exemptions** (numbers that name things: Figure/Table/Eq. references, 4-digit years, source
+  designations, …, `bindings._EXEMPT_RES`) remain only for two readers outside the report checks:
+  the CI pipeline's returned-value check (`ungrounded_numbers`, `sandbox.returns`) and the compaction
+  record's note of numbers outside a citation (`typed_numbers`, `agents.compaction`).
 
 ## Interfaces / Contracts
 
@@ -260,8 +267,10 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   `text(handle)`, `verify(handle)`, `ancestors(handle)`, `receipts(source=, kind=)`.
   Implements `ReceiptLookup`. Thread-safe minting (one lock). `torn: list[TornLine]` — the torn
   last line its load cut off (empty otherwise; the resume takes and records it).
-- `check_bindings(prose, lookup, *, own_source, scope, exempt_spans, label) -> BindingResult`.
-- `check_report_fields(fields, lookup, *, own_source, itemised=("findings",)) -> BindingResult`.
+- `check_bindings(prose, lookup, *, own_source=None, label="this text") -> BindingResult` — every
+  citation's problems, each `"<label>, line L:C: …"`.
+- `check_report_fields(fields, lookup, *, own_source=None) -> BindingResult` — each list item
+  labelled on its own (`finding 2`), one lookup's answers shared.
 - `render_bindings(prose, *, own_source, quote, cite, value=None) -> str` — `value(binding)`
   renders a value reference (left as written without one).
 - `syntax.parse(source) -> Doc` (cached; immutable); `Doc(source, nodes, diagnostics)`, `.cites`,
@@ -273,15 +282,22 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   printer: each citation beginning in the range as `cite(c)` (`None`: as written), every other
   character through `escape`; `GRAMMAR_VERSION`, `GRAMMAR_PATH`, `RESERVED`, `NUMBER_RE`.
 - `bindings.bind_cite(cite, own_source) -> Binding` (`self:` resolved in a quote or a whole cite);
-  `bindings.reserved_problems(text | doc, label) -> list[str]` (each written `⟦`/`⟧` by line:col, the
-  one refusal the citation pass and a brief's check share);
-  `bindings.typed_numbers(doc, masked=()) -> list[Number]` (the numbers the grounding rule checks:
-  outside citations, `masked` and the exempt shapes); `Binding.pointer` (a value reference's JSON pointer, else `None`);
+  `bindings.reserved_problems(text | doc, label) -> list[str]` (each written `⟦`/`⟧` outside a quote's
+  span by line:col, up to `_MAX_LISTED`; the one refusal every report class's parse job runs);
+  `bindings.typed_numbers(doc, masked=()) -> list[Number]` (numbers outside citations, `masked` and the
+  exempt shapes; the compaction note's reader); `Binding.pointer` (a value reference's JSON pointer, else `None`);
+  `syntax.Doc.at(offset) -> Position` (a problem's line:col);
   `bindings.display_value(value) -> str` (an int whole, a float to `DISPLAY_DIGITS` significant
   digits, `e` notation outside 1e-3..1e6); `bindings.referenced_value(lookup, binding)`;
-  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the agent view's printer:
-  each reference followed by its value and source, `2.72 [h#/k]`, for a model (a number with no
-  source was typed); a `⟦`/`⟧` the writer typed prints as `[`/`]`; `DISPLAY_DIGITS = 3`, `COPY_MIN_DIGITS = 3`.
+  `bindings.render_values(prose, lookup, *, own_source=None) -> str` — the agent view's printer, from
+  the parser's tree: each citation with a value in its box (`bindings.boxed_citation(lookup, binding)
+  -> str | None`: `⟦evidence 2.72 h#/k⟧`, `⟦choice 0.9 h#/$args/cl⟧`, `⟦fixed 2 h#/$args/band/0⟧`, a
+  quote `⟦evidence "kT = 1.23" h⟧`, a paper's value `⟦paper "1.10 ± 0.08" lib:p4 Table 2⟧`; the value
+  from the receipt, a quote's span and the locator escaped; drawn only for a citation that stands, an
+  evidence box only once its chain reaches a store object); a whole cite, a citation with no box and
+  a typed number as written; a `⟦`/`⟧` the writer typed prints as `[`/`]`
+  (`bindings.escape_reserved(text)`, which channel delivery uses too); `DISPLAY_DIGITS = 3`,
+  `COPY_MIN_DIGITS = 3`.
 - `boxes.box_of(lookup, citation) -> Boxed` (`lookup`: the run's store or a lookup over it, read
   through its `.store`; `citation`: anything with `handle`, `pointer`, `quote`, as
   `bindings.bind_cite` gives it, `self:` resolved); `boxes.Boxed(box, why, store_object=None,
@@ -292,7 +308,10 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   citation that does not read, no box and the reading's error); `store_object`
   the `StoreObject` an evidence value's chain reaches; `refusal` the text a check returns for a
   quote from a declared log or of the JSON shown for a tool that printed nothing (its box `None`;
-  it names the receipt and pointer form to cite instead). A flagged receipt's `box` is `None`. `boxes.role_at(returns, pointer) -> str | None` (the
+  it names the receipt and pointer form to cite instead). A flagged receipt's `box` is `None`.
+  `boxes.quote_refusal(lookup, citation) -> str | None` — that refusal alone, for a quote of a
+  toolkit result or product, without deciding a box or walking a chain (the citation check's
+  reader). `boxes.role_at(returns, pointer) -> str | None` (the
   recorded role at a JSON pointer, or of `$stdout`/`$products`; `{"": "navigation"}` covers
   everything). `boxes.store_end(lookup, handle) -> StoreObject | None` (the lineage walk).
   `boxes.STDOUT`, `boxes.PRODUCTS`, `boxes.LOG`.
@@ -390,13 +409,13 @@ report renderer.
 - `ReceiptStore.ancestors(handle) -> list[Receipt]` — transitive parents.
 - `normalise(text, kind) -> str`; `bounded_find(hay, needle) -> bool`.
 - `parse_bindings(prose, *, own_source) -> list[Binding]` — the tree's citations (`syntax.parse`), `self:` resolved to `own_source` in a quote or a whole cite.
-- `Binding(start, end, handle, quote)`; `BindingResult(problems, bindings, numbers, jobs)`, `.cited`,
+- `Binding(start, end, handle, quote)`; `BindingResult(problems, bindings, jobs)`, `.cited`,
   `.add(job, problem)`, `.by_job(job)` — each problem tagged with its report-validation job (row
   RC0, `guard.jobs`): `resolve` (the citation names something readable as written: a handle that is
   no receipt of the run, worded "which is not a receipt of this run", changed bytes, an unreadable
   reference, a quote not found, stray markup) or `evidence` (what it names may ground the claim:
   out of the citable scope, "which is not a receipt you can cite"; navigation; flagged; a paper's
-  locator; a bare or copied quote; the echo of an argument; a number outside a citation).
+  locator; a bare or copied quote; a quote from a declared log or of returned values shown as text).
   `is_args(pointer)` — a reference into a call's arguments.
 - `sha256_file(path)`.
 - `capture.parse_products(raw) -> (list[DeclaredProduct], notes)` — the one reading of a returned
@@ -406,27 +425,10 @@ report renderer.
   removed rule are gone).
 - `capture.call_started_ns()` — call start on `CLOCK_REALTIME_COARSE` so it compares with mtimes.
 - `store.checkable_text(raw)` — the decode rule behind `ReceiptStore.text`.
-- `bindings.number_sources(prose, usable, *, masked) -> list[NumberSource]` — every number the
-  grounding rule checks, with every usable receipt holding it (`NumberSource(start, end, value,
-  handles)`); `check_bindings(sources=True)` / `check_report_fields(sources=True)` fill
-  `BindingResult.numbers` keyed by text (what a report page shows as each number's source).
-- `bindings.ungrounded_numbers(prose, usable, *, masked)` — the number-grounding loop, used
-  by `check_bindings` and the gate.
-- `bindings._Resolved.arguments(handle) -> {"/$args/…": value}` (hint-only) — every number and
-  string inside an argument typed with its reason or passed by reference into a result, for a
-  toolkit result in the unit's scope (anything else is skipped before a read); the arguments' blob
-  read once, a reference to a file, to a call's own `$args` or into a result returned past
-  `_MAX_RETURNED_BYTES` skipped, an unreadable blob holding nothing. `_Resolved.given` (the echo
-  refusal's reading) is unchanged and separate. `bindings._given_as(resolved, token, handles,
-  neighbours)` — up to three `{{h#/$args/…}}` citations for a typed number: a number argument by
-  value (sign counts; `0.51` never `10.51`), a string argument only when it is the token whole
-  (`"01002901"`, never `1002` inside it), a list by its elements; every argument of a call holding
-  the value, the one whose list neighbour is a number typed within 4 characters (`2-8` and a band
-  `[2, 8]`) first; each confirmed by `refs.argument_value` and the citation's own check (usable,
-  unflagged, a toolkit result). Tried after a returned value's reference (`_copies`), before a
-  rounding or a quote. A number of `COPY_MIN_DIGITS`+ significant digits is looked for in the
-  unit's whole scope (`ScopedLookup.handles()`), a shorter one only in the receipts the text rests
-  on (its citations, scope and support): a hint narrows, it never makes a link (main, RC4 review).
+- `bindings.ungrounded_numbers(prose, usable, *, masked)` — the number-grounding loop the CI
+  pipeline's returned-value check uses (`sandbox.returns`).
+- `bindings._Resolved.listing(handle) -> Receipt | None` — a listing tool's receipt in the unit's
+  scope, for a `{{h#/$args/…}}` citation of it.
 - `refs.REF_KEY = "$ref"`; `refs.is_ref(value)` (exactly one key, a string); `refs.split_ref(text)
   -> (handle, pointer)` (no `#`: the whole value); `refs.refs_in(args) -> list[str]`.
 - `refs.passable(store, handle) -> bool` — a toolkit tool's result (kind `result`, evidence, not
@@ -621,3 +623,23 @@ Rulings in force:
   printed nothing is refused, and quote demotion reads only what the caller typed (C2/C5); every
   log quote refused (C3); a write ends the walk (C4); an echo of an argument the call was not given
   is fixed (C6); a folder input is a residual (C7).
+- 2026-11-28 — Value boxes row 5 (boxes in citation checks and model text; user rulings §6, main's
+  calls D2, D3, F2, F5): a typed number is text — the uncited-number refusal, its hints (`_given_as`,
+  `_rounded_from`, `_quotable`, `_Resolved.given`/`arguments`/`_dereferenced`, `ARGS_HINT_EVERY_KIND`)
+  and the number sources for the page (`NumberSource`, `number_sources`, `sources=`,
+  `BindingResult.numbers`, `scope`/`support`/`exempt_spans`/`itemised`) deleted; the echo refusal
+  removed (a returned value equal to an argument reads as a choice, or fixed when defaulted);
+  `check_bindings` refuses a quote from a declared log or of the returned values shown as text
+  (`boxes.quote_refusal`), accepts `{{h#/$args/…}}` on a listing call (D2), and names each problem's
+  line:col (`syntax.Doc.at`); `refs.resolve_one` answers a `$ref` to a listing with "pass the store
+  record the listing names" (D3); `render_values` prints each citation in its box
+  (`boxed_citation`, `escape_reserved`); grammar version 2: a quote's span may hold ⟦ ⟧ (F5); the
+  reserved-delimiter refusal moved to each report class's parse job. `_EXEMPT_RES`, `typed_numbers`,
+  `ungrounded_numbers` stay for the CI pipeline's returned-value check and the compaction note.
+- 2026-11-28 — Row 5 review (`tmp_review_value_boxes_5.md`): `boxed_citation` draws a box only for a
+  citation that stands (the same `check_bindings` over it, in the reader's scope), so a brief's misquote
+  reads as written (F1); its fallback catches read errors only (n5); `refs.brief_handle_problems` names
+  the line:col of the first unknown handle (n3); `ungrounded_numbers` keeps one table-driven test (n4).
+- 2026-11-28 — Row 6 review F5 (main's call): `boxed_citation` draws the evidence box only for a value
+  whose chain reaches a store object (`boxes.store_end`, as the lineage job requires); one that reaches
+  none reads as written.

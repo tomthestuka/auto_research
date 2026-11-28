@@ -135,7 +135,17 @@ class InboxEntry:
 
     def render(self) -> str:
         """The user turn the recipient reads: who sent it, the text, where an answer goes, and the
-        receipts the text names (any seat may open any receipt, so the list grants nothing)."""
+        receipts the text names (any seat may open any receipt, so the list grants nothing). A text
+        someone wrote (a message, a reply, a steer, a brief) prints each ⟦ or ⟧ as [ or ], so only the
+        runtime draws a value's box (main's call F2, 2026-11-28); a child's report and an answer
+        carry the boxes the runtime drew (``agents.roles._for_reader``)."""
+        if self.kind not in ("report", "answer", "notice"):
+            from auto_research.provenance.bindings import escape_reserved
+
+            return self._render(escape_reserved(self.text))
+        return self._render(self.text)
+
+    def _render(self, text: str) -> str:
         named = (
             "\n\nReceipts this text names (open each with view_receipt): " + ", ".join(self.handles)
             if self.handles else ""
@@ -147,10 +157,10 @@ class InboxEntry:
                 "above in this conversation. Read it there and act on it now."
             )
         if self.kind == "notice":
-            return f"[Notice] {self.text}{named}"
+            return f"[Notice] {text}{named}"
         if self.kind == "brief":
             return (
-                f"[Brief from {self.sender}] {self.text}\n\n(A brief prescribes and grounds no number; "
+                f"[Brief from {self.sender}] {text}\n\n(A brief prescribes and grounds no number; "
                 f"act on it with your own tools, and message(to=\"{self.sender}\") to ask about it.)"
             )
         if self.kind == "answer":
@@ -161,7 +171,7 @@ class InboxEntry:
                 if self.handles else ""
             )
             return (
-                f"[Answer from {self.sender} to your job {job}] {self.text}{cited}\n\n"
+                f"[Answer from {self.sender} to your job {job}] {text}{cited}\n\n"
                 f"(message(to=\"{self.sender}\") reaches it with a follow-up question.)"
             )
         if self.kind == "report":
@@ -171,23 +181,23 @@ class InboxEntry:
                 if self.handles else ""
             )
             return (
-                f"[Report from {self.sender}] {self.text}{cited}\n\n(message(to=\"{self.sender}\") "
+                f"[Report from {self.sender}] {text}{cited}\n\n(message(to=\"{self.sender}\") "
                 "resumes it to answer a question.)"
             )
         if self.sender == "coder":
             return (
-                f"[Message from the coder] {self.text}{named}\n\nAnswer it with message(to=\"coder\") "
+                f"[Message from the coder] {text}{named}\n\nAnswer it with message(to=\"coder\") "
                 "— that reaches the coder inside the turn it is still running, so it does not have to "
                 "stop and wait."
             )
         if self.kind == "steer":
             return (
-                f"[Human steer] {self.text}{named}\n\n(From the human: act on it in your work, and "
+                f"[Human steer] {text}{named}\n\n(From the human: act on it in your work, and "
                 'answer with message(to="human") when it asks you a question.)'
             )
         head = "[Reply from the human]" if self.kind == "reply" else f"[Message from {self.sender}]"
         return (
-            f"{head} {self.text}{named}\n\n"
+            f"{head} {text}{named}\n\n"
             f"(Answer the sender with message(to=\"{self.sender}\") when an answer helps; a text is "
             "direction, so rest every claim in your report on receipts.)"
         )

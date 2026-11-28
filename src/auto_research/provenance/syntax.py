@@ -4,7 +4,8 @@ The citing syntax (CLAUDE.md §7 "One citing syntax") is one grammar, ``citation
 :data:`GRAMMAR_VERSION`), read by the ``lark`` wheel (rulings 2026-11-28). The stages, after Pylance:
 
 * **lex**: tokens with positions; ``⟦`` and ``⟧`` are a token class of their own (``RESERVED``,
-  the delimiters only the runtime draws), never matched as text;
+  the delimiters only the runtime draws), never matched as text (inside a quote's span they are the
+  quoted text's own, grammar version 2);
 * **parse**: :func:`parse` returns a :class:`Doc`, its nodes :class:`Text`, :class:`Number` and
   :class:`Cite` in source order, with every problem of the text as a :class:`Diagnostic` (code,
   severity, range, message, fix) in one pass: a ``{{`` that opens no valid citation is a syntax
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Literal
 
 #: The grammar's version; ``citation.lark`` states the same number in its header (a test pins both).
-GRAMMAR_VERSION = 1
+GRAMMAR_VERSION = 2
 GRAMMAR_PATH = Path(__file__).with_name("citation.lark")
 
 #: The delimiters the runtime draws around a value it shows a reader; reserved in written text.
@@ -132,6 +133,10 @@ class Doc:
     @property
     def numbers(self) -> tuple[Number, ...]:
         return tuple(n for n in self.nodes if isinstance(n, Number))
+
+    def at(self, offset: int) -> Position:
+        """The line and column of ``offset`` in the source (a problem names where it is)."""
+        return _Lines(self.source).at(offset)
 
 
 # ── lex + parse ─────────────────────────────────────────────────────────────────────────────────
@@ -274,7 +279,8 @@ def parse(source: str) -> Doc:
     for start, end in _markup(source, [(s, e) for s, e, cite in segments if cite is not None]):
         diagnostics.append(Diagnostic(
             "markup", "error", lines.range(start, end), f"{source[start:end]} is not a citation",
-            'a value shown as "2.72 [handle#/key]" is written {{handle#/key}}; a whole result {{handle}}'))
+            'a value shown to you as ⟦evidence 2.72 handle#/key⟧ is written {{handle#/key}}; a whole result '
+            '{{handle}}'))
     nodes = _nodes(source, segments)
     diagnostics.sort(key=lambda d: (d.range.start.offset, d.code))
     return Doc(source, tuple(nodes), tuple(diagnostics))

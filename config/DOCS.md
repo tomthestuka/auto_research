@@ -166,8 +166,8 @@ uninstalled configuration rather than silently falling back here.
   and recorded on `run.start` (a resume binds the recorded lists), so a mid-run edit changes no job; a
   unit definition names no job. Launch preflight `unit_definitions` refuses a class missing, an unknown
   class or job, a job written for another kind of class, a class without its required jobs (a result
-  report: `report_written`, `citations_resolve`, `citations_evidence` and its role's rules, an answer's
-  `answer_rules`; a brief and a job: `brief_handles`; the verdict: `verdict_written`, `verdict_rules`), and a list out of pipeline order. A refusal lists its
+  report: `report_written`, `citations_resolve`, `citations_evidence`, `citations_lineage` (value boxes
+  row 6) and its role's rules, an answer's `answer_rules`; a brief and a job: `brief_handles`; the verdict: `verdict_written`, `verdict_rules`), and a list out of pipeline order. A refusal lists its
   problems under `<report> · <job>:`.
 - `orchestration.yaml.status_react_loop_cap` — cap for the `/status` reporter's ledger
   investigation. Defaults to 6, deliberately tight: a human is waiting on a phone, and the
@@ -466,3 +466,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   another, judged at the ask) and `answer: [report_written, citations_resolve, citations_evidence,
   answer_rules]` (the asked unit's answer); launch refuses a configuration missing either class, or an
   `answer` without its required jobs.
+- 2026-11-28 — Value boxes row 6: `report_jobs` lists `citations_lineage` after `citations_evidence` for every result class and `answer` (both `orchestration.yaml` and `.example`); it is required, so a run launched before it is refused at resume.

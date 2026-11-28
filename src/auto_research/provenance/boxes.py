@@ -414,6 +414,41 @@ def _rendered_json(store: Any, receipt: Receipt, quote: str) -> bool:
     return shown == returned and normalise(quote, "result") not in normalise(console, "result")
 
 
+def _quote_refusal(store: Any, receipt: Receipt, quote: str) -> tuple[str, str] | None:
+    """``(why, refusal)`` for a quote of a toolkit result's text or a declared product's that cannot
+    stand whatever its scope: from a text the tool declares a log (ruling 1), or of the values the
+    tool returned, shown as text because it printed none (C2: a returned value is cited by its
+    pointer); ``None`` otherwise."""
+    tool = _tool(receipt)
+    output = STDOUT if receipt.kind == "result" else PRODUCTS
+    if role_at(receipt.returns, output) == LOG:
+        # A product holds a file; the values its call returned are on the call's result receipt (F3).
+        result = receipt.handle if receipt.kind == "result" else next(
+            (r.handle for r in _call_results(store, receipt)), "<result>")
+        return f"quoted from the log of {tool}", (
+            f'{{{{{receipt.handle} "{quote}"}}}} quotes the log of {tool}, which describes the run: cite '
+            f"the value the tool returned, {{{{{result}#/<key>}}}}, or name the value in a "
+            "tool_request brief so a tool returns it.")
+    if _rendered_json(store, receipt, quote):
+        return f"quoted from the values {tool} returned, shown as text", (
+            f'{{{{{receipt.handle} "{quote}"}}}} quotes the values {tool} returned, shown as text because '
+            f"it printed none: cite it as {{{{{receipt.handle}#/<pointer>}}}}, the key that holds it.")
+    return None
+
+
+def quote_refusal(lookup: Any, citation: Citation) -> str | None:
+    """Why a quote cannot stand whatever its scope (:func:`_quote_refusal`: a declared log, or the
+    returned values shown as text), checked without deciding its box or walking its chain; ``None``
+    for any other citation."""
+    store = _store(lookup)
+    receipt = store.get(citation.handle)
+    if (citation.quote is None or receipt is None or receipt.kind not in ("result", "data")
+            or receipt.source == INPUT_SOURCE or not is_evidence(receipt)):
+        return None
+    refused = _quote_refusal(store, receipt, citation.quote)
+    return None if refused is None else refused[1]
+
+
 def _quoted(store: Any, receipt: Receipt, quote: str) -> Boxed:
     """A quote of a toolkit result's text (``$stdout``) or of a declared product (``$products``)."""
     tool = _tool(receipt)
@@ -421,18 +456,9 @@ def _quoted(store: Any, receipt: Receipt, quote: str) -> Boxed:
         return Boxed(None, f"{receipt.handle} is a {receipt.kind} receipt, which holds no text to quote")
     output = STDOUT if receipt.kind == "result" else PRODUCTS
     role = role_at(receipt.returns, output)
-    # A product holds a file; the values its call returned are on the call's result receipt (F3).
-    result = receipt.handle if receipt.kind == "result" else next(
-        (r.handle for r in _call_results(store, receipt)), "<result>")
-    if role == LOG:
-        return Boxed(None, f"quoted from the log of {tool}", refusal=(
-            f'{{{{{receipt.handle} "{quote}"}}}} quotes the log of {tool}, which describes the run: cite '
-            f"the value the tool returned, {{{{{result}#/<key>}}}}, or name the value in a "
-            "tool_request brief so a tool returns it."))
-    if _rendered_json(store, receipt, quote):
-        return Boxed(None, f"quoted from the values {tool} returned, shown as text", refusal=(
-            f'{{{{{receipt.handle} "{quote}"}}}} quotes the values {tool} returned, shown as text because '
-            f"it printed none: cite it as {{{{{receipt.handle}#/<pointer>}}}}, the key that holds it."))
+    refused = _quote_refusal(store, receipt, quote)
+    if refused is not None:
+        return Boxed(None, refused[0], refusal=refused[1])
     numbers = [m.group().replace("−", "-") for m in NUMBER_RE.finditer(quote)]
     if numbers:
         typed = _typed(store, receipt)
@@ -544,4 +570,4 @@ def store_end(lookup: Any, handle: str) -> StoreObject | None:
     return None
 
 
-__all__ = ["Box", "Boxed", "Citation", "LOG", "PRODUCTS", "STDOUT", "box_of", "role_at", "store_end"]
+__all__ = ["Box", "Boxed", "Citation", "LOG", "PRODUCTS", "STDOUT", "box_of", "quote_refusal", "role_at", "store_end"]

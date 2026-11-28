@@ -27,6 +27,7 @@ from auto_research.provenance.store import (
     NOT_EVIDENCE_NAMES,
     ReceiptStore,
     is_evidence,
+    is_navigation,
     not_evidence_name,
 )
 from auto_research.schemas.artifacts import HANDLE_PATTERN
@@ -161,12 +162,16 @@ def unviewable_handles(text: str, viewable: Callable[[str], bool]) -> list[str]:
 def brief_handle_problems(field: str, text: str, viewable: Callable[[str], bool]) -> list[str]:
     """A brief names results by handle for the next team to open (the unit that made one passes it
     on by reference; another reproduces it); each must be a receipt of this run. A ``turn_end``
-    refusal, or nothing."""
+    refusal naming the line:col of the first such handle, or nothing."""
     unknown = unviewable_handles(text, viewable)
     if not unknown:
         return []
+    from auto_research.provenance.syntax import parse
+
+    at = parse(text or "").at(max(0, (text or "").find(unknown[0])))
     return [
-        f"{field} names {', '.join(unknown)}, which {'is not a receipt' if len(unknown) == 1 else 'are not receipts'} "
+        f"{field}, line {at.line}:{at.column}: names {', '.join(unknown)}, which "
+        f"{'is not a receipt' if len(unknown) == 1 else 'are not receipts'} "
         "of this run. Copy each handle exactly as a tool result or report shows it."
     ]
 
@@ -271,6 +276,12 @@ def resolve_one(store: ReceiptStore, text: str, usable: Callable[[str], bool]) -
         raise RefError(
             f"{handle} is {receipt.source}'s result. A call passes on its own agent's results: "
             "reproduce the value with a tool run of yours, then pass your result by reference."
+        )
+    if is_navigation(receipt):
+        # A listing shows where the records are; a call reads a record itself (main's call D3).
+        raise RefError(
+            f"{handle} is a listing a tool returned: pass the store record the listing names, as "
+            '{"store": …, "bucket": …, "key": …, "version_id": …}, to the argument that takes a record.'
         )
     if not passable(store, handle):
         what = not_evidence_name(receipt, f"a {receipt.kind} receipt")

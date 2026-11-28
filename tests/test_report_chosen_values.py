@@ -24,6 +24,7 @@ from auto_research.provenance import ReceiptStore
 from auto_research.schemas.review import ReviewerSection
 from tests.test_report_html import _Scan, _render, _report as _html_report
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
+from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
 
@@ -31,7 +32,8 @@ MAKE, FIT = "research_toolkit.tk.make", "research_toolkit.tk.fit"
 ME = "analyst_worker_0"
 REASON = "the request asks for a <b>99%</b> limit"
 SCHEMA = {"properties": {"d": {"kind": "data"}, "cl": {"kind": "parameter"}, "f": {"kind": "path"},
-                         "o": {"kind": "output", "shape": "folder"}, "save_path": {"kind": "path"}},
+                         "o": {"kind": "output", "shape": "folder"}, "save_path": {"kind": "path"},
+                         "src": RECORD_SCHEMA},
           "required": ["cl"]}
 
 
@@ -54,8 +56,8 @@ class _Model:
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    """make → r1 (+ its file d1); fit with a chosen cl and the file → r2; fit taking r2's choice
-    by reference and a typed path → r3."""
+    """make, reading a stored object (the store's records stood in for) → r1 (+ its file d1); fit with a
+    chosen cl and the file → r2; fit taking r2's choice by reference and a typed path → r3."""
     def tool(module, fn, args):
         if "d" not in args:  # make: writes into its own folder and declares the file
             made = Path(args["o"]) / "spec.pha"
@@ -69,9 +71,11 @@ def run(tmp_path, monkeypatch):
     ledger = tmp_path / "monitor.jsonl"
     sandbox = _FakeSandbox(tool_fn=tool, commit=RECORDED_COMMIT)
     tools = SandboxToolProvider(_FakeRegistry(known={MAKE, FIT}, mcp=set(), schema=SCHEMA), sandbox,
-                                cwd=tmp_path / "w0", receipts=store, receipt_source=ME, opener=opener_for(tmp_path))
+                                cwd=tmp_path / "w0", receipts=store, receipt_source=ME, opener=opener_for(tmp_path),
+                                store_records=StoreRecordsStandIn())
     worker = AnalystWorkerAgent(model=_Model([
-        ToolCall(id="c1", name=MAKE, arguments={"cl": {"value": 1.0, "reason": "the make step's scale"}}),
+        ToolCall(id="c1", name=MAKE, arguments={"cl": {"value": 1.0, "reason": "the make step's scale"},
+                                                "src": dict(RECORD)}),
         ToolCall(id="c2", name=FIT, arguments={"d": {"$ref": f"{ME}:r1#/bins"},
                                                "cl": {"value": 0.99, "reason": REASON},
                                                "f": {"$ref": f"{ME}:d1"}}),
@@ -100,7 +104,7 @@ def test_a_chosen_value_on_the_page_says_who_chose_it_and_why(tmp_path, run):
         admitted=(f"{ME}:r2", f"{ME}:r3"))
     assert problems == [] and render.html_errors == []
     page = render.html.html_path.read_text()
-    assert ">0.990</button>" in page
+    assert 'class="num box box-choice" data-box="choice" aria-label="choice: 0.990"' in page and ">0.990</button>" in page
     assert "Given to call " in page and "no result rests on it" in page  # labelled as given (user ruling 4)
     # The reason, escaped (model-written text), named with its chooser; the chained one too.
     assert f"chosen by {ME}: {escape(REASON)}" in page and REASON not in page
@@ -154,3 +158,17 @@ def test_a_choice_whose_record_changed_fails_the_notebook_loudly(tmp_path, run, 
     monkeypatch.delitem(sys.modules, "mod", raising=False)
     with pytest.raises(RuntimeError, match=re.escape("recorded arguments could not be read")):
         exec(code, {})  # noqa: S102
+
+
+def test_a_chosen_value_is_typeset_in_the_choice_box_then_its_call(tmp_path, run):
+    """Row 7: in the LaTeX a value given to a call is its box, then the call it was given to (the
+    page's popover says who chose it and why, above)."""
+    from auto_research.report.render import _anchor, render_report
+
+    store, _, _ = run
+    report = _report(abstract=f"The scan used {{{{{ME}:r2#/$args/cl}}}}.", title="Scan")
+    rendered = render_report(report, store, tmp_path / "report", run_id="r1")
+    assert rendered.problems == []
+    tex = rendered.tex_path.read_text()
+    assert f"The scan used \\arChoice{{0.990}}~\\protect\\hyperlink{{{_anchor(f'{ME}:r2')}}}" in tex
+    assert "given to call" not in tex

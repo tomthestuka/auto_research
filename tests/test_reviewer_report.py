@@ -25,6 +25,7 @@ from auto_research.report.render import (
 )
 from auto_research.schemas.review import ReviewerReport, ReviewerSection, ReviewerTable
 from tests.briefs import filed
+from tests.fixtures.store_records import store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 
 #: A team assignment's follow_up brief (CLAUDE.md §9.8), for a check that reads only the report.
@@ -48,16 +49,18 @@ def _png(path: Path, rgb: bytes = b"\xff\x00\x00") -> Path:
 @pytest.fixture
 def store(tmp_path: Path) -> ReceiptStore:
     s = ReceiptStore(tmp_path / "receipts")
+    # The fit, the plots and the comparison read the stored object (the store's records stood in for).
     s.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.xspec_utils.fit", toolkit_commit=RECORDED_COMMIT,
-           data="PD = 4.02 ± 0.21 %\nPA = −20.7 ± 1.4 deg\nchi2/dof = 1.8")
+           data="PD = 4.02 ± 0.21 %\nPA = −20.7 ± 1.4 deg\nchi2/dof = 1.8", inputs=[store_read()])
     s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter", toolkit_commit=RECORDED_COMMIT,
-           path=_png(tmp_path / "a" / "plot.png"), caption="PD vs energy", mime_type="image/png")
+           path=_png(tmp_path / "a" / "plot.png"), caption="PD vs energy", mime_type="image/png", inputs=[store_read()])
     s.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter", toolkit_commit=RECORDED_COMMIT,
            path=_png(tmp_path / "b" / "plot.png", b"\x00\x00\xff"), caption="PA vs energy",
-           mime_type="image/png")
+           mime_type="image/png", inputs=[store_read()])
     csv_path = tmp_path / "cmp.csv"
     csv_path.write_text("# produced by compare_to_benchmark\nquantity,this_work,paper\nPD,4.02,4.0\nPA,-20.7,-20.7\n")
-    s.mint(source="analyst_lead", kind="data", produced_by="research_toolkit.xspec_utils.compare_to_benchmark", toolkit_commit=RECORDED_COMMIT, path=csv_path)
+    s.mint(source="analyst_lead", kind="data", produced_by="research_toolkit.xspec_utils.compare_to_benchmark", toolkit_commit=RECORDED_COMMIT, path=csv_path,
+           inputs=[store_read()])
     s.mint(source="lib", kind="paper", produced_by="read_paper",
            data="We measure PD = 4.0 ± 0.2 % in the 2-8 keV band.",
            title="Polarized X-rays from Cyg X-1", ids={"arxiv": "2206.09972", "bibcode": "2020A&A...1K"})
@@ -194,13 +197,15 @@ def test_a_built_table_with_a_ragged_row_is_refused(store, tmp_path):
 
 def test_a_paper_value_is_typeset_with_its_reference_and_listed_for_verification(store, tmp_path):
     tex = render_report(_final(), store, tmp_path / "report", run_id="r1").tex_path.read_text()
-    assert "PD = 4.0 ± 0.2 \\%~\\protect\\hyperlink{ref-1}{[1]}" in tex
+    assert "\\arPaperQuote{PD = 4.0 ± 0.2 \\%}~\\protect\\hyperlink{ref-1}{[1]}" in tex
     assert "Values to verify against the PDFs" in tex and "Table 2" in tex
 
 
-def test_a_bare_paper_number_is_refused_with_a_hint_to_attribute_it(store):
+def test_a_number_typed_beside_a_paper_cite_is_text(store):
+    """Value boxes (2026-11-28): a typed number is text; only an attribution with its place is listed
+    for a person to verify against the PDF."""
     report = _final(key_findings=["The paper reports 7.7 % {{lib:p1}}."])
-    assert any("lib:p1" in p for p in _problems(report, store))
+    assert _problems(report, store) == []
 
 
 def test_references_come_from_the_cited_paper_receipts(store, tmp_path):
@@ -227,7 +232,13 @@ def test_missing_glyphs_are_named_for_the_model():
 
 @pytest.mark.skipif(not shutil.which("lualatex"), reason="lualatex not installed")
 def test_a_rendered_report_compiles_to_a_pdf(store, tmp_path):
-    report = _final(abstract=_final().abstract + " Symbols: χ² ≲ σ.")
+    # Boxes in the title, a heading, a built table's caption and cell (bookmarks, moving arguments,
+    # longtable), beside the abstract's evidence and paper boxes (value boxes row 7, review F5).
+    quote = '{{analyst_lead:r1 "chi2/dof = 1.8"}}'
+    report = _final(
+        abstract=_final().abstract + " Symbols: χ² ≲ σ.", title=f"Fit with {quote}",
+        sections=[ReviewerSection(heading=f"Results at {quote}", body="Figure 1 shows it {{analyst_lead:f1}}.")],
+        tables=[_final().tables[0], ReviewerTable(caption=f"Fit {quote}", columns=["q", "v"], rows=[["fit", quote]])])
     render_report(report, store, tmp_path / "report", run_id="run_1")
     result = compile_report(tmp_path / "report")
     assert result.errors == [] and result.glyph_problems == []
@@ -300,15 +311,9 @@ def test_a_brief_prescribes_numbers_without_grounding_but_a_claim_does_not(store
     brief = ReviewerReport(rationale="r {{lib:p1}}", assign_to="analysts")
     assert _problems(brief, store, follow_up="Fit the 3-7 keV band from starting spins 0, 0.5 and 0.9.") == []
     claim = ReviewerReport(rationale="The fit used 3-7 keV {{lib:p1}}.", assign_to="analysts")
-    assert any("rationale types numbers outside a citation" in p
-               for p in _problems(claim, store, follow_up="Refit."))
+    assert _problems(claim, store, follow_up="Refit.") == []  # a typed number is text (2026-11-28)
 
 
-def test_a_readable_receipt_suggests_the_citation_but_grounds_no_typed_number(store):
-    """User ruling 2026-11-03: a number is grounded by its own citation only. The abstract types a
-    number a receipt the reviewer can read prints: refused, with the quote to write."""
-    (problem,) = [p for p in _problems(_final(abstract="PD is 4.02 here."), store) if "4.02" in p]
-    assert "types numbers outside a citation" in problem and ' "4.02"}}' in problem
 
 
 def test_a_broken_receipt_the_report_never_cites_is_not_the_models_problem(store):
@@ -337,7 +342,7 @@ def test_a_turn_end_to_the_human_renders_and_compiles(store, tmp_path):
 # -- the reviewer's own tools -----------------------------------------------------------------
 
 
-def test_a_number_from_the_request_grounds_only_where_the_request_is_cited(store):
+def test_a_number_from_the_request_is_text_typed_and_a_choice_quoted(store):
     from auto_research.agents.reviewer_tools import reviewer_scope
     from auto_research.provenance import ScopedLookup
 
@@ -347,14 +352,14 @@ def test_a_number_from_the_request_grounds_only_where_the_request_is_cited(store
     assert request.handle not in reviewer_scope(lookup)
     budgets = {"librarian": 1, "analysts": 1}
     uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="librarian")
-    assert any("7.7" in p for p in reviewer_turn_problems(
-        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
+    assert reviewer_turn_problems(
+        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED) == []
     cited = ReviewerReport(rationale=f'Check {{{{{request.handle} "PD = 7.7 %"}}}}.', assign_to="librarian")
     assert reviewer_turn_problems(
         cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED) == []
 
 
-def test_an_earlier_published_report_neither_grounds_nor_can_be_cited(store, tmp_path):
+def test_an_earlier_published_report_cannot_be_cited(store, tmp_path):
     from auto_research.agents.reviewer_tools import reviewer_scope
     from auto_research.provenance import ScopedLookup
 
@@ -363,9 +368,6 @@ def test_an_earlier_published_report_neither_grounds_nor_can_be_cited(store, tmp
     published = store.mint(source="rev", kind="data", produced_by="report_renderer", path=earlier)
     lookup = ScopedLookup(store, own_source="rev")
     budgets = {"librarian": 1, "analysts": 1}
-    uncited = ReviewerReport(rationale="Check the 7.7 value.", assign_to="analysts")
-    assert any("7.7" in p for p in reviewer_turn_problems(
-        uncited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
     cited = ReviewerReport(rationale=f"Check the 7.7 value {{{{{published.handle}}}}}.", assign_to="analysts")
     assert any("earlier published report" in p for p in reviewer_turn_problems(
         cited, lookup=lookup, scope=reviewer_scope(lookup), budgets=budgets, briefs=BRIEFED))
@@ -382,18 +384,20 @@ CLAUSES: dict[str, str] = {
     "cap_spent": "analysis passes remain",
     "human_missing_parts": "and abstract is empty",
     "cites_published_report": "earlier published report",
-    "ungrounded_number": "types numbers outside a citation",
-    "uncited_input": "types numbers outside a citation",
+    "reserved_delimiter": "⟦ is drawn by the runtime",
     "render_refused": "not a figure",
+    "no_store_end": "its chain reaches no store object",
+    "no_store_end_shown": "is evidence from plotter, and its chain reaches no store object",
     "brief_handle": "is not a receipt of this run",
 }
 #: The class's own jobs' refusal sites (``report_written``, ``reviewer_rules``), and each other job it
 #: runs (``orchestration.yaml`` ``report_jobs``, row RC0), with the clauses that job adds. A new site
 #: or a new job fails the test below.
-OWN_CLAUSES = ("no_report", "empty_rationale", "no_assignee", "empty_follow_up", "cap_spent", "human_missing_parts")
+OWN_CLAUSES = ("no_report", "reserved_delimiter", "empty_rationale", "no_assignee", "empty_follow_up", "cap_spent", "human_missing_parts")
 EXTENDED = {
     "citations_resolve": (),
-    "citations_evidence": ("cites_published_report", "ungrounded_number", "uncited_input"),
+    "citations_evidence": ("cites_published_report",),
+    "citations_lineage": ("no_store_end", "no_store_end_shown"),
     "reviewer_render": ("render_refused",),
 }
 #: The clause of the briefs' check the reviewer's chain runs after it (``turn_brief_problems`` over
@@ -408,10 +412,14 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
 
     from auto_research.agents import reviewer_tools
 
-    request = store.mint_input("Fit ObsID 30001011002.", kind="human", produced_by="research_request")
     published_file = tmp_path / "earlier.jsonl"
     published_file.write_text('{"spin": "0.973"}')
     published = store.mint(source="rev", kind="data", produced_by="report_renderer", path=published_file)
+    unread = store.mint(source="analyst_lead", kind="result", produced_by="research_toolkit.xspec_utils.fit",
+                        toolkit_commit=RECORDED_COMMIT, data="PD = 5.1 ± 0.4 %")  # its call read no stored object
+    unread_plot = store.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter",
+                             toolkit_commit=RECORDED_COMMIT, path=_png(tmp_path / "c" / "plot.png", b"\x00\xff\x00"),
+                             caption="PD vs time", mime_type="image/png")
     task = dict(rationale="r {{lib:p1}}", assign_to="analysts")
     refit = {"follow_up": "Refit."}
     triggers = {
@@ -422,8 +430,9 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
         "cap_spent": (ReviewerReport(**task), {"ana": 0, **refit}),
         "human_missing_parts": (ReviewerReport(rationale="r {{lib:p1}}", assign_to="human", title="T"), {}),
         "cites_published_report": (ReviewerReport(**{**task, "rationale": f"Check {{{{{published.handle}}}}}."}), refit),
-        "ungrounded_number": (_final(abstract="The spin is 0.8127."), {}),
-        "uncited_input": (ReviewerReport(**{**task, "rationale": "Fit ObsID 30001011002."}), refit),
+        "reserved_delimiter": (_final(abstract="The spin is ⟦0.8127⟧."), {}),
+        "no_store_end": (_final(abstract=f'We find {{{{{unread.handle} "PD = 5.1 ± 0.4 %"}}}}.'), {}),
+        "no_store_end_shown": (_final(figures=[unread_plot.handle]), {}),
         "render_refused": (_final(figures=["analyst_lead:r1"]),
                            {"render": ReviewerRender(report_dir=tmp_path / "r", run_id="r1")}),
         "brief_handle": (ReviewerReport(**task), {"follow_up": "Refit {{analyst_worker_7:r4}}."}),
@@ -447,3 +456,22 @@ def test_every_turn_end_clause_is_refused_deterministically(store, tmp_path):
     assert (source.count("problems.append(") + source.count("return [\n")
             + source.count("return [NO_REPORT]")) == len(OWN_CLAUSES), "a turn_end clause was added: give it a trigger here"
     assert set(CLAUSES) == set(OWN_CLAUSES) | {c for cs in EXTENDED.values() for c in cs} | set(BRIEF_CLAUSES)
+
+
+def test_a_shown_table_or_figure_whose_chain_reaches_no_store_object_is_refused(store, tmp_path):
+    """Value boxes row 6 (main's call D2 on row 7): a receipt table and a figure the report shows are
+    drawn in the evidence box like a value, so the lineage job walks their receipts' chains too; the
+    shown receipts whose calls read the stored object pass (``test_a_complete_report_to_the_human_passes``)."""
+    csv_path = tmp_path / "unread.csv"
+    csv_path.write_text("quantity,value\nPD,5.1\n")
+    table = store.mint(source="analyst_lead", kind="data", produced_by="research_toolkit.xspec_utils.compare_to_benchmark",
+                       toolkit_commit=RECORDED_COMMIT, path=csv_path)
+    plot = store.mint(source="analyst_lead", kind="figure", produced_by="research_toolkit.t.plotter",
+                      toolkit_commit=RECORDED_COMMIT, path=_png(tmp_path / "d" / "plot.png", b"\x0f\x0f\x0f"),
+                      caption="PD vs time", mime_type="image/png")
+    problems = _problems(_final(figures=["analyst_lead:f1", plot.handle],
+                                tables=[ReviewerTable(caption="Benchmark", receipt="analyst_lead:d1"),
+                                        ReviewerTable(caption="Unread", receipt=table.handle)]), store)
+    lineage = [p for p in problems if "its chain reaches no store object" in p]
+    assert [p.split(" is evidence")[0] for p in lineage] == [f"Figure 2, {{{{{plot.handle}}}}},",
+                                                             f"Table 2, {{{{{table.handle}}}}},"], problems

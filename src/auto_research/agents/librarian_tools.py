@@ -502,10 +502,9 @@ class LibrarianToolProvider:
         Every handle must resolve in this librarian's scope and its bytes must still match. A paper
         is cited, never text-matched (human ruling 2026-09-24), so a value taken from a paper is
         written as an **attribution** with its place (``{{lib:p3 "12.5 ± 3.1 days" Table 2}}``),
-        unverified here and collected for a person to check (:meth:`attributed_values`). Every
-        number is its own citation (2026-11-03), so a number outside a binding is refused — a paper
-        citation never exempts the numbers beside it. Gaps state what was not found, so their
-        citations are checked and their numbers are not.
+        unverified here and collected for a person to check (:meth:`attributed_values`). A number
+        typed outside a citation is text (2026-11-28, value boxes); every citation is checked, the
+        gaps' too.
         """
         from auto_research.provenance.bindings import BindingResult
 
@@ -517,21 +516,10 @@ class LibrarianToolProvider:
             result.bindings.extend(part.bindings)
 
         for n, finding in enumerate(report.findings, 1):
-            opened = [h for h in finding.support if h in self.captures]
-            merge(check_bindings(
-                finding.claim, self.scope, own_source=self.source_key, support=opened,
-                label=f"Finding {n}",
-            ))
-        cited_anywhere = [h for f in report.findings for h in f.support if h in self.captures]
-        merge(check_bindings(
-            report.summary, self.scope, own_source=self.source_key,
-            scope=list(dict.fromkeys(cited_anywhere)), label="The summary",
-        ))
+            merge(check_bindings(finding.claim, self.scope, own_source=self.source_key, label=f"Finding {n}"))
+        merge(check_bindings(report.summary, self.scope, own_source=self.source_key, label="The summary"))
         for n, gap in enumerate(report.gaps, 1):
-            merge(check_bindings(
-                gap, self.scope, own_source=self.source_key, exempt_spans=[(0, len(gap))],
-                label=f"Gap {n}",
-            ))
+            merge(check_bindings(gap, self.scope, own_source=self.source_key, label=f"Gap {n}"))
         return result
 
     def attributed_values(self, report: LiteratureReport) -> list[PaperAttribution]:

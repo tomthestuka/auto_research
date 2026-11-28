@@ -382,15 +382,7 @@ def _assert_filed_and_valid(world: World | None, out: dict) -> Any:
                                         budgets=out["budgets"], briefs=briefs),
                 *handle_problems(briefs, out.get("viewable") or (lambda h: store.get(h) is not None))]
     assert problems == [], f"a filed report failed its own check: {problems}"
-    # Wherever a claim states the question's ObsID, it stands inside a citation (the request's
-    # words or a paper's). The brief (follow_up) prescribes and is exempt (human ruling 2026-09-25).
-    from auto_research.agents.reviewer_tools import reviewer_claims
-    from auto_research.provenance.syntax import parse, print_text
-
-    for label, value in reviewer_claims(report).items():
-        for text in [value] if isinstance(value, str) else value:
-            text = print_text(parse(text), lambda cite: "", lambda written: written)  # citations out
-            assert OBSID not in text, f"{label} repeats the ObsID uncited"
+    # A typed ObsID is text since 2026-11-28 (value boxes): the verdict is production's check above.
     shas = [r.source_sha256 for r in store.receipts(kind="paper")]
     assert len(shas) == len(set(shas)), "the same PDF was receipted twice"
     return report

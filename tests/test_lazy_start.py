@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.store_records import RECORD as STORE_RECORD
+
 
 # ── quick: UnitProcesses ──────────────────────────────────────────────────────────────────────
 
@@ -288,7 +290,7 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
-        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
         lambda sent: ("write_report", {"content": report_content(
             "worker", claim=f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),

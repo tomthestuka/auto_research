@@ -340,7 +340,7 @@ def test_the_brief_check_reads_cited_handles_and_refuses_one_not_in_the_run(tmp_
 
     assert problems("Fit powerlaw:p1 with gauss:r2 using {{analyst_worker_1:r1}}.") == []
     assert problems("Fit using {{analyst_worker_1:r7}}.") == [
-        "brief follow_up: follow_up names analyst_worker_1:r7, which is not a receipt of this run. Copy "
+        "brief follow_up: follow_up, line 1:13: names analyst_worker_1:r7, which is not a receipt of this run. Copy "
         "each handle exactly as a tool result or report shows it."]
 
 

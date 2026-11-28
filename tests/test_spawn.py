@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.fixtures.store_records import RECORD as STORE_RECORD
+
 
 # ── quick: the registry's pieces ──────────────────────────────────────────────────────────────
 
@@ -136,6 +138,13 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     monkeypatch.setattr(keys, "_POOLS", {})
     prefix = Path(sys.prefix)
     toolkit_root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
+    # The worker's data tool is handed the stored object its product came from, and every unit's view
+    # of the store's records is the stand-in (the run binds no store; tests.fixtures.store_records), so
+    # a child's value is evidence whose chain reaches the store (the lineage job, value boxes row 6).
+    drivers._read_a_record(toolkit_root)
+    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+
+    stand_in_every_unit(monkeypatch.setattr, StoreRecordsStandIn(held=(drivers.STORE_RECORD, drivers.VALIDATION_RECORD)))
     config_dir = fixture.write_config(tmp_path / "config", toolkit_root, analysis_prefix=prefix,
                                       **{**drivers._DEFAULT_CONFIG, **(config or {})})
     roles_yaml = {role: {"members": [{"name": "anthropic_stand_in", "provider": "anthropic", "model": "fake"}]}
@@ -211,7 +220,9 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     ReceiptStore.for_run(run_dir(run_id)).mint(source="analyst_worker-1", kind="result", produced_by="read_file",
                                                data="earlier", env_default=False)
     child, source = "reviewer/c1_0", "analyst_worker-2"
-    brief = f"Run the band position-angle summary on {product} and report the band ratio it returns."
+    # A ⟦ ⟧ the parent wrote reaches the child as a bracket (value boxes row 5, review F2).
+    brief = f"Run the band position-angle summary on {product} and report the band ratio it returns ⟦x⟧."
+    shown: list[str] = []
     reviewer_net.load([
         ("spawn", {"definition": "analyst_worker", "brief": brief}),
         ("wait_for_reply", {"timeout_s": 120}),
@@ -221,7 +232,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
-        lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product)}),
+        lambda sent: shown.append(sent.user_text()) or (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
         lambda sent: ("write_report", {"content": report_content(
             "worker", claim=f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
@@ -231,6 +242,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
 
     assert not reviewer_net.errors and not child_net.errors
     assert not reviewer_net.script and not child_net.script, "every scripted call was made"
+    assert "returns [x]." in shown[0] and "⟦" not in shown[0] and "\\u27e" not in shown[0]
     rows = _ledger(tmp_path)
     spawned = [r for r in rows if r["event"] == "unit.spawn" and r["actor"] == child]
     assert spawned and spawned[0]["data"] == {"instance": child, "definition": "analyst_worker",

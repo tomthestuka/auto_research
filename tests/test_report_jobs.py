@@ -27,6 +27,7 @@ from auto_research.guard.jobs import Job, Problem, UnitTurn, grouped, run
 from auto_research.harness.loop import HarnessFault, RunIncident
 from auto_research.provenance import ReceiptStore, ScopedLookup, check_bindings
 from auto_research.schemas import AnalystReport, AnalystToolRequest, ToolSpec
+from tests.fixtures.store_records import store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT, repo_report_jobs
 from tests.report_composition import with_report_tools
 from tests.test_chain_advance import _link
@@ -81,26 +82,27 @@ def _lead(tmp_path, store=None, source="analyst_lead"):
 def test_turn_end_lists_each_problem_under_its_report_and_job(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     provider, workspace, cycle = _lead(tmp_path, store)
-    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is 4.2 %.\n# rework\ntrue\n"}))
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is {{analyst_worker_0:r98}}.\n# rework\ntrue\n"}))
     _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe",
                                               "content": "# what_to_probe\nRefit {{analyst_worker_0:r99}}.\n"}))
     refused = _run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error
     text = refused.text
-    assert text.startswith("Your turn cannot be ended yet:\nresult · evidence:\n  - summary types numbers")
+    assert text.startswith("Your turn cannot be ended yet:\nresult · resolve:\n  - summary, line 1:7: cites "
+                           "analyst_worker_0:r98, which is not a receipt of this run.")
     assert "\nresult · route:\n  - Your report asks for another round but rationale is empty." in text
-    assert ("\nbrief what_to_probe · resolve:\n  - what_to_probe names analyst_worker_0:r99, which is not "
+    assert ("\nbrief what_to_probe · resolve:\n  - what_to_probe, line 1:9: names analyst_worker_0:r99, which is not "
             "a receipt of this run.") in text
-    assert text.index("result · evidence") < text.index("result · route") < text.index("brief what_to_probe")
+    assert text.index("result · resolve") < text.index("result · route") < text.index("brief what_to_probe")
     assert "\nFix these with your tools, then call turn_end again." in text
 
 
 def test_a_write_names_what_turn_end_will_refuse_by_job(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     provider, _, _ = _lead(tmp_path, store)
-    out = _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is 4.2 %.\n"}))
+    out = _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is 4.2 % {{analyst_worker_0:r98}}.\n"}))
     assert not out.is_error
-    assert "turn_end will refuse until these are fixed:\nresult · evidence:\n  - summary types numbers" in out.text
+    assert "turn_end will refuse until these are fixed:\nresult · resolve:\n  - summary, line 1:13: cites" in out.text
     bad = _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# status\nsucceeded\n# status\nfailed\n"}))
     assert bad.is_error and bad.text.startswith("write_report: nothing changed.\nresult · parse:\n  - ")
 
@@ -124,7 +126,7 @@ def test_each_class_is_configured_once_in_pipeline_order_with_known_jobs():
 
 @pytest.mark.parametrize("edit, said", [
     ({"lead_report": ["report_written", "lead_rules"]}, "lead_report: the class always holds citations_evidence, "
-                                                        "citations_resolve"),
+                                                        "citations_lineage, citations_resolve"),
     ({"worker_report": []}, "worker_report: the class always holds"),
     ({"follow_up": []}, "follow_up: the class always holds brief_handles"),
     ({"verdict": ["verdict_written"]}, "verdict: the class always holds verdict_rules"),
@@ -160,10 +162,10 @@ def test_a_run_binds_its_lists_and_a_mid_run_edit_of_the_file_changes_no_job(tmp
     report_jobs.bind(jobs, "r1")
     try:
         (config / "orchestration.yaml").write_text(yaml.safe_dump({"report_jobs": {}}))
-        assert [j.check.__name__ for j in class_jobs("follow_up")] == ["brief_handles"]
-        assert report_jobs.bound_classes()["follow_up"] == ["brief_handles"]
+        assert [j.check.__name__ for j in class_jobs("follow_up")] == ["report_written", "brief_handles"]
+        assert report_jobs.bound_classes()["follow_up"] == ["report_written", "brief_handles"]
         with pytest.raises(RuntimeError, match="differ from those run"):
-            report_jobs.bind({**jobs, "tool_request": ["brief_handles"]}, "r2")
+            report_jobs.bind({**jobs, "tool_request": ["report_written", "brief_handles"]}, "r2")
     finally:
         report_jobs.release("r1")
     assert report_jobs.bound_classes() is None
@@ -180,10 +182,10 @@ def test_an_absent_handle_is_a_resolve_problem_and_one_outside_the_scope_an_evid
                       toolkit_commit=RECORDED_COMMIT, data="PD = 4.0")
     scope = ScopedLookup(store, own_source="analyst_worker_0")
     absent = check_bindings("PD {{analyst_worker_0:r9}}.", scope, label="finding 1")
-    assert absent.by_job("resolve") == ["finding 1 cites analyst_worker_0:r9, which is not a receipt of this run. "
-                                        "Copy each handle exactly as a tool result or report shows it."]
+    assert absent.by_job("resolve") == ["finding 1, line 1:4: cites analyst_worker_0:r9, which is not a receipt of "
+                                        "this run. Copy each handle exactly as a tool result or report shows it."]
     outside = check_bindings(f"PD {{{{{peer.handle}}}}}.", scope, label="finding 1")
-    assert outside.by_job("evidence") == [f"finding 1 cites {peer.handle}, which is not a receipt you can cite."]
+    assert outside.by_job("evidence") == [f"finding 1, line 1:4: cites {peer.handle}, which is not a receipt you can cite."]
     assert not outside.by_job("resolve")
 
 
@@ -382,7 +384,7 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
     # value boxes row 4, 2026-11-28).
     given_to_failed = check_bindings(f"ObsID {{{{{failed.handle}#/$args/obsid}}}}.", scope)
     assert given_to_failed.by_job("evidence") and "marked failed" in given_to_failed.problems[0]
-    assert render_values(text, scope).startswith(f"ObsID 01002901 [given to call {call.handle}: {call.handle}#/$args/obsid]")
+    assert render_values(text, scope).startswith(f"ObsID ⟦choice 01002901 {call.handle}#/$args/obsid⟧ in ⟦choice 2 ")
     missing = check_bindings(f"{{{{{call.handle}#/$args/nope}}}}", scope)
     assert missing.by_job("resolve") and "its call took no argument 'nope'" in missing.problems[0]
     # A value passed into a call by reference keeps the flag rule (review RC0cd F1): a synthetic result
@@ -408,7 +410,7 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
                             abstract=f"ObsID {{{{{call.handle}#/$args/obsid}}}} was folded.")
     rendered = render_report(report, store, tmp_path / "report", run_id="r1")
     assert rendered.problems == []
-    assert "ObsID 01002901~(given to call~" in rendered.tex_path.read_text()
+    assert "ObsID \\arChoice{01002901}~\\protect\\hyperlink" in rendered.tex_path.read_text()  # its box, then the call
 
 
 # ── review RC0cd F3, F4: a store outage at a record check stops the run, driven ────────────────
@@ -505,3 +507,94 @@ def test_a_store_outage_at_the_check_before_a_submission_stops_the_leads_cycle(t
         _cycle(tmp_path, monkeypatch, [[CHAIN], [SUBMIT], *FINISH], verdicts=[True], setup=silent)
     assert raised.value.account_wide and isinstance(raised.value.cause, StoreUnreachable)
     assert raised.value.tool == "submit_for_review"
+
+
+# ── evidence: the lineage job (value boxes row 6) ─────────────────────────────────────────────
+
+
+def test_every_result_class_and_the_answer_hold_the_lineage_job_right_after_the_evidence_job():
+    """``citations_lineage`` is listed for every result class and the answer, after
+    ``citations_evidence``, in the ``evidence`` group; no file drops it, and no brief holds it."""
+    from auto_research.agents.report_jobs import ANSWER_CLASS, BRIEF_CLASSES, RESULT_CLASSES, required_jobs
+
+    jobs = repo_report_jobs()
+    for name in (*RESULT_CLASSES, ANSWER_CLASS):
+        listed = jobs[name]
+        assert listed.index("citations_lineage") == listed.index("citations_evidence") + 1, name
+        assert "citations_lineage" in required_jobs(name)
+        lineage = class_jobs(name)[listed.index("citations_lineage")]
+        assert (lineage.name, lineage.stage, lineage.check.__name__) == ("evidence", "turn_end", "citations_lineage")
+        with pytest.raises(ReportJobsError, match=f"report_jobs.{name}: the class always holds citations_lineage"):
+            resolve_classes({"report_jobs": {**jobs, name: [j for j in listed if j != "citations_lineage"]}})
+    for name in (*BRIEF_CLASSES, "job", "verdict"):
+        assert "citations_lineage" not in jobs[name] and "citations_lineage" not in required_jobs(name)
+    with pytest.raises(ReportJobsError, match="job 'citations_lineage' is written for answer, lead_report"):
+        resolve_classes({"report_jobs": {**jobs, "follow_up": [*jobs["follow_up"], "citations_lineage"]}})
+
+
+
+def test_an_evidence_value_whose_chain_reaches_no_store_object_is_refused_naming_it(tmp_path):
+    """At ``turn_end`` the lineage job walks each evidence citation's chain: a result whose call read a
+    stored object, and one whose parent's did, are accepted; a result that read none is refused under
+    ``result · evidence``, named as written with the fix; a paper value and a whole-receipt cite are
+    not walked. Once the unit cites only values whose chain reaches the store, the turn ends."""
+    store = ReceiptStore(tmp_path / "receipts")
+    fit = "research_toolkit.demo_utils.fit"
+
+    def mint(data, **fields):
+        return store.mint(source="analyst_lead", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                          data=data, **fields)
+
+    unread = mint("PD = 4.0213 %")
+    read = mint("PD = 3.1 %", inputs=[store_read()])
+    derived = mint("ratio = 0.7718", parents=[read.handle])
+    paper = store.mint(source="lib", kind="paper", produced_by="read_paper", data=b"%PDF-1.4 a paper",
+                       title="A paper")
+    provider, workspace, _ = _lead(tmp_path, store)
+    workspace.receipts.admit([paper.handle])
+    cited = (f'- PD {{{{{read.handle} "PD = 3.1 %"}}}}, ratio {{{{{derived.handle} "ratio = 0.7718"}}}}.\n'
+             f'- The paper gives {{{{{paper.handle} "2.5" Table 1}}}}; the first fit is {{{{{unread.handle}}}}}.\n')
+    unread_finding = f'- PD {{{{{unread.handle} "PD = 4.0213 %"}}}}.\n'
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
+        "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n" + cited + unread_finding)}))
+    refused = _run(provider.execute("turn_end", {"summary": "s"}))
+
+    assert refused.is_error and "result · evidence:" in refused.text, refused.text
+    assert (f'finding 3, line 1:4: {{{{{unread.handle} "PD = 4.0213 %"}}}} is evidence from fit, and its chain '
+            "reaches no store object: fit, and every call whose result it took, read no store record and wrote "
+            "none. Rest the claim on a value whose chain reaches the store: a worker runs a tool") in refused.text
+    assert f"cite it whole as {{{{{unread.handle}}}}}." in refused.text
+    for handle in (read.handle, derived.handle, paper.handle):
+        assert handle not in refused.text
+    _run(provider.execute("edit_report", {"old_string": unread_finding, "new_string": ""}))
+    accepted = _run(provider.execute("turn_end", {"summary": "s"}))
+    assert not accepted.is_error, accepted.text
+
+
+def test_the_lineage_refusal_names_each_place_as_written_and_leaves_a_refused_citation_to_its_own_job(tmp_path):
+    """Review F2, F3: a citation written ``self:`` is named as written, at each place it stands (field,
+    line and column), so the refusal's text is the one to edit; a citation the citation pass refused
+    (a misquote, a receipt outside the unit's scope) is named once, by that job, and the lineage walk
+    waits for the next ``turn_end``."""
+    store = ReceiptStore(tmp_path / "receipts")
+    fit = "research_toolkit.demo_utils.fit"
+    own = store.mint(source="analyst_lead", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                     data="PD = 4.0213 %")
+    peer = store.mint(source="analyst_worker_1", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                      data="PD = 5.5 %")
+    misquoted = store.mint(source="analyst_lead", kind="result", produced_by=fit, toolkit_commit=RECORDED_COMMIT,
+                           data="PD = 6.25 %")
+    provider, _, _ = _lead(tmp_path, store)
+    mine = f'{{{{self:{own.handle.split(":")[1]} "PD = 4.0213 %"}}}}'
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
+        f"# summary\nWe find {mine}.\n# status\nsucceeded\n# rework\nfalse\n# findings\n"
+        f"- Again,\n  {mine}.\n- The peer {{{{{peer.handle} \"PD = 5.5 %\"}}}}.\n"
+        f'- Misquoted {{{{{misquoted.handle} "PD = 6.5 %"}}}}.\n')}))
+    refused = _run(provider.execute("turn_end", {"summary": "s"}))
+
+    lineage = [line for line in refused.text.splitlines() if "its chain reaches no store object" in line]
+    assert [line.split(" is evidence")[0] for line in lineage] == [
+        f"  - summary, line 1:9: {mine}", f"  - finding 1, line 2:1: {mine}"], refused.text
+    assert peer.handle in refused.text and misquoted.handle in refused.text  # their own jobs name them
+    assert not [line for line in lineage if peer.handle in line or misquoted.handle in line]
+

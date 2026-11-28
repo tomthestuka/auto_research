@@ -12,7 +12,13 @@ text the model wrote.
 - `render.py` — `render_report` prints each run of prose from its parsed tree (`provenance.syntax`:
   `_inline` renders each citation, `syntax.print_text` escapes every other character with LaTeX's
   one fixed map; the page's `_render_range` is the same printer with HTML escaping), and writes `report.tex` for **lualatex** (DejaVu
-  Serif plus luaotfload fallbacks, so χ², ± and ≲ typeset as written). Figures are copied into
+  Serif plus luaotfload fallbacks, so χ², ± and ≲ typeset as written). Every value and quote the
+  prose cites is typeset in the box `provenance.boxes.box_of` decides from its receipt, one
+  `xcolor` box led by its letter (E, C, F, P): a value framed in the box's colour on a tint of it
+  (`\arEvidence`, `\arChoice`, `\arFixed`, `\arPaper`), a quote as coloured text that breaks
+  across lines (`\arEvidenceQuote` …); a table or figure shown from its receipt carries its box on
+  its reference (`receipt_box`); a legend under the title; a number written outside a
+  citation is text, and written text is escaped, so it can draw no box. Figures are copied into
   `figures/<sha12><ext>` after re-hashing against their receipt ([D4]+[D5]); a tool-computed table
   is typeset from its receipt's stored bytes; references come from the cited paper/web receipts'
   titles and ids ([C4]); a provenance appendix lists every cited handle. A value attributed to a
@@ -23,30 +29,36 @@ text the model wrote.
   Both run **inside the reviewer's `turn_end`** (`agents/reviewer_tools.ReviewerRender`), so the
   final report is validated at the role's edge rather than composed after it.
 - `html.py` — with `html` in `report_formats`, `render_html` writes one self-contained
-  `report.html` (also inside the reviewer's `turn_end`). Every number in the prose is a button (tap,
-  or hover with a mouse) opening the chain behind the evidence receipt that holds it — the
-  grounding check's own answer (`provenance.bindings.number_sources`). The chain is a two-column
+  `report.html` (also inside the reviewer's `turn_end`). Every value and quote the prose cites is a
+  button in its box (`provenance.boxes.box_of`: `class="num box box-<box>"`, `data-box`, an
+  `aria-label` naming the box; evidence green, choice blue, fixed grey, paper amber, each also with
+  its own border style and its letter E, C, F, P drawn by CSS `::before`), opening (tap, or hover with a mouse) a popover that says what the box
+  means and why (an evidence value's chain to the store object it reaches, a choice's chooser and
+  reason, a fixed value's default and commit, a paper value's place), then a button to the chain
+  behind its receipt; a legend under the title. A table or figure shown from a toolkit receipt
+  carries its box on its reference button (`class="cite box box-evidence"`, a popover with the
+  store object its chain reaches). A whole-receipt cite is an unboxed `cite`
+  button; a citation `box_of` gives no box is drawn unboxed with the reason; a number written
+  outside a citation is text (ruling 2026-11-28). The chain is a two-column
   z-chain, data | tool: each step's inputs (an in-run file named by the step that made it, an
   store object version, a raw file with its hash) → the tool as `<toolkit root>/<package>.<fn>`
   with its commit, the arguments it was sent (rebuilt from the run ledger,
   `provenance.calls.ledger_calls`, and proven by the receipt's hash) and a "copy reproduce code"
   button → its outputs, `◄─(environment)`. Replay is the reader's (user ruling 2026-10-16): the
   runtime re-runs nothing. Model, tool and receipt text reach the page only through
-  `html.escape`; the page loads nothing external and carries one script of its own. Paragraph line
-  breaks are kept (a line-start list enumerator stays exempt, as in the grounding scan); a quote's
-  locator is shown only for a paper attribution (as in the .tex). A number the
-  field's own citations hold opens that receipt's chain; one only the report's wider scope holds
-  (a title citing nothing) opens a list of every receipt holding it, never one presented as its
-  source. Tables go through `render.check_table`, the check the `.tex` uses (now also refusing a
+  `html.escape`, so no written text can draw a box; the page loads nothing external and carries one
+  script of its own. Paragraph line breaks are kept; a quote's locator is shown only for a paper
+  attribution (as in the .tex). Tables go through `render.check_table`, the check the `.tex` uses (now also refusing a
   quote split across cells). The copy-reproduce code names the call's working folder and says that
   output arguments point into the run's folders and that a tool needing an earlier call's session
-  needs that call first. Enforcement: a scanned number with no evidence receipt (a guard: the
-  grounding check already refuses one), and a quote spanning two table cells, are model-fixable problems
+  needs that call first. Enforcement: a quote of a text the tool declares a log (`Boxed.refusal`, a
+  guard: the citation checks refuse it first; the `.tex` refuses it too), and a quote spanning two
+  table cells, are model-fixable problems
   (nothing is written; nor while another format has one); the written page is parsed back by
   `check_page` and removed when refused — a popover target that does not exist, a duplicate id, a
   source outside the report folder, a link scheme other than http(s), a forbidden tag, an inline
-  handler or style, other than one script, copy-block arguments that do not parse back, or a number
-  in the reviewer's prose outside a button. A renderer fault (refused page, exception) is recorded,
+  handler or style, other than one script, copy-block arguments that do not parse back, or a box
+  other than a button naming one of the four boxes with its class and `data-box` agreeing. A renderer fault (refused page, exception) is recorded,
   never the model's, and never stops the other format.
 - `figures.py` — `stage_figure_receipts`.
 - `publish.py` — after the reviewer's final report is accepted, with no model: mints `rev:dN`
@@ -62,7 +74,8 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
   writes `report_dir/report.tex` only when no model-fixable problem stands; `RenderResult(tex_path,
   problems, cited, references, figures)`. Problems (sentences for `turn_end`): a figure handle that is
   missing, not a figure, or whose bytes no longer match; a table filling both forms or neither; a
-  table receipt that does not parse as delimited text; a built table with a ragged row.
+  table receipt that does not parse as delimited text; a built table with a ragged row; a quote of
+  a text the tool declares a log (`Boxed.refusal`).
 - `compile_report(report_dir, *, compiler="lualatex", run=subprocess.run, timeout_s=120) ->
   CompileResult(pdf_path, glyph_problems, errors)` — a missing compiler is an error, never a pass.
 - `stage_figure_receipts(handles, lookup, report_dir) -> (list[(Receipt, relpath)], problems)` —
@@ -79,12 +92,14 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
   reading order. `receipt_closure(store, handles) -> list[Receipt]` — cited first, then ancestors.
 - `write_report_jsonl(report, path) -> Path` — one JSONL line.
 - `check_table(table, number, lookup) -> (rows, note, problems)` (`render.py`) — the one table check
-  both formats use (one form filled, a receipt that parses as a table, rows as wide as the columns;
-  `note` = the receipt's F26 drift note).
-- `render_html(report, lookup, report_dir, *, run_id, numbers, ledger, own_source="rev", write=True) ->
-  HtmlResult(html_path, problems, errors, chains)` — `numbers` is `check_report_fields(...,
-  sources=True).numbers`; `ledger` the run's `monitor.jsonl` (absent: the chain shows no
-  arguments). `check_page(path) -> list[str]`; `reproduce_code(receipt, call, lookup=None) -> (code,
+  both formats use (one form filled, a receipt that is evidence and a toolkit result or file:
+  `provenance.store.is_evidence` and `toolkit_contract.is_toolkit_receipt`, so never a listing, a
+  read, the shell, a paper, a commit or the request, named by `not_evidence_name`; never a text the
+  tool declares a log, `$stdout` or `$products` role `log`, as ruling 1 refuses its numbers one at a
+  time; a receipt that parses as a table, rows as wide as the columns; `note` = the receipt's F26 drift note).
+- `render_html(report, lookup, report_dir, *, run_id, ledger, own_source="rev", write=True) ->
+  HtmlResult(html_path, problems, errors, chains)` — `ledger` the run's `monitor.jsonl` (absent:
+  the chain shows no arguments). `check_page(path) -> list[str]`; `reproduce_code(receipt, call, lookup=None) -> (code,
   args_json)` (a `$ref` argument is resolved in the code from the parent's stored bytes; the
   toolkit runs at the receipt's stamped commit — the checkout when its HEAD is that commit, else
   that commit extracted with `git archive` into a temp folder; a call whose ledger names no module
@@ -93,8 +108,11 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
   call's own folder, an output or a figure path, points at a fresh `tempfile.mkdtemp` folder with
   its file name kept, so a rerun leaves the run's products as they are); `HTML_NAME` (`report.html`).
 - A value reference `{{h#/pointer}}` renders at `provenance.bindings.display_value` (`2.48e7` as
-  2.48×10⁷ in HTML, `$2.48\times10^{7}$` in TeX); in HTML it opens a value-first popover (the full
-  value, the field, the result's chain one click further). A chain step shows its arguments as
+  2.48×10⁷ in HTML, `$2.48\times10^{7}$` in TeX), in its box; in HTML it opens a value-first
+  popover (its box in words and why, the full value, the field, the result's chain one click
+  further); a quote's popover says its box and why, then where it is quoted from (a paper value:
+  its locator). In TeX a value given to a call (`{{h#/$args/x}}`) and a paper value are their
+  box, then the cite (`\arChoice{0.990}~[h]`, `\arPaper{1.10 ± 0.08}~[1]`). A chain step shows its arguments as
   `key = value` (a `$ref` argument as the value it carried and its source), inputs by name, and
   hashes, commit and environment fingerprint in a collapsed **verify** section.
 - `publish_report(..., html_path=None)` mints `report.html` as a `rev:` receipt like the others.
@@ -112,6 +130,17 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
 ## Dictionary-level reference
 - The functions above — see Interfaces. `RenderResult`, `CompileResult`, `PublishResult` —
   dataclasses as named there.
+- `receipt_box(lookup, receipt) -> Boxed | None` (`render.py`) — the box of a table or figure shown
+  from its receipt: evidence with its chain's store object for a toolkit receipt that is evidence and
+  unflagged, else `None` (a figure parsed from a paper). `BOX_LETTER` — E, C, F, P.
+- `BOX_MEANING` (`render.py`) — each `provenance.boxes.Box` in the words both views print (the
+  popovers, both legends). `BOX_LATEX` — each box's `xcolor` name and macro and its colour (the
+  page's light values: evidence `0A7D33`, choice `0B57D0`, fixed `6B6B70`, paper `9A5400`).
+- The page's colour tokens (`html._CSS`): `--box-<box>` and `--box-<box>-bg` on `:root`, redefined
+  for dark mode under `@media (prefers-color-scheme: dark)` guarded by
+  `:root:not([data-theme="light"])` and again under `:root[data-theme="dark"]`; border styles
+  solid / dashed / dotted / double (evidence, choice, fixed, paper). Paper's light colour is
+  `#9a5400` (the plan's `#b06000` is 4.2:1 on its tint, under WCAG AA); every pair ≥ 4.6:1.
 - `MAIN_FONT` (`DejaVu Serif`), `FALLBACK_FONTS`, `LATEX_COMPILER` (`lualatex`), `TEX_NAME`
   (`report.tex`), `MAX_TABLE_ROWS` (60; further rows are counted in a note naming the receipt),
   `JSONL_NAME` (`report.jsonl`).
@@ -187,3 +216,21 @@ Compacted 2026-10-19 (every entry); detail in git history.
   `html._Prose.segments`/`_render_range` read the parsed tree (`provenance.syntax.parse`), each view
   printing through `syntax.print_text` with its own escape; the citation regexes and the NUL slot
   markers are gone. Output byte-identical on the suites' reports.
+- 2026-11-28 — Value boxes row 7 (`tmp_value_boxes.md` §2.5, rulings §5–§7): every value and quote
+  printed in its box (`provenance.boxes.box_of`) in both views — HTML `class="num box box-<box>"`
+  with `data-box`, `aria-label`, a popover naming the box and why, a legend, colour tokens for
+  light and both dark selectors, a border style per box; LaTeX one `xcolor` macro per box and a
+  legend; a whole cite unboxed; a number outside a citation is text (the page's uncited-number
+  refusal, `check_page`'s loose-number scan and `render_html`'s `numbers` are gone; `check_page`
+  refuses a box the renderer never draws); a quote of a declared log refused in both views;
+  `check_table` asks `is_evidence` and `is_toolkit_receipt` (main's call on row 3's residual 1).
+  `agents/reviewer_tools.ReviewerRender.__call__` takes `(report, lookup)` (no scope or numbers).
+  Stateless review (`tmp_review_value_boxes_7.md`): fixed — a table cited by a declared log refused
+  (F1), the legend names the prose only (F3), the box meanings cover the request, commit records and
+  an unverified paper value (F4), the skipped compile cell holds boxes in the title, a heading, a
+  table caption and cell (F5), reference chips and unboxed values drawn neutral so no reference
+  reads as a choice box (D3 b).
+- 2026-11-28 — Main's calls on review 7: a quote typeset as coloured text after its box letter,
+  never framed, so it breaks at any length (F2); every box carries its letter in both views, E, C,
+  F, P (D1); a table or figure shown from its receipt carries its box like a value (`receipt_box`;
+  its lineage is row 6's) (D2).

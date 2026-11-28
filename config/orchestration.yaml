@@ -103,17 +103,17 @@ stores:
 # ── Report validation (row RC0): each report class's jobs, in pipeline order (parse, resolve, evidence, route, render) ──
 # Frozen for the run; a unit definition names none. A refusal lists its problems under "<report> · <job>:".
 report_jobs:
-  worker_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, worker_rules]
-  lead_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, lead_rules]
-  reviewer_report: [report_written, citations_resolve, citations_evidence, reviewer_rules, reviewer_render]
-  literature_report: [report_written, librarian_support, citations_resolve, citations_evidence, librarian_rules]
-  tool_request: [brief_handles, brief_records]          # a worker's tool request
-  what_to_probe: [brief_handles]                        # the lead's probe to its workers
-  follow_up: [brief_handles]                            # the reviewer's task to a team
-  tool_brief: [brief_handles, brief_records, depends_on_links, depends_on_tools, bound_name]  # a chain link (spec<n>)
+  worker_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, citations_lineage, worker_rules]
+  lead_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, citations_lineage, lead_rules]
+  reviewer_report: [report_written, citations_resolve, citations_evidence, citations_lineage, reviewer_rules, reviewer_render]
+  literature_report: [report_written, librarian_support, citations_resolve, citations_evidence, citations_lineage, librarian_rules]
+  tool_request: [report_written, brief_handles, brief_records]          # a worker's tool request
+  what_to_probe: [report_written, brief_handles]                        # the lead's probe to its workers
+  follow_up: [report_written, brief_handles]                            # the reviewer's task to a team
+  tool_brief: [report_written, brief_handles, brief_records, depends_on_links, depends_on_tools, bound_name]  # a chain link (spec<n>)
   verdict: [verdict_written, verdict_rules]             # the co-lead's verdict on a tool
-  job: [brief_handles, brief_records]                   # a job one unit asks another (ask), judged at the ask
-  answer: [report_written, citations_resolve, citations_evidence, answer_rules]  # the asked unit's answer to a job
+  job: [report_written, brief_handles, brief_records]                   # a job one unit asks another (ask), judged at the ask
+  answer: [report_written, citations_resolve, citations_evidence, citations_lineage, answer_rules]  # the asked unit's answer to a job
 
 # ── Tool discovery ──
 disabled_tools: []   # tool names to hide from the catalogue regardless of what the toolkit exposes

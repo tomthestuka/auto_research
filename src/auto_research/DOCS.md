@@ -188,7 +188,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   came, put only by the run's spawn registry, id `answer/<job>`, its handles the receipts the answer
   cites, admitted to the asker's citable scope when shown; rendered `[Answer from <unit> to your job
   <job>]`)
-  and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` is the user
+  and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` (a
+  written text's ⟦ ⟧ printed as [ ], `provenance.bindings.escape_reserved`; a report's or an answer's boxes kept) is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
   `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `fail(exc)` (ruling D6) ends the run with
@@ -425,3 +426,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   commit) and raises `ToolkitUnreadable` when git cannot read the branch (never "not committed").
 - 2026-11-24 — Row RC2: `run_control` inbox kind `answer` (waking; `InboxEntry.render` `[Answer from <unit> to
   your job <job>]` with the cited receipts named as citable).
+- 2026-11-28 — Value boxes row 5 (main's call F2): `InboxEntry.render` prints each ⟦ or ⟧ of a written
+  text (a message, a reply, a steer, a brief, the coder's question) as [ or ], so only the runtime
+  draws a value's box; a child's report and an answer keep the boxes `_for_reader` drew; the entry's
+  `text` keeps what was written.

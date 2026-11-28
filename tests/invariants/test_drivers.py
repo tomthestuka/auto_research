@@ -504,7 +504,8 @@ def test_the_reviewer_reads_the_humans_reply_as_the_graph_hands_it(tmp_path):
 
 #: Each phrase and event constant, and the production module whose own text holds it.
 _WORDS = {
-    "NOT_RUN": "guard/exit.py", "TYPED_NUMBER": "provenance/bindings.py",
+    "NOT_RUN": "guard/exit.py",
+    "NO_STORE_END": "agents/react.py",
     "NOT_CITABLE": "provenance/bindings.py", "NOT_EVIDENCE": "provenance/bindings.py",
     "LOCATOR_NOT_PAPER": "provenance/bindings.py", "PAPER_UNPLACED": "provenance/bindings.py",
     "CI_FAILED": "agents/react.py", "REVIEW_REJECTED": "agents/react.py", "NOT_COMMITTED": "agents/react.py",

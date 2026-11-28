@@ -792,7 +792,7 @@ class ReviewerAgent(Unit):
         """A reviewer turn's report workspace, ``name`` its record file: the report kind's class and
         surface, checked against ``lookup`` (the turn's citable scope) by the reviewer's own walk of
         its nested prose."""
-        from auto_research.agents.reviewer_tools import REVIEWER_EDIT_DESCRIPTION, reviewer_claims, reviewer_scope
+        from auto_research.agents.reviewer_tools import REVIEWER_EDIT_DESCRIPTION, reviewer_claims
         from auto_research.provenance import check_report_fields
 
         source, kind = self.source, self.report_kind
@@ -806,11 +806,7 @@ class ReviewerAgent(Unit):
             brief_ids=kind.briefs,
             receipts=lookup,
             receipt_source=source,
-            itemised=(),
-            provenance_check=lambda r, sources=False: check_report_fields(
-                reviewer_claims(r), lookup, own_source=source, itemised=(),
-                scope=reviewer_scope(lookup), sources=sources,
-            ),
+            provenance_check=lambda r: check_report_fields(reviewer_claims(r), lookup, own_source=source),
             report_class=self.definition.report,
             edit_description=REVIEWER_EDIT_DESCRIPTION,
             viewable=self._viewable_by_message,
@@ -1666,8 +1662,9 @@ def _mint_task_input(store: ReceiptStore | None, task: Any) -> str | None:
 
 
 def _for_reader(item: Any, store: ReceiptStore | None) -> Any:
-    """A report or task as another unit reads it: each value reference followed by its value
-    (``2.72 [h#/k]``): the reader reasons with the number, opens its source, and sees a typed one."""
+    """A report or task as another unit reads it (``provenance.bindings.render_values``): each cited
+    value in the box the runtime decided (``⟦evidence 2.72 h#/k⟧``), so the reader reasons with the
+    value, sees what it is and opens its source; a number typed outside a citation reads as text."""
     dumped = item.model_dump(mode="json")
     if store is None:
         return dumped
@@ -3175,11 +3172,14 @@ VERDICT_CLASS = "verdict"
 
 
 def verdict_written(turn: Any, verdict: Any | None) -> list[str]:
-    """Job ``parse`` of the co-lead's verdict at ``turn_end``: a verdict is written."""
+    """Job ``parse`` of the co-lead's verdict at ``turn_end``: a verdict is written, and its texts
+    hold no ⟦ or ⟧ (the delimiters only the runtime draws; ``react.reserved_written``)."""
     if verdict is None:
         return ["Write your verdict with write_report first: approved, issues, checks_adequate, "
                 "rationale and commit_summary, as the tool's description lays them out."]
-    return []
+    from auto_research.agents.react import reserved_written
+
+    return reserved_written(verdict)
 
 
 def verdict_rules(turn: Any, verdict: Any) -> list[str]:
@@ -3548,9 +3548,11 @@ def _payload_text(payload: Mapping[str, Any]) -> str:
 
     The output schema is enforced by the provider (native structured output /
     function calling), so it is no longer injected into the prompt — only the
-    task data is sent.
+    task data is sent. Characters as they are (``ensure_ascii=False``), so a model reads a value's box
+    ``⟦evidence 2.72 h#/k⟧`` as the inbox paths deliver it, never as ``\\u27e6`` escapes (value boxes
+    row 5, review F3).
     """
-    return json.dumps(payload, sort_keys=True)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
 
 
 def _team_for_role(role: PromptRole) -> str:

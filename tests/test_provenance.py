@@ -131,14 +131,17 @@ def test_paper_normalisation_rejoins_spaced_number_tokens():
 
 # -- scoped grounding -------------------------------------------------------------------------
 
-def test_a_number_is_grounded_by_its_own_citation_never_by_one_beside_it(store):
-    """User ruling 2026-11-03: one citing syntax; a citation grounds no neighbouring typed number."""
+def test_a_typed_number_is_text_and_each_citation_is_checked_on_its_own(store):
+    """User ruling 2026-11-28 (value boxes): a number typed outside a citation is text, never
+    checked; every citation still is (here a quote that is not exact)."""
     r = _result(store, "PD=3.453 +/- 0.194 %, PA=-20.67 +/- 1.61 deg")
     ok = check_bindings(f'PD is {{{{{r.handle} "PD=3.453 +/- 0.194 %"}}}}.', store)
     assert ok.problems == []
-    bad = check_bindings(f"PD is 3.453 % {{{{{r.handle}}}}}.", store)
-    assert len(bad.problems) == 1 and '"3.453"' in bad.problems[0]
-    assert f'{{{{{r.handle} "3.453"}}}}' in bad.problems[0]  # the quote that binds it
+    typed = check_bindings(f"PD is 3.453 % {{{{{r.handle}}}}}, PA 20.67.", store)
+    assert typed.problems == [] and typed.cited == [r.handle]
+    assert check_bindings("PD is 3.453 %.", store).problems == []
+    (inexact,) = check_bindings(f'PD is 3.453 % {{{{{r.handle} "PD=3.4"}}}}.', store).problems
+    assert inexact.startswith("this text, line 1:15: the quote") and "is not in" in inexact
 
 
 def test_unicode_minus_in_a_quote_matches_ascii_output(store):
@@ -146,15 +149,8 @@ def test_unicode_minus_in_a_quote_matches_ascii_output(store):
     assert check_bindings(f'PA {{{{{r.handle} "PA=−20.67"}}}}', store).problems == []
 
 
-def test_sign_flip_in_prose_is_rejected(store):
-    r = _result(store, "PA=-20.67")
-    assert check_bindings(f"PA = 20.67° {{{{{r.handle}}}}}", store).problems
 
 
-def test_no_citation_means_nothing_grounds(store):
-    _result(store, "PD=3.453")
-    res = check_bindings("PD is 3.453 %.", store)
-    assert "types numbers outside a citation" in res.problems[0]
 
 
 def test_pinned_quote_must_be_exact(store):
@@ -165,7 +161,7 @@ def test_pinned_quote_must_be_exact(store):
 
 def test_flagged_receipt_grounds_nothing(store):
     r = _result(store, "PD=3.4", failed=True)
-    assert check_bindings(f"PD 3.4 {{{{{r.handle}}}}}", store).problems
+    assert check_bindings(f"PD 3.4 {{{{{r.handle}}}}}", store).problems == []  # a whole cite describes what happened
     assert "marked failed" in check_bindings(f'{{{{{r.handle} "PD=3.4"}}}}', store).problems[0]
 
 
@@ -176,24 +172,10 @@ def test_unknown_handle_and_self_alias(store):
     assert r.handle == "analyst_worker_0:r1"
 
 
-def test_exemptions_figures_years_and_source_names(store):
-    res = check_bindings("Figure 3 and Figs. 2–5 show GRS 1915+105 (Krawczynski et al. 2022).", store)
-    assert res.problems == []
 
 
-def test_source_designations_pass_with_any_sign_and_ranges_stay_refused(store):
-    """En dash (U+2013) designations are exempt like hyphen and U+2212 ones; an en-dash range is not."""
-    for name in ("Swift J1727.8–1613", "4U 1630–47", "GX 339–4", "4U 1630-47", "4U 1630−47", "GX 339-4"):
-        assert check_bindings(f"We observed {name}.", store).problems == [], name
-    for prose in ("The 2–8 keV band.", "PD 2–8 was used.", "between 3–5 sources"):
-        assert check_bindings(prose, store).problems, prose
 
 
-def test_exempt_spans_from_a_markup_caller(store):
-    prose = "$\\chi^2$ is small"
-    assert check_bindings(prose, store).problems
-    i = prose.index("2")
-    assert check_bindings(prose, store, exempt_spans=[(i, i + 1)]).problems == []
 
 
 def test_findings_are_scoped_per_item_and_summary_by_the_whole_report(store):
@@ -213,18 +195,6 @@ def test_render_replaces_quotes_and_cites(store):
     assert out == r"We find PD = 4.02 \% ."
 
 
-def test_a_broken_scope_receipt_grounds_nothing_and_raises_nothing(store, tmp_path):
-    data = tmp_path / "gone.csv"
-    data.write_text("PD 9.9\n")
-    stale = store.mint(source="w", kind="data", produced_by="research_toolkit.t.t", toolkit_commit=RECORDED_COMMIT, path=data)
-    data.unlink()
-    good = _result(store, "PD=3.453")
-    res = check_report_fields({"summary": "PD 3.453."}, store, itemised=(),
-                              scope=[stale.handle, good.handle])
-    # The typed number is refused (no citation binds it); the stale scope receipt raises nothing
-    # and the hint names only the good one.
-    assert len(res.problems) == 1 and f'{{{{{good.handle} "3.453"}}}}' in res.problems[0]
-    assert stale.handle not in res.problems[0]
 
 
 def test_normalised_texts_are_computed_once_per_report(store):
@@ -247,14 +217,12 @@ def test_normalised_texts_are_computed_once_per_report(store):
     assert calls == [r.handle]
 
 
-def test_source_names_with_a_hyphenated_number_are_not_numbers(store):
-    assert check_bindings("Cyg X-1, Sco X-1 and DU-3 were observed.", store).problems == []
 
 
 def test_a_range_grounds_against_the_same_range(store):
     r = _result(store, "fit in the 2-8 keV band; also 1.2e-3")
     assert check_bindings(f'Fit the {{{{{r.handle} "2-8 keV"}}}} band.', store).problems == []
-    assert check_bindings(f"The value 3 {{{{{r.handle}}}}}.", store).problems  # exponent is not "3"
+    assert check_bindings(f'The value {{{{{r.handle} "also 1.2e-3"}}}}.', store).problems == []
 
 
 def test_edit_report_serves_a_report_that_is_not_figured(tmp_path, store):
@@ -283,8 +251,9 @@ def test_edit_report_serves_a_report_that_is_not_figured(tmp_path, store):
                          provenance_check=lambda rep: check_bindings(rep.abstract, store))
     out = asyncio.run(execute_write_report(ws, {"content": f'# abstract\nPD {{{{{r.handle} "PD=3.453"}}}}\n'}))
     assert not out.is_error and "Provenance" not in out.text
-    out = asyncio.run(execute_edit_report(ws, {"old_string": f'PD {{{{{r.handle} "PD=3.453"}}}}', "new_string": "PD 3.45"}))
-    assert "turn_end will refuse until these are fixed:\nresult · evidence:" in out.text
+    out = asyncio.run(execute_edit_report(ws, {"old_string": f'PD {{{{{r.handle} "PD=3.453"}}}}',
+                                               "new_string": f'PD {{{{{r.handle} "PD=3.45"}}}}'}))
+    assert "turn_end will refuse until these are fixed:\nresult · resolve:" in out.text
 
 
 def test_inputs_are_citable_by_every_unit_but_ground_only_when_cited(store):
@@ -296,10 +265,10 @@ def test_inputs_are_citable_by_every_unit_but_ground_only_when_cited(store):
                             produced_by="research_request").handle == ask.handle
     view = ScopedLookup(store, own_source="analyst_worker_0")
     assert ask.handle in view.handles()
-    # Visible is not in scope: a number the task stated is repeatable only with the task cited.
-    assert check_bindings("We analysed ObsID 02008401.", view).problems
-    assert check_bindings(f"We analysed ObsID 02008401 {{{{{ask.handle}}}}}.", view).problems  # beside it: no
+    # A number the task stated may be typed (text) or quoted from the request (a choice).
+    assert check_bindings("We analysed ObsID 02008401.", view).problems == []
     assert check_bindings(f'We analysed ObsID {{{{{ask.handle} "02008401"}}}}.', view).problems == []
+    assert check_bindings(f'We analysed ObsID {{{{{ask.handle} "02008402"}}}}.', view).problems  # exact
 
 
 def test_math_alphanumerics_fold_but_superscripts_do_not():
@@ -325,9 +294,6 @@ def test_a_changed_original_file_fails_verify(store, tmp_path):
     assert "has changed" in store.verify(r.handle)
 
 
-def test_ordinals_that_name_roles_and_steps_are_not_numbers(store):
-    text = "Worker 0 and worker 1 agree; DU 2 in round 3 at step 4 of link 1."
-    assert check_bindings(text, store).problems == []
 
 
 def test_the_closest_passage_is_itself_quotable(store):
@@ -360,19 +326,11 @@ def test_a_signed_value_in_a_table_row_is_not_read_as_a_range(store):
     r = store.mint(source="lib", kind="result", produced_by="research_toolkit.t.extract", toolkit_commit=RECORDED_COMMIT,
                    data="Cyg X-1 4.1 ± 0.2 −22 ± 2 [31]\nband 2 - 8 keV")
     assert check_bindings(f'{{{{{r.handle} "−22 ± 2"}}}}', store).problems == []
-    assert check_bindings(f"PA = −22 ± 2 {{{{{r.handle}}}}}", store).problems  # typed beside a citation
     hay = normalise("band 2 - 8 keV", "web")  # page text spaces a range; normalised both ways
     for q in ("2 - 8 keV", "2-8 keV"):
         assert bounded_find(hay, normalise(q, "web")), q
 
 
-def test_enumerators_identifiers_and_status_codes_are_not_numbers(store):
-    text = ("Found via search: (1) the first paper, (2) arXiv:2101.00001v2 and astro-ph/0601001, "
-            "doi 10.3847/1538-4357/ac1234, bibcode 2022Sci...378..650K; arxiv returned "
-            '"401 Unauthorized" and nasa_ads HTTP 429.')
-    assert check_bindings(text, store).problems == []
-    # a bare 4.5-digit value is still a number
-    assert check_bindings("the flux is 3456.12345 counts", store).problems
 
 
 def test_quote_hint_names_the_receipt_that_holds_it(store):
@@ -392,17 +350,8 @@ def test_quote_hint_never_offers_a_text_that_lost_the_sign(store):
     assert "without the sign" in res.problems[0] and "closest passage" not in res.problems[0]
 
 
-def test_sexagesimal_coordinates_are_names(store):
-    assert check_bindings("any source at right ascension 00h00m or 12h34m56.7s", store).problems == []
 
 
-def test_an_input_grounds_only_the_text_that_cites_it(store):
-    ask = store.mint_input("Analyse NuSTAR ObsID 30001011002.", kind="human", produced_by="research_request")
-    res = check_report_fields({
-        "title": "Triage of NuSTAR ObsID 30001011002",
-        "follow_up": [f'Re-reduce ObsID {{{{{ask.handle} "30001011002"}}}}'],
-    }, store, itemised=(), scope=[ask.handle])
-    assert len(res.problems) == 1 and res.problems[0].startswith("title")
 
 
 def _paper(store, tmp_path):
@@ -423,16 +372,13 @@ def test_a_paper_value_must_be_attributed_with_a_locator(store, tmp_path):
     from auto_research.provenance import paper_attributions
 
     p = _paper(store, tmp_path)
-    # one paper citation never exempts the numbers beside it
-    res = check_bindings(f"The published PD is 4.0 ± 0.2 % {{{{{p.handle}}}}}.", store)
-    assert res.problems and "attributed with where it is in the paper" in res.problems[0]
     # attributed without a locator: refused, naming what to add
     res = check_bindings(f'PD {{{{{p.handle} "4.0 ± 0.2 %"}}}}.', store)
     assert "without saying where" in res.problems[0]
-    # attributed with a locator: accepted, and listed for verification against the PDF
+    # attributed with a locator: accepted, and listed for verification against the PDF; a number
+    # typed beside it is text
     ok = f'PD {{{{{p.handle} "4.0 ± 0.2 %" Table 2}}}} while we measured 3.9 here.'
-    res = check_bindings(ok, store)
-    assert len(res.problems) == 1 and '"3.9"' in res.problems[0]
+    assert check_bindings(ok, store).problems == []
     got = paper_attributions(ok, store)
     assert [(a.handle, a.value, a.locator) for a in got] == [(p.handle, "4.0 ± 0.2 %", "Table 2")]
 
@@ -448,20 +394,23 @@ def test_text_after_a_quote_is_refused_unless_the_receipt_is_a_paper(store):
     assert f"write {{{{{keyed.handle}#/pa_deg}}}}" in problem
 
 
-def test_a_value_reference_reads_the_returned_value_and_a_typed_copy_is_refused(store):
+def test_a_value_reference_reads_the_returned_value_and_a_quote_restating_it_is_refused(store):
     from auto_research.provenance.bindings import display_value, render_values
 
-    r = _result(store, json.dumps({"band": {"stat_deg": 9.553035400135778, "n": 7}, "rows": [1, 2]}))
+    from tests.fixtures.store_records import store_read
+
+    r = _result(store, json.dumps({"band": {"stat_deg": 9.553035400135778, "n": 7}, "rows": [1, 2]}),
+                inputs=[store_read()])
     ok = check_bindings(f"The band limit is {{{{{r.handle}#/band/stat_deg}}}} deg.", store)
     assert ok.problems == [] and ok.cited == [r.handle]
     assert display_value(9.553035400135778) == "9.55"
     assert render_values(f"limit {{{{{r.handle}#/band/stat_deg}}}} deg", store) == (
-        f"limit 9.55 [{r.handle}#/band/stat_deg] deg")
+        f"limit ⟦evidence 9.55 {r.handle}#/band/stat_deg⟧ deg")
+    # Evidence whose chain reaches no store object gets no box (row 6 review F5): it reads as written.
+    loose = _result(store, json.dumps({"band": {"stat_deg": 9.553035400135778}}))
+    assert render_values(f"limit {{{{{loose.handle}#/band/stat_deg}}}} deg", store) == (
+        f"limit {{{{{loose.handle}#/band/stat_deg}}}} deg")
 
-    (typed,) = check_bindings(f"The band limit is 9.553035400135778 deg {{{{{r.handle}}}}}.", store).problems
-    assert '"9.553035400135778" (' in typed and f"→ {{{{{r.handle}#/band/stat_deg}}}}" in typed
-    (rounded,) = check_bindings(f"The band limit is 9.55 deg {{{{{r.handle}}}}}.", store).problems
-    assert f"it rounds {{{{{r.handle}#/band/stat_deg}}}}" in rounded
     (quoted,) = check_bindings(f'Limit {{{{{r.handle} "9.553035400135778"}}}} deg.', store).problems
     assert "restates values" in quoted
     (wrong,) = check_bindings(f"Limit {{{{{r.handle}#/band/stat}}}}.", store).problems
@@ -471,8 +420,6 @@ def test_a_value_reference_reads_the_returned_value_and_a_typed_copy_is_refused(
     text = _result(store, "PD = 4.02 +/- 0.21 %")
     (plain,) = check_bindings(f"PD {{{{{text.handle}#/pd}}}}.", store).problems
     assert "holds text, not a returned value" in plain
-    (printed,) = check_bindings(f"PD 4.02 {{{{{text.handle}}}}}.", store).problems  # a printed value is quoted
-    assert f'{{{{{text.handle} "4.02"}}}}' in printed
 
 
 def test_the_run_store_lives_outside_the_readable_workspace(tmp_path):
@@ -522,8 +469,6 @@ def test_what_a_role_read_is_recorded_but_never_evidence(store, tmp_path, produc
     assert not is_evidence(r)
     cited = check_bindings(f"PD = 4.4 {{{{{r.handle}}}}}", store).problems
     assert any(what in p and "not evidence" in p for p in cited), cited
-    # In scope it grounds nothing and raises nothing — including a line-number prefix (R7).
-    assert check_bindings("inclination 31 deg", store, scope=[r.handle]).problems
 
 
 def test_what_counts_as_evidence(store):
@@ -752,11 +697,11 @@ def test_a_key_with_spaces_and_a_whole_value_are_referenced_and_leftover_markup_
 
     banded = _result(store, json.dumps({"2-3 keV": {"q": 0.012345}}))
     assert check_bindings(f"q is {{{{{banded.handle}#/2-3 keV/q}}}}.", store).problems == []
-    (copied,) = check_bindings(f"q is 0.012345 {{{{{banded.handle}}}}}.", store).problems
-    assert f"{{{{{banded.handle}#/2-3 keV/q}}}}" in copied
-    whole = _result(store, json.dumps(4.0213))
+    from tests.fixtures.store_records import store_read
+
+    whole = _result(store, json.dumps(4.0213), inputs=[store_read()])
     assert check_bindings(f"PD {{{{{whole.handle}#}}}} %.", store).problems == []
-    assert render_values(f"PD {{{{{whole.handle}#}}}} %", store) == f"PD 4.02 [{whole.handle}#] %"
+    assert render_values(f"PD {{{{{whole.handle}#}}}} %", store) == f"PD ⟦evidence 4.02 {whole.handle}#⟧ %"
     for bad in (f"PD {{{{{whole.handle} / pd}}}} %.", "PD {{lib:p1 12.5 Table 2}}."):
         problems = check_bindings(bad, store).problems
         assert any("markup the check reads as nothing" in p for p in problems), bad
@@ -764,40 +709,27 @@ def test_a_key_with_spaces_and_a_whole_value_are_referenced_and_leftover_markup_
     assert any("self:r1, which is not a receipt of this run" in p for p in own)  # never the writer's r1
 
 
-def test_honest_restatements_are_not_copies(store):
-    request = store.mint_input("Fit ObsID 1200120101 at 8.60 kpc.", kind="human", produced_by="research_request")
-    r = _result(store, json.dumps({"obsid": 1200120101, "d": 8.6, "channels": 1024, "year": 2023.0}))
-    text = f"ObsID 1200120101 at 8.60 kpc {{{{{request.handle}}}}} uses 1024 channels {{{{{r.handle}}}}}."
-    assert not [p for p in check_bindings(text, store).problems if "types values" in p]
 
 
-def test_a_rounded_hint_names_a_cited_result_and_only_when_one_fits(store):
-    """A typed number is refused whatever it sits beside; the rounding hint reads only the results
-    the text cites (the scope is too large to search per number, review 2026-11-03)."""
-    cited = _result(store, json.dumps({"pd": 0.4712}))
-    other = _result(store, json.dumps({"chi2": 0.5123}))
-    (alone,) = check_bindings(f"PD is 0.47 {{{{{cited.handle}}}}}.", store, scope=[other.handle]).problems
-    assert f"it rounds {{{{{cited.handle}#/pd}}}}" in alone
-    (scoped,) = check_bindings(f"PD is 0.51 {{{{{cited.handle}}}}}.", store, scope=[other.handle]).problems
-    assert "it rounds" not in scoped
-    twin = _result(store, json.dumps({"x": 0.4749}))
-    (ambiguous,) = check_bindings(f"PD is 0.47 {{{{{cited.handle}}}}} {{{{{twin.handle}}}}}.", store).problems
-    assert "it rounds" not in ambiguous
 
 
-def test_a_report_handed_to_a_model_keeps_its_quotes_and_attributions_whole(store):
-    from types import SimpleNamespace
-
+def test_a_report_handed_to_a_model_shows_each_value_and_quote_in_its_box(store, tmp_path):
+    """Value boxes (rulings 2026-11-28): a reader sees each cited value, quote and paper value in the
+    box the runtime decided, a whole cite and a typed number as written, a typed ⟦ as a bracket."""
     from auto_research.agents.roles import _for_reader
     from auto_research.schemas import AnalystReport
 
-    r = _result(store, json.dumps({"slope": 1.2714}))
-    finding = (f'PD {{{{lib:p3 "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{r.handle} "slope = 1.27"}}}}; '
-               f"fit {{{{{r.handle}#/slope}}}} {{{{{r.handle}}}}}")
+    from tests.fixtures.store_records import store_read
+
+    paper = _paper(store, tmp_path)
+    r = _result(store, json.dumps({"slope": 1.2714}), inputs=[store_read()])
+    printed = _result(store, "slope = 1.27 over 3 bins", inputs=[store_read()])
+    finding = (f'PD {{{{{paper.handle} "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{printed.handle} "slope = 1.27"}}}}; '
+               f"fit {{{{{r.handle}#/slope}}}} {{{{{r.handle}}}}} at 3 bins ⟦x⟧")
     read = _for_reader(AnalystReport(summary="s", findings=[finding], status="succeeded"), store)
     assert read["findings"] == [
-        f'PD {{{{lib:p3 "4.0 ± 0.2 %" Table 2}}}}; slope {{{{{r.handle} "slope = 1.27"}}}}; '
-        f"fit 1.27 [{r.handle}#/slope] {{{{{r.handle}}}}}"]
+        f'PD ⟦paper "4.0 ± 0.2 %" {paper.handle} Table 2⟧; slope ⟦evidence "slope = 1.27" {printed.handle}⟧; '
+        f"fit ⟦evidence 1.27 {r.handle}#/slope⟧ {{{{{r.handle}}}}} at 3 bins [x]"]
 
 
 def test_a_written_source_tag_is_refused_since_it_would_pass_for_a_rendered_reference(store):
@@ -828,15 +760,10 @@ def test_a_paper_locator_holds_a_place_and_nothing_else(store, tmp_path):
     assert "holds more than a place" in escape
 
 
-def test_an_ordinal_never_swallows_a_decimal_and_a_bare_short_quote_binds_nothing(store):
+def test_a_bare_short_quote_binds_nothing(store):
     r = _result(store, "n = 3 bins; trial 4 of 5")
-    for text in ("trial 4.02 per cent", "DU 4.02", "step 2.41"):
-        assert any("types numbers outside a citation" in p for p in check_bindings(text, store).problems), text
-    assert check_bindings("in trial 4 of the scan", store).problems == []
     (bare,) = check_bindings(f'a {{{{{r.handle} "3"}}}} sigma limit', store).problems
     assert "is a bare number" in bare
-    (hint,) = check_bindings(f"a 3 sigma limit {{{{{r.handle}}}}}", store).problems
-    assert f'{{{{{r.handle} "3"}}}}' not in hint  # no quote suggested for a number a receipt holds by chance
 
 
 def test_every_bracket_holding_a_handle_is_retired_markup(store):
@@ -845,15 +772,6 @@ def test_every_bracket_holding_a_handle_is_retired_markup(store):
         assert any("markup the check reads as nothing" in p for p in check_bindings(text, store).problems), text
 
 
-def test_scope_is_read_only_when_a_number_needs_a_citation(store, monkeypatch):
-    from auto_research.provenance.bindings import _Resolved
-
-    seen = []
-    real = _Resolved.entry
-    monkeypatch.setattr(_Resolved, "entry", lambda self, h: seen.append(h) or real(self, h))
-    scope = [_result(store, f"v {i}.5").handle for i in range(5)]
-    assert check_bindings("No number here.", store, scope=scope).problems == []
-    assert seen == []
 
 
 # -- roles on receipts (value boxes, row 3) ------------------------------------------------------
@@ -884,15 +802,20 @@ def test_a_listing_tools_result_is_navigation_refused_by_its_name_when_cited(tmp
     as a value or a quote it is refused as "a listing a tool returned"; passed to a later call by
     ``$ref`` it is refused the same way and the call never runs. The same call of a tool declaring
     roles grounds the value."""
+    from auto_research.provenance.bindings import render_values
     from auto_research.provenance.store import is_evidence
 
-    store, backend, out = _listing_call(tmp_path)
+    store, backend, out = _listing_call(tmp_path, {"threshold": {"value": 0.5, "reason": "the cut"}})
     assert not out.is_error, out.text
     (result,) = store.receipts(kind="result")
     assert not is_evidence(result)
     for text in (f"Ratio {{{{{result.handle}#/ratios/0}}}}.", f'It printed {{{{{result.handle} "made"}}}}.'):
         problems = check_bindings(text, store, own_source=result.source).problems
         assert any(f"cites {result.handle}, a listing a tool returned" in p for p in problems), problems
+    # What the listing's call was given is a choice (main's call D2): citable, shown in its box.
+    given = f"Cut at {{{{{result.handle}#/$args/threshold}}}}."
+    assert check_bindings(given, store, own_source=result.source).problems == []
+    assert render_values(given, store) == f"Cut at ⟦choice 0.500 {result.handle}#/$args/threshold⟧."
 
     import asyncio
 
@@ -901,7 +824,7 @@ def test_a_listing_tools_result_is_navigation_refused_by_its_name_when_cited(tmp
 
     again = asyncio.run(guard_toolkit_call(backend, "make", {"ratios": {"$ref": f"{result.handle}#/ratios"}},
                                            Scope(store=store, source=result.source, cwd=tmp_path / result.source)))
-    assert again.is_error and f"{result.handle} is a listing a tool returned, a place to look" in again.text
+    assert again.is_error and f"{result.handle} is a listing a tool returned: pass the store record the listing names" in again.text
     assert len(backend.calls) == 1
 
     measured, _, _ = _listing_call(tmp_path / "roles", returns={"$stdout": "measured", "/ratios": "measured"})
@@ -928,3 +851,17 @@ def test_a_receipt_minted_before_roles_loads_with_none_declared(tmp_path):
     assert (replayed.returns, replayed.defaulted) == ({}, [])
     assert is_evidence(replayed)
     assert check_bindings(f'{{{{{old.handle} "PD 2.5"}}}} per cent.', ReceiptStore(root)).problems == []
+
+
+@pytest.mark.parametrize("prose, missing", [
+    ("Figure 3 and Figs. 2–5 in 2022 for GRS 1915+105, Swift J1727.8–1613 and 4U 1630–47", []),
+    ("worker 0 in round 3 saw HTTP 429 at env:1234e5678901 (arXiv:2101.00001v2)", []),
+    ("the flux is 3456.12345 counts", ["3456.12345"]),
+    ("the 2–8 keV band", ["2", "8"]),
+])
+def test_the_ci_returned_value_check_skips_names_and_checks_values(prose, missing):
+    """The exemption list's one remaining reader in a check: the CI pipeline's returned-value check
+    (``sandbox.returns`` via ``ungrounded_numbers``); a report's typed number is text (2026-11-28)."""
+    from auto_research.provenance.bindings import ungrounded_numbers
+
+    assert [m.group() for m in ungrounded_numbers(prose, {})] == missing
