@@ -11,7 +11,8 @@ its own table of the children it started. A unit whose definition holds a grant 
    ``spawn.refused``); the instance ``<parent>/<call>`` from the call's id, made unique within the
    run (a runtime reusing an id across turns, or none, still starts a new child);
 2. the child's own run task, which owns its life: its seat file (``units.seats.add_seat``: its
-   definition's template, no coding pipeline until step 6), hashed on the run's seat record and the
+   definition's template holding the grant its parent set at the spawn, within its own: the spawn's
+   ``grant`` argument, omitted holding nothing, design §12), hashed on the run's seat record and the
    ledger (``unit.seat``); its role class (``agents.roles.UNIT_CLASSES``, the one lookup), parent
    pointer and receipt source (:meth:`Spawner._source`); its wiring (``units.wiring.wire_unit`` over
    processes of its own, started in this task so they close in it); ``unit.spawn`` with parent and
@@ -168,15 +169,21 @@ class AskRight:
 
 @dataclass(frozen=True)
 class SpawnRight:
-    """A unit's right to spawn, as its quick channel holds it: the definitions its grant names
-    (``children``), :meth:`spawn`, and its children's table (:meth:`table`, :meth:`working`)."""
+    """A unit's right to spawn, as its quick channel holds it: its own grant (``grant``, the allow-list
+    every child's grant lies within: the definitions it may spawn, :attr:`children`, and the toolkits it
+    may author into), :meth:`spawn`, and its children's table (:meth:`table`, :meth:`working`)."""
 
     spawner: "Spawner"
     instance: str
-    children: tuple[str, ...]
+    grant: Any
 
-    async def spawn(self, definition: str, brief: str, *, call: str) -> ToolOutcome:
-        return await self.spawner.spawn(self.instance, definition, brief, call=call)
+    @property
+    def children(self) -> tuple[str, ...]:
+        """The definitions the unit may spawn (its grant's ``spawn``)."""
+        return tuple(self.grant.spawn)
+
+    async def spawn(self, definition: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
+        return await self.spawner.spawn(self.instance, definition, brief, call=call, grant=grant)
 
     def mine(self) -> list[Child]:
         return [c for c in self.spawner.children.values() if c.parent == self.instance]
@@ -198,6 +205,48 @@ class SpawnRight:
         return "Your child units:\n" + "\n".join(
             f"- {c.instance} — {c.definition}, receipts {c.source}:…; {states.get(c.status, c.status)}."
             for c in mine)
+
+
+def child_grant(requested: Any) -> Any:
+    """The grant a spawn's ``grant`` argument sets on the child (design §12.2): a ``schemas.unit.Grant``
+    from its object; omitted (``None``), the empty grant (it spawns none and authors none). Raises
+    :class:`SpawnRefused` (rule ``grant``) naming the field for one that does not validate."""
+    from pydantic import ValidationError
+
+    from auto_research.schemas.unit import Grant
+
+    if requested is None or isinstance(requested, Grant):
+        return requested or Grant()
+    if not isinstance(requested, Mapping):
+        raise SpawnRefused("grant", "give the child's grant as an object {spawn, author_tools, max_agents, "
+                                    "max_depth}, or leave it out for a child that spawns and authors nothing")
+    try:
+        return Grant.model_validate(dict(requested))
+    except ValidationError as exc:
+        fields = "; ".join(f"grant.{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors())
+        raise SpawnRefused("grant", fields) from exc
+
+
+def grant_problem(definition: Any) -> str | None:
+    """Why ``definition``'s grant cannot work for a unit of it, or ``None`` (design §12.4, row K6): its
+    ``author_tools`` need a report filing briefs and at most one toolkit
+    (``units.definitions.pipeline_grant_problem``), a model member on our loop (the pipeline's own
+    rule, ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the
+    three vendor rules against that member (``sandbox.review.select_pipeline_pair``)."""
+    from auto_research.sandbox.coder.harness import pipeline_runtime_problem
+    from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
+    from auto_research.units.definitions import pipeline_grant_problem
+
+    if definition.author_toolkit is None:
+        return None
+    problem = pipeline_grant_problem(definition) or pipeline_runtime_problem(definition)
+    if problem is not None:
+        return problem
+    try:
+        select_pipeline_pair(holder_provider(definition), holder=f"a {definition.name}")
+    except PipelineVendorRefused as exc:
+        return f"grant.author_tools: {exc}"
+    return None
 
 
 class Spawner:
@@ -237,14 +286,16 @@ class Spawner:
 
     def _grant(self, unit: Any, instance: str) -> None:
         grant = unit.definition.grant
-        if grant is not None:
-            unit.spawn_right = SpawnRight(self, instance, tuple(grant.children))
+        if grant is not None and grant.spawn:  # an empty spawn list declares no spawn tool
+            unit.spawn_right = SpawnRight(self, instance, grant)
 
     # -- a spawn --------------------------------------------------------------------------------
 
-    async def spawn(self, parent: str, name: str, brief: str, *, call: str) -> ToolOutcome:
-        """Start a child of ``parent`` from definition ``name`` on ``brief`` (module docstring); the
-        answer the parent reads: the child's address once it is wired, or why it did not start."""
+    async def spawn(self, parent: str, name: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
+        """Start a child of ``parent`` from definition ``name`` on ``brief`` (module docstring) holding
+        ``grant`` (design §12.2: the allow-list its parent sets, within the parent's own; omitted, it
+        holds nothing); the answer the parent reads: the child's address once it is wired, or why it
+        did not start."""
         from auto_research.units.definitions import DefinitionError, definition_of
 
         if not str(brief or "").strip():
@@ -252,17 +303,22 @@ class Spawner:
         segment = self._segment(parent, call)
         instance = f"{parent}/{segment}"
         record = self.run.instances.get(parent)
-        grant = record.definition.grant if record is not None else None
+        held = record.definition.grant if record is not None else None
         try:
             if self.closed:
                 raise SpawnRefused("stopping", "the run is ending, so no unit is started")
-            if grant is None or name not in grant.children:
-                named = ", ".join(grant.children) if grant is not None else "none"
+            if held is None or name not in held.spawn:
+                named = ", ".join(held.spawn) if held is not None and held.spawn else "none"
                 raise SpawnRefused("grant", f"{parent} may spawn {named}; {name or '(no definition)'} is not among them")
             try:
-                definition = definition_of(name).model_copy(update={"coding_pipeline": None})
+                definition = definition_of(name).model_copy(update={"grant": child_grant(grant)})
             except DefinitionError as exc:
                 raise SpawnRefused("grant", str(exc)) from exc
+            # A grant that cannot work is refused here as at launch (design §12.4), before the run's
+            # table records anything.
+            problem = grant_problem(definition)
+            if problem is not None:
+                raise SpawnRefused("grant", problem)
             self.run.spawn(parent, definition, call=segment)
         except SpawnRefused as exc:
             await self._record("spawn.refused", level=2, actor=parent,
@@ -733,7 +789,9 @@ class Spawner:
             else:  # it failed before its seat file was written: counted under its definition's template
                 kind = next((str((r.get("data") or {}).get("definition")) for r in rows
                              if r.get("event") == "spawn.failed" and (r.get("data") or {}).get("instance") == name), "")
-                definitions[name] = definition_of(kind).model_copy(update={"coding_pipeline": None})
+                from auto_research.schemas.unit import Grant
+
+                definitions[name] = definition_of(kind).model_copy(update={"grant": Grant()})
         self.run.restore(rows, definitions)
         restored: list[str] = []
         for name, parent in spawned:
@@ -900,4 +958,4 @@ class Spawner:
 
 
 __all__ = ["AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
-           "SpawnRight", "Spawner", "call_segment"]
+           "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]

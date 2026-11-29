@@ -90,10 +90,12 @@ def _scope(**over) -> RunScope:
 def test_every_shipped_definition_starts_and_spawns_each_of_the_four_up_to_the_count():
     # Ruling 2026-11-22: any unit may spawn any unit; every shipped definition grants all four.
     definitions = load_definitions()
-    assert {name: d.grant.children for name, d in definitions.items()} == {name: NAMES for name in NAMES}
+    assert {name: d.grant.spawn for name, d in definitions.items()} == {name: NAMES for name in NAMES}
     run = Run(max_agents=20, max_depth=5, scope=_scope())
     tops = [run.start(definitions[name], instance=name) for name in NAMES]
-    children = [run.spawn(top, definitions[child], call=f"c{i}")
+    # Each child holds the grant its parent sets (design §12): here every definition to spawn, no toolkit.
+    children = [run.spawn(top, definitions[child].model_copy(update={"grant": Grant(spawn=tuple(NAMES))}),
+                          call=f"c{i}")
                 for top in tops for i, child in enumerate(NAMES)]
     assert len(run.instances) == 20  # four starting units and sixteen children: the cap
     first = children[0]
@@ -135,7 +137,7 @@ def test_a_repeated_call_returns_its_instance_and_a_refused_one_records_nothing(
 def test_a_grants_caps_bind_every_descendant_and_a_starting_grant_is_held_to_the_runs():
     definitions = load_definitions()
     lead = definitions["analyst_lead"]
-    capped = lead.model_copy(update={"grant": Grant(children=lead.grant.children, max_depth=1, max_agents=3)})
+    capped = lead.model_copy(update={"grant": Grant(spawn=lead.grant.spawn, max_depth=1, max_agents=3)})
     run = Run(max_agents=20, max_depth=5, scope=_scope())
     top = run.start(capped, instance="analyst_lead")
     assert (top.max_agents, top.max_depth) == (3, 1)
@@ -146,7 +148,7 @@ def test_a_grants_caps_bind_every_descendant_and_a_starting_grant_is_held_to_the
     run.spawn(top, definitions["reviewer"], call="c3")
     with pytest.raises(SpawnRefused, match="^max_agents"):  # unit 4, past the lead's 3 though the run holds 20
         run.spawn(top, definitions["reviewer"], call="c4")
-    greedy = lead.model_copy(update={"grant": Grant(children=lead.grant.children, max_agents=21)})
+    greedy = lead.model_copy(update={"grant": Grant(spawn=lead.grant.spawn, max_agents=21)})
     with pytest.raises(SpawnRefused, match="^max_agents: analyst_lead_2's grant asks max_agents 21"):
         Run(max_agents=20, max_depth=5, scope=_scope()).start(greedy, instance="analyst_lead_2")
 
@@ -167,8 +169,8 @@ def test_a_starting_unit_beyond_the_runs_scope_is_refused():
 
 
 @pytest.mark.parametrize("edit, says", [
-    ({"grant": {"children": ["analyst_worker", "analyst_wroker"]}},
-     "analyst_lead: grant.children: no definition 'analyst_wroker' in this folder"),
+    ({"grant": {"spawn": ["analyst_worker", "analyst_wroker"]}},
+     "analyst_lead: grant.spawn: no definition 'analyst_wroker' in this folder"),
     ({"reach": {"read": ["runs"], "write": ["own"], "stores": {}, "network": True, "environments": ["analysis"]}},
      "analyst_worker: reach.environments: 'analysis' is not an environment of the run (ar-analysis, ar-xspec, astropy)"),
 ])

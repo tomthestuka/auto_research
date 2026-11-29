@@ -1,5 +1,5 @@
 """One config file per seat (CLAUDE.md §9.4, ruling 2026-11-22) and the coding pipeline's target
-(§9.7 kind B: ``coding_pipeline: <toolkit>``).
+(§9.7 kind B: ``grant.author_tools: [<toolkit>]``, row K6).
 
 Through production's entry points: the seat wiring ``run_research`` and the invariant drivers take
 (``graph.runtime.wire_seat_files``, inside ``wire_seats``), the unit's fresh turn
@@ -17,6 +17,15 @@ import hashlib
 import json
 
 import pytest
+
+#: The definitions every shipped template may spawn (its grant's ``spawn``).
+_SPAWN = ["analyst_lead", "analyst_worker", "librarian_io", "reviewer"]
+
+
+def _authors(*toolkits):
+    """A seat edit setting the grant to spawn what the templates spawn and author into ``toolkits``."""
+    return {"grant": {"spawn": list(_SPAWN), "author_tools": list(toolkits)}}
+
 import yaml
 
 from auto_research.monitor import RunMonitor
@@ -93,7 +102,7 @@ def test_a_seat_whose_file_names_another_model_role_and_prompt_runs_on_them(tmp_
     ({"reviewer": {"name": "analyst_lead"}}, "seat reviewer: name: a seat instantiates its definition"),
     ({"analyst_worker_0": {"execution": "yes"}}, "seat analyst_worker_0: execution:"),
     ({"analyst_worker_0": {"toolkits": ["no_such_toolkit"]}}, "seat analyst_worker_0: toolkits: unknown name 'no_such_toolkit'"),
-    ({"analyst_lead": {"coding_pipeline": "no_such_toolkit"}}, "seat analyst_lead: coding_pipeline: unknown name 'no_such_toolkit'"),
+    ({"analyst_lead": _authors("no_such_toolkit")}, "seat analyst_lead: grant.author_tools: unknown name 'no_such_toolkit'"),
     ({"reviewer": {"report": "worker_report"}}, "its report 'worker_report' is not one the ReviewerAgent files"),
 ])
 def test_a_seat_edit_that_does_not_name_a_seat_field_or_resolving_value_is_refused(tmp_path, edits, says):
@@ -108,13 +117,13 @@ def test_a_definition_naming_an_undeclared_pipeline_target_fails_its_load(tmp_pa
 
     path = tmp_path / "analyst_lead.yaml"
     data = yaml.safe_load((repo_config_dir() / "units" / "analyst_lead.yaml").read_text(encoding="utf-8"))
-    data["coding_pipeline"] = "elsewhere"
+    data["grant"]["author_tools"] = ["elsewhere"]
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    with pytest.raises(DefinitionError, match="coding_pipeline: unknown name 'elsewhere'"):
+    with pytest.raises(DefinitionError, match="grant.author_tools: unknown name 'elsewhere'"):
         load_definition(path)
-    data["coding_pipeline"] = True  # no bool any more: a toolkit's name or null
+    data["grant"]["author_tools"] = True  # a list of toolkit names
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
-    with pytest.raises(DefinitionError, match="coding_pipeline"):
+    with pytest.raises(DefinitionError, match="author_tools"):
         load_definition(path)
 
 
@@ -207,25 +216,15 @@ def test_a_fresh_turn_refuses_a_seat_file_changed_outside_the_runtime(tmp_path):
 def test_the_pipeline_target_is_the_seats_grant_and_the_analysis_pass_authors_there(tmp_path):
     from auto_research import toolkit_contract
     from auto_research.graph.runtime import default_consensus
-    from auto_research.units.seats import pipeline_target
 
     units = _units(workers=1)
     seats = _wire("r5", units, RunMonitor(chatter=1, jsonl_path=tmp_path / "m.jsonl", run_id="r5"))
-    target = toolkit_contract.toolkit_named(units["analyst_lead"].definition.coding_pipeline)
-    assert pipeline_target({n: s.definition for n, s in seats.items()}, frozenset({"analyst_lead"})) == target.name
+    target = toolkit_contract.toolkit_named(units["analyst_lead"].definition.author_toolkit)
+    assert seats["analyst_lead"].definition.author_toolkit == target.name
     consensus = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=target.name)
     assert (consensus.toolkit_root, consensus.direct_branch) == (target.root, target.authoring_branch)
     off = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=None)
     assert (off.toolkit_root, off.direct_branch) == (None, None)
-
-
-def test_only_the_leads_seat_holds_the_pipeline_and_the_lead_authors_only_with_its_grant(tmp_path):
-    """Review P2: a grant on another role's seat is refused (only the lead drives a pipeline until step
-    6), and a lead whose seat holds none offers no authoring however the analysis pass is configured."""
-    with pytest.raises(SeatError, match="seat reviewer: coding_pipeline: only analyst_lead drives"):
-        _wire("r11", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r11"),
-              edits={"analyst_lead": {"coding_pipeline": None}, "reviewer": {"coding_pipeline": "research_toolkit"}})
-    assert not list(seats_dir("r11").glob("*.yaml"))
 
 
 def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(tmp_path, monkeypatch):
@@ -248,7 +247,7 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
         arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
         science_context="c", expected_behavior="b", proposed_tool_name="t",
         validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}])}
-    for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": {"coding_pipeline": None}})):
+    for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": _authors()})):
         units = _units(1)
         _wire(run_id, units, RunMonitor(chatter=1, jsonl_path=None, run_id=run_id), edits=edits)
         if units["analyst_lead"].tools is None:  # read tools, so the cycle reaches its instruction
@@ -288,7 +287,7 @@ def test_a_seat_whose_model_role_runs_on_an_sdk_is_refused_the_pipeline(tmp_path
 
     monkeypatch.setitem(units_runtime.RUNTIMES, "claude-agent-sdk", "tests.runtimes:ScriptedRuntime")
     with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
-        with pytest.raises(SeatError, match="a unit granted the coding pipeline"):
+        with pytest.raises(SeatError, match="a unit holding the coding pipeline"):
             _wire("r14", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r14"),
                   edits={"analyst_lead": {"model": "analyst_worker"}})
 
@@ -302,9 +301,9 @@ def test_two_runs_of_the_process_hold_their_own_pipeline_targets(tmp_path):
     try:
         first = _wire("r15a", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15a"))
         second = _wire("r15b", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15b"),
-                       edits={"analyst_lead": {"coding_pipeline": None}})
-        assert first["analyst_lead"].definition.coding_pipeline == "research_toolkit"
-        assert second["analyst_lead"].definition.coding_pipeline is None
+                       edits={"analyst_lead": _authors()})
+        assert first["analyst_lead"].definition.author_toolkit == "research_toolkit"
+        assert second["analyst_lead"].definition.author_toolkit is None
     finally:
         runtime._CONTRACT_RUNS.difference_update({"r15a", "r15b"})
 
@@ -316,11 +315,11 @@ def test_a_resumes_heal_reads_the_target_from_the_leads_checked_seat_file(tmp_pa
 
     assert _resumed_pipeline("never-seeded") == "research_toolkit"  # the lead's template
     _wire("r16", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r16"),
-          edits={"analyst_lead": {"coding_pipeline": None}})
+          edits={"analyst_lead": _authors()})
     assert _resumed_pipeline("r16") is None
     path = seats_dir("r16") / "analyst_lead.yaml"
-    path.write_text(path.read_text(encoding="utf-8").replace("coding_pipeline: null",
-                                                             "coding_pipeline: research_toolkit"), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("author_tools: []",
+                                                             "author_tools: [research_toolkit]"), encoding="utf-8")
     with pytest.raises(SeatError, match="changed outside the runtime"):
         _resumed_pipeline("r16")
 
@@ -358,12 +357,12 @@ def test_a_pipeline_target_no_executing_seat_runs_is_refused(tmp_path, two_toolk
     """Re-review Q2: the lead authoring into a toolkit no worker runs would commit tools no seat calls."""
     from tests.test_toolkits_per_unit import BETA
 
-    with pytest.raises(SeatError, match=f"coding_pipeline names {BETA}, which no executing seat runs"):
-        _topology("q2", {"analyst_lead": {"coding_pipeline": BETA}}, _units(2))
-    _topology("q2", {"analyst_lead": {"coding_pipeline": BETA}, "analyst_worker_1": {"toolkits": [BETA]}},
+    with pytest.raises(SeatError, match=f"grant.author_tools names {BETA}, which no executing seat runs"):
+        _topology("q2", {"analyst_lead": _authors(BETA)}, _units(2))
+    _topology("q2", {"analyst_lead": _authors(BETA), "analyst_worker_1": {"toolkits": [BETA]}},
               _units(2))  # a worker on it: accepted
     no_workers = {n: u for n, u in _units(1).items() if not n.startswith("analyst_worker")}
-    _topology("q2", {"analyst_lead": {"coding_pipeline": BETA}}, no_workers)  # no worker can ask: accepted
+    _topology("q2", {"analyst_lead": _authors(BETA)}, no_workers)  # no worker can ask: accepted
 
 
 class _OnToolkit:
@@ -477,7 +476,7 @@ def _launch(tmp_path, monkeypatch, *, run_id: str, workers: int = 1, **options) 
 @pytest.mark.parametrize("seats, says", [
     ({"analyst_worker_7": {"toolkits": []}}, "unknown seat(s) 'analyst_worker_7'"),
     ({"analyst_worker_0": {"toolkit": []}}, "seat analyst_worker_0: toolkit: unknown field"),
-    ({"analyst_lead": {"coding_pipeline": "nowhere"}}, "seat analyst_lead: coding_pipeline: unknown name 'nowhere'"),
+    ({"analyst_lead": _authors("nowhere")}, "seat analyst_lead: grant.author_tools: unknown name 'nowhere'"),
 ])
 def test_the_launch_refuses_an_unknown_seat_field_or_pipeline_target_before_its_preflight(
         tmp_path, monkeypatch, seats, says):

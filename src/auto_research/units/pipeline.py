@@ -1,6 +1,6 @@
 """Kind B, the coding pipeline a unit is granted (Phase 3 step 6, row K4; CLAUDE.md §9.7 "Kind B").
 
-A unit whose definition names ``coding_pipeline: <toolkit>`` holds one :class:`Pipeline`, built by
+A unit whose definition names ``grant.author_tools: [<toolkit>]`` holds one :class:`Pipeline`, built by
 ``units.wiring.wire_unit`` (and, for a unit built outside the run's wiring, at first use). It owns
 what the lead's cycle and its chain driver held until row K4, for any holder:
 
@@ -99,11 +99,11 @@ def _run_ending(run_control: Any) -> bool:
 
 def pipeline_target(unit: Any) -> Any:
     """The toolkit ``unit``'s coding pipeline authors into (kind B's target): its definition's grant,
-    ``coding_pipeline: <toolkit>``, as a ``ToolkitContract``; None when it holds none (row K1: the
+    ``grant.author_tools: [<toolkit>]``, as a ``ToolkitContract``; None when it holds none (row K1: the
     target travels with the session, never through a process-wide binding)."""
     from auto_research.toolkit_contract import toolkit_named
 
-    name = getattr(getattr(unit, "definition", None), "coding_pipeline", None)
+    name = getattr(getattr(unit, "definition", None), "author_toolkit", None)
     return toolkit_named(name) if name else None
 
 
@@ -493,6 +493,31 @@ class Chain:
         self.blocked: str | None = None
         #: Every closed link's record of this turn, one per link (B5b), stacked in the cut's answer.
         self.link_records: list[str] = []
+        #: The pipeline's layout the holder's ``author_chain`` chose (design §2.8, row K6): a
+        #: ``sandbox.review.PipelinePair`` (coder and co-lead members) passing the three vendor rules
+        #: against the holder; ``None`` until a chain is filed (a link then opens on the default pair).
+        self.layout: Any = None
+
+    # ── the pipeline's layout (row K6) ──────────────────────────────────────────────────────────
+
+    def choose_layout(self, coder: str | None = None, colead: str | None = None) -> str | None:
+        """Choose the pipeline's coder and co-lead members for the links this chain opens (design
+        §2.8; ruling Q3: the holder names them, default the first pair that passes): the pair is
+        checked by vendor against the holder's own model member (coder ≠ holder, co-lead ≠ holder,
+        coder ≠ co-lead, ``sandbox.review.select_pipeline_pair``). Returns ``None`` once chosen, else
+        the refusal naming the pairs that pass (nothing opens). A chain built with an injected author
+        or co-lead (a benchmark's, a correlated measurement's) keeps them: they are not configured
+        members to choose among."""
+        from auto_research.sandbox.review import PipelineVendorRefused, select_pipeline_pair
+
+        if self.coder is not None or self.colead is not None or self.allow_correlated_review:
+            return None
+        provider = getattr(getattr(getattr(self.lead, "model", None), "config", None), "provider", None)
+        try:
+            self.layout = select_pipeline_pair(str(provider), coder=coder, colead=colead, holder=self._holder())
+        except PipelineVendorRefused as exc:
+            return str(exc)
+        return None
 
     # ── what the turn reads ──────────────────────────────────────────────────────────────────
 
@@ -698,9 +723,19 @@ class Chain:
         await self.lead._record(
             LINK_OPEN, level=5, summary=f"Coding link {name} opened on {self.pool.toolkit}",
             data={"toolkit": self.pool.toolkit, "group": name, "brief_id": brief_id,
-                  "credits_left": self.pool.left()},
+                  "credits_left": self.pool.left(), **self._layout_names()},
         )
         return True
+
+    def _layout_names(self) -> dict[str, str | None]:
+        """The coder and co-lead members the chain's links open with (design §2.8; main's ruling B5,
+        recorded on each ``pipeline.link.open`` so a reopened link can read them): the chosen layout's,
+        else the default pair's (``None`` for a chain given an injected author or co-lead)."""
+        if self.layout is None:
+            self.choose_layout()
+        layout = self.layout
+        return {"coder": layout.coder.name if layout is not None else None,
+                "colead": layout.colead.config.name if layout is not None else None}
 
     async def _refund(self, name: str, reason: str, member: str | None = None) -> bool:
         """Give the link ``name``'s credit back (its coding program never started), and record it,
@@ -794,6 +829,11 @@ class Chain:
         # The session's worktree and branch are named after its group (row K5), so two open groups
         # never share a tree, whatever their tools are called.
         building = getattr(self, "_building", None)
+        if self.layout is None and self.choose_layout() is not None:
+            # A link opened without author_chain choosing (a test's direct advance): the default pair,
+            # or the refusal as the link's failure to open.
+            raise RuntimeError(self.choose_layout())
+        layout = self.layout
         return build_authoring_session(
             spec,
             target=pipeline_target(self.lead),  # the holder's grant: the toolkit this link authors into
@@ -803,10 +843,11 @@ class Chain:
             worktree_base=self.worktree_base,
             colead=self.colead,
             human_handler=self.human_handler,
-            coder=self.coder,
+            coder=self.coder if layout is None else layout.coder,
             allow_correlated_review=self.allow_correlated_review,
             direct_branch=self.direct_branch,
             monitor=self.lead.monitor,
+            colead_member=None if layout is None else layout.colead.config.name,
         )
 
     def _holder(self) -> str:
@@ -1221,23 +1262,38 @@ class Chain:
             self.lead._segment_cut = None
 
 
+@dataclass
+class TurnChainOutcome:
+    """What a chain did in a turn :meth:`Pipeline.open_turn` held (row K6): the links it closed, in
+    order, how many committed, and the toolkit's credits left (the lead's cycle keeps its own,
+    ``LeadCycleOutcome``)."""
+
+    authored: list = field(default_factory=list)
+    committed: int = 0
+    author_budget: int = 0
+
+
 # ── the pipeline object on the unit ──────────────────────────────────────────────────────────
 
 
 class Pipeline:
     """Kind B for one holder instance (rows K4, K5): built by ``units.wiring.wire_unit`` for a unit
-    whose definition names ``coding_pipeline``. ``chain`` is the holder's turn's :class:`Chain`
+    whose definition names ``grant.author_tools``. ``chain`` is the holder's turn's :class:`Chain`
     while one runs (:meth:`begin`, :meth:`end`), else ``None``; its open groups are the pipeline's.
     Its target is the definition's grant, read at each link (:func:`pipeline_target`); ``queue`` the
     target's :class:`ToolkitQueue` (the run's, shared by every holder on it; one of its own for a
     holder built outside a run's wiring); ``run`` the run's instance table (``units.run.Run``), where
     each group is recorded, or ``None``."""
 
-    def __init__(self, unit: Any, *, queue: ToolkitQueue | None = None, run: Any = None) -> None:
+    def __init__(self, unit: Any, *, queue: ToolkitQueue | None = None, run: Any = None,
+                 worktree_base: Any = None) -> None:
         self.unit = unit
         self.chain: Chain | None = None
         self.run = run
         self._queue = queue
+        #: Where the holder's coding sessions keep their worktrees: the run's ``authoring/`` folder
+        #: (``units.wiring.wire_unit``), read by a turn the pipeline opens itself (:meth:`open_turn`).
+        self.worktree_base = worktree_base
 
     @property
     def target(self) -> Any:
@@ -1247,7 +1303,7 @@ class Pipeline:
     def queue(self) -> ToolkitQueue:
         """The target toolkit's queue (its credit pool, open sessions and landing lock)."""
         if self._queue is None:
-            self._queue = default_queue(str(getattr(self.unit.definition, "coding_pipeline", "") or ""))
+            self._queue = default_queue(str(getattr(self.unit.definition, "author_toolkit", "") or ""))
         return self._queue
 
     @queue.setter
@@ -1298,6 +1354,46 @@ class Pipeline:
     def end(self) -> None:
         """The turn is over: its chain is released (closed by the caller first)."""
         self.chain = None
+
+    def open_turn(self, source: Any, report: Any, messages: list) -> Chain:
+        """Hold the pipeline for a turn of any holder (row K6; design §2.3: every turn of a holder
+        declares the pipeline's tools for the whole turn) that its role did not open itself (the
+        lead's cycle opens its own, with the debate's links): a chain begun on ``messages`` (the
+        turn's own list, so a closed link's cut edits the live conversation), its links built from
+        the target alone (its checkout, its authoring branch, the run's ``authoring/`` folder,
+        :attr:`worktree_base`) and the holder's human channel; the pipeline's tools added to
+        ``source`` (whose ``pipeline`` the channel's ``coder`` address reads); the chain's briefs the
+        ``report`` workspace's (a tool brief is a brief of the turn: judged, locked and minted with
+        it). Returns the chain; :meth:`close_turn` ends it."""
+        from auto_research.agents.react import _brief_viewable
+
+        target = self.target
+        chain = self.begin(
+            enabled=True, provider=source, outcome=TurnChainOutcome(author_budget=self.queue.left()),
+            messages=messages, toolkit_root=target.root, worktree_base=self.worktree_base,
+            direct_branch=target.authoring_branch,
+            human_handler=getattr(self.unit, "human_handler", None))
+        chain.records = getattr(self.unit, "store_records", None)
+        declared = getattr(source, "pipeline", None) is self or bool(
+            {d.get("name") for d in source.tool_definitions()} & set(PIPELINE_TOOLS))
+        if not declared:
+            # Declared once: a kept turn's source (or one built with them) already holds them.
+            source.extra_tools = [*getattr(source, "extra_tools", ()), *self.extra_tools(True)]
+            source.pipeline = self
+        briefs = getattr(report, "briefs", None)
+        if isinstance(briefs, dict):
+            chain.briefs = briefs
+            chain.brief_viewable = _brief_viewable(report)
+        return chain
+
+    async def close_turn(self) -> None:
+        """The turn :meth:`open_turn` held is over, however it ended: every group still open closes
+        (``Chain.close``), then the chain is released."""
+        try:
+            if self.chain is not None:
+                await self.chain.close()
+        finally:
+            self.end()
 
     def no_session_text(self) -> str:
         """Why a drive tool has nothing to drive."""
@@ -1467,7 +1563,7 @@ def coder_link_for(tools: Any) -> Any:
 
 __all__ = [
     "CHAIN_DRIVING_TOOLS", "CODER_ARG", "Chain", "Group", "INTERRUPTED_LINK", "LINK_OPEN", "LINK_REFUND",
-    "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline", "START_FAILED", "ToolkitQueue", "authoring_result", "recorded_links",
+    "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline", "START_FAILED", "ToolkitQueue", "TurnChainOutcome", "authoring_result", "recorded_links",
     "chain_decision", "coder_link_for", "compact_coding_span", "default_queue", "execute_wait_coders",
     "pipeline_target", "recorded_chain", "session_tools", "unanswered_call_ids",
 ]

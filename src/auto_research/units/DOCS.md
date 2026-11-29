@@ -34,14 +34,13 @@ definition.
 | `tool_sets` | names | reviewer `[read_file, list_dir, web, papers]` vs librarian `[literature]` vs lead `[read_file, list_dir, web, catalog]` vs worker `[read_file, web]` |
 | `execution` | strict bool | worker `true` (REPL + the builtin shell server's `bash_exec` and `list_dir`) vs the other three `false` |
 | `toolkits` | `toolkits:` names | worker `[research_toolkit]` vs the other three `[]` |
-| `coding_pipeline` | a `toolkits:` name or null (kind B's target, ruling 2026-11-22) | lead `research_toolkit` vs the other three `null` |
 | `caps.react_loop` | `orchestration.yaml` key | librarian `librarian_react_loop_cap` vs the other three `react_loop_cap` |
 | `reach.read` | place names | reviewer and lead `[run, papers, toolkits]` vs worker `[runs, software]` vs librarian `[]` |
 | `reach.write` | place names (`own` only) | worker `[own]` vs the other three `[]` |
 | `reach.stores` | `{store: reader\|producer}`, ≤ 1 entry | lead `{db: reader}` vs worker `{db: producer}` vs reviewer and librarian `{}` |
 | `reach.network` | strict bool (step 5, ruling 2026-11-22) | `true` for all four today (a field by ruling: network is role config) |
 | `reach.environments` | environment names (as `list_env` shows them) or `all` (step 5, ruling 2026-11-22) | worker `all` vs the other three `[]` |
-| `grant` | `{children: [definition names], max_agents?, max_depth?}` or null (step 5, ruling 2026-11-22) | every shipped definition grants all four, no caps (any unit may spawn any unit) |
+| `grant` | the unit's allow-list `{spawn: [definition names], author_tools: [toolkit names], max_agents?, max_depth?}` or null (step 5; row K6, design §12, rulings 2026-11-29) | every template spawns all four, no caps; `author_tools` lead `[research_toolkit]` (kind B's target) vs the other three `[]`; a spawned unit's is the one its parent set |
 
   Left out because no two roles differ today: the absolute cap and the grace window (same keys for
   all four), the report and channel tools (every unit has them).
@@ -103,7 +102,7 @@ definition.
   `EXECUTION_TOOLS` under the names the model is offered: the builtin shell server's `bash_exec` and
   `list_dir` (`mcp_builtin_bash_exec`, `mcp_builtin_list_dir`, run jailed) and the REPL's `list_env`,
   `use_env`. So the worker lists folders through its backend and names only `read_file` in-process,
-  which is why `read_file` and `list_dir` are separate sets. `coding_pipeline: <toolkit>` brings
+  which is why `read_file` and `list_dir` are separate sets. `grant.author_tools: [<toolkit>]` brings
   `CODING_PIPELINE_TOOLS`; two sources declaring one tool name fail the load. The tools behind the
   names are today's providers, configured per turn from the definition (ruling Q2 (a), 2026-11-21);
   a unit's granted names are checked at each fresh turn's start (`Unit.check_granted`).
@@ -158,9 +157,13 @@ definition.
   declares `spawn` (`guard.channel`). A duck-typed seat is left out.
 - **A spawn** (`Spawner.spawn(parent, name, brief, *, call)`, from the channel's `spawn(definition,
   brief)` with the call's id): an empty brief is answered; a repeated (parent, call) answers the child
-  it started; the grant, then the template (`definition_of(name)` with `coding_pipeline: null`, the
-  lead seat's alone until step 6), then `Run.spawn` (reach within the run's scope, caps); a refusal is
-  answered as an error and recorded (`spawn.refused`). Then the child's seat file (`seats.add_seat`,
+  it started; the parent's grant naming `name` in its `spawn`, then the template holding the grant the
+  call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
+  design §12.2), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
+  holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
+  against the child's own member, design §12.4), then `Run.spawn` (the child's grant within the
+  parent's, reach within the run's scope, caps); a refusal is answered as an error and recorded
+  (`spawn.refused`), the run's table unchanged. Then the child's seat file (`seats.add_seat`,
   `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
   parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: the definition's
   source or name and the first free `-<k>` in spawn order, `rev-1`, `analyst_worker-2`; starting units
@@ -361,10 +364,12 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   every declared toolkit's checkout is that item's); no seat's reach holds this repository or a toolkit
   an executing seat does not name (`units.reach`, each check taking the seats); each seat's model role
   names a runtime it can run on (`sandbox.coder.harness.check_unit_runtimes`); each seat's report is
-  one its role class files (`report_problem`, `classes`); only a seat whose role drives a coding
-  pipeline (`holders`: the analyst lead's) holds a `coding_pipeline` grant, and, when the run has
-  executing seats, its target is a toolkit one of them runs (a tool it commits serves only the workers
-  on that toolkit; with no worker unit, none can ask for a tool, so the pipeline is never offered).
+  one its role class files (`report_problem`, `classes`); any seat may hold `grant.author_tools` (row
+  K6) whose report files briefs and names one toolkit (`definitions.pipeline_grant_problem`), each
+  holder's target, when the run has executing seats, a toolkit one of them runs (a tool it commits
+  serves the units on that toolkit), and a (coder, co-lead) pair passing the three vendor rules against
+  the seat's own member (`vendors`: the provider each seat runs on, `graph.runtime._seat_vendors`;
+  `sandbox.review.select_pipeline_pair`).
 - **When:** `graph.runtime.check_seat_topology`, in `run_research` before the preflight (a refusal
   spends nothing and is recorded, `unit.seat.refused`), writes nothing; `graph.runtime.wire_seat_files`,
   called by `wire_seats` (the one production function the run path and the oracle drivers share), writes
@@ -426,9 +431,10 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
 ### The coding pipeline on the unit (`units/pipeline.py`, step 6 row K4; CLAUDE.md §9.7 "Kind B")
 
 ```
- wire_unit ── definition names coding_pipeline? ──► unit.pipeline = Pipeline(unit, queue=run_table.queue(target),
+ wire_unit ── grant names author_tools? ──────────► unit.pipeline = Pipeline(unit, queue=run_table.queue(target),
                                                                            run=run_table)   (else None)
- holder's turn (today: AnalystLeadAgent.run_cycle)
+ holder's turn: AnalystLeadAgent.run_cycle begins its own (with the debate's links); every other
+ turn of any holder through Unit.run_turn → Pipeline.open_turn / close_turn (row K6)
    provider = read_only_source(pipeline=…, extra_tools=pipeline.extra_tools(enabled))
    chain    = pipeline.begin(enabled=…, provider, outcome, messages, …)   one Chain per turn
      briefs / queue / brief          what LeadCycle held (the report workspace shares chain.briefs)
@@ -440,13 +446,41 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
    finally chain.close(); pipeline.end()
 ```
 
-- **One object per holder instance**, built by `wire_unit` for a definition naming `coding_pipeline`
+- **One object per holder instance**, built by `wire_unit` for a definition whose grant names `author_tools`
   (a unit built outside the run's wiring gets one at first use: `Unit.pipeline`). It owns what the
   lead's cycle and its `_ChainDriver` held: the chain (`Chain`, moved from `agents.roles._ChainDriver`
   and `LeadCycle`'s chain fields; `roles._ChainDriver` stays its name for readers), the tools
   (`extra_tools`: `wait_for_reply`, `submit_for_review`, `respond_to_review`, `author_chain`, each
   executor reading the turn's chain at call time, the commit minted by `guard_commit`), the `coder`
   address (`coder_link`, the channel's `CoderLink`) and the exit rule (`exit_problems`).
+- **Any holder** (row K6; design §2.3, §2.8, §12): every turn of a unit holding the grant declares
+  the pipeline for the whole turn. `Unit._seat_react`, which every turn entry passes (a fresh turn, a
+  brief, a job's answer, a kept turn a text resumes, a turn continued after a stop), holds it when no
+  chain runs (the lead's cycle begins its own with the debate's links: a residual folded at step 6a,
+  when lead and worker become one analyst), the chain naming the turn's id on its ledger lines (its
+  link cut's `rewrite` part): `Pipeline.open_turn(source, report, messages)` begins a chain on the
+  turn's own message list
+  (the loop shares it, so a closed link's cut edits the live conversation), its links built from the
+  target alone (`target.root`, `target.authoring_branch`, `worktree_base` = the run's `authoring/`,
+  set by `wire_unit`) and the unit's `human_handler`; adds `extra_tools(True)` to the turn's source
+  and sets `source.pipeline` (the `coder` address); shares the report workspace's `briefs` (a tool brief
+  is judged, locked and minted with the turn: the worker's and an answer's surfaces mint receipted
+  briefs at the lock, `guard.report`); and fills `UnitTurn.pipeline_target`. `close_turn` closes every
+  open group, then releases the chain. `TurnChainOutcome(authored, committed, author_budget)` is such a
+  turn's chain outcome.
+- **A message is for conversation, a job is for work** (main's ruling B1, row K6): a kept turn a text
+  resumes stays read-only (`guard.channel.RESUME_CLOSED`, its `turn_end` running no checks), so
+  `author_chain` there is answered where authoring happens (`guard.channel.RESUMED_AUTHORING`: a fresh
+  turn, a job sent with `ask`, the holder's next task); a holder authors on request through a job,
+  whose answer turn is fresh and fully checked.
+- **The pipeline's layout** (design §2.8, ruling Q3): `author_chain` takes `coder_member` and
+  `colead_member` (member names, null the first passing pair); `Chain.choose_layout(coder, colead)`
+  checks the pair by vendor against the holder's own model member (`sandbox.review.select_pipeline_pair`:
+  coder ≠ holder, co-lead ≠ holder, coder ≠ co-lead), stores it on `Chain.layout`, and its refusal
+  (naming the pairs that pass) is `author_chain`'s answer, filing nothing; `_build_session` passes the
+  layout's coder and co-lead member (`build_authoring_session(colead_member=)`); a link opened with no
+  layout chosen takes the default pair. A chain given an injected author or co-lead (a benchmark's, a
+  correlated measurement's) keeps them.
 - **Groups** (§9 ruling: a holder may run several kind B groups): each open link is a `Group`, an
   instance named `<holder>/<call>` (the door's call id, `guard.turn.CALL`; `link<n>` for a direct
   advance; `.<k>` for the k-th group one call opens), recorded in the run's instance table
@@ -1481,3 +1515,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — Row K5 review fixes: `author_chain` at an empty pool files nothing (is_error, design §2.3); each session's worktree and branch are named after its group (`build_authoring_session(link=)`); a spawned holder's group segment is taken after its own name; `advance(session)` for a session no longer open closes nothing; `recorded_links(rows, actor, turn)` names the turn's opened and closed links by brief (`pipeline.link.open`, `analyst.tool.authored` now carrying `brief_id` and `group`), and `_restored_source` rebuilds from it; the closed-link narrative names its link while other links share the transcript; `compaction._link_start` finds the asked link's group; `message` takes `coder` and a stopped coder's notice names its address.
 - 2026-11-28 — Phase 3 step 6 K9 follow-up: `authoring_result` returns `cause="start_failed"` for a session whose coding program did not start; `_record_link` records `cause`; `session_tools`' `wait_for_reply` hands `execute_wait_coder` the chain.
 - 2026-11-29 — K3f+K9f review rulings: a `start_failed` link is closed by `Chain._close_current` with one plain sentence of facts (the cause, the `start_failed` close, the refund), no narrative call and no cut of its opening answer (C2); `ToolkitQueue.start_failures` by coder member (its model), counted at that close and replayed from the refund lines (`member` on `pipeline.link.refund`), and a second one for a member makes `Chain.advance` raise `agents.react.CodingProgramDoesNotStart`, a `RunIncident`, before another link opens (C3); `execute_wait_coders(sessions, arguments, chain=None)`. Residual (R6): K5's refund at a link's open (`_try_open`, a `connect()` that raised) almost never fires since `connect()` only records; kept.
+- 2026-11-29 — Phase 3 step 6 row K6 (design §2.3, §2.8, §12; rulings 2026-11-29): any holder. `Unit.run_turn` holds the pipeline for every turn of a holder whose role does not (`Pipeline.open_turn`, `close_turn`, `TurnChainOutcome`; `Pipeline(worktree_base=)` from `wire_unit`); `Chain.layout` and `choose_layout` (the holder's coder and co-lead members, three vendor rules); the grant is an allow-list (`Grant.spawn`, `Grant.author_tools`, `UnitDefinition.author_toolkit`), a spawned child's set by its parent (`spawn(..., grant=)`, `child_grant`, `grant_problem`, `SpawnRight.grant`), an empty `spawn` declaring no spawn tool; `Run.spawn` refuses a child's grant beyond its parent's; the seat checks (`seat_definitions(classes=, vendors=)`) drop `holders` and `pipeline_target` (any seat may hold the grant: report filing briefs, one toolkit, target run by an executing seat, a passing vendor pair); `seats.read_seat` refuses a seat file written before the allow-list; `ReportKind.brief_workspace`, `definitions.pipeline_grant_problem`.
+- 2026-11-29 — Row K6 review fixes and rulings: the holder hook moved from `Unit.run_turn` to `Unit._seat_react` (every turn entry; `run_turn` fills `UnitTurn.pipeline_target` for a holder), its chain naming the turn's id (A1); `graph.runtime._seat_vendors` reads a seat's `model` edit first (A2); `pipeline.link.open` records the layout's `coder` and `colead` members (`Chain._layout_names`, B5); a resumed turn answers `author_chain` with `guard.channel.RESUMED_AUTHORING` (B1); `Pipeline.open_turn` adds the pipeline's tools once per source.

@@ -156,11 +156,12 @@ logic here.
 - `analyst_worker.md` — system prompt for analyst worker roles.
 - `analyst_lead.md` — system prompt for the analyst lead role.
 - `coding_pipeline.md` — how a unit granted the coding pipeline plans, briefs and drives it
-  (planning the chain, writing the brief, owning the verification checks, settling the design,
-  driving the coder, and the chain's mechanics: `author_chain`, briefs as reports, the coder's texts,
-  `wait_for_reply`); read after the role's file by every unit whose definition names
-  `coding_pipeline` (`load_prompt(..., pipeline=True)`, row K4). Moved word for word from
-  `analyst_lead.md`, so the lead's whole prompt holds the same text.
+  (choosing between its own chain and a `tool_request` to its coordinator, planning the chain,
+  writing the brief, owning the verification checks, settling the design, driving the coder, and the
+  chain's mechanics: `author_chain`, briefs as reports, the coder's texts, `wait_for_reply`); read
+  after the role's file by every unit whose grant names `author_tools` (`load_prompt(...,
+  pipeline=True)`, rows K4, K6). Moved word for word from `analyst_lead.md`, so the lead's whole
+  prompt holds the same text, plus row K6's opening paragraph.
 - `analyst_colead.md` — system prompt for the Phase-2 provider-decorrelated co-lead reviewer.
 - `coder.md` — system prompt for the Phase-2 tool author (Claude Agent SDK).
 - `status_monitor.md` — system prompt for the `/status` reporter over the monitor ledger.
@@ -251,3 +252,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   job no longer runs the checks outside the packages, the toolkit's jobs do.
 - 2026-11-28 — Phase 3 step 6 row K4: `coding_pipeline.md` (new) holds the authoring guidance moved word for word out of `analyst_lead.md` (its four chain paragraphs and the sections Planning the chain … Driving the coder); a unit granted the coding pipeline reads it after its role's file (`load_prompt(..., pipeline=True)`), so the lead's whole prompt keeps its text (same paragraphs, same length), reordered.
 - 2026-11-29 — Phase 3 step 6 row K5: `coding_pipeline.md` says every link whose `depends_on` links have ended opens at once, each with its own coder in its own tree, a link needing an earlier link's code names it in `depends_on`, and a session is named by its address as `coder` while several are open (the sequential "back-to-back" wording retired); the `author_chain` tool description and the `depends_on` field description say the same; `message` holds an optional `coder` argument for a holder's coder.
+- 2026-11-29 — Phase 3 step 6 row K6 (main's ruling B2): `coding_pipeline.md` opens with the holder's choice (ruling 9): a small tool through its own `author_chain`, one in the team's wider plan through a `tool_request` to its coordinator.

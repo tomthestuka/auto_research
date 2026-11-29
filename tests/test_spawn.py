@@ -151,6 +151,9 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
                   for role in sorted(registry.REQUIRED_ROLES)}
     for role in ("analyst_worker", "librarian_io", "analyst_lead", "reviewer"):
         roles_yaml[role] = {"members": [{"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
+    # The lead's template grants the coding pipeline, checked by vendor at launch (row K6: coder
+    # anthropic, co-lead a third vendor, never called here).
+    roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False),
                                             encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config_dir))
@@ -262,7 +265,9 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     assert verdict.assign_to == "human" and cited[0] in " ".join(verdict.key_findings)
     seat = next(r for r in rows if r["event"] == "unit.seat" and r["actor"] == child)
     assert seat["data"]["how"] == "spawned" and seat["data"]["path"].endswith(f"seats/{child}.yaml")
-    assert yaml.safe_load(Path(seat["data"]["path"]).read_text())["coding_pipeline"] is None
+    # The child holds the grant its parent set: none was given, so it spawns and authors nothing (design §12).
+    assert yaml.safe_load(Path(seat["data"]["path"]).read_text())["grant"] == {
+        "spawn": [], "author_tools": [], "max_agents": None, "max_depth": None}
     ends = [r for r in rows if r["event"] == "unit.end" and r["actor"] == child]
     assert len(ends) == 1 and ends[0]["data"]["reason"] == "the run ended"
     # Ruling Q8: the ledger cut while the spawn ran, before and after the child opened.
@@ -481,7 +486,9 @@ def test_stop_tears_the_tree_down_leaf_to_root(tmp_path, monkeypatch):
     async def parent_holds(sent):
         await hold("reviewer")
 
-    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study."}),
+    # The child may spawn a reviewer in turn: its parent grants it (design §12.2: omitted, nothing).
+    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study.",
+                                  "grant": {"spawn": ["reviewer"]}}),
                        parent_holds])
     child_net.load([child_or_grandchild] * 3)
 

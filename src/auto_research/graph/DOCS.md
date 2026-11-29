@@ -439,7 +439,7 @@ entered at (`resume_at`).
   (Phase 3 step 1 C3), one function for the run path and for `tests/invariants/drivers.py`: a seat left
   out is built from the configuration (the first `DEFAULT_WORKER_COUNT` `analyst_worker` members; a
   caller's worker without one gets `human_handler`); each seat's own file seeded with `seat_edits` (on a
-  `resume`, read back) and the pipeline target bound (`wire_seat_files`, `RunSeats.pipeline`); the
+  `resume`, read back) and the lead seat's grant read (`wire_seat_files`, `RunSeats.pipeline`); the
   run's workspace folders; the units' processes (`RunSeats.mcp_client`, a `units.wiring.UnitProcesses`)
   and the REPLs' closes pushed on `closing`; the run's `units.wiring.RunContext` (monitor, stop
   channel, processes, `keys` against `bound_stores()`, `orch`, `sandbox_settings`, `retrieval`, a
@@ -499,16 +499,18 @@ entered at (`resume_at`).
   resume whose seat files exist reads them against the run's seat record, else
   `units.seats.seat_definitions` over each seat's template and edits; writes nothing; a refusal is
   recorded (`unit.seat.refused`, level 1) and raised (`SeatError`). `_seat_classes(...)` (each unit seat
-  as its role class; the default workers counted as `default_workers` builds them) and `_templates`
-  (each seat's role template; the holders: lead-class seats) serve it and `wire_seat_files`; both
-  refuse holders naming two toolkits (`units.seats.pipeline_target`) before anything is written.
+  as its role class; the default workers counted as `default_workers` builds them), `_templates` (each
+  seat's role template) and `_seat_vendors(templates, edits, units)` (the provider each seat runs on: a
+  passed unit's model, else its model role's member as the run builds it, worker seat `i` the `i`-th;
+  row K6) serve it and `wire_seat_files`: `seat_definitions(..., classes=, vendors=)` checks every seat
+  holding `grant.author_tools` (any seat, row K6) before anything is written.
 - `async wire_seat_files(run_id, units, *, edits=None, resume=False, monitor=None) -> {instance: Seat}`
   — each unit seat of `units` runs from its own file (`units.seats`): seeded from its role's template
   with its `edits` (checked by `seat_definitions`), or on a `resume` whose files exist read back against
   the run's seat record (edits refused in every branch; a resume whose launch wrote no files seeds them
-  from the templates); each hash mirrored on the ledger (`unit.seat`); the seats holding a grant
-  checked to name one toolkit (`units.seats.pipeline_target`; the lead seat's grant is the target its
-  authoring sessions take, `agents.roles._ChainDriver`, row K1); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
+  from the templates); each hash mirrored on the ledger (`unit.seat`); `RunSeats.pipeline` is the lead
+  seat's `author_toolkit` (the debate's lead cycles take it; every other holder's chain reads its own
+  grant, row K6); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
   role or prompt the file changes against what the unit ran on: that role's first member, §6, and that
   prompt). `_resumed_pipeline(run_id)` — the target a resume heals: the lead seat file's grant, read
   against the record; the lead template's for a run without seat files.
@@ -632,3 +634,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K3: `run.start` records `toolkit_ci` (`_bound_toolkit_ci`); a resume whose recorded toolkit CI is missing or differs from each toolkit's HEAD `ci.yaml` is refused (`_toolkit_ci_refusal`, `ResumeRefused`); `bind_run_contract` keeps the running runs' CI declarations and refuses a run beside them whose toolkit's `ci.yaml` changed.
 - 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.
 - 2026-11-29 — Phase 3 step 6 row K5: the credit fold left the graph (`ResearchState.author_credits_spent`, the analysis node's `AuthorCredits`/`credits=`): each toolkit's pool lives on the run's table (`RunContext.run_table`, made in `wire_seats` before the seats are wired, shared with the spawn registry) and is replayed from the ledger; `default_consensus` takes no `tool_author_cap`; the stop's step 3 and `end_run` close every open coding session (`run_control.authoring_sessions`, by group) leaf to root through `open_sessions`, after the units and their REPLs.
+- 2026-11-29 — Phase 3 step 6 row K6: any seat may hold the grant (`grant.author_tools`): `_templates` returns the templates alone (no holders), `_seat_vendors` gives each seat's provider to `seat_definitions`, `units.seats.pipeline_target` deleted (one pipeline per holder); `RunSeats.pipeline` is the lead seat's grant, read for the debate's lead cycles.

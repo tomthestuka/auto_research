@@ -378,8 +378,9 @@ carried by **reference** (`FigureRef`), never embedded
 - `attributed_values` uses the shared `artifacts.PaperAttribution(handle, value, locator)` (0f's), the
   one verify-list shape across roles (human ruling); title and ids resolve from the receipt.
 - `UnitDefinition(name, source: str | None = None, model, prompt, report, tool_sets:
-  tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...], coding_pipeline: str | None (a `toolkits:` name, `NAME_PATTERN`),
-  grant: Grant | None, caps: UnitCaps, reach: ReachSpec)` — one unit definition (`config/units/<name>.yaml`); `name` matches
+  tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...],
+  grant: Grant | None, caps: UnitCaps, reach: ReachSpec)` (property `author_toolkit`: the one toolkit its
+  grant's `author_tools` names, or `None`) — one unit definition (`config/units/<name>.yaml`); `name` matches
   `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
   part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits`, and a
   non-empty `reach.environments` or `all`, require `execution`. Field meanings
@@ -392,9 +393,13 @@ carried by **reference** (`FigureRef`), never embedded
   shell reach the network, and the environments it may use besides its default one (names as
   `list_env` shows them, `ENVIRONMENT_PATTERN`; `all`: every one its catalogue lists, never inside a
   list; `[]`: its default one only).
-- `Grant(children: tuple[str, ...] (≥ 1, each `NAME_PATTERN`), max_agents: int | None (≥ 1, strict),
-  max_depth: int | None (≥ 1, strict))` — frozen, `extra="forbid"`: the definitions a unit may spawn
+- `Grant(spawn: tuple[str, ...] = () (each `NAME_PATTERN`), author_tools: tuple[str, ...] = () (each
+  `NAME_PATTERN`), max_agents: int | None (≥ 1, strict), max_depth: int | None (≥ 1, strict))` — frozen,
+  `extra="forbid"`: a unit's allow-list (design §12, rulings 2026-11-29): the definitions it may spawn,
+  the toolkits its coding pipeline may author into (one today, `units.definitions.pipeline_grant_problem`),
   and lower run-wide caps for the spawns it and its descendants make (`units.run.Run` enforces them).
+  Empty lists hold nothing; a starting unit's comes from its template, a spawned unit's is the one its
+  parent set (`spawn(..., grant=)`), within the parent's own.
   `stores` is written as a mapping (`{db: reader}`), held as pairs so the definition stays hashable,
   dumped as a mapping, and described as an object in the JSON Schema.
 
@@ -460,3 +465,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K3: `required_jobs(declared)`, `jobs_pass(jobs, declared)` and `GateReport.declared`: our seven jobs, then every job the toolkit declares (`toolkit.<name>`), each required.
 - 2026-11-29 — Phase 3 step 6 row K5: `ToolSpec.depends_on`'s description says a link naming an earlier link opens once that link has ended, and one naming none opens at once.
 - 2026-11-28 — Phase 3 step 6 K9 follow-up: `MergeFlowResult.cause` (`"start_failed"` or `None`), the machine-readable cause of a link whose coding program did not start.
+- 2026-11-29 — Phase 3 step 6 row K6 (design §12): `Grant.children` renamed `spawn` (default `()`, an empty list allowed), `UnitDefinition.coding_pipeline` folded into `Grant.author_tools` (read through the `author_toolkit` property); a seat file of the old shape is refused at its read (`units.seats.read_seat`).

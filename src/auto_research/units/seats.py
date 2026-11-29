@@ -9,8 +9,8 @@ A definition in ``config/units/`` is a frozen template. Each seat of a run (a un
 :func:`seat_definitions` applies the edits and refuses, naming the seat and the field, what the
 launch's checks of the templates would refuse (an unknown seat or field, a value that does not validate
 or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
-toolkit, a model role on a runtime the seat cannot run on, a coding pipeline on a seat that cannot
-drive one); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
+toolkit, a model role on a runtime the seat cannot run on, a coding pipeline grant whose target no
+executing seat runs or whose vendors no (coder, co-lead) pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
 checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5);
 :func:`read_seats` reads them back on a resume, refusing a seat
 whose file is missing from the record or whose bytes differ from it; :func:`read_seat` reads one (at
@@ -63,16 +63,17 @@ def seat_definitions(
     templates: Mapping[str, UnitDefinition],
     edits: Mapping[str, Mapping[str, Any]] | None = None,
     *,
-    holders: frozenset[str] = frozenset(),
     classes: Mapping[str, Any] | None = None,
+    vendors: Mapping[str, str] | None = None,
 ) -> dict[str, UnitDefinition]:
     """Each seat's definition: its template (``templates``, instance -> definition) with its edits
     (``edits``, instance -> field -> value) applied and the whole validated again. Raises
     :class:`SeatError` naming the seat and the field for an unknown seat or field, an edited ``name``
     (a seat instantiates its definition) or a value that does not validate or resolve, and for what
-    the launch checks of the templates refuse (:func:`_launch_problems`); ``holders``: the seats whose
-    role drives a coding pipeline (today the analyst lead's), the only ones a grant may name;
-    ``classes``: each seat's role class, whose ``report_problem`` refuses a report it cannot file."""
+    the launch checks of the templates refuse (:func:`_launch_problems`); ``classes``: each seat's
+    role class, whose ``report_problem`` refuses a report it cannot file; ``vendors``: the provider
+    each seat's model member is from, which a seat holding a coding pipeline grant is checked
+    against (default its model role's first member)."""
     edits = edits or {}
     unknown = sorted(set(edits) - set(templates))
     if unknown:
@@ -99,45 +100,49 @@ def seat_definitions(
         if problems:
             raise SeatError(f"seat {instance}: " + "; ".join(problems))
         seats[instance] = definition
-    _launch_problems(seats, holders, classes or {})
+    _launch_problems(seats, classes or {}, vendors or {})
     return seats
 
 
-def _launch_problems(seats: Mapping[str, UnitDefinition], holders: frozenset[str],
-                     classes: Mapping[str, Any]) -> None:
+def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
+                     vendors: Mapping[str, str]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
     template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
     ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
     checks (``units.reach``), the runtimes the seats' model roles name
     (``sandbox.coder.harness.check_unit_runtimes``), a report each seat's role class files
-    (``report_problem``), a coding pipeline only on a seat in ``holders``, and, when the run has
-    executing seats, a pipeline target one of them runs (a tool it commits serves the workers on its
-    toolkit). Raises :class:`SeatError`."""
+    (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): when
+    the run has executing seats, a target one of them runs (a tool it commits serves the units on its
+    toolkit), and a (coder, co-lead) pair passing the three vendor rules against the seat's own
+    member (``sandbox.review.select_pipeline_pair``; ``vendors``). Raises :class:`SeatError`."""
     from auto_research.sandbox.coder.harness import check_unit_runtimes
+    from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
     from auto_research.toolkit_contract import unit_toolkit
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
     problems: list[str] = []
+    executing = [d for d in seats.values() if d.execution]
     for instance, definition in seats.items():
         cls = classes.get(instance)
         if cls is not None and (problem := cls.report_problem(definition)):
             problems.append(f"seat {instance}: report: {problem}")
-        if definition.coding_pipeline is not None and instance not in holders:
-            problems.append(f"seat {instance}: coding_pipeline: only {', '.join(sorted(holders)) or 'no seat'} "
-                            "drives a coding pipeline (until Phase 3 step 6 makes it a grant any unit may hold)")
         if definition.execution:
             try:
                 unit_toolkit(definition)
             except ValueError as exc:
                 problems.append(f"seat {instance}: {exc}")
-    target = pipeline_target(seats, holders)
-    executing = [d for d in seats.values() if d.execution]
-    # With no executing seat (no worker unit: none, or duck-typed stand-ins with no seat file) no
-    # worker can ask for a tool, so the pipeline is never offered (``DebateToConverge``); with some,
-    # one of them runs the target.
-    if target is not None and executing and not any(target in d.toolkits for d in executing):
-        problems.append(f"seats: coding_pipeline names {target}, which no executing seat runs (its tools serve "
-                        "only the workers on its toolkit); name a toolkit a worker seat runs")
+        target = definition.author_toolkit
+        if target is None:
+            continue
+        # With no executing seat (no worker unit: none, or duck-typed stand-ins with no seat file) no
+        # unit calls a toolkit tool, so no target is checked against one; with some, one runs it.
+        if executing and not any(target in d.toolkits for d in executing):
+            problems.append(f"seat {instance}: grant.author_tools names {target}, which no executing seat runs "
+                            "(its tools serve the units on its toolkit); name a toolkit a worker seat runs")
+        try:
+            select_pipeline_pair(vendors.get(instance) or holder_provider(definition), holder=instance)
+        except PipelineVendorRefused as exc:
+            problems.append(f"seat {instance}: grant.author_tools: {exc}")
     for check in (check_reach_excludes_repo, check_reach_excludes_other_toolkits, check_unit_runtimes):
         try:
             check(seats)
@@ -242,6 +247,11 @@ def read_seat(path: Path, *, sha256: str | None = None) -> Seat:
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise SeatError(f"{path}: the seat's file cannot be read ({exc})") from exc
     except ValidationError as exc:
+        if _before_allow_list(loaded):
+            raise SeatError(f"{path}: the seat's file was written before a unit's grant became its allow-list "
+                            "(Phase 3 step 6, row K6: `coding_pipeline` and `grant.children` became "
+                            "`grant.author_tools` and `grant.spawn`); this runtime cannot resume that run, "
+                            "so start a new run") from exc
         lines = [f"{'.'.join(str(p) for p in e['loc']) or '(seat)'}: {e['msg']}" for e in exc.errors()]
         raise SeatError(f"{path}: " + "; ".join(lines)) from exc
     problems = resolve_problems(definition)
@@ -250,16 +260,13 @@ def read_seat(path: Path, *, sha256: str | None = None) -> Seat:
     return Seat(path.stem, path, definition, digest)
 
 
-def pipeline_target(definitions: Mapping[str, UnitDefinition], holders: frozenset[str]) -> str | None:
-    """The toolkit the run's coding pipeline works on: the one the grant of a seat in ``holders`` (the
-    seats whose role drives a pipeline, today the analyst lead's) names, or None when none holds one.
-    One pipeline serves a run until step 6, so holders naming two toolkits are refused (:class:`SeatError`)."""
-    granted = {i: d.coding_pipeline for i, d in definitions.items() if i in holders and d.coding_pipeline}
-    if len(set(granted.values())) > 1:
-        raise SeatError("seats: coding_pipeline names several toolkits ("
-                        + ", ".join(f"{i} -> {t}" for i, t in granted.items()) + "); one coding pipeline "
-                        "serves a run, so the seats holding one name the same toolkit")
-    return next(iter(granted.values()), None)
+def _before_allow_list(loaded: Any) -> bool:
+    """Whether a seat file's data is the shape written before row K6 (a top-level ``coding_pipeline``
+    or a ``grant.children``)."""
+    if not isinstance(loaded, dict):
+        return False
+    grant = loaded.get("grant")
+    return "coding_pipeline" in loaded or (isinstance(grant, dict) and "children" in grant)
 
 
 __all__ = [
@@ -267,7 +274,6 @@ __all__ = [
     "Seat",
     "SeatError",
     "add_seat",
-    "pipeline_target",
     "read_seat",
     "read_seats",
     "record_path",

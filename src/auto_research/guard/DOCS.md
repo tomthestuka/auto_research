@@ -128,8 +128,9 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   this one resumed is still in its turn, and in a resumed turn answered without running ("Turn
   ended. Your filed report stands as filed.", accepted); in a resumed turn a `RESUME_CLOSED` name is
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
-  `units.spawn.SpawnRight`, given when its definition holds a grant) declares `spawn(definition,
-  brief)` last, from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
+  `units.spawn.SpawnRight`, given when its definition's grant names any definition to spawn) declares
+  `spawn(definition, brief, grant?)` last (the child's allow-list, chosen from the seat's own grant;
+  omitted, nothing: design §12.2), from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
   is `<parent>/<call id>`), answered at once with the child's address or the refusal as an error;
   `list_peers` adds the children table (`SpawnRight.table()`), and `wait_for_reply` counts working
   children as outstanding. **Ask (row RC2):** a seat holding an ask right (`Seat.ask`, the run's
@@ -828,3 +829,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K4: `CoderLink` is built from the unit's coding pipeline (`units.pipeline`); `coding_session(tools)` replaces the readers' `provider.authoring_session` (`coder_event`, `link_tags`); `report._read_only_surface` and `restore_reports`/the saved brief state read the holder's chain (`provider.pipeline.chain`) for spec briefs and the link queue; `report._extra_names` leaves out the pipeline's tools, which the report tools follow.
 - 2026-11-29 — Phase 3 step 6 row K5: several kind B groups may be open at once: `CoderLink.sessions`, a `message` to a group's address, `coder` refused while several are open, `coding_sessions`, `coder_event` over every open coder, `link_tags(provider, address)`; the coder message's ledger recipient is the address used.
 - 2026-11-29 — Row K5 review fixes: `message(to="coder", coder=<address>)` reaches the named group's coder (an unknown address refused naming the open ones); `coder_event` names the stopped coder's address while several are open.
+- 2026-11-29 — Phase 3 step 6 row K6: `spawn` takes the child's `grant` (from the seat's own: `spawn`, `author_tools`, caps; omitted, nothing) and declares it from `SpawnRight.grant`; the worker's and an answer's report surfaces carry a holder's tool briefs (`specs` while the pipeline is declared, the pipeline's tools placed among the extra tools: `_all_extra_names`) and mint receipted briefs at the lock with the provider's store and source (`_pipeline_declared`).
+- 2026-11-29 — Row K6 (main's ruling B1): in a resumed turn `author_chain` is answered `RESUMED_AUTHORING` ("author_chain runs in a fresh turn: a job sent to you with ask, or your next task, opens one; reply with what you need."), an error; `RESUME_CLOSED` unchanged for every unit.

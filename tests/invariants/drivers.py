@@ -47,7 +47,7 @@ lifetime only (:func:`session_runtime`, ``tests.runtimes.ScriptedRuntime``), so 
 ``driver_for`` gives the seat a ``SessionDriver``: the runtime runs its own loop, asks the seat's
 model handle (the same scripted provider network) for each request and calls the real door
 (``guard.server.Door`` through ``SessionDoor``). The lead runs on our own loop on both legs
-(:func:`on_own_loop`: a unit granted the coding pipeline, until step 6), so the session leg skips
+(:func:`on_own_loop`: a unit granted the coding pipeline, until row K10), so the session leg skips
 a lead-only clause and every ``pipeline=True`` run (:data:`DUPLICATE_ON_SESSION`). On a session,
 ``TurnResult.tool_results`` also holds the runtime's own tools' results (``runtime_tool_result``).
 
@@ -148,6 +148,9 @@ OWN_LEG = "auto_research"
 #: production's ``SessionDriver``. Registered for a run's lifetime only, under this name, which no
 #: production member names (``models.types.HarnessName``).
 SESSION_LEG = "scripted"
+#: The vendor of the coding pipeline holder's stand-in member (row K6): neither the coder's
+#: (``anthropic``, the scripted Claude client) nor the co-lead's (``openai``).
+HOLDER_VENDOR = "deepseek"
 LEGS = (OWN_LEG, SESSION_LEG)
 #: The runtime factory the session leg registers (``units.runtime.RUNTIMES``): :func:`session_runtime`.
 SESSION_FACTORY = "tests.invariants.drivers:session_runtime"
@@ -158,8 +161,8 @@ LEG = OWN_LEG
 #: Why a clause run on the session leg is skipped: every seat it turns runs on our own loop there
 #: too, so it is the ``auto_research`` leg's run again (the lead, and the coding pipeline it holds).
 DUPLICATE_ON_SESSION = (
-    "the lead runs on auto_research on every leg until step 6 (units.runtime.driver_for), and the "
-    "coding pipeline is the lead's: this run is the auto_research leg's, run there")
+    "a unit holding the coding pipeline runs on auto_research on every leg until row K10 "
+    "(units.runtime.driver_for, the pipeline's own rule): this run is the auto_research leg's, run there")
 
 
 def session_runtime(unit: Any) -> Any:
@@ -173,13 +176,13 @@ def session_runtime(unit: Any) -> Any:
 
 def on_own_loop(role: str) -> bool:
     """Whether ``role``'s seat runs on our own loop whatever the leg: a unit granted the coding
-    pipeline runs on ``auto_research`` until step 6 (``units.runtime.driver_for``; launch refuses its
+    pipeline runs on ``auto_research`` until row K10 (``units.runtime.driver_for``; launch refuses its
     member naming another runtime, ``check_coder_harness_supported``). Today: the lead."""
     from auto_research.units.definitions import load_definitions
 
     definition = {"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker",
                   "lead": "analyst_lead"}[_check(role)]
-    return bool(load_definitions()[definition].coding_pipeline)
+    return bool(load_definitions()[definition].author_toolkit)
 
 #: The toolkit repository's trusted branch: the one a human merges into, which the runtime never
 #: names. Every run's fixture toolkit holds it at the authoring branch's base (master-blindness, §9.3.6).
@@ -266,7 +269,13 @@ _PRODUCT_CSV = (
 )
 
 #: The configuration a run sets unless a test sets otherwise: retries run for real, without waiting.
-_DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0}
+#: ``compaction_cold_min_tokens``: the turn-boundary compaction forks only a turn at least this large
+#: (production's value, ``orchestration.yaml``, is unchanged). Scripted turns sat a few hundred tokens
+#: under production's 20,000, so any growth of the tools every seat declares (row K6's spawn grant)
+#: flipped a code-only compaction into a fork, two model calls no cell scripts; the floor here keeps
+#: them headroom. No cell needs a turn-boundary fork; one that does sets its own config.
+_DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0,
+                   "compaction_cold_min_tokens": 30_000}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
@@ -1006,6 +1015,11 @@ class Run:
     is the role ``worker``; a turn of another seat names it, ``Run.turn("worker", ..., seat=1)``,
     and :meth:`peer_result` drives one to a real toolkit result of its own.
 
+    ``holder``: the role whose seat holds the coding pipeline grant (default the lead's, as its
+    template grants it; another role's seat is given the grant by a launch edit, and the lead's is
+    then withdrawn, row K6). Its member is a ``deepseek`` stand-in, so the three vendor rules pass
+    (coder ``anthropic`` ≠ holder ≠ co-lead ``openai``, design §2.8).
+
     ``pipeline_colead``: the vendors of the co-lead group's members, in order (default: one
     ``openai`` member). The co-lead's script serves ``openai``; a call to any other member's vendor
     is the test's error, so a group whose first member shares the coder's vendor (``("anthropic",
@@ -1021,7 +1035,7 @@ class Run:
     def __init__(self, tmp_path: Path, *, config: dict[str, Any] | None = None,
                  provider: str = "anthropic", human: Any = None, pipeline: bool = False,
                  workers: int = 1, pipeline_colead: Sequence[str] = ("openai",),
-                 shapes: bool = False, leg: str | None = None) -> None:
+                 shapes: bool = False, leg: str | None = None, holder: str = "lead") -> None:
         if workers < 1:
             raise ValueError("a run wires at least one worker seat")
         if "openai" not in pipeline_colead:
@@ -1044,13 +1058,15 @@ class Run:
         self.peer_models = [ScriptedProvider() for _ in range(workers - 1)]
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
         self.pipeline = pipeline
+        #: The role whose seat holds the coding pipeline grant (``pipeline``), on a ``deepseek`` member.
+        self.holder = _check(holder)
         #: The pipeline's faked actors: the co-lead's provider network (the vendor ``openai`` in the
         #: run's ``models.yaml``), the lead's link-record fork, and the author process.
         self.aux = {"colead": ScriptedProvider(), "compactor": ScriptedProvider()} if pipeline else {}
         if pipeline:
             # B5b: a closed link's record is the lead's own fork (its model, structured output);
             # the ``compactor=`` script answers it.
-            self.models["lead"].link_records = self.aux["compactor"]
+            self.models[self.holder].link_records = self.aux["compactor"]
         self.coder = _CoderScript() if pipeline else None
         self.router: Any = None
         #: Where production stored each seat's report filed last, and its type: ``(role, seat)`` ->
@@ -1206,6 +1222,8 @@ class Run:
         _clear_config_caches()
         if self.pipeline:
             self._wire_pipeline(stack, config_dir)
+        else:
+            self._apart_from_seats(config_dir)
         # The networks outside the code under test.
         stack.enter_context(mock.patch.object(downloads, "download_pdf", _download))
         stack.enter_context(mock.patch.object(WebSource, "search", _web_search))
@@ -1236,7 +1254,8 @@ class Run:
         # The seats with the faked provider networks beneath real model handles; the rest of each
         # seat is production's wiring (`wire_seats`).
         def handle(cls: Any, role: str, seat: int = 0) -> Any:
-            config = RoleModelConfig(name="fake", provider=self.provider, model="fake")
+            vendor = HOLDER_VENDOR if self.pipeline and role == self.holder and seat == 0 else self.provider
+            config = RoleModelConfig(name="fake", provider=vendor, model="fake")
             if self.leg == SESSION_LEG and not on_own_loop(role):
                 # The member names the session leg's runtime, as a models.yaml member names its
                 # ``harness:``; the seat's driver is then production's choice (``driver_for``).
@@ -1257,6 +1276,7 @@ class Run:
                 workers=[AnalystWorkerAgent(model=handle(AnalystWorkerAgent, "worker", i), monitor=monitor,
                                             worker_index=i, human_handler=self.human)
                          for i in range(1 + len(self.peer_models))],
+                seat_edits=self._holder_edits(),
             )
         except BaseException:
             await setup.aclose()
@@ -1293,6 +1313,44 @@ class Run:
         self.product.parent.mkdir(parents=True, exist_ok=True)
         self.product.write_text(_PRODUCT_CSV, encoding="utf-8")
 
+    def _apart_from_seats(self, config_dir: Path) -> None:
+        """A run without the coding pipeline still wires the lead's grant (its template authors into the
+        toolkit), which the launch checks by vendor (row K6: coder ≠ holder ≠ co-lead). The configured
+        coder and co-lead, never called here, move to a vendor no seat names (``provider``), so a run
+        whose seats share their vendor launches as the configured one would with other seats."""
+        import yaml
+
+        path = config_dir / "models.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        stand_ins = {"coder": [{"name": "zai_stand_in", "provider": "zai", "model": "fake",
+                                "harness": "openai-codex", "base_url": "https://api.z.ai/api/v1"},
+                               {"name": "deepseek_stand_in", "provider": "deepseek", "model": "fake",
+                                "harness": "openai-codex", "base_url": "https://api.deepseek.com/"}],
+                     "analyst_colead": [{"name": "google_stand_in", "provider": "google", "model": "fake"},
+                                        {"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
+        changed = False
+        for role, options in stand_ins.items():
+            if any(m.get("provider") == self.provider for m in data["roles"][role]["members"]):
+                data["roles"][role]["members"] = [next(m for m in options if m["provider"] != self.provider)]
+                changed = True
+        if changed:
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            _clear_config_caches()
+
+    def _holder_edits(self) -> dict[str, dict[str, Any]] | None:
+        """The launch's seat edits giving the grant to :attr:`holder`'s seat (row K6), the lead's
+        withdrawn; ``None`` when the lead holds it, as its template grants."""
+        if not self.pipeline or self.holder == "lead":
+            return None
+        from auto_research.units.definitions import definition_of
+
+        lead = definition_of("analyst_lead").grant
+        instance = {"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker_0"}[self.holder]
+        held = definition_of({"reviewer": "reviewer", "librarian": "librarian_io",
+                              "worker": "analyst_worker"}[self.holder]).grant
+        return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
+                instance: {"grant": {**held.model_dump(mode="json"), "author_tools": list(lead.author_tools)}}}
+
     def _wire_pipeline(self, stack: contextlib.AsyncExitStack, config_dir: Path) -> None:
         """The coding pipeline's members and faked actors: a ``models.yaml`` naming every required
         role with stand-in members (the coder ``anthropic`` on the ``claude-agent-sdk`` runtime, the
@@ -1313,6 +1371,11 @@ class Run:
         roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
         roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
         roles["analyst_colead"] = {"members": [member(vendor) for vendor in self.pipeline_colead]}
+        # Every template granting the pipeline and the holder's role on a vendor of their own (design
+        # §2.8: coder ≠ holder ≠ co-lead), as the launch's preflight checks them.
+        for role in {"analyst_lead", {"reviewer": "reviewer", "librarian": "librarian_io",
+                                      "worker": "analyst_worker", "lead": "analyst_lead"}[self.holder]}:
+            roles[role] = {"members": [member(HOLDER_VENDOR)]}
         (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False),
                                                 encoding="utf-8")
         check_author_reviewer_decorrelation()
@@ -2350,6 +2413,9 @@ class Chain:
     review (``None`` when no review ran)."""
     colead_members: tuple[str, ...]
     """The vendors of the co-lead group's members, in order (``pipeline_colead``)."""
+    holder: str = "lead"
+    """The role whose seat held the grant and drove the link (``run_chain(holder=)``); with another
+    role than the lead, ``worker`` and ``lead`` are both its one turn."""
 
     @property
     def root(self) -> Path:
@@ -2358,27 +2424,37 @@ class Chain:
 
 async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | None = True,
                     colead: Sequence[Any] | None = None, submits: int | None = None,
-                    colead_members: Sequence[str] = ("openai",)) -> Chain:
+                    colead_members: Sequence[str] = ("openai",), holder: str = "lead") -> Chain:
     """Run one coding link of the lead's pipeline (``pipeline=True``, submission cap one): a worker
     asks for :data:`NEW_TOOL`; the lead briefs it, submits, and files; the coder writes it
     (``passing=False``: its own test fails); the co-lead reviews what the gate passed (``approved``,
     or the script ``colead``). ``submits``: how many submissions the lead's script makes (default:
     one when the link commits, two otherwise, the second closing the link at the cap).
-    ``colead_members``: the co-lead group's vendors (``Run``'s ``pipeline_colead``)."""
+    ``colead_members``: the co-lead group's vendors (``Run``'s ``pipeline_colead``). ``holder``: the
+    role whose seat holds the grant (``Run``'s ``holder``, row K6); another role than the lead opens the
+    chain itself in one turn of its own, unprompted, with no worker's request before it."""
     from tests.fixtures.toolkit import git
 
     commits = passing and bool(approved)
     async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1},
-                        pipeline_colead=colead_members) as run:
-        worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
-        head = git(run.toolkit_root, "rev-parse", "HEAD").strip()
+                        pipeline_colead=colead_members, holder=holder) as run:
         count = submits if submits is not None else (1 if commits else 2)
-        lead = await run.turn(
-            "lead", [brief_step(), *(submit_step() for _ in range(count)), *run.file_script("lead")],
-            handed=[worker], coder=[coder_edit(passing=passing)],
+        scripts = dict(
+            coder=[coder_edit(passing=passing)],
             colead=colead if colead is not None else (review_script(bool(approved)) if passing else []),
             compactor=["The coder added the tool and its test."],
         )
+        if run.holder == "lead":
+            worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
+            head = git(run.toolkit_root, "rev-parse", "HEAD").strip()
+            lead = await run.turn(
+                "lead", [brief_step(), *(submit_step() for _ in range(count)), *run.file_script("lead")],
+                handed=[worker], **scripts)
+        else:
+            head = git(run.toolkit_root, "rev-parse", "HEAD").strip()
+            worker = lead = await run.turn(
+                run.holder, [brief_step(), *(submit_step() for _ in range(count)), *run.file_script(run.holder)],
+                **scripts)
         from auto_research.models import resolve
 
         # The co-lead's script serves only the openai member; any other member's call fails the turn.
@@ -2389,5 +2465,5 @@ async def run_chain(tmp_path: Path, *, passing: bool = True, approved: bool | No
         log=git(root, "log", "--format=%H %s", f"{head}..HEAD").strip().splitlines(),
         status=git(root, "status", "--porcelain").strip(),
         branch=git(root, "rev-parse", "--abbrev-ref", "HEAD").strip(),
-        tips=run.branch_tips(), providers=providers, colead_members=run.pipeline_colead,
+        tips=run.branch_tips(), providers=providers, colead_members=run.pipeline_colead, holder=run.holder,
     )

@@ -6,9 +6,9 @@ report: lead_report
 tool_sets: [read_file, list_dir, web, catalog]
 execution: false
 toolkits: []
-coding_pipeline: research_toolkit   # the toolkit its coding pipeline authors into (orchestration.yaml `toolkits:` name)
-grant:                           # the definitions it may spawn as child units (CLAUDE.md §9.7); null: none
-  children: [analyst_lead, analyst_worker, librarian_io, reviewer]
+grant:                           # its allow-list (CLAUDE.md §9.7); a child's is set by its parent at the spawn
+  spawn: [analyst_lead, analyst_worker, librarian_io, reviewer]   # the definitions it may spawn
+  author_tools: [research_toolkit]      # the toolkits its coding pipeline may author into
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
 reach:                           # places the unit reads and writes (src/auto_research/units/reach.py)

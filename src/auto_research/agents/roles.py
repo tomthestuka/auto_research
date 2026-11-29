@@ -1892,8 +1892,9 @@ class AnalystLeadAgent(Unit):
 
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A spawned lead's turn (step 5): its read tools and its report, which is its judgement of
-        what the brief names; no debate round is its to grant (a rework is refused) and no coding
-        pipeline (its seat holds none until row K6). With ``answer`` (a job, row RC2) its read tools
+        what the brief names; no debate round is its to grant (a rework is refused); a grant naming
+        ``author_tools`` holds its coding pipeline for the turn (``Unit._seat_react``, row K6). With
+        ``answer`` (a job, row RC2) its read tools
         write that answer; its round and last report are unmoved, no cycle is opened."""
         if self.tools is None:
             raise RuntimeError("the analyst lead needs its read tools; the runtime wires them "
@@ -2149,7 +2150,7 @@ class AnalystLeadAgent(Unit):
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
             "your_turn": _cycle_instruction(authoring_possible, tool_requests or {}, rounds_left,
-                                            self.definition.coding_pipeline,
+                                            self.definition.author_toolkit,
                                             pipeline.queue.left() if authoring_possible else None),
         }
         if tool_requests:

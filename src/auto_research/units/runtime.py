@@ -79,16 +79,18 @@ def runtime_factory(name: str) -> Callable[[Any], Any]:
 
 
 def driver_for(unit: Any) -> Driver:
-    """The unit's driver, by its member's runtime. A definition granted the coding pipeline runs on
-    ``auto_research`` until step 6 (the lead's nested authoring loop edits its message list)."""
+    """The unit's driver, by its member's runtime. A unit holding the coding pipeline runs on
+    ``auto_research``: the pipeline's own rule (its link cut edits the holder's message list, design
+    §2.10; row K10 lifts it), checked at launch and at spawn too."""
     name = runtime_name(unit)
     if name == OWN_RUNTIME:
         return LoopDriver(unit)
     definition = getattr(unit, "definition", None)
-    if getattr(definition, "coding_pipeline", False):
+    if getattr(definition, "author_toolkit", False):
         raise ValueError(
-            f"{getattr(unit, 'agent_key', None) or unit.role}: a unit granted the coding pipeline "
-            f"runs on {OWN_RUNTIME} until Phase 3 step 6; its member names {name!r}")
+            f"{getattr(unit, 'agent_key', None) or unit.role}: a unit holding the coding pipeline "
+            f"runs on {OWN_RUNTIME}, the runtime whose loop the pipeline's link cut edits; its member "
+            f"names {name!r}")
     return SessionDriver(unit, runtime_factory(name))
 
 

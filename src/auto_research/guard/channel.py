@@ -63,6 +63,10 @@ RESUME_CLOSED = frozenset({
     "edit_report", "write_report", "author_chain", "submit_for_review", "respond_to_review",
 })
 
+#: ``author_chain``'s answer in a resumed turn (row K6, main's ruling B1): where authoring happens.
+RESUMED_AUTHORING = ("author_chain runs in a fresh turn: a job sent to you with ask, or your next task, "
+                     "opens one; reply with what you need.")
+
 Call = Callable[[str, Mapping[str, Any]], Awaitable[ToolOutcome]]
 
 
@@ -202,7 +206,7 @@ class Channel:
         if self.seat.spawn is not None:
             from auto_research.agents.react import spawn_tool_def
 
-            defs.append(spawn_tool_def(self.seat.spawn.children))
+            defs.append(spawn_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
         if self.seat.ask is not None:
             from auto_research.agents.react import ask_tool_def
 
@@ -330,11 +334,12 @@ class Channel:
         )
 
     async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
-        """Start a child unit of the seat's grant on a brief (step 5): answered at once with its
-        address, or with the run's refusal as an error."""
+        """Start a child unit of the seat's grant on a brief (step 5), holding the grant the seat sets
+        for it within its own (design §12; omitted: nothing): answered at once with its address, or
+        with the run's refusal as an error."""
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")
-        return await self.seat.spawn.spawn(definition, brief, call=call_id)
+        return await self.seat.spawn.spawn(definition, brief, call=call_id, grant=arguments.get("grant"))
 
     async def ask(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
         """Ask another unit of the run a job (row RC2): answered at once with the job's id, or with
@@ -378,6 +383,10 @@ class ChannelGuard(Hook):
                 if channel.turn is not None:
                     channel.turn.accept(name, run.arguments)
                 return ToolOutcome(text="Turn ended. Your filed report stands as filed.")
+        if channel.resumed and name == "author_chain":
+            # A message is for conversation, a job is for work (main's ruling B1, row K6): a resumed
+            # turn's turn_end runs no checks, so a holder authors in a fresh turn.
+            return ToolOutcome(text=RESUMED_AUTHORING, is_error=True)
         if channel.resumed and name in RESUME_CLOSED:
             return ToolOutcome(
                 text=(
@@ -711,5 +720,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
+    "ParentNotice", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
 ]

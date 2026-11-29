@@ -61,7 +61,7 @@ class UnitTurn:
     unit's view of the store's records (``store.records.StoreRecords``; ``None`` with no store keys);
     ``report_class`` the result report's class when it is not the unit's kind (a job's answer);
     ``pipeline_target`` the toolkit (a ``ToolkitContract``) the unit's coding pipeline authors into,
-    its definition's ``coding_pipeline`` (``None``: it holds none). ``memo`` holds what one run of the
+    its definition's ``grant.author_tools`` (``None``: it holds none). ``memo`` holds what one run of the
     pipeline computes once for several jobs (the citation pass), cleared at each run.
     """
 

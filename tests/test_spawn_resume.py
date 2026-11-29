@@ -69,7 +69,7 @@ def test_a_replay_records_the_table_as_recorded_whatever_order_two_parents_lines
     from auto_research.units.definitions import definition_of
 
     reviewer = definition_of("reviewer")
-    low = reviewer.model_copy(update={"grant": Grant(children=reviewer.grant.children, max_agents=3)})
+    low = reviewer.model_copy(update={"grant": Grant(spawn=reviewer.grant.spawn, max_agents=3)})
     rows = [{"event": "unit.spawn", "actor": "p2/c1", "data": {"parent": "p2", "call": "c1"}},
             {"event": "unit.spawn", "actor": "p1/c1", "data": {"parent": "p1", "call": "c1"}}]
     run = Run(max_agents=20, max_depth=5, scope=_scope())

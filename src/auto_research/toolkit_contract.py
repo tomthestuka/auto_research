@@ -827,7 +827,7 @@ def pipeline_toolkit() -> ToolkitContract:
     when it declares exactly one. A run never reads it: kind B's target travels with the session
     (``merge_flow.build_authoring_session(target=…)``, ``AuthoringSession.target``), which hands it to
     its gate, CI test runs, review and commit (row K1). Raises ``ValueError`` when several toolkits are
-    declared (which one a pipeline works on is its grant's to name: ``coding_pipeline: <toolkit>``)."""
+    declared (which one a pipeline works on is its grant's to name: ``grant.author_tools: [<toolkit>]``)."""
     contracts = toolkits()
     if len(contracts) != 1:
         raise ValueError("the toolkit contract declares several toolkits; name the coding pipeline's "

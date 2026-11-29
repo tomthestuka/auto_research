@@ -204,7 +204,8 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     monkeypatch.setattr(merge_flow, "_default_sdk_client_factory", _Coder)
     root, package = kits[BETA]
     lead = AnalystLeadAgent(model=NoCallModel())
-    lead.definition = lead.definition.model_copy(update={"coding_pipeline": BETA})
+    lead.definition = lead.definition.model_copy(update={"grant": lead.definition.grant.model_copy(
+        update={"author_tools": (BETA,)})})
     driver = _ChainDriver(
         lead=lead, provider=None, outcome=LeadCycleOutcome(filed=None), messages=[], toolkit_root=root,
         worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, colead=_Colead(),
@@ -231,7 +232,7 @@ def test_a_leads_cycle_checks_its_briefs_against_its_grants_toolkit(tmp_path, mo
     monkeypatch.setattr(roles, "UnitTurn", Recorded)
     outcome, *_ = _cycle(tmp_path, monkeypatch, FINISH, [])
     assert outcome is not None and outcome.report is not None
-    grant = roles.AnalystLeadAgent(model=None).definition.coding_pipeline
+    grant = roles.AnalystLeadAgent(model=None).definition.author_toolkit
     assert seen and seen[-1] == toolkit_contract.toolkit_named(grant)
 
 

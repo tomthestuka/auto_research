@@ -129,11 +129,13 @@ REFUSALS = [
     ("reviewer", "name", "reviewer2", "differs from the file's stem"),
     ("reviewer", "reach.network", "no", "valid boolean"),
     ("analyst_lead", "grant", _DROP, "Field required"),
-    ("analyst_lead", "grant.children", [], "at least 1 item"),
-    ("analyst_lead", "grant.children", ["Analyst-Worker"], "should match pattern"),
+    ("analyst_lead", "grant.spawn", ["Analyst-Worker"], "should match pattern"),
+    ("analyst_lead", "grant.author_tools", ["no_such_toolkit"], "grant.author_tools: unknown name 'no_such_toolkit'"),
+    ("librarian_io", "grant.author_tools", ["research_toolkit"], "'literature_report' holds no briefs"),
+    ("analyst_lead", "grant.children", ["analyst_worker"], "Extra inputs are not permitted"),
+    ("analyst_lead", "coding_pipeline", "research_toolkit", "Extra inputs are not permitted"),
     ("reviewer", "grant.max_agents", 0, "greater than or equal to 1"),
     ("reviewer", "grant.max_depth", "5", "valid integer"),
-    ("reviewer", "grant.spawn", ["analyst_worker"], "Extra inputs are not permitted"),
     ("analyst_lead", "spawn", ["analyst_worker"], "Extra inputs are not permitted"),
     ("analyst_worker", "environments", ["analysis"], "Extra inputs are not permitted"),
     ("librarian_io", "caps", _DROP, "Field required"),
@@ -290,7 +292,7 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     # The drivers wire no store, so the lead's catalog query is checked below.
     assert own == declared - set(TOOL_SETS["catalog"])
     with_pipeline = set(offered.get(f"{seat}_pipeline", {}).get("names", ())) - set(offered[seat]["names"])
-    assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == (definition.coding_pipeline is not None)
+    assert (with_pipeline == set(CODING_PIPELINE_TOOLS)) == (definition.author_toolkit is not None)
     assert not set(CODING_PIPELINE_TOOLS) & set(names)
 
 

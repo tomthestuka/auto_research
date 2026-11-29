@@ -1,7 +1,7 @@
 """Kind B on the unit (Phase 3 step 6, row K4): ``auto_research.units.pipeline``.
 
 The coding pipeline is the unit's, not the lead's: ``units.wiring.wire_unit`` builds a ``Pipeline``
-for a definition that names ``coding_pipeline`` and none otherwise; its chain holds the turn's open
+for a definition whose grant names ``author_tools`` and none otherwise; its chain holds the turn's open
 links as a set of groups, each an instance named ``<holder>/<call>`` (the door's call that opened it)
 with its own link record; ``turn_end`` is refused while any group is open, whatever the holder's
 report class (``Unit.validate``); the channel's ``coder`` address is built from the pipeline. Driven
@@ -73,14 +73,14 @@ def test_wire_unit_builds_the_pipeline_only_for_a_granted_definition(tmp_path, m
     _run(wire_unit(lead, "analyst_lead", run))
     _run(wire_unit(reviewer, "reviewer", run))
     assert isinstance(lead.pipeline, Pipeline) and lead.pipeline.unit is lead
-    assert lead.pipeline.target is not None and lead.pipeline.target.name == lead.definition.coding_pipeline
+    assert lead.pipeline.target is not None and lead.pipeline.target.name == lead.definition.author_toolkit
     assert reviewer.pipeline is None
     for unit in (lead, reviewer):
         unit.opener.close()
 
 
 def test_a_seat_without_the_grant_reads_no_pipeline_guidance(tmp_path):
-    """A lead whose seat holds no coding pipeline (a spawned child's, until row K6, or a launch edit)
+    """A lead whose seat holds no coding pipeline (a spawned child's whose parent gave it none, or a launch edit)
     runs from that seat's file: its prompt is rebuilt without ``coding_pipeline.md``; a seat keeping
     the grant keeps it."""
     from pathlib import Path
@@ -93,7 +93,8 @@ def test_a_seat_without_the_grant_reads_no_pipeline_guidance(tmp_path):
     assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
     run_on_seat(lead, Seat("analyst_lead", Path("kept.yaml"), lead.definition, "0"))
     assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
-    child = lead.definition.model_copy(update={"coding_pipeline": None})
+    child = lead.definition.model_copy(update={"grant": lead.definition.grant.model_copy(
+        update={"author_tools": ()})})
     run_on_seat(lead, Seat("analyst_lead/c1", Path("child.yaml"), child, "0"))
     assert lead.prompt == load_prompt("analyst_lead")
 
@@ -127,7 +128,8 @@ def test_turn_end_is_refused_while_any_group_is_open_whatever_the_report_class(m
     from auto_research.schemas import AnalystReport
 
     worker = AnalystWorkerAgent(model=NoCallModel())
-    worker.definition = worker.definition.model_copy(update={"coding_pipeline": "research_toolkit"})
+    worker.definition = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(
+        update={"author_tools": ("research_toolkit",)})})
     worker.agent_key = "analyst_worker_0"
     worker._record = _Recording().record
     worker.pipeline = Pipeline(worker)  # as wire_unit builds it for the granted definition

@@ -452,13 +452,39 @@ def _seat_classes(*, reviewer: Any = None, io_agent: Any = None, lead: Any = Non
             if seat is None or isinstance(seat, Unit)}
 
 
-def _templates(classes: Mapping[str, type]) -> tuple[dict[str, Any], frozenset[str]]:
-    """Each seat's template (its role's definition in ``config/units/``, never what a unit object held
-    in an earlier run) and the seats whose role drives a coding pipeline (the analyst lead's)."""
+def _templates(classes: Mapping[str, type]) -> dict[str, Any]:
+    """Each seat's template: its role's definition in ``config/units/``, never what a unit object held
+    in an earlier run."""
     from auto_research.units.definitions import definition_of
 
-    return ({name: definition_of(cls.definition_name) for name, cls in classes.items()},
-            frozenset(name for name, cls in classes.items() if issubclass(cls, AnalystLeadAgent)))
+    return {name: definition_of(cls.definition_name) for name, cls in classes.items()}
+
+
+def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
+                  units: Mapping[str, Any]) -> dict[str, str]:
+    """The provider each seat's model member is from (row K6: a seat holding a coding pipeline grant
+    is checked against it), as the seat will run: a seat whose edits name another model role, that
+    role's first member (``units.wiring.run_on_seat``); else a unit passed in, its model's; else its
+    role's member as the run builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every
+    other seat the first)."""
+    from auto_research.sandbox.review import holder_provider
+
+    vendors: dict[str, str] = {}
+    for name, template in templates.items():
+        role = ((edits or {}).get(name) or {}).get("model", template.model)
+        provider = getattr(getattr(getattr(units.get(name), "model", None), "config", None), "provider", None)
+        if role == template.model and isinstance(provider, str):
+            vendors[name] = provider  # the unit runs its own model while its seat keeps the role
+            continue
+        # A seat naming another role runs that role's first member (``units.wiring.run_on_seat``); an
+        # unbuilt worker seat ``i`` runs its role's ``i``-th (``default_workers``).
+        index = (int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") and role == template.model
+                 else 0)
+        try:
+            vendors[name] = holder_provider(template.model_copy(update={"model": role}), index)
+        except Exception:  # noqa: BLE001 — an unknown role is the seat check's to name
+            continue
+    return vendors
 
 
 async def check_seat_topology(
@@ -475,19 +501,22 @@ async def check_seat_topology(
     (``units.seats.seat_definitions``). Nothing is written. ``seats``: ``reviewer``, ``io_agent``,
     ``lead``, ``workers`` as ``run_research`` holds them. A refusal is recorded on the ledger
     (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
-    from auto_research.units.seats import SeatError, pipeline_target, read_seats, seat_definitions, seats_dir
+    from auto_research.units.seats import SeatError, read_seats, seat_definitions, seats_dir
 
     try:
         if resume and edits:
             raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch "
                             "wrote them; start a new run to change a seat")
         classes = _seat_classes(**seats)
-        templates, holders = _templates(classes)
+        templates = _templates(classes)
         if resume and seats_dir(run_id).is_dir():
-            definitions = {name: seat.definition for name, seat in read_seats(run_id, classes).items()}
-            pipeline_target(definitions, holders)  # holders naming two toolkits are refused
-        else:  # seat_definitions runs the launch checks, this refusal among them
-            definitions = seat_definitions(templates, edits, holders=holders, classes=classes)
+            read_seats(run_id, classes)
+        else:  # seat_definitions runs the launch checks
+            given = {"reviewer": seats.get("reviewer"), "librarian_io": seats.get("io_agent"),
+                     LEAD_KEY: seats.get("lead"),
+                     **{f"analyst_worker_{i}": w for i, w in enumerate(seats.get("workers") or [])}}
+            seat_definitions(templates, edits, classes=classes,
+                             vendors=_seat_vendors(templates, edits, given))
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
@@ -508,14 +537,12 @@ async def wire_seat_files(
     ``edits`` applied and checked as the template is (``seat_definitions``), or, on a ``resume`` whose
     seat files exist, read back against the run's seat record (a resume takes no edits; one whose
     launch wrote no seat files seeds them from the templates). Each file's hash is mirrored on the
-    ledger (``unit.seat``); the seats holding a grant name one toolkit (``units.seats.pipeline_target``:
-    the lead seat's grant, the target its authoring sessions take, row K1); each seat then runs from
-    its file (``units.wiring.run_on_seat``). Raises
+    ledger (``unit.seat``); any seat may hold a coding pipeline grant, each checked as a template is
+    (row K6); each seat then runs from its file (``units.wiring.run_on_seat``). Raises
     ``units.seats.SeatError`` naming the seat and the field; returns the seats by instance."""
     from auto_research.units.seats import (
         SEAT_EVENT,
         SeatError,
-        pipeline_target,
         read_seats,
         seat_definitions,
         seats_dir,
@@ -527,13 +554,13 @@ async def wire_seat_files(
         raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch wrote "
                         "them; start a new run to change a seat")
     units = {name: unit for name, unit in units.items() if isinstance(unit, Unit)}
-    templates, holders = _templates({name: type(unit) for name, unit in units.items()})
+    templates = _templates({name: type(unit) for name, unit in units.items()})
     classes = {name: type(unit) for name, unit in units.items()}
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
-        pipeline_target({n: s.definition for n, s in seats.items()}, holders)
     else:
-        definitions = seat_definitions(templates, edits, holders=holders, classes=classes)  # before any file
+        definitions = seat_definitions(templates, edits, classes=classes,  # before any file
+                                       vendors=_seat_vendors(templates, edits, units))
         seats, how = seed(run_id, definitions), "seeded"
     for name, seat in seats.items():
         run_on_seat(units[name], seat)
@@ -580,14 +607,14 @@ def _resumed_pipeline(run_id: str) -> str | None:
     from auto_research.units.seats import read_seats, record_path, seats_dir
 
     if not seats_dir(run_id).is_dir():
-        return definition_of(AnalystLeadAgent.definition_name).coding_pipeline
+        return definition_of(AnalystLeadAgent.definition_name).author_toolkit
     try:
         recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         recorded = None  # read_seats refuses it, naming the record
     if isinstance(recorded, dict) and LEAD_KEY not in recorded:
         return None
-    return read_seats(run_id, [LEAD_KEY])[LEAD_KEY].definition.coding_pipeline
+    return read_seats(run_id, [LEAD_KEY])[LEAD_KEY].definition.author_toolkit
 
 
 def stamp_run_environments(run_id: str, *, analysis: Any = None) -> str:
@@ -649,7 +676,7 @@ def default_consensus(
 ) -> DebateToConverge:
     """The analysis pass production runs: the workers' debate and the lead's cycles, with the lead's
     coding pipeline on its target toolkit's authoring branch (Phase-2 step 7; ``pipeline``, the
-    toolkit the seats' grants name: :attr:`RunSeats.pipeline`; None, no coding pipeline), its caps
+    toolkit the lead seat's grant names: :attr:`RunSeats.pipeline`; None, no coding pipeline), its caps
     from ``orch`` (the author credits are each toolkit's pool on the run, ``units.run.Run.queue``)."""
     target = toolkit_named(pipeline) if pipeline is not None else None
     return DebateToConverge(
@@ -739,8 +766,9 @@ class RunSeats:
     mcp_client: "UnitProcesses | None" = None
     sandboxes: list[PersistentSandbox] = field(default_factory=list)
     router: Any = None
-    #: The toolkit the run's coding pipeline authors into: the one the seats' grants name
-    #: (``coding_pipeline``), or None (``units.seats.pipeline_target``).
+    #: The toolkit the lead seat's coding pipeline authors into (its grant, ``grant.author_tools``), which
+    #: the debate's lead cycles take (:func:`default_consensus`), or None. Every other holder's chain
+    #: reads its own grant (``units.pipeline.Pipeline``, row K6).
     pipeline: str | None = None
     #: The run's spawn registry (``units.spawn.Spawner``, step 5): every unit seat started in it, a
     #: granted one holding its spawn right.
@@ -815,7 +843,7 @@ async def wire_seats(
 
     # Every seat runs from its own file (§9.4), before anything reads its definition below.
     await wire_seat_files(run_id, named, edits=seat_edits, resume=resume, monitor=monitor)
-    seats.pipeline = lead.definition.coding_pipeline if isinstance(lead, AnalystLeadAgent) else None
+    seats.pipeline = lead.definition.author_toolkit if isinstance(lead, AnalystLeadAgent) else None
 
     # Per-agent workspace folders.
     create_run_workspace(run_id, list(named))

@@ -63,17 +63,96 @@ def select_decorrelated_member(group: "ModelGroupHandle", author_provider: str) 
     )
 
 
-def check_author_reviewer_decorrelation() -> None:
-    """Launch-time preflight: assert the tool author and co-lead reviewer are provider-
-    decorrelated (CLAUDE.md §9.3). A pure config check — registered in
-    ``auto_research.preflight`` and run before any LLM is constructed, so a broken trust
-    boundary fails cheaply rather than after the author has burned tokens. Resolving the
-    roles also validates they are present and well-formed (registry ``REQUIRED_ROLES``).
-    """
+class PipelinePair(NamedTuple):
+    """A coding pipeline's layout (design §2.8, row K6): the ``coder`` member (its
+    ``RoleModelConfig``) and the ``analyst_colead`` member (its ``ModelHandle``)."""
+
+    coder: Any
+    colead: Any
+
+
+class PipelineVendorRefused(ValueError):
+    """A coding pipeline whose vendors break a rule of §2.8; the message names the members that pass."""
+
+
+def _pair_text(pair: PipelinePair) -> str:
+    return (f"coder {pair.coder.name} ({pair.coder.provider}) with colead {pair.colead.config.name} "
+            f"({pair.colead.config.provider})")
+
+
+def pipeline_pairs(holder_provider: str) -> list[PipelinePair]:
+    """Every (coder, co-lead) pair of ``config/models.yaml`` that passes the three vendor rules for a
+    holder whose model member is from ``holder_provider`` (ruling 8, 2026-11-28): coder ≠ holder,
+    co-lead ≠ holder, coder ≠ co-lead, vendor read as the configured provider. In member order, coder
+    first, so the first is the default pair (ruling Q3)."""
     from auto_research.models import resolve
+
+    coders = [h.config for h in resolve("coder").handles]
+    coleads = list(resolve("analyst_colead").handles)
+    return [PipelinePair(coder, colead) for coder in coders for colead in coleads
+            if len({holder_provider, coder.provider, colead.config.provider}) == 3]
+
+
+def select_pipeline_pair(holder_provider: str, *, coder: str | None = None, colead: str | None = None,
+                         holder: str = "the holder") -> PipelinePair:
+    """The layout a holder's chain opens with (design §2.8, row K6): the first pair of
+    :func:`pipeline_pairs` whose coder is the member named ``coder`` and whose co-lead is the member
+    named ``colead`` (``None``: any). Raises :class:`PipelineVendorRefused` naming the rule a named
+    pair breaks and every pair that passes."""
+    from auto_research.models import resolve
+
+    for role, name in (("coder", coder), ("analyst_colead", colead)):
+        members = [h.config.name for h in resolve(role).handles]
+        if name is not None and name not in members:
+            raise PipelineVendorRefused(f"{name} is not a member of the {role} role; its members are "
+                                        f"{', '.join(members)}")
+    passing = pipeline_pairs(holder_provider)
+    for pair in passing:
+        if coder in (None, pair.coder.name) and colead in (None, pair.colead.config.name):
+            return pair
+    named = [f"coder {coder}" if coder else None, f"colead {colead}" if colead else None]
+    asked = " with ".join(n for n in named if n) or "the configured members"
+    rules = ("the coder, the co-lead and the holder each come from a different vendor (coder ≠ holder, "
+             "co-lead ≠ holder, coder ≠ co-lead)")
+    if passing:
+        raise PipelineVendorRefused(
+            f"{asked} cannot run {holder}'s coding pipeline ({holder} is {holder_provider}): {rules}. "
+            "Pairs that pass: " + "; ".join(_pair_text(p) for p in passing))
+    raise PipelineVendorRefused(
+        f"no pair of the coder and analyst_colead roles can run {holder}'s coding pipeline ({holder} is "
+        f"{holder_provider}): {rules}. Add a member of another vendor to config/models.yaml")
+
+
+def holder_provider(definition: Any, index: int = 0) -> str:
+    """The vendor a seat of ``definition`` runs on: the provider of member ``index`` of its model role
+    (a seat runs its role's first member; worker seat ``i`` its ``i``-th, ``graph.runtime.default_workers``)."""
+    from auto_research.models import resolve
+
+    handles = resolve(definition.model).handles
+    return handles[min(index, len(handles) - 1)].config.provider
+
+
+def check_author_reviewer_decorrelation() -> None:
+    """Launch-time preflight (design §2.8, row K6): every unit definition holding a coding pipeline
+    grant (``grant.author_tools``; every definition is a template a seat or a spawn runs) has at least
+    one (coder, co-lead) pair passing the three vendor rules against its model role's first member,
+    so a run cannot start with a grant it can never use; and the coder has a co-lead of another vendor
+    (the trust boundary of every pipeline, CLAUDE.md §9.3). A pure config check, registered in
+    ``auto_research.preflight`` and run before any LLM is constructed. Resolving the roles also
+    validates they are present and well-formed (registry ``REQUIRED_ROLES``). Each seat's own member
+    is checked with the launch's seats (``units.seats.seat_definitions``)."""
+    from auto_research.models import resolve
+    from auto_research.units.definitions import DefinitionError, load_definitions, pipeline_grant_problem
 
     author_provider = resolve("coder").handles[0].config.provider
     select_decorrelated_member(resolve("analyst_colead"), author_provider)  # raises if none
+    try:
+        definitions = load_definitions()
+    except DefinitionError:
+        definitions = {}  # preflight ``unit_definitions`` refuses definitions that do not load, naming them
+    for definition in definitions.values():
+        if definition.author_toolkit and pipeline_grant_problem(definition) is None:
+            select_pipeline_pair(holder_provider(definition), holder=definition.name)
 
 
 # ----------------------------------------------------------------------------
@@ -197,6 +276,7 @@ def make_review_hook(
     monitor: Any | None = None,
     allow_correlated: bool = False,
     target: Any = None,
+    colead_member: str | None = None,
 ) -> ReviewHook:
     """Build the default ``run_review`` hook for ``merge_flow.propose_and_pr`` (§9.3 step 4).
 
@@ -218,6 +298,10 @@ def make_review_hook(
     ``target`` is the toolkit the reviewed change is to (a ``ToolkitContract``, the authoring
     session's), whose packages the co-lead's diff bundle shows; ``None`` only for a hook built by
     hand (``gate._target``).
+
+    ``colead_member``: the ``analyst_colead`` member a holder's chain chose for its pipeline (row K6,
+    ``select_pipeline_pair``), built fresh for each review as the configured choice is; still
+    asserted decorrelated from ``author_provider``.
     """
 
     async def run_review(
@@ -239,8 +323,15 @@ def make_review_hook(
                 from auto_research.models import resolve
 
                 group = resolve("analyst_colead")
+                named = [h for h in group.handles if h.config.name == colead_member]
+                if colead_member is not None and not named:
+                    raise ValueError(f"{colead_member} is not a member of the analyst_colead role")
+                if named and named[0].config.provider == author_provider and not allow_correlated:
+                    raise ValueError(f"the co-lead {colead_member} shares the author's provider "
+                                     f"{author_provider!r}; the review must be provider-decorrelated (§9.3)")
                 handle = (
-                    group.handles[0] if allow_correlated
+                    named[0] if named
+                    else group.handles[0] if allow_correlated
                     else select_decorrelated_member(group, author_provider)
                 )
                 agent = AnalystColeadAgent(model=handle, monitor=monitor)

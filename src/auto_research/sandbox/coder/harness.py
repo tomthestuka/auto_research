@@ -129,8 +129,8 @@ def coder_member() -> RoleModelConfig:
 def check_unit_runtimes(definitions: Any = None) -> list[str]:
     """Each unit's members may name only a registered unit runtime it can run on (`units.runtime.RUNTIMES`,
     rows AC, AO; step 3 DR3), paired with a provider that runtime speaks: a unit granted the coding
-    pipeline, and every role that is not a unit (the co-lead, the status monitor), runs on our own
-    loop. ``definitions``: by name or instance (a run's seats, ``units.seats.seat_definitions``: their
+    pipeline (the pipeline's own rule, :func:`pipeline_runtime_problem`), and every role that is not
+    a unit (the co-lead, the status monitor), runs on our own loop. ``definitions``: by name or instance (a run's seats, ``units.seats.seat_definitions``: their
     own ``model`` roles), default every definition in the configuration (then a role no definition
     uses is checked as no unit). Raises ``ValueError`` naming the member and the role. Returns the
     cautions on pairings never exercised live (:data:`UNVERIFIED_PAIRINGS`), for the launch to warn."""
@@ -163,11 +163,8 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
                     f"the member {other.name!r} of role {role!r} names the runtime "
                     f"{other.runtime!r}; {role} is no unit and runs on `{OWN_RUNTIME}`. {fix}")
             for definition in users[role]:
-                if definition.coding_pipeline:
-                    raise ValueError(
-                        f"the member {other.name!r} of role {role!r} names the runtime "
-                        f"{other.runtime!r}; a unit granted the coding pipeline ({definition.name}) "
-                        f"runs on `{OWN_RUNTIME}` until Phase 3 step 6. {fix}")
+                if definition.author_toolkit:
+                    raise ValueError(pipeline_runtime_problem(definition) or "")
             if other.runtime not in RUNTIMES:
                 raise ValueError(
                     f"the member {other.name!r} of role {role!r} names the runtime "
@@ -194,6 +191,27 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
                 cautions.append(f"the member {other.name!r} of role {role!r} pairs "
                                 f"{other.provider}+{other.runtime}, which is {unverified}")
     return cautions
+
+
+def pipeline_runtime_problem(definition: Any) -> str | None:
+    """Why a unit of ``definition`` cannot hold its coding pipeline grant on its model role's members,
+    or ``None``: the pipeline's own rule (design §2.10, row K6) that its holder runs on our loop
+    (``auto_research``), since the chain cuts each closed link out of the holder's message list, which
+    an SDK session does not expose (row K10 lifts it). Checked at launch (:func:`check_unit_runtimes`)
+    and at spawn (``units.spawn``)."""
+    from auto_research.models import load_registry
+    from auto_research.units.runtime import OWN_RUNTIME
+
+    if not getattr(definition, "author_toolkit", None):
+        return None
+    group = load_registry().config.roles.get(definition.model)
+    for member in (group.members if group is not None else ()):
+        if member.runtime != OWN_RUNTIME:
+            return (f"the member {member.name!r} of role {definition.model!r} names the runtime "
+                    f"{member.runtime!r}; a unit holding the coding pipeline ({definition.name}) runs on "
+                    f"`{OWN_RUNTIME}`, the runtime whose loop the pipeline's link cut edits. Remove "
+                    "`harness:` from it in `config/models.yaml`.")
+    return None
 
 
 def coder_pairing_problem(member: RoleModelConfig) -> str | None:

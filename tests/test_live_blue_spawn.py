@@ -284,7 +284,7 @@ def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str = "
         owner = data.get("parent")
         owner_definition = next((r["data"].get("definition") for r in rows if r["event"] == "unit.spawn"
                                  and r["actor"] == owner), None)
-        if owner_definition and data.get("definition") not in definition_of(owner_definition).grant.children:
+        if owner_definition and data.get("definition") not in definition_of(owner_definition).grant.spawn:
             found.append(f"{child} ({data.get('definition')}) is outside {owner}'s grant")
     for delivery in record["reports"]:
         child = delivery.get("instance")
