@@ -263,6 +263,12 @@ class ToolkitRegistry:
         #: their tools are not served.
         self.key_errors: list[str] = []
         self._loaded = False
+        #: The commit this registry reads its toolkit's manifests at (row K7, the pinned view of an
+        #: executing unit: :meth:`pin`), or ``None``: it reads each checkout as it stands.
+        self.pinned: str | None = None
+        self._view: Path | None = None
+        #: Each served checkout's HEAD when an unpinned registry last loaded (:meth:`refresh`).
+        self._heads: dict[str, str | None] = {}
 
     def contracts(self) -> list[Any]:
         """The toolkits this registry serves, as contracts (a ``Path`` source read now, as the coding
@@ -302,6 +308,8 @@ class ToolkitRegistry:
         except Exception:  # noqa: BLE001 — fall back to the module constant if config is unreadable
             self._default_call_timeout_s = _CALL_TIMEOUT_FALLBACK_S
         self._contracts = self.contracts()
+        if self.pinned is None:
+            self._heads = self._current_heads()
         for contract in self._contracts:
             self._load_toolkit(contract)
         for name in self._disabled:
@@ -315,8 +323,9 @@ class ToolkitRegistry:
         self._loaded = True
 
     def _load_toolkit(self, contract: Any) -> None:
-        """Read the manifests of one toolkit's packages into the index, each tool owned by ``contract``."""
-        root = contract.root
+        """Read the manifests of one toolkit's packages into the index, each tool owned by ``contract``:
+        from its pinned view when :meth:`pin` set one, else from its checkout."""
+        root = self._view if self._view is not None else contract.root
         for pkg in _discover_manifest_packages(root, contract):
             # The manifest entry IS the agent-facing interface (§9.2 two halves): the
             # ``skills/__init__.py`` literal is the ai-half, ``lib/`` docstrings are the human-half.
@@ -356,6 +365,36 @@ class ToolkitRegistry:
         self._tool_env = {}
         self._loaded = False
         self.load()
+
+    def pin(self, commit: str, *, owner: str | None = None) -> bool:
+        """Read the one toolkit this registry serves at ``commit`` from now on (row K7): its manifests
+        from that commit's view (``sandbox.toolkit_view``, the folder its unit's REPL binds), so the
+        tools it declares are the ones its REPL can run. Returns whether the pin moved."""
+        from auto_research.sandbox.toolkit_view import toolkit_view
+
+        contracts = self.contracts()
+        if len(contracts) != 1:
+            raise ValueError(f"a registry pins one toolkit's view; this one serves {len(contracts)}")
+        if commit == self.pinned:
+            return False
+        self._view = toolkit_view(contracts[0].root, commit, owner=owner)
+        self.pinned = commit
+        self.reload()
+        return True
+
+    def _current_heads(self) -> dict[str, str | None]:
+        from auto_research.provenance.capture import toolkit_commit
+
+        return {str(contract.root): toolkit_commit(contract.root) for contract in self.contracts()}
+
+    def refresh(self) -> bool:
+        """An unpinned registry (the run's catalogue, a lead's) re-reads its manifests when a served
+        checkout's HEAD moved since it last loaded; returns whether it did. A pinned one moves only by
+        :meth:`pin`."""
+        if self.pinned is not None or (self._loaded and self._current_heads() == self._heads):
+            return False
+        self.reload()
+        return True
 
     def load_mcp(self, client: Any) -> None:
         """Index tools from a started MCPToolClient into the registry."""

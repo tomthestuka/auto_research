@@ -269,8 +269,15 @@ class PersistentSandbox:
         store_env: dict[str, str] | None = None,
         reach: Any,
         tmp: Path | str | None = None,
+        view_owner: str | None = None,
     ) -> None:
         self._toolkit_root = Path(toolkit_root)
+        #: The toolkit commit this REPL reads (row K7, the pinned view): taken from the checkout's HEAD
+        #: at its first start, kept across every restart (a failure, a timeout, an environment change)
+        #: and moved only by :meth:`move_to` (a fresh turn of its unit, or its own commit landing).
+        self.pinned_commit: str | None = None
+        #: Who holds the views this REPL reads (``sandbox.toolkit_view``): the run's id, else this process.
+        self._view_owner = view_owner
         #: The unit's reach (``units.Reach``: ``read``, ``write``; required, so no caller gets a jail it
         #: did not name), the roots this REPL's jail binds besides its toolkit and environment.
         self._reach = reach
@@ -405,11 +412,26 @@ class PersistentSandbox:
                                     pass_args=True, keep=("AR_BOOT_PY", "PYTHONPYCACHEPREFIX", STORE_ENV_VARIABLE),
                                     quiet=True)
             command = ["/bin/bash", "--noprofile", "--norc", "-c", script, "_", *command[1:]]
+        # The commit this start imports the toolkit at (row K7): the pinned one, else the checkout's HEAD
+        # now, which it pins. Its receipts stamp it (``call_commit``), and the jail binds that commit's
+        # view at the checkout's path, so a landing that moves the checkout changes nothing under it.
+        from auto_research.provenance.capture import toolkit_commit
+        from auto_research.sandbox.toolkit_view import toolkit_view
+
+        commit = self.pinned_commit or await asyncio.to_thread(toolkit_commit, self._toolkit_root)
+        if commit is None:
+            # A receipt names the code its tool ran (CLAUDE.md §9.3.3): a REPL whose toolkit commit
+            # does not read starts nothing, and its calls fail as a failed start does.
+            raise RuntimeError(f"the toolkit's commit at {self._toolkit_root} does not read (git rev-parse "
+                               "HEAD), so this REPL's tool calls could name no commit")
+        view = await asyncio.to_thread(toolkit_view, self._toolkit_root, commit, owner=self._view_owner)
+        self.pinned_commit = self.booted_commit = commit
         # The unit's reach (step 3): what it reads and writes.
         policy = jail.unit_policy(
             kind="repl", read=tuple(map(str, self._reach.read)), write=tuple(map(str, self._reach.write)),
             toolkits=(str(self._toolkit_root),),
             tmp=self._private_tmp, extra_ro=readonly, label=self._label, home=home, network=self._reach.network,
+            views={str(self._toolkit_root): view},
         )
         # Its own folder for each declared private variable (F23), in the jail's private /tmp.
         from auto_research.env import private_variables
@@ -430,16 +452,6 @@ class PersistentSandbox:
         # stamp (a store write carries both): a file in this REPL's own home, never a
         # command line (the REPL reads and removes it at boot). Every start takes them afresh, so a
         # restart after a commit hands the new commit on.
-        # The commit this start imports the toolkit at: its receipts stamp it (``call_commit``), never
-        # a later HEAD, since the modules it imported stay as they were until the next start.
-        from auto_research.provenance.capture import toolkit_commit
-
-        self.booted_commit = await asyncio.to_thread(toolkit_commit, self._toolkit_root)
-        if self.booted_commit is None:
-            # A receipt names the code its tool ran (CLAUDE.md §9.3.3): a REPL whose toolkit commit
-            # does not read starts nothing, and its calls fail as a failed start does.
-            raise RuntimeError(f"the toolkit's commit at {self._toolkit_root} does not read (git rev-parse "
-                               "HEAD), so this REPL's tool calls could name no commit")
         if self._store_env:
             stamp = self.booted_fingerprint if self.booted_lock_written else None
             keyed = keyed_env(self._store_env, commit=self.booted_commit, fingerprint=stamp)
@@ -515,6 +527,19 @@ class PersistentSandbox:
         await self._close_pool()
         await self._kill_current()
         await self.start()
+
+    async def move_to(self, commit: str) -> bool:
+        """Pin the toolkit at ``commit`` (row K7): a running REPL restarts on it (the pool's REPLs go and
+        start again at their next call, on it too); one not started takes it at its start. Returns
+        whether the pin moved (an unchanged one restarts nothing)."""
+        if commit == self.pinned_commit:
+            return False
+        self.pinned_commit = commit
+        if self.is_alive:
+            await self.restart()
+        else:
+            await self._close_pool()
+        return True
 
     async def _restart_own(self) -> None:
         """This REPL alone, fresh (a failure or an environment change): the pool's sessions stay."""
@@ -624,9 +649,15 @@ class PersistentSandbox:
                     self._toolkit_root, self._workdir, environment=environment,
                     default_timeout_s=self._default_timeout_s,
                     label=f"repl-{environment.name}", store_env=self._store_env,
-                    reach=self._reach, tmp=self._unit_tmp,
+                    reach=self._reach, tmp=self._unit_tmp, view_owner=self._view_owner,
                 )
                 self._pool[environment.name] = child
+            # The pool reads the toolkit at this REPL's commit, never a later HEAD (row K7).
+            if self.pinned_commit is None:
+                from auto_research.provenance.capture import toolkit_commit
+
+                self.pinned_commit = await asyncio.to_thread(toolkit_commit, self._toolkit_root)
+            child.pinned_commit = self.pinned_commit
             self.call_environment = child.environment
             result = await child.call_tool(module, fn, args, timeout_s=timeout_s)
             self._notice = child.take_notice()

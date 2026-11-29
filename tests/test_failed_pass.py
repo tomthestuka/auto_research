@@ -181,9 +181,9 @@ class _RestartingSandbox:
         self.restarts += 1
 
 
-def test_a_lead_failing_where_authoring_runs_leaves_the_toolkit_reloaded(tmp_path):
-    """(b) The cycle's commit count goes with the failure, so a debate that can author reloads
-    discovery and restarts every worker backend before the pass returns to the reviewer."""
+def test_a_lead_failing_where_authoring_runs_returns_the_pass_and_reloads_nothing(tmp_path):
+    """(b), row K7: the pass returns to the reviewer; the debate reloads nothing itself, since a tool
+    the failed cycle landed reaches each worker at its next fresh turn (``Unit.take_toolkit``)."""
     monitor = _monitor(tmp_path)
     registry = _Registry()
     workers, lead, consensus = _analysis(
@@ -200,7 +200,7 @@ def test_a_lead_failing_where_authoring_runs_leaves_the_toolkit_reloaded(tmp_pat
     _invoke(graph, ResearchRequest(question="q"))
 
     assert reviewer.turns[1]["arrived"] == "analysts_failed"
-    assert registry.reloads == 1 and sandbox.restarts == 1
+    assert registry.reloads == 0 and sandbox.restarts == 0
 
 
 def _unauthorized() -> anthropic.AuthenticationError:
@@ -294,28 +294,6 @@ def test_a_co_leads_spent_key_is_classified_by_the_co_leads_vendor(tmp_path):
                        consensus=DebateToConverge(max_rounds=3, monitor=monitor), monitor=monitor),
                 ResearchRequest(question="q"))
     assert not _events(monitor, "analyst.failed")
-
-
-def test_a_reload_that_fails_after_the_leads_failure_still_returns_the_pass(tmp_path):
-    monitor = _monitor(tmp_path)
-    registry = _Registry()
-
-    def _broken_reload():
-        raise RuntimeError("toolkit import failed")
-
-    registry.reload = _broken_reload
-    workers, lead, consensus = _analysis(
-        tmp_path, monitor, _LeadAdapter(fail=ValueError("request building failed")),
-        registry=registry, toolkit_root=tmp_path / "toolkit")
-    reviewer = _Reviewer(("analysts", "human"))
-    graph = build_graph(
-        reviewer=reviewer, io_agent=FakeIOAgent(), retrieval=FakeRetrieval(), workers=workers,
-        lead=lead, consensus=consensus, monitor=monitor, registry=registry, report_formats=[],
-    )
-    _invoke(graph, ResearchRequest(question="q"))
-    assert reviewer.turns[1]["arrived"] == "analysts_failed"
-    (event,) = _events(monitor, "analyst.toolkit.reload_error")
-    assert event.level == 1 and "toolkit import failed" in event.data["error"]
 
 
 def test_the_real_reviewer_is_told_the_failed_pass_in_its_turn(tmp_path):

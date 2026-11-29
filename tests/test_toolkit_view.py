@@ -1,0 +1,404 @@
+"""The pinned toolkit view (Phase 3 step 6, row K7; design §2.7, ruling Q1 2026-11-28).
+
+Quick: a view holds a commit's tracked files and is shared; its owners' marks are dropped at a run's
+end and for owners no longer running, and a view nobody holds is deleted; a registry pinned at a
+commit reads that commit's manifests while the checkout moves, and an unpinned one re-reads a moved
+checkout on ``refresh``; the jail binds a view at its checkout's own path; a unit's toolkit view is
+restored from its ledger lines; the coding session's coder refresh onto a moved tip, clean and in
+conflict, and a coder turn that ends without a submission read as idle (production's session and
+holder tools, the coder process scripted).
+
+Slow: a REPL in its jail reads the toolkit at its pinned commit while the checkout moves (its calls
+run that commit's code and stamp it), keeps the pin across a restart, and moves only by ``move_to``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from auto_research import toolkit_contract
+from tests.fixtures import toolkit as fixture
+from tests.test_merge_queue import kit  # noqa: F401 — the merge queue's toolkit fixture
+from tests.test_toolkits_per_unit import BETA, BETA_PKG, _contract, _entry, build_mini, configure  # noqa: F401
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    from auto_research.env import RUNTIME_DIR_ENV
+
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
+    return tmp_path / "runtime"
+
+
+def _repo(root: Path) -> list[str]:
+    """A checkout with two commits of ``mod.py`` (``A`` then ``B``) and an untracked file; the SHAs."""
+    root.mkdir(parents=True)
+    (root / "mod.py").write_text("VALUE = 'A'\n", encoding="utf-8")
+    fixture.commit_root(root)
+    first = fixture.git(root, "rev-parse", "HEAD").strip()
+    (root / "mod.py").write_text("VALUE = 'B'\n", encoding="utf-8")
+    (root / "new.py").write_text("NEW = True\n", encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "-c", "user.name=a", "-c", "user.email=a@localhost", "commit", "-qm", "B")
+    (root / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+    return [first, fixture.git(root, "rev-parse", "HEAD").strip()]
+
+
+# ── quick: the views and their owners ───────────────────────────────────────────────────────────
+
+
+def test_a_view_holds_the_commits_tracked_files_and_is_shared(tmp_path, runtime):
+    from auto_research.sandbox.toolkit_view import toolkit_view, view_path
+
+    first, second = _repo(tmp_path / "kit")
+    old = toolkit_view(tmp_path / "kit", first, owner="r1")
+    assert old == view_path(tmp_path / "kit", first) and old.is_relative_to(runtime / "toolkit_views")
+    assert (old / "mod.py").read_text() == "VALUE = 'A'\n"
+    assert not (old / "new.py").exists() and not (old / "scratch.txt").exists() and not (old / ".git").exists()
+    new = toolkit_view(tmp_path / "kit", second, owner="r2")
+    assert (new / "mod.py").read_text() == "VALUE = 'B'\n" and (new / "new.py").exists()
+    assert toolkit_view(tmp_path / "kit", first, owner="r2") == old  # shared, made once
+    assert sorted(p.name for p in (old.parent / f"{first}.pins").iterdir()) == ["r1", "r2"]
+    with pytest.raises(RuntimeError, match="cannot export commit"):
+        toolkit_view(tmp_path / "kit", "0" * 40, owner="r1")
+
+
+def test_a_runs_end_and_a_launch_delete_the_views_no_running_owner_holds(tmp_path, runtime):
+    from auto_research.sandbox.toolkit_view import prune_views, release_views, toolkit_view
+
+    first, second = _repo(tmp_path / "kit")
+    held = toolkit_view(tmp_path / "kit", first, owner="r1")
+    toolkit_view(tmp_path / "kit", first, owner="r2")
+    alone = toolkit_view(tmp_path / "kit", second, owner="r1")
+    assert release_views("r1") == [alone]  # r2 still holds the first view
+    assert held.is_dir() and not alone.exists() and not (alone.parent / f"{second}.pins").exists()
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    other = toolkit_view(tmp_path / "kit", second, owner=f"pid-{gone.pid}")  # a process that exited
+    mine = toolkit_view(tmp_path / "kit", second, owner=f"pid-{os.getpid()}")
+    assert mine == other
+    # At a launch: r2 is a run no longer running; this process is alive, the exited one is not.
+    assert prune_views(lambda run: run == "r2") == [held]
+    assert not held.exists() and mine.is_dir()
+    assert sorted(p.name for p in (mine.parent / f"{second}.pins").iterdir()) == [f"pid-{os.getpid()}"]
+
+
+def test_a_pinned_registry_reads_its_commit_and_an_unpinned_one_follows_the_checkout(tmp_path, runtime, configure):
+    from auto_research.sandbox.registry import ToolkitRegistry
+
+    root = build_mini(tmp_path / "beta")
+    configure(_contract(BETA, root, BETA_PKG, "beta"))
+    contract = toolkit_contract.toolkit_named(BETA)
+    first = fixture.git(root, "rev-parse", "HEAD").strip()
+    pinned, follows = ToolkitRegistry(contract), ToolkitRegistry(contract)
+    assert pinned.pin(first) and not pinned.pin(first)
+    follows.load()
+    manifest = root / BETA_PKG / "skills" / "__init__.py"
+    manifest.write_text("TOOL_MANIFEST: dict = {\n" + _entry(BETA, BETA_PKG, "count_words")
+                        + _entry(BETA, BETA_PKG, "count_lines", "count_lines") + "}\n", encoding="utf-8")
+    fixture.git(root, "commit", "-qam", "count_lines")
+    second = fixture.git(root, "rev-parse", "HEAD").strip()
+    added = f"{BETA}.{BETA_PKG}.count_lines"
+    pinned.reload()
+    assert added not in pinned.list_tools() and pinned.pinned == first  # it reads its commit, not the checkout
+    assert not pinned.refresh()  # a pinned registry moves only by pin
+    assert added not in follows.list_tools() and follows.refresh() and added in follows.list_tools()
+    assert not follows.refresh()  # nothing moved since
+    assert pinned.pin(second) and added in pinned.list_tools()
+
+
+def test_the_jail_binds_a_view_at_its_checkouts_own_path(tmp_path, runtime):
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.toolkit_view import toolkit_view
+
+    if not jail.bwrap_path():
+        pytest.skip("no bwrap here")
+    first, _ = _repo(tmp_path / "kit")
+    view = toolkit_view(tmp_path / "kit", first, owner="r1")
+    inner = tmp_path / "kit" / "work"  # a write folder inside the checkout (a test's), untracked
+    inner.mkdir()
+    policy = jail.unit_policy(kind="repl", read=(), write=(str(inner),), toolkits=(str(tmp_path / "kit"),),
+                              tmp=tmp_path / "t", home=tmp_path / "h", views={str(tmp_path / "kit"): view})
+    argv = jail.jail_argv(policy)
+    root = str((tmp_path / "kit").resolve())
+    i = argv.index(root)
+    assert argv[i - 2:i + 1] == ["--ro-bind", str(view.resolve()), root]
+    assert argv.index(str(inner.resolve())) > i  # the writable folder lands on top of the view
+    assert (view / "work").is_dir()  # its mount point, made in the view
+    plain = jail.unit_policy(kind="repl", read=(), toolkits=(str(tmp_path / "kit"),), tmp=tmp_path / "t",
+                             home=tmp_path / "h")
+    plain_argv = jail.jail_argv(plain)
+    j = plain_argv.index(root)
+    assert plain_argv[j - 1:j + 2] == ["--ro-bind", root, root]
+
+
+def test_a_resumed_unit_reads_its_toolkit_at_the_commit_its_last_turn_read(tmp_path, runtime, configure):
+    """``Unit.restore``: the latest of its turn starts' ``toolkit`` and its ``unit.toolkit.view`` lines."""
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.sandbox.registry import ToolkitRegistry
+
+    root = build_mini(tmp_path / "beta")
+    configure(_contract(BETA, root, BETA_PKG, "beta"))
+    contract = toolkit_contract.toolkit_named(BETA)
+
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from tests.fixtures.reach import own_folder
+
+    sandbox = PersistentSandbox(  # never started: a restore pins, and the REPL starts at the turn
+        root, tmp_path / "wd", environment=Environment(name="host", prefix=Path(sys.prefix)),
+        reach=own_folder(tmp_path / "wd"), view_owner="r1")
+    worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+    worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", sandbox=sandbox,
+                           registry=ToolkitRegistry(contract))
+    first = fixture.git(root, "rev-parse", "HEAD").strip()
+    (root / "NOTES.md").write_text("a later commit\n", encoding="utf-8")
+    fixture.git(root, "add", "-A")
+    fixture.git(root, "commit", "-qm", "later")
+    second = fixture.git(root, "rev-parse", "HEAD").strip()
+    rows = [{"actor": "analyst_worker_0", "event": "unit.turn.start", "data": {"toolkit": first}},
+            {"actor": "analyst_worker_1", "event": "unit.toolkit.view", "data": {"commit": second}},
+            {"actor": "analyst_worker_0", "event": "unit.toolkit.view", "data": {"commit": second}}]
+    worker._restore_toolkit_view(rows)
+    assert worker.sandbox.pinned_commit == second and worker.registry.pinned == second
+    worker._restore_toolkit_view(rows[:2])  # another unit's line is not its own
+    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
+    # A recorded commit the checkout no longer holds: the resume goes on, its pin left as it was
+    # (none for a resumed process: its view follows the head at its start).
+    worker._restore_toolkit_view([{"actor": "analyst_worker_0", "event": "unit.turn.start",
+                                   "data": {"toolkit": "a" * 40}}])
+    assert worker.sandbox.pinned_commit == first and worker.registry.pinned == first
+
+
+# ── quick: the coder's tree follows the toolkit at each turn's start (ruling 2026-11-29) ──────
+
+
+def test_a_coder_turn_starts_on_its_tree_refreshed_onto_a_landing_and_a_conflict_costs_nothing(tmp_path, kit):
+    """Two links on one toolkit: the first lands. The second link's next coder turn starts on its tree
+    moved onto the new tip with its change re-applied (the landed tool there), told so first; a third
+    link whose change conflicts finds the conflict marked and is told, spending no submission."""
+    from tests.test_merge_queue import MANIFEST, _settle, _tip, open_session, submit, write_tool
+
+    first = open_session(kit, tmp_path, "count_lines")
+    write_tool(first.session.worktree, "count_lines", "count_lines", where="top")
+    second = open_session(kit, tmp_path, "count_text")
+    write_tool(second.session.worktree, "count_text", "count_words", where="bottom")
+    third = open_session(kit, tmp_path, "count_chars")
+    write_tool(third.session.worktree, "count_chars", "count_words", where="top")
+    assert "COMMITTED count_lines" in submit(first).text
+    tip = _tip(kit)
+
+    def turn(seen):
+        async def go():
+            assert await seen.session.send("Carry on.") == "started"
+            await _settle(seen.session)
+            return seen.session.take_drive_result()
+        return asyncio.run(go())
+
+    text, error = turn(second)
+    assert error is None and second.session._base_ref == tip
+    tree = second.session.worktree
+    manifest = (tree / MANIFEST).read_text(encoding="utf-8")
+    assert "count_lines" in manifest and "count_text" in manifest and "<<<<<<<" not in manifest
+    told = second.coder.instructions[-1]
+    assert told.startswith(f"The authoring branch moved to {tip[:10]} since your last turn") and "cleanly" in told
+    assert told.endswith("Carry on.")
+    # The third link's entry sits where the first one's landed: a conflict, marked, at no cost.
+    text, error = turn(third)
+    told = third.coder.instructions[-1]
+    assert error is None and "hold conflict markers" in told and MANIFEST in told
+    assert "No credit or review submission is spent" in told
+    assert third.session.submits_used == 0 and third.session._base_ref == tip
+    assert "<<<<<<<" in (third.session.worktree / MANIFEST).read_text(encoding="utf-8")
+    for seen in (first, second, third):
+        asyncio.run(seen.session.aclose())
+
+
+def test_a_coder_turn_ending_without_a_submission_reads_as_idle_and_a_later_message_wakes_it(tmp_path, kit):
+    """The holder pauses a group by message (ruling 2026-11-29): the coder's turn ends, nothing is
+    submitted; the holder's wait reads it as stopped, no error, the link still open; a later message
+    starts its next turn."""
+    from auto_research.agents.react import execute_wait_coder
+    from tests.test_merge_queue import _settle, open_session
+
+    seen = open_session(kit, tmp_path, "count_lines")
+
+    async def go():
+        session = seen.session
+        assert await session.send("Wait until I release you: end your turn now.") == "started"
+        waited = await execute_wait_coder(session, {"timeout_s": 30})
+        idle = await execute_wait_coder(session, {"timeout_s": 1})
+        status = session.drive_status
+        woken = await session.send("Released: carry on.")
+        await _settle(session)
+        return waited, idle, status, woken
+
+    waited, idle, status, woken = asyncio.run(go())
+    assert not waited.is_error and "It has stopped" in waited.text, waited.text
+    assert not idle.is_error and "The coder is not working" in idle.text, idle.text
+    assert status == "stopped" and seen.session.submits_used == 0 and not seen.session._closed
+    assert woken == "started" and seen.coder.instructions[-1].endswith("Released: carry on.")
+    asyncio.run(seen.session.aclose())
+
+
+# ── slow: a REPL in its jail reads its pinned commit ─────────────────────────────────────────────
+
+
+@pytest.mark.slow
+def test_a_repl_runs_and_stamps_its_pinned_commit_while_the_checkout_moves(tmp_path, runtime):
+    from auto_research.sandbox import jail
+    from auto_research.sandbox.envs import Environment
+    from auto_research.sandbox.persistent import PersistentSandbox
+    from tests.fixtures.reach import own_folder
+
+    if not jail.jail_available()[0]:
+        pytest.skip("the OS jail is required and bwrap cannot run here")
+    root = tmp_path / "kit"
+    root.mkdir()
+    (root / "mod.py").write_text("def value():\n    return {'stdout': 'A'}\n", encoding="utf-8")
+    (root / "env.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    fixture.commit_root(root)
+    first = fixture.git(root, "rev-parse", "HEAD").strip()
+    env = Environment(name="host", prefix=Path(sys.prefix), activate=root / "env.sh", boot=None)
+
+    async def go():
+        sb = PersistentSandbox(toolkit_root=root, workdir=tmp_path / "wd", environment=env,
+                               reach=own_folder(tmp_path / "wd", read=(sys.prefix,)), view_owner="r1")
+        await sb.start()
+        before = await sb.call_tool("mod", "value", {})
+        # A landing moves the checkout: a changed module and a new one.
+        (root / "mod.py").write_text("def value():\n    return {'stdout': 'B'}\n", encoding="utf-8")
+        (root / "late.py").write_text("def value():\n    return {'stdout': 'late'}\n", encoding="utf-8")
+        fixture.git(root, "add", "-A")
+        fixture.git(root, "-c", "user.name=a", "-c", "user.email=a@localhost", "commit", "-qm", "B")
+        late = await sb.call_tool("late", "value", {})  # first imported after the landing
+        stamped = sb.call_commit
+        await sb._restart_own()  # a failure's restart keeps the pin
+        again = await sb.call_tool("mod", "value", {})
+        kept = sb.call_commit
+        second = fixture.git(root, "rev-parse", "HEAD").strip()
+        moved = await sb.move_to(second)
+        after = await sb.call_tool("mod", "value", {})
+        await sb.shutdown()
+        return before, late, stamped, again, kept, moved, after, sb.call_commit, second
+
+    before, late, stamped, again, kept, moved, after, now, second = asyncio.run(go())
+    assert before["stdout"] == "A" and late["exit_code"] != 0  # the landed module is not in its view
+    assert stamped == first and again["stdout"] == "A" and kept == first
+    assert moved and after["stdout"] == "B" and now == second
+
+
+def test_the_runs_end_releases_its_views_and_a_launch_prunes_its_own_dead_ones(tmp_path, runtime):
+    """Production's sites (``graph.runtime``): ``end_run`` drops the run's marks and deletes what nobody
+    holds; ``_prune_dead_views`` at a launch drops the marks of the launching run's own earlier process
+    (a resume) and of runs no longer running, keeping a run it cannot judge."""
+    from types import SimpleNamespace
+
+    from auto_research.graph.runtime import _prune_dead_views, end_run
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+    from auto_research.sandbox.toolkit_view import toolkit_view
+
+    first, second = _repo(tmp_path / "kit")
+    mine = toolkit_view(tmp_path / "kit", first, owner="run-a")
+    unknown = toolkit_view(tmp_path / "kit", second, owner="run-elsewhere")  # no process record here
+
+    async def revoke():
+        return None
+
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="run-a")
+    asyncio.run(end_run(RunControl(), sandboxes=[], mcp_client=None, launch=SimpleNamespace(revoke=revoke),
+                        human_handler=None, monitor=monitor))
+    assert not mine.exists() and unknown.is_dir()
+    again = toolkit_view(tmp_path / "kit", first, owner="run-b")  # run-b died; it resumes now
+    assert _prune_dead_views("run-b") == [again] and unknown.is_dir()
+
+
+# ── quick: the notices a unit is told, and where ────────────────────────────────────────────────
+
+
+def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_fresh_turn(tmp_path):
+    """``Unit.landing_notices`` reads past what the unit's last fresh turn start says it was told
+    (``notices_through``), so a notice landing between that read and that start is not lost; a resumed
+    turn's start moves nothing; a notice of another toolkit or of its own chain is never told."""
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.monitor import RunMonitor
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.pipeline import CHAIN_NOTICE
+    from auto_research.units.unit import TURN_START
+
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
+    worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+    worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", monitor=monitor,
+                           _definition=definition_of("analyst_worker"))
+
+    async def line(event, actor, **data):
+        await monitor.record("analyst", event, level=4, summary=event, actor=actor, data=data)
+
+    async def go():
+        told = [worker.landing_notices()]  # its first fresh turn: told none
+        await line(CHAIN_NOTICE, "analyst_lead", toolkit="research_toolkit", holder="analyst_lead", text="N1")
+        await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
+        await line(CHAIN_NOTICE, "analyst_lead", toolkit="other_toolkit", holder="analyst_lead", text="other")
+        await line(CHAIN_NOTICE, "analyst_worker_0", toolkit="research_toolkit", holder="analyst_worker_0",
+                   text="mine")
+        await line(TURN_START, "analyst_worker_0", action="resume")  # a kept turn resumed: no fresh turn
+        told.append(await worker.take_toolkit(notices=False))  # a job's answer (ruling R5) takes none
+        await line(TURN_START, "analyst_worker_0", action="job")  # and its start moves no cursor
+        told.append(worker.landing_notices())
+        await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
+        told.append(worker.landing_notices())
+        return told
+
+    assert asyncio.run(go()) == [[], [], ["N1"], []]
+
+
+def test_the_notices_join_the_turns_own_message_list():
+    """``_with_notices`` changes the turn's list in place (the lead's cycle shares it with its chain)."""
+    from auto_research.models import ModelMessage
+    from auto_research.units.unit import _with_notices
+
+    messages = [ModelMessage(role="system", content="s"), ModelMessage(role="user", content="task")]
+    assert _with_notices(messages, ["a", "b"]) is messages and messages[-1].content == "task\n\na\n\nb"
+    assert _with_notices(messages, []) is messages and len(messages) == 2
+
+
+def test_a_pin_made_while_a_prune_deletes_its_view_waits_for_the_lock_and_holds_a_whole_view(tmp_path, runtime,
+                                                                                            monkeypatch):
+    """Ruling R1: a launch's prune and another run's pin share the views' lock, so a view nobody held
+    when the prune judged it, pinned while the prune deletes it, is made again and held, never handed
+    over half deleted."""
+    import shutil
+    import threading
+
+    from auto_research.sandbox import toolkit_view as views
+
+    first, _ = _repo(tmp_path / "kit")
+    path = views.toolkit_view(tmp_path / "kit", first, owner="dead-run")
+    deleting, pinned = threading.Event(), []
+    real = shutil.rmtree
+
+    def slow_rmtree(target, *args, **kwargs):
+        if Path(target) == path:
+            deleting.set()  # the prune judged the view unheld and starts deleting it
+            threading.Event().wait(0.5)  # a pin arriving now must wait for the lock
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(views.shutil, "rmtree", slow_rmtree)
+
+    def pin():
+        deleting.wait(10)
+        pinned.append(views.toolkit_view(tmp_path / "kit", first, owner="live-run"))
+
+    pinner = threading.Thread(target=pin)
+    pinner.start()
+    assert views.prune_views(lambda run: run == "dead-run") == [path]
+    pinner.join(10)
+    assert pinned == [path] and (path / "mod.py").read_text() == "VALUE = 'A'\n"
+    assert [p.name for p in (path.parent / f"{first}.pins").iterdir()] == ["live-run"]

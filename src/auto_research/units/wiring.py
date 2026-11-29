@@ -725,8 +725,9 @@ class RunContext:
     (``graph.runtime.prepare_run_environments``), another toolkit's built from ``orch``;
     ``retrieval`` and ``web_source`` the read-only tools' knowledge base and web source (default
     ``SqliteRetrievalBackend()`` and ``WebSource()``); ``router`` the quick channel each unit joins.
-    ``registries`` (one per toolkit, shared by the units running it) and ``sandboxes`` (each
-    executing unit's REPL, which the caller starts and closes) are filled as units are wired.
+    ``registries`` (one per executing unit, by instance: each reads its toolkit at the commit its
+    unit's REPL pins, row K7) and ``sandboxes`` (each executing unit's REPL, which the caller starts
+    and closes) are filled as units are wired.
     ``run_table`` is the run's instance table (``units.run.Run``): a holder's coding pipeline draws
     from its toolkit's queue there and records its groups in it (row K5); ``None`` leaves each
     holder its own pool."""
@@ -799,7 +800,9 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
     toolkit, loaded with the shell's tools as the launch probe listed them, :func:`shell_listing`); its
     REPL (``PersistentSandbox`` on its toolkit's checkout, in that environment, over its reach and
     ``/tmp``, its store keys in its environment only), its view of the store's records and its
-    aborter on the run's stop channel. Returns its ``/tmp``."""
+    aborter on the run's stop channel. Its registry is its own (row K7): it reads the toolkit at the
+    commit its REPL pins, moved at the unit's fresh turns (``Unit.take_toolkit``), so a peer's landing
+    declares nothing new under a running turn. Returns its ``/tmp``."""
     from auto_research.sandbox.mcp_client import MCPToolClient
     from auto_research.sandbox.persistent import PersistentSandbox
     from auto_research.sandbox.registry import ToolkitRegistry
@@ -814,11 +817,9 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
                                     probe=settings.probe, reach=reach, tmp=tmp, catalogue=settings.catalogue)
     listing = await shell_listing(settings, contract)
     shell = run.processes.add_shell(instance, MCPToolClient(servers=[server]), tmp, listing)
-    registry = run.registries.get(contract.name)
-    if registry is None:
-        registry = run.registries[contract.name] = ToolkitRegistry(
-            contract, disabled_tools=run.config().get("disabled_tools") or [])
-        registry.load_mcp(listing)  # its own toolkit's shell's tools
+    registry = run.registries[instance] = ToolkitRegistry(
+        contract, disabled_tools=run.config().get("disabled_tools") or [])
+    registry.load_mcp(listing)  # its own toolkit's shell's tools
     sandbox = PersistentSandbox(
         toolkit_root=contract.root,
         workdir=unit.report_dir,
@@ -828,6 +829,7 @@ async def _wire_execution(unit: Any, instance: str, run: RunContext, held: Any |
         store_env=held.env() if held is not None else None,
         reach=reach,
         tmp=tmp,
+        view_owner=run_id,
     )
     unit.sandbox, unit.registry = sandbox, registry
     unit.shell_start = functools.partial(run.processes.start, instance)

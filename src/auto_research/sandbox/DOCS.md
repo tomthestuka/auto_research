@@ -145,7 +145,20 @@ class ToolkitRegistry:
     def tool_catalogue(self) -> str                  # multi-line text listing, one block per toolkit
     def tool_definitions(self) -> list[dict]         # provider-neutral function defs
     def kind_for_function(self, function_name) -> str  # reverse the name sanitization
+    def pin(self, commit, *, owner=None) -> bool     # row K7: read its one toolkit at commit (its view)
+    def refresh(self) -> bool                        # row K7: an unpinned one re-reads a moved checkout
+    pinned: str | None                               # the commit it reads at, or None (the checkout)
 ```
+
+**Pinned (row K7; design §2.7, ruling Q1).** An executing unit's registry is its own
+(`units.wiring._wire_execution`, one per instance in `RunContext.registries`) and reads its toolkit at
+the commit its REPL pins: `pin(commit)` reads the manifests and `tool_config.yaml` files from that
+commit's view (`toolkit_view.toolkit_view`, the folder its REPL's jail binds), so the tools it
+declares are the ones its REPL runs, and a peer's landing declares nothing new under a running turn;
+it moves only by `pin` (`units.unit.Unit.move_toolkit`, at a fresh turn or the holder's own commit).
+A pin needs a registry serving one toolkit. An unpinned registry (the run's catalogue, the lead's)
+reads each checkout as it stands and records each one's HEAD at a load; `refresh()` reloads it when a
+HEAD moved (`DebateToConverge.lead_cycle`, before the lead's catalogue).
 
 `tool_definitions()` returns `{"name", "description", "input_schema"}` for every
 toolkit tool (its `args_schema`) and MCP tool (its `inputSchema`), for
@@ -575,8 +588,15 @@ class PersistentSandbox:
 
 - Spawns one long-lived subprocess that runs a JSON-line REPL loop.  The subprocess
   stays alive across all debate rounds and rework cycles; XSPEC session state persists.
-- `start` reads the toolkit commit the REPL imports (`booted_commit`, stamped on every call's
-  receipts as `call_commit`); a commit that does not read (`provenance.capture.toolkit_commit`: no
+- `start` reads the toolkit at its pinned commit (`pinned_commit`; row K7): the checkout's HEAD at
+  its first start, which it pins, kept across every restart (a failure, a timeout, an environment
+  change) and moved only by `move_to(commit)` (a running REPL restarts on it, the pool's REPLs go; one
+  not started takes it at its start; returns whether the pin moved). The commit's view
+  (`toolkit_view.toolkit_view`, held under `view_owner`, the run's id) is bound read-only at the
+  checkout's own path in its jail (`jail.unit_policy(views=)`), so a landing that fast-forwards the
+  checkout changes nothing it imports, a module first imported after the landing included (L26
+  closed); a pool REPL takes its parent's pin. The commit is `booted_commit`, stamped on every call's
+  receipts as `call_commit`; a commit that does not read (`provenance.capture.toolkit_commit`: no
   checkout, a git failure) raises before anything is spawned, so the call fails as a failed start
   does (`exit_code` 1, "sandbox start failed"; Phase 3 step 2: a receipt names the code it ran).
 - At subprocess boot, the REPL execs its environment's boot file (`boot.py` of the definition,
@@ -927,10 +947,45 @@ def landing_trailers(session) -> dict[str, str]
   the link folder, which stays; the launch calls it for each declared toolkit with "this run, or a run
   whose recorded process is gone" (`graph.runtime.run_process_alive`), recording
   `pipeline.session.pruned` / `pipeline.session.prune_error`.
+- **The coder follows the toolkit** (row K7; ruling 2026-11-29): at each coder turn's start
+  (`AuthoringSession._turn`, `_refresh_onto_tip`), a session on the authoring branch whose branch tip
+  moved past its base since its last turn (another link landed) has its tree moved onto the tip with
+  its change re-applied (`rebase_change`, 3-way, the change saved as `refresh_<H>.patch` in the link
+  folder), its base moved (`moved_to`) and any verdict over the old tree dropped; the coder reads first
+  that the branch moved and, clean, that the landed code is there, or the files holding conflict
+  markers and rejected hunks to resolve, at no credit and no submission. Event `coder.refreshed
+  {toolkit, link, from, to, conflicts, rejected, patch}`. A coder turn that ends without a submission
+  leaves the session open and idle (the holder's `wait_for_reply` reads "It has stopped", no error);
+  the holder's next message starts its next turn: how a holder pauses a group and releases it.
 - **Names:** `link_name` (one branch/folder component), `run_of(worktree_base)` (`runs/<run>/authoring`
   → `<run>`, else `local`), `session_branch`, `link_folder`; `open_session_tree` /
   `remove_session_tree` (`git worktree add -b` / `worktree remove --force --force` + `branch -D`,
   the leftovers of a close that could not finish removed first).
+
+### `toolkit_view.py` — pinned toolkit views (step 6, row K7)
+
+```python
+def toolkit_view(root: Path, commit: str, *, owner: str | None = None) -> Path   # made once, shared
+def view_path(root: Path, commit: str) -> Path
+def release_views(owner: str) -> list[Path]                  # a run's end: its marks; views nobody holds
+def prune_views(is_dead: Callable[[str], bool]) -> list[Path]  # a launch: owners no longer running
+def views_root() -> Path; def default_owner() -> str         # <DATA_DIR>/toolkit_views; pid-<n>
+```
+
+A view is a checkout's tracked files at one commit (`git archive`, extracted with tarfile's `data`
+filter; an empty tree an empty folder) at `<DATA_DIR>/toolkit_views/<checkout name>-<path hash>/<sha>/`,
+made through a staging folder and an atomic rename, shared by every unit and run on the data dir. Each
+owner (a run's id; `pid-<n>` outside a run) leaves an empty mark under `<sha>.pins/`, written before the
+export, so a concurrent prune never takes a view half made. `release_views` (called by
+`graph.runtime.end_run`) drops one owner's marks and deletes every view no mark holds; `prune_views`
+(launch, `graph.runtime._prune_dead_views`: this run's own earlier process or a run whose recorded
+process is gone; a `pid-<n>` owner whose process exited) does the same for owners no longer running.
+Every pin's create-and-mark and every sweep's check-and-delete hold one `flock` on
+`toolkit_views/.lock` (`_views_lock`, apart from a toolkit's landing lock), so a launch's prune never
+deletes a view another run pins at that moment (ruling R1).
+A REPL's jail binds a view at its checkout's path (`jail.JailPolicy.views`; a view missing at the
+bind is refused, `RuntimeError`, never the checkout's moving tree in its place); a registry reads its
+manifests from it (`ToolkitRegistry.pin`). Untracked and ignored files of the checkout are not in it.
 
 ### `jail.py` — the OS-level filesystem jail (§12)
 
@@ -2557,5 +2612,8 @@ says otherwise.
 - 2026-11-28 — Phase 3 step 6 follow-ups K3f and K9f. K3f (ruling C1): `gate.check_toolkit_ci_base`, launch preflight `toolkit_ci_base` (after `analysis_probe`): each job of each toolkit's `ci.yaml` runs once on an export of the launch commit (`_export_judged` with nothing judged, the live checkout masked), through `_default_test_runner` (`on_base=True`: failures worded for the toolkit's keeper) in the job's environment built by `_gate_environment`; a job failing there, selecting no test, or whose environment does not build refuses the launch naming the toolkit, the job and its failing tests (`_declared_jobs_on_base`). K9f (contract ruling): `CodingPipeline.start(brief) -> str` and `reopen(brief, restored_note) -> str` take the task at launch and run the first turn; `PipelineStartFailed`; both instances wrap their bring-up; `AuthoringSession._turn` dispatches the first turn to `start` (or `reopen` with `restored_note` when a submission was restored), `initial_message` is the task alone, `restored_note` new, `connect` records only; a start failure is recorded `coder.start_failed`, kept on `start_failed`, and closes the link as `start_failed` (no submission). Tests: `test_gate_returns.py` (three launch cells), `test_pipeline_contract.py` (cells on the new endpoints, a start-failure cell, `TasklessStart`/`NotelessReopen` fixtures), `test_merge_flow.py`, `test_chain_advance.py` (the two C2d cells rewritten for a start failure).
 - 2026-11-29 — K3f+K9f review rulings: a toolkit-declared CI job fails unless one of its tests passed (every selected test skipped is a failure, at launch in `toolkit_ci_base` and in every submission; C1; the real research_toolkit's `storelib` job passes on this machine); `backend.bring_up`/`settle_bring_up`, both instances' `stop` waits for a start in flight and closes what it built (R1); `AuthoringSession.start_failed_undelivered`, the holder's messages that reached no program, listed word for word in its notice (R3). Residual (R2): the brief read is recorded (`coder.toolspec.read`) when the seed is composed, before the program starts, so a link whose program never started shows the coder read its brief.
 - 2026-11-29 — Phase 3 step 6 row K6: the three-pair vendor check (`pipeline_pairs`, `select_pipeline_pair`, `holder_provider`, `PipelineVendorRefused`), run at launch for every seat and template holding `author_tools`, at a spawn and when a chain opens; `make_review_hook(colead_member=)`, `build_authoring_session(colead_member=)`; `pipeline_runtime_problem` (the own-loop rule is the pipeline's own, its texts no longer "until step 6"). Residual (main's ruling Q7): several coder members (per-member pairing at preflight, jail, backend) not built; a holder sharing the only coder's vendor cannot author.
+- 2026-11-29 — Phase 3 step 6 row K7: the pinned toolkit view. New `toolkit_view.py` (a commit's tracked files exported once per data dir, owner marks, `release_views`, `prune_views`); `JailPolicy.views` and `unit_policy(views=)` bind a view at its checkout's path (`_view_mount_points` makes the mount point of an entry nested inside a viewed checkout); `PersistentSandbox.pinned_commit`, `view_owner=`, `move_to` (start reads the pin, restarts keep it, the pool takes its parent's); `ToolkitRegistry.pin`, `pinned`, `refresh` (a pinned registry reads its commit's view; an unpinned one reloads when a checkout's HEAD moved); `AuthoringSession._refresh_onto_tip` (each coder turn starts on its tree moved onto a moved authoring tip, event `coder.refreshed`, a conflict marked at no credit or submission).
+- 2026-11-29 — Row K7 review fix F3: `jail_argv` refuses a pinned view that is missing at the bind (it bound nothing there before, leaving the checkout unmounted).
+- 2026-11-29 — Row K7 ruling R1: the views' lock (`toolkit_view._views_lock`, a `flock` on `toolkit_views/.lock`) around each pin's create-and-mark and each sweep's check-and-delete.
 - 2026-11-29 — Phase 3 step 6 row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))` reopens a link the run stopped in at its recorded base with the submission the ledger names (a patch that no longer applies is named in `_restored_note`); `AuthoringSession.adopt(sha)` records a landing cut after its fast-forward, environments built from the commit's diff; `AuthoringSession.send` hands a program not yet started its task first. `merge_queue`: `pipeline.land.queue` at `land`'s entry (`queued_acceptance`, `manifest_sha256`), `on_branch`, `commit_manifest`, `QUEUE_EVENT`/`INTENT_EVENT`/`LAND_EVENT`. `heal_toolkit_branch_if_dirty` and `BranchHealResult` retired (main's ruling Q2); `check_toolkit_branch_clean`'s text no longer offers a resume heal.
 - 2026-11-29 — Row K8 review rulings: `merge_queue.land` writes `pipeline.land.failed` (`FAILED_EVENT`) on every exit that neither lands nor gives the change back (a cancel writes nothing: still queued); `landed_by_trailers(root, branch, *, run, link, since)` finds a landing by its `AR-Run`/`AR-Link` trailers; `_restored_note` names the prune's patch of the tree (`entry["pruned"]`, also for a link with no submission).

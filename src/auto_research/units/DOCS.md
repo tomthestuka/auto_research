@@ -333,7 +333,7 @@ a child (`<parent>/<call>`), then opens the instance on the ledger itself
  keys + stores (the run's bound ones)              run_control, monitor
  orch · sandbox_settings (first toolkit)       3 reach.stores → issue_unit_keys (store.credentials.issue)
  retrieval · web_source · router               4 execution → fresh /tmp, its shell (not started), its toolkit's
- registries {toolkit} · sandboxes [REPL]           registry, its REPL, store_records, aborter; every
+ registries {instance} · sandboxes [REPL]         registry (its own, row K7), its REPL, store_records, aborter; every
                                                   process starts at the unit's first turn (R2g)
                                                5 unit_opener over its reach
                                                6 no execution, a read-only set → readonly_tools_for
@@ -428,6 +428,50 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   (`# noqa: E402`); `units.unit` reads those at the top and the rest of `agents`, `guard` and
   `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
   longer imports `agents.roles`. `tests/test_unit.py` imports each module of the cycle cold.
+
+### The toolkit a unit sees, after a landing (`units/unit.py`, `units/pipeline.py`, step 6 row K7)
+
+Design §2.7; rulings 2026-11-28 (Q1 the pinned view, 5 the notice) and 2026-11-29 (the holder's
+same-turn call, the coders follow the toolkit).
+
+```
+ holder's submit_for_review lands a tool ─► Chain.advance ─► _reload_holder: runs the target?
+                                                              Unit.move_toolkit(why="commit"): registry.pin(HEAD),
+                                                              sandbox.move_to(HEAD) (REPL restarts) → callable now
+                       chain closed (nothing open, nothing queued; or the turn's close) ─► Chain.announce:
+                       ≥ 1 landed → pipeline.chain.notice {toolkit, holder, chain, succeeded, text}
+ every other unit, at its next FRESH turn (Unit.run_turn, a turn not answered from its record;
+ the worker's analyze first, before its catalogue):
+   Unit.take_toolkit ─► move_toolkit(why="fresh_turn")  (an executing unit's view to its toolkit's HEAD)
+                     └► landing_notices(): the notices after its last fresh unit.turn.start, of toolkits
+                        it sees, not its own ─► appended to the turn's first (task) message
+ a kept turn a text resumes, or a turn continued after a stop, keeps its view and reads no notice
+```
+
+- **The pinned view** (Q1): an executing unit's REPL reads its toolkit at `PersistentSandbox.pinned_commit`
+  through the commit's view bound at the checkout's path, and its own registry reads the same commit
+  (`ToolkitRegistry.pin`); both move only at the unit's fresh turn or its own commit
+  (`Unit.move_toolkit`, recorded `unit.toolkit.view {toolkit, commit, from, why}` when it moved from an
+  earlier commit, with `analyst.toolkit.load_error` when the new commit's manifests leave a tool
+  unserved). Every turn start names the commit its REPL reads (`unit.turn.start` `toolkit`), so
+  `Unit.restore` pins a resumed unit there (`_restore_toolkit_view`, the latest of its turn starts and
+  view lines; a commit the checkout no longer holds leaves it to follow the head).
+- **Who sees a toolkit** (`Unit.toolkits_seen`): the toolkits its definition runs, the one its grant
+  authors into, and every declared one when its reach reads the `toolkits` place.
+- **The notice**, word for word (`pipeline.chain_notice_text`): "<seat_id> has proposed addition of
+  the toolkit: <chain>, of which <succeeded_chain> were added and available now." (`<seat_id>` the
+  holder's instance, `<chain>` the tool names of the chain's briefs since its last notice in filing
+  order, `<succeeded_chain>` those that landed, each list joined by ", "). A text, minting nothing; read
+  from the ledger, so a resumed run tells it as the first run would have. Each fresh turn's start records
+  how far its read reached (`unit.turn.start` `notices_through`, a ledger sequence): a notice posted
+  between that read and the start line is told at the next fresh turn, never lost. The notices join
+  the turn's own message list in place (`_with_notices`), so the lead's cycle, whose chain marks
+  positions in that list, keeps one conversation. A job's answer moves the view and takes no notice
+  (ruling R5: notices are for the unit's own conversation; `take_toolkit(notices=False)`, its start
+  moves no cursor); a brief turn, a child's own conversation, takes them.
+- **The holder** that runs the target reads in `submit_for_review`'s answer that the tool is declared
+  and callable in this turn and that its REPL's earlier variables are gone; the link's record says it
+  "is callable in your own turn" (a holder running no toolkit: "becomes callable once the workers rerun").
 
 ### The coding pipeline on the unit (`units/pipeline.py`, step 6 row K4; CLAUDE.md §9.7 "Kind B")
 
@@ -1434,8 +1478,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
     stores=(), orch=None, sandbox_settings=None, retrieval=None, web_source=None, router=None,
     run_table=None)` (`run_table`: the run's `units.run.Run`, whose toolkit queues every holder's
     pipeline draws on and where its groups are recorded, row K5), filled
-    as units are wired: `registries` (toolkit name → `ToolkitRegistry`, one per toolkit, loaded with the
-    shells' tools), `sandboxes` (each executing unit's REPL); `config()` (`orch`, else the configured
+    as units are wired: `registries` (instance → `ToolkitRegistry`, one per executing unit, loaded with
+    its shell's tools and pinned with its REPL, row K7), `sandboxes` (each executing unit's REPL); `config()` (`orch`, else the configured
     `orchestration.yaml`), `settings_for(contract) -> SandboxSettings` (the prepared settings for the
     first declared toolkit, another's from the configuration, once per toolkit).
   - `UnitProcesses()` — each executing unit's shell (`add_shell(instance, client, tmp, listing) -> handle`:
@@ -1585,5 +1629,8 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — Row K6 review fixes and rulings: the holder hook moved from `Unit.run_turn` to `Unit._seat_react` (every turn entry; `run_turn` fills `UnitTurn.pipeline_target` for a holder), its chain naming the turn's id (A1); `graph.runtime._seat_vendors` reads a seat's `model` edit first (A2); `pipeline.link.open` records the layout's `coder` and `colead` members (`Chain._layout_names`, B5); a resumed turn answers `author_chain` with `guard.channel.RESUMED_AUTHORING` (B1); `Pipeline.open_turn` adds the pipeline's tools once per source.
 - 2026-11-29 — Phase 3 step 6 row K6b (design §12.5): regrant. `Spawner.regrant`, `_apply_grant`, `_not_withdrawn`, `_withdrawn_by_regrant`, `SpawnRight.regrant`, `withdrawn_names`, `REGRANT`/`REGRANT_REFUSED`; `Run.regrant`, `Run._within` (the spawn's grant check, shared); `seats.regrant_seat`; `Unit.withdrawn`, `_take_regrant` (at `run_turn`'s and `_seat_react`'s start), `_granted_since`; `granted_tools` adds `regrant` with `spawn`; the pipeline's `author_chain` refuses once withdrawn (`Pipeline.extra_tools`). Main's choice asked: a withdrawn pipeline is kept and refused at the tool at once, then dropped at the child's next turn start (its groups closed by then).
 - 2026-11-29 — Row K6b rulings B1–B6: a regrant applies wholly at the child's next turn start (`Run.regrant` checks and returns the record; `Spawner._apply_grant(unit, instance, seat, record, parent)` stores it and the withdrawn tools); review fixes A1 (a kept turn's narrowed `spawn`/`regrant` answered "withdrawn by" through the channel's `Seat.withdrawn`) and A2 (the notice id is the file version); `_interrupted_regrant`.
+- 2026-11-29 — Phase 3 step 6 row K7: the reload after a commit, the pinned view and the ruled notice. `Unit.toolkits_seen`, `move_toolkit`, `landing_notices`, `take_toolkit` (the fresh-turn hook, called from `run_turn` for a turn not answered from its record, and from the worker's `analyze` before its catalogue), `_restore_toolkit_view` (from `restore`), `_with_notices`, `TOOLKIT_VIEW`; `unit.turn.start` names the REPL's commit (`toolkit`). `pipeline.CHAIN_NOTICE`, `chain_notice_text`, `Chain.runs_target`, `_reload_holder` (the holder running the target reloads inside the landing call), `Chain.announce` (at a chain's close and the turn's), `Chain.announced`. `_wire_execution` gives each executing unit its own registry (`RunContext.registries` by instance) and its REPL `view_owner` (the run's id). The kept-turn order with row K6b: K6b's grant application first in `run_turn`, then `check_granted`, then `take_toolkit` right before `_react` (agreed with a84cbfa82a5248bcc).
+- 2026-11-29 — Row K7 review fixes: the notices join the turn's list in place (F1: the lead's cycle shares it with its chain); each fresh turn's start records `notices_through`, so a notice posted between the read and the start is told next time (F2); `Chain.result_of` by brief id for the notice (F7); the holder reloads before the committed link closes, and its record says "is callable in your own turn" only when its view moved, else "becomes callable at your next turn" (F8); a restore whose pin cannot be taken leaves the view to follow the head, whatever the error (F10).
+- 2026-11-29 — Row K7 rulings: R5, a job's answer turn moves the view and takes no notice (`take_toolkit(notices=)`, the cursor skips `job` starts); a brief turn takes them. R2, R7, R8 residuals (mount points in shared views; the shell and the opener read the live checkout; one ledger read per fresh turn); R4 the holder moves to HEAD.
 - 2026-11-29 — Phase 3 step 6 row K8 (ruling 7; main's K8 rulings Q1–Q3): a coding link the run stopped in is restored at the resume, never closed as interrupted (`INTERRUPTED_LINK` removed). `Chain.restore` (the lead's `_restored_source`; every other holder from `Unit._seat_react` after `open_turn` on a continued turn) re-files the turn's `author_chain` briefs from the ledger and restores each open link at no new credit: adopted from its landing intent when the authoring branch holds the SHA, landed again when it waited in the merge queue (the co-lead's recorded verdict carried for the identical changeset only), else reopened from its last submission at its recorded base with the members its open line names; counters from `pipeline.link.counts` (a submission in flight is not charged); one runtime notice to the holder; `pipeline.link.reopen` per link; the drive tools' interrupted answer. The resume reads every seat file's grant (`graph.runtime._resumed_pipelines`) and refuses a dirty checkout a seat authors into instead of resetting it.
 - 2026-11-29 — Row K8 review fixes and rulings (`tmp_review_step6_K8.md`): an account-wide failure or a repeated start failure during a restore is a run incident (re-raised); a reopened group's coding program failing to start refunds nothing (`Group.reopened`); `_land_again` charges the submission it lands (a landing given back refunds it); each `author_chain` writes `pipeline.chain.filing {call, first}` before it runs (`FILING_EVENT`, `filed_chain_calls`), so a kept turn's briefs are filed again under their own ids, and a stopped link whose brief is not on the record is a failed link (`_unknown_brief`); a link reads only its own lines from its open line on; adoption skips the layout check and a fault after the commit is found records it committed anyway (`_adopt_on_record`, ruling 4); a landing whose intent line was lost is adopted by its `AR-Run`/`AR-Link` trailers (`merge_queue.landed_by_trailers`, ruling 12); the links still to open take the members the last filed `author_chain` named (ruling 7); stranded briefs are not queued again (ruling 11); the mark of a link whose opening answer is gone is the last compaction record, else 0 (ruling 9); the prune's patch of a reopened link's tree is named to its coder and the holder (ruling 13); restored sessions close last, a failed close handed to `unclosed_sessions` (`_close_session`); the counters are set before an adoption; the notice id is keyed on the run's `run.resume` count. Residuals: a kill between the live `analyst.tool.authored` line and the commit receipt's mint leaves a committed link without a receipt (predates K8); a kill inside `merge --ff-only` leaves git's lock, which the resume names (graph).

@@ -438,6 +438,9 @@ def test_a_coding_link_killed_open_after_a_submission_in_the_queue_and_after_its
     authored = [r for r in _of(rows, "analyst.tool.authored", lead) if r["data"].get("group") == group]
     assert [a["data"]["result"]["status"] for a in authored] == ["committed"]
     assert NEW_TOOL in run.git("show", "--stat", landed)
+    # The chain the crash cut closed at the restart: its notice reaches the peers once (main's R3).
+    (notice,) = _of(rows, "pipeline.chain.notice", lead)
+    assert notice in run.rows(5) and notice["data"]["succeeded"] == [NEW_TOOL]
     # Leg 3's coder was reopened on its last submission, told so.
     assert _of(run.rows(3), "authoring.snapshot.restored")
     # The holder's calls in flight were answered with the drive text; it was told each link's state.

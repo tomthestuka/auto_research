@@ -326,15 +326,18 @@ def test_a_units_repl_holds_its_keys_and_uses_them(store, monkeypatch, tmp_path,
             # A call routed to another environment runs on a pool REPL, stamped with that one's state.
             pooled = await sandbox.call_tool("storeprobe", "seen", {}, environment=other)
             pooled["call_stamp"] = sandbox.call_stamp
-            # A commit, then the restart that follows it (consensus reruns the workers): the new
-            # commit reaches the restarted REPL.
+            # A commit, then the move to it that the unit's next fresh turn makes (row K7,
+            # ``Unit.move_toolkit``): the new commit reaches the restarted REPL.
             (toolkit / "storeprobe" / "added.py").write_text("X = 1\n")
             newer = _commit(toolkit, "a reviewed tool")
             # Before the restart the REPL still runs the code it imported: its tools and its receipts
             # both name the boot commit, not the new HEAD.
             between = await sandbox.call_tool("storeprobe", "seen", {})
             assert between["stamp"]["AR_TOOLKIT_COMMIT"] == sandbox.call_commit == seen["commit"]
-            await sandbox.restart()
+            await sandbox.restart()  # a restart keeps its pinned commit
+            kept = await sandbox.call_tool("storeprobe", "seen", {})
+            assert kept["stamp"]["AR_TOOLKIT_COMMIT"] == sandbox.call_commit == seen["commit"]
+            assert await sandbox.move_to(newer)
             after = await sandbox.call_tool("storeprobe", "seen", {})
             assert after["stamp"]["AR_TOOLKIT_COMMIT"] == sandbox.call_commit
             return seen, wrote, after, newer, pooled

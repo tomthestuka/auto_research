@@ -1358,6 +1358,8 @@ class AnalystWorkerAgent(Unit):
                 "the analyst worker needs its execution backend, a sandbox and a toolkit registry; "
                 "the runtime wires both (units.wiring.wire_unit)"
             )
+        # Its view of the toolkit moves to the head first (row K7), so the catalogue names what it can run.
+        await self.take_toolkit()
         task = with_catalogue(task, self.registry)  # its own toolkit's tools, as its registry serves them
         self.last_tool_results = []
         self._figure_catalog.setdefault("self", [])
