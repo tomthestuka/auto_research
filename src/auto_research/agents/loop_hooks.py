@@ -264,15 +264,18 @@ class ContextTurn(context.ContextBookkeeping):
 
 class Segments(context.ContextCompaction):
     """B14 (c): a coding link closed in the last tool round is cut now that its results are in
-    (the lead's pending ``_segment_cut``, taken once). B5b: the harness's compaction, its facts read
-    through ``provider``; while the provider has a coding link open (``authoring_session``) only a
-    forced or a media-pressure compaction runs, and the chain driver re-anchors on its record."""
+    (the holder's pending ``_segment_cut``, taken once). B5b: the harness's compaction, its facts read
+    through ``provider``; while the provider drives a coding session (``guard.channel.coding_session``:
+    its pipeline's open group) only a forced or a media-pressure compaction runs, and the holder's
+    chain re-anchors on its record."""
 
     def __init__(self, role: Any, provider: Any) -> None:
+        from auto_research.guard.channel import coding_session
+
         super().__init__(
             context_host(role, provider),
             cut=lambda: _take_segment_cut(role),
-            busy=lambda: getattr(provider, "authoring_session", None) is not None,
+            busy=lambda: coding_session(provider) is not None,
             rebase=lambda messages, index: _rebase_chain(role, messages, index),
         )
         self.role = role
@@ -280,13 +283,13 @@ class Segments(context.ContextCompaction):
 
 
 def _rebase_chain(role: Any, messages: list, index: int) -> None:
-    """A compaction ran while a coding link is open (user ruling 2026-11-20): the lead's chain
-    driver re-anchors its mark on the compaction record at ``index`` (the cut that closes the link
-    keeps the record and replaces what follows it), and the link's conversation now starts after
-    the record."""
-    driver = getattr(role, "_chain_driver", None)
-    if driver is not None and getattr(driver, "messages", None) is messages:
-        driver.rebase(index)
+    """A compaction ran while a coding link is open (user ruling 2026-11-20): the holder's chain
+    (its coding pipeline's, ``units.pipeline.Chain``) re-anchors each open group's mark on the
+    compaction record at ``index`` (the cut that closes the link keeps the record and replaces what
+    follows it), and the link's conversation now starts after the record."""
+    chain = getattr(getattr(role, "pipeline", None), "chain", None)
+    if chain is not None and getattr(chain, "messages", None) is messages:
+        chain.rebase(index)
 
 
 def _take_segment_cut(role: Any) -> Any:

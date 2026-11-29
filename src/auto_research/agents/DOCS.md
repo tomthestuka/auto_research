@@ -255,10 +255,13 @@ declares exactly the finished turn's tool set, refuses the tools that would re-f
 `turn_end` without touching the report. The co-lead and the status monitor get no router, so
 their loops are exactly `_react_loop`. The providers themselves carry no human tool.
 
-**Lead authoring tools (`message` to `coder`, `submit_for_review`, `respond_to_review`).** While
-the cycle authors (`cycle.authoring_enabled`; declarations never shrink mid-conversation), the lead's
-channel adds the address `coder` to `message` (with an optional coder-only `mid_turn`) and
-`ReadOnlyToolProvider` declares `submit_for_review` / `respond_to_review`. A text to `coder`
+**Lead authoring tools (`message` to `coder`, `submit_for_review`, `respond_to_review`).** These are
+the unit's coding pipeline's (`units.pipeline.Pipeline`, row K4; `units/DOCS.md`): while the turn's
+chain authors (`Chain.authoring_enabled`; declarations never shrink mid-conversation), the channel
+adds the address `coder` to `message` (with an optional coder-only `mid_turn`; `CoderLink` built by
+`Pipeline.coder_link`) and the pipeline's tools join the turn's read-only source as extra tools,
+declared before its other extra tools (`react.CODING_PIPELINE_NAMES`). Every `_ChainDriver` below is
+`units.pipeline.Chain` (re-exported as `roles._ChainDriver`); its open link is a `Group`. A text to `coder`
 (`guard.channel.Channel._to_coder` → `execute_coder_message`, labelled `[Message from
 analyst_lead]`) steers the live coder (the lead owns the plan, the coder executes).
 `submit_for_review` (`execute_submit`) runs the CI pipeline (the gate), then, on a pass, the
@@ -281,7 +284,8 @@ for it to stop (up to `coder_wait_max_s`) before the gate runs, and hands back a
 gating. `_ChainDriver._open` wires the lead's `RunControl.steer_event(agent_key)` into each link's
 session.
 
-**The lead's cycle (`LeadCycle`, §9.3).** The lead's turn is **one ReAct loop with no stages**,
+**The lead's cycle (`LeadCycle`, §9.3; since row K4 `LeadCycle` holds only `rounds_left`, its chain
+fields are the pipeline's `Chain`).** The lead's turn is **one ReAct loop with no stages**,
 ending on `turn_end`, and **its report is its decision** — the same contract an analyst already
 writes. It has exactly one form left: `author_chain` (`LEAD_FORM_TOOLS`), which is a *brief* handed
 to a coding subagent, not a decision, and which does **not** end the turn.
@@ -305,11 +309,11 @@ Four properties carry the design:
   `Field(description=...)` of the model it validates back into, so the worker's view and the
   lead's view of one object cannot drift, and no field is filled blind — a `#` comment never
   reaches JSON Schema, which is the defect behind the $19.43 run.
-- **Declarations never shrink.** `_authoring_declared()` gates the authoring tools on
-  `cycle.authoring_enabled` rather than on a live `authoring_session`, so swapping the session per
+- **Declarations never shrink.** `Pipeline.extra_tools(enabled)` declares the authoring tools for
+  the whole turn the chain is enabled in, never on a live session, so opening and closing groups per
   chain link never changes the declared set (the 2026-07-29 `Tool reference … not found`
   run-killer).
-- **The chain advances on a tool result.** `LeadCycle.advance_chain` — supplied by `run_cycle`,
+- **The chain advances on a tool result.** `Chain.advance_chain` — wired by `Pipeline.begin`,
   which owns every session and every git operation (§9.9) — closes the finished link and opens the
   next, returning the sentence the lead reads. That is what lets ONE loop span a whole chain: a
   dead link is a sentence in the conversation rather than the end of the turn.
@@ -852,9 +856,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   router, inbox, `pending` = `run_control.resumed_by(key)`, `note_human` = `role._note_human`,
   `receipt_source` from the provider's scope / report workspace, `reply_dir` from the provider's
   `cwd` or the role's `report_dir`, `receipts`, `model_label`) and the provider's coder
-  (`_coder_link(tools) -> guard.channel.CoderLink`: `authoring_session`, `_authoring_declared`,
-  `_no_session_text` as callables; a provider that cannot author gets a link with no session that
-  declares nothing). `_seat_scope(tools)` — the receipts a seat may cite. The channel's tools and
+  (`_coder_link(tools) -> guard.channel.CoderLink`, `units.pipeline.coder_link_for`: the source's
+  pipeline's `coder_link()`, or one fixed `authoring_session`'s (`drive_authoring`); a source with
+  neither gets a link with no session that declares nothing). `_seat_scope(tools)` — the receipts a seat may cite. The channel's tools and
   rules are `guard/DOCS.md`'s ("Channel").
 - `react.py` channel symbols: `MESSAGE_TOOL`, `LIST_PEERS_TOOL`, `VIEW_RECEIPT_TOOL`,
   `WAIT_FOR_REPLY_TOOL`, `CHANNEL_TOOLS`; `message_tool_def(directory)` (a `coder` address adds the
@@ -1352,3 +1356,4 @@ Rulings in force (detail in the body where it states current behaviour):
   unknown call is refused as before; a shown table's or figure's box is `report.render.receipt_box`'s
   (one decision for the page and the job).
 - 2026-11-28 — Phase 3 step 6 row K1: `react.depends_on_tools` checks a link's `depends_on` tools against `turn.pipeline_target` (none: nothing to check) in place of the process-wide target; the lead's cycle sets it from its seat's grant (`roles._pipeline_target`), and `_ChainDriver._build_session` passes the same toolkit as `build_authoring_session(target=…)`. The pre-submission brief check (`_brief_unready`) passes the session's target; a turn naming `depends_on` tools with no target raises (a wiring fault, never passed as checked); `drive_authoring` passes its grant too (review K1 F1–F3).
+- 2026-11-28 — Phase 3 step 6 row K4: the chain moved to the unit's coding pipeline (`units.pipeline`: `Chain`, `Group`, `Pipeline`); `roles._ChainDriver`, `_authoring_result`, `_chain_decision`, `_compact_coding_span`, `_unanswered_call_ids`, `INTERRUPTED_LINK`, `recorded_chain`, `_pipeline_target` are re-exports; `LeadCycle` holds only `rounds_left`; `run_cycle` begins the pipeline's chain and passes its tools as extra tools (`read_only_source(pipeline=, extra_tools=)`); `ReadOnlyToolProvider` lost its pipeline branches (`_authoring_declared`, `_no_session_text`), keeps `authoring_session` for `drive_authoring` (its tools from `units.pipeline.session_tools`) and gained `pipeline`; `react.CODING_PIPELINE_NAMES` orders the pipeline's tools before other extras; `execute_author_chain`/`execute_submit`/`execute_respond_to_review` take the holder's chain; `lead_rules` no longer holds the open-session clause (the pipeline's exit rule, `Unit.validate`); `_cycle_instruction(authoring: bool, …)`; `load_prompt(..., pipeline=)` reads `coding_pipeline.md` after a granted unit's role file; `compaction.turn_chain`, `chain_block`, `_link_start`, `seat_links` and `loop_hooks.Segments` read the holder's pipeline.

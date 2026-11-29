@@ -661,6 +661,19 @@ class AgentRole:
 
 # The unit subclasses AgentRole, so it is imported once AgentRole and TurnOutcome exist.
 from auto_research.units.unit import TurnTask, Unit, UnitTurn, keyed_turn  # noqa: E402
+# The coding pipeline (kind B) is the unit's (row K4): its chain, groups and conversation edits live
+# in ``units.pipeline``; the old names here stay for their readers.
+from auto_research.units.pipeline import (  # noqa: E402
+    CHAIN_DRIVING_TOOLS as _CHAIN_DRIVING_TOOLS,
+    INTERRUPTED_LINK,
+    Chain as _ChainDriver,
+    authoring_result as _authoring_result,
+    chain_decision as _chain_decision,
+    compact_coding_span as _compact_coding_span,
+    pipeline_target as _pipeline_target,
+    recorded_chain,
+    unanswered_call_ids as _unanswered_call_ids,
+)
 
 
 class ReviewerAgent(Unit):
@@ -1557,54 +1570,6 @@ class AnalystWorkerAgent(Unit):
                                                            str(result["turn"]), self.receipts)
 
 
-#: Why a coding link the run stopped in ended (step 5 R2d; ruling 2026-11-23: reset to its base,
-#: patch saved, closed as interrupted, until step 6).
-INTERRUPTED_LINK = ("the run stopped while its coding session ran; its work was reset to its base "
-                    "at the restart, its patch saved")
-
-
-def recorded_chain(rows: Sequence[Mapping[str, Any]], actor: str,
-                   turn: str) -> tuple[int, list[MergeFlowResult], str | None]:
-    """What the lead's turn ``turn`` did with its coding chain, from the run's ledger rows between
-    its ``unit.turn.start`` and its ``unit.turn.end`` (or the ledger's end): how many links it
-    opened (each spent one author credit; a link's rows carry its number, ``LinkTagged``, and a link
-    that never opened still recorded its result), each closed link's result
-    (``analyst.tool.authored``, in order), and the rationale of its last accepted ``author_chain``
-    (``None`` when it filed none)."""
-    from auto_research.agents.react import AUTHOR_CHAIN_TOOL
-
-    start = end = None
-    for row in rows:
-        data = row.get("data") or {}
-        if row.get("actor") == actor and data.get("turn") == turn:
-            if row.get("event") == "unit.turn.start" and start is None:
-                start = int(row.get("sequence") or 0)
-            elif row.get("event") == "unit.turn.end":
-                end = int(row.get("sequence") or 0)
-    links: set[int] = set()
-    authored: list[MergeFlowResult] = []
-    calls: dict[str, str] = {}
-    rationale: str | None = None
-    for row in rows:
-        sequence = int(row.get("sequence") or 0)
-        if start is None or sequence <= start or (end is not None and sequence > end):
-            continue
-        data, event = row.get("data") or {}, str(row.get("event") or "")
-        if row.get("actor") == actor:
-            if event == "analyst.tool.authored":
-                authored.append(MergeFlowResult.model_validate(data["result"]))
-            elif event.endswith(".tool_call") and data.get("tool") == AUTHOR_CHAIN_TOOL:
-                calls[str(data.get("tool_call_id"))] = str(data.get("args") or "{}")
-            elif (event.endswith(".tool_result") and data.get("tool") == AUTHOR_CHAIN_TOOL
-                  and not data.get("is_error")):
-                arguments = json.loads(calls.get(str(data.get("tool_call_id")), "{}"))
-                rationale = str(arguments.get("rationale") or "").strip()
-        link = data.get("link")
-        if "brief_id" in data and isinstance(link, int) and not isinstance(link, bool) and link > 0:
-            links.add(link)
-    return max([len(authored), *links]), authored, rationale
-
-
 def recorded_tool_results(rows: Sequence[Mapping[str, Any]], actor: str, turn: str,
                           store: ReceiptStore | None) -> list[ToolResult]:
     """The ``ToolResult`` of each toolkit and shell call of ``actor``'s turn ``turn``, in call order,
@@ -1768,7 +1733,7 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
     return list(dict.fromkeys([*cited, *named]))
 
 
-def _cycle_instruction(cycle: LeadCycle, tool_requests: Mapping[str, Any], rounds_left: int,
+def _cycle_instruction(authoring: bool, tool_requests: Mapping[str, Any], rounds_left: int,
                        target: str | None = None) -> str:
     """The one instruction that opens the cycle: what the turn is for, and how it ends.
 
@@ -1786,7 +1751,7 @@ def _cycle_instruction(cycle: LeadCycle, tool_requests: Mapping[str, Any], round
         f"set to what_to_probe) — {rounds_left} round(s) still allowed. Leave rework=false and the "
         "report IS the analysis result: summary, findings and a declared status.",
     ]
-    if cycle.authoring_enabled:
+    if authoring:
         raised = [request.proposed_tool_name for request in tool_requests.values()]
         lines.append(
             "A worker reports the toolkit lacks capability the analysis needs "
@@ -1811,720 +1776,8 @@ def _cycle_instruction(cycle: LeadCycle, tool_requests: Mapping[str, Any], round
 
 
 
-_CHAIN_DRIVING_TOOLS = frozenset({AUTHOR_CHAIN_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL})
-
-
-def _unanswered_call_ids(messages: list) -> list[str]:
-    """Ids of tool calls in ``messages`` that no turn answers.
-
-    Every vendor enforces the same thing in its own vocabulary: a call replayed without its
-    result is a malformed request, not a stale detail. This is that rule written as a query, so
-    a conversation edit can be checked where it happens instead of being discovered as a 400 on
-    the next model call.
-
-    A trailing assistant turn whose results the loop has not appended yet reports here too, and
-    legitimately so — the caller knows which turn that is; this function only states the fact.
-    """
-    answered = {
-        part.tool_call_id
-        for message in messages
-        if isinstance(message, ToolResultMessage)
-        for part in message.results
-    }
-    return [
-        call.id
-        for message in messages
-        for call in (getattr(message, "tool_calls", None) or ())
-        if call.id and call.id not in answered
-    ]
-
-
 #: The media trigger of a segment boundary (R3), moved into the harness (B5); the old name stays.
 from auto_research.harness.context import media_trigger as _media_trigger  # noqa: E402
-
-
-def _compact_coding_span(messages: list, mark: int, summary: str) -> list:
-    """Close a finished link's coding span as a segment bound (human ruling B14 (c)).
-
-    A coding session is opened by a tool call — ``author_chain`` for the first link, the
-    ``submit_for_review`` or ``respond_to_review`` that closed the previous one thereafter — and
-    ``mark`` is where that
-    call's result lands. Applied at a complete tool round (the batch that closed the link has its
-    results), the cut keeps everything before ``mark`` word for word, rewrites the opening answer
-    to the link's outcome, and removes the rest — the coder transcript and the closing turn::
-
-        [previous … opening CALL] [its ANSWER] [the link …, the CALL that closed it, its results]
-                kept, unchanged      REWRITTEN                    removed (the ledger keeps it)
-
-    So the prefix the lead's earlier thinking was produced under is unchanged, the link's
-    transcript leaves from the end, and the outcome is appended in its place — valid under
-    preserved thinking's prefix check, unlike a cut that kept the closing turn after a rewritten
-    answer. The opening call keeps its answer; only chain-driving parts are rewritten, so a turn
-    that batched ``author_chain`` with a file read keeps the read's result.
-
-    After a compaction that ran with the link open (user ruling 2026-11-20), ``mark`` is the
-    compaction record: the cut keeps the record and replaces everything after it with the outcome,
-    as one user message (the record already holds the link up to the compaction).
-
-    Returns ``messages`` unchanged when there is nothing to cut — no answer has landed yet, or the
-    message at ``mark`` is neither a chain-driving tool's result nor a compaction record.
-    """
-    from auto_research.harness.context import is_compaction_message
-
-    if mark <= 0 or mark >= len(messages):
-        return messages
-    answer = messages[mark]
-    if is_compaction_message(answer):
-        from auto_research.agents.compaction import LINK_OUTCOME_HEAD
-
-        return messages[:mark + 1] + [ModelMessage(role="user", content=f"{LINK_OUTCOME_HEAD}\n{summary}")]
-    if not isinstance(answer, ToolResultMessage):
-        return messages
-    if not any(part.name in _CHAIN_DRIVING_TOOLS for part in answer.results):
-        return messages
-    rebuilt = ToolResultMessage(
-        results=[
-            part.model_copy(update={"content": summary})
-            if part.name in _CHAIN_DRIVING_TOOLS
-            else part
-            for part in answer.results
-        ]
-    )
-    return messages[:mark] + [rebuilt]
-
-
-def _authoring_result(session: Any, spec: Any) -> MergeFlowResult:
-    """The terminal ``MergeFlowResult`` for one authoring attempt, read off its session.
-
-    A recorded ``last_commit_sha`` is the only success, and it is set by ``approve_edit`` inside
-    ``submit_for_review`` or a persuaded ``respond_to_review``, on gate-pass ∧ review-pass — so
-    this reads a fact, never a claim
-    (§9.9: commit ⇔ gate ∧ review, and code issues the git).
-    """
-    spec_id = getattr(session.tool_spec, "id", None) or spec.proposed_tool_name
-    if session.last_commit_sha is not None:
-        return MergeFlowResult(
-            tool_spec_id=spec_id, status="committed", branch=session.branch,
-            commit_sha=session.last_commit_sha, gate_report=session.last_gate,
-            review=session.last_review, reason="gate-pass and co-lead review-pass",
-        )
-    if session.last_review is not None and not session.last_review.approved:
-        reason = f"co-lead review unresolved: {session.last_review.rationale}"
-    elif session.last_gate is not None and not session.last_gate.passed:
-        reason = f"gate unresolved: {session.last_gate.reason}"
-    else:
-        reason = "lead concluded authoring without a mergeable tool"
-    return MergeFlowResult(
-        tool_spec_id=spec_id, status="failed", branch=session.branch,
-        gate_report=session.last_gate, review=session.last_review, reason=reason,
-    )
-
-
-def _chain_decision(cycle: LeadCycle, attempted: Sequence[str]) -> AuthoringDecision | None:
-    """The cycle's authoring decision: every brief filed, the attempted links first in the order
-    they opened (aligned with ``outcome.authored``; each locked at its link's end, so it is the
-    version the attempt was given), then those never opened (C3)."""
-    if cycle.brief is None or not cycle.specs:
-        return cycle.brief
-    order = [*attempted, *(bid for bid in cycle.specs if bid not in attempted)]
-    return AuthoringDecision(
-        should_author=True, tool_specs=[cycle.briefs[bid].value for bid in order],
-        rationale=cycle.brief.rationale,
-    )
-
-
-def _pipeline_target(unit: Any) -> Any:
-    """The toolkit ``unit``'s coding pipeline authors into (kind B's target): its definition's grant,
-    ``coding_pipeline: <toolkit>``, as a ``ToolkitContract``; None when it holds none (row K1: the
-    target travels with the session, never through a process-wide binding)."""
-    from auto_research.toolkit_contract import toolkit_named
-
-    name = getattr(getattr(unit, "definition", None), "coding_pipeline", None)
-    return toolkit_named(name) if name else None
-
-
-class _ChainDriver:
-    """Owns the authoring chain's sessions for one cycle, advancing on a tool result (A7).
-
-    The lead's loop never ends to move between links. When a link finishes — committed, or its CI
-    budget spent — the handler calls :meth:`advance`, which closes that session, drops its coding
-    transcript, and opens the next link's session, returning the sentence the lead reads next.
-
-    Every session lifecycle and every git operation lives here, in Python, exactly as before
-    (§9.9): the model asks for the next link, it never builds one. ``drive_authoring`` is
-    untouched and still owns its own single session — it backs the paper's published authoring
-    measurements, so its path stays byte-identical.
-    """
-
-    def __init__(
-        self,
-        *,
-        lead: "AnalystLeadAgent",
-        provider: Any,
-        cycle: LeadCycle,
-        outcome: LeadCycleOutcome,
-        messages: list,
-        toolkit_root: Path | None,
-        worktree_base: Path | None,
-        direct_branch: str | None,
-        colead: Any | None,
-        human_handler: Any | None,
-        coder: Any | None,
-        allow_correlated_review: bool,
-    ) -> None:
-        self.lead = lead
-        self.provider = provider
-        self.cycle = cycle
-        self.outcome = outcome
-        self.messages = messages
-        self.toolkit_root = toolkit_root
-        self.worktree_base = worktree_base
-        self.direct_branch = direct_branch
-        self.colead = colead
-        self.human_handler = human_handler
-        self.coder = coder
-        self.allow_correlated_review = allow_correlated_review
-        # The ids of the briefs whose links were opened, in order (C3: a session is bound to its
-        # brief by id; the queue of links still to open is the cycle's, `cycle.queue`).
-        self.attempted: list[str] = []
-        self.session: Any = None  # the live one, if any
-        self.spec: Any = None
-        self.brief: Any = None    # the live link's brief report
-        self.patches: dict[str, Any] = {}  # brief id -> (its link's saved patch, reset failed)
-        self.mark = 0             # where the current link's coding transcript starts
-        # The first message of the open link's own conversation (after its opening answer, or
-        # after the compaction record a mid-link compaction left; user ruling 2026-11-20).
-        self.link_from = 0
-        self.turn_id: str | None = None  # the lead turn whose conversation this driver edits
-        # (mark, summary, tool, status) per link closed since the last boundary, in order.
-        self.pending_cuts: list[tuple] = []
-        # Set when a link was refused because the toolkit tree is dirty (C2d): every later link
-        # would be refused the same way, so none is opened and no further credit is spent.
-        self.blocked: str | None = None
-
-    async def advance(self) -> str:
-        """Close the current link and open the next; return what to tell the lead."""
-        closed = await self._close_current()
-        opened = await self._open_next()
-        return f"{closed}\n\n{opened}" if closed else opened
-
-    def state_lines(self) -> list[str]:
-        """One line per brief of the turn, written by code from the driver's own state (C4)."""
-        results = dict(zip(self.attempted, self.outcome.authored))
-        lines = []
-        for brief_id, brief in self.cycle.specs.items():
-            if self.brief is brief:
-                state = "its coding session is running"
-            elif brief_id in results:
-                result = results[brief_id]
-                if result.status == "committed":
-                    state = f"committed {(result.commit_sha or '')[:10]}"
-                else:
-                    state = f"ended uncommitted ({(result.reason or 'no commit').rstrip('.')[:200]})"
-                patch, failed_reset = self.patches.get(brief_id) or (None, False)
-                if failed_reset:
-                    state += ("; clearing its uncommitted work from the toolkit failed, so the tree "
-                              "may still hold it" + (f"; saved as a patch at {patch}" if patch else ""))
-                elif patch:
-                    state += f"; work left uncommitted was saved as a patch at {patch}"
-            elif brief_id in self.attempted:
-                # Opened, never closed by the chain: the run ended with it (a stop), and the
-                # stop's cleanup resets its work.
-                state = "its coding session ended with the run; the stop's cleanup resets its work"
-            elif brief.stranded:
-                state = "never attempted: no link can open it"
-            elif brief_id in self.cycle.queue:
-                state = f"queued, {self.cycle.queue.index(brief_id) + 1} of {len(self.cycle.queue)}"
-            else:
-                state = "filed"
-            from auto_research.agents.react import _LOCKED_BY
-
-            lock = (f"; locked ({_LOCKED_BY.get(brief.locked_by, brief.locked_by)})"
-                    if brief.locked_by else "")
-            lock += f", receipt {brief.receipt}" if brief.receipt else ""
-            lines.append(f"- brief {brief_id} ({brief.value.proposed_tool_name}): {state}; "
-                         f"version {brief.sha256[:8]}{lock}")
-        return lines
-
-    def state_text(self) -> str:
-        """The chain as the runtime holds it (C4), restated after every cut."""
-        lines = self.state_lines() or ["- no brief filed yet this turn"]
-        return ("Your coding chain this turn, as the runtime holds it:\n" + "\n".join(lines)
-                + f"\nAuthor credits left: {self.outcome.author_budget}.")
-
-    def _strand_queue(self) -> None:
-        """The queued briefs no link can open any more (ruling C3c): each is kept, locked at
-        turn_end as what was never attempted, and its validator blocks nothing."""
-        for brief_id in self.cycle.queue:
-            self.cycle.briefs[brief_id].stranded = True
-
-    async def _open_next(self) -> str:
-        """Open the next unfinished link, if any; return what to tell the lead."""
-        if self.blocked is not None:
-            self._strand_queue()
-            return self.blocked
-        if not self.cycle.queue:
-            return (
-                "The chain is finished — every link you briefed has been attempted. Write your "
-                "report with edit_report and call turn_end. You may also brief a new chain with "
-                "author_chain if the analysis still needs a capability and credits remain "
-                f"({self.outcome.author_budget} left)."
-            )
-        if self.outcome.author_budget <= 0:
-            self._strand_queue()
-            return (
-                "No author credits remain, so no further link can be opened. Write your report "
-                "with edit_report — say what capability is still missing — and call turn_end. An "
-                "honest stop is a correct outcome with no quality penalty (§9.6)."
-            )
-        brief_id = self.cycle.queue.pop(0)
-        brief = self.cycle.briefs[brief_id]
-        spec = brief.value
-        self.attempted.append(brief_id)
-        position, total = len(self.attempted), len(self.attempted) + len(self.cycle.queue)
-        self.outcome.author_budget -= 1
-        try:
-            await self._open(spec, brief)
-        except Exception as exc:  # noqa: BLE001 — an unopenable link is a result, not a crash
-            # A dirty authoring branch is the known case (ToolkitBranchUnclean); anything else
-            # that stops a session from opening is treated the same way, because an F6-class
-            # crash here would kill a run that still has a report to write.
-            await self.lead._record(
-                "analyst.tool.branch_unclean", level=2,
-                summary=f"Could not open a coding session ({spec.proposed_tool_name})",
-                data={"error": repr(exc)},
-            )
-            result = MergeFlowResult(
-                tool_spec_id=getattr(spec, "id", None) or spec.proposed_tool_name,
-                status="failed",
-                reason=f"the coding session could not be opened: {exc}",
-            )
-            # An attempt that never opened ended too: its brief locks as given (C3 ruling).
-            brief.lock("link_end")
-            mint_brief(brief, getattr(self.provider, "receipts", None),
-                       getattr(self.provider, "receipt_source", None))
-            self.outcome.authored.append(result)
-            await self.lead._record(
-                "analyst.tool.authored", level=5,
-                summary=f"Tool authoring failed: {spec.proposed_tool_name}",
-                data={"result": result.model_dump(mode="json")},
-            )
-            # The lead is told which link and why, in the result that closed the previous one
-            # (C2c); before, it read only what came next, as if the link had been attempted.
-            from auto_research.sandbox.merge_flow import ToolkitBranchUnclean
-
-            if isinstance(exc, ToolkitBranchUnclean):
-                # One fixed sentence (C2d): the refusal's own text is written for a human (paths,
-                # git commands), and it is in the ledger above.
-                self.blocked = (
-                    "The chain stops here: the toolkit tree still holds uncommitted changes, so "
-                    "no further link can be opened. Write your report with edit_report — say "
-                    "which capabilities are still missing — and call turn_end."
-                )
-                self._strand_queue()
-                return (
-                    f"Coding session {position} of {total} on '{spec.proposed_tool_name}' "
-                    "could not be opened: the toolkit tree still holds uncommitted changes. It is "
-                    "recorded as a failed link and used one author credit.\n\n" + self.blocked
-                )
-            return (
-                f"Coding session {position} of {total} on '{spec.proposed_tool_name}' "
-                f"could not be opened ({type(exc).__name__}: {exc}); it is recorded as a failed "
-                "link and used one author credit.\n\n" + await self._open_next()
-            )
-        return (
-            f"Coding session {position} of {total} is open on "
-            f"'{spec.proposed_tool_name}' (brief {brief_id}). The coder has your brief and is "
-            "working on it now — "
-            "you keep your turn, and it will take minutes rather than seconds. Spend them on "
-            "the library it is extending, the next link, or your report, and when you have "
-            "nothing else to do for this link call wait_for_reply: it returns the moment the coder "
-            "stops or asks you something, and says how long it has been working. Messages you "
-            "send the coder while it works are queued for its next turn. "
-            "submit_for_review waits for the coder to stop before the CI pipeline runs. If it cannot be "
-            "made mergeable, let "
-            "its submissions run out and the next link opens automatically — an honest failure "
-            "is correct."
-        )
-
-    async def _build_session(self, spec: Any) -> Any:
-        """Construct this link's authoring session.
-
-        **This is the seam a test replaces**, and its altitude is the point. Everything else in
-        `_open` — the mark, the provider swap, the background seed — is free bookkeeping that a
-        test must exercise rather than stand in for; only building, connecting and driving a
-        real coder costs money. A double installed one layer up (over `_open` itself) removes
-        the very bookkeeping under test, which is how a mark recorded one message too early
-        reached production with a green suite.
-        """
-        from auto_research.sandbox.merge_flow import build_authoring_session
-
-        return build_authoring_session(
-            spec,
-            target=_pipeline_target(self.lead),  # the holder's grant: the toolkit this link authors into
-            lead=self.lead,
-            toolkit_root=self.toolkit_root,
-            worktree_base=self.worktree_base,
-            colead=self.colead,
-            human_handler=self.human_handler,
-            coder=self.coder,
-            allow_correlated_review=self.allow_correlated_review,
-            direct_branch=self.direct_branch,
-            monitor=self.lead.monitor,
-        )
-
-    async def _open(self, spec: Any, brief: Any = None) -> None:
-        session = await self._build_session(spec)
-        # The link's number and brief id ride every row the session records (B5c).
-        tags = getattr(session, "link_tags", None)
-        if isinstance(tags, dict):
-            tags.update(link=len(self.attempted), brief_id=getattr(brief, "id", None))
-        control = self.lead.run_control
-        if brief is not None:
-            # Bound by id (C3): the session reads the brief's current version from here on.
-            session.brief, brief.bound = brief, True
-            # The earlier links it builds on, as they stand, for the coder and the co-lead (ruling 6).
-            from auto_research.agents.react import dependency_states
-
-            session.dependencies = lambda: dependency_states(brief, self.cycle.briefs)
-        try:
-            await session.connect()
-        except Exception:
-            # Built but never published, so nothing else would close it (C2d): its coder and any
-            # restored submission in the tree go with it, then the refusal is the caller's.
-            if brief is not None:
-                brief.bound = False  # no session reads it: the link never opened
-            try:
-                await session.aclose()
-            except Exception as close_exc:  # noqa: BLE001 — the connect error is the one raised
-                await self.lead._record(
-                    "analyst.tool.close_failed", level=2,
-                    summary=f"Closing an unconnected coding session failed ({spec.proposed_tool_name})",
-                    data={"error": repr(close_exc)},
-                )
-                if control is not None:
-                    control.unclosed_sessions.append(session)  # the run's teardown retries it
-            raise
-        except BaseException:
-            # A cancel (a /stop): the bounded teardown closes it, leaf to root (D8).
-            if brief is not None:
-                brief.bound = False
-            if control is not None:
-                control.unclosed_sessions.append(session)
-            raise
-        if self.lead.run_control is not None:
-            self.lead.run_control.authoring_session = session
-        self.provider.authoring_session = session
-        self.session, self.spec, self.brief = session, spec, brief
-        self.cycle.session_open = True
-        # A message for the lead (a human steer, the coder's question) wakes a pending `wait_for_reply` at once, rather than at its
-        # timeout; the steer itself is still delivered by the loop's own drain (A2 hold rule).
-        control, key = self.lead.run_control, getattr(self.lead, "agent_key", None)
-        if control is not None and key and hasattr(session, "watch_steers"):
-            session.watch_steers(control.steer_event(key))
-        # Where this link's OPENING CALL will be answered. The loop appends the assistant
-        # turn, runs the tools (we are inside one of them now), then appends one results turn —
-        # so `len(messages)` is the index that results turn takes. `_compact_coding_span`
-        # rewrites the answer there rather than cutting from it, which is what keeps the
-        # opening call paired; a cut starting here orphaned it and 400'd the next call.
-        self.mark = len(self.messages)
-        self.link_from = self.mark + 1
-        # The brief goes to the coder in the BACKGROUND, so filing `author_chain` returns at once
-        # and the lead keeps its turn — which is what §9.3 promises and what this line used to
-        # break. Measured 2026-09-12: a blocking seed held the lead still for 263 s, and because
-        # no background task existed the status tool reported "you have not sent the coder anything
-        # yet" to a lead whose coder had just worked for four minutes — advice that would have had
-        # it re-send the whole brief. The first turn's narration was discarded here too, so the
-        # lead re-read five files by hand to learn what its own coder had already told it.
-        # A session predating B (a benchmark's, a test double's) has no `start_drive`; it keeps
-        # the blocking call, as `execute_coder_message` does for the same reason.
-        if hasattr(session, "start_drive"):
-            session.start_drive(session.initial_message)
-        else:
-            await session.drive(session.initial_message)
-
-    async def _close_current(self) -> str:
-        """Record the finished link's result, compact its coding span, release the session.
-
-        Returns "" or, when the session's close raised, the sentence telling the lead so (C2b):
-        the tool call that closed the link still returns, so a commit it landed keeps its receipt.
-        """
-        if self.session is None:
-            return ""
-        session, spec = self.session, self.spec
-        self.session = self.spec = None
-        brief_id = self.brief.id if self.brief is not None else None
-        if self.brief is not None:
-            # Its consumption ended (C3 ruling): an uncommitted link's brief locks here and keeps
-            # what the failed attempt was given; a committed one locked at its commit.
-            self.brief.bound = False
-            self.brief.lock("link_end")
-            mint_brief(self.brief, getattr(self.provider, "receipts", None),
-                       getattr(self.provider, "receipt_source", None))
-            self.brief = None
-        self.cycle.session_open = False
-        result = _authoring_result(session, spec)
-        self.outcome.authored.append(result)
-        if result.status == "committed":
-            self.outcome.committed += 1
-        # Both arms compact. A rejection used to be kept whole on the grounds that it is what
-        # the next brief has to be written against (B6) — true, and it is the summary's job to
-        # carry it, which is why the failure wording ends by handing the choice back to the
-        # lead. The raw transcript stays in the run ledger for a human.
-        span = self.messages[self.mark + 1:]
-        summary = await self._outcome_for(spec, result, span, session)
-        # The cut waits for a complete tool round (B14 (c)): this runs inside the tool call that
-        # closed the link, whose result the loop has not appended yet. The loop applies it at its
-        # next boundary (`apply_cut`, via the lead's `_segment_cut`), or `close()` does.
-        self.pending_cuts.append((self.mark, summary, spec.proposed_tool_name, result.status))
-        self.lead._segment_cut = self.apply_cut
-        await self.lead._record(
-            "analyst.tool.authored", level=5,
-            summary=f"Tool authoring {result.status}: {spec.proposed_tool_name}",
-            data={"result": result.model_dump(mode="json")},
-        )
-        self.provider.authoring_session = None
-        try:
-            await session.aclose()
-        except Exception as exc:  # noqa: BLE001 — a session that will not close is a result, not a crash
-            if brief_id is not None:
-                self.patches[brief_id] = (getattr(session, "reset_patch", None),
-                                      bool(getattr(session, "reset_failed", False)))
-            # The handle moves to the run's unclosed sessions (C2c): the run's teardown closes it
-            # again, leaf to root (D8), and the next link's `_open` cannot overwrite it.
-            control = self.lead.run_control
-            if control is not None:
-                if control.authoring_session is session:
-                    control.authoring_session = None
-                control.unclosed_sessions.append(session)
-            try:
-                dirty = session.pending_changes()
-            except Exception:  # noqa: BLE001 — an unreadable tree is reported as possibly dirty
-                dirty = True
-            await self.lead._record(
-                "analyst.tool.close_failed", level=2,
-                summary=f"Closing the coding session failed ({spec.proposed_tool_name})",
-                data={"error": repr(exc), "tree_dirty": dirty},
-            )
-            return (
-                f"Closing the coding session for {spec.proposed_tool_name} failed "
-                f"({type(exc).__name__}: {exc}); "
-                + ("the toolkit tree may still hold its uncommitted changes." if dirty
-                   else "the toolkit tree is clean.")
-            )
-        if brief_id is not None:
-            self.patches[brief_id] = (getattr(session, "reset_patch", None),
-                                      bool(getattr(session, "reset_failed", False)))
-        # Released only once it closed (D8): a /stop landing mid-close leaves the handle, and the
-        # stop's cleanup closes it again, resetting the branch.
-        if (
-            self.lead.run_control is not None
-            and self.lead.run_control.authoring_session is session
-        ):
-            self.lead.run_control.authoring_session = None
-        return ""
-
-    async def _outcome_for(self, spec: Any, result: Any, span: list, session: Any) -> str:
-        """What the opening call answers with once its link is decided.
-
-        Two halves, and the split is the whole safety argument. The **facts** — outcome, commit
-        identifier, submissions spent, credits left — are read off the session and the result
-        and written here, in Python, because this text is the lead's only view of the link and
-        its next brief is written against it. The **narrative** is a summary of the coding span
-        by a cheap model, which can therefore be thin or wrong without putting a false commit or
-        a false verdict in front of the lead.
-        """
-        name = spec.proposed_tool_name
-        narrative = await self._narrative_for(span)
-        await self._record_link(spec, result, session, narrative)
-        used, cap = self._submissions_spent(session)
-        spent = f" Review submissions used: {used} of {cap}." if cap else ""
-        credits = f" Author credits left: {self.outcome.author_budget}."
-        if result.status == "committed":
-            sha = (result.commit_sha or "")[:10]
-            return (
-                f"You dispatched {name}. {narrative} COMMITTED {sha} — the CI pipeline passed and the "
-                "independent reviewer approved, so the tool is on the authoring branch and "
-                f"becomes callable once the workers rerun.{spent}{credits}"
-            ).replace("  ", " ")
-        reason = (result.reason or "no mergeable tool was produced").rstrip(".")
-        return (
-            f"You dispatched {name}. {narrative} NOT MERGEABLE: {reason}.{spent}{credits} With "
-            "demonstrated failure modes in mind, you may choose to either proceed without this "
-            "tool, or re-investigate, re-plan and retry with caution."
-        ).replace("  ", " ")
-
-    @staticmethod
-    def _submissions_spent(session: Any) -> tuple[int, int]:
-        """Submissions used and the cap, read off the session this link ran on."""
-        return (
-            int(getattr(session, "submits_used", 0) or 0),
-            int(getattr(session, "submit_cap", 0) or 0),
-        )
-
-    async def _record_link(self, spec: Any, result: Any, session: Any, narrative: str) -> None:
-        """The closed link's record (B5c), written by code beside the lead's own summary: its number
-        and brief, the outcome, the commit, the submissions, the CI pipeline's last result with its
-        failing checks and the co-lead's last verdict with its issues. A compaction restates it."""
-        tags = dict(getattr(session, "link_tags", None) or {})
-        gate, review = getattr(session, "last_gate", None), getattr(session, "last_review", None)
-        used, cap = self._submissions_spent(session)
-
-        def plain(value: Any) -> Any:
-            try:
-                return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
-            except Exception:  # noqa: BLE001 — a report that will not dump is named by its type
-                return repr(value)
-
-        await self.lead._record(
-            "analyst.tool.link_record", level=5,
-            summary=f"Coding link {tags.get('link', '?')} closed: {spec.proposed_tool_name} {result.status}",
-            data={"link": tags.get("link", len(self.attempted)),
-                  "brief_id": tags.get("brief_id"), "tool": spec.proposed_tool_name,
-                  "status": result.status, "reason": getattr(result, "reason", None),
-                  "commit_sha": getattr(result, "commit_sha", None),
-                  "submissions_used": used, "submission_cap": cap,
-                  "author_credits_left": self.outcome.author_budget,
-                  "gate": plain(gate), "review": plain(review), "summary": narrative},
-        )
-
-    async def _narrative_for(self, span: list) -> str:
-        """One paragraph on the coding span, from the lead's own fork (B5b): its model over its
-        live conversation, every call of the turn that closed the link answered by a placeholder
-        (its result lands after this record), the tools its last call declared refused, the
-        summary through structured output and checked like a compaction's; "" if none can be had.
-
-        A narrative that fails leaves the facts standing alone rather than leaving the opening call
-        unanswered — an empty narrative costs the lead detail, an absent answer costs the run.
-        """
-        if not any(isinstance(m, ModelResponse) for m in span):
-            return ""
-        from auto_research.agents.compaction import link_narrative
-        from auto_research.models import ToolResultPart
-
-        messages = list(self.messages)
-        last = messages[-1] if messages else None
-        if isinstance(last, ModelResponse) and last.tool_calls:
-            messages.append(ToolResultMessage(results=[
-                ToolResultPart(tool_call_id=call.id, name=call.name,
-                               content="[This call closed the coding link; its result follows "
-                                       "after the link's record.]")
-                for call in last.tool_calls
-            ]))
-        definitions = getattr(self.lead, "_last_definitions", None)
-        if definitions is None:
-            definitions = self.provider.tool_definitions()
-        try:
-            return await link_narrative(self.lead, messages, definitions)
-        except Exception as exc:  # noqa: BLE001 — a thin record beats a dead run
-            await self.lead._record(
-                "analyst.tool.compactor_failed", level=3,
-                summary="The coding link's record failed; reporting the facts alone",
-                data={"error": repr(exc)},
-            )
-            return ""
-
-    def rebase(self, index: int) -> None:
-        """A compaction ran with a link open (user ruling 2026-11-20): the conversation is now the
-        system prompt, the task and the compaction record at ``index``, which holds the link so far
-        (where it stood, written by a fork of its own conversation). The cut that closes the link
-        keeps the record and replaces what follows it with the link's outcome; the link's own
-        conversation now starts after the record."""
-        if self.session is not None:
-            self.mark, self.link_from = index, index + 1
-
-    async def apply_cut(self, messages: list) -> None:
-        """Apply the pending link cut at a complete tool round (B14 (c)), and record it.
-
-        The outcome the lead reads is the link's summary followed by what the closing call
-        answered (the next link opening, or the chain's end), since that answer leaves with the
-        rest of the link. A link opened by the same closing call starts at the rewritten answer.
-        """
-        pending, self.pending_cuts = self.pending_cuts, []
-        if getattr(self.lead, "_segment_cut", None) == self.apply_cut:
-            self.lead._segment_cut = None
-        if not pending:
-            return
-        # Two links closed in one batch (rare): the first link's opening answer is the bound. The
-        # answer every later cut rewrites carries every link closed this turn, one record each, so
-        # an earlier link's record never leaves with a later cut (B5b: the overwrite defect).
-        mark = pending[0][0]
-        records = self.__dict__.setdefault("link_records", [])
-        records.extend(p[1] for p in pending)
-        summary = "\n\n".join(records)
-        tool = ", ".join(p[2] for p in pending)
-        status = ", ".join(p[3] for p in pending)
-        closing = [
-            part.content
-            for message in messages[mark + 1:] if isinstance(message, ToolResultMessage)
-            for part in message.results if part.name in _CHAIN_DRIVING_TOOLS
-        ]
-        # Code restates what the cut removes and a summary may lose (C4): the human's words in the
-        # span, word for word, and the chain as it stands. The summariser never writes these.
-        from auto_research.agents.compaction import human_exchange_text, restated as restate
-
-        # The whole exchange, not the span's share: a later link's cut rewrites this same answer,
-        # so a ruling restated only once would leave with it.
-        spoken = list(getattr(self.lead, "human_exchange", ()) or ())
-        blocks = ([human_exchange_text(spoken)] if spoken else []) + [self.state_text()]
-        outcome = (summary + (f"\n\n{closing[-1]}" if closing else "")
-                   + "\n\n" + restate("\n\n".join(blocks)))
-        dropped = len(messages) - mark - 1
-        messages[:] = _compact_coding_span(messages, mark, outcome)
-        if self.session is not None:
-            self.mark = mark  # the next link's opening answer is the one just rewritten
-            self.link_from = len(messages)
-        await self.lead._record(
-            "analyst.tool.compacted", level=6,
-            summary=f"Coding span compacted: {tool}",
-            data={
-                "tool": tool,
-                "status": status,
-                "turns_dropped": dropped,
-                "outcome": outcome,
-                # The same edit, as a history part: a rebuild replays `_compact_coding_span`.
-                **(self.lead._history_part(
-                    "rewrite", turn=self.turn_id, op="coding_span", mark=mark, summary=outcome,
-                ) if self.turn_id else {}),
-            },
-        )
-
-    async def close(self) -> None:
-        """Release whatever is still open when the cycle ends, however it ended.
-
-        A link closed in the loop's last batch is not cut: the turn is over (a filed batch must
-        stay as the validator accepted it), and the next turn's opening transcript bounds it.
-
-        When the run is being stopped (or a channel failure ends it), an open link is left to the
-        stop's cleanup (ruling D8): it resets the branch after the sandboxes are killed, in
-        order, and no model is called on the way out (the link's summary would call one).
-        """
-        if self.session is not None and _run_ending(self.lead.run_control):
-            # The link's record says it ended with the run (B5c), so a resume never reads it as
-            # open; no model is called on the way out.
-            tags = dict(getattr(self.session, "link_tags", None) or {})
-            await self.lead._record(
-                "analyst.tool.link_record", level=5,
-                summary=f"Coding link {tags.get('link', '?')} ended with the run: "
-                        f"{getattr(self.spec, 'proposed_tool_name', '?')}",
-                data={"link": tags.get("link", len(self.attempted)), "brief_id": tags.get("brief_id"),
-                      "tool": getattr(self.spec, "proposed_tool_name", None), "status": "stopped",
-                      "reason": "the run was stopped while the link was open; the stop's cleanup "
-                                "resets its work",
-                      "submissions_used": self._submissions_spent(self.session)[0],
-                      "submission_cap": self._submissions_spent(self.session)[1]},
-            )
-            self.session = self.spec = None
-            if self.brief is not None:
-                self.brief.bound, self.brief = False, None
-            self.pending_cuts = []
-            self.provider.authoring_session = None
-            self.cycle.session_open = False
-            return
-        await self._close_current()
-        self.pending_cuts = []
-        if getattr(self.lead, "_segment_cut", None) == self.apply_cut:
-            self.lead._segment_cut = None
 
 
 class AnalystLeadAgent(Unit):
@@ -2632,10 +1885,8 @@ class AnalystLeadAgent(Unit):
     async def _brief_turn(self, payload: dict[str, Any], *, answer: Any = None) -> tuple[Any, UnitTurn, Any]:
         """A spawned lead's turn (step 5): its read tools and its report, which is its judgement of
         what the brief names; no debate round is its to grant (a rework is refused) and no coding
-        pipeline (its seat holds none until step 6). With ``answer`` (a job, row RC2) its read tools
+        pipeline (its seat holds none until row K6). With ``answer`` (a job, row RC2) its read tools
         write that answer; its round and last report are unmoved, no cycle is opened."""
-        from auto_research.agents.react import _brief_viewable
-
         if self.tools is None:
             raise RuntimeError("the analyst lead needs its read tools; the runtime wires them "
                                "(units.wiring.wire_unit)")
@@ -2648,11 +1899,10 @@ class AnalystLeadAgent(Unit):
                     lambda: held.written_report)
         self._round += 1
         workspace = self._make_report_workspace({})
-        cycle = LeadCycle(authoring_enabled=False, rounds_left=0)
+        cycle = LeadCycle(rounds_left=0)
         provider = self.read_only_source(report_workspace=workspace, cycle=cycle)
         if workspace is not None:
-            workspace.briefs, workspace.viewable = cycle.briefs, self._viewable_by_message
-            cycle.brief_viewable = _brief_viewable(workspace)
+            workspace.viewable = self._viewable_by_message
 
         def filed() -> AnalystReport | None:
             report = workspace.written_report if workspace is not None else None
@@ -2696,22 +1946,22 @@ class AnalystLeadAgent(Unit):
         results of the closed ones and the decision its last chain filed come back; a link the run
         stopped in closes as interrupted, recorded as closed links are (its work reset at the
         incident, its patch saved by the launch's heal)."""
-        driver = getattr(self, "_chain_driver", None)
-        if driver is None:
+        chain = self.pipeline.chain if self.pipeline is not None else None
+        if chain is None:
             return
         opened, authored, rationale = recorded_chain(self._ledger_rows(), self.agent_key or self.role,
                                                      ledger.turn.id)
-        cycle, outcome = driver.cycle, driver.outcome
-        driver.attempted = list(cycle.specs)[:opened]
-        cycle.queue[:] = [b for b in cycle.queue if b not in driver.attempted]
+        outcome = chain.outcome
+        chain.attempted = list(chain.specs)[:opened]
+        chain.queue[:] = [b for b in chain.queue if b not in chain.attempted]
         outcome.authored = list(authored)
         outcome.committed = sum(r.status == "committed" for r in authored)
         outcome.author_budget -= opened
-        if rationale is not None and cycle.specs:
-            cycle.brief = AuthoringDecision(should_author=True, rationale=rationale,
-                                            tool_specs=[b.value for b in cycle.specs.values()])
-        for brief_id in driver.attempted[len(authored):]:
-            brief = cycle.briefs[brief_id]
+        if rationale is not None and chain.specs:
+            chain.brief = AuthoringDecision(should_author=True, rationale=rationale,
+                                            tool_specs=[b.value for b in chain.specs.values()])
+        for brief_id in chain.attempted[len(authored):]:
+            brief = chain.briefs[brief_id]
             if brief.locked_by is None:
                 brief.lock("link_end")
             result = MergeFlowResult(
@@ -2836,13 +2086,14 @@ class AnalystLeadAgent(Unit):
         source_keys, source_reports, all_figures = self._accumulate_figures(reports, sources)
         task_receipt = _mint_task_input(self.receipts, task)
         workspace = self._make_report_workspace(source_reports)
+        pipeline = self.pipeline  # its seat's grant (kind B, §9.7): the unit's pipeline (row K4)
         authoring_possible = (
-            self.definition.coding_pipeline is not None  # its seat's grant (kind B, §9.7)
+            pipeline is not None
             and toolkit_root is not None
             and author_budget > 0
             and bool(tool_requests)
         )
-        cycle = LeadCycle(authoring_enabled=authoring_possible, rounds_left=rounds_left)
+        cycle = LeadCycle(rounds_left=rounds_left)
         outcome = LeadCycleOutcome(filed=None, author_budget=author_budget)
         if self.tools is None:
             # No tool surface: nothing to investigate with and no way to write a report. The
@@ -2853,7 +2104,7 @@ class AnalystLeadAgent(Unit):
             "task": _for_reader(task, self.receipts),
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
-            "your_turn": _cycle_instruction(cycle, tool_requests or {}, rounds_left,
+            "your_turn": _cycle_instruction(authoring_possible, tool_requests or {}, rounds_left,
                                             self.definition.coding_pipeline),
         }
         if tool_requests:
@@ -2904,35 +2155,35 @@ class AnalystLeadAgent(Unit):
             for f in all_figures
         ]
         messages: list = self.seed(history, payload)
-        # The turn's own source: the cycle's tools (its coding pipeline while it authors) and its
-        # report; the configured provider is never changed.
-        provider = self.read_only_source(report_workspace=workspace, cycle=cycle)
-        if workspace is not None:
-            # The turn's briefs are reports of the same turn (C3): one dict, reached by id.
-            workspace.briefs, workspace.viewable = cycle.briefs, self._viewable_by_message
-            from auto_research.agents.react import _brief_viewable
-
-            cycle.brief_viewable = _brief_viewable(workspace)
-        cycle.records = self.store_records  # a tool brief's records, checked before its submission
-
-        driver = _ChainDriver(
-            lead=self,
-            provider=provider,
-            cycle=cycle,
-            outcome=outcome,
-            messages=messages,
-            toolkit_root=toolkit_root,
-            worktree_base=worktree_base,
-            direct_branch=direct_branch,
-            colead=colead,
-            human_handler=human_handler,
-            coder=coder,
-            allow_correlated_review=allow_correlated_review,
+        # The turn's own source: its read tools, the coding pipeline's tools while it may author
+        # (the unit's pipeline, row K4) and its report; the configured provider is never changed.
+        provider = self.read_only_source(
+            report_workspace=workspace, cycle=cycle,
+            **({"pipeline": pipeline, "extra_tools": pipeline.extra_tools(authoring_possible)}
+               if pipeline is not None else {}),
         )
-        cycle.advance_chain = driver.advance
-        self._chain_driver = driver  # its state is restated after every cut (C4)
+        chain = None
+        if pipeline is not None:
+            # The turn's chain: its state is restated after every cut (C4).
+            chain = pipeline.begin(
+                enabled=authoring_possible, provider=provider, outcome=outcome, messages=messages,
+                toolkit_root=toolkit_root, worktree_base=worktree_base, direct_branch=direct_branch,
+                colead=colead, human_handler=human_handler, coder=coder,
+                allow_correlated_review=allow_correlated_review,
+            )
+            chain.records = self.store_records  # a tool brief's records, checked before its submission
+        if workspace is not None:
+            workspace.viewable = self._viewable_by_message
+            if chain is not None:
+                # The turn's briefs are reports of the same turn (C3): the chain's dict, reached by id.
+                from auto_research.agents.react import _brief_viewable
+
+                workspace.briefs = chain.briefs
+                chain.brief_viewable = _brief_viewable(workspace)
         # A re-issued cycle continues its turn in the same id (step 5 R2d).
-        driver.turn_id = turn_id = self.resumed_turn_id() or new_turn_id(self.agent_key or self.role)
+        turn_id = self.resumed_turn_id() or new_turn_id(self.agent_key or self.role)
+        if chain is not None:
+            chain.turn_id = turn_id
 
         try:
             end = await self.run_turn(TurnTask(
@@ -2952,10 +2203,12 @@ class AnalystLeadAgent(Unit):
             failure = None
         finally:
             try:
-                await driver.close()
+                if chain is not None:
+                    await chain.close()
                 # This turn's briefs, as they ended, stay in the restated state of later turns
                 # (C4), in the ledger too, so a new process restores them (C4b).
-                ended = [f"(cycle {self._round}) {line[2:]}" for line in driver.state_lines()]
+                ended = ([f"(cycle {self._round}) {line[2:]}" for line in chain.state_lines()]
+                         if chain is not None else [])
                 if ended:
                     self._load_exchange()
                     self._earlier_chain.extend(ended)
@@ -2976,14 +2229,15 @@ class AnalystLeadAgent(Unit):
                 )
             finally:
                 # Released even when the close raised (C4b).
-                self._chain_driver = None
+                if pipeline is not None:
+                    pipeline.end()
 
         # Only an accepted `turn_end` makes the draft the report (ruling D4); an unfiled draft is
         # no decision, and the caller treats `None` as the failure it is.
         report = _written_report(workspace) if end.filed else None
         outcome.report = report
         outcome.filed = TURN_END_TOOL if report is not None else None
-        outcome.decision = _chain_decision(cycle, driver.attempted)
+        outcome.decision = _chain_decision(chain, chain.attempted) if chain is not None else None
         if report is not None:
             self._last_report = report
         return outcome
@@ -3415,20 +2669,13 @@ def _model_label(model: CallableModel) -> str | None:
 
 
 def _coder_link(tools: Any) -> "CoderLink":
-    """The provider's coder as the channel reaches it: its live session, whether the ``coder``
-    address is declared, the stage text. Only the analyst lead's ``ReadOnlyToolProvider`` can
-    author (``_authoring_declared``, ``_no_session_text``); for any other provider the link has no
-    session and declares nothing. The channel gets these as callables and holds no reference into
-    the provider (Phase 3 step 1, B4; a unit definition's lead tool set owns this at step 6)."""
-    from auto_research.guard.channel import CoderLink
+    """The turn's coder as the channel reaches it: built from the unit's coding pipeline the turn's
+    source holds (``units.pipeline.coder_link_for``, row K4), or from the one session a source drives
+    (``drive_authoring``); for any other source the link has no session and declares nothing. The
+    channel gets these as callables and holds no reference into the source (Phase 3 step 1, B4)."""
+    from auto_research.units.pipeline import coder_link_for
 
-    declared = getattr(tools, "_authoring_declared", None)
-    no_session = getattr(tools, "_no_session_text", None)
-    return CoderLink(
-        session=lambda: getattr(tools, "authoring_session", None),
-        declared=declared if callable(declared) else (lambda: False),
-        **({"no_session_text": no_session} if callable(no_session) else {}),
-    )
+    return coder_link_for(tools)
 
 
 def _seat_scope(tools: Any) -> Any | None:

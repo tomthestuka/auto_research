@@ -237,11 +237,11 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
     class Stop(Exception):
         pass
 
-    def spy(*, authoring_enabled, rounds_left):
-        seen.append(authoring_enabled)
+    def spy(authoring, *args, **kwargs):
+        seen.append(authoring)
         raise Stop
 
-    monkeypatch.setattr(roles, "LeadCycle", spy)
+    monkeypatch.setattr(roles, "_cycle_instruction", spy)
     request = AnalystReport(summary="s", status="failed")
     # The worker's tool_request brief, as the debate hands it to the lead (CLAUDE.md §9.8).
     asked = {"analyst_worker_0": AnalystToolRequest(
@@ -251,10 +251,16 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
     for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": {"coding_pipeline": None}})):
         units = _units(1)
         _wire(run_id, units, RunMonitor(chatter=1, jsonl_path=None, run_id=run_id), edits=edits)
+        if units["analyst_lead"].tools is None:  # read tools, so the cycle reaches its instruction
+            from auto_research.agents.react import ReadOnlyToolProvider
+
+            units["analyst_lead"].tools = ReadOnlyToolProvider(roots=[tmp_path])
         with pytest.raises(Stop):
             asyncio.run(units["analyst_lead"].run_cycle(
                 AnalysisTask(question="q"), [request], sources=["analyst_worker_0"], rounds_left=1,
                 author_budget=1, toolkit_root=tmp_path, tool_requests=asked))
+        # The seat's grant builds its coding pipeline at wiring (row K4), its edit to none builds none.
+        assert (units["analyst_lead"].pipeline is None) is (edits is not None)
     assert seen == [True, False]
 
 

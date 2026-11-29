@@ -78,8 +78,16 @@ GOOD_LINK = {
 }
 
 
-def _cycle(*, authoring=True, rounds_left=2) -> LeadCycle:
-    return LeadCycle(authoring_enabled=authoring, rounds_left=rounds_left)
+def _cycle(*, rounds_left=2) -> LeadCycle:
+    return LeadCycle(rounds_left=rounds_left)
+
+
+def _holder(*, authoring=True):
+    """The lead's turn source with its coding pipeline, ``(provider, chain)``, as its cycle builds
+    it (``tests.chain_stub.holder_source``): filing a chain opens no link."""
+    from tests.chain_stub import holder_source
+
+    return holder_source(authoring=authoring)
 
 
 def _run(coro):
@@ -130,10 +138,10 @@ def test_author_chain_expresses_at_least_one_link_as_a_REQUIRED_PROPERTY():
 
 
 def test_author_chain_files_the_ordered_chain_as_an_authoring_decision():
-    cycle = _cycle()
+    provider, cycle = _holder()
     second = {**GOOD_LINK, "proposed_tool_name": "ixpe_pcube_timeseg_plot"}
     out = _run(
-        ReadOnlyToolProvider(roots=[], cycle=cycle).execute(
+        provider.execute(
             AUTHOR_CHAIN_TOOL,
             {"first_link": GOOD_LINK, "additional_links": [second], "rationale": "read lib/ first"},
         )
@@ -150,10 +158,10 @@ def test_author_chain_files_the_ordered_chain_as_an_authoring_decision():
 
 def test_a_malformed_link_comes_back_as_a_correction_naming_the_field():
     """[F11]: a malformed argument is the model's slip to fix in-loop, never a crash."""
-    cycle = _cycle()
+    provider, cycle = _holder()
     broken = {k: v for k, v in GOOD_LINK.items() if k != "target_domain"}
     out = _run(
-        ReadOnlyToolProvider(roots=[], cycle=cycle).execute(
+        provider.execute(
             AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK, "additional_links": [broken]}
         )
     )
@@ -188,7 +196,7 @@ def _message_addresses(provider) -> list[str]:
 
 def test_the_drive_tools_are_declared_before_any_session_exists():
     """Declared from the cycle's start, so the set does not grow when a link opens."""
-    provider = ReadOnlyToolProvider(roots=[], cycle=_cycle())
+    provider, _ = _holder()
     assert {SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL} <= set(_names(provider))
     assert "coder" in _message_addresses(provider), "the coder address is declared from the start"
 
@@ -196,19 +204,20 @@ def test_the_drive_tools_are_declared_before_any_session_exists():
 def test_swapping_the_authoring_session_never_changes_the_declared_set():
     """Each chain link gets its own session; a set that gained then lost the coder address between
     links would replay a trajectory naming an undeclared tool (run-killer 2026-07-29)."""
-    cycle = _cycle()
-    provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
+    from auto_research.units.pipeline import Group
+
+    provider, cycle = _holder()
     before = (_names(provider), _message_addresses(provider))
-    provider.authoring_session = object()
+    cycle.groups["analyst_lead/c1"] = Group(name="analyst_lead/c1", number=1, session=object(), spec=None)
     during = (_names(provider), _message_addresses(provider))
-    provider.authoring_session = None
+    cycle.groups.clear()
     after = (_names(provider), _message_addresses(provider))
     assert before == during == after
 
 
 def test_a_drive_tool_with_no_open_session_points_at_author_chain():
-    cycle = _cycle()
-    out = _run(_lead_channel(ReadOnlyToolProvider(roots=[], cycle=cycle)).execute(
+    provider, _ = _holder()
+    out = _run(_lead_channel(provider).execute(
         "message", {"to": "coder", "text": "x"}
     ))
     assert out.is_error and AUTHOR_CHAIN_TOOL in out.text
@@ -267,7 +276,7 @@ def _FormsProvider(cycle, turn_end_validator=None):
     given ``turn_end_validator`` is what a test of ``turn_end``'s refusal exercises, and the
     validator IS that decision. Building a real report workspace needs a memory path too, and a
     half-built one returns None, which silently makes the validator vacuous and the test hollow."""
-    provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
+    provider = _holder()[0] if cycle == "authoring" else ReadOnlyToolProvider(roots=[], cycle=cycle)
     provider.turn_end_validator = turn_end_validator if turn_end_validator is not None else (lambda: [])
     return provider
 
@@ -478,8 +487,8 @@ def test_a_span_whose_answer_is_not_chain_driving_is_left_whole():
 def test_author_chain_handler_refuses_an_empty_chain_and_says_what_to_do_instead():
     """The backstop for a vendor that enforces neither ``required`` nor anything else. It no
     longer points at a sibling form, because there is none — it points at the report."""
-    cycle = _cycle()
-    out = _run(ReadOnlyToolProvider(roots=[], cycle=cycle).execute(AUTHOR_CHAIN_TOOL, {}))
+    provider, cycle = _holder()
+    out = _run(provider.execute(AUTHOR_CHAIN_TOOL, {}))
     assert out.is_error
     assert "report" in out.text and "end your turn" in out.text
     assert cycle.brief is None
@@ -490,24 +499,21 @@ def test_author_chain_is_the_only_form_and_it_is_not_a_terminal():
     and the loop's terminal is `turn_end` — so filing a brief cannot end the turn."""
     assert LEAD_FORM_TOOLS == frozenset({AUTHOR_CHAIN_TOOL})
     assert TURN_END_TOOL not in LEAD_FORM_TOOLS
-    declared = set(_names(ReadOnlyToolProvider(roots=[], cycle=_cycle())))
+    declared = set(_names(_holder()[0]))
     assert AUTHOR_CHAIN_TOOL in declared
 
 
 def test_a_run_without_authoring_declares_no_form_at_all():
-    declared = set(_names(ReadOnlyToolProvider(roots=[], cycle=_cycle(authoring=False))))
+    declared = set(_names(_holder(authoring=False)[0]))
     assert AUTHOR_CHAIN_TOOL not in declared
-    assert "coder" not in _message_addresses(
-        ReadOnlyToolProvider(roots=[], cycle=_cycle(authoring=False))
-    )
+    assert "coder" not in _message_addresses(_holder(authoring=False)[0])
 
 
 def test_briefing_a_chain_does_not_end_the_loop():
     """THE regression for slot 1. Before A7 a filed form was a terminal, so briefing a chain —
     or anything else the lead could say while authoring — ended the round. It must not."""
-    cycle = _cycle()
     lead, model, _ = _drive(
-        cycle,
+        "authoring",
         [
             (AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}),
             (AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}),  # a revised brief, same turn
@@ -521,7 +527,7 @@ def test_briefing_a_chain_does_not_end_the_loop():
 def test_the_chain_advances_on_a_tool_result_rather_than_by_ending_the_round():
     """The mechanism A7 replaced the nested per-link loop with: a finished link reports itself
     and the next one opens, inside the same conversation."""
-    cycle = _cycle()
+    provider, cycle = _holder()
     opened: list[str] = []
 
     async def _advance():
@@ -530,7 +536,7 @@ def test_the_chain_advances_on_a_tool_result_rather_than_by_ending_the_round():
 
     cycle.advance_chain = _advance
     out = _run(
-        ReadOnlyToolProvider(roots=[], cycle=cycle).execute(
+        provider.execute(
             AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}
         )
     )
@@ -617,11 +623,20 @@ def test_turn_end_stats_every_cited_figures_path(tmp_path):
 
 
 def test_turn_end_refuses_to_walk_away_from_a_running_coder(tmp_path):
-    cycle = _cycle()
-    cycle.session_open = True
-    report = AnalystReport(summary="s", findings=["f"])
-    problems = lead_turn_problems(cycle, _workspace(tmp_path, report))
-    assert any("coding session is still open" in p for p in problems)
+    """The exit rule is the pipeline's (row K4): while a group is open the holder's validator, the
+    unit's ``validate``, refuses whatever its report says; once the group closes it passes."""
+    from auto_research.guard.jobs import UnitTurn
+    from auto_research.units.pipeline import Group
+
+    provider, chain = _holder()
+    lead = chain.lead
+    workspace = _workspace(tmp_path, AnalystReport(summary="s", findings=["f"]))
+    checks = UnitTurn(report=workspace, cycle=_cycle())
+    chain.groups["analyst_lead/c1"] = Group(name="analyst_lead/c1", number=1, session=object(), spec=None)
+    assert any("coding session is still open" in str(p) for p in _run(lead.validate(checks)))
+    assert lead_turn_problems(_cycle(), workspace) == [], "the lead's report class holds no such rule"
+    chain.groups.clear()
+    assert not any("coding session is still open" in str(p) for p in _run(lead.validate(checks)))
 
 
 def test_a_turn_end_refusal_keeps_the_lead_in_its_loop(tmp_path):
@@ -648,7 +663,7 @@ def test_the_leads_report_surface_carries_its_decision_fields():
 def test_the_lead_provider_declares_its_own_surface(tmp_path):
     """The workspace carries the surface and the declaration reads it, so what the model is
     offered and what the handler copies cannot drift."""
-    provider = with_report_tools(ReadOnlyToolProvider(roots=[tmp_path], cycle=_cycle()))
+    provider = with_report_tools(_holder()[0])
     provider.report_workspace = _workspace(tmp_path, None)
     declared = next(
         d for d in provider.tool_definitions() if d["name"] == EDIT_REPORT_TOOL
@@ -668,12 +683,12 @@ def test_the_lead_provider_declares_its_own_surface(tmp_path):
 
 
 def _driver_with(monkeypatch, statuses):
-    """A `_ChainDriver` whose links finish with the given statuses, over a live message list."""
+    """A chain (``units.pipeline.Chain``, the old `_ChainDriver`) whose links finish with the given
+    statuses, over a live message list."""
     import asyncio
 
-    from auto_research.agents.react import LeadCycle, LeadCycleOutcome
+    from auto_research.agents.react import LeadCycleOutcome
     from auto_research.agents.roles import _ChainDriver
-    from auto_research.schemas import AuthoringDecision
 
     specs = [
         {**GOOD_LINK, "proposed_tool_name": f"tool_{i}"} for i in range(len(statuses))
@@ -681,14 +696,6 @@ def _driver_with(monkeypatch, statuses):
     from auto_research.schemas import ToolSpec
 
     parsed = [ToolSpec.model_validate(spec) for spec in specs]
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1)
-    # Filed as the lead files it (C3): one brief report per link, queued in order.
-    from auto_research.agents.react import execute_author_chain
-
-    asyncio.run(execute_author_chain(cycle, {
-        "first_link": parsed[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in parsed[1:]], "rationale": "r",
-    }))
     outcome = LeadCycleOutcome(filed=None, author_budget=len(statuses) + 2)
     messages: list = [ModelMessage(role="user", content="seed")]
 
@@ -703,11 +710,16 @@ def _driver_with(monkeypatch, statuses):
             return {}
 
     driver = _ChainDriver(
-        lead=_Lead(), provider=type("P", (), {"authoring_session": None})(), cycle=cycle,
-        outcome=outcome, messages=messages, toolkit_root=None, worktree_base=None,
-        direct_branch=None, colead=None, human_handler=None, coder=None,
-        allow_correlated_review=False,
+        lead=_Lead(), provider=type("P", (), {})(), outcome=outcome, messages=messages,
     )
+    # Filed as the lead files it (C3): one brief report per link, queued in order (no link opens:
+    # the chain is not wired to a turn, so `advance_chain` is unset).
+    from auto_research.agents.react import execute_author_chain
+
+    asyncio.run(execute_author_chain(driver, {
+        "first_link": parsed[0].model_dump(mode="json"),
+        "additional_links": [s.model_dump(mode="json") for s in parsed[1:]], "rationale": "r",
+    }))
     order = iter(statuses)
 
     # The double sits at `_build_session` — the one method whose real body costs money. `_open`,
@@ -808,8 +820,7 @@ def test_every_declared_authoring_tool_is_actually_ROUTED():
     Asserted over the DECLARED set rather than a written-out list, so a tool added to the surface
     without being wired fails here instead of in front of a model.
     """
-    cycle = _cycle()
-    provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
+    provider, _ = _holder()
     authoring = {WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL}
     declared = set(_names(provider)) & authoring
     assert declared == authoring, f"an authoring tool is not declared at all: {authoring - declared}"
@@ -858,18 +869,10 @@ def _seed_driver(session, monkeypatch):
         "auto_research.sandbox.merge_flow.build_authoring_session",
         lambda *a, **k: session,
     )
-    cycle = _cycle()
-    driver = roles._ChainDriver.__new__(roles._ChainDriver)
-    driver.cycle = cycle
-    driver.messages = []
-    driver.provider = ReadOnlyToolProvider(roots=[], cycle=cycle)
-    driver.lead = types.SimpleNamespace(monitor=None, run_control=None)
-    driver.toolkit_root = driver.worktree_base = Path("/tmp/tk")
-    driver.colead = driver.human_handler = driver.coder = None
-    driver.allow_correlated_review = False
-    driver.direct_branch = "ai"
-    driver.session = driver.spec = None
-    return driver
+    return roles._ChainDriver(
+        lead=types.SimpleNamespace(monitor=None, run_control=None), provider=ReadOnlyToolProvider(roots=[]),
+        toolkit_root=Path("/tmp/tk"), worktree_base=Path("/tmp/tk"), direct_branch="ai",
+    )
 
 
 def test_opening_a_link_sends_the_brief_in_the_background(monkeypatch):
@@ -1116,7 +1119,7 @@ def _drive_with_model(model, **kwargs):
 
     from auto_research.agents.roles import ReactBudgetExhausted
 
-    cycle = LeadCycle(authoring_enabled=False, rounds_left=1)
+    cycle = LeadCycle(rounds_left=1)
     lead = AnalystLeadAgent(model=model, prompt="p")
     model.exhausted = False
     try:
@@ -1304,7 +1307,7 @@ def _drive_budget(model, *, cap, grace, monkeypatch, terminal=True, absolute_cap
     import auto_research.agents.roles as roles_mod
 
     monkeypatch.setattr(roles_mod, "react_grace_rounds", lambda: grace)
-    cycle = LeadCycle(authoring_enabled=False, rounds_left=1)
+    cycle = LeadCycle(rounds_left=1)
     lead = AnalystLeadAgent(model=model, prompt="p")
     lead.tools = None
     return asyncio.run(

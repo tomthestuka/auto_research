@@ -561,7 +561,7 @@ def test_the_pressure_reaches_the_lead_and_the_coder_only(monkeypatch):
 
     _install_pressure(monkeypatch)
     lead = AnalystLeadAgent(model=object())  # the prompt is the point; no model is called
-    assert lead.prompt == prompts.load_prompt("analyst_lead") + PRESSURE
+    assert lead.prompt == prompts.load_prompt("analyst_lead", pipeline=True) + PRESSURE  # its grant's guidance too (K4)
     assert merge_flow.load_prompt("coder") == prompts.load_prompt("coder") + PRESSURE
     assert AnalystColeadAgent(model=object()).prompt == prompts.load_prompt("analyst_colead")
     assert PRESSURE not in prompts.load_prompt("analyst_lead")

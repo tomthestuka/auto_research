@@ -1555,8 +1555,9 @@ def lead_rules(turn: Any, report: Any) -> list[str]:
       decision; and the cap is Python's, named here rather than discovered by the model. The brief's
       own jobs (its handles) run on the brief.
     * **A conclusion with no findings.** ``rework=False`` means this report IS the analysis result.
-    * **A coding session still open.** Walking away from a running coder leaves the tree mid-edit
-      and the outcome unrecorded; finishing or abandoning it is a decision the lead has to make.
+
+    A coding session still open is refused for every holder of a coding pipeline, whatever its
+    report class (``units.pipeline.Pipeline.exit_problems``, row K4).
     """
     cycle, workspace = turn.cycle, turn.report
     problems: list[str] = []
@@ -1596,12 +1597,6 @@ def lead_rules(turn: Any, report: Any) -> list[str]:
                     "each result as a '- ' item under # findings, one item per result citing its "
                     "receipts, and keep summary to the briefing" + route
                 )
-    if cycle is not None and cycle.session_open:
-        problems.append(
-            "A coding session is still open. If the coder is still working, call wait_for_reply (a "
-            "blocking wait that returns when the coder stops); then finish the session with "
-            "submit_for_review, or let its budget run out, before ending your turn."
-        )
     return problems
 
 
@@ -1609,7 +1604,7 @@ def lead_turn_problems(
     cycle: "LeadCycle | None", workspace: "ReportWorkspace | None",
 ) -> list[str]:
     """The analyst lead's result report as its ``turn_end`` judges it (its class's jobs), texts; with
-    no workspace, only its cycle's rule (a coding session still open)."""
+    no workspace, nothing (no report, no rule to read)."""
     if workspace is None:
         from auto_research.guard.jobs import UnitTurn
 
@@ -2512,7 +2507,7 @@ async def _wait_before_submit(session: Any) -> tuple[str, ToolOutcome | None]:
     return prefix, None
 
 
-async def execute_submit(session: Any, cycle: "LeadCycle | None" = None) -> ToolOutcome:
+async def execute_submit(session: Any, chain: Any = None) -> ToolOutcome:
     """Run the gate, then (gate-pass) the co-lead review, over the session's current tree; commit
     on gate-pass ∧ review-pass (§9.9 commit ⇔ gate ∧ review — the lead never self-approves).
     Returns a verdict the lead diagnoses: a gate failure (fix by messaging the coder), a review
@@ -2537,13 +2532,13 @@ async def execute_submit(session: Any, cycle: "LeadCycle | None" = None) -> Tool
         prefix, blocked = await _wait_before_submit(session)
         if blocked is not None:
             return blocked
-    outcome = await _submit_now(session, cycle)
+    outcome = await _submit_now(session, chain)
     if prefix:
         outcome.text = prefix + outcome.text
     return outcome
 
 
-async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
+async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
     """The gate + review + commit half of :func:`execute_submit`, over a tree nobody is writing."""
     if getattr(session, "last_commit_sha", None) is not None and not _has_pending_changes(session):
         # The tool already landed and nothing has changed since. Submitting again would scan an
@@ -2571,7 +2566,7 @@ async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
         # that had committed twice was told "it did not commit", run polevo-20261104) and the
         # patch its uncommitted work was saved to when the close reset the tree (C2).
         name = session.tool_spec.proposed_tool_name
-        advanced = await _advance(cycle)
+        advanced = await _advance(chain)
         commits = list(getattr(session, "commits", ()))
         landed = (
             f"are used. This session committed {name} ({', '.join(sha[:10] for sha in commits)}); "
@@ -2606,7 +2601,7 @@ async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
                 "fabricate to force a pass." + advanced
             )
         )
-    unready = await _brief_unready(session, cycle)
+    unready = await _brief_unready(session, chain)
     if unready is not None:
         return unready
     session.submits_used += 1
@@ -2636,7 +2631,7 @@ async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
         return ToolOutcome(text=f"The co-lead review could not read the changeset: {exc}. "
                                 "Fix the tree with the coder, then submit_for_review.", is_error=True)
     except Exception as exc:
-        failed = _colead_failure(exc, SUBMIT_TOOL, cycle, session)
+        failed = _colead_failure(exc, SUBMIT_TOOL, chain, session)
         if failed is None:
             raise
         outcome, refund = failed
@@ -2653,7 +2648,7 @@ async def _submit_now(session: Any, cycle: "LeadCycle | None") -> ToolOutcome:
             )
         )
     return await _commit_and_advance(
-        session, review, cycle,
+        session, review, chain,
         lambda name, sha: (
             f"COMMITTED {name} → {sha}. The CI pipeline passed and the co-lead approved — the tool is on the "
             "authoring branch. Authoring for this tool is done."
@@ -2689,7 +2684,7 @@ def _gate_infrastructure_failure(gate: Any, session: Any) -> ToolOutcome:
 
 
 def _colead_failure(
-    exc: BaseException, tool: str, cycle: "LeadCycle | None", session: Any = None,
+    exc: BaseException, tool: str, chain: Any, session: Any = None,
 ) -> tuple[ToolOutcome, bool] | None:
     """A co-lead review whose model call failed, or that ended without a filed verdict
     (``roles.VerdictUnfiled``, RC3), as the error result of the lead's ``tool`` (C3b), and whether
@@ -2701,13 +2696,13 @@ def _colead_failure(
     after those, and for one likely to recur (a refusal, a model call that fails before the vendor,
     a budget spent without filing), it is counted, so the link's own caps bound the retries. The
     lead's text names the cause. ``None`` — raised as before — for an account-wide failure (ruling
-    (c)), any other exception, and outside a cycle (``drive_authoring``, whose path backs published
+    (c)), any other exception, and outside a chain (``drive_authoring``, whose path backs published
     measurements).
     """
     from auto_research.agents.roles import ModelCallFailed, VerdictUnfiled
     from auto_research.models.retry import is_transient_provider_error
 
-    if cycle is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
+    if chain is None or not isinstance(exc, ModelCallFailed) or exc.account_wide:
         return None
     cause = f"{type(exc.cause).__name__}: {str(exc.cause)[:300]}"
     unfiled = isinstance(exc, VerdictUnfiled)
@@ -2756,11 +2751,11 @@ def _colead_failure(
     ), False
 
 
-async def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome | None:
+async def _brief_unready(session: Any, chain: Any) -> ToolOutcome | None:
     """The brief's validator, run before a submission spends anything (C3 ruling): the commit it
     may lead to locks the brief, and ``turn_end`` checks only the briefs still open."""
     brief = getattr(session, "brief", None)
-    viewable = getattr(cycle, "brief_viewable", None)
+    viewable = getattr(chain, "brief_viewable", None)
     if brief is None or viewable is None:
         return None
     from types import SimpleNamespace
@@ -2769,9 +2764,9 @@ async def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome
     from auto_research.guard.jobs import UnitTurn, arun, grouped
 
     # The brief's turn-end jobs, as turn_end would run them, over the chain's briefs.
-    holder = SimpleNamespace(briefs=getattr(cycle, "briefs", None) or {}, receipts=None, viewable=viewable)
+    holder = SimpleNamespace(briefs=getattr(chain, "briefs", None) or {}, receipts=None, viewable=viewable)
     problems = await arun([(brief.id, brief, class_jobs(brief_class(brief.id)))], "turn_end",
-                          UnitTurn(report=holder, records=getattr(cycle, "records", None),
+                          UnitTurn(report=holder, records=getattr(chain, "records", None),
                                    pipeline_target=getattr(session, "target", None)))
     if not problems:
         return None
@@ -2787,7 +2782,7 @@ async def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome
 
 
 async def _commit_and_advance(
-    session: Any, review: Any, cycle: "LeadCycle | None", headline: Callable[[str, str], str]
+    session: Any, review: Any, chain: Any, headline: Callable[[str, str], str]
 ) -> ToolOutcome:
     """Land the approved tree and close the link: the one commit tail of both review verdicts.
 
@@ -2804,21 +2799,21 @@ async def _commit_and_advance(
         return ToolOutcome(text=f"Not committed: {exc}. Call submit_for_review to judge the tree as it is now.",
                            is_error=True)
     return ToolOutcome(
-        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(cycle)
+        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(chain)
     )
 
 
-async def _advance(cycle: "LeadCycle | None") -> str:
+async def _advance(chain: Any) -> str:
     """Close this link and open the next, as a line appended to the tool result.
 
     The chain advances on a *tool result* rather than by ending the round, which is the whole of
     A7: the lead reads "that one is done, here is the next" in the same conversation and keeps
-    working. Returns "" when there is no cycle (``drive_authoring``'s standalone path, which owns
+    working. Returns "" when there is no chain (``drive_authoring``'s standalone path, which owns
     its own single session and must be left byte-identical — it backs published measurements).
     """
-    if cycle is None or cycle.advance_chain is None:
+    if chain is None or chain.advance_chain is None:
         return ""
-    return "\n\n" + await cycle.advance_chain()
+    return "\n\n" + await chain.advance_chain()
 
 
 def _has_pending_changes(session: Any) -> bool:
@@ -2862,7 +2857,7 @@ def respond_to_review_tool_def() -> dict:
 
 
 async def execute_respond_to_review(
-    session: Any, arguments: Mapping[str, Any], cycle: "LeadCycle | None" = None
+    session: Any, arguments: Mapping[str, Any], chain: Any = None
 ) -> ToolOutcome:
     """Re-run the co-lead review with the lead's rebuttal in view (§9.3 debate). On a concede, the
     immovable gate is re-validated before committing (the tree may have changed); commit ⇔ gate ∧
@@ -2901,16 +2896,16 @@ async def execute_respond_to_review(
     prefix, blocked = await _wait_before_submit(session)
     if blocked is not None:
         return blocked
-    outcome = await _respond_now(session, message, cycle)
+    outcome = await _respond_now(session, message, chain)
     if prefix:
         outcome.text = prefix + outcome.text
     return outcome
 
 
-async def _respond_now(session: Any, message: str, cycle: "LeadCycle | None") -> ToolOutcome:
+async def _respond_now(session: Any, message: str, chain: Any) -> ToolOutcome:
     """The review + re-gate + commit half of :func:`execute_respond_to_review`, over a tree nobody
     is writing."""
-    unready = await _brief_unready(session, cycle)
+    unready = await _brief_unready(session, chain)
     if unready is not None:
         return unready
     session.debates_used += 1
@@ -2921,7 +2916,7 @@ async def _respond_now(session: Any, message: str, cycle: "LeadCycle | None") ->
         return ToolOutcome(text=f"The co-lead review could not read the changeset: {exc}. "
                                 "Fix the tree with the coder, then submit_for_review.", is_error=True)
     except Exception as exc:
-        failed = _colead_failure(exc, RESPOND_TO_REVIEW_TOOL, cycle, session)
+        failed = _colead_failure(exc, RESPOND_TO_REVIEW_TOOL, chain, session)
         if failed is None:
             raise
         outcome, refund = failed
@@ -2961,7 +2956,7 @@ async def _respond_now(session: Any, message: str, cycle: "LeadCycle | None") ->
             )
         )
     return await _commit_and_advance(
-        session, review, cycle,
+        session, review, chain,
         lambda name, sha: (
             f"The co-lead was PERSUADED and the CI pipeline passed — COMMITTED {name} → {sha}. "
             "Authoring for this tool is done."
@@ -3001,6 +2996,11 @@ AUTHOR_CHAIN_TOOL = "author_chain"
 #: debate round and a full worker rerun to say the same thing. Same missing action, twice.
 LEAD_FORM_TOOLS: frozenset[str] = frozenset({AUTHOR_CHAIN_TOOL})
 
+#: The coding pipeline's tool names (``units.pipeline.PIPELINE_TOOLS``): a read-only source declares
+#: them before its other extra tools, among the tools the report tools follow (``guard.report``).
+CODING_PIPELINE_NAMES: frozenset[str] = frozenset(
+    {WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, AUTHOR_CHAIN_TOOL})
+
 
 @dataclass
 class LeadCycle:
@@ -3010,49 +3010,15 @@ class LeadCycle:
     report is complete (A4). The stage desk it replaced was a second mechanism saying what the
     report already says, and its author stage had no instruction text of its own.
 
-    ``authoring_enabled`` is fixed at construction — it decides whether the authoring branch is
-    DECLARED at all, so the declared tool set stays constant while the live ``authoring_session``
-    is swapped per chain link. A declared set that shrinks mid-conversation is the "Tool reference
-    not found" run-killer (2026-07-29). ``rounds_left`` is the debate rounds the cap still allows,
-    checked at ``turn_end`` so a report asking for rework with no rounds left is refused with the
-    cap named: Python owns the caps, the loop owns the choice.
-
-    ``brief`` is whatever ``author_chain`` last wrote, read by ``run_cycle`` after the loop stops.
+    ``rounds_left`` is the debate rounds the cap still allows, checked at ``turn_end`` so a report
+    asking for rework with no rounds left is refused with the cap named: Python owns the caps, the
+    loop owns the choice. The coding chain the lead may brief in the same turn is its unit's coding
+    pipeline's (``units.pipeline.Chain``, row K4), whatever the holder.
     """
 
-    authoring_enabled: bool = False
     rounds_left: int = 0
-    brief: AuthoringDecision | None = None
 
-    #: Opens the next unfinished link's coding session and returns what to tell the lead, or a
-    #: note saying the chain is finished. Supplied by ``run_cycle``, which owns every session and
-    #: every git operation (§9.9); the handlers only ask for the next one.
-    #:
-    #: This callback is what lets ONE ReAct loop span a whole chain. Before A7 each link ran its
-    #: own nested loop with the decision tools as terminals, so the only actions open while
-    #: authoring both ended the cycle — and "this link is dead, try the next" could not be said.
-    advance_chain: Any | None = None
 
-    #: True while a coding session is open, so ``turn_end`` can refuse a turn that walks away from
-    #: a running coder rather than finishing or abandoning it deliberately.
-    session_open: bool = False
-
-    #: The turn's briefs by id (C3), in filing order: a tool brief per link ``author_chain`` filed
-    #: (``spec<n>``, :attr:`specs`), and its ``what_to_probe`` brief once written (§9.8); the lead's
-    #: report workspace shares this dict, so ``edit_report`` reaches them by id.
-    briefs: dict[str, BriefReport] = field(default_factory=dict)
-    #: The ids of the briefs whose links are still to open, oldest first: a later chain appends
-    #: (ruling (a), C3), and the chain driver opens them in this order.
-    queue: list[str] = field(default_factory=list)
-    #: What a brief may name (the lead's receipts and messages), for the check before a commit.
-    brief_viewable: Callable[[str], bool] | None = None
-    #: The lead's view of the store's records (``Unit.store_records``), for the same check.
-    records: Any = None
-
-    @property
-    def specs(self) -> dict[str, BriefReport]:
-        """The chain's tool briefs (``spec<n>``), in filing order: what its links author."""
-        return {bid: b for bid, b in self.briefs.items() if b.type.receipted}
 @dataclass
 class LeadCycleOutcome:
     """What one turn of the lead's cycle loop concluded (``AnalystLeadAgent.run_cycle``).
@@ -3398,9 +3364,10 @@ def _unwritten_nulls(link: Any) -> Any:
     }}
 
 
-async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -> ToolOutcome:
-    """Write the brief. Each link is validated into a real :class:`ToolSpec`, so a malformed
-    brief comes back as a correction the lead can fix in-loop ([F11]).
+async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
+    """Write the brief into ``chain`` (the holder's ``units.pipeline.Chain``). Each link is validated
+    into a real :class:`ToolSpec`, so a malformed brief comes back as a correction the holder can
+    fix in-loop ([F11]).
 
     This does **not** end the turn (A4/A7). Writing a brief is an action inside the cycle, like
     writing the report: the lead can write one, watch it fail, and write another without the
@@ -3440,15 +3407,15 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
             label = "first_link" if position == 1 else f"additional_links[{position - 2}]"
             problems.append(f"{label}: {type(exc).__name__}: {exc}")
     # Each link's brief id, as filing will name it: a link's depends_on names only an earlier one.
-    ids = [f"spec{len(cycle.specs) + k}" for k in range(1, len(specs) + 1)]
+    ids = [f"spec{len(chain.specs) + k}" for k in range(1, len(specs) + 1)]
     for position, spec in enumerate(list(specs) if not problems else []):
         # A brief is edited as its document, so it is filed as the document reads it back (C3).
         back, lost = _as_brief_value(spec)
         label = "first_link" if position == 0 else f"additional_links[{position - 1}]"
         if not lost:  # the tool brief's write-stage jobs, as an edit of it runs them (row RC0)
-            chain = SimpleNamespace(briefs={**cycle.briefs, **dict.fromkeys(ids)})
+            filing = SimpleNamespace(briefs={**chain.briefs, **dict.fromkeys(ids)})
             lost = [p.text for p in write_problems(TOOL_BRIEF_CLASS, ids[position],
-                                                   BriefReport(id=ids[position], value=back), chain)]
+                                                   BriefReport(id=ids[position], value=back), filing)]
         if lost:
             problems.extend(f"{label}: {p}" for p in lost)
         else:
@@ -3460,27 +3427,27 @@ async def execute_author_chain(cycle: LeadCycle, arguments: Mapping[str, Any]) -
             is_error=True,
         )
     # One brief report per link (C3), queued after any links still waiting (ruling (a)).
-    waiting = list(cycle.queue)
+    waiting = list(chain.queue)
     filed = []
     for spec in specs:
-        brief_id = f"spec{len(cycle.specs) + 1}"
-        cycle.briefs[brief_id] = BriefReport(id=brief_id, value=spec)
+        brief_id = f"spec{len(chain.specs) + 1}"
+        chain.briefs[brief_id] = BriefReport(id=brief_id, value=spec)
         filed.append(brief_id)
-    cycle.queue.extend(filed)
-    cycle.brief = AuthoringDecision(
+    chain.queue.extend(filed)
+    chain.brief = AuthoringDecision(
         should_author=True,
-        tool_specs=[brief.value for brief in cycle.specs.values()],
+        tool_specs=[brief.value for brief in chain.specs.values()],
         rationale=str(arguments.get("rationale") or "").strip(),
     )
-    names = ", ".join(f"{bid} ({cycle.briefs[bid].value.proposed_tool_name})" for bid in filed)
+    names = ", ".join(f"{bid} ({chain.briefs[bid].value.proposed_tool_name})" for bid in filed)
     after = ""
     if waiting:
         after += f" They open after the links still waiting ({', '.join(waiting)})."
     opened = ""
-    if cycle.session_open:
+    if chain.session_open:
         after += " They open once the running link ends."
-    elif cycle.advance_chain is not None:
-        opened = "\n\n" + await cycle.advance_chain()
+    elif chain.advance_chain is not None:
+        opened = "\n\n" + await chain.advance_chain()
     return ToolOutcome(
         text=(
             f"Brief accepted — {len(specs)} link(s), filed as briefs {names}, in order.{after} "
@@ -4471,6 +4438,9 @@ class ReadOnlyToolProvider:
     receipts: Any | None = None
     receipt_source: str | None = None
     extra_tools: Sequence[ExtraTool] = ()
+    #: The unit's coding pipeline (``units.pipeline.Pipeline``) when the turn holds one: its tools
+    #: arrive among ``extra_tools``, its ``coder`` address is read here by the channel. ``None``: none.
+    pipeline: Any | None = None
 
     def __init__(
         self,
@@ -4489,6 +4459,7 @@ class ReadOnlyToolProvider:
         receipt_source: str | None = None,
         extra_tools: Sequence[ExtraTool] = (),
         opener: Any | None = None,
+        pipeline: Any | None = None,
     ) -> None:
         # Provenance (P1): read results are receipted like any tool output, as the record of where
         # a role looked; only a toolkit tool's return or a commit is evidence (`is_evidence`, human
@@ -4504,16 +4475,17 @@ class ReadOnlyToolProvider:
         # Set per adjudication by the lead (its per-worker figure catalog + subordinate reports);
         # None outside adjudication (so decide_authoring/drive_authoring never see the report tools).
         self.report_workspace = report_workspace
-        # The analyst lead (only) drives tool authoring via a live AuthoringSession (§9.3
-        # B-topology): message to the coder / submit_for_review. Masked to the lead alone — a session is
-        # wired here only on the lead's provider; no other role sees the tools. None ⇒ disabled.
+        # One fixed authoring session this source drives (``drive_authoring``, benchmarks): its drive
+        # tools (``units.pipeline.session_tools``) join the extra tools. A unit's turn reaches its
+        # sessions through its coding pipeline instead (``pipeline``, row K4). None ⇒ neither.
         self.authoring_session = authoring_session
-        # The analyst lead's one-cycle form desk (§9.3). When set, the five cycle forms are
-        # declared for the WHOLE cycle and their handlers enforce the stage — so the declared set
-        # stays constant while `authoring_session` is swapped per chain link, and the drive tools
-        # are declared from the start (`cycle.authoring_enabled`) rather than appearing with the
-        # first session. None ⇒ the pre-forms surface (every other role, and the lead's own
-        # single-action calls).
+        if authoring_session is not None:
+            from auto_research.units.pipeline import session_tools
+
+            self.extra_tools += session_tools(lambda: authoring_session, scope=self.scope)
+        self.pipeline = pipeline
+        # The lead's cycle (its debate rounds left), read by its turn's checks; None for every other
+        # role.
         self.cycle = cycle
         # The analyst lead (not the reviewer) reads the stores' catalogs (``catalog_query``) to see
         # what data the stores hold before it briefs a tool: store name → its own reader-class login
@@ -4653,39 +4625,16 @@ class ReadOnlyToolProvider:
             definitions.append(web_fetch_tool_def())
         if self.catalog:
             definitions.append(catalog_query_tool_def(sorted(self.catalog)))
-        if self.authoring_session is not None or self._authoring_declared():
-            definitions.append(wait_for_reply_tool_def())
-            definitions.append(submit_tool_def())
-            definitions.append(respond_to_review_tool_def())
-        if self.cycle is not None and self.cycle.authoring_enabled:
-            # Gated on the CYCLE's flag, never on a live session: the session is swapped per chain
-            # link, and a declared set that shrinks mid-conversation is the "Tool reference not
-            # found" run-killer (2026-07-29).
-            definitions.append(author_chain_tool_def())
+        # The coding pipeline's tools are extra tools (``units.pipeline``, row K4), declared for the
+        # whole turn the pipeline is enabled in, never with a live session: a declared set that
+        # shrinks mid-conversation is the "Tool reference not found" run-killer (2026-07-29).
         # The report tools (write_report and edit_report with a report workspace, turn_end with a
         # turn_end_validator) are the guard's report tool set (`guard.report.compose`), B1.
-        definitions.extend(definition for definition, _ in getattr(self, "extra_tools", ()))
+        extras = [definition for definition, _ in getattr(self, "extra_tools", ())]
+        # The coding pipeline's tools first (they sit before the report tools), then the others.
+        definitions.extend(d for d in extras if d.get("name") in CODING_PIPELINE_NAMES)
+        definitions.extend(d for d in extras if d.get("name") not in CODING_PIPELINE_NAMES)
         return definitions
-
-    def _authoring_declared(self) -> bool:
-        """Whether the drive tools are declared for the whole cycle.
-
-        Declared from the cycle's start, not from the first live session: the chain's links each
-        get their own ``AuthoringSession``, and a set that gained then lost the ``coder`` address between
-        links would replay a trajectory naming an undeclared tool (the 2026-07-29 run-killer).
-        """
-        return self.cycle is not None and self.cycle.authoring_enabled
-
-    def _no_session_text(self) -> str:
-        """Why a drive tool has nothing to drive — the stage, when a cycle is running."""
-        if self.cycle is None:
-            return "authoring is not enabled for this role."
-        if self.cycle.authoring_enabled:
-            return (
-                "No coding session is open. File author_chain first: it opens the session on the "
-                "chain's first link, and the drive tools act on whichever link is open."
-            )
-        return "authoring is not enabled for this run."
 
     def _refusal(self, target: Path, action: str = "Use an absolute path") -> ToolOutcome:
         return ToolOutcome(
@@ -4711,26 +4660,12 @@ class ReadOnlyToolProvider:
         extra = await _run_extra_tool(getattr(self, "extra_tools", ()), name, arguments)
         if extra is not None:
             return extra
-        if name in (SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL):
-            # Both tools can land a commit; each one's commit is a receipt the lead can cite.
-            return await guard_commit(self.scope(), self.authoring_session,
-                                      partial(self._execute, name, arguments))
         return await guard_call(name, arguments, self.scope(), partial(self._execute, name),
                                 self.MINTED.get(name))
 
     async def _execute(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
         if name == CATALOG_QUERY_TOOL and self.catalog:
             return await execute_catalog_query(self.catalog, arguments)
-        if name in (WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL):
-            if self.authoring_session is None:
-                return ToolOutcome(text=self._no_session_text(), is_error=True)
-            if name == WAIT_FOR_REPLY_TOOL:
-                return await execute_wait_coder(self.authoring_session, arguments)
-            if name == SUBMIT_TOOL:
-                return await execute_submit(self.authoring_session, self.cycle)
-            return await execute_respond_to_review(self.authoring_session, arguments, self.cycle)
-        if name == AUTHOR_CHAIN_TOOL and self.cycle is not None:
-            return await execute_author_chain(self.cycle, arguments)
         if name in ("read_file", "list_dir"):
             target = Path(str(arguments.get("path", "")))
             opener = self.opener

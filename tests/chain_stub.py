@@ -107,3 +107,28 @@ def stub_link_narrative(monkeypatch, text: str = "It built the thing and the rev
         return text
 
     monkeypatch.setattr(_ChainDriver, "_narrative_for", _fake_narrative)
+
+
+def holder_source(roots: Any = (), *, authoring: bool = True, author_budget: int = 3,
+                  report_workspace: Any = None, lead: Any = None, wired: bool = False) -> tuple[Any, Any]:
+    """A holder's turn source with its coding pipeline, built as ``AnalystLeadAgent.run_cycle`` builds
+    it (row K4): a real lead's ``Pipeline`` begun for the turn, its tools among the read-only source's
+    extra tools, the report workspace sharing the chain's briefs. Returns ``(provider, chain)``.
+
+    ``wired=False`` (the default) unsets the chain's ``advance_chain``, so filing ``author_chain``
+    only files briefs and opens no link (no coder is built); ``wired=True`` keeps it as production does.
+    """
+    from auto_research.agents.react import LeadCycleOutcome, ReadOnlyToolProvider
+    from tests.seats import no_call_lead
+
+    lead = lead if lead is not None else no_call_lead()
+    pipeline = lead.pipeline
+    provider = ReadOnlyToolProvider(roots=list(roots), report_workspace=report_workspace, pipeline=pipeline,
+                                    extra_tools=pipeline.extra_tools(authoring))
+    chain = pipeline.begin(enabled=authoring, provider=provider, messages=[],
+                           outcome=LeadCycleOutcome(filed=None, author_budget=author_budget))
+    if not wired:
+        chain.advance_chain = None
+    if report_workspace is not None:
+        report_workspace.briefs = chain.briefs
+    return provider, chain

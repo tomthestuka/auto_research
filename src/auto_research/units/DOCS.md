@@ -422,6 +422,39 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   `units.definitions` inside its methods; `units.definitions` reads the cap readers lazily, so it no
   longer imports `agents.roles`. `tests/test_unit.py` imports each module of the cycle cold.
 
+### The coding pipeline on the unit (`units/pipeline.py`, step 6 row K4; CLAUDE.md §9.7 "Kind B")
+
+```
+ wire_unit ── definition names coding_pipeline? ──► unit.pipeline = Pipeline(unit)   (else None)
+ holder's turn (today: AnalystLeadAgent.run_cycle)
+   provider = read_only_source(pipeline=…, extra_tools=pipeline.extra_tools(enabled))
+   chain    = pipeline.begin(enabled=…, provider, outcome, messages, …)   one Chain per turn
+     briefs / queue / brief          what LeadCycle held (the report workspace shares chain.briefs)
+     groups {<holder>/<call>: Group} the open links: session, spec, brief, mark, link_from
+     advance → _close_current (link record with its group) → _open_next (one group at a time)
+   turn_end ── Unit.validate: pipeline.exit_problems() (a group open) + the report classes' jobs
+   finally chain.close(); pipeline.end()
+```
+
+- **One object per holder instance**, built by `wire_unit` for a definition naming `coding_pipeline`
+  (a unit built outside the run's wiring gets one at first use: `Unit.pipeline`). It owns what the
+  lead's cycle and its `_ChainDriver` held: the chain (`Chain`, moved from `agents.roles._ChainDriver`
+  and `LeadCycle`'s chain fields; `roles._ChainDriver` stays its name for readers), the tools
+  (`extra_tools`: `wait_for_reply`, `submit_for_review`, `respond_to_review`, `author_chain`, each
+  executor reading the turn's chain at call time, the commit minted by `guard_commit`), the `coder`
+  address (`coder_link`, the channel's `CoderLink`) and the exit rule (`exit_problems`).
+- **Groups** (§9 ruling: a holder may run several kind B groups): each open link is a `Group`, an
+  instance named `<holder>/<call>` (the door's call id, `guard.turn.CALL`; `link<n>` for a direct
+  advance), with its own session, coder address (`coder`) and link record (`analyst.tool.link_record`
+  carries `group`). The chain holds them as a set and still opens one at a time (lead parity); row K5
+  opens every independent link of a chain at once, after the merge queue. Groups are not yet in the
+  run's instance table (K5/K8 replay them).
+- **The exit rule binds every holder:** `Unit.validate` refuses `turn_end` while any group is open,
+  whatever the report class (it left the lead's `lead_rules`); the refusal is listed first, unheaded.
+- **What did not move (rows K5, K6, K7):** whether a turn may author is still the lead's cycle's
+  condition (grant ∧ a toolkit root ∧ credits ∧ a worker's tool request); credits stay the debate's;
+  the target is the definition's grant, read per link (`pipeline_target`); no holder but the lead.
+
 ### A unit's turns by key, and its resume (`units/unit.py`, step 5 R2d; CLAUDE.md §9.7 Resume)
 
 Design R1 §0: a caller that lost its place re-issues the same entry with the same key; the unit
@@ -1161,6 +1194,22 @@ and documents sent with the next opening message through the sanitiser (`_media`
 ## Dictionary-level reference
 - `UnitDefinition` / `UnitCaps` / `ReachSpec` / `Grant` — from `schemas.unit` (see `schemas/DOCS.md`;
   all four exported from `auto_research.units`).
+- `units.pipeline` (row K4): `Pipeline(unit)` (`chain`, `target`, `groups`, `declared()`, `session()`,
+  `begin(enabled=, **chain_fields) -> Chain`, `end()`, `no_session_text()`, `exit_problems() ->
+  list[str]`, `coder_link() -> CoderLink`, `extra_tools(enabled) -> list[ExtraTool]`); `Chain(lead=,
+  provider=, outcome=, messages=, toolkit_root=, worktree_base=, direct_branch=, colead=,
+  human_handler=, coder=, allow_correlated_review=, authoring_enabled=True)` (state: `authoring_enabled`,
+  `brief`, `advance_chain`, `briefs`, `queue`, `brief_viewable`, `records`, `attempted`, `groups`,
+  `patches`, `pending_cuts`, `blocked`, `turn_id`, `link_records`; `specs`, `session_open`, `group`,
+  `session`; `advance`, `state_lines`, `state_text`, `_build_session` (the test seam), `rebase`,
+  `apply_cut`, `close`); `Group(name, number, session, spec, brief=None, mark=0, link_from=0)`
+  (`address = "coder"`); `session_tools(session, *, chain, scope, no_session, author_chain)` (also
+  `drive_authoring`'s fixed-session tools); `coder_link_for(tools)`; `pipeline_target(unit)`;
+  `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result`,
+  `chain_decision` (moved from `agents.roles`, re-exported there under their old names);
+  `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`.
+- `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
+  `Unit._chain_driver` (the pipeline's running chain, under its pre-K4 name).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
   `WRITE_PLACES` (`{"own"}`), `reach_problems(spec) -> list[str]`, `Reach(read, write, stores,
   network=True, environments="all")` (frozen; exported as `auto_research.units.Reach`;
@@ -1383,3 +1432,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 9: `Unit.run_brief` and the answer turn's `your_turn` text ask the unit
   to rest every value on a citation (was "every number on a receipt").
 - 2026-11-28 — Phase 3 step 6 row K1: the pipeline target is no longer bound for the run; the lead seat's grant reaches each authoring session through its construction (`agents.roles._pipeline_target`).
+- 2026-11-28 — Phase 3 step 6 row K4: `units/pipeline.py` (`Pipeline`, `Chain`, `Group`): the coding pipeline is the unit's, built by `wire_unit` for a granted definition; the chain (from `roles._ChainDriver` and `LeadCycle`), its tools as extra tools, the `coder` address and the exit rule ("a coding session is still open", now `Unit.validate`'s for every holder) moved there; the open links are a set of groups named `<holder>/<call>`, opened one at a time; `Unit.free_tools`/`granted_tools` read `Unit.pipeline`; a granted unit's prompt reads `coding_pipeline.md` after its own file; the import-boundary test covers the new module.

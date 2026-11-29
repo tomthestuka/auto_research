@@ -51,6 +51,10 @@ UNIT_ROLES: frozenset[PromptRole] = frozenset({"reviewer", "librarian_io", "anal
 #: What every unit follows (receipts, evidence, how to write a number, the channel, the one exit).
 CONVENTIONS_FILENAME = "conventions.md"
 
+#: How a unit granted the coding pipeline (kind B) plans, briefs and drives it, read after the
+#: role's own file (row K4).
+CODING_PIPELINE_FILENAME = "coding_pipeline.md"
+
 
 def prompts_dir(root: Path | None = None) -> Path:
     """Return the directory containing runtime prompt files."""
@@ -104,21 +108,24 @@ def _once(lines: list[str]) -> list[str]:
 
 
 def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | None = None,
-                tools: Iterable[str] = ()) -> str:
+                tools: Iterable[str] = (), pipeline: bool = False) -> str:
     """Load one runtime prompt and reject build-time governance references.
 
     A unit role's prompt is ``conventions.md`` followed by the role's own file: what every unit
     follows, then its job and the scope it owns in the graph. A unit on another agent runtime than
     our own (``runtime``, its member's package) reads that runtime's tool-name note between the two
     (``runtime_<package>.md``: the runtime's own tools for the tool names the prompts use), when the
-    runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`).
+    runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`). A unit
+    granted the coding pipeline (``pipeline``, its definition's ``coding_pipeline``) reads
+    ``coding_pipeline.md`` after its role's file.
     """
 
     note = [runtime_filename(runtime)] if role in UNIT_ROLES and runtime not in (None, OWN_RUNTIME) else []
     # A runtime with no note (a test's scripted one) reads none; every registered SDK runtime has
     # one (``tests/test_unit_runtime_claude.py`` requires it).
     note = [name for name in note if (prompts_dir(root) / name).is_file()]
-    names = ([CONVENTIONS_FILENAME] if role in UNIT_ROLES else []) + note + [PROMPT_FILENAMES[role]]
+    names = (([CONVENTIONS_FILENAME] if role in UNIT_ROLES else []) + note + [PROMPT_FILENAMES[role]]
+             + ([CODING_PIPELINE_FILENAME] if pipeline and role in UNIT_ROLES else []))
     parts = []
     for name in names:
         prompt_path = prompts_dir(root) / name

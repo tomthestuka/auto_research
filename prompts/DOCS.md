@@ -155,6 +155,12 @@ logic here.
 - `librarian_io.md` — system prompt for the librarian (research loop → `turn_end`).
 - `analyst_worker.md` — system prompt for analyst worker roles.
 - `analyst_lead.md` — system prompt for the analyst lead role.
+- `coding_pipeline.md` — how a unit granted the coding pipeline plans, briefs and drives it
+  (planning the chain, writing the brief, owning the verification checks, settling the design,
+  driving the coder, and the chain's mechanics: `author_chain`, briefs as reports, the coder's texts,
+  `wait_for_reply`); read after the role's file by every unit whose definition names
+  `coding_pipeline` (`load_prompt(..., pipeline=True)`, row K4). Moved word for word from
+  `analyst_lead.md`, so the lead's whole prompt holds the same text.
 - `analyst_colead.md` — system prompt for the Phase-2 provider-decorrelated co-lead reviewer.
 - `coder.md` — system prompt for the Phase-2 tool author (Claude Agent SDK).
 - `status_monitor.md` — system prompt for the `/status` reporter over the monitor ledger.
@@ -240,3 +246,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 12, user ruling 6: `conventions.md`'s choice line reads "not from data: what
   a call was given, a value computed only from choices, or the request's words" (about four tokens
   longer).
+- 2026-11-28 — Phase 3 step 6 row K4: `coding_pipeline.md` (new) holds the authoring guidance moved word for word out of `analyst_lead.md` (its four chain paragraphs and the sections Planning the chain … Driving the coder); a unit granted the coding pipeline reads it after its role's file (`load_prompt(..., pipeline=True)`), so the lead's whole prompt keeps its text (same paragraphs, same length), reordered.
