@@ -352,7 +352,7 @@ def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
         create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
         store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_unit gives the lead
         reports = _lead_reports(store, run_id)
-        lead = AnalystLeadAgent(model=handle, prompt=load_prompt("analyst_lead"), monitor=monitor)
+        lead = AnalystLeadAgent(model=handle, prompt=load_prompt("analyst_lead", pipeline=True), monitor=monitor)
         control = RunControl(ledger=monitor)
         task = AnalysisTask(question=QUESTION, instructions="Adjudicate the two workers' reports.")
 

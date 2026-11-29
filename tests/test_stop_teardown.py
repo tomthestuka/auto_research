@@ -340,18 +340,18 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
         async def _record(self, event, *, level, summary, data=None):
             recorded.append((event, dict(data or {})))
 
-    driver = _ChainDriver.__new__(_ChainDriver)
-    driver.lead = Lead()
-    driver.session, driver.spec, driver.pending_cuts, driver.brief = session, object(), [], None
-    driver.attempted = []
-    driver.provider = type("Provider", (), {"authoring_session": session})()
-    driver.cycle = type("Cycle", (), {"session_open": True})()
+    from auto_research.units.pipeline import Group
+
+    driver = _ChainDriver(lead=Lead())
+    group = Group(name="analyst_lead/call_1", number=1, session=session, spec=object())
+    driver.groups[group.name] = group
     asyncio.run(driver.close())
     assert closed == [] and control.authoring_session is session and driver.session is None
     # The link's record says it ended with the run (B5c), so a resume never reads it as open.
-    assert [(e, d["status"]) for e, d in recorded] == [("analyst.tool.link_record", "stopped")]
-    # Nothing on the lead's own tools still points at the session the cleanup will close.
-    assert driver.provider.authoring_session is None and driver.cycle.session_open is False
+    assert [(e, d["status"], d["group"]) for e, d in recorded] == [
+        ("analyst.tool.link_record", "stopped", "analyst_lead/call_1")]
+    # Nothing on the lead's chain still points at the session the cleanup will close.
+    assert driver.groups == {} and driver.session_open is False
 
 
 def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, monkeypatch):
@@ -491,8 +491,7 @@ def test_a_cancel_during_connect_leaves_the_session_to_the_bounded_teardown():
             Session.closes += 1
 
     session = Session()
-    driver = _ChainDriver.__new__(_ChainDriver)
-    driver.lead = type("Lead", (), {"run_control": control})()
+    driver = _ChainDriver(lead=type("Lead", (), {"run_control": control})())
 
     async def build(spec):
         return session

@@ -396,15 +396,17 @@ def test_parallel_calls_each_write_only_their_own_version_lines(tmp_path):
     asyncio.run(go())
 
 
-def _lead_provider(lead: Any, *, session_open: bool = False) -> Any:
+def _lead_provider(lead: Any) -> Any:
     """The lead's report surface as its cycle turn builds it (production's ``read_only_source`` over
-    ``_make_report_workspace``, the workspace sharing the cycle's briefs)."""
-    from auto_research.agents.react import LeadCycle
+    ``_make_report_workspace`` with its coding pipeline's tools, the workspace sharing the turn's
+    chain's briefs, row K4); the chain files briefs and opens no link (its ``advance_chain`` unset)."""
+    from auto_research.agents.react import LeadCycle, LeadCycleOutcome
 
-    workspace = lead._make_report_workspace({})
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1, session_open=session_open)
-    workspace.briefs = cycle.briefs
-    return lead.read_only_source(report_workspace=workspace, cycle=cycle)
+    provider, chain = lead._cycle_source(
+        workspace=lead._make_report_workspace({}), cycle=LeadCycle(rounds_left=1), authoring=True,
+        outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=[])
+    chain.advance_chain = None
+    return provider
 
 
 def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
@@ -433,7 +435,7 @@ def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
     async def go() -> None:
         async with open_run(tmp_path) as run:
             lead = run.seats["lead"]
-            provider = _lead_provider(lead, session_open=True)
+            provider = _lead_provider(lead)
             turn, host = TurnState(), Lines()
             door = Door(compose(provider, terminal=frozenset({"turn_end"}), turn=turn), turn,
                         store=lambda: run.receipts, session={}, ledger=host)
@@ -449,7 +451,7 @@ def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
             assert restore_reports(fresh, reports) == ["spec1", "spec2"]
             briefs = fresh.report_workspace.briefs
             assert [b.value.proposed_tool_name for b in briefs.values()] == ["sum_band_a", "sum_band_b"]
-            assert fresh.cycle.briefs is briefs and fresh.cycle.queue == ["spec1", "spec2"]
+            assert fresh.pipeline.chain.briefs is briefs and fresh.pipeline.chain.queue == ["spec1", "spec2"]
             assert all(b.locked_by is None and b.receipt is None and not b.bound for b in briefs.values())
 
             bare = lead.read_only_source(report_workspace=None)
@@ -491,7 +493,7 @@ def test_the_leads_brief_is_restored_filed_and_unfiled(tmp_path):
         state = filed.versions[brief.id].state
         assert brief.locked_by == state["locked_by"] is not None and brief.receipt == state["receipt"]
         assert chain.run.receipts.get(brief.receipt) is not None
-        assert provider.report_workspace.locked and provider.cycle.queue == []
+        assert provider.report_workspace.locked and provider.pipeline.chain.queue == []
 
         accepted = _index(rows, unit, ".turn.accepted")
         unfiled = report_drafts(rows[:accepted])[key]

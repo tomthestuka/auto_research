@@ -66,17 +66,20 @@ def test_a_parse_problem_stops_its_reports_later_jobs_and_the_render_waits_for_e
 
 
 def _lead(tmp_path, store=None, source="analyst_lead"):
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1)
-    provider = with_report_tools(ReadOnlyToolProvider(roots=[], cycle=cycle))
+    from tests.chain_stub import holder_source
+
+    holder, chain = holder_source()
+    cycle = LeadCycle(rounds_left=1)
+    provider = with_report_tools(holder)
     workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
+        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=chain.briefs,
         brief_ids=("what_to_probe",), report_class="lead_report",
         receipts=ScopedLookup(store, own_source=source) if store is not None else None, receipt_source=source,
     )
     provider.report_workspace = workspace
     provider.turn_end_validator = lambda: turn_problems("lead_report", UnitTurn(report=workspace, cycle=cycle))
-    return provider, workspace, cycle
+    return provider, workspace, chain
 
 
 def test_turn_end_lists_each_problem_under_its_report_and_job(tmp_path):

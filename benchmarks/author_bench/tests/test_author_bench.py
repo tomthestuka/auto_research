@@ -451,7 +451,8 @@ def test_the_roles_use_the_shipped_prompts_unmodified(tmp_path):
     from auto_research.agents import AnalystLeadAgent
     from auto_research.agents.prompts import load_prompt
 
-    assert AnalystLeadAgent().prompt == load_prompt("analyst_lead")
+    # The lead's grant adds the coding pipeline's guidance after its own file (row K4).
+    assert AnalystLeadAgent().prompt == load_prompt("analyst_lead", pipeline=True)
     assert load_prompt("coder").strip()  # the coder's prompt is loaded by build_authoring_session
 
 

@@ -535,9 +535,38 @@ class Unit(AgentRole):
         from auto_research.units.runtimes import note_tools
 
         # Its member's runtime: a unit on an agent SDK reads that runtime's tool-name note too,
-        # rendered for the tools it holds.
+        # rendered for the tools it holds; a unit granted the coding pipeline reads its guidance
+        # after its own file (row K4).
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
-                                 tools=note_tools(self.definition))
+                                 tools=note_tools(self.definition),
+                                 pipeline=bool(self.definition.coding_pipeline))
+
+    @property
+    def pipeline(self) -> Any:
+        """The unit's coding pipeline (``units.pipeline.Pipeline``, kind B, row K4) when its definition
+        names ``coding_pipeline``, else ``None``: set by ``units.wiring.wire_unit``; a unit built outside
+        the run's wiring gets one at first use."""
+        if "_pipeline" not in self.__dict__:
+            from auto_research.units.pipeline import Pipeline
+
+            self._pipeline = Pipeline(self) if self.definition.coding_pipeline else None
+        return self._pipeline
+
+    @pipeline.setter
+    def pipeline(self, value: Any) -> None:
+        self._pipeline = value
+
+    @property
+    def _chain_driver(self) -> Any:
+        """The pipeline's running chain (``Pipeline.chain``), under the name its readers used before
+        row K4; ``None`` with no pipeline or no turn running."""
+        pipeline = self.pipeline
+        return pipeline.chain if pipeline is not None else None
+
+    @_chain_driver.setter
+    def _chain_driver(self, value: Any) -> None:
+        if self.pipeline is not None:
+            self.pipeline.chain = value
 
     def _model_role(self) -> str:
         """The ``models.yaml`` role backing the unit when no model is given: the definition's ``model``."""
@@ -1279,7 +1308,7 @@ class Unit(AgentRole):
         from auto_research.guard.report import REPORT_TOOLS
 
         pipeline = {SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, WAIT_FOR_REPLY_TOOL}
-        return frozenset(REPORT_TOOLS | (pipeline if self.definition.coding_pipeline else set()))
+        return frozenset(REPORT_TOOLS | (pipeline if self.pipeline is not None else set()))
 
     async def validate(self, checks: UnitTurn) -> list[Any]:
         """The turn's problems (``guard.jobs.Problem``): every report of the turn through its class's
@@ -1291,8 +1320,11 @@ class Unit(AgentRole):
 
         if checks.records is None and self.store_records is not None:
             checks = dataclasses.replace(checks, records=self.store_records)  # a brief's records are read there
+        # The exit rule of a holder of the coding pipeline, whatever its report class (row K4): no
+        # turn ends while one of its kind B groups is open.
+        open_work = self.pipeline.exit_problems() if self.pipeline is not None else []
         # A turn answering a job files an ``answer`` (row RC2): its class's jobs judge it.
-        return await turn_problems(checks.report_class or self.definition.report, checks)
+        return [*open_work, *await turn_problems(checks.report_class or self.definition.report, checks)]
 
     def granted_tools(self, source: Any) -> frozenset[str]:
         """Every tool name the definition grants this unit: the report and channel tools, its sets'
@@ -1308,7 +1340,7 @@ class Unit(AgentRole):
             granted |= set(TOOL_SETS[name])
         if definition.execution:
             granted |= set(EXECUTION_TOOLS)
-        if definition.coding_pipeline:
+        if self.pipeline is not None:
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
         if definition.grant is not None:
             from auto_research.guard.channel import SPAWN

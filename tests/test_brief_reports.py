@@ -295,8 +295,10 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     )
     from auto_research.schemas import AnalystReport
 
-    cycle = LeadCycle(authoring_enabled=True)
-    provider = with_report_tools(ReadOnlyToolProvider(roots=[], cycle=cycle))
+    from tests.chain_stub import holder_source
+
+    holder, cycle = holder_source()
+    provider = with_report_tools(holder)
     provider.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
         prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,

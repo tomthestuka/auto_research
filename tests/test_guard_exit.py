@@ -332,12 +332,12 @@ def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
     from auto_research.provenance.store import ReceiptStore
     from tests.test_chain_advance import _link
 
-    cycle = LeadCycle(authoring_enabled=True)
+    from tests.chain_stub import holder_source
+
     store = ReceiptStore(tmp_path / "receipts")
-    lead = with_report_tools(ReadOnlyToolProvider(
-        roots=[], cycle=cycle, receipts=store, receipt_source="analyst_lead",
-        turn_end_validator=lambda: [],
-    ))
+    holder, cycle = holder_source()
+    holder.receipts, holder.receipt_source, holder.turn_end_validator = store, "analyst_lead", lambda: []
+    lead = with_report_tools(holder)
     lead.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
         prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
@@ -362,8 +362,10 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
     from tests.test_chain_advance import _link
 
     def lead_with_brief(root: Path):
-        cycle = LeadCycle(authoring_enabled=True)
-        lead = ReadOnlyToolProvider(roots=[], cycle=cycle, turn_end_validator=lambda: [])
+        from tests.chain_stub import holder_source
+
+        lead, cycle = holder_source()
+        lead.turn_end_validator = lambda: []
         lead.report_workspace = ReportWorkspace(
             report_path=root / "r.jsonl", report_model=AnalystReport, catalog={},
             prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,

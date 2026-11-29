@@ -101,10 +101,11 @@ class Seat:
 
 @dataclass(frozen=True)
 class CoderLink:
-    """The lead's coder as the channel reaches it, handed in by the provider's owner.
+    """A holder's coder as the channel reaches it, built from its coding pipeline
+    (``units.pipeline.Pipeline.coder_link``, row K4).
 
-    ``session()`` is the live authoring session (``None`` between links); ``declared()`` whether
-    the ``coder`` address is declared (for the whole cycle authoring is enabled in, never with the
+    ``session()`` is the open group's coding session (``None`` between links); ``declared()`` whether
+    the ``coder`` address is declared (for the whole turn the pipeline is enabled in, never with the
     live session: a declared set that shrinks mid-conversation is the 2026-07-29 run-killer);
     ``no_session_text()`` why a text has no session to reach.
     """
@@ -404,6 +405,16 @@ def _parent_of(seat: Any) -> str | None:
     }.get(role)
 
 
+def coding_session(tools: Any) -> Any:
+    """The coding session a turn's source ``tools`` drives now: its coding pipeline's open group's
+    (``tools.pipeline``, row K4), else the one fixed session it drives (``drive_authoring``), else
+    ``None``."""
+    pipeline = getattr(tools, "pipeline", None)
+    if pipeline is not None:
+        return pipeline.session()
+    return getattr(tools, "authoring_session", None)
+
+
 def coder_event(tools: Any) -> str | None:
     """A one-line notice that the background coder stopped, or ``None`` while it works (B4).
 
@@ -413,7 +424,7 @@ def coder_event(tools: Any) -> str | None:
     not the looking. A lead parked in ``wait_for_reply`` consumes the narration itself, so this
     fires only for a lead busy elsewhere.
     """
-    session = getattr(tools, "authoring_session", None)
+    session = coding_session(tools)
     if session is None or getattr(session, "drive_status", None) != "stopped":
         return None
     if not session.has_unread_result():
@@ -520,7 +531,7 @@ LINK_CALLS = frozenset({"author_chain", "submit_for_review", "respond_to_review"
 
 def link_tags(provider: Any) -> dict[str, Any]:
     """The open coding link's tags (``link``, ``brief_id``), or ``{}`` with no link open."""
-    session = getattr(provider, "authoring_session", None)
+    session = coding_session(provider)
     tags = getattr(session, "link_tags", None) if session is not None else None
     return {k: v for k, v in tags.items() if v is not None} if isinstance(tags, dict) else {}
 
@@ -660,5 +671,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event",
+    "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
 ]
