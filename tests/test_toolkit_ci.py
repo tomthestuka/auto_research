@@ -100,9 +100,11 @@ def test_a_toolkit_without_a_ci_file_declares_no_job_and_outside_a_launch_none_i
     toolkit_contract.reset()
     assert toolkit_contract.bound_ci() is None
     assert toolkit_contract.declared_ci(toolkit_contract.toolkits(_config(other))[0]).jobs == ()
-    # A contract of the same name at another root is not the bound one.
+    # Inside a launch, a contract of the same name at another root is not the bound one: refused, never
+    # read as declaring nothing.
     toolkit_contract.bind(_config(root))
-    assert toolkit_contract.declared_ci(toolkit_contract.toolkits(_config(other))[0]).jobs == ()
+    with pytest.raises(ValueError, match="is not one the launch bound"):
+        toolkit_contract.declared_ci(toolkit_contract.toolkits(_config(other))[0])
 
 
 @pytest.mark.parametrize("text,said", [
@@ -149,6 +151,7 @@ def test_the_configured_toolkit_declares_its_store_access_check():
      "runs envs/demo, inside envs/"),
     ("jobs:\n  - name: regression\n    tests: [support/tests]\n", "takes the name of one of the CI pipeline's own jobs"),
     ("jobs:\n  - name: support\n    tests: [support/tests]\n    env: nowhere\n", "runs in env 'nowhere'"),
+    ("jobs:\n  - name: support\n    tests: [support/tests]\n    marks: \"not (slow\"\n", "not a pytest -m expression"),
     ("jobs:\n  - name: support\n    tests: [support/tests]\n  - name: gone\n    tests: [missing/tests]\n",
      "runs missing/tests; name a path"),
     ("jobs: []\n", "support/tests holds tests outside every package that no job of its ci.yaml runs"),
@@ -214,6 +217,33 @@ def test_a_resume_compares_each_toolkits_file_with_the_one_its_launch_recorded(t
     _git(root, "commit", "-qam", "a job more")
     assert "ci.yaml of toolkit(s) research_toolkit differs" in toolkit_contract.ci_resume_problem(recorded, contracts)
     assert "recorded no toolkit CI" in toolkit_contract.ci_resume_problem(None, contracts)
+
+
+def test_a_run_beside_a_running_one_shares_its_declaration_unless_the_file_changed(tmp_path):
+    """``graph.runtime.bind_run_contract``: a second run of the process on the same contract keeps the
+    declarations the running run bound; once a toolkit's ci.yaml changed at its HEAD, it is refused."""
+    from auto_research.graph.runtime import bind_run_contract, release_run_contract
+
+    root = _toolkit(tmp_path, _GOOD)
+    orch = _config(root)
+    try:
+        bind_run_contract(orch, "run-a")
+        bound = toolkit_contract.bound_ci()
+        bind_run_contract(orch, "run-b")
+        assert toolkit_contract.bound_ci() == bound
+        (root / "ci.yaml").write_text(_GOOD + "  - name: more\n    tests: [support/tests]\n", encoding="utf-8")
+        _git(root, "commit", "-qam", "a job more")
+        with pytest.raises(RuntimeError, match="ci.yaml changed since run"):
+            bind_run_contract(orch, "run-c")
+        assert toolkit_contract.bound_ci() == bound  # the running runs keep theirs
+    finally:
+        for run in ("run-a", "run-b", "run-c"):
+            release_run_contract(run)
+    bind_run_contract(orch, "run-d")  # none holds it: the new file binds
+    try:
+        assert [j.name for j in toolkit_contract.bound_ci()["research_toolkit"].jobs] == ["support", "more"]
+    finally:
+        release_run_contract("run-d")
 
 
 def _resume_with(tmp_path, monkeypatch, toolkit_ci):

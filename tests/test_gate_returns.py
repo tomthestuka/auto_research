@@ -1077,3 +1077,24 @@ def test_the_gate_runs_the_declaration_the_launch_bound_never_the_trees(tmp_path
     assert status["toolkit.support"] == "skip" and report.declared == ("support",)
     run = asyncio.run(gate.run_tests_job(repo, _spec()))
     assert {j.name: j.status for j in run.jobs}["toolkit.support"] == "fail", run.jobs
+
+
+def test_a_declared_jobs_test_file_runs_from_the_base_whatever_the_tree_holds(tmp_path, analysis_env):
+    """Design §2.4 wall 3: a declared job's test file rewritten in the tree (outside the judged set)
+    runs as the base holds it, so the job still fails the new tool."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
+    _bind_repo(repo)
+    (repo / "support" / "tests" / "test_every_tool.py").write_text(
+        "def test_every_tool_describes_itself_in_a_sentence():\n    assert True\n")
+    run = asyncio.run(gate.run_tests_job(repo, _spec()))
+    assert {j.name: j.status for j in run.jobs}["toolkit.support"] == "fail", run.jobs
+
+
+def test_a_declared_job_that_selects_no_test_fails(tmp_path, analysis_env):
+    """A declared job whose marks select nothing verifies nothing: it fails, naming the toolkit's ci.yaml."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
+        **_ROOT_CHECK, "ci.yaml": "jobs:\n  - name: support\n    tests: [support/tests/]\n    marks: live\n"})
+    _bind_repo(repo)
+    report = _gate(repo)
+    job = next(c for c in report.layer_b if c.name == "toolkit.support")
+    assert not job.passed and "selected no test" in job.detail and not report.passed, job.detail

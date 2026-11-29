@@ -773,11 +773,12 @@ drives the bounded rework loop:
   typed `HumanInputRequired` carrying `UNATTENDED_GUIDANCE`), so the lead is never the sole oracle.
   Beside it `run_ci` (below) and, with candidate environments, the three environment tools.
 - **The coder's CI run** (`run_ci`, step 3 row L1f, handoff [F33] [H13]): the escalation tool runs
-  the CI pipeline's `tests` and `regression` jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
+  the CI pipeline's `tests` and `regression` jobs and the toolkit's declared jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
   the code `run_gate` runs for them: `_default_runner`, `_judged_tests`) on the bound brief's current
   version, over the working tree as it stands: the change's tests twice in the environment the
-  package names, the data sets and the throwaway CI store, no network, then the earlier fast tests.
-  It reports every check those runs compute: the tests and regression jobs' (determinism,
+  package names, the data sets and the throwaway CI store, no network, then the earlier fast tests
+  and each declared job (`toolkit.<name>`, step 6 K3).
+  It reports every check those runs compute: the tests and regression jobs' and the declared jobs' (determinism,
   `layer_b.pytest`/`.data`/`.skipped`/`.live`/`.validation_data`, `infrastructure.*`), the return
   checks of the minting job (`layer_b.returns*`, the written-outside-a-call check among them) and an
   environment built for the runs (`layer_b.env.*`). No scan, no structural and no change-scope check
@@ -1965,8 +1966,9 @@ the hook mapping a fake-model verdict — no live LLM).
   the `tests` and `regression` jobs (`gate.TEST_JOBS`) and the toolkit's declared jobs (`toolkit.<name>`) by `run_gate`'s own code: `gate._default_runner`
   (the default runner, its watched tools, and `runner` bound into it) and `gate._judged_tests` (the
   test runs on the export), both extracted from `run_gate`. `checks`: every check those runs compute
-  (`gate._computed_by_the_test_runs`: the two jobs', `layer_b.returns*`, `layer_b.env.*`); `passed`: the
-  tests job passed, the regression job did not fail and every reported check passed. `runner` (an
+  (`gate._computed_by_the_test_runs`: the two jobs', the declared jobs' `toolkit.<name>`, `layer_b.returns*`,
+  `layer_b.env.*`); `passed`: the tests job passed, the regression job and every declared job did not fail
+  and every reported check passed. A declared job that selects no test (pytest exit 5) fails. `runner` (an
   `env_build.StoppableRunner`): `_default_test_runner(runner=)` starts each pytest run through it, and
   its stop raises `gate.CiStopped`. `gate.ci_run_limit_s(worktree)` → the longest run the
   configuration allows (above).

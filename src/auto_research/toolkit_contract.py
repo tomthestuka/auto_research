@@ -358,11 +358,16 @@ def declared_ci(contract: ToolkitContract) -> ToolkitCi:
     """The CI declaration the launch bound for ``contract`` (:func:`bind`): what the CI pipeline runs
     after its own jobs. A gate or CI test run outside a launch (by hand: a test, a benchmark) has none
     bound and runs the required jobs only. Raises ``ValueError`` for a bound declaration that did not
-    read (the launch's ``toolkit_ci`` item refuses it first)."""
-    bound = {c.name: c for c in (_BOUND or [])}
-    if (_CI is None or contract.name not in _CI or contract.name not in bound
-            or bound[contract.name].root.resolve() != contract.root.resolve()):
+    read (the launch's ``toolkit_ci`` item refuses it first), and inside a launch for a toolkit it did
+    not bind (another name or root): a gate never runs without its toolkit's declaration."""
+    if _CI is None:
         return ToolkitCi()
+    bound = {c.name: c for c in (_BOUND or [])}
+    if (contract.name not in _CI or contract.name not in bound
+            or bound[contract.name].root.resolve() != contract.root.resolve()):
+        raise ValueError(f"toolkit {contract.name} ({contract.root}) is not one the launch bound ("
+                         + (", ".join(f"{c.name} at {c.root}" for c in bound.values()) or "none")
+                         + "); its CI declaration is unknown")
     ci = _CI[contract.name]
     if ci.problem:
         raise ValueError(ci.problem)
@@ -437,6 +442,14 @@ def check_toolkit_ci() -> None:
             if job.name in GATE_JOBS:
                 problems.append(f"{where}: job {job.name!r} takes the name of one of the CI pipeline's own jobs "
                                 f"({', '.join(GATE_JOBS)}); name it otherwise")
+            try:
+                # The expression pytest compiles for `-m` (the toolkit's own pytest reads the same grammar).
+                from _pytest.mark.expression import Expression
+
+                Expression.compile(job.marks or "")
+            except Exception as exc:  # noqa: BLE001 — pytest's ParseError, or an empty expression
+                problems.append(f"{where}: job {job.name!r} selects its tests by marks {job.marks!r}, which is "
+                                f"not a pytest -m expression ({exc}); write one, such as \"not slow and not live\"")
             if job.env not in envs:
                 problems.append(f"{where}: job {job.name!r} runs in env {job.env!r}; name one the toolkit defines "
                                 f"(envs/: {', '.join(envs) or 'none'})")

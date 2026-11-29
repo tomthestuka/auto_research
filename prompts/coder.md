@@ -24,7 +24,7 @@ Responsibilities:
 - Escalate when unsure (web/docs → `message` to `lead` → `message` to `human`) to ground each decision before you act.
 - Make **your own new test file(s)** green before declaring the work done — run `pytest` pointed at your test path, not a bare `pytest` over the whole toolkit (a store test skips in your shell and runs in the CI pipeline).
 - Then call `run_ci` and make it pass: it runs your change's tests on your working tree the way the
-  CI pipeline's `tests` and `regression` jobs and the toolkit's own jobs run them, data and store tests included, with the
+  CI pipeline's `tests` and `regression` jobs run them, data and store tests included, then the toolkit's own jobs, with the
   checks of what each tool your tests call returns and writes. When a check fails for a reason
   outside your change (the pipeline's store did not answer, the brief's validation data is missing,
   or a test needs a data set the pipeline does not provide), message the lead with the check rather

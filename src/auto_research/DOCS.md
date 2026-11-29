@@ -120,7 +120,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   its authoring branch with a clean tree, `merge_flow.check_toolkit_branch_clean` per toolkit),
   `toolkit_contract.check_toolkit_ci` (`toolkit_ci`, after it, step 6 K3: each toolkit's `ci.yaml`
   reads, and holds no job whose test path lies inside a package or `envs/`, no name equal to one of
-  `schemas.merge.GATE_JOBS`, no environment the toolkit does not define, no test path the checkout
+  `schemas.merge.GATE_JOBS`, no `marks` pytest cannot compile, no environment the toolkit does not define, no test path the checkout
   lacks; every test folder outside the packages, a `tests/` at the root or in a top-level folder, is
   named by a job),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
@@ -372,9 +372,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   defaults filled; never raises: `ToolkitCi(jobs, sha256 (of the file's bytes; None: no file), problem)`.
   `bind(config)` reads each declared toolkit's declaration (the launch's binding, through
   `graph.runtime.bind_run_contract`); a contract read without a bind binds none; `reset()` clears them.
-  `declared_ci(contract) -> ToolkitCi` — the bound declaration of that toolkit (same name and root),
-  else empty (a gate or CI test run by hand runs the required jobs only); raises `ValueError` for a
-  bound one with a problem. `bound_ci()`; `ci_record(declarations)` — `{name: {sha256, jobs}}`, what
+  `declared_ci(contract) -> ToolkitCi` — the bound declaration of that toolkit (same name and root);
+  empty outside a launch (a gate or CI test run by hand runs the required jobs only); raises
+  `ValueError` for a bound one with a problem, and inside a launch for a toolkit it did not bind. `bound_ci()`; `ci_record(declarations)` — `{name: {sha256, jobs}}`, what
   `run.start` records as `toolkit_ci`; `ci_resume_problem(recorded, contracts)` — why a resume cannot
   run (no record, or a toolkit's HEAD `ci.yaml` differs by SHA-256, or the set of toolkits differs).
   `check_toolkit_ci()` — launch check `toolkit_ci` (above). The gate runs the bound jobs

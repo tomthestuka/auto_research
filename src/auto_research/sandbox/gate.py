@@ -1673,11 +1673,13 @@ async def _default_test_runner(
             serial = itertools.count()
 
             def once(check: str, runs: list[tuple[str, list[str]]], marks: str, *, what: str, one: str,
-                     ignored: list[str], closing: str) -> None:
+                     ignored: list[str], closing: str, selects: bool = False) -> None:
                 """Each of ``runs`` (``(label, paths)``) once, its ``marks`` selected, outside the
                 determinism maps, one pytest call per run (two packages' test files may share a name);
                 one check ``check`` for all of them, and the recorder's judgement of the watched tools
-                they happen to call. ``what`` names the tests, ``one`` a test of them, in a failure's detail."""
+                they happen to call. ``what`` names the tests, ``one`` a test of them, in a failure's detail.
+                ``selects``: a run that selects no test (pytest exit 5) fails the check (a declared job
+                that runs nothing verifies nothing); otherwise it passes (a package with no fast test)."""
                 failing: dict[str, str] = {}  # test id -> what it returned
                 unfinished: list[tuple[str, str]] = []  # (what happened, pytest output)
                 data_skipped: list[str] = []  # a data test the gate skipped fails the change too
@@ -1695,6 +1697,10 @@ async def _default_test_runner(
                     if rc3 == 2 and broken:
                         unfinished.append((f"pytest stopped at a collection error in {label}, so its other tests "
                                            "ran no further", ""))
+                    elif rc3 == 5 and selects:
+                        unfinished.append((f"the {what} in {label} selected no test (marks {marks!r}); the "
+                                           f"toolkit's {CI_FILE} names what the job runs, outside this change: "
+                                           "message the lead with this check", ""))
                     elif rc3 not in (0, 5) and not broken:  # 5: no selected test there
                         unfinished.append((f"the {what} in {label} did not finish within {timeout_s}s"
                                            if rc3 == 124 else
@@ -1732,7 +1738,7 @@ async def _default_test_runner(
                 # its marks selected, over test paths outside every package (preflight toolkit_ci).
                 once(job.report_name, [(", ".join(job.tests), list(job.tests))], job.marks,
                      what=f"tests of the toolkit's CI job {job.name}",
-                     one=f"a test of the toolkit's CI job {job.name}", ignored=[],
+                     one=f"a test of the toolkit's CI job {job.name}", ignored=[], selects=True,
                      closing=f"Make the change keep the toolkit's CI job {job.name} passing (its {CI_FILE}).")
     except _Stopped as stop:
         # A run that cannot be judged (its store, the brief's data) ends Layer B with that one
