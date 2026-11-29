@@ -850,8 +850,8 @@ state under the data dir).
 - **Kind B — the coding pipeline:** author harness + gate + decorrelated co-lead + `approve_edit`. It holds **two
   pointers** (ruling 2026-11-22): its **parent**, the unit instance that spawned it, and its **target**, the toolkit it
   works on, named by the grant (`coding_pipeline: <toolkit>`), not inferred from the parent's own `toolkits:` (the lead
-  declares none and authors into one); only the lead's seat holds the grant until step 6, and the run binds its target
-  (`toolkit_contract.bind_pipeline`; every pipeline reader takes `pipeline_toolkit()`). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
+  declares none and authors into one); only the lead's seat holds the grant until step 6; the target travels with its authoring session
+  (`build_authoring_session(target=)`, `AuthoringSession.target`, passed to gate, review and commit; step 6 row K1). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
   `specN`; C3 2026-11-04), bound to its session by id and read live (the coder each turn, a revision as a diff; gate and
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
   it too, the commit receipt names the reviewed version; a `depends_on` link that did not commit is shown to the coder
@@ -946,8 +946,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
 - **Step 6:** the lead's pipeline target is expressed (`coding_pipeline: <toolkit>`, L1g-b; ruling 2026-11-22: kind B
-  has a parent and a target pointer), run-bound and lead-only; step 6 makes the grant holdable by any unit and moves the
-  target into the session.
+  has a parent and a target pointer) and travels with its session (K1); step 6 makes the grant holdable by any unit.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1243,7 +1242,7 @@ when closed.
   turn's result); a Codex response whose usage report never reached the meter before the kill, its calls all answered,
   is not booked; on another host with an NFS data dir the kept homes' SQLite state (Codex, WAL) would sit on NFS (this
   machine: local ext4); in a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too.
-- **Seats and toolkits (L1g):** the pipeline target is run-bound (one per run until step 6); `store produce` takes
+- **Seats and toolkits (L1g):** the pipeline target travels with its session (K1), still the lead seat's grant until step 6's holder row; `store produce` takes
   `--toolkit` when several are declared; the `runs` place exposes the pipeline's authoring worktrees to a worker reading
   it; a tool no declared toolkit owns is still granted (only fakes have one); the fresh-turn seat read verifies only.
 - **Opener:** one stuck in a hung mount cannot be reaped (abandoned after 10 s, one process per timeout); `read_file`
