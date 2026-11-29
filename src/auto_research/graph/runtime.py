@@ -463,19 +463,23 @@ def _templates(classes: Mapping[str, type]) -> dict[str, Any]:
 def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
                   units: Mapping[str, Any]) -> dict[str, str]:
     """The provider each seat's model member is from (row K6: a seat holding a coding pipeline grant
-    is checked against it): a unit passed in, its model's; else its model role's member as the run
-    builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every other seat the first),
-    the role its edits name if they name one."""
+    is checked against it), as the seat will run: a seat whose edits name another model role, that
+    role's first member (``units.wiring.run_on_seat``); else a unit passed in, its model's; else its
+    role's member as the run builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every
+    other seat the first)."""
     from auto_research.sandbox.review import holder_provider
 
     vendors: dict[str, str] = {}
     for name, template in templates.items():
-        provider = getattr(getattr(getattr(units.get(name), "model", None), "config", None), "provider", None)
-        if isinstance(provider, str):
-            vendors[name] = provider
-            continue
         role = ((edits or {}).get(name) or {}).get("model", template.model)
-        index = int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") else 0
+        provider = getattr(getattr(getattr(units.get(name), "model", None), "config", None), "provider", None)
+        if role == template.model and isinstance(provider, str):
+            vendors[name] = provider  # the unit runs its own model while its seat keeps the role
+            continue
+        # A seat naming another role runs that role's first member (``units.wiring.run_on_seat``); an
+        # unbuilt worker seat ``i`` runs its role's ``i``-th (``default_workers``).
+        index = (int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") and role == template.model
+                 else 0)
         try:
             vendors[name] = holder_provider(template.model_copy(update={"model": role}), index)
         except Exception:  # noqa: BLE001 — an unknown role is the seat check's to name

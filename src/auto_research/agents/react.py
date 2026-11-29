@@ -420,30 +420,28 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
         "spawn": {
             "type": "array",
             "items": {"type": "string", "enum": names},
-            "description": "The definitions the child may spawn in turn, chosen from yours.",
+            "description": "Definitions the child may spawn, from yours.",
         },
     }
     if author_tools:
         grant["author_tools"] = {
             "type": "array",
             "items": {"type": "string", "enum": list(author_tools)},
-            "description": ("The toolkits the child may author tools into through the coding pipeline, "
-                            "chosen from yours."),
+            "description": "Toolkits the child may author tools into, from yours.",
         }
     grant["max_agents"] = {
         "type": "integer", "minimum": 1,
-        "description": "A lower cap on the run's unit count for the spawns the child and its descendants make.",
+        "description": "A lower cap on the run's unit count for spawns in the child's subtree.",
     }
     grant["max_depth"] = {
         "type": "integer", "minimum": 1,
-        "description": "A lower cap on the generation a spawn by the child or its descendants may create.",
+        "description": "A lower cap on the generation (starting units: 0) a spawn in its subtree reaches.",
     }
     return {
         "name": SPAWN_TOOL,
         "description": (
             "Start a child unit on a brief: a separate, self-contained piece of work that can run "
-            "while you go on. The child holds the grant you give it, chosen from your own. "
-            "It returns at once with the child's address; the child's report "
+            "while you go on, holding the grant you give it. It returns at once with the child's address; the child's report "
             "arrives in your inbox with the receipts it cites, which you may then cite. "
             "wait_for_reply waits for it; list_peers lists your child units; message reaches one."
         ),
@@ -468,11 +466,7 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                     "type": "object",
                     "properties": grant,
                     "additionalProperties": False,
-                    "description": (
-                        "What the child may do beyond its own tools, within your own grant: the units "
-                        "it may spawn and the toolkits it may author tools into. Give it only what its "
-                        "brief needs; leave it out for a child that does the work itself."
-                    ),
+                    "description": "What the child may do beyond its tools, from your own grant; give only what its brief needs.",
                 },
             },
             "required": ["definition", "brief"],

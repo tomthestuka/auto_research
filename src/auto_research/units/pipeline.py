@@ -723,9 +723,19 @@ class Chain:
         await self.lead._record(
             LINK_OPEN, level=5, summary=f"Coding link {name} opened on {self.pool.toolkit}",
             data={"toolkit": self.pool.toolkit, "group": name, "brief_id": brief_id,
-                  "credits_left": self.pool.left()},
+                  "credits_left": self.pool.left(), **self._layout_names()},
         )
         return True
+
+    def _layout_names(self) -> dict[str, str | None]:
+        """The coder and co-lead members the chain's links open with (design §2.8; main's ruling B5,
+        recorded on each ``pipeline.link.open`` so a reopened link can read them): the chosen layout's,
+        else the default pair's (``None`` for a chain given an injected author or co-lead)."""
+        if self.layout is None:
+            self.choose_layout()
+        layout = self.layout
+        return {"coder": layout.coder.name if layout is not None else None,
+                "colead": layout.colead.config.name if layout is not None else None}
 
     async def _refund(self, name: str, reason: str, member: str | None = None) -> bool:
         """Give the link ``name``'s credit back (its coding program never started), and record it,
@@ -1364,8 +1374,12 @@ class Pipeline:
             direct_branch=target.authoring_branch,
             human_handler=getattr(self.unit, "human_handler", None))
         chain.records = getattr(self.unit, "store_records", None)
-        source.extra_tools = [*getattr(source, "extra_tools", ()), *self.extra_tools(True)]
-        source.pipeline = self
+        declared = getattr(source, "pipeline", None) is self or bool(
+            {d.get("name") for d in source.tool_definitions()} & set(PIPELINE_TOOLS))
+        if not declared:
+            # Declared once: a kept turn's source (or one built with them) already holds them.
+            source.extra_tools = [*getattr(source, "extra_tools", ()), *self.extra_tools(True)]
+            source.pipeline = self
         briefs = getattr(report, "briefs", None)
         if isinstance(briefs, dict):
             chain.briefs = briefs

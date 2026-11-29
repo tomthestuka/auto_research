@@ -1,5 +1,10 @@
 ## The coding pipeline
 
+**You choose who writes a missing tool.** For a small, self-contained tool, file the chain yourself
+with `author_chain`; for one that belongs to your team's wider plan, file a `tool_request` brief to
+your team's coordinator, as your report tools offer it. You author in a fresh turn: your task, or a
+job a peer sends you with `ask`; to have another holder author a tool, send it a job with `ask`.
+
 **`author_chain` is a brief, not a decision.** It hands a chain of tool briefs to coding subagents
 and opens a coding session for every link whose `depends_on` links have ended, each with its own
 coder in its own working tree; it does **not** end your turn. You steer a coder with `message` to

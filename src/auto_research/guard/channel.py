@@ -63,6 +63,10 @@ RESUME_CLOSED = frozenset({
     "edit_report", "write_report", "author_chain", "submit_for_review", "respond_to_review",
 })
 
+#: ``author_chain``'s answer in a resumed turn (row K6, main's ruling B1): where authoring happens.
+RESUMED_AUTHORING = ("author_chain runs in a fresh turn: a job sent to you with ask, or your next task, "
+                     "opens one; reply with what you need.")
+
 Call = Callable[[str, Mapping[str, Any]], Awaitable[ToolOutcome]]
 
 
@@ -379,6 +383,10 @@ class ChannelGuard(Hook):
                 if channel.turn is not None:
                     channel.turn.accept(name, run.arguments)
                 return ToolOutcome(text="Turn ended. Your filed report stands as filed.")
+        if channel.resumed and name == "author_chain":
+            # A message is for conversation, a job is for work (main's ruling B1, row K6): a resumed
+            # turn's turn_end runs no checks, so a holder authors in a fresh turn.
+            return ToolOutcome(text=RESUMED_AUTHORING, is_error=True)
         if channel.resumed and name in RESUME_CLOSED:
             return ToolOutcome(
                 text=(
@@ -712,5 +720,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
+    "ParentNotice", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
 ]

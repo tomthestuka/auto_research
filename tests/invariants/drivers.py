@@ -269,7 +269,13 @@ _PRODUCT_CSV = (
 )
 
 #: The configuration a run sets unless a test sets otherwise: retries run for real, without waiting.
-_DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0}
+#: ``compaction_cold_min_tokens``: the turn-boundary compaction forks only a turn at least this large
+#: (production's value, ``orchestration.yaml``, is unchanged). Scripted turns sat a few hundred tokens
+#: under production's 20,000, so any growth of the tools every seat declares (row K6's spawn grant)
+#: flipped a code-only compaction into a fork, two model calls no cell scripts; the floor here keeps
+#: them headroom. No cell needs a turn-boundary fork; one that does sets its own config.
+_DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0,
+                   "compaction_cold_min_tokens": 30_000}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
@@ -1216,6 +1222,8 @@ class Run:
         _clear_config_caches()
         if self.pipeline:
             self._wire_pipeline(stack, config_dir)
+        else:
+            self._apart_from_seats(config_dir)
         # The networks outside the code under test.
         stack.enter_context(mock.patch.object(downloads, "download_pdf", _download))
         stack.enter_context(mock.patch.object(WebSource, "search", _web_search))
@@ -1304,6 +1312,30 @@ class Run:
         self.product = run_dir(self.run_id) / "inputs" / "product.csv"
         self.product.parent.mkdir(parents=True, exist_ok=True)
         self.product.write_text(_PRODUCT_CSV, encoding="utf-8")
+
+    def _apart_from_seats(self, config_dir: Path) -> None:
+        """A run without the coding pipeline still wires the lead's grant (its template authors into the
+        toolkit), which the launch checks by vendor (row K6: coder ≠ holder ≠ co-lead). The configured
+        coder and co-lead, never called here, move to a vendor no seat names (``provider``), so a run
+        whose seats share their vendor launches as the configured one would with other seats."""
+        import yaml
+
+        path = config_dir / "models.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        stand_ins = {"coder": [{"name": "zai_stand_in", "provider": "zai", "model": "fake",
+                                "harness": "openai-codex", "base_url": "https://api.z.ai/api/v1"},
+                               {"name": "deepseek_stand_in", "provider": "deepseek", "model": "fake",
+                                "harness": "openai-codex", "base_url": "https://api.deepseek.com/"}],
+                     "analyst_colead": [{"name": "google_stand_in", "provider": "google", "model": "fake"},
+                                        {"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
+        changed = False
+        for role, options in stand_ins.items():
+            if any(m.get("provider") == self.provider for m in data["roles"][role]["members"]):
+                data["roles"][role]["members"] = [next(m for m in options if m["provider"] != self.provider)]
+                changed = True
+        if changed:
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            _clear_config_caches()
 
     def _holder_edits(self) -> dict[str, dict[str, Any]] | None:
         """The launch's seat edits giving the grant to :attr:`holder`'s seat (row K6), the lead's

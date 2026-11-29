@@ -454,9 +454,12 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   executor reading the turn's chain at call time, the commit minted by `guard_commit`), the `coder`
   address (`coder_link`, the channel's `CoderLink`) and the exit rule (`exit_problems`).
 - **Any holder** (row K6; design §2.3, §2.8, §12): every turn of a unit holding the grant declares
-  the pipeline for the whole turn. `Unit.run_turn` holds it when no chain runs (the lead's cycle begins
-  its own with the debate's links: a residual folded at step 6a, when lead and worker become one
-  analyst): `Pipeline.open_turn(source, report, messages)` begins a chain on the turn's own message list
+  the pipeline for the whole turn. `Unit._seat_react`, which every turn entry passes (a fresh turn, a
+  brief, a job's answer, a kept turn a text resumes, a turn continued after a stop), holds it when no
+  chain runs (the lead's cycle begins its own with the debate's links: a residual folded at step 6a,
+  when lead and worker become one analyst), the chain naming the turn's id on its ledger lines (its
+  link cut's `rewrite` part): `Pipeline.open_turn(source, report, messages)` begins a chain on the
+  turn's own message list
   (the loop shares it, so a closed link's cut edits the live conversation), its links built from the
   target alone (`target.root`, `target.authoring_branch`, `worktree_base` = the run's `authoring/`,
   set by `wire_unit`) and the unit's `human_handler`; adds `extra_tools(True)` to the turn's source
@@ -465,6 +468,11 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   briefs at the lock, `guard.report`); and fills `UnitTurn.pipeline_target`. `close_turn` closes every
   open group, then releases the chain. `TurnChainOutcome(authored, committed, author_budget)` is such a
   turn's chain outcome.
+- **A message is for conversation, a job is for work** (main's ruling B1, row K6): a kept turn a text
+  resumes stays read-only (`guard.channel.RESUME_CLOSED`, its `turn_end` running no checks), so
+  `author_chain` there is answered where authoring happens (`guard.channel.RESUMED_AUTHORING`: a fresh
+  turn, a job sent with `ask`, the holder's next task); a holder authors on request through a job,
+  whose answer turn is fresh and fully checked.
 - **The pipeline's layout** (design §2.8, ruling Q3): `author_chain` takes `coder_member` and
   `colead_member` (member names, null the first passing pair); `Chain.choose_layout(coder, colead)`
   checks the pair by vendor against the holder's own model member (`sandbox.review.select_pipeline_pair`:
@@ -1508,3 +1516,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 K9 follow-up: `authoring_result` returns `cause="start_failed"` for a session whose coding program did not start; `_record_link` records `cause`; `session_tools`' `wait_for_reply` hands `execute_wait_coder` the chain.
 - 2026-11-29 — K3f+K9f review rulings: a `start_failed` link is closed by `Chain._close_current` with one plain sentence of facts (the cause, the `start_failed` close, the refund), no narrative call and no cut of its opening answer (C2); `ToolkitQueue.start_failures` by coder member (its model), counted at that close and replayed from the refund lines (`member` on `pipeline.link.refund`), and a second one for a member makes `Chain.advance` raise `agents.react.CodingProgramDoesNotStart`, a `RunIncident`, before another link opens (C3); `execute_wait_coders(sessions, arguments, chain=None)`. Residual (R6): K5's refund at a link's open (`_try_open`, a `connect()` that raised) almost never fires since `connect()` only records; kept.
 - 2026-11-29 — Phase 3 step 6 row K6 (design §2.3, §2.8, §12; rulings 2026-11-29): any holder. `Unit.run_turn` holds the pipeline for every turn of a holder whose role does not (`Pipeline.open_turn`, `close_turn`, `TurnChainOutcome`; `Pipeline(worktree_base=)` from `wire_unit`); `Chain.layout` and `choose_layout` (the holder's coder and co-lead members, three vendor rules); the grant is an allow-list (`Grant.spawn`, `Grant.author_tools`, `UnitDefinition.author_toolkit`), a spawned child's set by its parent (`spawn(..., grant=)`, `child_grant`, `grant_problem`, `SpawnRight.grant`), an empty `spawn` declaring no spawn tool; `Run.spawn` refuses a child's grant beyond its parent's; the seat checks (`seat_definitions(classes=, vendors=)`) drop `holders` and `pipeline_target` (any seat may hold the grant: report filing briefs, one toolkit, target run by an executing seat, a passing vendor pair); `seats.read_seat` refuses a seat file written before the allow-list; `ReportKind.brief_workspace`, `definitions.pipeline_grant_problem`.
+- 2026-11-29 — Row K6 review fixes and rulings: the holder hook moved from `Unit.run_turn` to `Unit._seat_react` (every turn entry; `run_turn` fills `UnitTurn.pipeline_target` for a holder), its chain naming the turn's id (A1); `graph.runtime._seat_vendors` reads a seat's `model` edit first (A2); `pipeline.link.open` records the layout's `coder` and `colead` members (`Chain._layout_names`, B5); a resumed turn answers `author_chain` with `guard.channel.RESUMED_AUTHORING` (B1); `Pipeline.open_turn` adds the pipeline's tools once per source.

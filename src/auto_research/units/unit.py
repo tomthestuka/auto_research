@@ -884,6 +884,43 @@ class Unit(AgentRole):
         resuming it), and a turn that ends on its terminal tool is kept, so a later message can
         resume it. Without one this is exactly the loop.
         """
+        from auto_research.agents.history import new_turn_id
+
+        # The turn's id is fixed here, before the loop, so every part the loop records names THIS
+        # turn even when another loop of the same seat runs beside it (a background resume).
+        kwargs.setdefault(
+            "turn_id", new_turn_id(getattr(self, "agent_key", None) or self.role)
+        )
+        # A unit with no definition to read (a bare loop built by hand) holds no grant.
+        definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
+        pipeline = self.pipeline if definable else None
+        if pipeline is None or pipeline.chain is not None:
+            # No grant, or a turn whose role holds the chain itself (the lead's cycle, with the
+            # debate's links: a residual, folded at step 6a when lead and worker become one analyst).
+            return await self._channel_react(tools=tools, resumed=resumed, declared=declared, **kwargs)
+        # Every other turn of a holder, whatever its entry (row K6; design §2.3; main's ruling B1): a
+        # fresh turn, a brief, a job's answer, a kept turn a text resumes, a turn continued after a
+        # stop. The pipeline is held for the whole turn, its tools declared, its chain editing the
+        # loop's own conversation and naming this turn on its ledger lines.
+        from auto_research.guard.report import report_holder
+
+        chain = pipeline.open_turn(tools, report_holder(tools), kwargs["seed_messages"])
+        chain.turn_id = kwargs["turn_id"]
+        kwargs["share_messages"] = True
+        try:
+            return await self._channel_react(tools=tools, resumed=resumed, declared=declared, **kwargs)
+        finally:
+            await pipeline.close_turn()
+
+    async def _channel_react(
+        self,
+        *,
+        tools: Any,
+        resumed: bool = False,
+        declared: list[dict] | None = None,
+        **kwargs: Any,
+    ) -> tuple[list, list[FigureRef], list[DocumentRef]]:
+        """:meth:`_seat_react`'s loop, once the turn's coding pipeline is held (or there is none)."""
         from auto_research.agents import roles
         from auto_research.agents.history import new_turn_id
         from auto_research.agents.react import LIST_PEERS_TOOL, WAIT_FOR_REPLY_TOOL
@@ -1555,31 +1592,9 @@ class Unit(AgentRole):
 
             self.seat = read_seat(self.seat.path, sha256=self.seat.sha256)
             self.definition = self.seat.definition
-        pipeline = self.pipeline
-        if pipeline is None or pipeline.chain is not None:
-            # No grant, or a turn whose role holds the chain itself (the lead's cycle, with the
-            # debate's links: a residual, folded at step 6a when lead and worker become one analyst).
-            return await self._run_turn(task)
-        # Any other turn of a holder (row K6; design §2.3): the pipeline is held for the whole turn,
-        # its tools declared, its chain editing the turn's own conversation.
-        from auto_research.guard.report import report_holder
-
-        holder = report_holder(task.source) or getattr(task.checks, "report", None)
-        pipeline.open_turn(task.source, holder, task.messages)
-        task.share_messages = True
-        if task.checks is not None and getattr(task.checks, "pipeline_target", None) is None:
-            task.checks = dataclasses.replace(task.checks, pipeline_target=pipeline.target)
-        try:
-            return await self._run_turn(task)
-        finally:
-            await pipeline.close_turn()
-
-    async def _run_turn(self, task: TurnTask) -> TurnEnd:
-        """:meth:`run_turn`'s turn, once its coding pipeline is held (or there is none)."""
-        from auto_research.agents import roles
-        from auto_research.agents.react import TURN_END_TOOL
-        from auto_research.units.definitions import CAP_KEYS
-
+        if self.pipeline is not None and task.checks is not None and task.checks.pipeline_target is None:
+            # A holder's tool briefs are checked against its grant's toolkit (row K6), whatever its role.
+            task.checks = dataclasses.replace(task.checks, pipeline_target=self.pipeline.target)
         definition = self.definition
         self.check_granted(task.source)
         job = task.action == JOB_ACTION  # an answer files no brief and leaves the role's own (RC2)

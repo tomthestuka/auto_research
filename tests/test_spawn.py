@@ -151,6 +151,9 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
                   for role in sorted(registry.REQUIRED_ROLES)}
     for role in ("analyst_worker", "librarian_io", "analyst_lead", "reviewer"):
         roles_yaml[role] = {"members": [{"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
+    # The lead's template grants the coding pipeline, checked by vendor at launch (row K6: coder
+    # anthropic, co-lead a third vendor, never called here).
+    roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False),
                                             encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config_dir))
@@ -483,7 +486,9 @@ def test_stop_tears_the_tree_down_leaf_to_root(tmp_path, monkeypatch):
     async def parent_holds(sent):
         await hold("reviewer")
 
-    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study."}),
+    # The child may spawn a reviewer in turn: its parent grants it (design §12.2: omitted, nothing).
+    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study.",
+                                  "grant": {"spawn": ["reviewer"]}}),
                        parent_holds])
     child_net.load([child_or_grandchild] * 3)
 

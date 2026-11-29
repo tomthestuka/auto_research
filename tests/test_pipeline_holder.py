@@ -341,6 +341,12 @@ def test_a_worker_seat_holding_the_grant_opens_a_chain_unprompted_and_commits_un
     assert len(commits) == 1 and commits[0].source == run.source("worker")
     assert chain.tips[chain.branch] == chain.log[0].split()[0]
     assert len(run.colead_calls()) == 2  # the co-lead (openai) reviewed it; the holder is deepseek
+    # The link's cut is recorded under the worker's turn (review A1), and its open names the layout (B5).
+    turn = next(e["data"]["turn"] for e in turn.events if e["event"] == "unit.turn.start")
+    cuts = [e["data"] for e in chain.worker.events if e["event"].endswith("analyst.tool.compacted")]
+    assert cuts and all((c.get("history") or {}).get("turn") == turn for c in cuts), (turn, cuts)
+    (opened,) = [e["data"] for e in chain.worker.events if e["event"] == "pipeline.link.open"]
+    assert (opened["coder"], opened["colead"]) == ("anthropic_stand_in", "openai_stand_in")
 
 
 @pytest.mark.slow
@@ -554,3 +560,70 @@ def test_a_workers_tool_brief_open_at_turn_end_is_locked_and_minted_with_its_tur
     minted = workspace.briefs["spec1"].receipt
     assert minted is not None and minted.startswith("analyst_worker_0:") and store.get(minted) is not None
     assert workspace.briefs["tool_request"].receipt is None
+
+
+@pytest.mark.slow
+def test_a_holder_asked_a_job_authors_in_the_answer_turn_and_a_text_does_not(tmp_path):
+    """Main's ruling B1: a message is for conversation, a job is for work. A worker holder woken by a
+    text is answered that ``author_chain`` runs in a fresh turn (the resumed turn stays read-only); asked
+    a job, its answer turn opens a chain, the coder writes, CI and the co-lead pass, and the tool lands
+    under its source, the link's cut recorded under the answer turn's id."""
+    from tests.fixtures.toolkit import git
+    from tests.invariants.drivers import (
+        NEW_TOOL, brief_step, coder_edit, open_run, report_tools, review_script, submit_step,
+    )
+
+    job = "# question\nAdd the band totals tool.\n# wanted\nThe tool committed to the toolkit.\n"
+    answer = "# status\nsucceeded\n# answer\nThe band totals tool was added.\n"
+
+    async def go():
+        # The holder's earlier turns are compacted by code alone (no fork call), so the scripts below
+        # answer the turns this cell judges.
+        config = {"tool_author_submit_cap": 1, "compaction_cold_min_tokens": 10_000_000}
+        async with open_run(tmp_path, pipeline=True, holder="worker", config=config) as run:
+            first = await run.turn("worker", run.file_script("worker"))
+            _, _, end = report_tools("worker")
+            texted = await run.resume("worker", [brief_step(), (end, {"summary": "done"})],
+                                      sender="reviewer", text="Add the band totals tool yourself.")
+            head = git(run.toolkit_root, "rev-parse", "HEAD").strip()
+            run._load_aux(coder=[coder_edit()], colead=review_script(True),
+                          compactor=["The coder added the tool and its test."])
+            run.models["worker"].load([brief_step(), submit_step(), ("write_report", {"content": answer}),
+                                       ("turn_end", {"summary": "answered"})])
+            mark = len(run._ledger_events())
+            asker, holder = run.unit("reviewer"), run.unit("worker")
+            await run.spawner.ask(asker, holder, job, call="c9_0", peers=run.router.directory(asker))
+            asked = run.spawner.jobs[f"{asker}/c9_0"]
+            await asyncio.wait_for(asyncio.shield(asked.task), timeout=240)
+            log = git(run.toolkit_root, "log", "--format=%H %s", f"{head}..HEAD").strip().splitlines()
+            return run, first, texted, asked, run._ledger_events()[mark:], log
+
+    run, first, texted, asked, rows, log = asyncio.run(go())
+    assert first.filed
+    refused = texted.results_named("author_chain")[0]
+    assert refused.is_error and "author_chain runs in a fresh turn" in refused.text
+    assert asked.status == "answered", asked
+    assert len(log) == 1 and log[0].endswith(f"Add {NEW_TOOL}")
+    commits = run.receipts.receipts(kind="commit")
+    assert len(commits) == 1 and commits[0].source == run.source("worker")
+    turn = next(r["data"]["turn"] for r in rows if r["event"] == "unit.turn.start" and r.get("actor") == run.unit("worker"))
+    cuts = [r["data"] for r in rows if r["event"].endswith("analyst.tool.compacted")]
+    assert cuts and all((c.get("history") or {}).get("turn") == turn for c in cuts), (turn, cuts)
+
+
+def test_a_seats_model_edit_decides_the_vendor_its_grant_is_checked_against(tmp_path, monkeypatch):
+    """Review A2: a seat whose edit names another model role runs that role's first member
+    (``units.wiring.run_on_seat``), whatever unit was passed in; a seat keeping its role runs the unit's
+    own model; an unbuilt worker seat ``i`` its role's ``i``-th member."""
+    from types import SimpleNamespace
+
+    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
+    from auto_research.graph.runtime import _seat_vendors, _templates
+
+    _models(tmp_path, monkeypatch, holders={"analyst_worker": "google"})
+    templates = _templates({"analyst_lead": AnalystLeadAgent, "analyst_worker_0": AnalystWorkerAgent})
+    passed = {"analyst_lead": SimpleNamespace(model=SimpleNamespace(config=SimpleNamespace(provider="zai")))}
+    assert _seat_vendors(templates, None, passed)["analyst_lead"] == "zai"
+    edited = _seat_vendors(templates, {"analyst_lead": {"model": "analyst_worker"}}, passed)
+    assert edited == {"analyst_lead": "google", "analyst_worker_0": "google"}
+
