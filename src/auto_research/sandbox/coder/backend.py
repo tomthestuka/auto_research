@@ -182,6 +182,34 @@ class CodingPipeline(ABC):
         version, and stop it; files go under ``home``."""
 
 
+async def bring_up(owner: Any, coroutine: Awaitable[Any], *, program: str) -> None:
+    """Run an implementation's bring-up ``coroutine`` as its own task, kept on ``owner._starting``
+    and shielded from a cancel of the caller, so a stop landing during a start (a /stop, the
+    session's close) can wait for it and close what it built (:func:`settle_bring_up`); raises
+    :class:`PipelineStartFailed` naming ``program`` when it fails."""
+    import asyncio
+
+    owner._starting = asyncio.ensure_future(coroutine)
+    try:
+        await asyncio.shield(owner._starting)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the program never came up: the host's fault class
+        raise PipelineStartFailed(f"the {program} did not start: {type(exc).__name__}: {exc}") from exc
+
+
+async def settle_bring_up(owner: Any) -> None:
+    """Wait for a bring-up still in flight on ``owner`` (:func:`bring_up`), whatever its outcome, so
+    ``stop`` closes what it built; nothing when none runs."""
+    import asyncio
+
+    starting = getattr(owner, "_starting", None)
+    if starting is not None and not starting.done():
+        await asyncio.wait({starting})
+    if starting is not None and starting.done() and not starting.cancelled():
+        starting.exception()  # its failure was the start's to report; retrieved here
+
+
 async def run_version(argv: list[str], *, env: dict[str, str], timeout: float = 60) -> str:
     """Run a program's version command (``argv``, already wrapped in its jail) with exactly ``env``
     and return the first line it prints; raises when it fails or outlives ``timeout`` (then killed

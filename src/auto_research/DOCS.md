@@ -138,8 +138,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `sandbox.gate.check_toolkit_ci_base` (`toolkit_ci_base`, after `analysis_probe`; step 6 K3
   follow-up, ruling C1: each job of each toolkit's `ci.yaml` runs once on the launch commit through
   the CI pipeline's jailed runner, in its environment; a job failing there, selecting no test, or
-  whose environment does not build refuses the launch, naming the toolkit, the job and its failing
-  tests, so no coder is charged for a broken base; slow: it builds the job's environment, cached by
+  whose environment does not build, or whose every selected test skipped (ruling C1), refuses the
+  launch, naming the toolkit, the job and its failing tests, so no coder is charged for a broken base; slow: it builds the job's environment, cached by
   definition), `units.wiring.check_shell_servers` (`shell_server`: each declared toolkit's shell server started once in
   its default environment inside the jail, listed and closed; the listing is what every unit's shell
   declares, since units start their processes at their first turn), and — when a channel is

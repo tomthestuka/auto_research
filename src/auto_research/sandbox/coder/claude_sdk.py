@@ -31,7 +31,8 @@ from auto_research.sandbox.coder.backend import (
     PipelineLaunch,
     PipelineProbe,
     PipelineServices,
-    PipelineStartFailed,
+    bring_up,
+    settle_bring_up,
     run_version,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -370,11 +371,9 @@ class ClaudeSdkBackend(CodingPipeline):
         return cls(factory(options), monitor=launch.monitor, coder_model=launch.member.model)
 
     async def start(self, brief: str) -> str:
-        """The CLI brought up by the client's ``connect``, then the first turn on ``brief``."""
-        try:
-            await self._client.connect()
-        except Exception as exc:  # noqa: BLE001 — the program never came up: the host's fault class
-            raise PipelineStartFailed(f"the Claude Code CLI did not start: {type(exc).__name__}: {exc}") from exc
+        """The CLI brought up by the client's ``connect`` (shielded, so a stop during it waits for
+        it), then the first turn on ``brief``."""
+        await bring_up(self, self._client.connect(), program="Claude Code CLI")
         return await self.send(brief)
 
     async def send(self, message: str) -> str:
@@ -417,7 +416,9 @@ class ClaudeSdkBackend(CodingPipeline):
         return True
 
     async def stop(self) -> None:
-        """The CLI subprocess goes with the client; the escalation server is in-process."""
+        """The CLI subprocess goes with the client; the escalation server is in-process. A start
+        still in flight finishes first, so the CLI it started is closed too."""
+        await settle_bring_up(self)
         await self._client.disconnect()
 
     @classmethod

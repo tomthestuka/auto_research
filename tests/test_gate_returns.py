@@ -1141,3 +1141,18 @@ def test_a_declared_job_selecting_no_test_on_the_launch_commit_refuses_the_launc
     with pytest.raises(RuntimeError, match="selected no test") as refused:
         _launch_check()
     assert "message the lead" not in str(refused.value)
+
+
+_ALL_SKIP = {**_ROOT_CHECK, "support/tests/test_every_tool.py": (
+    "import pytest\n\n\ndef test_needs_a_store():\n    pytest.skip('no store here')\n")}
+
+
+def test_a_declared_job_whose_every_test_skips_fails_at_launch_and_in_a_submission(tmp_path, analysis_env):
+    """Ruling C1 (follow-ups review): a declared job verifies something only when one of its tests
+    passed; one whose every selected test skipped refuses the launch and fails a submission's CI."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ALL_SKIP)
+    _bind_repo(repo)
+    with pytest.raises(RuntimeError, match="no test of the tests of the toolkit's CI job support passed"):
+        _launch_check()
+    job = next(c for c in _gate(repo).layer_b if c.name == "toolkit.support")
+    assert not job.passed and "every selected test skipped" in job.detail, job.detail

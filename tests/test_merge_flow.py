@@ -1697,15 +1697,17 @@ def _bg_session(events, **kw):
 class _RecordingBackend(_SlowBackend):
     """Records which endpoint each turn reached; ``refuse`` makes the program's start fail."""
 
-    def __init__(self, events: list, *, refuse: str | None = None, **kw):
+    def __init__(self, events: list, *, refuse: str | None = None, coming_up: float = 0, **kw):
         super().__init__(events, delay=0, **kw)
         self.refuse = refuse
+        self.coming_up = coming_up  # how long the program takes to come up (or to fail to)
         self.calls: list[tuple] = []
 
     async def start(self, brief: str) -> str:
         from auto_research.sandbox.coder.backend import PipelineStartFailed
 
         self.calls.append(("start", brief))
+        await asyncio.sleep(self.coming_up)
         if self.refuse:
             raise PipelineStartFailed(self.refuse)
         return await self.send(brief)
@@ -1753,9 +1755,10 @@ class _Chain:
 
 
 def test_a_program_that_does_not_start_closes_its_link_as_start_failed_at_no_submission(monkeypatch):
-    """The coding program never comes up: the holder's wait says the program failed to start (an
-    infrastructure fault, not the coder's), the link closes once (the chain advances), the failure is
-    on the ledger as ``coder.start_failed``, and a submit runs no gate and counts no submission."""
+    """The coding program never comes up: the holder's wait closes the link once through the chain
+    (whose closing sentence states the facts) and lists, word for word, the messages queued while it
+    was starting (ruling R3); the failure is on the ledger as ``coder.start_failed``; a later wait says
+    the program did not start, and a submit runs no gate and counts no submission."""
     from auto_research.agents import react
 
     events: list = []
@@ -1767,7 +1770,8 @@ def test_a_program_that_does_not_start_closes_its_link_as_start_failed_at_no_sub
 
     async def scenario():
         session = _bg_session(events)
-        session._backend = backend = _RecordingBackend(events, refuse="the binary is not in the jail")
+        session._backend = backend = _RecordingBackend(events, refuse="the binary is not in the jail",
+                                                       coming_up=0.1)
         session._monitor = _Monitor()
         session.submits_used, session.submit_cap = 0, 3
         gated: list = []
@@ -1778,27 +1782,52 @@ def test_a_program_that_does_not_start_closes_its_link_as_start_failed_at_no_sub
         session.run_gate_step = gate
         chain = _Chain()
         session.start_drive("the task")
+        queued = await session.send("use the 2-8 keV band\nand say why")  # while it is coming up
         waited = await react.execute_wait_coder(session, {"timeout_s": 99}, chain)
         again = await react.execute_wait_coder(session, {"timeout_s": 99}, chain)
         submitted = await react.execute_submit(session, chain)
-        # A later instruction reaches no program: the start failure is raised again.
+        # A later instruction reaches no program: the start failure is raised again, the text kept.
         from auto_research.sandbox.coder.backend import PipelineStartFailed
 
         with pytest.raises(PipelineStartFailed, match="the binary is not in the jail"):
             await session.drive("more")
-        return session, backend, chain, waited, again, submitted, gated
+        return session, backend, chain, queued, waited, again, submitted, gated
 
-    session, backend, chain, waited, again, submitted, gated = asyncio.run(scenario())
-    assert "The coding program for ixpe_pcube_bands failed to start (the binary is not in the jail)" in waited.text
-    assert "infrastructure fault" in waited.text and "used no review submission" in waited.text
+    session, backend, chain, queued, waited, again, submitted, gated = asyncio.run(scenario())
+    assert queued == "queued"
+    assert waited.text.split("]\n\n", 1)[1].startswith("Coding session 2 of 2 is open on 'next_tool'.")
+    assert not waited.is_error
+    assert waited.text.endswith("These messages you sent it reached no program, word for word:\n"
+                                "1. use the 2-8 keV band\nand say why")
     assert "The coder session FAILED" not in waited.text
-    assert waited.text.endswith("Coding session 2 of 2 is open on 'next_tool'.") and not waited.is_error
     assert chain.advances == 1 and chain.closed is session, "the link closes once, that session's"
-    assert again.is_error and "failed to start" in again.text and "submitted" not in again.text
-    assert "failed to start" in submitted.text and gated == [] and session.submits_used == 0
+    assert again.is_error and "submitted" not in again.text
+    assert again.text.split("]\n\n", 1)[1].startswith("The coding program for ixpe_pcube_bands did not start (the binary is not in "
+                                 "the jail). This is an infrastructure fault, outside the coder's work and "
+                                 "yours; no review submission was used.")
+    assert "did not start" in submitted.text and gated == [] and session.submits_used == 0
+    assert session.start_failed_undelivered == ("use the 2-8 keV band\nand say why", "more")
     assert backend.calls == [("start", "the task")], "no turn reached a program that never started"
     assert [(e, d["cause"]) for e, d in recorded if e == "coder.start_failed"] == [("coder.start_failed", "start_failed")]
     assert session.start_failed == "the binary is not in the jail"
+
+
+def test_a_start_failure_with_no_chain_claims_no_link_closed():
+    """``drive_authoring``'s session has no chain: the notice says the program did not start and
+    claims no link was closed (ruling R5)."""
+    from auto_research.agents import react
+
+    events: list = []
+
+    async def scenario():
+        session = _bg_session(events)
+        session._backend = _RecordingBackend(events, refuse="the binary is not in the jail")
+        session.start_drive("the task")
+        return await react.execute_wait_coder(session, {"timeout_s": 99}, None)
+
+    out = asyncio.run(scenario())
+    assert "did not start (the binary is not in the jail)" in out.text
+    assert "closed" not in out.text and "start_failed" not in out.text
 
 
 def test_a_wait_over_parallel_links_closes_only_the_link_whose_program_did_not_start():
@@ -1822,8 +1851,8 @@ def test_a_wait_over_parallel_links_closes_only_the_link_whose_program_did_not_s
     out, chain, broken = asyncio.run(scenario())
     assert chain.advances == 1 and chain.closed is broken
     block_a, block_b = out.text.split("[coder/a]", 1)[1].split("[coder/b]", 1)
-    assert "failed to start (the binary is not in the jail)" in block_a
-    assert "coder says: task b" in block_b and "failed to start" not in block_b
+    assert "Coding session 2 of 2 is open on 'next_tool'." in block_a
+    assert "coder says: task b" in block_b and "did not start" not in block_b
 
 
 def test_start_drive_returns_before_the_coder_finishes():

@@ -1658,6 +1658,9 @@ class AuthoringSession:
     #: Why the coding program did not start (:class:`PipelineStartFailed`), or ``None``: the link
     #: then closes as ``start_failed``, an infrastructure fault costing no submission.
     start_failed: str | None = None
+    #: The holder's messages that reached no program because it did not start, word for word, in
+    #: order: queued while it was starting, or sent after (the holder's notice lists them).
+    start_failed_undelivered: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -1833,6 +1836,7 @@ class AuthoringSession:
         turns ``send``. A program that cannot be brought up raises :class:`PipelineStartFailed`,
         recorded once (``coder.start_failed``), and every later turn raises it again."""
         if self.start_failed is not None:
+            self.start_failed_undelivered += (message,)
             raise PipelineStartFailed(self.start_failed)
         instruction = await self._coder_instruction(message, version)
         if self._program_started:
@@ -2030,6 +2034,7 @@ class AuthoringSession:
                 self._drive_status = "stopped"
                 self._drive_error = f"the coding program did not start: {exc}"
                 self._drive_result = f"[harness error] the coding program did not start: {exc}"
+                self.start_failed_undelivered += tuple(self._queued)  # listed to the holder
                 self._queued = []
                 self._wake.set()
                 return self._drive_result

@@ -1683,12 +1683,14 @@ async def _default_test_runner(
                 determinism maps, one pytest call per run (two packages' test files may share a name);
                 one check ``check`` for all of them, and the recorder's judgement of the watched tools
                 they happen to call. ``what`` names the tests, ``one`` a test of them, in a failure's detail.
-                ``selects``: a run that selects no test (pytest exit 5) fails the check (a declared job
-                that runs nothing verifies nothing); otherwise it passes (a package with no fast test)."""
+                ``selects``: a run that selects no test (pytest exit 5), or whose every test skipped, fails
+                the check (a declared job that passes no test verifies nothing, ruling C1); otherwise it
+                passes (a package with no fast test)."""
                 against = "on the toolkit's launch commit" if on_base else "with this change"
                 failing: dict[str, str] = {}  # test id -> what it returned
                 unfinished: list[tuple[str, str]] = []  # (what happened, pytest output)
                 data_skipped: list[str] = []  # a data test the gate skipped fails the change too
+                passed_any = False  # a declared job passes only when one of its tests passed (ruling C1)
                 at = len(regression_checks)
                 for label, paths in runs:
                     junit3 = Path(td) / f"junit_once{next(serial)}.xml"
@@ -1699,6 +1701,7 @@ async def _default_test_runner(
                     texts = _junit_failures(junit3)
                     broken = [t for t, outcome in map3.items() if outcome not in ("PASSED", "SKIPPED")]
                     failing.update({t: texts.get(t, "") for t in broken})
+                    passed_any = passed_any or any(outcome == "PASSED" for outcome in map3.values())
                     data_skipped.extend(_data_skips(_junit_data_tests(junit3)))
                     if rc3 == 2 and broken:
                         unfinished.append((f"pytest stopped at a collection error in {label}, so its other tests "
@@ -1719,6 +1722,13 @@ async def _default_test_runner(
                             if not c.passed and (c.name, c.detail) not in seen:
                                 seen.add((c.name, c.detail))
                                 regression_checks.append(c)
+                if selects and not passed_any and not unfinished and not failing:
+                    # Every selected test skipped: the job verified nothing (ruling C1, as the change's
+                    # own tests need one that passed).
+                    unfinished.append((f"no test of the {what} passed (every selected test skipped, marks "
+                                       f"{marks!r}); the toolkit's {CI_FILE} names what the job runs"
+                                       + ("" if on_base else ", outside this change: message the lead with "
+                                          "this check"), ""))
                 names = sorted(failing)
                 shown = names[:_REGRESSION_SHOWN]
                 share = _layer_b_output_cap() // max(1, len(shown) + sum(1 for _what, out in unfinished if out))

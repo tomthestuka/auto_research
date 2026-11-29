@@ -61,6 +61,20 @@ class _Program:
         self.fail: str | None = None
         #: Why the program does not come up (its bring-up raises this); ``None`` when it does.
         self.refuse_start: str | None = None
+        #: Set to hold the program's bring-up until released (a stop landing during a start).
+        self.hold_start: threading.Event | None = None
+        #: The bring-up and close, in the order they happened.
+        self.log: list[str] = []
+
+    def bring_up(self) -> None:
+        """The program coming up: held while :attr:`hold_start` is unset, then counted."""
+        if self.refuse_start is not None:
+            raise OSError(self.refuse_start)
+        self.log.append("starting")
+        if self.hold_start is not None:
+            self.hold_start.wait(10)
+        self.starts += 1
+        self.log.append("started")
 
 
 class _ClaudeClient:
@@ -72,9 +86,7 @@ class _ClaudeClient:
         self.in_turn = False
 
     async def connect(self) -> None:
-        if self.program.refuse_start is not None:
-            raise OSError(self.program.refuse_start)
-        self.program.starts += 1
+        await asyncio.to_thread(self.program.bring_up)
 
     async def query(self, message: str) -> None:
         if self.in_turn:
@@ -99,6 +111,7 @@ class _ClaudeClient:
 
     async def disconnect(self) -> None:
         self.program.stops += 1
+        self.program.log.append("stopped")
 
 
 class _CodexClient:
@@ -110,9 +123,7 @@ class _CodexClient:
         self.turns: dict[str, queue.Queue] = {}
 
     def start(self) -> None:
-        if self.program.refuse_start is not None:
-            raise OSError(self.program.refuse_start)
-        self.program.starts += 1
+        self.program.bring_up()
 
     def initialize(self) -> None:
         return None
@@ -159,6 +170,7 @@ class _CodexClient:
 
     def close(self) -> None:
         self.program.stops += 1
+        self.program.log.append("stopped")
         for notes in self.turns.values():
             notes.put(RuntimeError("closed"))
 
@@ -332,6 +344,35 @@ def test_a_program_that_does_not_come_up_raises_start_failed_and_runs_no_turn(ru
     said = asyncio.run(scenario())
     assert all("did not start" in text and "the binary is not in the jail" in text for text in said), said
     assert program.sent == [] and program.starts == 0
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_stop_during_a_start_waits_for_it_and_closes_what_it_built(runtime, monkeypatch, tmp_path):
+    """A stop (a /stop, the session's close) landing while the program is coming up, its start
+    cancelled: the stop waits for the bring-up in flight, then closes the program it brought up, so
+    no program outlives the session; no turn reaches it."""
+    pipeline, program = _build(runtime, monkeypatch, tmp_path)
+    program.hold_start = threading.Event()
+
+    async def scenario() -> bool:
+        start = asyncio.create_task(pipeline.start("write the tool"))
+        for _ in range(400):
+            if "starting" in program.log:
+                break
+            await asyncio.sleep(0.005)
+        start.cancel()
+        stopping = asyncio.create_task(pipeline.stop())
+        await asyncio.sleep(0.05)
+        waited = not stopping.done()
+        program.hold_start.set()
+        await stopping
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        return waited
+
+    assert asyncio.run(scenario()), "the stop did not wait for the start in flight"
+    assert program.log[:2] == ["starting", "started"] and "stopped" in program.log[2:], program.log
+    assert program.sent == []
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)

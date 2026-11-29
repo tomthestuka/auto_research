@@ -37,7 +37,8 @@ from auto_research.sandbox.coder.backend import (
     PipelineLaunch,
     PipelineProbe,
     PipelineServices,
-    PipelineStartFailed,
+    bring_up,
+    settle_bring_up,
     run_version,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -241,23 +242,23 @@ class CodexBackend(CodingPipeline):
     # ---------------------------------------------------------------- lifecycle
 
     async def start(self, brief: str) -> str:
-        """The escalation endpoint, the app-server and its thread brought up, then the first turn on
-        ``brief``."""
+        """The escalation endpoint, the app-server and its thread brought up (shielded, so a stop
+        during it waits for it), then the first turn on ``brief``."""
+        await bring_up(self, self._bring_up(), program="Codex app-server")
+        return await self.send(brief)
+
+    async def _bring_up(self) -> None:
         import asyncio
 
-        try:
-            if self._escalation is not None:
-                await self._escalation.start()
-                self._escalation_url = self._escalation.url
-                self._escalation_token_env = self._escalation.token_env
-                # The author process reads the bearer token from its own environment, so it has to
-                # be stamped on before the client is built.
-                self._env = {**(self._env or {}), **self._escalation.env()}
-            self._client = await asyncio.to_thread(self._build_client)
-            self._thread_id = await asyncio.to_thread(self._start_thread)
-        except Exception as exc:  # noqa: BLE001 — the program never came up: the host's fault class
-            raise PipelineStartFailed(f"the Codex app-server did not start: {type(exc).__name__}: {exc}") from exc
-        return await self.send(brief)
+        if self._escalation is not None:
+            await self._escalation.start()
+            self._escalation_url = self._escalation.url
+            self._escalation_token_env = self._escalation.token_env
+            # The author process reads the bearer token from its own environment, so it has to
+            # be stamped on before the client is built.
+            self._env = {**(self._env or {}), **self._escalation.env()}
+        self._client = await asyncio.to_thread(self._build_client)
+        self._thread_id = await asyncio.to_thread(self._start_thread)
 
     def _build_client(self) -> Any:
         from openai_codex.client import CodexClient, CodexConfig
@@ -452,9 +453,11 @@ class CodexBackend(CodingPipeline):
 
     async def stop(self) -> None:
         """The app-server client, then the escalation endpoint. The endpoint object is kept (its
-        close is idempotent), so :meth:`reopen`'s ``start`` serves it again on a fresh port."""
+        close is idempotent), so :meth:`reopen`'s ``start`` serves it again on a fresh port. A start
+        still in flight finishes first, so the app-server it built is closed too."""
         import asyncio
 
+        await settle_bring_up(self)
         client = self._client
         try:
             if client is not None:

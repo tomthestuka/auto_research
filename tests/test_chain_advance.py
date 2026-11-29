@@ -22,6 +22,8 @@ import asyncio
 import json
 import pathlib
 
+import pytest
+
 from auto_research.agents.react import ReadOnlyToolProvider
 from auto_research.agents.roles import AnalystLeadAgent, ModelCallFailed, _ChainDriver
 from auto_research.models import ModelResponse, ToolCall, ToolResultMessage
@@ -643,24 +645,58 @@ def test_a_link_whose_program_does_not_start_closes_as_start_failed_and_the_chai
     _, opened = model.seen[2]            # the call after link 1's commit: link 2 opened
     assert any("Coding session 2 of 3 is open on 'tool_1'" in t for t in opened)
     _, answered = model.seen[3]          # the submit on link 2
-    assert any(
-        "The coding program for tool_1 failed to start (the Claude Code CLI did not start: "
-        "RuntimeError: the author process did not start). This is an infrastructure fault, outside "
-        "the coder's work and yours: the link is closed as start_failed and used no review submission."
-        in t and "Coding session 3 of 3 is open on 'tool_2'" in t for t in answered
-    ), answered
+    cause = "the Claude Code CLI did not start: RuntimeError: the author process did not start"
+    fact = f"The coding program for 'tool_1' did not start ({cause}); coding link "
+    assert any(fact in t and "is closed as start_failed, its author credit refunded and no review submission "
+               "used." in t and "Coding session 3 of 3 is open on 'tool_2'" in t for t in answered), answered
     assert not any("The coder session FAILED" in t for t in answered)
+    # One plain sentence of facts (ruling C2): no narrative, and the link's opening answer is kept.
+    final = [getattr(p, "content", "") for m in model.last_messages for p in getattr(m, "results", [])]
+    assert any("Coding session 2 of 3 is open on 'tool_1'" in t for t in final), "the opening answer was rewritten"
+    assert not any("You dispatched tool_1" in t for t in final)
     assert [r.status for r in outcome.authored] == ["committed", "failed", "committed"]
     assert outcome.authored[1].cause == "start_failed"
     assert built[1][1].submits_used == 0, "a link whose program never started used no submission"
     rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
     (record,) = [r for r in rows if r["event"] == "analyst.tool.link_record" and r["data"]["tool"] == "tool_1"]
     assert record["data"]["cause"] == "start_failed" and record["data"]["submissions_used"] == 0
+    assert record["data"]["summary"].startswith(fact)
     assert [r["data"]["cause"] for r in rows if r["event"] == "coder.start_failed"] == ["start_failed"]
     # Its credit is given back once (ruling 2026-11-28, row K5): three links opened, two spent one.
     assert outcome.author_budget == 1, "three links opened, two spent a credit"
     refunds = [r for r in rows if r["event"] == "pipeline.link.refund"]
     assert [(r["data"]["toolkit"], r["data"]["reason"]) for r in refunds] == [("research_toolkit", "start_failed")]
+
+
+def test_a_second_link_whose_program_does_not_start_is_a_run_incident(tmp_path, monkeypatch):
+    """Ruling C3: the same coder member's program fails to start on two links of the run, so every
+    link would fail: the second close raises the run's incident before another link opens (the
+    first was refunded and the chain went on)."""
+    from auto_research.agents.react import CodingProgramDoesNotStart
+    from auto_research.harness.loop import HarnessFault
+    from auto_research.monitor import RunMonitor
+
+    async def connect(self):
+        raise RuntimeError("the author process did not start")
+
+    monkeypatch.setattr(_Coder, "connect", connect)
+    monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl")
+    with pytest.raises(HarnessFault) as stopped:
+        _cycle(tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
+               verdicts=[], monitor=monitor)
+    assert stopped.value.account_wide and isinstance(stopped.value.cause, CodingProgramDoesNotStart)
+    assert "did not start twice in this run" in str(stopped.value.cause)
+    rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
+    opened = [r["data"]["group"] for r in rows if r["event"] == "pipeline.link.open"]
+    refunds = [r["data"] for r in rows if r["event"] == "pipeline.link.refund"]
+    assert len(opened) == 2, "no third link opened after the second start failure"
+    assert [(d["reason"], d["member"]) for d in refunds] == [("start_failed", "fake-model")] * 2
+    # A resumed run counts the same failures from its ledger (the queue's replay).
+    from auto_research.units.pipeline import ToolkitQueue
+
+    replayed = ToolkitQueue(toolkit="research_toolkit", cap=3)
+    replayed.replay(rows)
+    assert replayed.start_failures == {"fake-model": 2}
 
 
 def test_a_session_whose_close_raised_waits_for_the_runs_teardown(tmp_path, monkeypatch):
