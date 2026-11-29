@@ -322,6 +322,9 @@ def landing_trailers(session: Any) -> dict[str, str]:
 #: The ledger lines of a landing (row K8 reads them at a resume): the change entered the queue
 #: accepted; the commit about to be fast-forwarded; the fast-forward done.
 QUEUE_EVENT = "pipeline.land.queue"
+#: A landing that ended without landing and without giving the change back to its coder (a refused
+#: fast-forward or commit, a fault): the change is no longer in the queue (row K8, main's ruling 8).
+FAILED_EVENT = "pipeline.land.failed"
 INTENT_EVENT = "pipeline.land.intent"
 LAND_EVENT = "pipeline.land"
 
@@ -358,6 +361,25 @@ def on_branch(root: Path, branch: str, sha: str) -> bool:
     return _git(root, "merge-base", "--is-ancestor", sha, tip, check=False).returncode == 0
 
 
+def landed_by_trailers(root: Path, branch: str, *, run: str, link: str, since: str | None = None) -> str | None:
+    """The commit on ``branch`` (after ``since``, when given) whose ``AR-Run`` and ``AR-Link`` trailers
+    name ``run`` and ``link``: a landing whose intent line was lost (main's K8 ruling 12), or ``None``."""
+    try:
+        tip = branch_tip(root, branch)
+    except RuntimeError:
+        return None
+    span = f"{since}..{tip}" if since else tip
+    out = _git(root, "log", "--format=%H%x00%B%x01", span, check=False)
+    if out.returncode != 0:
+        return None
+    for entry in out.stdout.decode(errors="replace").split("\x01"):
+        sha, _, body = entry.strip().partition("\x00")
+        trailers = dict(re.findall(r"^(AR-[A-Za-z-]+):\s*(.*)$", body, flags=re.M))
+        if sha and trailers.get("AR-Run", "").strip() == run and trailers.get("AR-Link", "").strip() == link:
+            return sha.strip()
+    return None
+
+
 def commit_manifest(root: Path, sha: str) -> dict[str, str]:
     """The files commit ``sha`` changed against its parent, each ``deleted`` or ``changed``: read from
     the commit itself (an adopted landing's environments are built from it, row K8)."""
@@ -382,6 +404,21 @@ async def land(session: Any, message: str) -> str:
     target, root, branch = session.target, Path(session._toolkit_root), session.branch
     monitor = session._monitor
     tags = {"toolkit": target.name, "link": session.link}
+    try:
+        return await _land(session, message, target, root, branch, monitor, tags)
+    except LandingReturned:
+        raise  # given back to its coder: the session records it (``pipeline.land.returned``)
+    except Exception as exc:
+        # Every other exit lands nothing: the change has left the queue (row K8, main's ruling 8). A stop
+        # (a cancel) writes nothing: the change is still queued when the run resumes.
+        await emit(monitor, FAILED_EVENT, level=3, summary=f"{session.link}: the landing on {target.name} failed",
+                   data={**tags, "error": f"{type(exc).__name__}: {exc}"[:600]})
+        raise
+
+
+async def _land(session: Any, message: str, target: Any, root: Path, branch: str, monitor: Any,
+                tags: dict[str, Any]) -> str:
+    """:func:`land`'s body."""
     # The change enters the queue accepted (row K8): what it was accepted on, so a resume finding the
     # link here lands it again on the same verdict, for the identical changeset only.
     await emit(monitor, QUEUE_EVENT, level=5, summary=f"{session.link}: queued to land on {target.name}",

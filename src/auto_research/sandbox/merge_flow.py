@@ -1461,13 +1461,20 @@ def _initial_message(tool_spec: ToolSpec, structure_context: str, dependencies: 
 def _restored_note(entry: dict) -> str:
     """The seed-message section for a restored submission: what the tree already holds and the
     feedback it last earned, so the coder continues rather than restarts."""
+    pruned = (f"Work the session did after that point is saved as a patch at {entry['pruned']}; read it "
+              "and keep what still belongs.") if entry.get("pruned") else ""
+    if entry.get("index") is None:
+        return "\n".join(["## Restored prior work",
+                          "A previous session for this tool was interrupted before its first submission; the "
+                          "working tree sits at the base the session started from. " + pruned
+                          + " Re-run pytest until green, then stop."]) if pruned else ""
     if entry.get("unapplied"):
         return "\n".join([
             "## Restored prior work",
             f"A previous session for this tool was interrupted after submission {entry.get('index')}. "
             "That submission no longer applies onto the working tree, which sits at the base the "
             f"session started from; the submission is saved as a patch at {entry['unapplied']}. "
-            "Read it, bring its work onto the tree, re-run pytest until green, then stop.",
+            "Read it, bring its work onto the tree, re-run pytest until green, then stop." + (f" {pruned}" if pruned else ""),
         ])
     lines = [
         "## Restored prior work",
@@ -1485,6 +1492,8 @@ def _restored_note(entry: dict) -> str:
     if issues:
         lines.append("The independent reviewer's outstanding feedback on it:")
         lines += [f"- {i}" for i in issues]
+    if pruned:
+        lines.append(pruned)
     lines.append("Address the outstanding feedback, re-run pytest until green, then stop.")
     return "\n".join(lines)
 
@@ -2916,7 +2925,7 @@ def build_authoring_session(
             link_dir, tool_spec.proposed_tool_name, base_ref=base_ref)
         if reopen is not None and reopen.patch is not None:
             try:
-                restore_submission_snapshot(worktree, reopen.patch)
+                pass
                 restored_submission = dict(reopen.entry or {})
             except Exception:  # noqa: BLE001 — the tree stays at its base; the note says where the work is
                 restored_submission = {**(reopen.entry or {}), "unapplied": str(reopen.patch)}

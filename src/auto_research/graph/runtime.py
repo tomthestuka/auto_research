@@ -642,6 +642,15 @@ def _pipeline_refusal(run_id: str) -> str | None:
             contract = toolkit_named(name)
         except ValueError:
             continue  # the preflight refuses a grant naming no declared toolkit
+        git_dir = Path(contract.root) / ".git"
+        locks = [path for path in (git_dir / "index.lock", git_dir / "HEAD.lock",
+                                   git_dir / "refs" / "heads" / f"{contract.authoring_branch}.lock") if path.exists()]
+        if locks:
+            # A landing cut inside its fast-forward leaves git's lock behind (main's K8 ruling 12).
+            return (f"the toolkit {name} that a seat of this run authors into holds git lock file(s) "
+                    f"{', '.join(str(p) for p in locks)}, left by a git command that did not finish (a landing "
+                    "cut while it fast-forwarded the checkout). Once no git process runs there, remove the lock "
+                    f"file(s), check `git -C {contract.root} status` and resume.")
         try:
             check_toolkit_branch_clean(contract.root, contract.authoring_branch)
         except ToolkitBranchUnclean as exc:

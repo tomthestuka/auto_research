@@ -229,3 +229,121 @@ def test_a_links_landing_state_is_its_last_landing_line():
     assert _landing_state([queue, returned]) == ("open", None, None)
     # A failed fast-forward (an intent, then the change submitted again): the later queue line decides.
     assert _landing_state([queue, intent, queue]) == ("queued", None, queue["data"])
+
+
+# ── review K8 fixes ─────────────────────────────────────────────────────────────────────────
+
+
+class _Ledger:
+    def __init__(self):
+        self.events: list[tuple[str, dict]] = []
+
+    async def record(self, team, event, **kwargs):
+        self.events.append((event, kwargs.get("data") or {}))
+
+
+def test_a_filing_line_gives_a_kept_turns_briefs_their_filed_ids():
+    """Review K8-5: a turn resumed after an earlier one filed spec1 and spec2 files from spec3; its filing
+    line says so, so the restore files the brief again as spec3, not over spec1."""
+    from auto_research.units.pipeline import FILING_EVENT, filed_chain_calls
+
+    start = {"actor": HOLDER, "event": "unit.turn.start", "data": {"turn": TURN}}
+    filing = {"actor": HOLDER, "event": FILING_EVENT, "data": {"call": "c9", "first": 3}}
+    rows = _rows(start, filing, _chain_call("c9"), _open("g/c9", "spec3"))
+    assert filed_chain_calls(rows, HOLDER, TURN) == [({"first_link": {"n": "c9"}}, 3)]
+
+
+def test_a_landing_that_ends_without_landing_writes_its_failed_line_and_leaves_the_queue(tmp_path, monkeypatch):
+    """Review K8-8: a refused fast-forward lands nothing, gives nothing back to the coder, and writes
+    ``pipeline.land.failed``, so a resume never lands the change on that older approval."""
+    from auto_research.sandbox import merge_queue
+    from auto_research.units.pipeline import _landing_state
+
+    repo = _ai_repo(tmp_path)
+    ledger = _Ledger()
+    session = _direct_session(tmp_path, repo, monitor=ledger)
+    _coder_edits(session.worktree)
+    gate = asyncio.run(session.run_gate_step())
+    asyncio.run(session.run_review_step(gate))
+
+    def refuse(root, sha):
+        raise RuntimeError("Not possible to fast-forward")
+
+    monkeypatch.setattr(merge_queue, "fast_forward", refuse)
+    with pytest.raises(RuntimeError, match="could not fast-forward"):
+        asyncio.run(session.commit("Add retbb"))
+    asyncio.run(session.aclose())
+    names = [e for e, _ in ledger.events]
+    assert names.index("pipeline.land.queue") < names.index("pipeline.land.intent") < names.index("pipeline.land.failed")
+    assert _landing_state([{"event": e, "data": d} for e, d in ledger.events])[0] == "open"
+
+
+def test_a_landing_whose_intent_line_was_lost_is_found_by_its_trailers(tmp_path):
+    """Main's K8 ruling 12: the landed commit names its run and link in its trailers."""
+    from auto_research.sandbox import merge_queue
+
+    repo = _ai_repo(tmp_path)
+    base = _out(repo, "rev-parse", "ai")
+    session = _direct_session(tmp_path, repo)
+    _coder_edits(session.worktree)
+    gate = asyncio.run(session.run_gate_step())
+    asyncio.run(session.run_review_step(gate))
+    sha = asyncio.run(session.commit("Add retbb"))
+    run, link = session.run_id, session.link
+    asyncio.run(session.aclose())
+    assert merge_queue.landed_by_trailers(repo, "ai", run=run, link=link, since=base) == sha
+    assert merge_queue.landed_by_trailers(repo, "ai", run=run, link="another_link", since=base) is None
+    assert merge_queue.landed_by_trailers(repo, "ai", run="another-run", link=link, since=base) is None
+    assert merge_queue.landed_by_trailers(repo, "ai", run=run, link=link, since=sha) is None
+
+
+def test_a_re_landing_given_back_leaves_the_submissions_it_found(tmp_path):
+    """Review K8-3: the submission the run stopped in is charged when it lands at the restart; a landing
+    given back (a conflict on the moved base) refunds that charge, never one the coder had spent."""
+    from types import SimpleNamespace
+
+    from auto_research.units.pipeline import Chain
+
+    repo = _ai_repo(tmp_path)
+    session = _direct_session(tmp_path, repo)
+    (session.worktree / "README.md").write_text("the coder's\n")
+    gate = asyncio.run(session.run_gate_step())
+    asyncio.run(session.run_review_step(gate))
+    (repo / "README.md").write_text("another link's\n")  # the base moves under a conflicting landing
+    _git(repo, "commit", "-qam", "another link landed")
+    session.submits_used = 2
+    chain = Chain(lead=SimpleNamespace(run_control=None))
+    queued = {"verdict": {"approved": True, "rationale": "ok", "issues": [], "commit_summary": "x"},
+              "manifest_sha256": None, "patch_id": session.reviewed_patch_id}
+    try:
+        landed, why = asyncio.run(chain._land_again(session, queued))
+        assert landed is None and "does not apply onto it cleanly" in why
+        assert session.submits_used == 2
+    finally:
+        asyncio.run(session.aclose())
+
+
+def test_a_reopened_links_mark_falls_back_to_its_compaction_record_or_to_no_cut():
+    """Main's K8 ruling 9: the opening answer gone, the mark is the last compaction record (the live
+    re-anchor), else 0, where no cut applies."""
+    from types import SimpleNamespace
+
+    from auto_research.harness.context import COMPACTION_HEAD
+    from auto_research.models import ModelMessage
+    from auto_research.units.pipeline import Chain
+
+    messages = [ModelMessage(role="system", content="s"), ModelMessage(role="user", content="task")]
+    chain = Chain(lead=SimpleNamespace(run_control=None), messages=messages)
+    assert chain._opening_mark([], HOLDER, 5) == 0
+    messages.append(ModelMessage(role="user", content=f"{COMPACTION_HEAD}\nthe record"))
+    assert chain._opening_mark([], HOLDER, 5) == 2
+
+
+def test_a_restored_note_names_the_work_saved_after_the_last_submission():
+    """Main's K8 ruling 13: the prune's patch of the tree is named to the reopened coder."""
+    from auto_research.sandbox.merge_flow import _restored_note
+
+    assert "after that point is saved as a patch at /p/pruned_x_1.patch" in _restored_note(
+        {"index": 2, "gate_passed": True, "pruned": "/p/pruned_x_1.patch"})
+    none_submitted = _restored_note({"index": None, "pruned": "/p/pruned_x_1.patch"})
+    assert "before its first submission" in none_submitted and "/p/pruned_x_1.patch" in none_submitted

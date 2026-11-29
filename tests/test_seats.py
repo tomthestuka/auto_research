@@ -368,6 +368,21 @@ def test_a_resume_is_refused_for_a_dirty_checkout_a_seat_authors_into_and_for_a_
     assert refusal is not None and "before a unit's grant became its allow-list" in refusal
 
 
+
+def test_a_resume_names_the_git_lock_a_landing_cut_mid_fast_forward_left(two_toolkits):
+    """Main's K8 ruling 12: a kill inside the queue's ``merge --ff-only`` can leave git's lock; the resume
+    is refused naming the lock file, so a person can remove it."""
+    from auto_research.graph.runtime import _pipeline_refusal
+
+    a, _b = two_toolkits
+    _wire("r18", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r18"))
+    assert _pipeline_refusal("r18") is None  # the lead's template authors into research_toolkit
+    lock = a / ".git" / "index.lock"
+    lock.write_text("")
+    refusal = _pipeline_refusal("r18")
+    assert refusal is not None and str(lock) in refusal and "remove the lock" in refusal
+
+
 def test_the_store_cli_names_the_toolkits_when_several_are_declared(two_toolkits):
     """Review item 9: ``produce`` outside a run takes ``--toolkit`` when several are declared."""
     from auto_research.store.__main__ import _toolkit
