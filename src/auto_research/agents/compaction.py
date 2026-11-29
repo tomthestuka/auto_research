@@ -281,14 +281,20 @@ async def fork_call(role: Any, messages: Sequence[Any], definitions: Sequence[An
 # ── what code restates (C4) and holds (C3) ───────────────────────────────────────────────────
 
 
+def turn_chain(role: Any) -> Any:
+    """The holder's coding chain of its running turn (its coding pipeline's ``chain``, row K4), or
+    ``None``."""
+    return getattr(getattr(role, "pipeline", None), "chain", None)
+
+
 def chain_block(role: Any) -> str | None:
-    """The lead's chain as the runtime holds it (C3): this turn's chain state, every closed link's
+    """The holder's chain as the runtime holds it (C3): this turn's chain state, every closed link's
     record stacked one per link, and its briefs of earlier cycles."""
     parts: list[str] = []
-    driver = getattr(role, "_chain_driver", None)
-    if driver is not None:
-        parts.append(driver.state_text())
-        records = list(getattr(driver, "link_records", ()) or ())
+    chain = turn_chain(role)
+    if chain is not None:
+        parts.append(chain.state_text())
+        records = list(getattr(chain, "link_records", ()) or ())
         if records:
             parts.append("Your closed coding links this turn, one record each, oldest first:\n\n"
                          + "\n\n".join(records))
@@ -538,7 +544,7 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
     seat that runs no coding chain or has no ledger."""
     from auto_research.agents import history
 
-    if getattr(role, "role", None) != "analyst_lead":
+    if getattr(role, "pipeline", None) is None:
         return []
     source, run_id, until = _ledger(role)
     if source is None:
@@ -692,13 +698,14 @@ async def open_link_record(role: Any, messages: Sequence[Any], definitions: Sequ
 
 def _link_start(role: Any, messages: Sequence[Any], link: Mapping[str, Any]) -> int | None:
     """Where an open link's conversation starts in ``messages``: after the answer to the call that
-    opened it. The lead's chain driver knows its mark; else, by the timeline, the chain call during
-    which the link opened (made before it opened, answered after) — or, when a cut removed that
-    call (a closing call opens the next link and its answer is folded into the rewritten answer of
-    the earlier link's opening call), the latest chain call made before the link opened."""
-    driver = getattr(role, "_chain_driver", None)
-    if driver is not None and getattr(driver, "session", None) is not None and driver.messages is messages:
-        return getattr(driver, "link_from", 0) or driver.mark + 1
+    opened it. The holder's chain knows its open group's mark; else, by the timeline, the chain call
+    during which the link opened (made before it opened, answered after) — or, when a cut removed
+    that call (a closing call opens the next link and its answer is folded into the rewritten answer
+    of the earlier link's opening call), the latest chain call made before the link opened."""
+    chain = turn_chain(role)
+    group = getattr(chain, "group", None) if chain is not None else None
+    if group is not None and chain.messages is messages:
+        return group.link_from or group.mark + 1
     line = seat_timeline(role)
     opened = link.get("opened")
     if line is None or opened is None:
@@ -773,8 +780,8 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
         return await open_link_record(role, messages, definitions, link)
 
     def chain() -> str | None:
-        driver = getattr(role, "_chain_driver", None)
-        parts = [driver.state_text()] if driver is not None else []
+        held = turn_chain(role)
+        parts = [held.state_text()] if held is not None else []
         earlier = getattr(role, "_earlier_chain", None)
         if earlier:
             parts.append("Your briefs of earlier cycles, as they ended:\n"
@@ -903,6 +910,7 @@ __all__ = [
     "RESTATED_MARK",
     "apply_compaction",
     "chain_block",
+    "turn_chain",
     "check_sections",
     "context_host",
     "earlier_turns",

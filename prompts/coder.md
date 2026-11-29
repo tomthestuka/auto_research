@@ -24,7 +24,7 @@ Responsibilities:
 - Escalate when unsure (web/docs → `message` to `lead` → `message` to `human`) to ground each decision before you act.
 - Make **your own new test file(s)** green before declaring the work done — run `pytest` pointed at your test path, not a bare `pytest` over the whole toolkit (a store test skips in your shell and runs in the CI pipeline).
 - Then call `run_ci` and make it pass: it runs your change's tests on your working tree the way the
-  CI pipeline's `tests` and `regression` jobs run them, data and store tests included, with the
+  CI pipeline's `tests` and `regression` jobs run them, data and store tests included, then the toolkit's own jobs, with the
   checks of what each tool your tests call returns and writes. When a check fails for a reason
   outside your change (the pipeline's store did not answer, the brief's validation data is missing,
   or a test needs a data set the pipeline does not provide), message the lead with the check rather
@@ -352,9 +352,9 @@ write each tool to meet all five:
    value in every call.
 
 Call each tool you add from its tests with a real input, so the recorder sees what it returns, and on
-at least two inputs that differ, so its roles are checked across calls. The `regression` job also runs
-the toolkit's checks outside its packages (a support package's `tests/`, as the store helper's),
-which judge every tool, yours included.
+at least two inputs that differ, so its roles are checked across calls. The toolkit's own jobs run
+its checks outside its packages (a support package's `tests/`, as the store helper's), which judge
+every tool, yours included.
 
 ## What the brief tells you, and what is yours to decide
 
@@ -491,11 +491,16 @@ only when no job fails and the co-lead approves:
   it names, every one run and passed with the same outcomes both times;
 - `regression` — the toolkit's earlier tests of the fast class (`-m "not slow and not live"`, so
   its earlier data tests too), once each, every package's in the environment it names: an earlier
-  test that fails, or an earlier data test the pipeline skips, fails the change.
+  test that fails, or an earlier data test the pipeline skips, fails the change;
+- `toolkit.<name>` — each job the toolkit declares in its `ci.yaml` (its checks outside the tool
+  packages, such as the store helper's), once, in the environment the job names: a test of it that
+  fails fails the change. The toolkit's maintainers keep `ci.yaml`; your change stays inside the tool
+  packages and environment definitions.
 
 A failed job's checks say what to fix; fix it and the lead submits again. `run_ci` runs the `tests` and
-`regression` jobs on your working tree whenever you call it, at no cost to the submissions, and
-gives the verdict those jobs, and the return checks of the `minting` job, would give.
+`regression` jobs and the toolkit's own jobs on your working tree whenever you call it, at no cost
+to the submissions, and gives the verdict those jobs, and the return checks of the `minting` job,
+would give.
 
 ## A slow tool must declare its sandbox call-timeout
 

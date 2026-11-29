@@ -666,7 +666,11 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   reply_dir, receipts=None, model_label, model, spawn=None, ask=None)` — frozen; what the channel needs from its
   seat: `pending()` the seats it resumed still in their turn, `note_human(direction, text)` its
   exchange with the human (C4), `receipt_source()` / `reply_dir()` / `model()` read at each send.
-- `CoderLink(session, declared, no_session_text)` — frozen; the lead's coder as callables.
+- `CoderLink(session, declared, no_session_text)` — frozen; a holder's coder as callables, built from
+  its coding pipeline (`units.pipeline.Pipeline.coder_link`, row K4).
+- `coding_session(tools)` — the session a turn's source drives now: its pipeline's open group's
+  (`tools.pipeline.session()`), else its one fixed `authoring_session` (`drive_authoring`), else
+  `None`; read by `coder_event`, `link_tags` and `agents.loop_hooks.Segments`.
 - `Channel(seat, *, coder=None, resumed=False, declared=None)` — `tool_set(base, *, provider,
   free, terminal, turn=None)` (see Architecture; `turn`, the loop's `TurnState`, kept as
   `Channel.turn`), `definitions()` (the composed set's definitions now; kept with a filed turn),
@@ -815,3 +819,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   receipt records the roles and the arguments a declared default filled, and the result's header gains
   the roles line; `call_context`'s `defaults` include settings' declared defaults.
 - 2026-11-28 — Phase 3 step 6 row K1: `UnitTurn.pipeline_target`: the toolkit the unit's coding pipeline authors into, read by a tool brief's `depends_on_tools` job (was the process-wide target).
+- 2026-11-28 — Phase 3 step 6 row K4: `CoderLink` is built from the unit's coding pipeline (`units.pipeline`); `coding_session(tools)` replaces the readers' `provider.authoring_session` (`coder_event`, `link_tags`); `report._read_only_surface` and `restore_reports`/the saved brief state read the holder's chain (`provider.pipeline.chain`) for spec briefs and the link queue; `report._extra_names` leaves out the pipeline's tools, which the report tools follow.

@@ -133,7 +133,7 @@ def _install() -> None:
     from auto_research.units.runtimes.openai_codex import CodexRuntime
 
     for cls, method in ((ClaudeAgentRuntime, "send"), (CodexRuntime, "send"),
-                        (ClaudeSdkBackend, "drive"), (CodexBackend, "drive")):
+                        (ClaudeSdkBackend, "send"), (CodexBackend, "send")):
         _refuse_turns(cls, method)
 
     # A cell driving the Claude Agent SDK itself: its CLI starts, its first query is refused.

@@ -390,7 +390,7 @@ tool declares `returns`, with `$stdout` (and `$products` beside an output argume
 fails; `live` tests listed for the co-lead; a `data("<name>")` test skipped in CI fails; `layer_b.returns.roles` judges
 each watched tool's recorded returns and arguments against its declared roles: a value no pattern covers, an echo
 declared measured, a constant that varies, plus findings for the co-lead), earlier fast tests and the toolkit's
-root-level checks (every top-level folder's `tests/`, such as the store-access check; `regression`) → the decorrelated co-lead → `approve_edit`, one commit per tool. **Commit ⇔ gate ∧
+jobs the toolkit declares in its own `ci.yaml` (frozen at launch, outside the coder's change scope, run as `toolkit.<name>`; step 6 row K3) → the decorrelated co-lead → `approve_edit`, one commit per tool. **Commit ⇔ gate ∧
 review.** A persuaded commit advances the chain, and every commit goes through one tail (C1, C2, 2026-11-04).
 Per-attempt base refs, resets with a saved patch, submission snapshots. A tree with a store tool gets a throwaway CI
 store per test run (`store/ci.py`), seeded with the brief's validation records, every store call judged from its
@@ -704,7 +704,10 @@ state under the data dir).
     environment named by `base:`, from config `human_envs`); externals by name, from config `env_externals`;
   - tests: `<package>/tests/`, classes fast / `slow` / `live` / `data("<name>")` (config `test_data` maps a name to a
     folder, read through `TOOLKIT_DATA_<NAME>`); briefing: root and package `README.md`s; returns: `products`/`figures`
-    under the call's `output` argument;
+    under the call's `output` argument; **its own CI** (step 6 row K3): `<root>/ci.yaml`, jobs `{name, tests, marks,
+    env}` (pytest), read from the launch commit and frozen for the run (SHA-256 on `run.start`; a changed file refuses
+    resume), run after our seven jobs as `toolkit.<name>`; preflight `toolkit_ci` refuses a job path inside a package or
+    `envs/`, a name of ours, an unknown env, uncompilable marks and a top-level `tests/` no job covers;
   - stores (step 0b): a `record` argument names `{store, bucket, key[, version_id]}`; a storing tool declares
     `writes: [<store>]` and `algorithm_version` (bumped when what it stores changes; with the tool, settings and input
     versions it forms the recipe whose hash names the product); a store reader without a `record` argument declares
@@ -721,7 +724,7 @@ state under the data dir).
     `storelib` by record and is declared in the manifest (`writes`, `reads`, or a `record` argument); no `*_utils`
     package opens a store client itself; no tool finds stored data by a bare identifier except through the catalog,
     whose answer is records (`data_catalog`). The toolkit-wide check `storelib/tests/test_toolkit_store_access.py`
-    reads the code against the declarations and runs in our CI pipeline's regression job. Awaiting the user: whether
+    reads the code against the declarations and runs as the toolkit's declared CI job `storelib` (`ci.yaml`). Awaiting the user: whether
     only `data_catalog` may query the catalog (`acquire` reuses a download by ObsID, SR1) and whether a read checks
     that the record's store is the one its keys reach (SR2).
 
@@ -1134,8 +1137,7 @@ when closed.
   echo of a whole container passed by `$ref` takes the container's role; a call minted before 2026-11-28 whose tool
   returned no keys stored no arguments, so its quotes stay evidence; a returned key literally named `*`, or an argument
   name holding a comma, cannot be given a role; the CI pipeline does not watch a tool whose computation changed only in
-  a library helper (R8-5), records call arguments whole (R8-7), skips `storelib`'s store tests in regression (no store
-  for a folder without store tools, R8-8), and its role comparison differs slightly from `box_of` (text normalisation,
+  a library helper (R8-5), records call arguments whole (R8-7), gives a toolkit-declared job no CI store, so `storelib`'s store tests skip there (R8-8), and its role comparison differs slightly from `box_of` (text normalisation,
   flags, R8-9); `toolkit_returns` cannot see a tool its package failed to import (`toolkit_manifests` refuses it);
   the parser is quadratic on thousands of broken `{{` on one line (F3); a toolkit figure caption holding ⟦ would block
   filing (r1); a failure text (`safe_str(exc)`) reaching a parent is not escaped (r2); a `self:` citation reaches

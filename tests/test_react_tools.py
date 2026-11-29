@@ -639,7 +639,9 @@ def test_a_finished_link_advances_the_chain_on_its_own_result():
             opened.append(len(opened) + 1)
             return "Coding session 2 of 2 is open on 'next_tool'."
 
-        cycle = LeadCycle(authoring_enabled=True)
+        from auto_research.units.pipeline import Chain
+
+        cycle = Chain(lead=None)
         cycle.advance_chain = _advance
         sess = _FakeSession(gate=_gate(True), review=review, submit_cap=1)
         if expect == "CI BUDGET SPENT":

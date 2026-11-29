@@ -42,7 +42,7 @@ from tests.invariants.drivers import open_run
 @pytest.mark.parametrize("module", [
     "auto_research.units", "auto_research.units.unit", "auto_research.agents.roles",
     "auto_research.guard.report", "auto_research.graph.runtime", "auto_research.units.wiring",
-    "auto_research.units.runtimes",
+    "auto_research.units.runtimes", "auto_research.units.pipeline",
 ])
 def test_each_module_of_the_import_cycle_imports_cold(module):
     done = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True)
@@ -124,6 +124,8 @@ def test_the_units_guard_and_harness_never_import_the_pipeline():
 
     root = Path(auto_research.__file__).parent
     breaches: list[str] = []
+    # The coding pipeline (kind B, row K4) is the unit's: its module is held to the same boundary.
+    assert (root / "units" / "pipeline.py").is_file()
     for package in _UNIT_PACKAGES:
         files = sorted((root / package).rglob("*.py"))
         assert files, f"no modules found under {package}/"
@@ -137,7 +139,8 @@ def test_the_units_guard_and_harness_never_import_the_pipeline():
 def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
     """Decoupled at run time, not only in the source: a fresh process that imports the unit's
     packages (``units.wiring``, ``guard``, ``harness``) and wires a reviewer through ``wire_unit``
-    (its definition, driver, opener and read-only tools) holds neither ``auto_research.graph`` nor
+    (its definition, driver, opener and read-only tools), and a lead with its coding pipeline
+    (``units.pipeline``, row K4), holds neither ``auto_research.graph`` nor
     ``auto_research.consensus`` in ``sys.modules``."""
     import os
 
@@ -154,6 +157,11 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
         "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
         "assert reviewer.tools is not None and reviewer.opener is not None\n"
         "reviewer.opener.close()\n"
+        "from auto_research.agents.roles import AnalystLeadAgent\n"
+        "lead = AnalystLeadAgent(model=NoCallModel())\n"
+        "asyncio.run(wire_unit(lead, 'analyst_lead', run))\n"
+        "assert lead.pipeline is not None and lead.pipeline.extra_tools(True)\n"
+        "lead.opener.close()\n"
         "print(sorted(m for m in sys.modules if m.split('.')[:2] in (['auto_research', 'graph'],"
         " ['auto_research', 'consensus'])))\n"
     )

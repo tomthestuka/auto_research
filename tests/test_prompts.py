@@ -5,9 +5,49 @@ import pytest
 from auto_research.agents import FORBIDDEN_RUNTIME_REFERENCES, PROMPT_FILENAMES, load_prompt
 
 
+def _as_loaded(role: str) -> str:
+    """A role's prompt as its unit reads it: a unit whose definition grants the coding pipeline
+    reads ``coding_pipeline.md`` after its own file (row K4); every other prompt as it loads."""
+    from auto_research.agents.prompts import UNIT_ROLES
+    from auto_research.units.definitions import definition_of
+
+    granted = role in UNIT_ROLES and definition_of(role).coding_pipeline is not None
+    return load_prompt(role, pipeline=granted)  # type: ignore[arg-type]
+
+
+def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tmp_path: Path) -> None:
+    """Row K4: ``coding_pipeline.md`` follows the role's file for a unit granted the pipeline, and
+    only for a unit role; the lead's own file no longer carries it, the lead's whole prompt does."""
+    from auto_research.agents.prompts import UNIT_ROLES
+
+    (tmp_path / "conventions.md").write_text("Team conventions.", encoding="utf-8")
+    (tmp_path / "coding_pipeline.md").write_text("Pipeline guidance.", encoding="utf-8")
+    for role in PROMPT_FILENAMES:
+        (tmp_path / PROMPT_FILENAMES[role]).write_text(f"The {role} job.", encoding="utf-8")
+    for role in PROMPT_FILENAMES:
+        expected = (f"Team conventions.\n\nThe {role} job.\n\nPipeline guidance." if role in UNIT_ROLES
+                    else f"The {role} job.")
+        assert load_prompt(role, root=tmp_path, pipeline=True) == expected  # type: ignore[arg-type]
+    assert "**`author_chain` is a brief, not a decision.**" not in load_prompt("analyst_lead")
+    assert "## Planning the chain" not in load_prompt("analyst_lead")
+    lead = _as_loaded("analyst_lead")
+    assert lead.endswith(load_prompt("analyst_lead", pipeline=True)[len(load_prompt("analyst_lead")):])
+    assert "**`author_chain` is a brief, not a decision.**" in lead and "## Driving the coder" in lead
+
+
+def test_the_lead_unit_reads_the_pipeline_guidance_and_a_worker_does_not() -> None:
+    """The unit's own prompt (``Unit._default_prompt``) follows its definition's grant."""
+    from tests.seats import NoCallModel
+
+    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
+
+    assert AnalystLeadAgent(model=NoCallModel()).prompt == load_prompt("analyst_lead", pipeline=True)
+    assert AnalystWorkerAgent(model=NoCallModel()).prompt == load_prompt("analyst_worker")
+
+
 @pytest.mark.parametrize("role", PROMPT_FILENAMES)
 def test_runtime_prompt_loads(role: str) -> None:
-    content = load_prompt(role)  # type: ignore[arg-type]
+    content = _as_loaded(role)  # type: ignore[arg-type]
 
     assert content
     # Every runtime prompt must state, up front, what the role is responsible for. Two accepted
@@ -30,7 +70,7 @@ def test_a_long_runtime_prompt_is_sectioned_and_line_bounded(role: str) -> None:
     chain-planning procedure and the disposition decision — and two live runs violated the rule.
     Modern attention does not rescue a wall of text; sectioning is what makes a rule findable.
     """
-    content = load_prompt(role)  # type: ignore[arg-type]
+    content = _as_loaded(role)  # type: ignore[arg-type]
 
     # The LINE BOUND is the load-bearing half, and it is the one the evidence supports: the
     # measured failure was a rule buried mid-paragraph in a 2,144-character line, not a prompt
@@ -49,7 +89,7 @@ def test_a_long_runtime_prompt_is_sectioned_and_line_bounded(role: str) -> None:
 
 @pytest.mark.parametrize("role", PROMPT_FILENAMES)
 def test_runtime_prompt_has_no_governance_references(role: str) -> None:
-    content = load_prompt(role)  # type: ignore[arg-type]
+    content = _as_loaded(role)  # type: ignore[arg-type]
 
     for forbidden in FORBIDDEN_RUNTIME_REFERENCES:
         assert forbidden not in content
@@ -97,7 +137,7 @@ _CONDITIONAL_MARKERS = ("is among", "is not among", "unattended", "when it is ab
 
 @pytest.mark.parametrize("role", PROMPT_FILENAMES)
 def test_a_prompt_naming_a_human_only_tool_says_it_may_be_absent(role: str) -> None:
-    content = load_prompt(role)  # type: ignore[arg-type]
+    content = _as_loaded(role)  # type: ignore[arg-type]
     if not any(tool in content for tool in _CONDITIONAL_TOOLS):
         pytest.skip(f"{role} names no human-only tool")
     assert any(marker in content for marker in _CONDITIONAL_MARKERS), (
@@ -111,7 +151,7 @@ def test_every_role_that_can_ask_a_human_is_covered_by_the_check() -> None:
     actually reach it rather than silently skipping."""
     named = {
         role for role in PROMPT_FILENAMES
-        if any(tool in load_prompt(role) for tool in _CONDITIONAL_TOOLS)  # type: ignore[arg-type]
+        if any(tool in _as_loaded(role) for tool in _CONDITIONAL_TOOLS)  # type: ignore[arg-type]
     }
     assert named == {"analyst_worker", "analyst_lead", "reviewer", "coder"}, (
         f"the set of prompts naming a human-only tool changed: {sorted(named)}"
@@ -165,7 +205,7 @@ _REMOVED_OUTPUT_RULES = ("absolute** path in `stdout`", "absolute path in stdout
 
 @pytest.mark.parametrize("role", PROMPT_FILENAMES)
 def test_no_prompt_teaches_the_removed_output_rules(role: str) -> None:
-    content = " ".join(load_prompt(role).lower().split())  # type: ignore[arg-type]  # a rule may wrap
+    content = " ".join(_as_loaded(role).lower().split())  # type: ignore[arg-type]  # a rule may wrap
     for rule in _REMOVED_OUTPUT_RULES:
         assert rule.lower() not in content, f"{role}: still teaches {rule!r}"
 
@@ -180,7 +220,7 @@ def test_the_coder_is_taught_the_three_output_classes() -> None:
     from auto_research.store import ci
     from auto_research.store.reconcile import RECIPE_FILE
 
-    coder = " ".join(load_prompt("coder").split())  # a phrase may wrap across lines
+    coder = " ".join(_as_loaded("coder").split())  # a phrase may wrap across lines
     for taught in (*(f'`"{kind}"`' for kind in ARG_KINDS), f'`"{OUTPUT_SHAPE_KEY}"`',
                    *(f'`"{shape}"`' for shape in OUTPUT_SHAPES),
                    '`"default"`', '"products": [{', *(f'"{key}": "<' for key in PRODUCT_KEYS),
@@ -200,7 +240,7 @@ def test_the_coder_is_taught_the_three_output_classes() -> None:
 
 @pytest.mark.parametrize("role", ["analyst_worker", "analyst_lead", "analyst_colead"])
 def test_the_roles_around_the_coder_read_the_same_classes(role: str) -> None:
-    content = " ".join(load_prompt(role).split())  # type: ignore[arg-type]
+    content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
     if role != "analyst_worker":  # the Q1 rule, as the lead briefs and the co-lead reviews it
         assert "depends on a `parameter`-kind argument" in content and "recommended settings only" in content, role
         # A store product (step 0b) and synthetic data as a product the tests store in the CI
@@ -218,7 +258,7 @@ def test_the_roles_around_the_coder_read_the_same_classes(role: str) -> None:
 def test_the_colead_rejects_an_artifact_stored_as_a_store_product() -> None:
     """The store holds generic data; the catalog's current product is every later analysis's
     default, so a run's choice stored there is a reject (step 0b, the Q1 rule carried over)."""
-    colead = " ".join(load_prompt("analyst_colead").split())
+    colead = " ".join(_as_loaded("analyst_colead").split())
     assert "stores a science artifact as a store product" in colead and "reject it" in colead
     assert "calls no other manifest tool" in colead and "`algorithm_version`" in colead
 
@@ -232,8 +272,8 @@ def test_every_unit_reads_the_data_store_conventions() -> None:
 
     record = "`{" + ", ".join(f'"{key}"' for key in RECORD_KEYS) + "}`"
     for role in UNIT_ROLES:
-        content = " ".join(load_prompt(role).split())  # type: ignore[arg-type]
-        assert "## Working with the data store" in load_prompt(role), role  # type: ignore[arg-type]
+        content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
+        assert "## Working with the data store" in _as_loaded(role), role  # type: ignore[arg-type]
         for taught in (record, "Every read is pinned to one version", "name built from its recipe",
                        "A repeated recipe returns the stored product", "new product beside the old one",
                        "When the store refuses a write, read the refusal", "a peer is making the same product",
@@ -256,9 +296,9 @@ def test_the_prompts_name_catalog_query_only_where_production_declares_it(tmp_pa
         return {tool["name"] for tool in provider.tool_definitions()}
 
     assert CATALOG_QUERY_TOOL in declared("analyst_lead")
-    assert f"`{CATALOG_QUERY_TOOL}`" in load_prompt("analyst_lead")
+    assert f"`{CATALOG_QUERY_TOOL}`" in _as_loaded("analyst_lead")
     assert CATALOG_QUERY_TOOL not in declared("reviewer")
-    assert CATALOG_QUERY_TOOL not in load_prompt("reviewer")
+    assert CATALOG_QUERY_TOOL not in _as_loaded("reviewer")
 
 
 #: The obs-db store that step 0b retired (S3, S5, S8, S9): its catalog file and writer, the
@@ -272,7 +312,7 @@ _RETIRED_STORE = (r"data_catalog", r"obs[-_ ]?db", r"catalog\.json", r"synth\d",
 def test_no_prompt_teaches_the_retired_store(role: str) -> None:
     import re
 
-    content = " ".join(load_prompt(role).split())  # type: ignore[arg-type]
+    content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
     for pattern in _RETIRED_STORE:
         assert not re.search(pattern, content, re.IGNORECASE), f"{role}: still teaches {pattern!r}"
 
@@ -306,7 +346,7 @@ def test_a_prompt_names_no_toolkit_package_and_no_data_source(role: str) -> None
         from tests.fixtures import toolkit as fixture
 
         names.update({fixture.TOOLKIT_NAME, fixture.PKG_NAME, fixture.OTHER_PKG})
-    content = load_prompt(role)  # type: ignore[arg-type]
+    content = _as_loaded(role)  # type: ignore[arg-type]
     for name in sorted(names):
         assert not re.search(rf"\b{re.escape(name)}\b", content), f"{role} names the toolkit's {name!r}"
     for word in _DOMAIN_NAMES:
@@ -316,7 +356,7 @@ def test_a_prompt_names_no_toolkit_package_and_no_data_source(role: str) -> None
 
 @pytest.mark.parametrize("role", ["reviewer", "analyst_worker", "analyst_lead", "coder"])
 def test_the_roles_that_plan_or_build_data_work_are_pointed_to_the_toolkit_readmes(role: str) -> None:
-    content = " ".join(load_prompt(role).split())  # type: ignore[arg-type]
+    content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
     assert "toolkit's `README.md` files" in content, role
 
 
@@ -346,7 +386,7 @@ def model_text_problems(text: str) -> list[str]:
 
 @pytest.mark.parametrize("role", PROMPT_FILENAMES)
 def test_a_prompt_states_positive_actions_and_names_the_ci_pipeline(role: str) -> None:
-    assert model_text_problems(load_prompt(role)) == [], role  # type: ignore[arg-type]
+    assert model_text_problems(_as_loaded(role)) == [], role  # type: ignore[arg-type]
 
 
 def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pipeline(tmp_path) -> None:
@@ -356,8 +396,9 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
     import json
 
     from auto_research.agents import react
-    from auto_research.agents.react import LeadCycle, ReadOnlyToolProvider
+    from auto_research.agents.react import ReadOnlyToolProvider
     from auto_research.agents.roles import _cycle_instruction
+    from tests.chain_stub import holder_source
 
     surfaces: dict[str, str] = {}
     for name in dir(react):
@@ -367,10 +408,9 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
             except TypeError:
                 continue
     for label, provider in (("reviewer", ReadOnlyToolProvider(roots=[tmp_path])),
-                            ("lead", ReadOnlyToolProvider(roots=[tmp_path], include_text_search=False,
-                                                          cycle=LeadCycle(authoring_enabled=True)))):
+                            ("lead", holder_source([tmp_path])[0])):
         surfaces[label] = json.dumps(provider.tool_definitions(), ensure_ascii=False)
-    surfaces["lead instruction"] = _cycle_instruction(LeadCycle(authoring_enabled=True), {}, 1)
+    surfaces["lead instruction"] = _cycle_instruction(True, {}, 1)
     # Every brief's layout and purpose, as the report tools' target argument carries them (§9.8).
     surfaces["briefs"] = json.dumps(react.edit_report_tool_def(briefs=tuple(react.BRIEF_TYPES), specs=True),
                                     ensure_ascii=False)
@@ -385,7 +425,7 @@ def test_the_coder_is_taught_the_ci_pipeline_and_the_test_classes() -> None:
     from auto_research.sandbox.gate import JOBS
     from auto_research.toolkit_contract import data_variable
 
-    coder = " ".join(load_prompt("coder").split())
+    coder = " ".join(_as_loaded("coder").split())
     for job in JOBS:
         assert f"`{job}`" in coder, f"coder.md does not name the CI job {job!r}"
     for taught in ("CI pipeline", "`slow`", "`live`", '`data("<name>")`', data_variable("<name>"),
@@ -402,7 +442,7 @@ def test_the_coder_is_taught_to_declare_the_roles_of_what_a_tool_returns() -> No
     from auto_research.provenance.inputs import ECHO, TEXT_OUTPUTS, TEXT_ROLES, VALUE_ROLES
     from auto_research.schemas.artifacts import NAVIGATION
 
-    coder = " ".join(load_prompt("coder").split())
+    coder = " ".join(_as_loaded("coder").split())
     for taught in ('`"returns"`', *(f'`"{r}"`' for r in (*VALUE_ROLES, *TEXT_ROLES, *TEXT_OUTPUTS)),
                    f'`{{"role": "{ECHO}", "of": "<argument>"}}`', f'`"returns": "{NAVIGATION}"`',
                    "declared an echo of it", "on at least two inputs that differ"):

@@ -290,16 +290,8 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     ])
     lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
     lead.agent_key = "analyst_lead"
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1)
     specs = [ToolSpec.model_validate({**GOOD_LINK, "proposed_tool_name": f"tool_{i}"})
              for i in range(links)]
-    # Filed as the lead files it (C3): one brief report per link, queued in order.
-    from auto_research.agents.react import execute_author_chain
-
-    asyncio.run(execute_author_chain(cycle, {
-        "first_link": specs[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
-    }))
     messages = [ModelMessage(role="system", content="lead"), ModelMessage(role="user", content="t")]
 
     from auto_research.agents.react import ReadOnlyToolProvider
@@ -321,11 +313,15 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     provider = _Provider(roots=[tmp_path], include_text_search=False, include_open_paper=False,
                          turn_end_validator=lambda: [])
     driver = _ChainDriver(
-        lead=lead, provider=provider, cycle=cycle,
-        outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=messages,
-        toolkit_root=None, worktree_base=None, direct_branch=None, colead=None,
-        human_handler=None, coder=None, allow_correlated_review=False,
+        lead=lead, provider=provider, outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=messages,
     )
+    # Filed as the lead files it (C3): one brief report per link, queued in order.
+    from auto_research.agents.react import execute_author_chain
+
+    asyncio.run(execute_author_chain(driver, {
+        "first_link": specs[0].model_dump(mode="json"),
+        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
+    }))
     # As `run_cycle` wires it: the driver edits the turn whose id the loop records.
     driver.turn_id = turn_id = history.new_turn_id("analyst_lead")
 

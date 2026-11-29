@@ -678,15 +678,9 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
     from auto_research.agents.roles import _ChainDriver
     from auto_research.schemas import AuthoringDecision
 
-    specs = [_toolspec("link_one"), _toolspec("link_two")]
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1)
-    # Filed as the lead files it (C3): one brief report per link, queued in order.
-    from auto_research.agents.react import execute_author_chain
+    from auto_research.units.pipeline import Group
 
-    asyncio.run(execute_author_chain(cycle, {
-        "first_link": specs[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
-    }))
+    specs = [_toolspec("link_one"), _toolspec("link_two")]
     outcome = LeadCycleOutcome(filed=None, author_budget=4)
 
     opened: list[str] = []
@@ -698,24 +692,28 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
         async def _record(self, *a, **k):
             return None
 
-    driver = _ChainDriver(
-        lead=_Lead(), provider=SimpleNamespace(authoring_session=None), cycle=cycle,
-        outcome=outcome, messages=[], toolkit_root=None, worktree_base=None,
-        direct_branch=None, colead=None, human_handler=None, coder=None,
-        allow_correlated_review=False,
-    )
+    driver = _ChainDriver(lead=_Lead(), provider=SimpleNamespace(), outcome=outcome, messages=[])
+    cycle = driver
+    # Filed as the lead files it (C3): one brief report per link, queued in order.
+    from auto_research.agents.react import execute_author_chain
+
+    asyncio.run(execute_author_chain(driver, {
+        "first_link": specs[0].model_dump(mode="json"),
+        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
+    }))
 
     async def _open(spec, brief=None):
         opened.append(spec.proposed_tool_name)
-        driver.session = SimpleNamespace(proposed=spec.proposed_tool_name)
-        driver.spec = spec
-        cycle.session_open = True
+        name = f"lead/{spec.proposed_tool_name}"
+        driver.groups[name] = Group(name=name, number=len(opened),
+                                    session=SimpleNamespace(proposed=spec.proposed_tool_name), spec=spec)
 
     async def _close():
-        if driver.session is None:
+        group = driver.group
+        if group is None:
             return
-        spec, driver.session, driver.spec = driver.spec, None, None
-        cycle.session_open = False
+        del driver.groups[group.name]
+        spec = group.spec
         outcome.authored.append(
             MergeFlowResult(tool_spec_id=spec.id, status="failed", reason="co-lead rejected")
         )

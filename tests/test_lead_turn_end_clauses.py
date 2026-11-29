@@ -36,7 +36,7 @@ from tests.fixtures.toolkit import RECORDED_COMMIT
 #: The lead's own clauses (``lead_turn_problems`` and ``report_provenance_problems``), in source order.
 LEAD_CLAUSES = (
     "no_report", "reserved_delimiter", "missing_probe", "missing_rationale", "cap_spent", "empty_summary", "no_findings",
-    "session_open", "figure_missing",
+    "figure_missing",
 )
 #: Each helper ``lead_turn_problems`` extends its problems with, and the clauses it adds:
 #: ``report_provenance_problems`` is counted with the lead's own source (its figure clause) and
@@ -172,8 +172,6 @@ def _triggers(world) -> dict[str, tuple[AnalystReport | None, dict, str]]:
                       "No debate rounds remain"),
         "empty_summary": (AnalystReport(summary="  ", findings=["the fit converged"]), {}, EMPTY_SUMMARY),
         "no_findings": (AnalystReport(summary="all done", status="succeeded"), {}, "lists no findings"),
-        "session_open": (AnalystReport(summary="s", findings=["f"]), {"session_open": True},
-                         "coding session is still open"),
         "figure_missing": (AnalystReport(summary="s", findings=["f"], figures=[gone]), {}, "not a file"),
         "unresolved": (_finding("PD {{analyst_worker_7:r4}}."), {}, "not a receipt of this run"),
         "flagged_reference": (_finding(f"PD {{{{{h['failed_value']}#/pd_pct}}}} %."), {}, "cannot support a claim"),
@@ -215,8 +213,7 @@ def test_every_refusable_clause_has_a_trigger(world):
 @pytest.mark.parametrize("clause", [*LEAD_CLAUSES, "brief_handle", *LINEAGE_CLAUSES, *BINDING_CLAUSES])
 def test_turn_end_refuses_the_clause_naming_its_problem(world, clause):
     report, state, needle = _triggers(world)[clause]
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=state.get("rounds_left", 2))
-    cycle.session_open = state.get("session_open", False)
+    cycle = LeadCycle(rounds_left=state.get("rounds_left", 2))
     problems = _chain(cycle, _workspace(world, report, state.get("probe")))
     assert any(needle in p for p in problems), f"{clause}: {needle!r} not in {problems}"
 
@@ -232,5 +229,5 @@ def test_each_report_shape_the_lead_files_is_accepted(world):
         (AnalystReport(summary="nothing could be measured", findings=["what blocked it"], status="failed"), None),
     ]
     for report, probe in accepted:
-        assert _chain(LeadCycle(authoring_enabled=True, rounds_left=2),
+        assert _chain(LeadCycle(rounds_left=2),
                       _workspace(world, report, probe)) == [], report

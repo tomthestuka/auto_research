@@ -72,7 +72,7 @@ research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-che
   the Claude Agent SDK) writes the tool, the CI pipeline (change scope, environments,
   no-fabrication scan, structure, minting checks including the tool's declared return roles, the
   change's tests twice with its returns judged against those roles, earlier fast tests and the
-  toolkit's root-level checks) and
+  CI jobs the toolkit declares in its own `ci.yaml`) and
   a co-lead from another vendor judge it, and a commit reloads the workers' tools.
 - **Channel.** Every seat can `message` any other seat or the human; texts never block, never mint a
   receipt, and resume a seat that already filed.

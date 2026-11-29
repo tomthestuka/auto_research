@@ -25,7 +25,8 @@ builds), `no_fabrication` (the mechanical scan), `structural` (a test and a mani
 `minting` (argument kinds, figure shape, and the return and output-class checks on what the tests
 call), `tests` (the change's own tests, twice, every one run and passed with the same outcomes,
 each data test on its named data set) and `regression` (the toolkit's earlier tests of the fast
-class, its earlier data tests included, each one passing or failing the change). The
+class, its earlier data tests included, each one passing or failing the change), then each job the
+toolkit declares in its `ci.yaml` as `toolkit.<name>` (its checks outside the tool packages). The
 pipeline has no network, so it runs no test marked `live`: it lists the change's live tests under
 `live_tests_not_run`. Read each listed test and judge it as you judge the rest of the suite: what
 it checks, and whether it would pass against the real service.

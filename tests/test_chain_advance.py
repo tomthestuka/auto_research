@@ -459,12 +459,9 @@ def test_a_rebuttal_to_a_coder_with_no_blocking_wait_is_answered():
     rebuttal while it works is answered, as a submit is, instead of raising."""
     import types
 
-    from auto_research.agents.react import LeadCycle
-
     legacy = types.SimpleNamespace(drive_status="working", last_gate=object(),
                                    last_review=object(), debates_used=0, debate_cap=5)
-    provider = ReadOnlyToolProvider(roots=[], cycle=LeadCycle(authoring_enabled=True),
-                                    authoring_session=legacy)
+    provider = ReadOnlyToolProvider(roots=[], authoring_session=legacy)
     out = asyncio.run(provider.execute("respond_to_review", {"message": "it is handled"}))
     assert out.is_error and "still working" in out.text
     assert legacy.debates_used == 0, "answering is not a debate turn"

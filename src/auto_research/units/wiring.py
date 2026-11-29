@@ -600,18 +600,18 @@ def run_on_seat(unit: Any, seat: Any) -> None:
     definition set on it, and, when the file names another model role or prompt than the definition
     the unit was built on, that role's first member (§6) and that prompt file; its prompt is rebuilt
     too when its runtime or the tools its runtime note names change (another member's ``harness:``,
-    other tool sets)."""
+    other tool sets, a coding pipeline granted or withdrawn: its guidance, row K4)."""
     from auto_research.models import resolve
     from auto_research.units.runtime import runtime_name
 
     built = unit.definition
-    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution)
+    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.coding_pipeline)
     unit.seat, unit.definition = seat, seat.definition
     if seat.definition.model != built.model:
         unit.model = resolve(seat.definition.model).handles[0]
     # The prompt follows its file, and its runtime note the runtime and the tools the unit holds.
     if (seat.definition.prompt, runtime_name(unit), seat.definition.tool_sets,
-            seat.definition.execution) != before:
+            seat.definition.execution, seat.definition.coding_pipeline) != before:
         unit.prompt = unit._default_prompt()
 
 
@@ -851,7 +851,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     6. without ``execution``, with a read-only set: its read-only tools (:func:`readonly_tools_for`,
        its catalog logins with ``catalog``), minting into the run's store under its source;
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`);
-    8. on the quick channel (:func:`join_channel`) when the run has one.
+    8. on the quick channel (:func:`join_channel`) when the run has one;
+    9. with ``coding_pipeline``: its coding pipeline (``units.pipeline.Pipeline``, kind B, row K4),
+       whose tools, ``coder`` address and exit rule its turns hold; ``None`` without the grant.
 
     Opening the instance on the ledger (``unit.spawn``) is the caller's, once it is wired. A
     duck-typed fake that is no unit gets its identity and the channel only."""
@@ -866,6 +868,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     _identify(unit, instance, run)
     create_run_workspace(run.run_id, [instance])
     definition = unit.definition
+    from auto_research.units.pipeline import Pipeline
+
+    unit.pipeline = Pipeline(unit) if definition.coding_pipeline else None
     held = None
     if definition.reach.stores and run.stores:
         if run.keys is not None:  # raises when the run binds stores without the one the definition names

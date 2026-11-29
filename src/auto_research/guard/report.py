@@ -312,8 +312,12 @@ def _place(defs: list[dict], surface: ReportSurface) -> tuple[int, int]:
 
 
 def _extra_names(provider: Any) -> frozenset[str]:
+    """The provider's extra tools the report tools precede: all but the coding pipeline's, which a
+    read-only source declares before them (row K4)."""
+    from auto_research.agents.react import CODING_PIPELINE_NAMES
+
     return frozenset(definition.get("name")
-                     for definition, _ in getattr(provider, "extra_tools", ()) or ())
+                     for definition, _ in getattr(provider, "extra_tools", ()) or ()) - CODING_PIPELINE_NAMES
 
 
 def _workspace_definitions(workspace: ReportWorkspace, specs: bool = False) -> Callable[[], tuple[dict, dict]]:
@@ -392,8 +396,9 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
             return [*found, *await _open_brief_problems(workspace)]
     if workspace is None and validator is None:
         return None
-    cycle = getattr(provider, "cycle", None)
-    specs = cycle is not None and cycle.authoring_enabled
+    # A holder's tool briefs are reports of its turn while its coding pipeline is declared (row K4).
+    pipeline = getattr(provider, "pipeline", None)
+    specs = pipeline is not None and pipeline.declared()
     return ReportSurface(
         definitions=_workspace_definitions(workspace, specs) if workspace is not None else None,
         edit=_workspace_edit(workspace) if workspace is not None else None,
@@ -618,7 +623,7 @@ def _reports_now(provider: Any) -> list[tuple[str, Path, bytes, dict[str, Any] |
     base = workspace.report_path.with_suffix("")
     found = [] if workspace.written_report is None else [
         (RESULT_REPORT, base, workspace.written_report.model_dump_json().encode(), None)]
-    queue = list(getattr(getattr(provider, "cycle", None), "queue", None) or ())
+    queue = list(getattr(getattr(getattr(provider, "pipeline", None), "chain", None), "queue", None) or ())
     for brief_id, brief in workspace.briefs.items():
         found.append((brief_id, base.with_name(f"{base.name}_brief_{brief_id}"),
                       brief.value.model_dump_json().encode(), _brief_state(brief, queue)))
@@ -802,7 +807,7 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
 
     workspace = report_holder(provider)
     librarian = isinstance(provider, LibrarianToolProvider) and workspace is None
-    cycle = getattr(provider, "cycle", None)
+    chain = getattr(getattr(provider, "pipeline", None), "chain", None)  # the holder's chain (row K4)
     restored: list[str] = []
     queued: list[str] = []
     for target, saved in reports.versions.items():
@@ -821,7 +826,7 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
             brief = BriefReport(id=target, value=brief_type(target).model.model_validate(fields),
                                 locked_by=state.get("locked_by"), receipt=state.get("receipt"),
                                 stranded=bool(state.get("stranded")))
-            for briefs in {id(b): b for b in (workspace.briefs, getattr(cycle, "briefs", None))
+            for briefs in {id(b): b for b in (workspace.briefs, getattr(chain, "briefs", None))
                            if b is not None}.values():
                 briefs[target] = brief
             if state.get("queued"):
@@ -835,8 +840,8 @@ def restore_reports(provider: Any, reports: TurnReports, turn: TurnState | None 
         if turn is not None:  # the key ``save_versions`` compares
             turn.versions[target] = json.dumps([saved.sha256, saved.state], sort_keys=True)
         restored.append(target)
-    if cycle is not None and queued:
-        cycle.queue[:] = queued
+    if chain is not None and queued:
+        chain.queue[:] = queued
     if reports.filed:
         if librarian:
             provider._lock()

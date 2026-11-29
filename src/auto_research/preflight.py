@@ -191,6 +191,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.sandbox.coder import (
         check_coder_harness_available,
         check_coder_harness_supported,
+        check_pipeline_conformance,
     )
     from auto_research.sandbox.jail import (
         check_os_jail_available,
@@ -211,6 +212,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     from auto_research.store.reconcile import check_store_integrity
     from auto_research.store.ci import check_ci_leftovers
     from auto_research.toolkit_contract import (
+        check_toolkit_ci,
         check_toolkit_contract,
         check_toolkit_grants,
         check_toolkit_stores,
@@ -240,12 +242,17 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     # author's own CLI. The first jailed sweep passed the probe and lost every trial to an unbound
     # harness binary (2026-08-20).
     preflight.register("os_jail_harness", check_os_jail_harness)
+    # Every coding pipeline a coder member selects conforms to the contract: endpoints and their
+    # signatures, declared services the host offers, a legal pairing, and a clean probe in its jail.
+    preflight.register("pipeline_conformance", check_pipeline_conformance)
     # A unit reading papers on claude-agent-sdk pages them with the host's pdftoppm, in its jail.
     preflight.register("pdf_pager", check_pdf_pager)
     preflight.register("toolkit_contract", check_toolkit_contract)
     preflight.register("toolkit_test_data", check_toolkit_test_data)
     preflight.register("toolkit_git_identity", check_toolkits_git_identity)
     preflight.register("toolkit_branch_clean", check_toolkits_clean)
+    # Each toolkit's own CI jobs (its ci.yaml): outside the coder's change scope, every root check covered.
+    preflight.register("toolkit_ci", check_toolkit_ci)
     # Every toolkit tool declares the role of each value it returns (value boxes).
     preflight.register("toolkit_returns", check_toolkit_returns)
     preflight.register("toolkit_manifests", check_toolkit_manifests)

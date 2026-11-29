@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
@@ -386,6 +388,10 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     _tk = tmp_path / "toolkit"
     (_tk / "envs" / "analysis").mkdir(parents=True)
     (_tk / "envs" / "analysis" / "env.yaml").write_text("purpose: tests\nbase: host\n", encoding="utf-8")
+    # A checkout with its own CI declaration (step 6 K3), read from its HEAD when the launch binds it.
+    (_tk / "ci.yaml").write_text("jobs: []\n", encoding="utf-8")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "tk"]):
+        subprocess.run(["git", *args], cwd=str(_tk), check=True, capture_output=True)
     _hermetic_orch = {
         "toolkits": [{"name": "research_toolkit", "root": str(_tk), "template_package": "xspec_utils",
                       "authoring_branch": "ai", "default_env": "analysis"}],
@@ -470,6 +476,9 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     assert start.data["ledger_format"] == LEDGER_FORMAT == 3
     # Each report class's jobs, bound at the launch, are recorded for a resume to bind (row RC0).
     assert start.data["report_jobs"] == repo_report_jobs()
+    # The toolkit's own CI declaration, as the launch bound it from its HEAD (step 6 K3).
+    assert start.data["toolkit_ci"] == {"research_toolkit": {
+        "sha256": hashlib.sha256(b"jobs: []\n").hexdigest(), "jobs": []}}
     errors = [e.summary for e in run.monitor.events if e.event == "env.fingerprint.error"]
     assert ReceiptStore.for_run(run_dir(start.data["run_id"])).default_env, errors
     assert "env.fingerprint.error" not in events

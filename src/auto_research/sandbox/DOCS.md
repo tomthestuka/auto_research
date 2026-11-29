@@ -18,7 +18,7 @@ lives in `merge_flow.py` (the authoring session, the author harness's rework loo
 one atomic commit), `gate.py` / `returns.py` (the CI pipeline, the former deterministic gate) and
 `review.py` (the provider-decorrelated co-lead review). On gate-pass ∧ review-pass, `approve_edit`
 lands one commit on the toolkit's authoring branch; the runtime never merges to master
-(CLAUDE.md §8 and §9.7 kind B; `CLAUDE_p2.md` §9 for the pipeline as built).
+(CLAUDE.md §8 and §9.7 kind B; the pipeline as built: "The coding pipeline as built" below, moved from `CLAUDE_p2.md` §9).
 
 ## Architecture
 
@@ -773,11 +773,12 @@ drives the bounded rework loop:
   typed `HumanInputRequired` carrying `UNATTENDED_GUIDANCE`), so the lead is never the sole oracle.
   Beside it `run_ci` (below) and, with candidate environments, the three environment tools.
 - **The coder's CI run** (`run_ci`, step 3 row L1f, handoff [F33] [H13]): the escalation tool runs
-  the CI pipeline's `tests` and `regression` jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
+  the CI pipeline's `tests` and `regression` jobs and the toolkit's declared jobs (`AuthoringSession.run_ci` → `gate.run_tests_job`,
   the code `run_gate` runs for them: `_default_runner`, `_judged_tests`) on the bound brief's current
   version, over the working tree as it stands: the change's tests twice in the environment the
-  package names, the data sets and the throwaway CI store, no network, then the earlier fast tests.
-  It reports every check those runs compute: the tests and regression jobs' (determinism,
+  package names, the data sets and the throwaway CI store, no network, then the earlier fast tests
+  and each declared job (`toolkit.<name>`, step 6 K3).
+  It reports every check those runs compute: the tests and regression jobs' and the declared jobs' (determinism,
   `layer_b.pytest`/`.data`/`.skipped`/`.live`/`.validation_data`, `infrastructure.*`), the return
   checks of the minting job (`layer_b.returns*`, the written-outside-a-call check among them) and an
   environment built for the runs (`layer_b.env.*`). No scan, no structural and no change-scope check
@@ -1054,25 +1055,59 @@ runtime (thread-safe client, one call at a time)       bwrap: the unit's reach, 
   and the lead's `drive_authoring` (author_bench) each read through an opener of their own over the
   working tree (and the lead's roots), closed when their loop ends.
 
-### `coder/` — the author harnesses (which process writes the code)
+### `coder/` — the coding pipelines (which process writes the code)
 
 The `coder` role in `config/models.yaml` names both a model and the **harness** that drives it, so
 a run can be authored by the Claude Agent SDK or by the Codex app-server without any change to the
-authoring flow. What the flow needs from an author is three methods; everything else about a
-harness is the backend's business.
+authoring flow. Since row K9 the two harnesses are the two instances of one **coding-pipeline
+contract** (`coder/backend.py`, design K §4.1 and §9; the user's ruling: "modularize the agentic
+pipeline, our current design becomes one of the instances; all future pipelines must respect our
+endpoint definition; reject those that do not at prelaunch"). Borrowed from the DeepSeek harness's
+plugin seam: a **definition** module the host and the providers share and that imports no
+provider; **providers** selected by a configuration row (`harness:` → `coder.harness.PIPELINES`);
+**declared needs** (an implementation lists the host services it uses, the host refuses one it does
+not offer and hands it only those); **disposal by construction** (`stop` disposes everything the
+instance started).
 
-```python
-class CoderBackend(Protocol):        # coder/backend.py
-    async def connect(self) -> None            # bring the author process up
-    async def drive(self, message: str) -> str # one turn; streams to the ledger, books its spend
-    async def steer(self, message: str) -> bool# say something mid-turn; False if none in flight
-    async def disconnect(self) -> None         # take it down (finally + interrupt cleanup)
+```
+  host (merge_flow)                         contract (coder/backend.py)           pipeline (untrusted)
+  _build_backend ── conformance_problems ─► CodingPipeline.build(launch, services) ─► ClaudeSdkBackend
+  AuthoringSession ── start · send · steer · stop · reopen ──────────────────────► | CodexBackend
+                   ◄── coder.* events, spend on the cost meter ──────────────────  | (a future one)
+  preflight pipeline_conformance ── probe(member, home): its program in its jail, --version, stopped
+  services the host offers: message (to the briefing unit) · ask_human · run_ci · env_tools
+  held by the host, never a pipeline's: acceptance (CI + co-lead) · landing (commit, receipt) · caps
 ```
 
-`merge_flow._build_backend` picks the implementation from `coder_member().harness`. Both receive
-the same brief, working tree, escalation handlers and jail (`jail.coder_policy`: the allow-list
-read-only, the working tree and the author's own settings home writable, `.git` read-only); the
-harnesses differ in how they host the rest.
+```python
+class CodingPipeline(ABC):           # coder/backend.py
+    services: ClassVar[frozenset[str]]                                   # ⊆ HOST_SERVICES
+    @classmethod
+    def build(cls, launch: PipelineLaunch, services: PipelineServices) -> CodingPipeline
+    async def start(self) -> None            # bring the program up
+    async def send(self, message: str) -> str # one turn; streams coder.* events, books its spend
+    async def steer(self, message: str) -> bool# into the turn in flight; False if none
+    async def stop(self) -> None             # dispose of everything it started (finally + interrupt)
+    async def reopen(self) -> None           # a fresh program: stop, then start (ruling 7)
+    @classmethod
+    async def probe(cls, member, home: Path) -> PipelineProbe  # jailed, no model call: name, version
+```
+
+The tree and the services bind at `build`, so `start` takes nothing: the host's first `send` is the
+seed (brief, structure context, and the restored submission's note on a reopen; `AuthoringSession.
+initial_message`). The launch check `pipeline_conformance` (`coder.harness.check_pipeline_conformance`)
+refuses, for every `coder` member, an implementation that (1) is not a `CodingPipeline` subclass with
+every endpoint implemented with the base's kind, coroutine-ness and parameters, (2) declares no
+services or one the host does not offer, (3) sits on an illegal (provider, runtime) pairing or an
+unset named key, or (4) whose probe fails, names another program, or leaves a process running.
+Behaviour beyond the probe is `tests/test_pipeline_contract.py`, parametrized over `PIPELINES`
+(scripted vendor programs; the real probes in its `slow` cells), with a deliberately non-conforming
+fixture per item (`tests/pipeline_fixtures.py`).
+
+`merge_flow._build_backend` builds the implementation `coder_member().harness` selects. Both receive
+the same working tree, services and jail (`jail.coder_policy`: the allow-list read-only, the
+working tree and the author's own settings home writable, `.git` read-only); the harnesses differ in
+how they host the rest.
 
 | wire | `claude_sdk.ClaudeSdkBackend` | `codex_sdk.CodexBackend` |
 |---|---|---|
@@ -1178,9 +1213,13 @@ The **trust boundary** (§9.4) — code, not an LLM opinion — and the toolkit'
 (Phase 3 step 0a W3, D18). `run_gate` is the one entry point; it reports **named jobs**
 (`GateReport.jobs`, `gate.JOBS`, in this order), each `pass | fail | skip(reason)` with the checks it
 ran. Every job is **required**: the orchestration holds the list (`schemas.GATE_JOBS`) and each
-job's checks (`_job_of`), and nothing a toolkit declares removes one. `passed` comes from the jobs
-alone (`schemas.merge.jobs_pass`: every job listed, none failed, the `tests` job passed), and
-`GateReport` refuses a `passed` the jobs do not give.
+job's checks (`_job_of`), and nothing a toolkit declares removes one. After them come **the toolkit's
+own jobs** (step 6 K3): each job of its `ci.yaml`, as the launch bound it
+(`toolkit_contract.declared_ci(target)`, never read from the tree under judgement), listed as
+`toolkit.<name>` with its one check of that name, each required too (`GateReport.declared` names them).
+`passed` comes from the jobs alone (`schemas.merge.jobs_pass(jobs, declared)`: every job listed, ours
+then the declared ones, none failed, the `tests` job passed), and `GateReport` refuses a `passed` the
+jobs do not give. A gate run by hand (no launch bound a declaration) runs our seven only.
 
 | Job | Checks (today's names, kept) |
 |---|---|
@@ -1190,11 +1229,12 @@ alone (`schemas.merge.jobs_pass`: every job listed, none failed, the `tests` job
 | `structural` | `structural.test_present`, `.tool_manifest_entry`, `.manifest_keys`, `.manifest_literal` |
 | `minting` | `structural.argument_kinds`, `structural.return_roles`, `provenance.figure_shape`, `layer_b.returns*` (G15; `.roles`) |
 | `tests` | `layer_b.pytest`, `determinism`, `layer_b.data`, `layer_b.skipped`, `layer_b.live`, `layer_b.export` |
-| `regression` | `layer_b.regression` (the earlier fast tests, the toolkit's root-level checks included) |
+| `regression` | `layer_b.regression` (each package's earlier fast tests) |
+| `toolkit.<name>` | `toolkit.<name>`: pytest over the declared job's test paths (outside every package and `envs/`, preflight `toolkit_ci`), its `marks`, in its `env`, once, from the judged export (whose files at those paths are the base's: outside the change scope) |
 
 A failed check fails its job, whatever else holds. Otherwise a job skips only for a reason the gate
-states: `tests`/`regression` when an earlier job failed (the reason names it); `regression` when a
-caller's runner runs only the change's tests; `environments` and `regression` when they have nothing
+states: `tests`/`regression` and every declared job when an earlier job failed (the reason names it);
+`regression` and every declared job when a caller's runner runs only the change's tests; `environments` and `regression` when they have nothing
 to run (no definition touched or named; no earlier tests). Any other job with no check fails, and the
 `tests` job fails when no test of the change ran. **Every test of the change runs and passes**: a
 skip, an XFAIL or an XPASS in the first run fails `layer_b.skipped`, naming the test and its reason
@@ -1476,6 +1516,130 @@ importing the sandbox package never pulls the agent stack. Deterministic coverag
 `tests/test_review.py` (decorrelation routing, the diff bundle over a throwaway git repo, and
 the hook mapping a fake-model verdict — no live LLM).
 
+### The coding pipeline as built (the Phase 2 spec, moved here from `CLAUDE_p2.md` §9)
+
+CLAUDE.md's header names `CLAUDE_p2.md` §9 the authoritative description of the coding pipeline as
+built until Phase 3 moves it here; row K9 moves it. What follows is that section brought to the code
+as it stands (2026-11-28); where Phase 3 changed a part, the current form is written and the change
+named. Kind B in CLAUDE.md §9.7 and design K govern what changes next.
+
+**The trust thesis and its limit (P2 §9.1).** Tools are not trusted; they are made **verifiable**:
+real data in, real product out, reproducible by a human, checked against properties that must hold,
+carrying a provenance chain. Tool-level trust is necessary but not sufficient: a correct tool can be
+called with wrong arguments, on the wrong data, in an invalid order, or have its output misread. So
+the pipeline verifies the *tool*, and the receipts carry provenance through the *composition*
+(CLAUDE.md §7).
+
+**The uniform package (P2 §9.2; now the toolkit contract, CLAUDE.md §9.5).** Every capability lives in
+a declared toolkit as a uniform package, the contract's `template_package` the shape every new one
+mirrors: `lib/` the human half (importable, runnable domain code whose high-level entry points hide
+the failure-prone decisions inside tested code, so neither a person nor a model can get them wrong:
+pushing error-prone choices out of per-call arguments and into the toolkit *is* the correctness
+strategy), `skills/__init__.py` the AI half (`TOOL_MANIFEST`, a pure-data dict read without the
+science stack, each entry pointing at a `lib/` function, with argument kinds and return roles),
+science-stack code imported only inside the unit's REPL, tests beside the package. A tool is mergeable
+by a human only when the human, importing `lib/`, reproduces the AI half's result on the same named
+input (the human's merge scope, below). Librarians use tools and never author them; whoever holds the
+grant authors (CLAUDE.md §9.7).
+
+**Actors and the flow (P2 §9.3).**
+1. A unit that lacks a capability files a `tool_request` brief to its coordinator (today a worker
+   to the lead). A brief, never a frozen contract: the science context, the expected behaviour
+   (signature, arguments, returns, as typed blocks), real validation records in the store, a
+   disposition (`extend_existing` or `new_package`, the holder's call, never the coder's: the
+   architectural choice stays with the unit reading the full `lib/` source), and proposed checks,
+   advisory and revisable; the committed tests are authoritative.
+2. The holder (today the lead) runs one loop per cycle whose **report is its decision**. Filing
+   `author_chain` (one `ToolSpec` brief per link, `spec<n>`) opens the first coding session and the
+   turn goes on; a finished link (committed, or its submissions spent) advances the chain on a tool
+   result, so a dead link is a sentence in the conversation, never the end of the turn. The declared
+   tool set never shrinks mid-conversation; the caps stay in Python (`tool_author_cap`,
+   `tool_author_submit_cap`, `tool_author_debate_cap`), so the loop chooses *what* and the harness
+   *how many times*. The holder stays beside the coder on the channel (`message(to="coder")`, queued
+   for its next turn unless delivered mid-turn; `wait_for_reply` wakes on the coder's turn end or any
+   text reaching the holder). Between links a **committed** link's coding transcript is cut at its own
+   boundary (the brief and the submit call with the real commit SHA kept); a rejected or spent link
+   stays, since the next brief is written against it. `turn_end` is refused while a session is open.
+3. The **author** is a coding pipeline (`coder/`, the contract above): the `coder` member's harness,
+   seeded with `prompts/coder.md`, the brief and a structure context from runtime-safe sources only
+   (toolkit source, `prompts/coder.md`, configuration; never a `DOCS.md` or `CLAUDE.md`). It edits the
+   toolkit on its authoring branch (direct-branch mode: the root checkout; a worktree per link after
+   design K row K2), reading the full `lib/`, building on existing code or scaffolding a package as
+   the disposition says, and runs our CI on its tree (`run_ci`, at no cost to its submissions).
+4. The **CI pipeline** (formerly the gate; `gate.run_gate`, below) judges the submission. It, not a
+   model's opinion, is the arbiter.
+5. The **co-lead**, a model whose vendor differs from the author's (`check_author_reviewer_
+   decorrelation`; the rule reads the author's actual vendor), reviews the brief, the diff bundle and
+   the CI report, never the coder's transcript: does the code match the brief, are the tests the right
+   ones and strict enough, is there a subtle bug, does anything fabricate. It files its verdict
+   through its own `turn_end` (row RC3); an approval needs `checks_adequate: true`.
+6. On CI pass and review pass, `approve_edit` lands **one commit per tool** on the authoring branch
+   and the runtime mints the `commit` receipt. A human merges to master, out of band.
+
+**The CI pipeline (P2 §9.4).** No known answer exists at the frontier, so the pipeline verifies
+without ground truth. Its required jobs are ours (`schemas.merge.GATE_JOBS`, in order): `change_scope`
+(only package files and environment definitions; the change stays as judged while the tests run),
+`environments`, `no_fabrication` (the banned vocabulary and data-fabricating code, scanned here and
+judged again by the co-lead), `structural` (a manifest entry, a test, the toolkits kept apart),
+`minting` (argument kinds, return roles, products and figure shape, the dynamic return check G15),
+`tests` (the change's own tests **twice**, their per-test outcome maps equal: a skip or xfail fails, a
+data test skipped in CI fails) and `regression` (the toolkit's earlier fast tests and its root-level
+checks). The tests are the tool's own (**Layer B**), authored with it and committed beside it; there
+is no central per-tool framework and no universal invariant list: the author picks from an open menu
+(known input → known output; differential against trusted code; metamorphic invariants; injection
+and recovery; cross-computation agreement; declared sanity bounds) and may invent check families
+nobody listed. The co-lead's most leveraged job is judging whether those checks are the right ones
+and strict enough, an easier call than judging a novel result. Replicability within tolerance is a
+science tool's own test; rigorous replicability and golden regression stay the human's at merge.
+Tests ship with the tool; an untested tool is not mergeable.
+
+**No fabrication, ever (P2 §9.5).** No data-fabricating code in a toolkit, for any purpose: any
+synthesis-writing code in a diff is an automatic reject. Synthetic data is **data, not code**:
+generated with existing tools, written to the store by a toolkit tool, its products carrying the
+`synthetic` flag, which every descendant receipt inherits, so a result computed on it describes and
+never grounds (CLAUDE.md §7). Validating a tool on synthetic data is allowed; presenting synthetic
+output as a finding is caught by construction.
+
+**Honest failure (P2 §9.6).** No result is owed. A unit classifies a failure before reacting (its own
+bug: correct and retry within the caps; environment, data or a human fault: say so, raise to the
+human, never fabricate). Every report's `status` defaults to `failed`, and a filed failure carries no
+quality penalty. A chain that commits nothing is an honest outcome of the holder's turn; its report,
+like every result, reaches the reviewer, who decides between reporting to the human and bounded
+rework. A report to the human is always published.
+
+**Raise to the human (P2 §9.7, E12).** Clarification only, never a merge gate: every graph seat and
+the coder hold `message(to, text)`; it never blocks, and the human's answer arrives later in the
+sender's inbox as a nudge, minting no receipt. The coder's `message` reaches its holder (`to="lead"`)
+or the human (`to="human"`); a run without a handler answers the coder what to do instead of
+hanging.
+
+**Human channels (P2 §9.8).** `run_research` never calls `input()`: the contract is handler injection
+(`human_handler`), connectors behind it (CLI stdin; Telegram is the channel, 2026-09-25; Slack kept,
+WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durable suspend at
+`interrupt()` is deferred (CLAUDE.md §12).
+
+**Git discipline: the runtime is master-blind (P2 §9.9).**
+- `approve_edit` is where the runtime's git lives: it asserts the CI and the review passed, then makes
+  one commit on the authoring branch, staging explicit paths (the judged manifest, which must equal
+  the one the co-lead reviewed, as must the brief's version; never `git add -A`). No model issues
+  git. **Commit ⇔ CI pass ∧ co-lead pass**; a reject is no commit and feedback to the coder.
+- The coder never issues git, and the kernel enforces it on every pipeline: `jail.coder_policy` binds
+  `.git` read-only inside every writable root, so a write fails however it is spelled while `status`,
+  `diff`, `log` and `show` work. The runtime's own git runs outside the jail.
+- At the CI pipeline's entry the runtime compares HEAD with the attempt's base ref; a coder commit that
+  slipped through is undone with `git reset --mixed <base_ref>`, keeping the work in the tree, and
+  recorded (`coder.committed`), so the only real commit stays `approve_edit`'s.
+- A terminal attempt resets whatever the tree still holds unbanked back to the attempt's **base ref**
+  (recorded per attempt, advanced by each `approve_edit`), after saving the discarded diff as a
+  `tool_author_failed_*.patch` under the run's `authoring/`. The guard is a tree query
+  (`pending_changes()`), never a "did this session commit?" latch (a session that committed one tool
+  and kept working on a rejected second left the rejected tool callable, 2026-09-08). Launch asserts a
+  clean branch.
+- The runtime has no concept of master: it never merges, never asks to merge, holds no reference to
+  the trusted branch. A human reviews the branch and merges out of band; that review is where
+  replicability and golden regression are performed. One tool, one commit, one clean revert.
+- The runtime never writes to `auto_research` (CLAUDE.md §2).
+
 ## Dependencies
 
 - External: stdlib (`asyncio`, `subprocess`, `ast`, `sys`, `json`);
@@ -1697,7 +1861,7 @@ the hook mapping a fake-model verdict — no live LLM).
   `"steered"` | `"answered"` — an idle coder gets a new turn; a working one has the message
   **queued** and run as its next turn in the same task (`coder.queued` / `coder.queued.delivered`),
   unless `mid_turn` is set or the coder has an open question, in which case it is steered into the
-  running turn (`CoderBackend.steer`); `mark_question_open()` (the coder's `message(to="lead")`,
+  running turn (`CodingPipeline.steer`); `mark_question_open()` (the coder's `message(to="lead")`,
   whose text is in the lead's inbox, E12); `wait_for_event(timeout_s)` → `"turn_ended"` |
   `"failed"` | `"steer"` (a message reached the lead's inbox, the coder's question among them) |
   `"idle"` | `"timeout"` — parks on the session's wake event (set by a finished turn, a failure or
@@ -1828,7 +1992,10 @@ the hook mapping a fake-model verdict — no live LLM).
   its call (PASSED/FAILED; the recorder loads there), listing only failures the main run did
   not. It is outside the determinism compare. With no changed tests only the regression run
   happens. An environment group holding only earlier tests whose build fails reports
-  `layer_b.env.<id>` naming those tests.
+  `layer_b.env.<id>` naming those tests. `declared=` (the toolkit's `CiJob`s whose `env` is this
+  group's, from `_run_layer_b`) runs each declared job once the same way (its `marks`, its test paths,
+  `-o junit_logging=all`, the recorder's judgement), one check `toolkit.<name>` per job ("a test of the
+  toolkit's CI job <name> that fails with this change: <id>"); both go through one local `once`.
 - The toolkit's fast tests are the toolkit contract's `test_classes.fast` (default
   `"not slow and not live"`), a pytest `-m` expression (`toolkit_contract`).
 - `gate._in_package(rel) -> bool` — a toolkit-relative path is a top-level package (the contract's
@@ -1838,11 +2005,11 @@ the hook mapping a fake-model verdict — no live LLM).
   `{}` when absent or unparseable.
 - `gate._bounded_text(text, cap)` → `str` — head two thirds and tail third with an elision marker
   (`_bounded_pytest_output` is it at the configured cap).
-- `gate._earlier_tests(export)` → `list[str]` — every package's `tests/` folder of the judged
-  export and the toolkit's root-level checks: the `tests/` of every other top-level folder (not hidden,
-  not `_`-prefixed, not a link; the store helper's `storelib/tests`, whose store-access check judges
-  every tool: value boxes row 8, review S1) and a root `tests/`; `_run_layer_b` groups them by the
-  environment each folder names (a support folder naming none runs in the default one).
+- `gate._earlier_tests(export, target)` → `list[str]` — every package's `tests/` folder of the judged
+  export; `_run_layer_b` groups them by the environment each package names. The checks outside the
+  packages (the store helper's `storelib/tests`, whose store-access check judges every tool) run as
+  the toolkit's declared jobs (step 6 K3), never found by folder; `_run_layer_b` groups each declared
+  job by its `env`.
 - `gate._parse_junit_outcomes(junit_path)` → `dict[str,str]` — pure: parse a JUnit XML report
   into `{"<classname>::<name>": PASSED/FAILED/ERROR/SKIPPED}` (read from each `<testcase>`'s
   child element). Returns `{}` on an absent/unparseable report.
@@ -1968,8 +2135,28 @@ the hook mapping a fake-model verdict — no live LLM).
     passed while every author died; this one execs the author's own binary. Registered in
     `auto_research.preflight`; the authoring benchmark runs it per leg, since a sweep uses harnesses
     `models.yaml` does not name.
-- `coder.backend.CoderBackend` — the author-harness protocol: `connect()`, `drive(message) -> str`,
-  `disconnect()`. A backend also streams `coder.*` events and books its own spend.
+- `coder.backend` — the coding-pipeline contract (row K9; imports no implementation):
+  - `CodingPipeline` (ABC): `build(launch, services)` (classmethod) → an instance, nothing started;
+    `async start()`; `async send(message) -> str` (one turn; a failed turn returns text marked
+    `[harness error]`); `async steer(message) -> bool` (into the turn in flight, else `False`);
+    `async stop()` (disposes everything it started; idempotent, tolerant of never started);
+    `async reopen()` (concrete: `stop` then `start`); `async probe(member, home) -> PipelineProbe`
+    (classmethod: the program started in its jail with no model call, name and version, stopped);
+    class attribute `services: frozenset[str]` (declared by every implementation). Obligations:
+    `coder.*` events while a turn runs; spend booked on the run's cost meter.
+  - `HOST_SERVICES` = `{"message", "ask_human", "run_ci", "env_tools"}`.
+  - `PipelineServices(message, ask_human, run_ci, env_tools)` (frozen; `None` = not offered to this
+    session); `.granted(declared)` → a copy holding only `declared` (raises `ValueError` naming a
+    declared service outside `HOST_SERVICES`).
+  - `PipelineLaunch(member, tree, home, system_prompt, max_turns, monitor, author_env, private_at=None,
+    client_factory=None)` (frozen): what the host binds at build; `author_env(*, home, private_at=None)`
+    is the host's `_author_env` for the jail home the implementation names.
+  - `PipelineProbe(name, version)`; `ENDPOINTS` (the seven names whose signatures are compared);
+    `conformance_problems(implementation) -> list[str]` (items 1 and 2: a subclass, nothing abstract
+    left, each endpoint's kind (method or classmethod), coroutine-ness and parameters equal to the
+    base's (annotations not compared), `services` a frozenset ⊆ `HOST_SERVICES`);
+    `run_version(argv, *, env, timeout=60) -> str` (a version command's first line; killed and
+    reaped on timeout; the probes' shared body).
 - `coder.harness.HARNESS_ENDPOINTS` → `dict[(provider, harness), str | None]` — the legal
   pairings; the value is the endpoint that vendor documents for that harness, or `None` when the
   harness is native to it. A pair absent from the table does not exist.
@@ -1980,6 +2167,20 @@ the hook mapping a fake-model verdict — no live LLM).
     `auto_research.preflight`.
   - `coder.harness.check_coder_harness_available()` — launch preflight: the configured harness's
     CLI resolves (asked of the SDK, not probed on `PATH`). Registered in `auto_research.preflight`.
+  - `coder.harness.PIPELINES` → `dict[runtime, "module:class"]` — the coding pipeline each
+    `harness:` selects (`claude-agent-sdk` → `claude_sdk:ClaudeSdkBackend`, `openai-codex` →
+    `codex_sdk:CodexBackend`), imported on use; `pipeline_class(runtime)` → the class (raises
+    `ValueError` naming the registered ones).
+  - `coder.harness.coder_pairing_problem(member)` → `str | None` — why a `coder` member cannot drive
+    its pipeline (no SDK runtime, a pair absent from `HARNESS_ENDPOINTS`, a missing documented
+    `base_url`, an unset named `key_env`); shared by `check_coder_harness_supported` and item 3 below.
+  - `coder.harness.check_pipeline_conformance()` (async) — launch preflight `pipeline_conformance`
+    (design K §9), for every member of the `coder` role: (1)+(2) `backend.conformance_problems`,
+    (3) `coder_pairing_problem`, (4) its `probe` (120 s cap, in a temporary home) reports the runtime
+    it is registered as and a version, and no process it started is left running (this process's
+    descendants read from `/proc` before and after, a second's grace; any left is named and
+    `SIGKILL`ed). Raises `ValueError` listing `coder member '<name>' (<module:class>): <problem>`.
+    Registered after `os_jail_harness`.
 - `agent_env.agent_env_names(member, sets=())` → `tuple[str, ...]` (sorted) — the variables an SDK
   process acting for `member` (a `RoleModelConfig`) keeps, as `jail.launcher(pass_env=)`: identity,
   locale and proxy (`runner._INI_BASE_VARS`, `HOME` among them), `PATH`, `SHELL`, the CA bundles
@@ -1997,18 +2198,30 @@ the hook mapping a fake-model verdict — no live LLM).
   `configured_codex_bin()` returns only the explicit override, so the backend can pass `None` and
   let the SDK resolve its own.
 - `coder.claude_sdk.ClaudeSdkBackend(client, *, monitor, coder_model)` — the Claude Agent SDK
-  harness. The client is injected, which keeps `sdk_client_factory` usable as a test seam. The
+  instance of `CodingPipeline` (`services` all four). `build(launch, services)` builds the options
+  (escalation server from `services`, the author environment for `jail_label(launch.home)`'s home
+  with `launch.private_at`) and the client from `launch.client_factory` (default
+  `_default_sdk_client_factory`); `start`/`stop` connect and disconnect the client; `send` is
+  `_drive_author`; `probe` runs the jailed CLI's `--version` through `_jail_launcher` (no model call).
+  The client is injected, which keeps `sdk_client_factory` usable as a test seam. The
   SDK-specific helpers (`_build_options`, `_make_escalation_server`, `_drive_author`,
-  `_record_coder_cost`, `_with_live_anthropic_key`) live here and are re-exported from `merge_flow`
-  for callers and tests. `_build_options(*, worktree, member, system_prompt, escalation_server,
+  `_record_coder_cost`, `_with_live_anthropic_key`) live here; `merge_flow` re-exports only
+  `_default_sdk_client_factory` (its sessions' default client seam), `_drive_author` and
+  `_with_live_anthropic_key`. `_build_options(*, worktree, member, system_prompt, escalation_server,
   max_turns, worktree_base, env=None, jail_readonly=())` (the model is `member.model`) always sets
   `cli_path` to the jail launcher `_jail_launcher(worktree_base, worktree, readonly, *, pass_env)`
   writes (raises when the SDK's CLI cannot be found), `pass_env` = `agent_env_names(member, env)`;
   `jail_label(worktree_base)` → the author's settings-home label.
 - `coder.codex_sdk.CodexBackend(*, member, worktree, system_prompt, escalation=None, …)` —
-  the Codex app-server harness, always launched through `_jail_launcher(codex_bin, *, pass_env)`
+  the Codex app-server instance of `CodingPipeline` (`services` all four). `build(launch, services)`
+  makes its `EscalationServer` from `services` and reads the author environment for
+  `jail_label(launch.tree)`'s home (its private folders are its own; `launch.client_factory` is not
+  read: its constructor's `client_factory(config, approve)` is its seam); `start` serves the endpoint
+  then starts the client and thread; `stop` closes the client (dropped only once closed, C2c) and the
+  endpoint, keeping the endpoint object so `reopen`'s `start` serves it again; `probe` runs the
+  jailed binary's `--version`. Always launched through `_jail_launcher(codex_bin, *, pass_env)`
   (raises when the binary cannot be resolved); `_build_client` builds the child's `env` from the
-  backend's own (`connect` adds the escalation token) and passes `agent_env_names(member, env)`. `approve(method, params)` is its in-process approval handler (escalation
+  backend's own (`start` adds the escalation token) and passes `agent_env_names(member, env)`. `approve(method, params)` is its in-process approval handler (escalation
   elicitations accepted, other servers' declined, any other request accepted: approvals are
   `never`); `_config_payload()` builds the thread config (web search, the vendor provider block,
   the escalation MCP entry); `jail_label(worktree)` → the author's settings-home label; usage from each `thread/tokenUsage/updated` is booked through
@@ -2037,19 +2250,25 @@ the hook mapping a fake-model verdict — no live LLM).
 - `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
   → what the coder reads.
 - `gate.run_tests_job(worktree, tool_spec, *, runner=None, target=None)` → `gate.CiTestRun(passed, jobs, checks)` —
-  the `tests` and `regression` jobs (`gate.TEST_JOBS`) by `run_gate`'s own code: `gate._default_runner`
+  the `tests` and `regression` jobs (`gate.TEST_JOBS`) and the toolkit's declared jobs (`toolkit.<name>`) by `run_gate`'s own code: `gate._default_runner`
   (the default runner, its watched tools, and `runner` bound into it) and `gate._judged_tests` (the
   test runs on the export), both extracted from `run_gate`. `checks`: every check those runs compute
-  (`gate._computed_by_the_test_runs`: the two jobs', `layer_b.returns*`, `layer_b.env.*`); `passed`: the
-  tests job passed, the regression job did not fail and every reported check passed. `runner` (an
+  (`gate._computed_by_the_test_runs`: the two jobs', the declared jobs' `toolkit.<name>`, `layer_b.returns*`,
+  `layer_b.env.*`); `passed`: the tests job passed, the regression job and every declared job did not fail
+  and every reported check passed. A declared job that selects no test (pytest exit 5) fails. `runner` (an
   `env_build.StoppableRunner`): `_default_test_runner(runner=)` starts each pytest run through it, and
   its stop raises `gate.CiStopped`. `gate.ci_run_limit_s(worktree)` → the longest run the
   configuration allows (above).
 - `merge_flow.AuthoringSession._stop_ci(wait_s=60)` — stops every coder CI run and waits until none is
   under way (called by `aclose`). `build_authoring_session` hands `_build_backend(..., ci_run=)` a
   callable reaching the session late (the same one-slot holder as the `message` handlers).
-- `merge_flow._build_backend(...)` → a `CoderBackend` — the harness dispatch, on
-  `coder_member().harness`. For Codex it builds the escalation endpoint; for Claude it builds the SDK options and wraps the client.
+- `merge_flow._build_backend(...)` → a `CodingPipeline` — the host's build: the implementation
+  `harness.pipeline_class(member.runtime)` selects, refused (`ValueError`, nothing started) when it
+  does not conform (`conformance_problems`) or asks for a service the host does not offer; the
+  offered `PipelineServices(message=ask_lead, ask_human, run_ci=ci_run, env_tools)` cut to its
+  declared ones; a `PipelineLaunch` (tree, artifacts folder, prompt, caps, monitor, `_author_env` for
+  the jail home it names, `_author_private_at`, `sdk_client_factory` as `client_factory`); then
+  `implementation.build(launch, services)`.
 - `review.make_review_hook(colead=None, *, author_provider, web_source=None, monitor=None,
   allow_correlated=False, target=None)` → the default `run_review` hook (§9.3 step 4; `target`, the
   session's toolkit, whose packages its diff bundle shows); the
@@ -2287,5 +2506,7 @@ says otherwise.
   user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
   the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
 - 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).
+- 2026-11-28 — Phase 3 step 6 row K9: the coding-pipeline contract. `coder/backend.py` is now the definition (`CodingPipeline` ABC: `build`, `start`, `send`, `steer`, `stop`, `reopen`, `probe`; `PipelineServices` and `HOST_SERVICES`; `PipelineLaunch`; `PipelineProbe`; `conformance_problems`; `run_version`), importing no implementation; `CoderBackend` retired. `ClaudeSdkBackend` and `CodexBackend` are its two instances, each declaring its services (all four) and its `build` and `probe`; the methods renamed `connect`→`start`, `drive`→`send`, `disconnect`→`stop` (the session's calls follow). `CodexBackend.stop` keeps its escalation endpoint object so `reopen` serves it again. `coder.harness.PIPELINES`/`pipeline_class` select by `harness:`; `merge_flow._build_backend` builds through the contract, refusing a non-conforming implementation or an unoffered service, and grants only the declared services; `merge_flow` re-exports only `_default_sdk_client_factory`, `_drive_author`, `_with_live_anthropic_key`. New launch check `pipeline_conformance` (`check_pipeline_conformance`, items 1–4 of design K §9; `coder_pairing_problem` shared with `check_coder_harness_supported`). New section "The coding pipeline as built", moved from `CLAUDE_p2.md` §9. Tests: `tests/test_pipeline_contract.py` (parametrized over `PIPELINES`, scripted vendor programs; real probes `slow`) and `tests/pipeline_fixtures.py` (one non-conforming fixture per item).
+- 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs. The gate runs each job of the toolkit's `ci.yaml` as the launch bound it (`toolkit_contract.declared_ci(target)`) after our seven, as `toolkit.<name>`, in submissions and the coder's `run_ci` (`run_tests_job`), from the judged export; `_pipeline`/`_passed` take the declared names, `GateReport.declared` carries them; `_earlier_tests` returns each package's tests only (folder discovery of root-level checks retired); the regression loop and the declared jobs share one local `once`. Tests: `tests/test_toolkit_ci.py`, `tests/test_gate_returns.py` (a declared job judges a change, runs in `run_ci`, read from the binding not the tree).
 - 2026-11-28 — Phase 3 step 6 row K2: a worktree per link and the merge queue; direct-branch mode retired. `build_authoring_session(direct_branch=<authoring branch>, link=)` makes `<worktree_base>/<toolkit>/<link>/tree` on branch `ar/<run>/<link>` off the branch's tip (`merge_queue.open_session_tree`); snapshots, candidate environments, failure patches and the Claude author's artifacts live in the link folder; the base ref is per link beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`, `_read_persisted_base_ref(run, toolkit, link)`); the author's shell imports its tree, never the root. New `merge_queue.py`: `land` (per-toolkit `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock`, `rebase_change` by `git apply --3way` onto a moved tip, the CI pipeline again there, the co-lead again only when the patch id changed, `commit_on_branch` with `landing_trailers`, `pipeline.land.intent` then `fast_forward` (`merge --ff-only`) then `pipeline.land`), `LandingReturned` (a conflict, a failing CI, a rejected changed patch, an unclean root: the submission refunded, the coder handed its next turn), `prune_dead_sessions` (the launch removes sessions of runs no longer running, `graph.runtime._prune_dead_sessions`). `approve_edit(trailers=)`. `review.bind_review` binds a verdict to the changeset manifest and its patch id (`ReviewBinding`); the default hook records its member on `run_review.reviewer`. `jail.coder_policy` binds a linked worktree's git dir and the repository's common dir read-only (`_worktree_git_dirs`). `aclose` removes the session's worktree and branch, landed or not. Tests: `tests/test_merge_queue.py`.
 - 2026-11-28 — Row K2 review fixes (`tmp_review_step6_K2.md` 1-4): a patch `git apply --3way` refuses whole is saved in the link folder and applied again with `--reject` (no part of the change lost; the coder told the refused files and the saved patch; `Rebased`); an account-wide co-lead failure during a landing's re-review is raised by `react._commit_and_advance` as the run incident it is; a verdict is bound only once it is in; a CI pipeline that could not judge the change at the moved base is `LandingReturned("infrastructure")`, no coder turn promised. Residuals (K8: landing CI runs look like submissions, a withdrawn intent after a failed fast-forward, the prune of a committed-but-unlanded branch; K4/K6: two links with one name; others) are in that file.

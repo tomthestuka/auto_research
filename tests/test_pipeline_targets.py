@@ -196,7 +196,7 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     """The run path's one target, the lead seat's grant, reaches its session through the session's
     construction (``_ChainDriver._build_session``): a lead granted the second declared toolkit
     authors into it, its seed naming that toolkit."""
-    from auto_research.agents.roles import AnalystLeadAgent, LeadCycle, LeadCycleOutcome, _ChainDriver
+    from auto_research.agents.roles import AnalystLeadAgent, LeadCycleOutcome, _ChainDriver
     from auto_research.sandbox import merge_flow
     from tests.seats import NoCallModel
     from tests.test_merge_flow import _coder_member
@@ -206,8 +206,7 @@ def test_a_leads_link_is_built_on_its_grants_toolkit(kits, tmp_path, monkeypatch
     lead = AnalystLeadAgent(model=NoCallModel())
     lead.definition = lead.definition.model_copy(update={"coding_pipeline": BETA})
     driver = _ChainDriver(
-        lead=lead, provider=None, cycle=LeadCycle(authoring_enabled=True, rounds_left=1),
-        outcome=LeadCycleOutcome(filed=None), messages=[], toolkit_root=root,
+        lead=lead, provider=None, outcome=LeadCycleOutcome(filed=None), messages=[], toolkit_root=root,
         worktree_base=tmp_path / "authoring", direct_branch=fixture.BRANCH, colead=_Colead(),
         human_handler=None, coder=_coder_member("stand-in"), allow_correlated_review=False,
     )
@@ -240,12 +239,13 @@ def test_a_submission_checks_the_links_depends_on_tools_against_its_sessions_too
     """The brief check before a submission (a commit locks the brief, so ``turn_end`` never sees it
     again) reads the session's target: a link depending on a tool its toolkit has not committed is
     not submitted and nothing is spent; one depending on a committed tool passes that check."""
-    from auto_research.agents.react import BriefReport, LeadCycle, execute_submit
+    from auto_research.agents.react import BriefReport, execute_submit
     from auto_research.sandbox.merge_flow import build_authoring_session
+    from auto_research.units.pipeline import Chain
     from tests.test_merge_flow import _coder_member
 
     root, package = kits[BETA]
-    cycle = LeadCycle(authoring_enabled=True, rounds_left=1)
+    cycle = Chain(lead=None)  # the holder's chain, as its turn holds it (row K4)
     cycle.brief_viewable = lambda _handle: True
     session = build_authoring_session(
         _spec(package), target=toolkit_contract.toolkit_named(BETA), lead=object(), toolkit_root=root,

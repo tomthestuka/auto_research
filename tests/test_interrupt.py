@@ -369,10 +369,10 @@ class _WritingBackend:
         self._log = log
         self.writes = 0
 
-    async def connect(self) -> None:
+    async def start(self) -> None:
         self._log.events.append("connect")
 
-    async def drive(self, message: str) -> str:
+    async def send(self, message: str) -> str:
         self._log.events.append("drive:start")
         try:
             while True:                       # the coder, working
@@ -382,7 +382,7 @@ class _WritingBackend:
             self._log.events.append("drive:cancelled")
             raise
 
-    async def disconnect(self) -> None:
+    async def stop(self) -> None:
         self._log.events.append("disconnect")
 
 

@@ -4,9 +4,9 @@ This is the harness Phase 2 was built on: the SDK spawns the `claude` CLI as a s
 cwd is the toolkit checkout being edited, seeded with `prompts/coder.md` and the brief, holding
 its own filesystem gate and the two escalation tools.
 
-Everything here is specific to that SDK. What the authoring flow needs from it is the three
-methods of :class:`~auto_research.sandbox.coder.backend.CoderBackend`; the flow itself is defined
-over the working tree, not over this process.
+Everything here is specific to that SDK. It is one instance of the coding-pipeline contract
+(:class:`~auto_research.sandbox.coder.backend.CodingPipeline`); the flow itself is defined over the
+working tree, not over this process.
 
 Three wires are worth naming because they are the ones a second harness has to reproduce:
 
@@ -26,6 +26,13 @@ import json
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from auto_research.sandbox.coder.backend import (
+    CodingPipeline,
+    PipelineLaunch,
+    PipelineProbe,
+    PipelineServices,
+    run_version,
+)
 from auto_research.sandbox.coder.events import cap_text, emit
 
 
@@ -317,15 +324,19 @@ async def _drive_author(
     return "\n".join(chunks)
 
 
-class ClaudeSdkBackend:
-    """:class:`~auto_research.sandbox.coder.backend.CoderBackend` over one SDK client.
+class ClaudeSdkBackend(CodingPipeline):
+    """The Claude Agent SDK instance of :class:`~auto_research.sandbox.coder.backend.CodingPipeline`,
+    over one SDK client.
 
     The client is injected rather than built here, which keeps the flow's existing
-    ``sdk_client_factory`` seam intact: a test can hand in a fake with the SDK's four methods and
-    exercise the whole authoring loop without a subprocess.
+    ``sdk_client_factory`` seam intact (``PipelineLaunch.client_factory``): a test can hand in a
+    fake with the SDK's four methods and exercise the whole authoring loop without a subprocess.
     """
 
     harness = "claude_sdk"
+    #: Every host service: the ``message`` tool (to the lead or the human), ``run_ci`` and the
+    #: environment tools, all served by its in-process MCP server.
+    services = frozenset({"message", "ask_human", "run_ci", "env_tools"})
 
     def __init__(self, client: Any, *, monitor: Any | None = None, coder_model: str = "") -> None:
         self._client = client
@@ -333,10 +344,34 @@ class ClaudeSdkBackend:
         self._coder_model = coder_model
         self._in_turn = False
 
-    async def connect(self) -> None:
+    @classmethod
+    def build(cls, launch: PipelineLaunch, services: PipelineServices) -> CodingPipeline:
+        """The SDK options over ``launch.tree`` (the jailed CLI, the escalation server carrying
+        ``services``, the author environment in its jail home) and a client from
+        ``launch.client_factory`` (the real ``ClaudeSDKClient`` when none is given)."""
+        from auto_research.sandbox.jail import coder_home
+
+        env_tools = services.env_tools
+        options = _build_options(
+            worktree=launch.tree, member=launch.member, system_prompt=launch.system_prompt,
+            escalation_server=_make_escalation_server(services.message, services.ask_human, env_tools,
+                                                      ci_run=services.run_ci),
+            max_turns=launch.max_turns,
+            # author's Bash == analyst/gate code-execution env, read for its own jail home; its
+            # private folders in its artifacts dir
+            env=launch.author_env(home=coder_home(jail_label(launch.home)).resolve(),
+                                  private_at=launch.private_at),
+            worktree_base=launch.home,    # where the jail launcher is written
+            # the attempt's candidate environments: the coder runs them, the runtime alone builds them
+            jail_readonly=(str(env_tools.cand_dir),) if env_tools is not None else (),
+        )
+        factory = launch.client_factory or _default_sdk_client_factory
+        return cls(factory(options), monitor=launch.monitor, coder_model=launch.member.model)
+
+    async def start(self) -> None:
         await self._client.connect()
 
-    async def drive(self, message: str) -> str:
+    async def send(self, message: str) -> str:
         self._in_turn = True
         try:
             return await _drive_author(
@@ -375,5 +410,18 @@ class ClaudeSdkBackend:
         )
         return True
 
-    async def disconnect(self) -> None:
+    async def stop(self) -> None:
+        """The CLI subprocess goes with the client; the escalation server is in-process."""
         await self._client.disconnect()
+
+    @classmethod
+    async def probe(cls, member: Any, home: Path) -> PipelineProbe:
+        """The SDK's CLI, through the jail launcher a session uses, asked its version."""
+        import os
+
+        from auto_research.sandbox.agent_env import agent_env_names
+
+        launcher = _jail_launcher(Path(home), None, (), pass_env=agent_env_names(member))
+        version = await run_version([launcher, "--version"],
+                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        return PipelineProbe(name="claude-agent-sdk", version=version)

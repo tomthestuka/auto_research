@@ -52,7 +52,8 @@ def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(mo
     monkeypatch.delenv(live_red.RED_MODE_ENV, raising=False)
     instruction = live_red.install_red_instruction(monkeypatch, "analyst_lead")
     lead = AnalystLeadAgent(model=object())  # the prompt is the point; no model is called
-    assert lead.prompt == instruction + "\n\n" + prompts.load_prompt("analyst_lead")
+    # The lead's grant adds the coding pipeline's guidance after its own file (row K4).
+    assert lead.prompt == instruction + "\n\n" + prompts.load_prompt("analyst_lead", pipeline=True)
     assert ReviewerAgent(model=object()).prompt == prompts.load_prompt("reviewer")
     assert instruction not in prompts.load_prompt("analyst_lead")
 

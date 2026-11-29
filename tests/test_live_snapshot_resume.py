@@ -216,7 +216,7 @@ def test_live_kill_mid_review_then_resume_restores_and_continues():
         finally:
             # A dead process takes its coder child with it; nothing else may run —
             # in particular NOT aclose(), whose tree reset a hard kill never reaches.
-            await session._backend.disconnect()
+            await session._backend.stop()
         return session._base_ref
 
     base_ref = asyncio.run(phase1())

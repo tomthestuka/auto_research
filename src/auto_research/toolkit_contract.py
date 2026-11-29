@@ -232,18 +232,243 @@ def toolkit_named(name: str, config: dict | None = None) -> ToolkitContract:
 
 
 def bind(config: dict) -> list[ToolkitContract]:
-    """Bind the process to ``config``'s ``toolkits:`` block (validated) and return it: for a caller
-    that holds the configuration as data, e.g. a test that stands a configuration in for the file."""
-    global _BOUND
+    """Bind the process to ``config``'s ``toolkits:`` block (validated) and return it, with each
+    toolkit's own CI declaration read from its checkout's ``HEAD`` (:func:`read_ci`, step 6 K3): the
+    launch's binding (``graph.runtime.bind_run_contract``), and a caller that holds the configuration
+    as data, e.g. a test that stands a configuration in for the file. A first read without a bind
+    (:func:`toolkits`) binds the contract and no CI declaration."""
+    global _BOUND, _CI
     _BOUND = _parse(config, "orchestration config")
+    _CI = {contract.name: read_ci(contract) for contract in _BOUND}
     return _BOUND
 
 
 def reset() -> None:
-    """Unbind the process's contract; the next read binds the configured one again. For a process
-    whose configuration changed (a test pointing ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere)."""
-    global _BOUND
+    """Unbind the process's contract and its CI declarations; the next read binds the configured
+    contract again. For a process whose configuration changed (a test pointing
+    ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere)."""
+    global _BOUND, _CI
     _BOUND = None
+    _CI = None
+
+
+# ----------------------------------------------------------------------------
+# The toolkit's own CI jobs (step 6 K3, design §2.4)
+# ----------------------------------------------------------------------------
+
+#: The toolkit's CI declaration, at its root: the jobs the CI pipeline runs after its own required
+#: ones (``schemas.merge.GATE_JOBS``), each reported as ``toolkit.<name>``. Outside the coder's change
+#: scope (only package files and environment definitions are), read once at the launch from the
+#: launch commit and bound for the run (:func:`bind`).
+CI_FILE = "ci.yaml"
+
+#: The prefix of a declared job's name on the CI pipeline's report.
+CI_JOB_PREFIX = "toolkit."
+
+
+class CiJob(BaseModel):
+    """One job the toolkit declares in its ``ci.yaml``: pytest over ``tests`` (paths relative to the
+    root, outside every package and ``envs/``: preflight ``toolkit_ci``), selecting ``marks`` (a
+    pytest ``-m`` expression; default the contract's fast class), in the environment ``env`` (a folder
+    under ``envs/``; default the contract's ``default_env``). :func:`read_ci` fills both defaults."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$",
+                      description="The job's name; the CI pipeline reports it as toolkit.<name>.")
+    tests: tuple[str, ...] = Field(min_length=1, description="The test paths pytest runs, relative to the root.")
+    marks: str | None = Field(None, min_length=1, description="A pytest -m expression selecting the tests.")
+    env: str | None = Field(None, description="The environment (a folder under envs/) the tests run in.")
+
+    @field_validator("tests")
+    @classmethod
+    def _relative_paths(cls, paths: tuple[str, ...]) -> tuple[str, ...]:
+        out = []
+        for path in paths:
+            norm = str(path).strip().rstrip("/")
+            while norm.startswith("./"):
+                norm = norm[2:]
+            parts = norm.split("/")
+            if not norm or norm.startswith("/") or "\\" in norm or any(p in ("", ".", "..") for p in parts):
+                raise ValueError(f"test path {path!r} is a path below the toolkit root, written with '/' "
+                                 "(no '..', not absolute, not the root itself)")
+            out.append(norm)
+        return tuple(out)
+
+    @property
+    def report_name(self) -> str:
+        """The job's name on the CI pipeline's report."""
+        return CI_JOB_PREFIX + self.name
+
+
+class ToolkitCi(BaseModel):
+    """A toolkit's CI declaration as the launch read it: its ``jobs`` (defaults filled), the SHA-256
+    of the file's bytes at the launch commit (``None``: the commit holds no ``ci.yaml``), or the
+    ``problem`` that kept it from reading (preflight ``toolkit_ci`` refuses it)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    jobs: tuple[CiJob, ...] = ()
+    sha256: str | None = None
+    problem: str | None = None
+
+
+#: The CI declarations a launch bound (:func:`bind`), by toolkit name; ``None`` outside a launch.
+_CI: dict[str, ToolkitCi] | None = None
+
+
+def read_ci(contract: ToolkitContract) -> ToolkitCi:
+    """``contract``'s CI declaration as its checkout's ``HEAD`` commit holds it (never the working
+    tree, which a coding session may be editing): the root's ``ci.yaml``, a mapping whose ``jobs`` is a
+    list of :class:`CiJob`, names unique. Never raises: a commit that does not read, a file that does
+    not parse or a job that does not validate is the result's ``problem``."""
+    import hashlib
+    import subprocess
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", "-C", str(contract.root), *args], capture_output=True, check=True).stdout
+
+    try:
+        if not git("ls-tree", "HEAD", "--", CI_FILE).strip():
+            return ToolkitCi()
+        data = git("show", f"HEAD:{CI_FILE}")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        detail = (getattr(exc, "stderr", b"") or b"").decode("utf-8", "replace").strip() or str(exc)
+        return ToolkitCi(problem=f"toolkit {contract.name}: its {CI_FILE} could not be read from the HEAD "
+                                 f"commit of {contract.root} ({detail[:300]})")
+    sha = hashlib.sha256(data).hexdigest()
+    where = f"toolkit {contract.name}: {contract.root / CI_FILE}"
+    try:
+        block = yaml.safe_load(data.decode("utf-8"))
+        if not isinstance(block, dict) or set(block) != {"jobs"} or not isinstance(block["jobs"], list):
+            raise ValueError("the file holds one key, `jobs:`, a list of jobs {name, tests, marks, env}")
+        jobs = [CiJob.model_validate(entry) for entry in block["jobs"]]
+    except (UnicodeDecodeError, yaml.YAMLError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
+        return ToolkitCi(sha256=sha, problem=f"{where}: {exc}")
+    names = [job.name for job in jobs]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        return ToolkitCi(sha256=sha, problem=f"{where}: the job name(s) {', '.join(twice)} appear more than once")
+    filled = tuple(job.model_copy(update={"marks": job.marks or contract.test_classes.fast,
+                                          "env": job.env or contract.default_env}) for job in jobs)
+    return ToolkitCi(jobs=filled, sha256=sha)
+
+
+def declared_ci(contract: ToolkitContract) -> ToolkitCi:
+    """The CI declaration the launch bound for ``contract`` (:func:`bind`): what the CI pipeline runs
+    after its own jobs. A gate or CI test run outside a launch (by hand: a test, a benchmark) has none
+    bound and runs the required jobs only. Raises ``ValueError`` for a bound declaration that did not
+    read (the launch's ``toolkit_ci`` item refuses it first), and inside a launch for a toolkit it did
+    not bind (another name or root): a gate never runs without its toolkit's declaration."""
+    if _CI is None:
+        return ToolkitCi()
+    bound = {c.name: c for c in (_BOUND or [])}
+    if (contract.name not in _CI or contract.name not in bound
+            or bound[contract.name].root.resolve() != contract.root.resolve()):
+        raise ValueError(f"toolkit {contract.name} ({contract.root}) is not one the launch bound ("
+                         + (", ".join(f"{c.name} at {c.root}" for c in bound.values()) or "none")
+                         + "); its CI declaration is unknown")
+    ci = _CI[contract.name]
+    if ci.problem:
+        raise ValueError(ci.problem)
+    return ci
+
+
+def bound_ci() -> dict[str, ToolkitCi] | None:
+    """Every toolkit's CI declaration the launch bound, by name; ``None`` outside a launch."""
+    return dict(_CI) if _CI is not None else None
+
+
+def ci_record(declarations: dict[str, ToolkitCi] | None) -> dict[str, dict] | None:
+    """What ``run.start`` records of the toolkits' CI declarations, and what a resume compares
+    (:func:`ci_resume_problem`): per toolkit, the file's SHA-256 at the launch commit (``None``: no
+    file) and its job names."""
+    if declarations is None:
+        return None
+    return {name: {"sha256": ci.sha256, "jobs": [job.name for job in ci.jobs]}
+            for name, ci in sorted(declarations.items())}
+
+
+def ci_resume_problem(recorded: dict | None, contracts: list[ToolkitContract]) -> str | None:
+    """Why a resume cannot run on ``contracts``' CI declarations, or ``None``: the run's launch
+    recorded none (it predates the toolkits' declared CI), or a toolkit's ``ci.yaml`` at its HEAD now
+    differs from the one the launch recorded (by SHA-256), or the declared toolkits differ from the
+    recorded ones. A resume runs on what its launch recorded."""
+    if not isinstance(recorded, dict):
+        return ("the run recorded no toolkit CI declaration (it was launched before a toolkit declared its "
+                "own CI jobs); start it again as a new run")
+    now = ci_record({c.name: read_ci(c) for c in contracts}) or {}
+    changed = sorted(name for name in set(recorded) | set(now)
+                     if (name in recorded) != (name in now)
+                     or (recorded.get(name) or {}).get("sha256") != (now.get(name) or {}).get("sha256"))
+    if not changed:
+        return None
+    return (f"the {CI_FILE} of toolkit(s) {', '.join(changed)} differs from the one the run was launched with; "
+            "a resume runs on the CI its launch recorded: restore that file, or start a new run")
+
+
+def _top_level_test_folders(contract: ToolkitContract) -> list[str]:
+    """The test folders of ``contract``'s checkout outside every package: a ``tests/`` at the root and
+    in each other top-level folder (a support package such as the store helper), hidden and private
+    folders left out."""
+    root = contract.root
+    folders = ["tests"] if (root / "tests").is_dir() and not (root / "tests").is_symlink() else []
+    for d in sorted(root.iterdir()) if root.is_dir() else []:
+        if (d.is_dir() and not d.is_symlink() and not d.name.startswith((".", "_"))
+                and not contract.is_package(d.name) and (d / "tests").is_dir() and not (d / "tests").is_symlink()):
+            folders.append(f"{d.name}/tests")
+    return folders
+
+
+def check_toolkit_ci() -> None:
+    """Launch-time preflight ``toolkit_ci`` (no LLM, step 6 K3): each declared toolkit's CI declaration
+    (the one the launch bound, else read from its HEAD) reads, and holds no job a coder could weaken
+    or that could never run: a test path inside a package or ``envs/`` (the coder's change scope), a
+    name equal to one of the CI pipeline's own jobs, an environment the toolkit does not define, a
+    test path the checkout lacks; and no test folder outside the packages (a ``tests/`` at the root or
+    in a top-level folder) is left to no job, so a toolkit cannot lose a root-level check by leaving
+    it out of its ``ci.yaml``."""
+    from auto_research.schemas.merge import GATE_JOBS
+
+    problems: list[str] = []
+    for contract in toolkits():
+        ci = (_CI or {}).get(contract.name) or read_ci(contract)
+        if ci.problem:
+            problems.append(ci.problem)
+            continue
+        where = f"toolkit {contract.name} ({contract.root / CI_FILE})"
+        envs = environment_names(contract)
+        for job in ci.jobs:
+            if job.name in GATE_JOBS:
+                problems.append(f"{where}: job {job.name!r} takes the name of one of the CI pipeline's own jobs "
+                                f"({', '.join(GATE_JOBS)}); name it otherwise")
+            try:
+                # The expression pytest compiles for `-m` (the toolkit's own pytest reads the same grammar).
+                from _pytest.mark.expression import Expression
+
+                Expression.compile(job.marks or "")
+            except Exception as exc:  # noqa: BLE001 — pytest's ParseError, or an empty expression
+                problems.append(f"{where}: job {job.name!r} selects its tests by marks {job.marks!r}, which is "
+                                f"not a pytest -m expression ({exc}); write one, such as \"not slow and not live\"")
+            if job.env not in envs:
+                problems.append(f"{where}: job {job.name!r} runs in env {job.env!r}; name one the toolkit defines "
+                                f"(envs/: {', '.join(envs) or 'none'})")
+            for path in job.tests:
+                top = path.split("/", 1)[0]
+                if contract.is_package(top) or top == RESERVED_FOLDER:
+                    problems.append(f"{where}: job {job.name!r} runs {path}, inside "
+                                    f"{'envs/' if top == RESERVED_FOLDER else 'the package ' + top}, which a coding "
+                                    "session may edit; a declared job runs checks outside the packages and envs/ "
+                                    "(each package's own tests run in the regression job)")
+                elif not (contract.root / path).exists():
+                    problems.append(f"{where}: job {job.name!r} runs {path}; name a path {contract.root} holds")
+        covered = [p for job in ci.jobs for p in job.tests]
+        for folder in _top_level_test_folders(contract):
+            if not any(folder == p or folder.startswith(p + "/") for p in covered):
+                problems.append(f"toolkit {contract.name}: {contract.root / folder} holds tests outside every "
+                                f"package that no job of its {CI_FILE} runs; declare a job naming {folder}/")
+    if problems:
+        raise RuntimeError("; ".join(problems))
 
 
 def is_toolkit_producer(produced_by: str) -> bool:
