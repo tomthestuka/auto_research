@@ -468,6 +468,33 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   briefs at the lock, `guard.report`); and fills `UnitTurn.pipeline_target`. `close_turn` closes every
   open group, then releases the chain. `TurnChainOutcome(authored, committed, author_budget)` is such a
   turn's chain outcome.
+- **Regrant** (row K6b, design §12.5; main's rulings R1–R6 and B1–B6, 2026-11-29): a unit holding a spawn
+  right declares `regrant(child, grant)` beside `spawn` (`SpawnRight.regrant` → `Spawner.regrant`), acting
+  on its own direct children: the grant given replaces the child's whole allow-list, within the parent's
+  own (`Run.regrant` checks it: a child only, `_within`, the caps, and returns the record without storing
+  it), refused for a child that ended, a grant that cannot work (`grant_problem`) or a parent whose
+  `regrant` was itself withdrawn; refusals are answered as errors and recorded (`regrant.refused`), the
+  table and the seat file unchanged. Accepted: the child's seat file gets a new version
+  (`seats.regrant_seat`: the grant only; the old bytes kept as `.versions/<name>.<n>.yaml`; the record's
+  hash moved), `unit.regrant {instance, parent, grant, sha256, withdrawn}` on the ledger, and a notice in
+  the child's inbox ("<parent> changed your grant: …", kind `notice`, one id per file version; it waits
+  for the child's next turn and wakes nothing). **A regrant never acts mid-turn** (user ruling): all of it
+  applies at the child's next turn start, fresh or a kept turn a text resumes (`Unit._take_regrant` →
+  `Spawner._apply_grant`): the run's table, `run_on_seat` (definition and prompt), the spawn right
+  rebuilt, the coding pipeline built on the toolkit's queue when newly granted and dropped when withdrawn,
+  and the tools it withdraws (`withdrawn_names`: `spawn` and `regrant` when no definition is left to
+  spawn, `author_chain` when no toolkit is left), refused from then on "withdrawn by <parent>"
+  (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
+  declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
+  link lands with its commit, a chain's queued links open and spend credit, children go on. A kept turn's
+  declared set grows by `spawn` and `regrant` (`Unit._granted_since`), never shrinks (an enum it already
+  declares keeps its old choices: residual). A narrowed grant does not cascade: a grandchild spawned under
+  the old grant may hold more than its parent now does (work started under the old grant). A resume
+  reads each child's latest seat file and replays the withdrawn tools from the `unit.regrant` lines
+  (`Spawner._withdrawn_by_regrant`); an interrupted `regrant` is answered from the ledger
+  (`guard.channel._interrupted_regrant`). Residuals: a kill between the new seat file and `seats.json`
+  leaves the run unresumable ("changed outside the runtime"); one between `seats.json` and the
+  `unit.regrant` line resumes on the new grant without its withdrawn replay or notice.
 - **A message is for conversation, a job is for work** (main's ruling B1, row K6): a kept turn a text
   resumes stays read-only (`guard.channel.RESUME_CLOSED`, its `turn_end` running no checks), so
   `author_chain` there is answered where authoring happens (`guard.channel.RESUMED_AUTHORING`: a fresh
@@ -1232,7 +1259,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
   role's team, not its tree; a spawned reviewer is still held to `assign_to` and told by its prompt it is
   the sole I/O (to settle with 6a's per-seat `assign_to`).
 - Dropped (user ruling 2026-11-23, unlikely): mid-run edits of a seat's file. A seat's file is written once, at launch
-  or at spawn (`add_seat`); a different configuration means a new unit.
+  or at spawn (`add_seat`); a different configuration means a new unit. Relaxed for the grant alone (row K6b,
+  design §12.5): a parent's regrant writes a new version (`regrant_seat`), the old bytes kept.
 
 ## Rulings
 - **Identity** (user, 2026-11-19, option A): the librarian's definition is `librarian_io`, matching its
@@ -1517,3 +1545,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — K3f+K9f review rulings: a `start_failed` link is closed by `Chain._close_current` with one plain sentence of facts (the cause, the `start_failed` close, the refund), no narrative call and no cut of its opening answer (C2); `ToolkitQueue.start_failures` by coder member (its model), counted at that close and replayed from the refund lines (`member` on `pipeline.link.refund`), and a second one for a member makes `Chain.advance` raise `agents.react.CodingProgramDoesNotStart`, a `RunIncident`, before another link opens (C3); `execute_wait_coders(sessions, arguments, chain=None)`. Residual (R6): K5's refund at a link's open (`_try_open`, a `connect()` that raised) almost never fires since `connect()` only records; kept.
 - 2026-11-29 — Phase 3 step 6 row K6 (design §2.3, §2.8, §12; rulings 2026-11-29): any holder. `Unit.run_turn` holds the pipeline for every turn of a holder whose role does not (`Pipeline.open_turn`, `close_turn`, `TurnChainOutcome`; `Pipeline(worktree_base=)` from `wire_unit`); `Chain.layout` and `choose_layout` (the holder's coder and co-lead members, three vendor rules); the grant is an allow-list (`Grant.spawn`, `Grant.author_tools`, `UnitDefinition.author_toolkit`), a spawned child's set by its parent (`spawn(..., grant=)`, `child_grant`, `grant_problem`, `SpawnRight.grant`), an empty `spawn` declaring no spawn tool; `Run.spawn` refuses a child's grant beyond its parent's; the seat checks (`seat_definitions(classes=, vendors=)`) drop `holders` and `pipeline_target` (any seat may hold the grant: report filing briefs, one toolkit, target run by an executing seat, a passing vendor pair); `seats.read_seat` refuses a seat file written before the allow-list; `ReportKind.brief_workspace`, `definitions.pipeline_grant_problem`.
 - 2026-11-29 — Row K6 review fixes and rulings: the holder hook moved from `Unit.run_turn` to `Unit._seat_react` (every turn entry; `run_turn` fills `UnitTurn.pipeline_target` for a holder), its chain naming the turn's id (A1); `graph.runtime._seat_vendors` reads a seat's `model` edit first (A2); `pipeline.link.open` records the layout's `coder` and `colead` members (`Chain._layout_names`, B5); a resumed turn answers `author_chain` with `guard.channel.RESUMED_AUTHORING` (B1); `Pipeline.open_turn` adds the pipeline's tools once per source.
+- 2026-11-29 — Phase 3 step 6 row K6b (design §12.5): regrant. `Spawner.regrant`, `_apply_grant`, `_not_withdrawn`, `_withdrawn_by_regrant`, `SpawnRight.regrant`, `withdrawn_names`, `REGRANT`/`REGRANT_REFUSED`; `Run.regrant`, `Run._within` (the spawn's grant check, shared); `seats.regrant_seat`; `Unit.withdrawn`, `_take_regrant` (at `run_turn`'s and `_seat_react`'s start), `_granted_since`; `granted_tools` adds `regrant` with `spawn`; the pipeline's `author_chain` refuses once withdrawn (`Pipeline.extra_tools`). Main's choice asked: a withdrawn pipeline is kept and refused at the tool at once, then dropped at the child's next turn start (its groups closed by then).
+- 2026-11-29 — Row K6b rulings B1–B6: a regrant applies wholly at the child's next turn start (`Run.regrant` checks and returns the record; `Spawner._apply_grant(unit, instance, seat, record, parent)` stores it and the withdrawn tools); review fixes A1 (a kept turn's narrowed `spawn`/`regrant` answered "withdrawn by" through the channel's `Seat.withdrawn`) and A2 (the notice id is the file version); `_interrupted_regrant`.

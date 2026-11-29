@@ -410,16 +410,13 @@ def list_peers_tool_def() -> dict:
 SPAWN_TOOL = "spawn"
 
 
-def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
-    """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant's
-    ``spawn``) on a brief, holding the grant the unit sets for it within its own (``children`` and
-    ``author_tools``, design §12); it returns at once with the child's address, and its report arrives
-    in the inbox."""
-    names = list(children)
+def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict[str, Any]:
+    """The fields of a grant a unit gives a child (``schemas.unit.Grant``, design §12), each chosen from
+    the unit's own: the definitions it may spawn, the toolkits it may author into, lower caps."""
     grant: dict[str, Any] = {
         "spawn": {
             "type": "array",
-            "items": {"type": "string", "enum": names},
+            "items": {"type": "string", "enum": list(children)},
             "description": "Definitions the child may spawn, from yours.",
         },
     }
@@ -437,6 +434,16 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
         "type": "integer", "minimum": 1,
         "description": "A lower cap on the generation (starting units: 0) a spawn in its subtree reaches.",
     }
+    return grant
+
+
+def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
+    """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant's
+    ``spawn``) on a brief, holding the grant the unit sets for it within its own (``children`` and
+    ``author_tools``, design §12); it returns at once with the child's address, and its report arrives
+    in the inbox."""
+    names = list(children)
+    grant = _grant_properties(children, author_tools)
     return {
         "name": SPAWN_TOOL,
         "description": (
@@ -470,6 +477,35 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                 },
             },
             "required": ["definition", "brief"],
+        },
+    }
+
+
+#: The quick channel's regrant tool (row K6b, ``guard.channel.REGRANT_TOOL``): declared with ``spawn``.
+REGRANT_TOOL = "regrant"
+
+
+def regrant_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
+    """Definition of ``regrant`` — change one of the unit's children's grant (design §12.5), within the
+    unit's own grant (``children``, ``author_tools``)."""
+    return {
+        "name": REGRANT_TOOL,
+        "description": (
+            "Change a child unit's grant, within your own: the grant you give replaces its whole grant "
+            "from its next turn's start; work it started keeps running; it is told."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "child": {"type": "string", "description": "The child's address, as spawn returned it."},
+                "grant": {
+                    "type": "object",
+                    "properties": _grant_properties(children, author_tools),
+                    "additionalProperties": False,
+                    "description": "Its new grant, from your own; give only what its work needs.",
+                },
+            },
+            "required": ["child", "grant"],
         },
     }
 

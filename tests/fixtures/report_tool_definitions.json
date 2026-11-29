@@ -16,6 +16,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -87,7 +88,7 @@
     }
    }
   ],
-  "tools_sha256": "914eab7b4b08568861f1cbd3c4a8d07807e0181f7f90d10c375ad07bfe2797c6"
+  "tools_sha256": "878bd9033e3cbab787b1bff7a66c16ec460f6a753eaa0f06a144495eeedcd7f2"
  },
  "librarian": {
   "names": [
@@ -103,6 +104,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -166,7 +168,7 @@
     }
    }
   ],
-  "tools_sha256": "afa5adf85b068de68c04003e3b6b84454a1b5e343d4ce4f2edfb3c2f5be8216d"
+  "tools_sha256": "2e9f7f65c843c0dd3f8d1f17d6687d6e1a4288c170026d11086f94d2e193af8b"
  },
  "worker": {
   "names": [
@@ -192,6 +194,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -263,7 +266,7 @@
     }
    }
   ],
-  "tools_sha256": "29d8d452b131aa45f8eed8a264f16280a5309048438923fd46de6e568d93e97e"
+  "tools_sha256": "1af4062868dadd349c0380aaa7c5401584d1c50344fb5b91502b5db5af60137d"
  },
  "lead": {
   "names": [
@@ -279,6 +282,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -350,7 +354,7 @@
     }
    }
   ],
-  "tools_sha256": "b40e2916b93bf87de524ccb947b1c7c5c26ea5d44202c681b74645b99d0f8028"
+  "tools_sha256": "6b350a11f5491d6a1219db79744ef174b8c796d45cc6e01a59dd1046645113ea"
  },
  "lead_pipeline": {
   "names": [
@@ -369,6 +373,7 @@
    "list_peers",
    "view_receipt",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -440,7 +445,7 @@
     }
    }
   ],
-  "tools_sha256": "932a817f21989f08d72bbec29dc2be5efd3937732062ad1a6cf18ac58d25c05e"
+  "tools_sha256": "21452419a077a32dd575486dce6471bd0d55a9d796bd232c5c02458709713b9a"
  },
  "worker_no_env": {
   "names": [
@@ -464,6 +469,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -535,7 +541,7 @@
     }
    }
   ],
-  "tools_sha256": "82154609f530c41cb199d780f4d920450a6d9a307c511a28a042ade5b63713ae"
+  "tools_sha256": "98b7d6cbf2b9cfab17f5cacc0ae30196715d9409e15b9dff547f605b9422bd83"
  },
  "lead_catalog": {
   "names": [
@@ -552,6 +558,7 @@
    "view_receipt",
    "wait_for_reply",
    "spawn",
+   "regrant",
    "ask"
   ],
   "report_tools": [
@@ -623,6 +630,6 @@
     }
    }
   ],
-  "tools_sha256": "aad8c9889f89316d645b96147be4521e4bcb0a8955b6ec6bff283aaee85a4a2f"
+  "tools_sha256": "2e794860a5c1d7f8f03f95e849232f9b05c2155a0f71396b07762dbce6f5fb46"
  }
 }

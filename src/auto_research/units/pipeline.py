@@ -1428,9 +1428,25 @@ class Pipeline:
             provider = getattr(self.chain, "provider", None)
             return provider.scope() if provider is not None else None
 
-        return session_tools(self.session, chain=lambda: self.chain, scope=scope,
-                             no_session=self.no_session_text, author_chain=True, pick=self.pick,
-                             sessions=self.sessions)
+        tools = session_tools(self.session, chain=lambda: self.chain, scope=scope,
+                              no_session=self.no_session_text, author_chain=True, pick=self.pick,
+                              sessions=self.sessions)
+
+        def withdrawable(definition: dict, run: Any) -> tuple[dict, Any]:
+            if definition.get("name") != AUTHOR_CHAIN_TOOL:
+                return definition, run
+
+            async def author(arguments: Mapping[str, Any]) -> ToolOutcome:
+                # A regrant that withdrew the grant refuses new chains at once; open groups go on
+                # (row K6b, main's ruling: work started under the old grant keeps running).
+                by = getattr(self.unit, "withdrawn", {}).get(AUTHOR_CHAIN_TOOL)
+                if by is not None:
+                    return ToolOutcome(text=f"author_chain was withdrawn by {by}; ask {by} if you need a tool "
+                                            "authored", is_error=True)
+                return await run(arguments)
+            return definition, author
+
+        return [withdrawable(definition, run) for definition, run in tools]
 
 
 def _coder_property() -> dict:
