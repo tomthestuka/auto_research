@@ -360,14 +360,28 @@ def _worker_surface(provider: Any, validator: Validator | None = None) -> Report
     if workspace is None:
         return None
     return ReportSurface(
-        definitions=_workspace_definitions(workspace),
+        definitions=_workspace_definitions(workspace, _pipeline_declared(provider)),
         edit=_workspace_edit(workspace),
         validator=validator or (lambda: turn_problems(workspace.report_class, UnitTurn(report=workspace))),
         warnings=lambda: report_warnings(workspace),
-        lock=lambda: lock_turn_reports(workspace),
+        lock=lambda: lock_turn_reports(
+            workspace, getattr(provider, "receipts", None), getattr(provider, "receipt_source", None)),
         follows=_WORKER_FOLLOWS,
-        precedes=frozenset({LIST_ENV_TOOL, USE_ENV_TOOL}) | _extra_names(provider),
+        precedes=frozenset({LIST_ENV_TOOL, USE_ENV_TOOL}) | _all_extra_names(provider),
     )
+
+
+def _all_extra_names(provider: Any) -> frozenset[str]:
+    """Every extra tool's name, the coding pipeline's included: an executing provider declares its
+    extra tools, a holder's pipeline tools among them (row K6), after its own."""
+    return frozenset(definition.get("name") for definition, _ in getattr(provider, "extra_tools", ()) or ())
+
+
+def _pipeline_declared(provider: Any) -> bool:
+    """Whether ``provider``'s turn holds a declared coding pipeline, whose tool briefs are reports of
+    the turn (row K4; any holder, row K6)."""
+    pipeline = getattr(provider, "pipeline", None)
+    return pipeline is not None and pipeline.declared()
 
 
 async def _open_brief_problems(workspace: Any) -> list[Problem]:
@@ -397,8 +411,7 @@ def _read_only_surface(provider: Any, validator: Validator | None = None) -> Rep
     if workspace is None and validator is None:
         return None
     # A holder's tool briefs are reports of its turn while its coding pipeline is declared (row K4).
-    pipeline = getattr(provider, "pipeline", None)
-    specs = pipeline is not None and pipeline.declared()
+    specs = _pipeline_declared(provider)
     return ReportSurface(
         definitions=_workspace_definitions(workspace, specs) if workspace is not None else None,
         edit=_workspace_edit(workspace) if workspace is not None else None,
@@ -438,17 +451,19 @@ def _answer_surface(provider: Any, workspace: ReportWorkspace, validator: Valida
     from auto_research.guard.jobs import UnitTurn
 
     if isinstance(provider, SandboxToolProvider):
-        follows, precedes = _WORKER_FOLLOWS, frozenset({LIST_ENV_TOOL, USE_ENV_TOOL}) | _extra_names(provider)
+        follows, precedes = _WORKER_FOLLOWS, frozenset({LIST_ENV_TOOL, USE_ENV_TOOL}) | _all_extra_names(provider)
     elif isinstance(provider, LibrarianToolProvider):
         follows, precedes = _LIBRARIAN_FOLLOWS, frozenset()
     else:
         follows, precedes = _READ_ONLY_FOLLOWS, _extra_names(provider)
     return ReportSurface(
-        definitions=_workspace_definitions(workspace),
+        definitions=_workspace_definitions(workspace, _pipeline_declared(provider)),
         edit=_workspace_edit(workspace),
         validator=validator or (lambda: turn_problems(ANSWER_CLASS, UnitTurn(report=workspace))),
         warnings=lambda: [],
-        lock=lambda: lock_turn_reports(workspace),
+        # A holder's tool briefs filed in an answer turn are minted with it (row K6).
+        lock=lambda: lock_turn_reports(
+            workspace, getattr(provider, "receipts", None), getattr(provider, "receipt_source", None)),
         follows=follows,
         precedes=precedes,
     )

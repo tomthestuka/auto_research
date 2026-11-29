@@ -13,8 +13,9 @@ record, so a caller replaying the run's ``unit.spawn`` lines rebuilds the same t
 
 The rules of a spawn by ``parent`` of ``definition``:
 
-* **grant**: the parent's definition holds a grant naming ``definition`` (no general-purpose child),
-  and the child's own grant names only definitions the parent's names;
+* **grant**: the parent's grant names ``definition`` in its ``spawn`` list (no general-purpose child),
+  and the child's own grant (the one its parent set, design §12) names only definitions and toolkits
+  the parent's names (``spawn``, ``author_tools``);
 * **caps of the child's grant**: each at most what the parent holds (a grant lowers, never raises);
 * **reach**: the child's reach lies within the run's scope, not within its parent's (ruling
   2026-11-22, superseding "monotone down the tree" for reach);
@@ -178,17 +179,20 @@ class Run:
         if held is not None:
             return held
         grant = parent.definition.grant
-        if grant is None:
-            raise SpawnRefused("grant", f"{parent.instance} ({parent.definition.name}) holds no grant, so it spawns "
-                                        "no unit")
-        if definition.name not in grant.children:
-            raise SpawnRefused("grant", f"{parent.instance}'s grant names {', '.join(grant.children)}; "
+        if grant is None or not grant.spawn:
+            raise SpawnRefused("grant", f"{parent.instance} ({parent.definition.name}) holds no grant to spawn, "
+                                        "so it spawns no unit")
+        if definition.name not in grant.spawn:
+            raise SpawnRefused("grant", f"{parent.instance}'s grant names {', '.join(grant.spawn)}; "
                                         f"{definition.name} is not among them")
         if definition.grant is not None:
-            beyond = [child for child in definition.grant.children if child not in grant.children]
-            if beyond:
-                raise SpawnRefused("grant", f"{definition.name}'s grant names {', '.join(beyond)}, which "
-                                            f"{parent.instance}'s grant does not")
+            # The child's allow-list lies within its parent's (design §12.2): what it may spawn and the
+            # toolkits it may author into.
+            for part, held in (("spawn", grant.spawn), ("author_tools", grant.author_tools)):
+                beyond = [name for name in getattr(definition.grant, part) if name not in held]
+                if beyond:
+                    raise SpawnRefused("grant", f"the child's grant.{part} names {', '.join(beyond)}, which "
+                                                f"{parent.instance}'s grant does not")
         self._grant_caps(definition, parent.max_agents, parent.max_depth, name)
         self._reach(definition, name)
         if parent.depth + 1 > parent.max_depth:

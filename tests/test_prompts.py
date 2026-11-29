@@ -11,7 +11,7 @@ def _as_loaded(role: str) -> str:
     from auto_research.agents.prompts import UNIT_ROLES
     from auto_research.units.definitions import definition_of
 
-    granted = role in UNIT_ROLES and definition_of(role).coding_pipeline is not None
+    granted = role in UNIT_ROLES and definition_of(role).author_toolkit is not None
     return load_prompt(role, pipeline=granted)  # type: ignore[arg-type]
 
 

@@ -202,7 +202,7 @@ class Channel:
         if self.seat.spawn is not None:
             from auto_research.agents.react import spawn_tool_def
 
-            defs.append(spawn_tool_def(self.seat.spawn.children))
+            defs.append(spawn_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
         if self.seat.ask is not None:
             from auto_research.agents.react import ask_tool_def
 
@@ -330,11 +330,12 @@ class Channel:
         )
 
     async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
-        """Start a child unit of the seat's grant on a brief (step 5): answered at once with its
-        address, or with the run's refusal as an error."""
+        """Start a child unit of the seat's grant on a brief (step 5), holding the grant the seat sets
+        for it within its own (design §12; omitted: nothing): answered at once with its address, or
+        with the run's refusal as an error."""
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")
-        return await self.seat.spawn.spawn(definition, brief, call=call_id)
+        return await self.seat.spawn.spawn(definition, brief, call=call_id, grant=arguments.get("grant"))
 
     async def ask(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
         """Ask another unit of the run a job (row RC2): answered at once with the job's id, or with

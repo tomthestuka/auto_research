@@ -410,15 +410,40 @@ def list_peers_tool_def() -> dict:
 SPAWN_TOOL = "spawn"
 
 
-def spawn_tool_def(children: Sequence[str]) -> dict:
-    """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant) on a
-    brief; it returns at once with the child's address, and its report arrives in the inbox."""
+def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
+    """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant's
+    ``spawn``) on a brief, holding the grant the unit sets for it within its own (``children`` and
+    ``author_tools``, design §12); it returns at once with the child's address, and its report arrives
+    in the inbox."""
     names = list(children)
+    grant: dict[str, Any] = {
+        "spawn": {
+            "type": "array",
+            "items": {"type": "string", "enum": names},
+            "description": "The definitions the child may spawn in turn, chosen from yours.",
+        },
+    }
+    if author_tools:
+        grant["author_tools"] = {
+            "type": "array",
+            "items": {"type": "string", "enum": list(author_tools)},
+            "description": ("The toolkits the child may author tools into through the coding pipeline, "
+                            "chosen from yours."),
+        }
+    grant["max_agents"] = {
+        "type": "integer", "minimum": 1,
+        "description": "A lower cap on the run's unit count for the spawns the child and its descendants make.",
+    }
+    grant["max_depth"] = {
+        "type": "integer", "minimum": 1,
+        "description": "A lower cap on the generation a spawn by the child or its descendants may create.",
+    }
     return {
         "name": SPAWN_TOOL,
         "description": (
             "Start a child unit on a brief: a separate, self-contained piece of work that can run "
-            "while you go on. It returns at once with the child's address; the child's report "
+            "while you go on. The child holds the grant you give it, chosen from your own. "
+            "It returns at once with the child's address; the child's report "
             "arrives in your inbox with the receipts it cites, which you may then cite. "
             "wait_for_reply waits for it; list_peers lists your child units; message reaches one."
         ),
@@ -437,6 +462,16 @@ def spawn_tool_def(children: Sequence[str]) -> dict:
                     "description": (
                         "The child's whole task: what to find, its inputs by handle or store record, "
                         "what to report. The child reads only this."
+                    ),
+                },
+                "grant": {
+                    "type": "object",
+                    "properties": grant,
+                    "additionalProperties": False,
+                    "description": (
+                        "What the child may do beyond its own tools, within your own grant: the units "
+                        "it may spawn and the toolkits it may author tools into. Give it only what its "
+                        "brief needs; leave it out for a child that does the work itself."
                     ),
                 },
             },
@@ -3354,6 +3389,21 @@ def author_chain_tool_def() -> dict:
                         "what the analysis still needs."
                     ),
                 },
+                "coder_member": _nullable({
+                    "type": "string",
+                    "description": (
+                        "The coder role's member that writes the chain's tools, by its name in the "
+                        "configuration; null takes the first member that passes the vendor rule "
+                        "(coder, co-lead and you each from a different vendor)."
+                    ),
+                }),
+                "colead_member": _nullable({
+                    "type": "string",
+                    "description": (
+                        "The analyst_colead role's member that reviews each submission, by its name in "
+                        "the configuration; null takes the first member that passes the vendor rule."
+                    ),
+                }),
             },
         }),
     }
@@ -3438,6 +3488,14 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
             + "\n".join(f"- {p}" for p in problems),
             is_error=True,
         )
+    choose = getattr(chain, "choose_layout", None)
+    refused = choose(arguments.get("coder_member") or None, arguments.get("colead_member") or None) \
+        if choose is not None else None
+    if refused is not None:
+        # The pipeline's layout is checked when the chain opens (design §2.8, row K6): nothing is filed.
+        return ToolOutcome(text=f"author_chain was not run, and nothing was filed: {refused}. File the "
+                                "chain again naming a pair that passes, or leave both members null.",
+                           is_error=True)
     pool = getattr(chain, "pool", None)
     if pool is not None and pool.left() <= 0:
         # No link could open (design §2.3): nothing is filed, so the turn's decision stays as it was.

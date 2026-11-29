@@ -605,13 +605,13 @@ def run_on_seat(unit: Any, seat: Any) -> None:
     from auto_research.units.runtime import runtime_name
 
     built = unit.definition
-    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.coding_pipeline)
+    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.author_toolkit)
     unit.seat, unit.definition = seat, seat.definition
     if seat.definition.model != built.model:
         unit.model = resolve(seat.definition.model).handles[0]
     # The prompt follows its file, and its runtime note the runtime and the tools the unit holds.
     if (seat.definition.prompt, runtime_name(unit), seat.definition.tool_sets,
-            seat.definition.execution, seat.definition.coding_pipeline) != before:
+            seat.definition.execution, seat.definition.author_toolkit) != before:
         unit.prompt = unit._default_prompt()
 
 
@@ -856,7 +856,7 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
        its catalog logins with ``catalog``), minting into the run's store under its source;
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
-    9. with ``coding_pipeline``: its coding pipeline (``units.pipeline.Pipeline``, kind B, row K4),
+    9. with ``grant.author_tools``: its coding pipeline (``units.pipeline.Pipeline``, kind B, row K4),
        whose tools, ``coder`` address and exit rule its turns hold, drawing on its target toolkit's
        queue in ``run.run_table`` (row K5); ``None`` without the grant.
 
@@ -876,9 +876,9 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     from auto_research.units.pipeline import Pipeline
 
     table = run.run_table
-    unit.pipeline = (Pipeline(unit, queue=table.queue(definition.coding_pipeline) if table is not None else None,
-                              run=table)
-                     if definition.coding_pipeline else None)
+    unit.pipeline = (Pipeline(unit, queue=table.queue(definition.author_toolkit) if table is not None else None,
+                              run=table, worktree_base=run_dir(run.run_id) / "authoring")
+                     if definition.author_toolkit else None)
     held = None
     if definition.reach.stores and run.stores:
         if run.keys is not None:  # raises when the run binds stores without the one the definition names

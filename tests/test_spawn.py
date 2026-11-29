@@ -262,7 +262,9 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     assert verdict.assign_to == "human" and cited[0] in " ".join(verdict.key_findings)
     seat = next(r for r in rows if r["event"] == "unit.seat" and r["actor"] == child)
     assert seat["data"]["how"] == "spawned" and seat["data"]["path"].endswith(f"seats/{child}.yaml")
-    assert yaml.safe_load(Path(seat["data"]["path"]).read_text())["coding_pipeline"] is None
+    # The child holds the grant its parent set: none was given, so it spawns and authors nothing (design §12).
+    assert yaml.safe_load(Path(seat["data"]["path"]).read_text())["grant"] == {
+        "spawn": [], "author_tools": [], "max_agents": None, "max_depth": None}
     ends = [r for r in rows if r["event"] == "unit.end" and r["actor"] == child]
     assert len(ends) == 1 and ends[0]["data"]["reason"] == "the run ended"
     # Ruling Q8: the ledger cut while the spawn ran, before and after the child opened.

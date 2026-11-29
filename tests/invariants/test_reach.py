@@ -70,7 +70,7 @@ def _run(*, max_agents=3, max_depth=2, network=True):
 
 def _parent(tmp_path, *, children=("child", "grandchild"), **caps):
     """A unit definition granted ``children`` (``caps``: a grant's own ``max_agents``, ``max_depth``)."""
-    return _definition("parent", _reach(tmp_path), _units().Grant(children=children, **caps))
+    return _definition("parent", _reach(tmp_path), _units().Grant(spawn=children, **caps))
 
 
 def _child(parent, name="child", grant=None, **reach):
@@ -131,11 +131,11 @@ def test_a_grant_asking_for_larger_budgets_than_the_run_holds_is_refused_at_spaw
     run = _run(max_agents=3, max_depth=3)
     top = _start(run, parent)
     held = {"max_agents": 3, "max_depth": 3}[cap]
-    greedy = units.Grant(children=("grandchild",), **{cap: held + 1})
+    greedy = units.Grant(spawn=("grandchild",), **{cap: held + 1})
     with pytest.raises(units.SpawnRefused, match=cap):
         _spawn(run, top, _child(parent, grant=greedy))
     # The accepted counterpart: a grant with a lower cap spawns.
-    modest = units.Grant(children=("grandchild",), **{cap: held - 1})
+    modest = units.Grant(spawn=("grandchild",), **{cap: held - 1})
     assert _spawn(run, top, _child(parent, grant=modest)).definition.name == "child"
 
 
@@ -145,11 +145,11 @@ def test_a_child_cannot_be_granted_a_definition_its_parent_may_not_spawn(tmp_pat
     parent = _parent(tmp_path, children=("child", "grandchild"))
     run = _run()
     top = _start(run, parent)
-    beyond = units.Grant(children=("sibling",))  # the parent's grant does not name it
+    beyond = units.Grant(spawn=("sibling",))  # the parent's grant does not name it
     with pytest.raises(units.SpawnRefused, match="grant"):
         _spawn(run, top, _child(parent, grant=beyond))
     # The accepted counterpart: a grant naming a definition the parent may spawn.
-    within = units.Grant(children=("grandchild",))
+    within = units.Grant(spawn=("grandchild",))
     assert _spawn(run, top, _child(parent, grant=within)).definition.name == "child"
 
 
@@ -183,7 +183,7 @@ def test_the_agent_count_is_run_wide_counts_the_starting_unit_and_refuses_the_sp
     parent = _parent(tmp_path)
     run = _run(max_agents=3, max_depth=2)  # the parent, a child and one more
     top = _start(run, parent)
-    child = _spawn(run, top, _child(parent, grant=units.Grant(children=("grandchild",))))
+    child = _spawn(run, top, _child(parent, grant=units.Grant(spawn=("grandchild",))))
     # A descendant's spawn draws on the same count as its parent's.
     assert _spawn(run, child, _child(parent, name="grandchild")).definition.name == "grandchild"
     with pytest.raises(units.SpawnRefused, match="max_agents"):
@@ -201,7 +201,7 @@ def test_the_depth_cap_refuses_a_grandchild_past_it(tmp_path):
         parent = _parent(tmp_path)
         run = _run(max_agents=3, max_depth=max_depth)
         # The child's own definition grants a grandchild: only the depth cap can refuse it.
-        child = _spawn(run, _start(run, parent), _child(parent, grant=units.Grant(children=("grandchild",))))
+        child = _spawn(run, _start(run, parent), _child(parent, grant=units.Grant(spawn=("grandchild",))))
         return run, child, _child(parent, name="grandchild")
 
     run, child, grandchild = tree(max_depth=1)

@@ -63,6 +63,14 @@ async def _until(condition) -> None:
     await asyncio.wait_for(poll(), BOUND)
 
 
+def run_definition_grant(role: str):
+    """The grant ``role``'s template holds (its seat runs it unedited in these runs)."""
+    from auto_research.units.definitions import definition_of
+
+    return definition_of({"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker",
+                          "lead": "analyst_lead"}[role]).grant
+
+
 def _run(coro):
     return asyncio.run(asyncio.wait_for(coro, 4 * BOUND))
 
@@ -110,8 +118,11 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
     expected = [message_tool_def(directory), list_peers_tool_def(), view_receipt_tool_def()]
     if "wait_for_reply" not in {d["name"] for d in own}:
         expected.append(wait_for_reply_tool_def())
-    # Step 5: a seat whose definition holds a grant (every shipped one) declares spawn last.
-    expected.append(react.spawn_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer")))
+    # Step 5: a seat whose grant names definitions to spawn (every shipped one) declares spawn last,
+    # offering the child a grant from its own (row K6: the lead's toolkit among its author_tools).
+    held = run_definition_grant(role)
+    expected.append(react.spawn_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer"),
+                                         held.author_tools))
     # Row RC2: every unit of a run may ask another a job; declared last, its peers the units it may ask.
     expected.append(react.ask_tool_def([p for p in directory if p not in ("human", "coder")]))
     assert kept[len(own):] == expected, "the channel's definitions follow the seat's own, unchanged"

@@ -116,7 +116,7 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     our own (``runtime``, its member's package) reads that runtime's tool-name note between the two
     (``runtime_<package>.md``: the runtime's own tools for the tool names the prompts use), when the
     runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`). A unit
-    granted the coding pipeline (``pipeline``, its definition's ``coding_pipeline``) reads
+    granted the coding pipeline (``pipeline``, its definition's ``grant.author_tools``) reads
     ``coding_pipeline.md`` after its role's file.
     """
 

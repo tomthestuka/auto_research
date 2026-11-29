@@ -2149,7 +2149,7 @@ class AnalystLeadAgent(Unit):
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
             "your_turn": _cycle_instruction(authoring_possible, tool_requests or {}, rounds_left,
-                                            self.definition.coding_pipeline,
+                                            self.definition.author_toolkit,
                                             pipeline.queue.left() if authoring_possible else None),
         }
         if tool_requests:

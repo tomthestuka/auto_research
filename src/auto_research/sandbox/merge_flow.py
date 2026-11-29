@@ -1689,7 +1689,7 @@ class AuthoringSession:
         self.reviewed_by: str | None = None
         self.declared_ci_sha256: str | None = None
         #: The toolkit this session authors into (kind B's target: its holder's grant,
-        #: ``coding_pipeline: <toolkit>``): every gate, CI test run, review and commit judges it.
+        #: ``grant.author_tools: [<toolkit>]``): every gate, CI test run, review and commit judges it.
         self.target = target
         self.spec_reads: list[dict[str, str]] = []
         self._env_tools = env_tools  # the attempt's candidate environments (B3c-3), cleared at close
@@ -2753,6 +2753,7 @@ def build_authoring_session(
     approve_edit: Callable[..., str] | None = None,
     monitor: Any | None = None,
     link: str | None = None,
+    colead_member: str | None = None,
 ) -> AuthoringSession:
     """Resolve config + hooks, make the session's worktree (§9.9, row K2), build the author harness
     (seeded via ``coder`` prompt + escalation tools), and return a **not yet connected**
@@ -2777,12 +2778,15 @@ def build_authoring_session(
     measure what decorrelation is worth; the launch preflight still guards the configured roles.
 
     ``target`` is the toolkit the session authors into (kind B's target, the holder's grant
-    ``coding_pipeline: <toolkit>``; a run passes it, ``agents.roles._ChainDriver``). The session
+    ``grant.author_tools: [<toolkit>]``; a run passes it, ``agents.roles._ChainDriver``). The session
     carries it (:attr:`AuthoringSession.target`) and hands it to everything that judges the change:
     the default gate, the coder's CI runs, the default review's diff, the default commit and the
     structure context and author environment built here. ``None`` only for a session built by hand
     (a test, a benchmark): the unbound default, ``toolkit_contract.pipeline_toolkit``. ``toolkit_root``
     is the checkout the coder edits (``target.root`` in a run; a clone in a test).
+
+    ``colead_member`` names the ``analyst_colead`` member the default review routes to (a holder's
+    chosen layout, row K6: ``review.select_pipeline_pair``); ``None``: the first decorrelated one.
     """
     from auto_research.toolkit_contract import pipeline_toolkit
 
@@ -2814,7 +2818,7 @@ def build_authoring_session(
         # work was invisible.
         run_review = make_review_hook(
             colead=colead, author_provider=coder.provider, monitor=monitor,
-            allow_correlated=allow_correlated_review, target=target,
+            allow_correlated=allow_correlated_review, target=target, colead_member=colead_member,
         )
     max_turns = max_turns if max_turns is not None else _cap("tool_author_max_turns", 50)
     submit_cap = submit_cap if submit_cap is not None else _cap("tool_author_submit_cap", 5)

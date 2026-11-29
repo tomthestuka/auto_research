@@ -105,15 +105,24 @@ class ReachSpec(BaseModel):
 
 
 class Grant(BaseModel):
-    """What a unit may spawn (CLAUDE.md §9.7): the definitions it may instantiate as child units, and
-    run-wide caps lower than the run's for the spawns it and its descendants make. A unit spawns only
-    a definition its grant names (no general-purpose child)."""
+    """A unit's allow-list (CLAUDE.md §9.7; user rulings 2026-11-29, design §12): the definitions it
+    may spawn as child units, the toolkits it may author tools into through the coding pipeline
+    (kind B), and run-wide caps lower than the run's for the spawns it and its descendants make. A
+    starting unit's comes from its template (edited at launch); a spawned unit's is the one its parent
+    set at the spawn, within the parent's own. Empty lists hold nothing (least privilege)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    children: tuple[Annotated[str, Field(pattern=NAME_PATTERN)], ...] = Field(
-        min_length=1,
-        description="The definitions (config/units/<name>.yaml stems) the unit may spawn, by name.",
+    spawn: tuple[Annotated[str, Field(pattern=NAME_PATTERN)], ...] = Field(
+        default=(),
+        description="The definitions (config/units/<name>.yaml stems) the unit may spawn, by name; [] spawns none.",
+    )
+    author_tools: tuple[Annotated[str, Field(pattern=NAME_PATTERN)], ...] = Field(
+        default=(),
+        description=(
+            "The toolkits (orchestration.yaml `toolkits:` names) the unit may brief the coding pipeline "
+            "to author a tool into; [] authors none. One toolkit per unit today."
+        ),
     )
     max_agents: int | None = Field(
         default=None, ge=1, strict=True,
@@ -165,18 +174,21 @@ class UnitDefinition(BaseModel):
     toolkits: tuple[str, ...] = Field(
         description="The toolkits (orchestration.yaml `toolkits:` names) whose tools the unit runs.",
     )
-    coding_pipeline: str | None = Field(
-        pattern=NAME_PATTERN,
-        description=(
-            "The toolkit (orchestration.yaml `toolkits:` name) the unit may brief the coding pipeline "
-            "to author a tool into, or null."
-        ),
-    )
     grant: Grant | None = Field(
-        description="The definitions the unit may spawn as child units, with optional lower caps; null: it spawns none.",
+        description=(
+            "The unit's allow-list: the definitions it may spawn, the toolkits it may author tools into, "
+            "and optional lower caps; null: it spawns none and authors none."
+        ),
     )
     caps: UnitCaps = Field(description="The unit's caps, each by its orchestration.yaml key.")
     reach: ReachSpec = Field(description="The places the unit reads and writes and the store role it holds.")
+
+    @property
+    def author_toolkit(self) -> str | None:
+        """The toolkit the unit's coding pipeline authors into (kind B's target, its grant's
+        ``author_tools``; one per unit today), or ``None`` when its grant holds none."""
+        tools = self.grant.author_tools if self.grant is not None else ()
+        return tools[0] if tools else None
 
     @model_validator(mode="after")
     def _a_toolkit_runs_in_a_backend(self) -> "UnitDefinition":

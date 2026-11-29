@@ -539,17 +539,17 @@ class Unit(AgentRole):
         # after its own file (row K4).
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
-                                 pipeline=bool(self.definition.coding_pipeline))
+                                 pipeline=bool(self.definition.author_toolkit))
 
     @property
     def pipeline(self) -> Any:
         """The unit's coding pipeline (``units.pipeline.Pipeline``, kind B, row K4) when its definition
-        names ``coding_pipeline``, else ``None``: set by ``units.wiring.wire_unit``; a unit built outside
+        names ``grant.author_tools``, else ``None``: set by ``units.wiring.wire_unit``; a unit built outside
         the run's wiring gets one at first use."""
         if "_pipeline" not in self.__dict__:
             from auto_research.units.pipeline import Pipeline
 
-            self._pipeline = Pipeline(self) if self.definition.coding_pipeline else None
+            self._pipeline = Pipeline(self) if self.definition.author_toolkit else None
         return self._pipeline
 
     @pipeline.setter
@@ -1342,7 +1342,7 @@ class Unit(AgentRole):
             granted |= set(EXECUTION_TOOLS)
         if self.pipeline is not None:
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
-        if definition.grant is not None:
+        if definition.grant is not None and definition.grant.spawn:
             from auto_research.guard.channel import SPAWN
 
             granted.add(SPAWN)
@@ -1555,6 +1555,31 @@ class Unit(AgentRole):
 
             self.seat = read_seat(self.seat.path, sha256=self.seat.sha256)
             self.definition = self.seat.definition
+        pipeline = self.pipeline
+        if pipeline is None or pipeline.chain is not None:
+            # No grant, or a turn whose role holds the chain itself (the lead's cycle, with the
+            # debate's links: a residual, folded at step 6a when lead and worker become one analyst).
+            return await self._run_turn(task)
+        # Any other turn of a holder (row K6; design §2.3): the pipeline is held for the whole turn,
+        # its tools declared, its chain editing the turn's own conversation.
+        from auto_research.guard.report import report_holder
+
+        holder = report_holder(task.source) or getattr(task.checks, "report", None)
+        pipeline.open_turn(task.source, holder, task.messages)
+        task.share_messages = True
+        if task.checks is not None and getattr(task.checks, "pipeline_target", None) is None:
+            task.checks = dataclasses.replace(task.checks, pipeline_target=pipeline.target)
+        try:
+            return await self._run_turn(task)
+        finally:
+            await pipeline.close_turn()
+
+    async def _run_turn(self, task: TurnTask) -> TurnEnd:
+        """:meth:`run_turn`'s turn, once its coding pipeline is held (or there is none)."""
+        from auto_research.agents import roles
+        from auto_research.agents.react import TURN_END_TOOL
+        from auto_research.units.definitions import CAP_KEYS
+
         definition = self.definition
         self.check_granted(task.source)
         job = task.action == JOB_ACTION  # an answer files no brief and leaves the role's own (RC2)

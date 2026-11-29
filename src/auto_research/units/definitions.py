@@ -68,6 +68,11 @@ class ReportKind:
     fields: tuple[str, ...]
     status_values: tuple[str, ...]
     briefs: tuple[str, ...] = ()
+    #: Whether the report is written on a report workspace that holds the turn's briefs (judged at
+    #: ``turn_end``, locked and minted with the report): what a coding pipeline grant needs, since its
+    #: tool briefs ``spec<n>`` are briefs of the holder's turn (row K6). The librarian's report is its
+    #: provider's own editor, which holds none.
+    brief_workspace: bool = True
 
 
 REPORTS: Mapping[str, ReportKind] = {
@@ -77,6 +82,7 @@ REPORTS: Mapping[str, ReportKind] = {
         LiteratureReport,
         tuple(block.field for block in LIBRARIAN_BLOCKS),
         get_args(LiteratureReport.model_fields["status"].annotation),
+        brief_workspace=False,
     ),
     "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
     "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
@@ -110,7 +116,7 @@ EXECUTION_TOOLS: tuple[str, ...] = (
     USE_ENV_TOOL,
 )
 
-#: The tools a ``coding_pipeline: <toolkit>`` grant brings (``wait_for_reply`` is the channel's).
+#: The tools a ``grant.author_tools: [<toolkit>]`` grant brings (``wait_for_reply`` is the channel's).
 CODING_PIPELINE_TOOLS: tuple[str, ...] = (AUTHOR_CHAIN_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL)
 
 def _cap_reader(name: str) -> Callable[[], int]:
@@ -219,9 +225,13 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
         for name in definition.toolkits:
             if name not in declared:
                 unknown("toolkits", name, declared)
-    if definition.coding_pipeline is not None and definition.coding_pipeline not in toolkit_names():
+    authored = definition.grant.author_tools if definition.grant is not None else ()
+    for name in authored:
         # Kind B's target (ruling 2026-11-22): the toolkit its pipeline authors into, a declared one.
-        unknown("coding_pipeline", definition.coding_pipeline, toolkit_names())
+        if name not in toolkit_names():
+            unknown("grant.author_tools", name, toolkit_names())
+    if (problem := pipeline_grant_problem(definition)) is not None:
+        problems.append(problem)
     problems += reach_problems(definition.reach)
     if definition.reach.stores:
         declared_stores = _store_names()
@@ -245,11 +255,27 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
                             "network), or set network: true")
     tools = [tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())]
     tools += list(EXECUTION_TOOLS) if definition.execution else []
-    tools += list(CODING_PIPELINE_TOOLS) if definition.coding_pipeline else []
+    tools += list(CODING_PIPELINE_TOOLS) if definition.author_toolkit else []
     twice = sorted({tool for tool in tools if tools.count(tool) > 1})
     if twice:
         problems.append(f"tool_sets: the sets declare {', '.join(twice)} more than once")
     return problems
+
+
+def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
+    """Why ``definition`` cannot hold its ``grant.author_tools``, or ``None`` (row K6, design §12.4): at
+    most one toolkit (one holder drives one target today), and a report kind written on a brief
+    workspace (:attr:`ReportKind.brief_workspace`), where the tool briefs ``author_chain`` files are
+    judged at ``turn_end``, locked and minted."""
+    authored = definition.grant.author_tools if definition.grant is not None else ()
+    if len(authored) > 1:
+        return (f"grant.author_tools: {', '.join(authored)} name {len(authored)} toolkits, and a unit's coding "
+                "pipeline authors into one; name the one it authors into")
+    kind = REPORTS.get(definition.report)
+    if not authored or kind is None or kind.brief_workspace:
+        return None
+    return (f"grant.author_tools: the report {definition.report!r} holds no briefs, and a coding pipeline's "
+            "tool briefs are briefs of its holder's turn; grant it to a unit whose report files briefs")
 
 
 def _load(path: Path, toolkit_names: Callable[[], frozenset[str]]) -> UnitDefinition:
@@ -333,8 +359,8 @@ def check_unit_definitions() -> None:
     scope = run_scope().environments
     for name, definition in sorted(definitions.items()):
         if definition.grant is not None:
-            problems += [f"{name}: grant.children: no definition {child!r} in this folder"
-                         for child in definition.grant.children if child not in definitions]
+            problems += [f"{name}: grant.spawn: no definition {child!r} in this folder"
+                         for child in definition.grant.spawn if child not in definitions]
         if definition.reach.environments != "all":
             problems += [f"{name}: reach.environments: {env!r} is not an environment of the run "
                          f"({', '.join(sorted(scope)) or 'none'})"
@@ -364,6 +390,7 @@ __all__ = [
     "definition_of",
     "load_definition",
     "load_definitions",
+    "pipeline_grant_problem",
     "resolve_problems",
     "units_dir",
 ]

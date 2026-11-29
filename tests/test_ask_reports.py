@@ -250,8 +250,11 @@ def test_a_busy_unit_answers_after_its_turn(tmp_path):
                 await answering.wait()
                 return "write_report", {"content": ANSWER}
 
+            # Before the second answer turn the lead's earlier turns are past the cold-cache floor (its job
+            # turns declare its coding pipeline's tools, row K6), so the turn-boundary compaction forks:
+            # two calls whose answers give no sections (the record is code's), then the turn.
             run.models["lead"].load([hold, ("turn_end", {"summary": "filed"}), hold_answer,
-                                     ("turn_end", {"summary": "answered"}),
+                                     ("turn_end", {"summary": "answered"}), "no sections", "no sections",
                                      ("write_report", {"content": ANSWER}), ("turn_end", {"summary": "answered"})])
             cycle = asyncio.create_task(run._entry("lead", QUESTION, [], seat=0, nudges=(), human_files=())())
             await asyncio.sleep(0.5)
