@@ -30,9 +30,10 @@ class CheckResult(MessageModel):
     detail: str = ""
 
 
-#: The gate's CI pipeline: its jobs, in the order a report lists them. Every one is required: the
+#: The gate's CI pipeline: its own jobs, in the order a report lists them. Every one is required: the
 #: orchestration holds this list (``sandbox.gate`` maps each check to its job), and nothing a toolkit
-#: declares removes a job.
+#: declares removes a job; the toolkit's declared jobs (its ``ci.yaml``, bound at the launch, step 6
+#: K3) follow them on the report as ``toolkit.<name>``, each required too.
 GATE_JOBS: tuple[str, ...] = (
     "change_scope",      # what the change may touch, and that it stays as judged while the tests run
     "environments",      # each environment definition the change touches or its packages name
@@ -40,13 +41,20 @@ GATE_JOBS: tuple[str, ...] = (
     "structural",        # a test, a manifest entry, manifest keys and the one manifest literal
     "minting",           # argument kinds, return roles, figure shape, the dynamic return check (G15): every result mintable
     "tests",             # the change's own tests, twice, every one run and passed, the same outcomes
-    "regression",        # the toolkit's earlier fast tests, once
+    "regression",        # each package's earlier fast tests, once
 )
 
 
-def jobs_pass(jobs: Sequence["GateJob"]) -> bool:
-    """The verdict the jobs give: every required job listed, none failed, and the tests job passed."""
-    return ([j.name for j in jobs] == list(GATE_JOBS) and all(j.status != "fail" for j in jobs)
+def required_jobs(declared: Sequence[str] = ()) -> list[str]:
+    """Every job a report lists, in order: :data:`GATE_JOBS`, then each of the toolkit's ``declared``
+    jobs (by name, as its ``ci.yaml`` declares them) as ``toolkit.<name>``."""
+    return [*GATE_JOBS, *(f"toolkit.{name}" for name in declared)]
+
+
+def jobs_pass(jobs: Sequence["GateJob"], declared: Sequence[str] = ()) -> bool:
+    """The verdict the jobs give: every required job listed (ours and the toolkit's ``declared`` ones,
+    :func:`required_jobs`), none failed, and the tests job passed."""
+    return ([j.name for j in jobs] == required_jobs(declared) and all(j.status != "fail" for j in jobs)
             and any(j.name == "tests" and j.status == "pass" for j in jobs))
 
 
@@ -81,6 +89,9 @@ class GateReport(MessageModel):
     jobs: tuple[GateJob, ...] = ()
     """The pipeline's jobs in order, every one required; the gate derives ``passed`` from them. A
     tuple of frozen jobs, so the verdict the validator checked stays the one the report carries."""
+    declared: tuple[str, ...] = ()
+    """The toolkit's declared jobs the gate ran (its ``ci.yaml`` as the launch bound it), by name:
+    each is required on ``jobs`` as ``toolkit.<name>`` after the pipeline's own."""
     layer_a: list[CheckResult] = Field(default_factory=list)
     layer_b: list[CheckResult] = Field(default_factory=list)
     findings: list[CheckResult] = Field(default_factory=list)
@@ -102,10 +113,10 @@ class GateReport(MessageModel):
     def _passed_is_the_jobs_verdict(self) -> "GateReport":
         """A pass is the jobs' verdict: ``passed=True`` needs every required job listed, none failed
         and the tests job passed; a report listing its jobs states the verdict they give."""
-        if (self.passed or self.jobs) and self.passed != jobs_pass(self.jobs):
+        if (self.passed or self.jobs) and self.passed != jobs_pass(self.jobs, self.declared):
             raise ValueError(f"passed={self.passed} disagrees with the jobs "
-                             f"{[(j.name, j.status) for j in self.jobs]} (every job of {list(GATE_JOBS)} "
-                             "listed, none failed, the tests job passed)")
+                             f"{[(j.name, j.status) for j in self.jobs]} (every job of "
+                             f"{required_jobs(self.declared)} listed, none failed, the tests job passed)")
         return self
 
 

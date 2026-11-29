@@ -132,6 +132,15 @@ def bind_run_contract(orch: dict[str, Any], run_id: str) -> None:
         raise RuntimeError(f"run {run_id}: the configuration declares another toolkit contract than run(s) "
                            f"{sorted(_CONTRACT_RUNS)} in this process run on; start it when they finish, "
                            "or in a process of its own")
+    if _CONTRACT_RUNS and toolkit_contract.bound_ci() is not None:
+        # The toolkits' CI declarations the running runs bound stay theirs (step 6 K3): this run shares
+        # them, unless a toolkit's ci.yaml changed since, which it cannot run beside them.
+        now = toolkit_contract.ci_record({c.name: toolkit_contract.read_ci(c) for c in declared})
+        if now != toolkit_contract.ci_record(toolkit_contract.bound_ci()):
+            raise RuntimeError(f"run {run_id}: a toolkit's ci.yaml changed since run(s) {sorted(_CONTRACT_RUNS)} "
+                               "in this process were launched; start it when they finish, or in a process of its own")
+        _CONTRACT_RUNS.add(run_id)
+        return
     toolkit_contract.bind(orch)
     _CONTRACT_RUNS.add(run_id)
 
@@ -167,6 +176,25 @@ def bind_run_stores(orch: dict[str, Any], run_id: str) -> None:
                            "or in a process of its own")
     store_config.bind(orch)
     _STORE_RUNS.add(run_id)
+
+
+def _bound_toolkit_ci() -> dict[str, dict] | None:
+    from auto_research import toolkit_contract
+
+    return toolkit_contract.ci_record(toolkit_contract.bound_ci())
+
+
+def _toolkit_ci_refusal(recorded: Any) -> str | None:
+    """Why a resume cannot run on its toolkits' CI declarations (``toolkit_contract.ci_resume_problem``):
+    read from the configuration's contract as it stands, before anything is bound; a contract that
+    does not read is left to the preflight's ``toolkit_contract`` refusal."""
+    from auto_research import toolkit_contract
+
+    try:
+        contracts = toolkit_contract.toolkits(config_paths.load_orchestration_config())
+    except (OSError, ValueError):
+        return None
+    return toolkit_contract.ci_resume_problem(recorded, contracts)
 
 
 def _bound_report_jobs() -> dict[str, list[str]] | None:
@@ -1188,6 +1216,9 @@ async def run_research(
                     refusal = (f"the run recorded report jobs this runtime cannot bind ({exc}); start it "
                                "again as a new run")
             if launched is not None and refusal is None:
+                # The toolkits' own CI (step 6 K3): a resume runs on the ci.yaml its launch recorded.
+                refusal = _toolkit_ci_refusal(launched.get("toolkit_ci"))
+            if launched is not None and refusal is None:
                 request = ResearchRequest.model_validate(launched["request"])
                 max_iterations = launched.get("max_iterations", max_iterations)
                 report_formats = launched.get("report_formats", report_formats)
@@ -1338,6 +1369,9 @@ async def run_research(
                 "report_formats": resolved_formats,
                 # Each report class's jobs, bound at the launch (row RC0); a resume binds these.
                 "report_jobs": _bound_report_jobs(),
+                # Each toolkit's own CI jobs (its ci.yaml at the launch commit, step 6 K3), with the
+                # file's SHA-256; a resume whose toolkit's file changed is refused.
+                "toolkit_ci": _bound_toolkit_ci(),
             },
         )
         started = True

@@ -2084,11 +2084,12 @@ def test_a_legacy_tool_keeps_its_entry_and_a_changed_entry_makes_its_tool_new_ag
     assert not check.passed and 'declares no "returns"' in check.detail
 
 
-def test_the_earlier_tests_hold_the_toolkits_root_level_checks(tmp_path):
-    """The regression run reads every top-level folder's tests/ (a support package's checks judge
-    every tool, value boxes row 8) and a tests/ at the root; hidden and private folders are not."""
-    for folder in ("demo_utils/tests", "demo_utils/skills", "storelib/tests", "tests", ".cache/tests",
-                   "__pycache__/tests", "envs/demo"):
+def test_the_earlier_tests_are_each_packages_tests_only(tmp_path):
+    """The regression run reads each package's tests/; a check outside the packages (a support
+    package's, a tests/ at the root) runs only as a job the toolkit's ci.yaml declares (step 6 K3),
+    never found by folder."""
+    for folder in ("demo_utils/tests", "demo_utils/skills", "other_utils", "storelib/tests", "tests",
+                   ".cache/tests", "__pycache__/tests", "envs/demo"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "demo_utils" / "skills" / "__init__.py").write_text("TOOL_MANIFEST = {}\n")
-    assert gate._earlier_tests(tmp_path, pipeline_toolkit()) == ["demo_utils/tests", "storelib/tests", "tests"]
+    assert gate._earlier_tests(tmp_path, pipeline_toolkit()) == ["demo_utils/tests"]

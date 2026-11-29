@@ -1118,9 +1118,13 @@ The **trust boundary** (§9.4) — code, not an LLM opinion — and the toolkit'
 (Phase 3 step 0a W3, D18). `run_gate` is the one entry point; it reports **named jobs**
 (`GateReport.jobs`, `gate.JOBS`, in this order), each `pass | fail | skip(reason)` with the checks it
 ran. Every job is **required**: the orchestration holds the list (`schemas.GATE_JOBS`) and each
-job's checks (`_job_of`), and nothing a toolkit declares removes one. `passed` comes from the jobs
-alone (`schemas.merge.jobs_pass`: every job listed, none failed, the `tests` job passed), and
-`GateReport` refuses a `passed` the jobs do not give.
+job's checks (`_job_of`), and nothing a toolkit declares removes one. After them come **the toolkit's
+own jobs** (step 6 K3): each job of its `ci.yaml`, as the launch bound it
+(`toolkit_contract.declared_ci(target)`, never read from the tree under judgement), listed as
+`toolkit.<name>` with its one check of that name, each required too (`GateReport.declared` names them).
+`passed` comes from the jobs alone (`schemas.merge.jobs_pass(jobs, declared)`: every job listed, ours
+then the declared ones, none failed, the `tests` job passed), and `GateReport` refuses a `passed` the
+jobs do not give. A gate run by hand (no launch bound a declaration) runs our seven only.
 
 | Job | Checks (today's names, kept) |
 |---|---|
@@ -1130,11 +1134,12 @@ alone (`schemas.merge.jobs_pass`: every job listed, none failed, the `tests` job
 | `structural` | `structural.test_present`, `.tool_manifest_entry`, `.manifest_keys`, `.manifest_literal` |
 | `minting` | `structural.argument_kinds`, `structural.return_roles`, `provenance.figure_shape`, `layer_b.returns*` (G15; `.roles`) |
 | `tests` | `layer_b.pytest`, `determinism`, `layer_b.data`, `layer_b.skipped`, `layer_b.live`, `layer_b.export` |
-| `regression` | `layer_b.regression` (the earlier fast tests, the toolkit's root-level checks included) |
+| `regression` | `layer_b.regression` (each package's earlier fast tests) |
+| `toolkit.<name>` | `toolkit.<name>`: pytest over the declared job's test paths (outside every package and `envs/`, preflight `toolkit_ci`), its `marks`, in its `env`, once, from the judged export (whose files at those paths are the base's: outside the change scope) |
 
 A failed check fails its job, whatever else holds. Otherwise a job skips only for a reason the gate
-states: `tests`/`regression` when an earlier job failed (the reason names it); `regression` when a
-caller's runner runs only the change's tests; `environments` and `regression` when they have nothing
+states: `tests`/`regression` and every declared job when an earlier job failed (the reason names it);
+`regression` and every declared job when a caller's runner runs only the change's tests; `environments` and `regression` when they have nothing
 to run (no definition touched or named; no earlier tests). Any other job with no check fails, and the
 `tests` job fails when no test of the change ran. **Every test of the change runs and passes**: a
 skip, an XFAIL or an XPASS in the first run fails `layer_b.skipped`, naming the test and its reason
@@ -1745,7 +1750,10 @@ the hook mapping a fake-model verdict — no live LLM).
   its call (PASSED/FAILED; the recorder loads there), listing only failures the main run did
   not. It is outside the determinism compare. With no changed tests only the regression run
   happens. An environment group holding only earlier tests whose build fails reports
-  `layer_b.env.<id>` naming those tests.
+  `layer_b.env.<id>` naming those tests. `declared=` (the toolkit's `CiJob`s whose `env` is this
+  group's, from `_run_layer_b`) runs each declared job once the same way (its `marks`, its test paths,
+  `-o junit_logging=all`, the recorder's judgement), one check `toolkit.<name>` per job ("a test of the
+  toolkit's CI job <name> that fails with this change: <id>"); both go through one local `once`.
 - The toolkit's fast tests are the toolkit contract's `test_classes.fast` (default
   `"not slow and not live"`), a pytest `-m` expression (`toolkit_contract`).
 - `gate._in_package(rel) -> bool` — a toolkit-relative path is a top-level package (the contract's
@@ -1755,11 +1763,11 @@ the hook mapping a fake-model verdict — no live LLM).
   `{}` when absent or unparseable.
 - `gate._bounded_text(text, cap)` → `str` — head two thirds and tail third with an elision marker
   (`_bounded_pytest_output` is it at the configured cap).
-- `gate._earlier_tests(export)` → `list[str]` — every package's `tests/` folder of the judged
-  export and the toolkit's root-level checks: the `tests/` of every other top-level folder (not hidden,
-  not `_`-prefixed, not a link; the store helper's `storelib/tests`, whose store-access check judges
-  every tool: value boxes row 8, review S1) and a root `tests/`; `_run_layer_b` groups them by the
-  environment each folder names (a support folder naming none runs in the default one).
+- `gate._earlier_tests(export, target)` → `list[str]` — every package's `tests/` folder of the judged
+  export; `_run_layer_b` groups them by the environment each package names. The checks outside the
+  packages (the store helper's `storelib/tests`, whose store-access check judges every tool) run as
+  the toolkit's declared jobs (step 6 K3), never found by folder; `_run_layer_b` groups each declared
+  job by its `env`.
 - `gate._parse_junit_outcomes(junit_path)` → `dict[str,str]` — pure: parse a JUnit XML report
   into `{"<classname>::<name>": PASSED/FAILED/ERROR/SKIPPED}` (read from each `<testcase>`'s
   child element). Returns `{}` on an absent/unparseable report.
@@ -1954,7 +1962,7 @@ the hook mapping a fake-model verdict — no live LLM).
 - `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
   → what the coder reads.
 - `gate.run_tests_job(worktree, tool_spec, *, runner=None, target=None)` → `gate.CiTestRun(passed, jobs, checks)` —
-  the `tests` and `regression` jobs (`gate.TEST_JOBS`) by `run_gate`'s own code: `gate._default_runner`
+  the `tests` and `regression` jobs (`gate.TEST_JOBS`) and the toolkit's declared jobs (`toolkit.<name>`) by `run_gate`'s own code: `gate._default_runner`
   (the default runner, its watched tools, and `runner` bound into it) and `gate._judged_tests` (the
   test runs on the export), both extracted from `run_gate`. `checks`: every check those runs compute
   (`gate._computed_by_the_test_runs`: the two jobs', `layer_b.returns*`, `layer_b.env.*`); `passed`: the
@@ -2204,3 +2212,4 @@ says otherwise.
   user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
   the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
 - 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).
+- 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs. The gate runs each job of the toolkit's `ci.yaml` as the launch bound it (`toolkit_contract.declared_ci(target)`) after our seven, as `toolkit.<name>`, in submissions and the coder's `run_ci` (`run_tests_job`), from the judged export; `_pipeline`/`_passed` take the declared names, `GateReport.declared` carries them; `_earlier_tests` returns each package's tests only (folder discovery of root-level checks retired); the regression loop and the declared jobs share one local `once`. Tests: `tests/test_toolkit_ci.py`, `tests/test_gate_returns.py` (a declared job judges a change, runs in `run_ci`, read from the binding not the tree).
