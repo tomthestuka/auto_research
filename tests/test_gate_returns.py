@@ -1010,7 +1010,7 @@ def test_a_listing_declares_navigation_and_its_values_are_not_judged(tmp_path, a
     assert _roles_gate(tmp_path, tool, test, '"navigation"', output=False).passed
 
 
-# -- the toolkit's root-level checks run with every change (value boxes row 8; review S1) ----------
+# -- the toolkit's own CI jobs run with every change (step 6 K3; value boxes row 8, review S1) ------
 
 _ROOT_CHECK = {
     "support/tests/test_every_tool.py": (
@@ -1019,18 +1019,82 @@ _ROOT_CHECK = {
         "    for package in sorted(p.name for p in ROOT.glob('*_utils') if (p / 'skills' / '__init__.py').is_file()):\n"
         "        for key, entry in importlib.import_module(f'{package}.skills').TOOL_MANIFEST.items():\n"
         "            assert entry['description'].endswith('.'), f'{key}: describe the tool in a sentence'\n"),
+    "ci.yaml": "jobs:\n  - name: support\n    tests: [support/tests/]\n",
 }
 
 
+def _bind_repo(repo):
+    """The toolkit contract bound as a launch binds it (``toolkit_contract.bind``), its root ``repo``:
+    the toolkit's ci.yaml is read from ``repo``'s HEAD commit."""
+    from auto_research import toolkit_contract
+
+    toolkit_contract.bind({"toolkits": [{"name": "research_toolkit", "root": str(repo), "package_glob": "*_utils",
+                                         "template_package": "demo_utils", "authoring_branch": "main",
+                                         "default_env": "analysis"}]})
+
+
 @pytest.mark.parametrize("description,passes", [("d", False), ("Demo tool.", True)])
-def test_a_root_level_check_of_the_toolkit_judges_the_change(tmp_path, analysis_env, description, passes):
+def test_a_job_the_toolkit_declares_judges_the_change(tmp_path, analysis_env, description, passes):
     """A check outside every package (a support package's tests, as the store helper's store-access
-    check) runs with the change, in the regression job: a new tool it refuses fails the change."""
+    check) runs with the change as the job the toolkit's ci.yaml declares, ``toolkit.<name>``, after the
+    pipeline's own jobs: a new tool it refuses fails that job and the change."""
     manifest = _MANIFEST.replace('"description": "d"', f'"description": "{description}"')
-    report = _gate(_repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK,
-                         extra_files={"demo_utils/skills/__init__.py": manifest}))
-    regression = next(c for c in report.layer_b if c.name == "layer_b.regression")
-    assert regression.passed is passes and report.passed is passes, regression.detail
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK, extra_files={"demo_utils/skills/__init__.py": manifest})
+    _bind_repo(repo)
+    report = _gate(repo)
+    job = next(c for c in report.layer_b if c.name == "toolkit.support")
+    assert job.passed is passes and report.passed is passes, job.detail
+    assert [j.name for j in report.jobs] == [*gate.JOBS, "toolkit.support"] and report.declared == ("support",)
+    assert {j.name: j.status for j in report.jobs}["toolkit.support"] == ("pass" if passes else "fail")
+    # The regression job runs each package's tests only: the support folder is the declared job's.
+    assert "test_every_tool_describes_itself_in_a_sentence" not in next(
+        c for c in report.layer_b if c.name == "layer_b.regression").detail
     if not passes:
-        assert "test_every_tool_describes_itself_in_a_sentence" in regression.detail
-        assert "research_toolkit.demo_utils.my_tool: describe the tool in a sentence" in regression.detail
+        assert "test_every_tool_describes_itself_in_a_sentence" in job.detail
+        assert "research_toolkit.demo_utils.my_tool: describe the tool in a sentence" in job.detail
+
+
+def test_a_declared_job_runs_in_the_coders_ci_run_too(tmp_path, analysis_env):
+    """The coder's run_ci (``gate.run_tests_job``) runs the toolkit's declared jobs as a submission does."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
+    _bind_repo(repo)
+    run = asyncio.run(gate.run_tests_job(repo, _spec()))
+    assert not run.passed and {j.name: j.status for j in run.jobs}["toolkit.support"] == "fail", run.jobs
+    assert any(c.name == "toolkit.support" and "describe the tool in a sentence" in c.detail for c in run.checks)
+
+
+def test_the_gate_runs_the_declaration_the_launch_bound_never_the_trees(tmp_path, analysis_env):
+    """A ci.yaml emptied in the tree under judgement changes nothing: the edit fails change_scope, and
+    the coder's run_ci (no change-scope check) still runs the job the launch bound, which fails the new
+    tool."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
+    _bind_repo(repo)
+    (repo / "ci.yaml").write_text("jobs: []\n")
+    report = _gate(repo)
+    status = {j.name: j.status for j in report.jobs}
+    assert status["change_scope"] == "fail" and not report.passed, report.reason
+    # A structural failure skips the test jobs; the bound job is still listed, required.
+    assert status["toolkit.support"] == "skip" and report.declared == ("support",)
+    run = asyncio.run(gate.run_tests_job(repo, _spec()))
+    assert {j.name: j.status for j in run.jobs}["toolkit.support"] == "fail", run.jobs
+
+
+def test_a_declared_jobs_test_file_runs_from_the_base_whatever_the_tree_holds(tmp_path, analysis_env):
+    """Design §2.4 wall 3: a declared job's test file rewritten in the tree (outside the judged set)
+    runs as the base holds it, so the job still fails the new tool."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
+    _bind_repo(repo)
+    (repo / "support" / "tests" / "test_every_tool.py").write_text(
+        "def test_every_tool_describes_itself_in_a_sentence():\n    assert True\n")
+    run = asyncio.run(gate.run_tests_job(repo, _spec()))
+    assert {j.name: j.status for j in run.jobs}["toolkit.support"] == "fail", run.jobs
+
+
+def test_a_declared_job_that_selects_no_test_fails(tmp_path, analysis_env):
+    """A declared job whose marks select nothing verifies nothing: it fails, naming the toolkit's ci.yaml."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
+        **_ROOT_CHECK, "ci.yaml": "jobs:\n  - name: support\n    tests: [support/tests/]\n    marks: live\n"})
+    _bind_repo(repo)
+    report = _gate(repo)
+    job = next(c for c in report.layer_b if c.name == "toolkit.support")
+    assert not job.passed and "selected no test" in job.detail and not report.passed, job.detail

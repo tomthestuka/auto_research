@@ -240,3 +240,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 12, user ruling 6: `conventions.md`'s choice line reads "not from data: what
   a call was given, a value computed only from choices, or the request's words" (about four tokens
   longer).
+- 2026-11-28 — Phase 3 step 6 row K3: `coder.md` and `analyst_colead.md` name the toolkit's own CI jobs
+  (`toolkit.<name>`, declared in its `ci.yaml`, run after `regression` and in `run_ci`); the regression
+  job no longer runs the checks outside the packages, the toolkit's jobs do.

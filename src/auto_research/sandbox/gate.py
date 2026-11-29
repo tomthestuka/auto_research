@@ -17,7 +17,10 @@ jobs alone (:func:`_passed`). The jobs, by the checks each runs:
   minting         structural.argument_kinds, structural.return_roles, provenance.figure_shape,
                   layer_b.returns.* (G15; .roles: what each tool returns against its declared roles)
   tests           layer_b.pytest, determinism, layer_b.data, layer_b.export
-  regression      layer_b.regression (the earlier fast tests, the toolkit's root-level checks included)
+  regression      layer_b.regression (each package's earlier fast tests)
+then each job the toolkit declares in its ``ci.yaml`` (bound at the launch, ``toolkit_contract.declared_ci``;
+step 6 K3) as ``toolkit.<name>``, its one check of that name: pytest over the job's test paths, outside
+every package and ``envs/``, in its environment, with its marks; every one required.
 The test jobs run the toolkit's test classes (the contract's ``test_classes``): a change's own
 tests of every class but ``live`` (no network here), twice; the earlier ``fast`` ones once; each
 ``data("<name>")`` test on the data set config ``test_data`` names, bound read-only and named by
@@ -56,6 +59,7 @@ import ast
 import asyncio
 import contextlib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -74,8 +78,17 @@ from auto_research.config_paths import code_gate_yaml, orchestration_yaml
 from auto_research.sandbox import returns
 from auto_research.sandbox.registry import manifest_literal, manifest_rebinding
 from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec
-from auto_research.schemas.merge import jobs_pass
-from auto_research.toolkit_contract import ToolkitContract, pipeline_toolkit, shared_folders, toolkits
+from auto_research.schemas.merge import jobs_pass, required_jobs
+from auto_research.toolkit_contract import (
+    CI_FILE,
+    CI_JOB_PREFIX,
+    CiJob,
+    ToolkitContract,
+    declared_ci,
+    pipeline_toolkit,
+    shared_folders,
+    toolkits,
+)
 
 
 # ----------------------------------------------------------------------------
@@ -1474,7 +1487,7 @@ async def _default_test_runner(
     worktree: Path, test_paths: list[str], *, timeout_s: int = 900,
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
-    runner: Any | None = None, target: ToolkitContract,
+    runner: Any | None = None, target: ToolkitContract, declared: tuple[CiJob, ...] = (),
 ) -> dict:
     """Run the worktree's tests twice and compare **per-test outcomes** for determinism.
 
@@ -1655,31 +1668,43 @@ async def _default_test_runner(
                 if returns_tools and test_paths else ([], [])
             )
             regression_checks: list[CheckResult] = []
-            if regression:
-                # The toolkit's earlier fast tests, once, for regression (user rules 2026-11-04): one
-                # pytest call per package (two packages' test files may share a name), outside the
-                # determinism maps; the recorder judges only the watched tools they happen to call.
-                ignored = [f"--ignore={path}" for path in test_paths]
+            seen = {(c.name, c.detail) for c in return_checks}
+
+            serial = itertools.count()
+
+            def once(check: str, runs: list[tuple[str, list[str]]], marks: str, *, what: str, one: str,
+                     ignored: list[str], closing: str, selects: bool = False) -> None:
+                """Each of ``runs`` (``(label, paths)``) once, its ``marks`` selected, outside the
+                determinism maps, one pytest call per run (two packages' test files may share a name);
+                one check ``check`` for all of them, and the recorder's judgement of the watched tools
+                they happen to call. ``what`` names the tests, ``one`` a test of them, in a failure's detail.
+                ``selects``: a run that selects no test (pytest exit 5) fails the check (a declared job
+                that runs nothing verifies nothing); otherwise it passes (a package with no fast test)."""
                 failing: dict[str, str] = {}  # test id -> what it returned
                 unfinished: list[tuple[str, str]] = []  # (what happened, pytest output)
-                data_skipped: list[str] = []  # an earlier data test the gate skipped fails the change too
-                seen = {(c.name, c.detail) for c in return_checks}
-                for index, folder in enumerate(regression):
-                    junit3 = Path(td) / f"junit_regression{index}.xml"
+                data_skipped: list[str] = []  # a data test the gate skipped fails the change too
+                at = len(regression_checks)
+                for label, paths in runs:
+                    junit3 = Path(td) / f"junit_once{next(serial)}.xml"
                     # junit_logging=all: each failure's captured output travels with it in the report.
-                    rc3, out3, map3, calls3 = _run(str(junit3), ["-m", classes.fast, "-o", "junit_logging=all", *ignored,
-                                                                  folder], packages=frozenset({folder.split("/", 1)[0]}))
+                    rc3, out3, map3, calls3 = _run(str(junit3), ["-m", marks, "-o", "junit_logging=all", *ignored,
+                                                                  *paths],
+                                                   packages=frozenset(p.split("/", 1)[0] for p in paths))
                     texts = _junit_failures(junit3)
                     broken = [t for t, outcome in map3.items() if outcome not in ("PASSED", "SKIPPED")]
                     failing.update({t: texts.get(t, "") for t in broken})
-                    data_skipped += _data_skips(_junit_data_tests(junit3))
+                    data_skipped.extend(_data_skips(_junit_data_tests(junit3)))
                     if rc3 == 2 and broken:
-                        unfinished.append((f"pytest stopped at a collection error in {folder}, so its other tests "
+                        unfinished.append((f"pytest stopped at a collection error in {label}, so its other tests "
                                            "ran no further", ""))
-                    elif rc3 not in (0, 5) and not broken:  # 5: no earlier fast test in this package
-                        unfinished.append((f"the earlier fast tests in {folder} did not finish within {timeout_s}s"
+                    elif rc3 == 5 and selects:
+                        unfinished.append((f"the {what} in {label} selected no test (marks {marks!r}); the "
+                                           f"toolkit's {CI_FILE} names what the job runs, outside this change: "
+                                           "message the lead with this check", ""))
+                    elif rc3 not in (0, 5) and not broken:  # 5: no selected test there
+                        unfinished.append((f"the {what} in {label} did not finish within {timeout_s}s"
                                            if rc3 == 124 else
-                                           f"the earlier fast tests in {folder} ended with pytest exit code {rc3}", out3))
+                                           f"the {what} in {label} ended with pytest exit code {rc3}", out3))
                     # The recorder loads when a test reaches its call; a run where none did has nothing to judge.
                     if returns_tools and any(outcome in ("PASSED", "FAILED") for outcome in map3.values()):
                         watched_checks, _unobserved = returns.judge(junit3.with_suffix(".returns"), returns_tools, calls3)
@@ -1690,21 +1715,31 @@ async def _default_test_runner(
                 names = sorted(failing)
                 shown = names[:_REGRESSION_SHOWN]
                 share = _layer_b_output_cap() // max(1, len(shown) + sum(1 for _what, out in unfinished if out))
-                parts = [f"an earlier test that fails with this change: {t}\n{_bounded_text(failing[t], share)}"
+                parts = [f"{one} that fails with this change: {t}\n{_bounded_text(failing[t], share)}"
                          for t in shown]
                 rest = names[len(shown):]
                 if rest:
-                    parts.append(f"and {len(rest)} more earlier tests that fail with this change: "
+                    parts.append(f"and {len(rest)} more {what} that fail with this change: "
                                  + ", ".join(rest[:20]) + (f" and {len(rest) - 20} more" if len(rest) > 20 else ""))
-                parts += [what + (":\n" + _bounded_text(out, share) if out else ".") for what, out in unfinished]
+                parts += [line + (":\n" + _bounded_text(out, share) if out else ".") for line, out in unfinished]
                 if data_skipped:
                     parts.append(_data_skip_detail(data_skipped))
                 ok = not (failing or unfinished or data_skipped)
-                regression_checks.insert(0, CheckResult(
-                    name="layer_b.regression", layer="B", passed=ok,
-                    detail="" if ok else "\n\n".join(
-                        parts + ["Make the change keep every earlier fast test of the toolkit passing."]),
-                ))
+                regression_checks.insert(at, CheckResult(
+                    name=check, layer="B", passed=ok, detail="" if ok else "\n\n".join(parts + [closing])))
+
+            if regression:
+                # Each package's earlier fast tests, once, for regression (user rules 2026-11-04).
+                once("layer_b.regression", [(folder, [folder]) for folder in regression], classes.fast,
+                     what="earlier tests", one="an earlier test", ignored=[f"--ignore={path}" for path in test_paths],
+                     closing="Make the change keep every earlier fast test of the toolkit passing.")
+            for job in declared:
+                # The toolkit's own CI jobs (its ci.yaml, bound at the launch; step 6 K3), each once,
+                # its marks selected, over test paths outside every package (preflight toolkit_ci).
+                once(job.report_name, [(", ".join(job.tests), list(job.tests))], job.marks,
+                     what=f"tests of the toolkit's CI job {job.name}",
+                     one=f"a test of the toolkit's CI job {job.name}", ignored=[], selects=True,
+                     closing=f"Make the change keep the toolkit's CI job {job.name} passing (its {CI_FILE}).")
     except _Stopped as stop:
         # A run that cannot be judged (its store, the brief's data) ends Layer B with that one
         # check: no partial verdict beside it (ruling B: an infrastructure fault is the only failure).
@@ -1968,9 +2003,12 @@ _JOB_OF_CHECK = {
 
 
 def _job_of(name: str) -> str:
-    """The job a check belongs to. A check of the test run no rule names is the tests job's."""
+    """The job a check belongs to. A declared job's check carries the job's name (``toolkit.<name>``);
+    a check of the test run no rule names is the tests job's."""
     if name in _JOB_OF_CHECK:
         return _JOB_OF_CHECK[name]
+    if name.startswith(CI_JOB_PREFIX):
+        return name
     for prefix, job in (("structural.env_definition.", "environments"), ("layer_b.env.", "environments"),
                         ("no_fabrication.", "no_fabrication"), ("provenance.", "minting"),
                         ("layer_b.returns", "minting"), ("structural.", "structural")):
@@ -1979,17 +2017,20 @@ def _job_of(name: str) -> str:
     return "tests"
 
 
-def _pipeline(layer_a: list[CheckResult], layer_b: list[CheckResult], skipped: dict[str, str]) -> list[GateJob]:
-    """Every job of :data:`JOBS` with its status. A failed check fails its job, whatever else holds;
+def _pipeline(layer_a: list[CheckResult], layer_b: list[CheckResult], skipped: dict[str, str],
+              declared: tuple[str, ...] = ()) -> list[GateJob]:
+    """Every job of :data:`JOBS`, then each of the toolkit's ``declared`` jobs (``toolkit.<name>``),
+    with its status. A failed check fails its job, whatever else holds;
     otherwise a job the gate did not run is ``skip`` with the reason in ``skipped``; the tests job
     fails when no test of the change ran (an untested tool is not mergeable, §9.4); a job with no
     check fails, except ``environments`` and ``regression``, which may have nothing to run and skip
     saying so; else ``pass``."""
-    checks: dict[str, list[CheckResult]] = {job: [] for job in JOBS}
+    order = required_jobs(declared)
+    checks: dict[str, list[CheckResult]] = {job: [] for job in order}
     for check in (*layer_a, *layer_b):
-        checks[_job_of(check.name)].append(check)
+        checks.setdefault(_job_of(check.name), []).append(check)
     jobs = []
-    for job in JOBS:
+    for job in order:
         mine = checks[job]
         names = [c.name for c in mine]
         failed = [c.name for c in mine if not c.passed]
@@ -2016,10 +2057,10 @@ _NOTHING_TO_CHECK = {
 }
 
 
-def _passed(jobs: list[GateJob]) -> bool:
-    """The verdict, from the required jobs only (``schemas.merge.jobs_pass``): every job listed, none
-    failed, and the change's own tests passed."""
-    return jobs_pass(jobs)
+def _passed(jobs: list[GateJob], declared: tuple[str, ...] = ()) -> bool:
+    """The verdict, from the required jobs only (``schemas.merge.jobs_pass``): every job listed (ours
+    and the toolkit's ``declared`` ones), none failed, and the change's own tests passed."""
+    return jobs_pass(jobs, declared)
 
 
 def _report_hash(layer_a: list[CheckResult], layer_b: list[CheckResult]) -> str:
@@ -2054,6 +2095,8 @@ async def run_gate(
     worktree = Path(worktree)
     cfg = config if config is not None else _code_gate_config()
     target = _target(target)
+    # The toolkit's own CI jobs, as the launch bound them (never read from the tree under judgement).
+    declared = tuple(job.name for job in declared_ci(target).jobs)
 
     targets = collect_targets(worktree, target)
     # Enumerated once, here, BEFORE Layer B runs: an artifact a tool's own test writes into the
@@ -2167,17 +2210,19 @@ async def run_gate(
         ))
         if watched is None:
             skipped["regression"] = "the test runner given to the CI pipeline runs the change's own tests only"
+            skipped.update({CI_JOB_PREFIX + name: skipped["regression"] for name in declared})
     else:
         # The tests did not run: their jobs skip with the reason, and the failed structure fails the gate.
         before = [job for job in JOBS if any(_job_of(c.name) == job and not c.passed for c in structural)]
         skipped["tests"] = skipped["regression"] = (
             f"the {' and '.join(before)} job{'s' if len(before) > 1 else ''} failed; the tests run once "
             f"{'they pass' if len(before) > 1 else 'it passes'}")
+        skipped.update({CI_JOB_PREFIX + name: skipped["tests"] for name in declared})
 
     # passed ⇔ no required job failed ∧ the change's own tests ran and passed (an untested run never
     # passes, §9.4; findings never enter this).
-    jobs = _pipeline(layer_a, layer_b, skipped)
-    passed = _passed(jobs)
+    jobs = _pipeline(layer_a, layer_b, skipped, declared)
+    passed = _passed(jobs, declared)
 
     reason = "gate passed" if passed else _failure_reason(layer_a, layer_b, jobs)
     # Ruling B: a fault outside the change is said apart, so it is not charged to the submission.
@@ -2185,7 +2230,7 @@ async def run_gate(
     infra = set(failing) if failing and all(n.startswith("infrastructure.") for n in failing) else set()
     return GateReport(
         passed=passed, jobs=jobs, layer_a=layer_a, layer_b=layer_b, findings=findings,
-        reason=reason, report_hash=_report_hash(layer_a, layer_b), manifest=manifest, base=base,
+        reason=reason, report_hash=_report_hash(layer_a, layer_b), manifest=manifest, base=base, declared=declared,
         infrastructure="" if not infra else "recurring" if INFRA_REAL_STORE in infra else "passing",
     )
 
@@ -2228,9 +2273,9 @@ async def _judged_tests(worktree: Path, targets: dict[Path, set[int] | None], ma
 
 
 class CiTestRun(NamedTuple):
-    """What :func:`run_tests_job` reports: ``passed``, the ``tests`` and ``regression`` jobs, and the
-    checks those test runs computed (theirs, the return checks, and an environment that did not
-    build for them)."""
+    """What :func:`run_tests_job` reports: ``passed``, the ``tests`` and ``regression`` jobs and the
+    toolkit's declared ones, and the checks those test runs computed (theirs, the return checks, and
+    an environment that did not build for them)."""
 
     passed: bool
     jobs: list[GateJob]
@@ -2241,26 +2286,29 @@ class CiStopped(Exception):
     """A :func:`run_tests_job` run its runner's stop ended before it finished."""
 
 
-#: The jobs :func:`run_tests_job` runs.
+#: The pipeline's own jobs :func:`run_tests_job` runs (the toolkit's declared jobs run there too).
 TEST_JOBS = ("tests", "regression")
 
 
 def _computed_by_the_test_runs(name: str) -> bool:
-    """A check the test runs themselves compute: the tests and regression jobs', the return checks
-    (``layer_b.returns*``: what each tool the tests call returned and wrote, the minting job's runtime
-    half) and an environment built for the runs (``layer_b.env.*``). Never a scan or a structural check."""
-    return _job_of(name) in TEST_JOBS or name.startswith(("layer_b.returns", "layer_b.env."))
+    """A check the test runs themselves compute: the tests and regression jobs', the toolkit's declared
+    jobs', the return checks (``layer_b.returns*``: what each tool the tests call returned and wrote,
+    the minting job's runtime half) and an environment built for the runs (``layer_b.env.*``). Never a
+    scan or a structural check."""
+    return (_job_of(name) in TEST_JOBS or name.startswith(CI_JOB_PREFIX)
+            or name.startswith(("layer_b.returns", "layer_b.env.")))
 
 
 async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | None = None,
                         target: ToolkitContract | None = None) -> CiTestRun:
-    """The CI pipeline's ``tests`` and ``regression`` jobs on ``worktree``, run by the code
-    :func:`run_gate` runs (:func:`_default_runner`, :func:`_judged_tests`): the change's tests twice,
-    each package's in the environment it names, the data sets and the throwaway store, no network,
-    then the toolkit's earlier fast tests; reported with every check those runs compute
+    """The CI pipeline's ``tests`` and ``regression`` jobs and the toolkit's declared jobs on
+    ``worktree``, run by the code :func:`run_gate` runs (:func:`_default_runner`, :func:`_judged_tests`):
+    the change's tests twice, each package's in the environment it names, the data sets and the
+    throwaway store, no network, then each package's earlier fast tests and each declared job; reported
+    with every check those runs compute
     (:func:`_computed_by_the_test_runs`). The coder's ``run_ci`` ([F33], [H13]); no scan, no
     structural and no change-scope check runs here. ``passed``: the tests job passed, the regression
-    job did not fail and every reported check passed.
+    job and every declared job did not fail and every reported check passed.
 
     ``runner`` (an ``env_build.StoppableRunner``): its stop kills the pytest runs it starts, and a
     watch cancels this run so an environment build ends through the gate's own cancel handler
@@ -2270,6 +2318,7 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
     ``None`` only for a run by hand (:func:`_target`)."""
     worktree = Path(worktree)
     target = _target(target)
+    declared = tuple(job.name for job in declared_ci(target).jobs)
     task = asyncio.current_task()
 
     async def watch() -> None:
@@ -2294,7 +2343,8 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
     determinism = CheckResult(name="determinism", layer="A", passed=bool(outcome.get("deterministic", True)),
                               detail=outcome.get("determinism_detail", ""))
     checks = [c for c in (determinism, *outcome.get("results", [])) if _computed_by_the_test_runs(c.name)]
-    jobs = [j for j in _pipeline([], checks, {}) if j.name in TEST_JOBS]
+    jobs = [j for j in _pipeline([], checks, {}, declared)
+            if j.name in TEST_JOBS or j.name.startswith(CI_JOB_PREFIX)]
     passed = (all(j.status != "fail" for j in jobs) and any(j.name == "tests" and j.status == "pass" for j in jobs)
               and all(c.passed for c in checks))
     return CiTestRun(passed, jobs, checks)
@@ -2326,10 +2376,11 @@ async def _run_layer_b(
     naming none. The groups' outcomes are merged into one. With ``watched`` (the default runner's return recorder), each group watches only its own
     environment's tools: another environment's may not even import there.
 
-    With the default runner (``watched`` given), each group also runs, once, the toolkit's earlier
-    fast tests (the toolkit contract's ``test_classes.fast``) of every package naming that environment, for regression (user
-    rule 2026-11-04): :func:`_earlier_tests`. An injected runner keeps its ``(worktree,
-    test_paths)`` call."""
+    With the default runner (``watched`` given), each group also runs, once, the earlier fast tests
+    (the toolkit contract's ``test_classes.fast``) of every package naming that environment, for
+    regression (user rule 2026-11-04): :func:`_earlier_tests`; and each job the toolkit declares
+    (``toolkit_contract.declared_ci``, bound at the launch) whose environment it is. An injected
+    runner keeps its ``(worktree, test_paths)`` call."""
     # The default runner tests a package naming no environment in the default one, judged like any
     # other; an injected runner keeps `None` for it.
     default = target.default_env if watched is not None else None
@@ -2341,18 +2392,22 @@ async def _run_layer_b(
     for path in test_paths:
         groups.setdefault(runs_in(path.split("/", 1)[0]), []).append(path)
     earlier: dict[str | None, list[str]] = {}
+    declared: dict[str | None, list[CiJob]] = {}
     if watched is not None:
         for path in _earlier_tests(export, target):
             earlier.setdefault(runs_in(path.split("/", 1)[0]), []).append(path)
             groups.setdefault(runs_in(path.split("/", 1)[0]), [])
-    if list(groups) == [None] and not earlier:
+        for job in declared_ci(target).jobs:
+            declared.setdefault(job.env, []).append(job)
+            groups.setdefault(job.env, [])
+    if list(groups) == [None] and not earlier and not declared:
         return await test_runner(export, test_paths)
 
     def own(env_id):
         if watched is None:
             return {}
         return {"returns_tools": {k: v for k, v in watched.items() if runs_in(v[0].split(".", 1)[0]) == env_id},
-                "regression": earlier.get(env_id, [])}
+                "regression": earlier.get(env_id, []), "declared": tuple(declared.get(env_id, []))}
     merged: dict = {"results": [], "findings": [], "deterministic": True, "determinism_detail": ""}
     for env_id, paths in groups.items():
         if env_id is None:
@@ -2363,7 +2418,9 @@ async def _run_layer_b(
                 outcome = {"results": [CheckResult(
                     name=f"layer_b.env.{env_id}", layer="B", passed=False,
                     detail=f"envs/{env_id} did not build, so "
-                           + ("its package's tests" if paths else "the earlier fast tests of the packages naming it")
+                           + ("its package's tests" if paths else
+                              "the earlier fast tests of the packages naming it" if earlier.get(env_id) else
+                              "the toolkit's CI jobs that run in it")
                            + f" could not run: {error}",
                 )], "deterministic": True}
             else:
@@ -2378,18 +2435,12 @@ async def _run_layer_b(
 
 
 def _earlier_tests(export: Path, target: ToolkitContract) -> list[str]:
-    """The toolkit's test folders, relative to ``export``: every package's ``tests/`` (the toolkit's
-    layout) and its root-level checks, the ``tests/`` of every other top-level folder (a support
-    package such as the store helper, whose checks judge every tool: value boxes row 8) and a
-    ``tests/`` at the root. The runner selects their fast tests (the toolkit contract's
-    ``test_classes.fast``) and leaves out the change's own test files, which ran already."""
-    folders = {f"{p}/tests" for p in target.packages(export) if (export / p / "tests").is_dir()}
-    folders |= {f"{d.name}/tests" for d in export.iterdir()
-                if d.is_dir() and not d.is_symlink() and not d.name.startswith((".", "_"))
-                and (d / "tests").is_dir() and not (d / "tests").is_symlink()}
-    if (export / "tests").is_dir() and not (export / "tests").is_symlink():
-        folders.add("tests")
-    return sorted(folders)
+    """Every package's ``tests/`` folder (the toolkit's layout), relative to ``export``. The runner
+    selects their fast tests (the toolkit contract's ``test_classes.fast``) and leaves out the
+    change's own test files, which ran already. The checks outside the packages (a support package's,
+    such as the store helper's store-access check) run as the jobs the toolkit declares in its
+    ``ci.yaml`` (step 6 K3), never found by folder."""
+    return sorted(f"{p}/tests" for p in target.packages(export) if (export / p / "tests").is_dir())
 
 
 async def _gate_environment(export: Path, env_id: str) -> tuple[Any | None, str]:

@@ -316,8 +316,11 @@ carried by **reference** (`FigureRef`), never embedded
 - `CheckResult(name: str, layer: "A"|"B", passed: bool, detail: str = "")` — one gate
   check; `detail` is the machine-readable reason fed back to the author on failure.
 - `GATE_JOBS` — the gate's CI jobs in report order (`change_scope`, `environments`, `no_fabrication`,
-  `structural`, `minting`, `tests`, `regression`), all required; `jobs_pass(jobs)` — the verdict they
-  give (every job listed, none failed, `tests` passed).
+  `structural`, `minting`, `tests`, `regression`), all required; `required_jobs(declared=())` — every
+  job a report lists: `GATE_JOBS`, then each of the toolkit's declared jobs (its `ci.yaml`, step 6 K3)
+  as `toolkit.<name>`; `jobs_pass(jobs, declared=())` — the verdict they give (every required job
+  listed in that order, none failed, `tests` passed). `GateReport.declared: tuple[str, ...]` — the
+  declared job names the gate ran; the report's validator requires them.
 - `GateJob(name: str, status: "pass"|"fail"|"skip", reason: str = "", checks: list[str] = [])` (frozen) —
   one job of the gate's CI pipeline (`sandbox.gate.JOBS`): `fail` names its failing checks, `skip`
   says why it did not run.
@@ -452,3 +455,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 9: field descriptions a model reads say each value a claim rests on is a
   citation (`AnalystReport.findings`, `AnswerReport.answer`, `ReviewerReport.abstract`,
   `LiteratureFinding.claim`), replacing "every number its own citation".
+- 2026-11-28 — Phase 3 step 6 row K3: `required_jobs(declared)`, `jobs_pass(jobs, declared)` and `GateReport.declared`: our seven jobs, then every job the toolkit declares (`toolkit.<name>`), each required.

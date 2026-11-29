@@ -240,7 +240,7 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   launched or wired, recorded `run.resume.refused` (level 1, `{run_id, error}`), the connector closed,
   raised as `ResumeRefused` (a `PreflightError`; `_refuse_resume`); a stopped run resumes; a ledger
   with no `run.start` and nothing else a run writes starts fresh (and needs its request). **A resume runs on what its launch
-  recorded:** the first `run.start`'s `report_jobs` (row RC0: each report class's jobs, bound at the launch by `RunLaunch.start` → `bind_run_report_jobs` and at a resume from the record), its `request`, `max_iterations` and `report_formats` (recorded since
+  recorded:** the first `run.start`'s `report_jobs` (row RC0: each report class's jobs, bound at the launch by `RunLaunch.start` → `bind_run_report_jobs` and at a resume from the record), its `toolkit_ci` (step 6 K3: each toolkit's `ci.yaml` SHA-256 and job names, `toolkit_contract.ci_record` of the declarations the launch bound; a resume whose record is missing, or whose toolkit's file at its HEAD now differs, is refused before anything is written, `_toolkit_ci_refusal` → `toolkit_contract.ci_resume_problem`), its `request`, `max_iterations` and `report_formats` (recorded since
   R2f; `position.recorded_launch`); `request=None` and the others unset take them, an explicit value
   that differs is refused the same way, naming each (`position.launch_mismatch`). The CLI's `request`
   is optional with `--resume`, and `run_research_nohup`'s resume argv names no request, cap or format. **The resume sequence (R2h; R1 §2)**, each step one mechanism's replay, none calling
@@ -515,8 +515,9 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   configuration it read once, before its preflight, and releases when it ends however it ends, so
   every reader (`toolkit()`) sees the contract the run was launched with. While a run of the process
   holds it, a run whose configuration declares another contract (or an invalid block) is refused; a
-  run with the same contract shares it; once none holds it, a later run binds its own configuration's
-  whole contract. With none holding it, an invalid block binds nothing; the preflight's contract
+  run with the same contract shares it, and the toolkits' CI declarations the running runs bound
+  (step 6 K3; refused when a toolkit's `ci.yaml` changed since); once none holds it, a later run binds
+  its own configuration's whole contract, each toolkit's `ci.yaml` read afresh. With none holding it, an invalid block binds nothing; the preflight's contract
   check refuses it.
 - `build_graph(..., human_handler=None)` — constructs and compiles the six-node state graph
   (`review`, `literature`, `analysis`, `finalize_run`, `compose_report`, `human`).
@@ -613,3 +614,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`agents.report_jobs.resolve_classes`; a run launched before the `job` and `answer` classes) is refused
   beside `launch_mismatch`, before anything is written (`run.resume.refused`, `ResumeRefused`).
 - 2026-11-28 — Phase 3 step 6 row K1: `wire_seat_files` and `check_seat_topology` bind no pipeline target (`_check_target` deleted); they still refuse holders naming two toolkits (`units.seats.pipeline_target`); `release_run_contract` only lets go of the contract. Two runs of one process may hold different targets.
+- 2026-11-28 — Phase 3 step 6 row K3: `run.start` records `toolkit_ci` (`_bound_toolkit_ci`); a resume whose recorded toolkit CI is missing or differs from each toolkit's HEAD `ci.yaml` is refused (`_toolkit_ci_refusal`, `ResumeRefused`); `bind_run_contract` keeps the running runs' CI declarations and refuses a run beside them whose toolkit's `ci.yaml` changed.

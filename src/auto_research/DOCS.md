@@ -118,6 +118,11 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   model under one function name; a failing one would reach the analysts as missing tools and nothing
   else), `toolkit_contract.check_toolkits_clean` (`toolkit_branch_clean`: every declared toolkit on
   its authoring branch with a clean tree, `merge_flow.check_toolkit_branch_clean` per toolkit),
+  `toolkit_contract.check_toolkit_ci` (`toolkit_ci`, after it, step 6 K3: each toolkit's `ci.yaml`
+  reads, and holds no job whose test path lies inside a package or `envs/`, no name equal to one of
+  `schemas.merge.GATE_JOBS`, no `marks` pytest cannot compile, no environment the toolkit does not define, no test path the checkout
+  lacks; every test folder outside the packages, a `tests/` at the root or in a top-level folder, is
+  named by a job),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
   `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
@@ -359,6 +364,22 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `committed_tools(contract) -> frozenset[str]` — the tools the toolkit's authoring branch holds at its
   tip (each manifest key, `<package>.<tool>` and `<tool>`), read from git as data, so a running coding
   session's uncommitted work is not counted (row RC0: a tool brief's `depends_on {"tool"}` names one).
+- **The toolkit's own CI jobs** (step 6 K3, design §2.4): `CI_FILE = "ci.yaml"` at the toolkit root,
+  one key `jobs:`, a list of `CiJob {name ([a-z][a-z0-9_]*), tests (paths below the root, '/'-written,
+  no '..'), marks (pytest -m; default the contract's fast class), env (envs/<name>; default
+  default_env)}`, names unique; `CiJob.report_name` is `toolkit.<name>` (`CI_JOB_PREFIX`).
+  `read_ci(contract) -> ToolkitCi` — read from the checkout's `HEAD` commit (never the working tree),
+  defaults filled; never raises: `ToolkitCi(jobs, sha256 (of the file's bytes; None: no file), problem)`.
+  `bind(config)` reads each declared toolkit's declaration (the launch's binding, through
+  `graph.runtime.bind_run_contract`); a contract read without a bind binds none; `reset()` clears them.
+  `declared_ci(contract) -> ToolkitCi` — the bound declaration of that toolkit (same name and root);
+  empty outside a launch (a gate or CI test run by hand runs the required jobs only); raises
+  `ValueError` for a bound one with a problem, and inside a launch for a toolkit it did not bind. `bound_ci()`; `ci_record(declarations)` — `{name: {sha256, jobs}}`, what
+  `run.start` records as `toolkit_ci`; `ci_resume_problem(recorded, contracts)` — why a resume cannot
+  run (no record, or a toolkit's HEAD `ci.yaml` differs by SHA-256, or the set of toolkits differs).
+  `check_toolkit_ci()` — launch check `toolkit_ci` (above). The gate runs the bound jobs
+  (`sandbox.gate`); an edit to `ci.yaml` fails `change_scope` (only package files and environment
+  definitions are in scope).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -436,3 +457,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   `stores:` of each toolkit the unit names (`storelib/tool_config.yaml`, read as data; a toolkit naming none with
   no store tool passes). The fixture toolkit now carries `storelib/tool_config.yaml`.
 - 2026-11-28 — Phase 3 step 6 row K1: `_PIPELINE`, `check_pipeline`, `bind_pipeline` and `unbind_pipeline` deleted (the one-target-per-process global); `pipeline_toolkit()` kept only as the unbound default of a pipeline function run by hand (one declared toolkit; several: `ValueError` naming them); `reset()` no longer touches a target.
+- 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs (`ci.yaml`): `CiJob`, `ToolkitCi`, `read_ci` (from the checkout's HEAD), `bind()` reads each toolkit's declaration, `declared_ci`, `bound_ci`, `ci_record`, `ci_resume_problem`; launch preflight item `toolkit_ci` (`check_toolkit_ci`), registered after `toolkit_branch_clean`. research_toolkit's `ci.yaml` names `storelib/tests` in `envs/archive` (toolkit `be85dd9`, user-approved).
