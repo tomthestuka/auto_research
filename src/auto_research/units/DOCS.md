@@ -1344,8 +1344,11 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `CODER_ARG`; row K8: `Chain.restore(rows, actor, turn)` and its helpers (`_refile`, `_restore_link`,
   `_reopen_of`, `_restore_layout`, `_opening_mark`, `_land_again`, `_close_restored`,
   `_fail_restored`, `_open_state`), `Chain._open(..., reopen=, drive=, number=, mark=)` returning the
-  session, `stopped_links`, `filed_chains`, `record_counts(session)`, `COUNTS_EVENT`
-  (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `COUNTERS`, `INTERRUPTED_DRIVE`.
+  session, `stopped_links`, `filed_chains`, `filed_chain_calls`, `record_counts(session)`, `COUNTS_EVENT`
+  (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `FILING_EVENT`
+  (`pipeline.chain.filing {call, first}`, written before each `author_chain` runs), `COUNTERS`,
+  `INTERRUPTED_DRIVE`, `Group.reopened`, `_carry_counts`, `_adopt_on_record`, `_unknown_brief`,
+  `_close_session`, `_pruned_patch`.
 - `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
   `Unit._chain_driver` (the pipeline's running chain, under its pre-K4 name).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),

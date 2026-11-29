@@ -2911,7 +2911,7 @@ def build_authoring_session(
             if not _is_ancestor(toolkit_root, reopen.base_ref, base_ref):
                 raise RuntimeError(f"the recorded base {reopen.base_ref[:12]} of link {link} is not on "
                                    f"{direct_branch}; the link cannot reopen on it")
-            base_ref = reopen.base_ref
+            pass
         merge_queue.open_session_tree(toolkit_root, worktree, link_branch, base_ref)
         # Persisted beside the ledger (the link folder is the coder's to write), for a resume.
         try:
@@ -2925,7 +2925,7 @@ def build_authoring_session(
             link_dir, tool_spec.proposed_tool_name, base_ref=base_ref)
         if reopen is not None and reopen.patch is not None:
             try:
-                pass
+                restore_submission_snapshot(worktree, reopen.patch)
                 restored_submission = dict(reopen.entry or {})
             except Exception:  # noqa: BLE001 — the tree stays at its base; the note says where the work is
                 restored_submission = {**(reopen.entry or {}), "unapplied": str(reopen.patch)}
