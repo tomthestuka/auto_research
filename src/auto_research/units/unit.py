@@ -106,15 +106,19 @@ class KeyDiverged(RuntimeError):
 
 
 def _with_notices(messages: list, notices: Sequence[str]) -> list:
-    """``messages`` with ``notices`` (texts, minting nothing) at the end of the turn's first message,
-    the task's user message (row K7); unchanged with none."""
+    """``messages`` itself, ``notices`` (texts, minting nothing) put at the end of the turn's first
+    message, the task's user message (row K7); unchanged with none. The list is changed in place: a
+    turn that shares its conversation (the lead's cycle, whose chain marks positions in it) keeps
+    one list."""
     if not notices:
         return messages
     text = "\n\n".join(notices)
     last = messages[-1] if messages else None
     if isinstance(last, ModelMessage) and last.role == "user":
-        return [*messages[:-1], last.model_copy(update={"content": f"{last.content}\n\n{text}"})]
-    return [*messages, ModelMessage(role="user", content=text)]
+        messages[-1] = last.model_copy(update={"content": f"{last.content}\n\n{text}"})
+    else:
+        messages.append(ModelMessage(role="user", content=text))
+    return messages
 
 
 def _canonical(value: Any) -> Any:
@@ -876,6 +880,8 @@ class Unit(AgentRole):
         line = {"key": key, "turn": kwargs["turn_id"], "action": kwargs.get("action")}
         if continuing is None:
             pinned = getattr(self.sandbox, "pinned_commit", None)
+            # How far the landing notices its first message carries reach (row K7, landing_notices).
+            through = self.__dict__.pop("_notices_through", None)
             await self._turn_line(TURN_START, f"{self.agent_key or self.role} started a "
                                   f"{kwargs.get('action')} turn", {
                                       **line, "args_sha256": call.args_sha256 if mine else None,
@@ -883,7 +889,9 @@ class Unit(AgentRole):
                                       "base": dict(kwargs["history_base"]) if kwargs.get("history_base")
                                       else None,
                                       # The toolkit commit its REPL reads this turn (row K7).
-                                      **({"toolkit": pinned} if isinstance(pinned, str) else {})})
+                                      **({"toolkit": pinned} if isinstance(pinned, str) else {}),
+                                      **({"notices_through": through} if isinstance(through, int)
+                                         and kwargs.get("action") != "resume" else {})})
         try:
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)
@@ -977,10 +985,12 @@ class Unit(AgentRole):
     def landing_notices(self) -> list[str]:
         """The ruled notices (design §2.7) of every chain that landed a tool into a toolkit this unit
         sees (:meth:`toolkits_seen`), posted by another holder since this unit's last fresh turn
-        started: each chain's ``pipeline.chain.notice`` line after this unit's latest
-        ``unit.turn.start`` of a fresh turn (a resumed turn is no fresh turn), in ledger order. A
-        unit's first fresh turn reads none (it starts on the toolkit as it stands); a run with no
-        ledger file, none."""
+        started: each chain's ``pipeline.chain.notice`` line past what its latest ``unit.turn.start``
+        of a fresh turn (a resumed turn is no fresh turn) says it was told (``notices_through``, the
+        ledger sequence its read reached; else that line's own), in ledger order, so a notice posted
+        between that read and that line is told at the next fresh turn. A unit's first fresh turn reads
+        none (it starts on the toolkit as it stands); a run with no ledger file, none. Sets
+        :attr:`_notices_through` for the turn's start line (``Unit._react``)."""
         from auto_research.monitor.events import read_rows
         from auto_research.units.pipeline import CHAIN_NOTICE
 
@@ -990,18 +1000,23 @@ class Unit(AgentRole):
             return []
         actor = self.agent_key or self.role
         run_id = getattr(self.monitor, "run_id", None)
-        started = False
-        notices: list[str] = []
+        told: int | None = None
+        through = 0
+        notices: list[tuple[int, str]] = []
         for row in read_rows(path, needles=(f'"{TURN_START}"', f'"{CHAIN_NOTICE}"')):
             data = row.get("data") or {}
             if (run_id is not None and row.get("run_id") != run_id) or not isinstance(data, Mapping):
                 continue
+            sequence = row.get("sequence") if isinstance(row.get("sequence"), int) else 0
             if row.get("event") == TURN_START and row.get("actor") == actor and data.get("action") != "resume":
-                started, notices = True, []
-            elif (row.get("event") == CHAIN_NOTICE and data.get("toolkit") in seen
-                  and data.get("holder") != actor and data.get("text")):
-                notices.append(str(data["text"]))
-        return notices if started else []
+                marked = data.get("notices_through")
+                told = marked if isinstance(marked, int) else sequence
+            elif row.get("event") == CHAIN_NOTICE:
+                through = max(through, sequence)
+                if data.get("toolkit") in seen and data.get("holder") != actor and data.get("text"):
+                    notices.append((sequence, str(data["text"])))
+        self._notices_through = max(through, told or 0)
+        return [text for sequence, text in notices if told is not None and sequence > told]
 
     async def take_toolkit(self) -> list[str]:
         """The fresh-turn hook of row K7, run before a fresh turn's task is read and again as it starts
@@ -1036,7 +1051,7 @@ class Unit(AgentRole):
         if registry is not None and hasattr(registry, "pin"):
             try:
                 registry.pin(commit, owner=getattr(sandbox, "_view_owner", None))
-            except RuntimeError:
+            except Exception:  # noqa: BLE001 — a pin a resume cannot take leaves the view to follow the head
                 # The checkout no longer holds it (a human rewrote the branch): the view follows the
                 # head at the unit's next start, as a unit's first turn does.
                 return

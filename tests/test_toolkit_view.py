@@ -318,3 +318,50 @@ def test_the_runs_end_releases_its_views_and_a_launch_prunes_its_own_dead_ones(t
     assert not mine.exists() and unknown.is_dir()
     again = toolkit_view(tmp_path / "kit", first, owner="run-b")  # run-b died; it resumes now
     assert _prune_dead_views("run-b") == [again] and unknown.is_dir()
+
+
+# ── quick: the notices a unit is told, and where ────────────────────────────────────────────────
+
+
+def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_fresh_turn(tmp_path):
+    """``Unit.landing_notices`` reads past what the unit's last fresh turn start says it was told
+    (``notices_through``), so a notice landing between that read and that start is not lost; a resumed
+    turn's start moves nothing; a notice of another toolkit or of its own chain is never told."""
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.monitor import RunMonitor
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.pipeline import CHAIN_NOTICE
+    from auto_research.units.unit import TURN_START
+
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
+    worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+    worker.__dict__.update(agent_key="analyst_worker_0", role="analyst_worker", monitor=monitor,
+                           _definition=definition_of("analyst_worker"))
+
+    async def line(event, actor, **data):
+        await monitor.record("analyst", event, level=4, summary=event, actor=actor, data=data)
+
+    async def go():
+        told = [worker.landing_notices()]  # its first fresh turn: told none
+        await line(CHAIN_NOTICE, "analyst_lead", toolkit="research_toolkit", holder="analyst_lead", text="N1")
+        await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
+        await line(CHAIN_NOTICE, "analyst_lead", toolkit="other_toolkit", holder="analyst_lead", text="other")
+        await line(CHAIN_NOTICE, "analyst_worker_0", toolkit="research_toolkit", holder="analyst_worker_0",
+                   text="mine")
+        await line(TURN_START, "analyst_worker_0", action="resume")  # a kept turn resumed: no fresh turn
+        told.append(worker.landing_notices())
+        await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
+        told.append(worker.landing_notices())
+        return told
+
+    assert asyncio.run(go()) == [[], ["N1"], []]
+
+
+def test_the_notices_join_the_turns_own_message_list():
+    """``_with_notices`` changes the turn's list in place (the lead's cycle shares it with its chain)."""
+    from auto_research.models import ModelMessage
+    from auto_research.units.unit import _with_notices
+
+    messages = [ModelMessage(role="system", content="s"), ModelMessage(role="user", content="task")]
+    assert _with_notices(messages, ["a", "b"]) is messages and messages[-1].content == "task\n\na\n\nb"
+    assert _with_notices(messages, []) is messages and len(messages) == 2

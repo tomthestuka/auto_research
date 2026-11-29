@@ -103,5 +103,59 @@ def test_a_peer_keeps_its_view_mid_turn_and_takes_the_landing_with_the_ruled_not
     assert fresh.filed and _declares(fresh, NEW_TOOL) and _commits(fresh) == [tip]
     (moved,) = [e["data"] for e in fresh.events if e["event"] == "unit.toolkit.view"]
     assert (moved["from"], moved["commit"], moved["why"]) == (head, tip, "fresh_turn")
-    # The notice is told once: the resumed turn read none, and the lead (its holder) reads its own never.
+    # The notice is told once: the resumed turn read none.
     assert expected not in "\n".join(s.user_text() for s in resumed.sent)
+
+
+def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_shares(tmp_path):
+    """A worker seat holds the grant and lands a tool; the lead (reading the ``toolkits`` place) reads
+    the ruled notice at its next cycle, in the very list its cycle shares with its loop (its chain
+    marks positions there), and the holder reads no notice of its own chain at its next fresh turn."""
+    async def go():
+        async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}, holder="worker") as run:
+            await run.turn("lead", run.file_script("lead"))  # its cycle before the landing
+            landed = await run.turn("worker", [brief_step(), submit_step(), *run.file_script("worker")],
+                                    **_SCRIPTS)
+            own = run.seats["worker"].landing_notices()  # what its next fresh turn would be told
+            lead = await run.turn("lead", run.file_script("lead"), handed=[landed])
+            return run, landed, own, lead
+
+    run, landed, own, lead = asyncio.run(go())
+    assert landed.filed and len(landed.commits()) == 1
+    expected = (f"{run.unit('worker')} has proposed addition of the toolkit: {NEW_TOOL}, of which "
+                f"{NEW_TOOL} were added and available now.")
+    assert own == []  # the holder is told nothing of its own chain
+    assert lead.filed and lead.sent[0].messages[-1].content.endswith("\n\n" + expected)
+    # The cycle's loop ran on its own list: every later call carries the notice in the same message.
+    assert all(expected in sent.user_text() for sent in lead.sent)
+
+
+def test_a_resumed_process_restores_the_pin_its_last_turn_read(tmp_path):
+    """Production's ``Unit.restore`` in a new process (its REPL and registry fresh): the worker reads
+    the commit its last turn's start named, so a kept turn a text resumes after the landing still runs
+    and stamps that commit."""
+    from tests.test_unit_resume import _fresh_process, _rows
+
+    async def go():
+        async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
+            root = run.toolkit_root
+            head = git(root, "rev-parse", "HEAD").strip()
+            first = await run.turn("worker", [*run.evidence_steps("worker"),
+                                              *run.file_script("worker", tool_request=NEW_TOOL)])
+            await run.turn("lead", [brief_step(), submit_step(), *run.file_script("lead")], handed=[first],
+                           **_SCRIPTS)
+            tip = git(root, "rev-parse", "HEAD").strip()
+            worker = run.seats["worker"]
+            await worker.sandbox.shutdown()  # the new process: no REPL, no pin, an unpinned registry
+            worker.sandbox.pinned_commit = None
+            worker.registry.pinned, worker.registry._view = None, None
+            worker.registry.reload()
+            _fresh_process(worker, _rows(run.ledger))
+            restored = (worker.sandbox.pinned_commit, worker.registry.pinned)
+            resumed = await run.resume("worker", [*run.evidence_steps("worker"), ("turn_end", {"summary": "read"})],
+                                       text="Please run your summary once more.")
+            return head, tip, restored, resumed
+
+    head, tip, restored, resumed = asyncio.run(go())
+    assert tip != head and restored == (head, head)
+    assert resumed.error is None and _commits(resumed) == [head] and not _declares(resumed, NEW_TOOL)

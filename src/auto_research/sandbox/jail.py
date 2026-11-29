@@ -398,6 +398,10 @@ def jail_argv(policy: JailPolicy) -> list[str]:
     for entry, mode in sorted(roots, key=lambda pair: len(Path(pair[0]).resolve().parts)):
         resolved = str(Path(entry).resolve())
         source = views.get(resolved, resolved) if mode == "--ro-bind" else resolved
+        if source != resolved and not Path(source).is_dir():
+            # Never the checkout's moving tree in a pinned view's place, never an unbound checkout.
+            raise RuntimeError(f"the pinned view of {resolved} is missing ({source}); the process starts "
+                               "on its pinned commit only")
         if Path(source).exists():
             argv += [mode, source, resolved]
     for entry in policy.ro_files:
