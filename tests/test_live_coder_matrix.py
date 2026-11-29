@@ -319,12 +319,12 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
     results: dict[str, dict] = {}
     head_before = _git(root, "rev-parse", "HEAD")
 
-    await backend.start()
     try:
-        # 1 — the seed: the real brief-shaped opening turn, built by the real code path.
+        # 1 — the seed: the real brief-shaped opening turn, built by the real code path, taken by
+        # the program at its launch (`start(brief)`).
         spec = _matrix_spec()
         seed = _initial_message(spec, _build_structure_context(root, pipeline_toolkit()))
-        text = await backend.send(seed)
+        text = await backend.start(seed)
         results["seed"] = {"chars": len(text), "events": len(monitor.events)}
         # A vendor that refuses the account outright (no entitlement, revoked key) is an
         # environment fact, not a defect in the harness. Saying so on the first turn keeps the
