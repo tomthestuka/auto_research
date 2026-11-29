@@ -2127,6 +2127,12 @@ class StoreUnreachable(RunIncident):
     spent (user ruling 5, 2026-11-23): a run incident, never the unit's refusal."""
 
 
+class CodingProgramDoesNotStart(RunIncident):
+    """A coder member's coding program did not start for the second time in the run (ruling C3,
+    follow-ups review): every link would fail the same way, so it is the run's incident
+    (``units.pipeline.Chain.advance`` raises it after closing that link)."""
+
+
 def _unanswered(exc: BaseException) -> bool:
     """Whether a store call's exception says the store did not answer: the connection failed, timed
     out or closed, or the store answered with a server error (5xx). A refusal the store answered (a
@@ -2397,7 +2403,10 @@ def _read_coder_news(session: Any) -> tuple[list[str], bool, bool]:
     if getattr(session, "has_unread_result", lambda: False)():
         turn_read = True
         text, error = session.take_drive_result()
-        if error is not None:
+        if error is not None and getattr(session, "start_failed", None) is not None:
+            failed = True
+            parts.append(_start_failed_text(session))
+        elif error is not None:
             failed = True
             # The coder DIED and the lead is told so. On 2026-09-09 a Claude-harness session
             # whose credential ran out returned the CLI's own billing string with `is_error`
@@ -2418,7 +2427,44 @@ def _read_coder_news(session: Any) -> tuple[list[str], bool, bool]:
     return parts, failed, turn_read
 
 
-async def execute_wait_coder(session: Any, arguments: Mapping[str, Any]) -> ToolOutcome:
+def _start_failed_text(session: Any) -> str:
+    """What the holder reads when its link's coding program did not start (no chain closed it, or
+    as it is read with the coder's news), then the messages it sent that reached no program."""
+    return (f"The coding program for {session.tool_spec.proposed_tool_name} did not start "
+            f"({session.start_failed}). This is an infrastructure fault, outside the coder's work and "
+            "yours; no review submission was used." + _undelivered_text(session))
+
+
+def _undelivered_text(session: Any) -> str:
+    """The holder's messages that reached no program because it did not start, word for word."""
+    held = tuple(getattr(session, "start_failed_undelivered", ()) or ())
+    if not held:
+        return ""
+    return ("\n\nThese messages you sent it reached no program, word for word:\n"
+            + "\n".join(f"{k}. {text}" for k, text in enumerate(held, 1)))
+
+
+async def _close_unstarted(session: Any, chain: Any) -> ToolOutcome | None:
+    """When the session's coding program did not start (``AuthoringSession.start_failed``), close
+    its link at once through ``chain`` (the chain's closing sentence states the cause, the
+    ``start_failed`` close and the refund) and list the messages that reached no program; ``None``
+    otherwise. Nothing runs on the tree and no submission is counted. The chain advances once
+    (``start_failed_told``); with no chain (``drive_authoring``) the notice claims no close."""
+    if getattr(session, "start_failed", None) is None:
+        return None
+    if getattr(session, "has_unread_result", lambda: False)():
+        session.take_drive_result()  # the failure this text reports, consumed once
+    chained = chain is not None and getattr(chain, "advance_chain", None) is not None
+    if getattr(session, "start_failed_told", False) or not chained:
+        told = getattr(session, "start_failed_told", False)
+        session.start_failed_told = True
+        return ToolOutcome(text=_start_failed_text(session), is_error=told)
+    session.start_failed_told = True
+    advanced = await _advance(chain, session)
+    return ToolOutcome(text=advanced.lstrip("\n") + _undelivered_text(session))
+
+
+async def execute_wait_coder(session: Any, arguments: Mapping[str, Any], chain: Any = None) -> ToolOutcome:
     """Park inside the tool call until the coder has something for the lead (replaces polling).
 
     ``check_coder`` answered at once and was rate-limited, and a refusal costs a model turn as
@@ -2442,6 +2488,10 @@ async def execute_wait_coder(session: Any, arguments: Mapping[str, Any]) -> Tool
     reason = await session.wait_for_event(timeout)
     waited = time.monotonic() - started
     header = f"[waited {_fmt_s(waited)} of {_fmt_s(timeout)}{note}; {_coder_clock(session)}]"
+    closed = await _close_unstarted(session, chain)
+    if closed is not None:
+        closed.text = header + "\n\n" + closed.text
+        return closed
     parts, failed, turn_read = _read_coder_news(session)
     if reason == "steer":
         parts.append(
@@ -2538,7 +2588,10 @@ async def execute_submit(session: Any, chain: Any = None) -> ToolOutcome:
             )
         prefix, blocked = await _wait_before_submit(session)
         if blocked is not None:
-            return blocked
+            return await _close_unstarted(session, chain) or blocked
+    closed = await _close_unstarted(session, chain)
+    if closed is not None:  # the program never started: no gate runs, no submission is counted
+        return closed
     outcome = await _submit_now(session, chain)
     if prefix:
         outcome.text = prefix + outcome.text

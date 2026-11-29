@@ -1240,8 +1240,12 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `replay(rows)`, `lock_path`), `default_queue(toolkit)`; `session_tools(session, *, chain, scope,
   no_session, author_chain, pick=None, sessions=None)` (with `pick`, each drive tool takes `coder`;
   also `drive_authoring`'s fixed-session tools, without it); `execute_wait_coders(sessions,
-  arguments)`; `coder_link_for(tools)`; `pipeline_target(unit)`;
-  `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result`,
+  arguments, chain=None)` (a session whose coding program did not start has its link closed as
+  `start_failed`, `react._close_unstarted`); `coder_link_for(tools)`; `pipeline_target(unit)`;
+  `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result` (a session whose
+  coding program did not start, `AuthoringSession.start_failed`, yields `failed` with `cause:
+  start_failed`, which `_close_current` refunds once; the link record carries `cause`; the drive
+  tools' wait passes the chain so that link closes at the holder's next wait),
   `chain_decision` (moved from `agents.roles`, re-exported there under their old names);
   `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`, `LINK_OPEN`,
   `LINK_REFUND`, `START_FAILED`, `CODER_ARG`.
@@ -1475,3 +1479,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Row K4 review fix: `run_on_seat` rebuilds the prompt when the seat's `coding_pipeline` differs from the template's (a spawned lead, whose seat holds none, reads no pipeline guidance).
 - 2026-11-29 — Phase 3 step 6 row K5: `ToolkitQueue` (one credit pool per toolkit per run, `tool_author_cap`, its open sessions and landing lock) on the run's table (`Run.queue`, `Run.author_cap`, replayed by `Run.restore` from `pipeline.link.open`/`pipeline.link.refund`); `Run.open_group` records each kind B group (kind `group`, not counted against `max_agents`); `RunContext.run_table`; `Pipeline(unit, queue=, run=)`, `sessions`, `pick`; the chain opens every link whose dependencies ended at once (`open_ready`), closes the group a session ran (`advance(session)`), cuts once no group is open, refunds a link whose coding program never started (`START_FAILED`, ruling 2026-11-28); the drive tools take `coder` (a group's address) and a wait naming none waits on every open coder (`execute_wait_coders`).
 - 2026-11-29 — Row K5 review fixes: `author_chain` at an empty pool files nothing (is_error, design §2.3); each session's worktree and branch are named after its group (`build_authoring_session(link=)`); a spawned holder's group segment is taken after its own name; `advance(session)` for a session no longer open closes nothing; `recorded_links(rows, actor, turn)` names the turn's opened and closed links by brief (`pipeline.link.open`, `analyst.tool.authored` now carrying `brief_id` and `group`), and `_restored_source` rebuilds from it; the closed-link narrative names its link while other links share the transcript; `compaction._link_start` finds the asked link's group; `message` takes `coder` and a stopped coder's notice names its address.
+- 2026-11-28 — Phase 3 step 6 K9 follow-up: `authoring_result` returns `cause="start_failed"` for a session whose coding program did not start; `_record_link` records `cause`; `session_tools`' `wait_for_reply` hands `execute_wait_coder` the chain.
+- 2026-11-29 — K3f+K9f review rulings: a `start_failed` link is closed by `Chain._close_current` with one plain sentence of facts (the cause, the `start_failed` close, the refund), no narrative call and no cut of its opening answer (C2); `ToolkitQueue.start_failures` by coder member (its model), counted at that close and replayed from the refund lines (`member` on `pipeline.link.refund`), and a second one for a member makes `Chain.advance` raise `agents.react.CodingProgramDoesNotStart`, a `RunIncident`, before another link opens (C3); `execute_wait_coders(sessions, arguments, chain=None)`. Residual (R6): K5's refund at a link's open (`_try_open`, a `connect()` that raised) almost never fires since `connect()` only records; kept.

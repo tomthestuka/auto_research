@@ -174,6 +174,21 @@ class _StubCodex:
 
         return types.SimpleNamespace(thread=types.SimpleNamespace(id="thread"))
 
+    # The first turn, which the program runs on its task at start: it completes at once.
+    def turn_start(self, thread_id, message):
+        import types
+
+        return types.SimpleNamespace(turn=types.SimpleNamespace(id="turn"))
+
+    def register_turn_notifications(self, turn_id): pass
+    def unregister_turn_notifications(self, turn_id): pass
+
+    def next_turn_notification(self, turn_id):
+        import types
+
+        return types.SimpleNamespace(method="turn/completed", payload=types.SimpleNamespace(
+            turn=types.SimpleNamespace(status="completed", error=None)))
+
 
 def _spawning_codex_factory(out: Path, captured: dict):
     """A ``client_factory`` whose real ``CodexClient`` spawns the backend's ``codex_bin`` and is
@@ -294,7 +309,7 @@ def test_an_author_the_flow_builds_keeps_its_own_variables_and_nothing_foreign(
         backend._client_factory = _spawning_codex_factory(fake_bwrap, captured)
 
         async def start() -> tuple[str, str]:
-            await backend.start()
+            await backend.start("the task")
             try:
                 return backend._escalation.token_env, backend._escalation.token
             finally:

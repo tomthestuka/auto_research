@@ -198,6 +198,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_os_jail_harness,
     )
     from auto_research.sandbox.opener import check_opener_available
+    from auto_research.sandbox.gate import check_toolkit_ci_base
     from auto_research.sandbox.registry import check_toolkit_manifests, check_toolkit_returns
     from auto_research.sandbox.review import check_author_reviewer_decorrelation
     from auto_research.sandbox.runner import check_analysis_probe
@@ -279,6 +280,9 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("human_envs", check_human_envs)
     preflight.register("private_variables", check_private_variables)
     preflight.register("analysis_probe", check_analysis_probe)
+    # Each toolkit's own CI jobs (its ci.yaml) run once on the launch commit, jailed, as the CI
+    # pipeline runs them (ruling C1): a job failing there refuses the launch before any coder is charged.
+    preflight.register("toolkit_ci_base", check_toolkit_ci_base)
     # Each toolkit's shell server, started once in its default environment inside the jail: an
     # environment a unit's shell cannot start in fails here (units start their processes at their
     # first turn, step 5 R2g), and the tools it lists are the ones every unit's shell declares.

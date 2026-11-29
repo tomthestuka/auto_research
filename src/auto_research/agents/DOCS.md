@@ -282,7 +282,12 @@ refused; every return starts `[waited X of Y; coder working, Z into its current 
 clock. `wait_for_reply` is free in every seat's loop. `submit_for_review` on a working coder waits
 for it to stop (up to `coder_wait_max_s`) before the gate runs, and hands back a message instead of
 gating. `_ChainDriver._open` wires the lead's `RunControl.steer_event(agent_key)` into each link's
-session.
+session. A link whose coding program did not start (`AuthoringSession.start_failed`, step 6 K9
+follow-up) is closed by the holder's next `wait_for_reply` or `submit_for_review` (`_close_unstarted`,
+`execute_wait_coder(session, arguments, chain=None)`): the result says the coding program failed to
+start, an infrastructure fault outside the coder's work, closes the link as `start_failed` through
+the chain, runs no gate and counts no submission; `_read_coder_news` words the same failure the same
+way.
 
 **The lead's cycle (`LeadCycle`, §9.3; since row K4 `LeadCycle` holds only `rounds_left`, its chain
 fields are the pipeline's `Chain`).** The lead's turn is **one ReAct loop with no stages**,
@@ -699,11 +704,14 @@ Role wrappers:
     opens only on a clean tree), so a commit that call landed keeps its receipt; the session
     moves from `run_control.authoring_sessions` to `run_control.unclosed_sessions`, which the run's
     teardown closes again (C2c). A next link that cannot be opened is named in the same result,
-    with why and whether it used an author credit (C2c; a start that raised used none, row K5); a dirty-tree refusal
+    with why and whether it used an author credit (C2c; a `connect()` that raised used none, row K5); a dirty-tree refusal
     (`ToolkitBranchUnclean`) is one fixed sentence ("the toolkit tree still holds uncommitted
     changes", the refusal's own text stays in the ledger) and stops the chain: `_ChainDriver.blocked`
     answers every later advance, a new brief included, with no link opened and no credit spent
-    (C2d). A session whose `connect()` raises in `_open` is closed before the refusal is handled;
+    (C2d). Since the K9 follow-up `connect()` only records the session's start (the coding program
+    starts on the background seed turn, `CodingPipeline.start(brief)`), so a program that does not
+    start opens its link and closes it as `start_failed` at the holder's next wait or submit (above);
+    a session whose `connect()` still raises in `_open` is closed before the refusal is handled;
     if that close fails, or a cancel (a /stop) lands during `connect()`, the session goes to
     `run_control.unclosed_sessions` for the bounded teardown instead (C2d). A reset whose patch could not be saved is
     said as such ("cleared from the toolkit; saving them as a patch failed",
@@ -1364,3 +1372,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-28 — Phase 3 step 6 row K2: `_commit_and_advance` raises an account-wide failure (`exc.account_wide`, a co-lead model call refused for the whole account during a merge-queue landing's re-review) as the run incident it is, instead of answering "Not committed"; a landing that gives the change back (`merge_queue.LandingReturned`, a `RuntimeError`) still reads "Not committed: …" with its own text.
 - 2026-11-29 — Phase 3 step 6 row K5: `run_cycle` takes no `author_budget` (its credits are the toolkit's pool; `LeadCycleOutcome.author_budget` is the pool as the cycle left it) and offers authoring on every cycle of a granted seat with a toolkit root; `_cycle_instruction(…, credits=)` names the credits left and says independent links open at once; `_restored_source` and `_carried_by` no longer charge credits (the pool replays from the ledger) and map closed links to briefs by tool; `react._advance(chain, session)` closes the link the session ran; `execute_author_chain` opens every ready link beside a running one; `drive_authoring` holds its session in `run_control.authoring_sessions`.
 - 2026-11-29 — Row K5 review fixes: `execute_author_chain` refuses at an empty pool, filing nothing; `message_tool_def` declares `coder` for a holder's coder; `author_chain`'s description and `coding_pipeline.md` say independent links open at once; `compaction._link_start` matches the asked link's group by brief id or number; `_restored_source` reads `units.pipeline.recorded_links`.
+- 2026-11-28 — Phase 3 step 6 K9 follow-up: `execute_wait_coder` takes the holder's chain; `_close_unstarted` and `_start_failed_text` close a link whose coding program did not start as `start_failed` at the holder's next wait or submit (no gate, no submission); `_read_coder_news` names that failure as the program failing to start.
+- 2026-11-29 — K3f+K9f review rulings: `_close_unstarted` returns the chain's closing sentence and the holder's messages that reached no program, word for word (`_undelivered_text`; R3); with no chain (`drive_authoring`) the notice claims no closed link (`_start_failed_text`; R5); `CodingProgramDoesNotStart(RunIncident)`, a coder member's second start failure in the run (C3).

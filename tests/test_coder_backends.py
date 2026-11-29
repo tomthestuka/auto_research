@@ -247,10 +247,10 @@ def test_both_backends_satisfy_the_interface():
 def test_claude_backend_drives_its_injected_client():
     client = _FakeSdkClient()
     backend = ClaudeSdkBackend(client)
-    asyncio.run(backend.start())
+    assert asyncio.run(backend.start("the task")) == ""  # the task, taken at launch
     assert client.connected
     assert asyncio.run(backend.send("go")) == ""
-    assert client.sent == ["go"]
+    assert client.sent == ["the task", "go"]
     asyncio.run(backend.stop())
     assert not client.connected
 

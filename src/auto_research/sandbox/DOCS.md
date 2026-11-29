@@ -1072,7 +1072,7 @@ instance started).
 ```
   host (merge_flow)                         contract (coder/backend.py)           pipeline (untrusted)
   _build_backend ── conformance_problems ─► CodingPipeline.build(launch, services) ─► ClaudeSdkBackend
-  AuthoringSession ── start · send · steer · stop · reopen ──────────────────────► | CodexBackend
+  AuthoringSession ── start(brief) · send · steer · stop · reopen(brief, note) ──► | CodexBackend
                    ◄── coder.* events, spend on the cost meter ──────────────────  | (a future one)
   preflight pipeline_conformance ── probe(member, home): its program in its jail, --version, stopped
   services the host offers: message (to the briefing unit) · ask_human · run_ci · env_tools
@@ -1084,18 +1084,30 @@ class CodingPipeline(ABC):           # coder/backend.py
     services: ClassVar[frozenset[str]]                                   # ⊆ HOST_SERVICES
     @classmethod
     def build(cls, launch: PipelineLaunch, services: PipelineServices) -> CodingPipeline
-    async def start(self) -> None            # bring the program up
-    async def send(self, message: str) -> str # one turn; streams coder.* events, books its spend
+    async def start(self, brief: str) -> str # up on its task, then that first turn; raises
+                                             #   PipelineStartFailed when it cannot come up
+    async def send(self, message: str) -> str # a later turn; streams coder.* events, books its spend
     async def steer(self, message: str) -> bool# into the turn in flight; False if none
     async def stop(self) -> None             # dispose of everything it started (finally + interrupt)
-    async def reopen(self) -> None           # a fresh program: stop, then start (ruling 7)
+    async def reopen(self, brief: str, restored_note: str) -> str  # stop, then start on both (ruling 7)
     @classmethod
     async def probe(cls, member, home: Path) -> PipelineProbe  # jailed, no model call: name, version
 ```
 
-The tree and the services bind at `build`, so `start` takes nothing: the host's first `send` is the
-seed (brief, structure context, and the restored submission's note on a reopen; `AuthoringSession.
-initial_message`). The launch check `pipeline_conformance` (`coder.harness.check_pipeline_conformance`)
+The tree and the services bind at `build`; the task comes at launch (contract ruling, design K §10:
+most coding-agent CLIs take their task at launch): `start(brief)` brings the program up on the task
+(`AuthoringSession.initial_message`: the brief, the earlier links' states, the structure context) and
+runs that first turn, and `reopen(brief, restored_note)` does so on the task plus the restored
+submission's note (`AuthoringSession.restored_note`; the base joins them with a blank line). The
+session's first turn (`AuthoringSession._turn`) calls `start`, or `reopen` when a submission was
+restored; every later turn is a `send`. A program that cannot be brought up raises
+`PipelineStartFailed` from `start`/`reopen` (an infrastructure fault, told apart from a failed turn,
+whose text is marked `[harness error]`): the session records `coder.start_failed` (`cause:
+start_failed`) once, keeps the reason on `start_failed`, raises it again on any later turn, and the
+holder's next `wait_for_reply` or `submit_for_review` says the coding program failed to start and
+closes the link as `start_failed` (`MergeFlowResult.cause`, on the link record) with no submission
+counted; `run_merge_flow` returns that result. `AuthoringSession.connect` only records the session's
+start. The launch check `pipeline_conformance` (`coder.harness.check_pipeline_conformance`)
 refuses, for every `coder` member, an implementation that (1) is not a `CodingPipeline` subclass with
 every endpoint implemented with the base's kind, coroutine-ness and parameters, (2) declares no
 services or one the host does not offer, (3) sits on an illegal (provider, runtime) pairing or an
@@ -1230,7 +1242,7 @@ jobs do not give. A gate run by hand (no launch bound a declaration) runs our se
 | `minting` | `structural.argument_kinds`, `structural.return_roles`, `provenance.figure_shape`, `layer_b.returns*` (G15; `.roles`) |
 | `tests` | `layer_b.pytest`, `determinism`, `layer_b.data`, `layer_b.skipped`, `layer_b.live`, `layer_b.export` |
 | `regression` | `layer_b.regression` (each package's earlier fast tests) |
-| `toolkit.<name>` | `toolkit.<name>`: pytest over the declared job's test paths (outside every package and `envs/`, preflight `toolkit_ci`), its `marks`, in its `env`, once, from the judged export (whose files at those paths are the base's: outside the change scope) |
+| `toolkit.<name>` | `toolkit.<name>`: pytest over the declared job's test paths (outside every package and `envs/`, preflight `toolkit_ci`), its `marks`, in its `env`, once, failing unless one selected test passed (ruling C1), from the judged export (whose files at those paths are the base's: outside the change scope) |
 
 A failed check fails its job, whatever else holds. Otherwise a job skips only for a reason the gate
 states: `tests`/`regression` and every declared job when an earlier job failed (the reason names it);
@@ -2137,13 +2149,24 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     `models.yaml` does not name.
 - `coder.backend` — the coding-pipeline contract (row K9; imports no implementation):
   - `CodingPipeline` (ABC): `build(launch, services)` (classmethod) → an instance, nothing started;
-    `async start()`; `async send(message) -> str` (one turn; a failed turn returns text marked
-    `[harness error]`); `async steer(message) -> bool` (into the turn in flight, else `False`);
-    `async stop()` (disposes everything it started; idempotent, tolerant of never started);
-    `async reopen()` (concrete: `stop` then `start`); `async probe(member, home) -> PipelineProbe`
+    `async start(brief) -> str` (the program brought up on its task and that first turn run; raises
+    `PipelineStartFailed` when it cannot come up); `async send(message) -> str` (one later turn; a
+    failed turn returns text marked `[harness error]`); `async steer(message) -> bool` (into the turn
+    in flight, the first included, else `False`); `async stop()` (disposes everything it started;
+    idempotent, tolerant of never started); `async reopen(brief, restored_note) -> str` (concrete:
+    `stop`, then `start` on the brief and the note joined by a blank line); `async probe(member,
+    home) -> PipelineProbe`
     (classmethod: the program started in its jail with no model call, name and version, stopped);
     class attribute `services: frozenset[str]` (declared by every implementation). Obligations:
     `coder.*` events while a turn runs; spend booked on the run's cost meter.
+  - `PipelineStartFailed(RuntimeError)` — raised by `start`/`reopen` when the program could not be
+    brought up, from the cause (both instances wrap their bring-up: the Claude CLI's `connect`; the
+    Codex escalation endpoint, app-server and thread).
+  - `bring_up(owner, coroutine, *, program)` — an implementation's bring-up run as its own task on
+    `owner._starting`, shielded from a cancel of the caller, raising `PipelineStartFailed` naming
+    `program`; `settle_bring_up(owner)` — waits for that task, whatever its outcome. Both instances
+    bring up through the first and `stop` calls the second first, so a stop landing during a start
+    (a /stop, the session's close) closes the program that start built (ruling R1).
   - `HOST_SERVICES` = `{"message", "ask_human", "run_ci", "env_tools"}`.
   - `PipelineServices(message, ask_human, run_ci, env_tools)` (frozen; `None` = not offered to this
     session); `.granted(declared)` → a copy holding only `declared` (raises `ValueError` naming a
@@ -2510,3 +2533,5 @@ says otherwise.
 - 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs. The gate runs each job of the toolkit's `ci.yaml` as the launch bound it (`toolkit_contract.declared_ci(target)`) after our seven, as `toolkit.<name>`, in submissions and the coder's `run_ci` (`run_tests_job`), from the judged export; `_pipeline`/`_passed` take the declared names, `GateReport.declared` carries them; `_earlier_tests` returns each package's tests only (folder discovery of root-level checks retired); the regression loop and the declared jobs share one local `once`. Tests: `tests/test_toolkit_ci.py`, `tests/test_gate_returns.py` (a declared job judges a change, runs in `run_ci`, read from the binding not the tree).
 - 2026-11-28 — Phase 3 step 6 row K2: a worktree per link and the merge queue; direct-branch mode retired. `build_authoring_session(direct_branch=<authoring branch>, link=)` makes `<worktree_base>/<toolkit>/<link>/tree` on branch `ar/<run>/<link>` off the branch's tip (`merge_queue.open_session_tree`); snapshots, candidate environments, failure patches and the Claude author's artifacts live in the link folder; the base ref is per link beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`, `_read_persisted_base_ref(run, toolkit, link)`); the author's shell imports its tree, never the root. New `merge_queue.py`: `land` (per-toolkit `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock`, `rebase_change` by `git apply --3way` onto a moved tip, the CI pipeline again there, the co-lead again only when the patch id changed, `commit_on_branch` with `landing_trailers`, `pipeline.land.intent` then `fast_forward` (`merge --ff-only`) then `pipeline.land`), `LandingReturned` (a conflict, a failing CI, a rejected changed patch, an unclean root: the submission refunded, the coder handed its next turn), `prune_dead_sessions` (the launch removes sessions of runs no longer running, `graph.runtime._prune_dead_sessions`). `approve_edit(trailers=)`. `review.bind_review` binds a verdict to the changeset manifest and its patch id (`ReviewBinding`); the default hook records its member on `run_review.reviewer`. `jail.coder_policy` binds a linked worktree's git dir and the repository's common dir read-only (`_worktree_git_dirs`). `aclose` removes the session's worktree and branch, landed or not. Tests: `tests/test_merge_queue.py`.
 - 2026-11-28 — Row K2 review fixes (`tmp_review_step6_K2.md` 1-4): a patch `git apply --3way` refuses whole is saved in the link folder and applied again with `--reject` (no part of the change lost; the coder told the refused files and the saved patch; `Rebased`); an account-wide co-lead failure during a landing's re-review is raised by `react._commit_and_advance` as the run incident it is; a verdict is bound only once it is in; a CI pipeline that could not judge the change at the moved base is `LandingReturned("infrastructure")`, no coder turn promised. Residuals (K8: landing CI runs look like submissions, a withdrawn intent after a failed fast-forward, the prune of a committed-but-unlanded branch; K4/K6: two links with one name; others) are in that file.
+- 2026-11-28 — Phase 3 step 6 follow-ups K3f and K9f. K3f (ruling C1): `gate.check_toolkit_ci_base`, launch preflight `toolkit_ci_base` (after `analysis_probe`): each job of each toolkit's `ci.yaml` runs once on an export of the launch commit (`_export_judged` with nothing judged, the live checkout masked), through `_default_test_runner` (`on_base=True`: failures worded for the toolkit's keeper) in the job's environment built by `_gate_environment`; a job failing there, selecting no test, or whose environment does not build refuses the launch naming the toolkit, the job and its failing tests (`_declared_jobs_on_base`). K9f (contract ruling): `CodingPipeline.start(brief) -> str` and `reopen(brief, restored_note) -> str` take the task at launch and run the first turn; `PipelineStartFailed`; both instances wrap their bring-up; `AuthoringSession._turn` dispatches the first turn to `start` (or `reopen` with `restored_note` when a submission was restored), `initial_message` is the task alone, `restored_note` new, `connect` records only; a start failure is recorded `coder.start_failed`, kept on `start_failed`, and closes the link as `start_failed` (no submission). Tests: `test_gate_returns.py` (three launch cells), `test_pipeline_contract.py` (cells on the new endpoints, a start-failure cell, `TasklessStart`/`NotelessReopen` fixtures), `test_merge_flow.py`, `test_chain_advance.py` (the two C2d cells rewritten for a start failure).
+- 2026-11-29 — K3f+K9f review rulings: a toolkit-declared CI job fails unless one of its tests passed (every selected test skipped is a failure, at launch in `toolkit_ci_base` and in every submission; C1; the real research_toolkit's `storelib` job passes on this machine); `backend.bring_up`/`settle_bring_up`, both instances' `stop` waits for a start in flight and closes what it built (R1); `AuthoringSession.start_failed_undelivered`, the holder's messages that reached no program, listed word for word in its notice (R3). Residual (R2): the brief read is recorded (`coder.toolspec.read`) when the seed is composed, before the program starts, so a link whose program never started shows the coder read its brief.
