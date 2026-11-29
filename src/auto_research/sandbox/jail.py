@@ -626,6 +626,31 @@ def codex_settings_home(label: str) -> Path:
     return home
 
 
+def _worktree_git_dirs(roots: Iterable[str]) -> tuple[str, ...]:
+    """For each root that is a linked git worktree (its ``.git`` a ``gitdir:`` pointer file): that git
+    dir and the repository's common dir it names (``commondir``), resolved."""
+    found: list[str] = []
+    for entry in roots:
+        pointer = Path(entry) / ".git"
+        try:
+            if not pointer.is_file():
+                continue
+            text = pointer.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if not text.startswith("gitdir:"):
+            continue
+        gitdir = Path(text[len("gitdir:"):].strip())
+        gitdir = (pointer.parent / gitdir).resolve() if not gitdir.is_absolute() else gitdir.resolve()
+        found.append(str(gitdir))
+        try:
+            common = (gitdir / "commondir").read_text(encoding="utf-8").strip()
+            found.append(str((gitdir / common).resolve()))
+        except OSError:
+            pass
+    return tuple(dict.fromkeys(found))
+
+
 def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[str, ...] = ()) -> JailPolicy:
     """The jail for an author harness: the allow-list, its own home, and its credential file.
 
@@ -683,6 +708,11 @@ def coder_policy(*, label: str, extra_rw: tuple[str, ...] = (), readonly: tuple[
     # too. The runtime's own git is untouched: `approve_edit`, the gate-entry reset and
     # `collect_all_changes` run in the parent process, outside the jail.
     readonly = (*readonly, *(str(Path(entry) / ".git") for entry in writable))
+    # A session's worktree (row K2): its ``.git`` is a pointer to ``<toolkit>/.git/worktrees/<name>``,
+    # whose index, HEAD and the repository's objects and refs (``commondir``) are bound read-only
+    # by name, so `git status`/`diff` read them inside the jail and every write fails, wherever the
+    # toolkit lies.
+    readonly = (*readonly, *_worktree_git_dirs(writable))
     # Read-only overlays inside a writable root (the attempt's candidate environments: the coder
     # runs them, the runtime alone builds them).
     for entry in overlays:

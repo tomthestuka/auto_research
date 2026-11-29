@@ -23,7 +23,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from auto_research.sandbox.coder.events import emit
 from auto_research.sandbox.gate import collect_targets
@@ -136,6 +136,48 @@ def build_diff_bundle(worktree: Path, target: Any = None) -> str:
 
 
 # ----------------------------------------------------------------------------
+# The verdict's binding (row K2; CrossAudit's I7): the exact change it judged
+# ----------------------------------------------------------------------------
+
+
+class ReviewBinding(NamedTuple):
+    """What a co-lead verdict is bound to: the changeset's manifest (``gate.changeset_manifest``, each
+    judged file's mode and hash; ``None`` for a tree that is no repository, a test double) and the
+    change's patch id against its base (``merge_queue.patch_id``; ``None`` when the base is unknown).
+    A commit holds exactly the manifest; a landing onto a moved base keeps the verdict only while the
+    patch id is the same (a clean rebase), else asks the co-lead again."""
+
+    manifest: dict[str, str] | None
+    patch_id: str | None
+
+
+#: The manifest a tree unreadable at review gets: no commit can match it.
+UNREADABLE_AT_REVIEW = {"<unreadable at review>": ""}
+
+
+def bind_review(worktree: Path, base: str | None, target: Any = None) -> ReviewBinding:
+    """The binding of a verdict given now over ``worktree`` (its change against ``base``). Never a
+    silent off-switch: a real repository that cannot be read binds :data:`UNREADABLE_AT_REVIEW`."""
+    from auto_research.sandbox.gate import changeset_manifest
+    from auto_research.sandbox.merge_queue import change_patch, patch_id
+
+    worktree = Path(worktree)
+    try:
+        manifest: dict[str, str] | None = changeset_manifest(worktree, target)
+    except (subprocess.CalledProcessError, FileNotFoundError, NotADirectoryError, subprocess.TimeoutExpired):
+        manifest = dict(UNREADABLE_AT_REVIEW) if (worktree / ".git").exists() else None
+    except (OSError, ValueError):
+        manifest = dict(UNREADABLE_AT_REVIEW)
+    pid: str | None = None
+    if base and manifest is not None and manifest != UNREADABLE_AT_REVIEW:
+        try:
+            pid = patch_id(change_patch(worktree, base))
+        except (RuntimeError, OSError):
+            pid = "<unreadable at review>"
+    return ReviewBinding(manifest, pid)
+
+
+# ----------------------------------------------------------------------------
 # The default ReviewHook
 # ----------------------------------------------------------------------------
 
@@ -213,6 +255,10 @@ def make_review_hook(
                     )
         except Exception as exc:
             raise ReviewSetupError(f"choosing the co-lead failed: {type(exc).__name__}: {exc}") from exc
+        member = getattr(getattr(agent, "model", None), "config", None)
+        # The member giving this verdict, read by the session into the landed commit's trailers.
+        run_review.reviewer = (f"{getattr(member, 'provider', '?')}/{getattr(member, 'model', '?')}"
+                               if member is not None else None)
 
         if allow_correlated:
             reviewer = getattr(getattr(agent, "model", None), "config", None)
@@ -253,4 +299,5 @@ def make_review_hook(
         finally:
             opener.close()
 
+    run_review.reviewer = None  # type: ignore[attr-defined] — set by each review to its member
     return run_review

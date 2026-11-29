@@ -684,9 +684,12 @@ def _stage_judged(worktree: Path, manifest: dict[str, str]) -> None:
 
 def approve_edit(
     worktree: Path, *, message: str, manifest: dict[str, str] | None = None, base: str = "",
-    target: ToolkitContract | None = None,
+    target: ToolkitContract | None = None, trailers: Mapping[str, str] | None = None,
 ) -> str:
     """Land one atomic commit per tool on the worktree's branch (CLAUDE.md §9.9, step 6).
+
+    ``trailers``: git trailers closing the message (``AR-Brief: spec1`` …), one per line after a blank
+    line, each value on one line (the merge queue's receipt binding, ``merge_queue.landing_trailers``).
 
     The **only** place the runtime commits. Stages **exactly** the files the gate verified
     (``gate.collect_targets`` — every changed/new file under a ``*_utils`` package),
@@ -723,6 +726,9 @@ def approve_edit(
         rels += collect_deleted(worktree, target)
         if rels:
             _git_in(worktree, "--literal-pathspecs", "add", "--", *rels)
+    if trailers:
+        lines = [f"{key}: {' '.join(str(value).split())}" for key, value in trailers.items()]
+        message = message.rstrip() + "\n\n" + "\n".join(lines) + "\n"
     # No repository hooks: a hook could change the index after the judged bytes were staged.
     _git_in(worktree, "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-m", message)
     return _git_in(worktree, "rev-parse", "HEAD").strip()
@@ -889,27 +895,32 @@ def _is_ancestor(root: Path, ref: str, head: str) -> bool:
     return proc.returncode == 0
 
 
-def _base_ref_path(worktree_base: Path) -> Path:
+def _base_ref_path(worktree_base: Path, toolkit: str | None = None, link: str | None = None) -> Path:
     """Where the per-attempt authoring base-ref is persisted, so a resume after a hard-kill can
-    reset the branch to exactly the killed attempt's start.
+    reset the branch to exactly the killed attempt's start. With ``toolkit`` and ``link`` (a
+    merge-queue session, row K2): that link's own record, ``authoring_<toolkit>_<link>_base_ref``.
 
     **Beside the ledger** when the authoring dir is a run's (``runs/<run>/authoring``): that dir is
     writable to the Claude author's jail, and a resume runs ``git reset`` to whatever this file
     says, so a forged ref would move the branch outside the gate (F27, 2026-10-06). An authoring dir
     outside a runs tree (a standalone benchmark trial) keeps it there.
     """
+    from auto_research.sandbox.merge_queue import link_name
+
     base = Path(worktree_base)
+    name = _BASE_REF_FILE if link is None else f"{link_name(toolkit or 'toolkit')}_{link_name(link)}_base_ref"
     if base.name == "authoring" and base.parent.parent.name == "runs":
         from auto_research.sandbox.workspace import record_beside
 
-        return record_beside(base.parent, f"authoring_{_BASE_REF_FILE}", legacy_ok=False)
-    return base / _BASE_REF_FILE
+        return record_beside(base.parent, f"authoring_{name}", legacy_ok=False)
+    return base / name
 
 
-def _read_persisted_base_ref(run_directory: Path) -> str | None:
-    """Read the base-ref persisted by :func:`build_authoring_session` for the last attempt, or None."""
+def _read_persisted_base_ref(run_directory: Path, toolkit: str | None = None, link: str | None = None) -> str | None:
+    """Read the base-ref persisted by :func:`build_authoring_session` for the last attempt (of
+    ``toolkit``'s ``link``, a merge-queue session), or None."""
     try:
-        text = _base_ref_path(Path(run_directory) / "authoring").read_text(encoding="utf-8").strip()
+        text = _base_ref_path(Path(run_directory) / "authoring", toolkit, link).read_text(encoding="utf-8").strip()
         return text or None
     except OSError:
         return None
@@ -1626,6 +1637,11 @@ class AuthoringSession:
 
     brief: Any | None = None
     reviewed_spec_sha: str | None = None
+    reviewed_patch_id: str | None = None
+    reviewed_by: str | None = None
+    declared_ci_sha256: str | None = None
+    link = ""
+    link_branch: str | None = None
     _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
     _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
@@ -1652,8 +1668,25 @@ class AuthoringSession:
         restored_submission: dict | None = None,
         env_tools: Any | None = None,
         target: ToolkitContract,
+        link: str = "",
+        link_dir: Path | None = None,
+        link_branch: str | None = None,
     ) -> None:
         self.tool_spec = tool_spec
+        #: The coding link this session works (its folder ``authoring/<toolkit>/<link>/``, row K2), the
+        #: branch its worktree is on (``ar/<run>/<link>``; ``None`` for a session built by hand on a
+        #: worktree the caller made) and the run it belongs to.
+        self.link = link or tool_spec.proposed_tool_name
+        self.link_branch = link_branch
+        self._link_dir = Path(link_dir) if link_dir is not None else Path(worktree_base)
+        from auto_research.sandbox.merge_queue import run_of
+
+        self.run_id = run_of(worktree_base)
+        #: The co-lead verdict's binding (``review.bind_review``): the changeset's patch id when it
+        #: approved, and its member; the toolkit's declared CI hash once a toolkit declares one (K3).
+        self.reviewed_patch_id: str | None = None
+        self.reviewed_by: str | None = None
+        self.declared_ci_sha256: str | None = None
         #: The toolkit this session authors into (kind B's target: its holder's grant,
         #: ``coding_pipeline: <toolkit>``): every gate, CI test run, review and commit judges it.
         self.target = target
@@ -2091,6 +2124,8 @@ class AuthoringSession:
         Best-effort: a git failure reports True, so an unreadable tree falls through to the
         gate (which reports its own verdict) instead of silently refusing a real submission.
         """
+        if getattr(self, "_tree_removed", False):
+            return False  # the session's worktree went with its close: no tree holds its work
         _restore_owner_access(self.worktree)  # a FIFO would hang the status below
         try:
             if _git_in(self.worktree, "status", "--porcelain").strip():
@@ -2141,7 +2176,7 @@ class AuthoringSession:
         if self._base_ref is not None:
             try:
                 entry = save_submission_snapshot(
-                    self.worktree, self._worktree_base, self.tool_spec,
+                    self.worktree, getattr(self, "_link_dir", self._worktree_base), self.tool_spec,
                     base_ref=self._base_ref, branch=self.branch,
                 )
                 if entry is not None:
@@ -2175,7 +2210,7 @@ class AuthoringSession:
         if self._base_ref is not None:
             failed = [f"[{c.layer}] {c.name}" for c in (*g.layer_a, *g.layer_b) if not c.passed]
             _update_last_submission(
-                self._worktree_base, self.tool_spec.proposed_tool_name,
+                getattr(self, "_link_dir", self._worktree_base), self.tool_spec.proposed_tool_name,
                 gate_passed=g.passed, gate_failing_checks=failed,
             )
         return g
@@ -2268,22 +2303,18 @@ class AuthoringSession:
         The review is *debatable* (unlike the gate): when ``lead_rebuttal`` is set the co-lead
         **reconsiders** its prior verdict (``self.last_review``) in light of the lead's argument
         (the §9.3 debate) — but ``commit ⇔ gate-pass ∧ review-pass`` holds; the lead persuades,
-        never overrides."""
-        from auto_research.sandbox.gate import changeset_manifest
+        never overrides.
+
+        The verdict is bound to the change it judged (``review.bind_review``, row K2): the changeset's
+        manifest, which the commit must hold exactly, and its patch id against the base, which a
+        landing onto a moved base compares (:mod:`~auto_research.sandbox.merge_queue`)."""
+        from auto_research.sandbox.review import bind_review
 
         # As at the gate's entry: owner access, no FIFO/socket/device or nested repository before
         # git walks the tree (a rebuttal review had run on an unswept tree, B3c-1 review 23).
         await asyncio.to_thread(_restore_owner_access, self.worktree)
-        try:
-            self._reviewed_manifest = changeset_manifest(self.worktree, self.target)
-        except (subprocess.CalledProcessError, FileNotFoundError, NotADirectoryError, subprocess.TimeoutExpired):
-            if (self.worktree / ".git").exists():  # a real repository: never a silent off-switch
-                self._reviewed_manifest = {"<unreadable at review>": ""}
-            else:
-                self._reviewed_manifest = None  # not a repository (a test double): nothing to bind
-        except (OSError, ValueError):
-            # Unreadable now: no commit may claim this review (never a silent off-switch).
-            self._reviewed_manifest = {"<unreadable at review>": ""}
+        binding = await asyncio.to_thread(bind_review, self.worktree, self._base_ref, self.target)
+        self._reviewed_manifest, self.reviewed_patch_id = binding.manifest, binding.patch_id
         await self._brief_read("co-lead")
         if self.brief is not None:
             self.reviewed_spec_sha = self.brief.sha256
@@ -2297,16 +2328,18 @@ class AuthoringSession:
             )
         else:
             review = await self._run_review(self.worktree, self.tool_spec, gate, **self._dependency_kwargs())
+        self.reviewed_by = getattr(self._run_review, "reviewer", None)
         await _emit(
             self._monitor, "review.result", level=4,
             summary=f"co-lead {'approved' if review.approved else 'rejected'}",
             data={"approved": review.approved, "issues": list(review.issues),
-                  "checks_adequate": review.checks_adequate, "rationale": review.rationale},
+                  "checks_adequate": review.checks_adequate, "rationale": review.rationale,
+                  "patch_id": self.reviewed_patch_id, "member": self.reviewed_by},
         )
         self.last_review = review
         if self._base_ref is not None:
             _update_last_submission(
-                self._worktree_base, self.tool_spec.proposed_tool_name,
+                getattr(self, "_link_dir", self._worktree_base), self.tool_spec.proposed_tool_name,
                 review_approved=review.approved,
                 review_issues=[_cap_text(i, 300) for i in review.issues],
             )
@@ -2321,7 +2354,56 @@ class AuthoringSession:
 
         Advancing the base ref is also what makes the commit "banked" for
         :meth:`pending_changes`, and therefore what makes :meth:`aclose` reset only the work that
-        came *after* this commit rather than skipping the reset entirely (F1)."""
+        came *after* this commit rather than skipping the reset entirely (F1).
+
+        **Through the merge queue** (row K2) when the session lands on an authoring branch
+        (``direct_branch``): :func:`merge_queue.land` commits on the session's own branch under the
+        toolkit's lock, re-applying the change onto a moved base first, and fast-forwards the root
+        checkout. A change the landing gives back (:class:`~auto_research.sandbox.merge_queue.LandingReturned`:
+        a conflict, a failing CI pipeline or a changed patch the co-lead rejects at the new base)
+        refunds this submission and hands the coder its next turn, then raises for the holder to read.
+        A session built by hand on its own worktree commits on that worktree's branch alone."""
+        manifest = self.last_gate.manifest if self.last_gate is not None else None
+        if self._direct_branch is not None:
+            from auto_research.sandbox.merge_queue import LandingReturned, land
+
+            try:
+                commit_sha = await land(self, message)
+            except LandingReturned as exc:
+                await self._returned(exc)
+                raise
+        else:
+            commit_sha = await self.commit_on_branch(message)
+        self.last_commit_sha = commit_sha
+        if self.brief is not None:
+            self.brief.lock("commit")  # the link's consumption milestone (C3)
+        self.commits.append(commit_sha)
+        # The base ref means "the commit this attempt's work sits on", so once approve_edit lands
+        # one, that commit IS the base. Advancing it here corrects all three readers at once:
+        # the §9.9 gate-entry backstop below (which reverts on a moved HEAD and cannot otherwise
+        # tell this legitimate commit from a coder's illegitimate one — a later submit_for_review
+        # reverted an approved commit, observed live), `aclose`'s failure reset (which would
+        # otherwise reset *behind* a legitimate commit), and the resume-time heal, which does a
+        # `reset --hard` to the persisted value after a hard kill.
+        self._base_ref = commit_sha
+        self._persist_base_ref()
+        # The committed work now lives in git; the snapshot record has nothing left to restore.
+        discard_submission_snapshots(getattr(self, "_link_dir", self._worktree_base),
+                                     self.tool_spec.proposed_tool_name)
+        await _emit(
+            self._monitor, "commit", level=3,
+            summary=f"committed {self.tool_spec.proposed_tool_name} → {commit_sha[:10]}",
+            data={"tool": self.tool_spec.proposed_tool_name, "commit_sha": commit_sha,
+                  "branch": self.branch, "message": message},
+        )
+        self.env_note = await self._build_environments(manifest)
+        return commit_sha
+
+    async def commit_on_branch(self, message: str, *, trailers: Mapping[str, str] | None = None) -> str:
+        """One commit of the judged changeset on the worktree's own branch (``approve_edit``), after
+        the checks binding it to its verdict: the gate's manifest is the one the co-lead reviewed
+        (or carried, :meth:`carry_review`) and the brief is the version it reviewed. Returns the SHA;
+        the bookkeeping is :meth:`commit`'s."""
         manifest = self.last_gate.manifest if self.last_gate is not None else None
         # A real gate always records one (possibly empty); only an injected stub gate has none.
         if manifest is not None and self._reviewed_manifest is not None and manifest != self._reviewed_manifest:
@@ -2336,39 +2418,71 @@ class AuthoringSession:
             purge_bytecode(self.worktree)
         except OSError as exc:
             raise RuntimeError(f"stray bytecode in the toolkit could not be cleared: {exc}") from exc
-        commit_sha = (self._approve_edit(self.worktree, message=message, manifest=manifest,
-                                         base=self.last_gate.base)
-                      if manifest is not None else self._approve_edit(self.worktree, message=message))
-        self.last_commit_sha = commit_sha
-        if self.brief is not None:
-            self.brief.lock("commit")  # the link's consumption milestone (C3)
-        self.commits.append(commit_sha)
-        # The base ref means "the commit this attempt's work sits on", so once approve_edit lands
-        # one, that commit IS the base. Advancing it here corrects all three readers at once:
-        # the §9.9 gate-entry backstop below (which reverts on a moved HEAD and cannot otherwise
-        # tell this legitimate commit from a coder's illegitimate one — a later submit_for_review
-        # reverted an approved commit, observed live), `aclose`'s failure reset (which would
-        # otherwise reset *behind* a legitimate commit), and the resume-time heal, which does a
-        # `reset --hard` to the persisted value after a hard kill.
-        self._base_ref = commit_sha
-        if self._direct_branch is not None and self._worktree_base is not None:
-            try:
-                _base_ref_path(self._worktree_base).write_text(commit_sha, encoding="utf-8")
-            except OSError:
-                pass  # best-effort, exactly as the initial write in build_authoring_session
-        # The committed work now lives in git; the snapshot record has nothing left to restore.
-        discard_submission_snapshots(self._worktree_base, self.tool_spec.proposed_tool_name)
+        extra = {"trailers": trailers} if trailers else {}
+        if manifest is not None:
+            return self._approve_edit(self.worktree, message=message, manifest=manifest,
+                                      base=self.last_gate.base, **extra)
+        return self._approve_edit(self.worktree, message=message, **extra)
+
+    def uncommit(self) -> None:
+        """Undo a commit :meth:`commit_on_branch` made that did not land (the root checkout refused the
+        fast-forward): the session branch back to its base, the work back in the tree."""
+        _git_in(self.worktree, "reset", "-q", self._base_ref)
+
+    def current_patch_id(self) -> str:
+        """The patch id of the tree's change against its base now (``merge_queue.patch_id``)."""
+        from auto_research.sandbox.merge_queue import change_patch, patch_id
+
+        return patch_id(change_patch(self.worktree, self._base_ref))
+
+    def moved_to(self, head: str) -> None:
+        """The landing re-applied the change onto ``head``: it is the session's base from now on."""
+        self._base_ref = head
+        self._persist_base_ref()
+
+    def carry_review(self, gate: GateReport) -> None:
+        """The change re-applied onto a moved base has the patch id the co-lead approved: its verdict
+        stands for the manifest the CI pipeline judged at the new base."""
+        self._reviewed_manifest = gate.manifest
+
+    def _persist_base_ref(self) -> None:
+        """Record the session's base beside the ledger (its link's file), for a resume. Best-effort."""
+        if self._direct_branch is None or self._base_ref is None:
+            return
+        try:
+            _base_ref_path(self._worktree_base, self.target.name, self.link).write_text(
+                self._base_ref, encoding="utf-8")
+        except OSError:
+            pass
+
+    async def _returned(self, exc: Any) -> None:
+        """A change the merge queue gave back (``merge_queue.LandingReturned``): the submission is
+        refunded (a moved base is no fault of the coder's), a verdict over the old tree no longer
+        stands, and the coder, given ``exc.coder_text``, starts its next turn on the tree as the
+        landing left it."""
+        self.submits_used = max(0, self.submits_used - 1)
+        if exc.reason in ("conflict", "ci"):
+            self.last_review = None
+            self._reviewed_manifest = None
+            self.reviewed_patch_id = None
+        if exc.reason == "conflict":
+            self.last_gate = None
         await _emit(
-            self._monitor, "commit", level=3,
-            summary=f"committed {self.tool_spec.proposed_tool_name} → {commit_sha[:10]}",
-            data={"tool": self.tool_spec.proposed_tool_name, "commit_sha": commit_sha,
-                  "branch": self.branch, "message": message},
+            self._monitor, "pipeline.land.returned", level=3,
+            summary=f"{self.link}: landing gave the change back ({exc.reason}); the submission is not counted",
+            data={"toolkit": self.target.name, "link": self.link, "reason": exc.reason,
+                  "files": list(exc.files), "base": self._base_ref, "submits_used": self.submits_used},
         )
-        self.env_note = await self._build_environments(manifest)
-        return commit_sha
+        if exc.coder_text:
+            try:
+                await self.send(exc.coder_text)
+            except Exception as error:  # noqa: BLE001 — the holder still reads the landing's answer
+                await _emit(self._monitor, "pipeline.land.returned.error", level=3,
+                            summary=f"the coder could not be handed its turn: {type(error).__name__}: {error}",
+                            data={"error": repr(error)})
 
     async def _build_environments(self, manifest: dict[str, str] | None) -> str:
-        """Build the environments a direct-branch commit concerns (B3c-4) before the registry
+        """Build the environments a landed commit concerns (B3c-4), from the root checkout it fast-forwarded, before the registry
         reloads, so the catalogue lists them; the note for the lead. Worktree mode (tests,
         benchmarks) commits to a branch nobody runs, and builds nothing."""
         if self._direct_branch is None or not manifest:
@@ -2378,8 +2492,8 @@ class AuthoringSession:
         runner = StoppableRunner()
         dropped: list[str] = []
         try:
-            env_ids = committed_environments(self.worktree, manifest, self.target)
-            deleted = deleted_environments(self.worktree, manifest)
+            env_ids = committed_environments(self._toolkit_root, manifest, self.target)
+            deleted = deleted_environments(self._toolkit_root, manifest)
             if deleted:
                 from auto_research.env import agent_conda_dir
 
@@ -2397,7 +2511,7 @@ class AuthoringSession:
             # as the launch reconcile (D1b).
             results = (await run_builds(
                 lambda on_start: build_committed_environments(
-                    self.worktree, env_ids, runner=runner, on_start=on_start),
+                    self._toolkit_root, env_ids, runner=runner, on_start=on_start),
                 record=record, runner=runner,
             ) if env_ids else [])
         except asyncio.CancelledError:
@@ -2504,18 +2618,35 @@ class AuthoringSession:
                 # 15-16): bytecode goes, and what was hidden becomes visible to the check and the reset.
                 for step in (remove_untracked_ignores, purge_bytecode):  # each on its own
                     try:
-                        await asyncio.to_thread(step, self._toolkit_root)
+                        await asyncio.to_thread(step, self.worktree)
                     except Exception as exc:  # noqa: BLE001 — reported like a failed reset, never raised
                         await _emit(self._monitor, "coder.tree_reset.error", level=3,
                                     summary=f"{step.__name__} failed: {type(exc).__name__}: {exc}",
                                     data={"error": repr(exc)})
             if self._direct_branch is not None and self.pending_changes():
+                # The session's own tree (row K2): its uncommitted work saved as a patch in its link
+                # folder, outside every tree, before the tree goes.
                 reset = await _reset_direct_tree(
-                    self._toolkit_root, base_ref=self._base_ref, artifact_dir=self._worktree_base,
+                    self.worktree, base_ref=self._base_ref, artifact_dir=self._link_dir,
                     monitor=self._monitor, tool_spec=self.tool_spec,
                 )
                 self.reset_patch, self.reset_failed = reset.patch, not reset.cleared
                 self.reset_save_failed = reset.save_error is not None
+            if self._direct_branch is not None and self.link_branch is not None:
+                from auto_research.sandbox.merge_queue import remove_session_tree
+
+                try:  # landed or not, the session's worktree and branch go with it
+                    await asyncio.to_thread(remove_session_tree, self._toolkit_root, self.worktree,
+                                            self.link_branch)
+                    # No tree holds the work any more (the root checkout never did): a reset that
+                    # failed before the removal leaves nothing behind, its patch the only copy.
+                    self._tree_removed = True
+                    self.reset_failed = False
+                except Exception as exc:  # noqa: BLE001 — the launch prunes what is left; never raised
+                    await _emit(self._monitor, "pipeline.session.remove_error", level=3,
+                                summary=f"the session's worktree was not removed: {type(exc).__name__}: {exc}",
+                                data={"error": repr(exc), "tree": str(self.worktree),
+                                      "branch": self.link_branch})
             if self._env_tools is not None:
                 # The candidate environments end with the attempt; a committed definition is built
                 # again from the branch (B3c-4).
@@ -2630,12 +2761,19 @@ def build_authoring_session(
     sdk_client_factory: Callable[[Any], Any] | None = None,
     approve_edit: Callable[..., str] | None = None,
     monitor: Any | None = None,
+    link: str | None = None,
 ) -> AuthoringSession:
-    """Resolve config + hooks, choose worktree/direct-branch mode (§9.9), build the author harness
+    """Resolve config + hooks, make the session's worktree (§9.9, row K2), build the author harness
     (seeded via ``coder`` prompt + escalation tools), and return a **not yet connected**
-    :class:`AuthoringSession`. Setup only — the sole git touches are the direct-branch clean-tree
-    precondition and the per-attempt base-ref record. ``await connect()`` on the returned session
-    before driving it.
+    :class:`AuthoringSession`. Setup only — the git touches are the root checkout's clean-tree
+    precondition, the session's worktree and branch, and the per-attempt base-ref record.
+    ``await connect()`` on the returned session before driving it.
+
+    ``direct_branch`` (the name kept for its callers): the authoring branch the session lands on
+    through the merge queue. The coder works in ``<worktree_base>/<toolkit>/<link>/tree`` on branch
+    ``ar/<run>/<link>`` off that branch's tip; ``link`` names the coding link (default the tool's
+    name; a holder opening several links at once names each). ``None``: a session on a worktree
+    ``worktree_factory`` makes, whose commit stays on its own branch (tests, benchmarks).
 
     ``coder`` is the author member; ``None`` means the one ``config/models.yaml`` names, which is
     every production caller. It carries **all three** author facts at once — the model id recorded
@@ -2694,45 +2832,49 @@ def build_authoring_session(
     sdk_client_factory = sdk_client_factory or _default_sdk_client_factory
     approve_edit = approve_edit or partial(_DEFAULT_APPROVE_EDIT, target=target)
 
-    # Direct-branch mode (runtime authoring, §9.9): the author works in ``toolkit_root`` on the
-    # ambient ``ai`` branch instead of an isolated worktree. The runtime is passive about
-    # checkout — it asserts the precondition (also enforced at launch by the preflight) and
-    # never switches branches. The isolated-worktree path stays the default for tests + future use.
+    # A worktree per link (row K2, P2 §9.9's runtime git): with ``direct_branch`` (a run's authoring
+    # branch) the coder works in ``authoring/<toolkit>/<link>/tree`` on its own branch
+    # ``ar/<run>/<link>``, taken off the authoring branch's tip, and the change lands through the
+    # merge queue (``merge_queue.land``); no coder edits the root checkout, which only fast-forwards.
+    # The root's precondition (on the authoring branch, clean) is asserted here as at launch. Without
+    # it (a test, a benchmark) the caller's ``worktree_factory`` makes the worktree and a commit stays
+    # on its branch.
+    from auto_research.sandbox import merge_queue
+
     base_ref: str | None = None
+    link = link or tool_spec.proposed_tool_name
+    link_dir: Path = worktree_base
+    link_branch: str | None = None
+    restored_submission = None
     if direct_branch is not None:
         check_toolkit_branch_clean(toolkit_root, direct_branch)
         branch = direct_branch
-        worktree = toolkit_root
-        # Record HEAD for THIS attempt (per-attempt, not once at launch): a failed authoring
-        # resets the tree back to exactly here (§9.9), dropping any commit the coder lands —
-        # while preserving an earlier round's successful approve_edit commit in a multi-tool run.
-        base_ref = _git_in(toolkit_root, "rev-parse", "HEAD").strip()
-        # Persist it so a resume after a hard-kill *during* this attempt can heal the branch to
-        # exactly here (heal_toolkit_branch_if_dirty), matching the in-process failure reset.
+        link_dir = merge_queue.link_folder(worktree_base, target.name, link)
+        link_branch = merge_queue.session_branch(merge_queue.run_of(worktree_base), link)
+        worktree = link_dir / "tree"
+        # The session's base B0, per attempt: the authoring branch's tip now. A failed attempt's tree
+        # is reset to it (its patch saved first); a landing compares the tip it finds with it.
+        base_ref = merge_queue.branch_tip(toolkit_root, direct_branch)
+        merge_queue.open_session_tree(toolkit_root, worktree, link_branch, base_ref)
+        # Persisted beside the ledger (the link folder is the coder's to write), for a resume.
         try:
-            worktree_base.mkdir(parents=True, exist_ok=True)
-            _base_ref_path(worktree_base).write_text(base_ref, encoding="utf-8")
+            _base_ref_path(worktree_base, target.name, link).write_text(base_ref, encoding="utf-8")
         except OSError:
-            pass  # best-effort; heal falls back to HEAD if the file is unreadable
-        # Restore an interrupted attempt's latest submission (the pre-gate checkpoint): only
-        # onto the exact base ref it was taken from, so chains and healed trees stay safe. A
-        # restore failure discards the record and starts clean — the snapshot is an economy,
-        # never a dependency.
-        restored_submission = None
-        found = find_submission_snapshot(
-            worktree_base, tool_spec.proposed_tool_name, base_ref=base_ref
-        )
+            pass  # best-effort, as every record of it
+        # Restore an interrupted attempt's latest submission of this link (the pre-gate checkpoint):
+        # only onto the exact base ref it was taken from. A restore failure discards the record and
+        # starts clean — the snapshot is an economy, never a dependency.
+        found = find_submission_snapshot(link_dir, tool_spec.proposed_tool_name, base_ref=base_ref)
         if found is not None:
             patch, state = found
             try:
-                restore_submission_snapshot(toolkit_root, patch)
+                restore_submission_snapshot(worktree, patch)
                 restored_submission = state["submits"][-1]
             except Exception:  # noqa: BLE001 — an unappliable snapshot must not block authoring
-                discard_submission_snapshots(worktree_base, tool_spec.proposed_tool_name)
+                discard_submission_snapshots(link_dir, tool_spec.proposed_tool_name)
     else:
         branch = f"tool/{tool_spec.proposed_tool_name}-{uuid.uuid4().hex[:8]}"
         worktree = worktree_factory(toolkit_root, worktree_base, branch)
-        restored_submission = None
 
     structure_context = _build_structure_context(worktree, target)
     system_prompt = load_prompt("coder")
@@ -2751,7 +2893,7 @@ def build_authoring_session(
 
     # A caller with no artifacts dir passes the toolkit as `worktree_base`; candidates there would
     # dirty the tree the gate scans, so that session has no environment tools (as `_author_private_at`).
-    cand_root = worktree_base / "envs_cand"
+    cand_root = link_dir / "envs_cand"
     inside = [root.resolve() for root in (toolkit_root, worktree)]
     env_tools = None if any(cand_root.resolve().is_relative_to(root) for root in inside) else \
         CandidateEnvs(worktree, CandidateEnvs.attempt_dir(cand_root, tool_spec.proposed_tool_name))
@@ -2759,28 +2901,36 @@ def build_authoring_session(
     async def ci_run() -> str:  # the coder's `run_ci`, on the session built below
         return await session_slot[0].run_ci()
 
-    backend = _build_backend(
-        member=coder,
-        env_tools=env_tools,
-        ci_run=ci_run,
-        worktree=worktree,
-        toolkit_root=toolkit_root,
-        worktree_base=worktree_base,
-        system_prompt=system_prompt,
-        ask_lead=ask_lead,
-        ask_human=ask_human,
-        max_turns=max_turns,
-        monitor=monitor,
-        sdk_client_factory=sdk_client_factory,
-        target=target,
-    )
+    try:
+        backend = _build_backend(
+            member=coder,
+            env_tools=env_tools,
+            ci_run=ci_run,
+            worktree=worktree,
+            # The author's shell imports the tree it edits (first on its PYTHONPATH), never the root.
+            toolkit_root=worktree,
+            # Its artifacts dir, jail label and launcher: the link's own folder, so parallel sessions
+            # share no settings home and write nothing of one another's.
+            worktree_base=link_dir,
+            system_prompt=system_prompt,
+            ask_lead=ask_lead,
+            ask_human=ask_human,
+            max_turns=max_turns,
+            monitor=monitor,
+            sdk_client_factory=sdk_client_factory,
+            target=target,
+        )
+    except BaseException:
+        if link_branch is not None:
+            merge_queue.remove_session_tree(toolkit_root, worktree, link_branch)
+        raise
     session = AuthoringSession(
         tool_spec=tool_spec, backend=backend, worktree=worktree, branch=branch, base_ref=base_ref,
         structure_context=structure_context, run_gate=run_gate, run_review=run_review,
         approve_edit=approve_edit, direct_branch=direct_branch, toolkit_root=toolkit_root,
         worktree_base=worktree_base, submit_cap=submit_cap, debate_cap=debate_cap, monitor=monitor,
         coder_model=coder_model, restored_submission=restored_submission, env_tools=env_tools,
-        target=target,
+        target=target, link=link, link_dir=link_dir, link_branch=link_branch,
     )
     session_slot[0] = session
     session.link_tags = link_tags
@@ -2834,11 +2984,10 @@ async def propose_and_pr(
     (§9.7). Raises :class:`HumanInputRequired` if the author needs a human and none is wired
     (headless fail-safe).
 
-    ``direct_branch`` selects runtime authoring mode (§9.9): when set, the author works in
-    ``toolkit_root`` on that ambient branch (the contract's ``authoring_branch``, asserted clean) instead of an
-    isolated worktree, and a **non-committed** attempt auto-resets the tree back to HEAD (a
-    patch artifact of the discarded work is saved under ``worktree_base`` first). ``None``
-    keeps the isolated-worktree behaviour (tests/future use).
+    ``direct_branch`` names the authoring branch the change lands on through the merge queue (row
+    K2): the author works in the link's own worktree off that branch's tip, and a **non-committed**
+    attempt has its work saved as a patch in the link's folder before the worktree is removed.
+    ``None`` keeps a worktree ``worktree_factory`` makes, landing nowhere (tests/benchmarks).
 
     ``coder`` is the author member (``None`` = the configured one, every production caller) and
     ``allow_correlated_review`` is the measurement-only switch that permits a same-provider
@@ -2897,7 +3046,24 @@ async def propose_and_pr(
             # Commit ⇔ gate-pass ∧ co-lead review-pass (§9.9). The co-lead drafts the commit
             # subject; fall back to the tool name if it left it empty.
             message = review.commit_summary.strip() or tool_spec.proposed_tool_name
-            commit_sha = await session.commit(message)
+            from auto_research.sandbox.merge_queue import LandingReturned
+
+            try:
+                commit_sha = await session.commit(message)
+            except LandingReturned as returned:
+                # The landing gave the change back (a moved base): the coder's turn it started is
+                # waited for, then the tree is judged again, counted as a gate rework.
+                if gate_attempts >= gate_rework_cap:
+                    return MergeFlowResult(
+                        tool_spec_id=tool_spec.id, status="failed", branch=session.branch,
+                        gate_report=gate, review=review, reason=f"landing returned the change: {returned}",
+                    )
+                gate_attempts += 1
+                while session.drive_status == "working":
+                    await session.wait_for_event(3600.0)
+                session.take_drive_result()
+                gate = await session.run_gate_step()
+                continue
             return MergeFlowResult(
                 tool_spec_id=tool_spec.id, status="committed", branch=session.branch,
                 commit_sha=commit_sha, gate_report=gate, review=review,

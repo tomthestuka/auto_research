@@ -345,7 +345,8 @@ def _fixture_session(tmp_path, monkeypatch, make_toolkit, brief_store, *, data_s
     recorder = _Recorder()
     session, captured = _session(tmp_path, monkeypatch, toolkit=root, direct_branch=fixture.BRANCH,
                                  monitor=recorder, spec=spec)
-    return root, spec, session, captured["options"].mcp_servers["escalation"], recorder
+    # The coder's tree is its session's own worktree (row K2), where its edits and the CI runs are.
+    return session.worktree, spec, session, captured["options"].mcp_servers["escalation"], recorder
 
 
 def _gate_side(gate) -> tuple[dict, list[str]]:

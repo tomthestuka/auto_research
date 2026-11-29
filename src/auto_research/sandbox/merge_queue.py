@@ -1,0 +1,437 @@
+"""The merge queue: authoring sessions land on a toolkit one at a time (Phase 3 step 6, row K2).
+
+Each open coding link works in a git worktree of its own (``authoring/<toolkit>/<link>/tree``) on a
+branch of its own (``ar/<run>/<link>``), taken off the authoring branch's tip ``B0``. A session that
+passed acceptance (the CI pipeline at ``B0`` and the co-lead's verdict, bound to the changeset's
+manifest and patch id) lands under an exclusive ``flock`` on ``<DATA_DIR>/locks/toolkit-<name>.lock``,
+shared by every run on that data dir and released by the kernel when its holder dies:
+
+    H := the authoring branch's tip
+    H = B0  -> commit on the session branch, fast-forward the root checkout to it
+    H != B0 -> the change re-applied onto H (``git apply --3way``)
+               conflict    -> the lock released; the tree at H holding the conflict; back to the coder,
+                              no credit and no submission spent (:class:`LandingReturned`)
+               clean       -> the CI pipeline again at H; the co-lead again only when the change's patch
+                              id differs from the reviewed one; then commit and fast-forward
+
+The root checkout only ever moves by ``merge --ff-only``; no coder writes it. ``pipeline.land.intent``
+is written before the fast-forward and ``pipeline.land`` after it, so a resume can tell a landing cut
+between the two (row K8 adopts the intent). Runtime git (P2 §9.9): application code acting on the
+toolkit, never on this repository, never on the trusted branch.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from auto_research.sandbox.coder.events import emit
+
+#: Longest one git call may take (a toolkit tree is small; a hang is an error, not work).
+_GIT_TIMEOUT_S = 300
+#: Seconds between attempts at a lock another landing holds.
+LOCK_POLL_S = 0.2
+#: The prefix of every session branch: ``ar/<run>/<link>``.
+SESSION_BRANCH_PREFIX = "ar"
+#: A link name as a branch and folder component.
+_LINK_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class LandingReturned(RuntimeError):
+    """The landing gave the change back to its session: ``reason`` ``conflict`` (the change does not
+    apply onto the moved base), ``ci`` (the CI pipeline fails at the moved base), ``review`` (the
+    co-lead rejects the changed patch, or could not review it) or ``root`` (the root checkout is not
+    clean on the authoring branch). Nothing landed; the session refunds the submission and, with
+    ``coder_text``, hands the coder its next turn. The message is what the holder reads."""
+
+    def __init__(self, message: str, *, reason: str, coder_text: str = "", files: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.coder_text = coder_text
+        self.files = files
+
+
+# ── names and places ─────────────────────────────────────────────────────────────────────────
+
+
+def link_name(link: str) -> str:
+    """``link`` as one branch and folder component (anything but letters, digits, ``.``, ``_``, ``-``
+    becomes ``_``)."""
+    name = _LINK_CHARS.sub("_", str(link)).strip("._") or "link"
+    return name[:120]
+
+
+def run_of(worktree_base: Path) -> str:
+    """The run an authoring folder belongs to (``runs/<run>/authoring``), else ``local``."""
+    base = Path(worktree_base)
+    if base.name == "authoring" and base.parent.parent.name == "runs":
+        return base.parent.name
+    return "local"
+
+
+def session_branch(run: str, link: str) -> str:
+    """The branch a session's worktree is on: ``ar/<run>/<link>``."""
+    return f"{SESSION_BRANCH_PREFIX}/{link_name(run)}/{link_name(link)}"
+
+
+def link_folder(worktree_base: Path, toolkit: str, link: str) -> Path:
+    """``<authoring>/<toolkit>/<link>/``: the session's tree (``tree/``), base ref, snapshots and the
+    patches of its uncommitted work."""
+    return Path(worktree_base) / link_name(toolkit) / link_name(link)
+
+
+def lock_path(toolkit: str) -> Path:
+    """``<DATA_DIR>/locks/toolkit-<name>.lock``: one per toolkit, every run on the data dir."""
+    from auto_research.env import runtime_data_dir
+
+    return runtime_data_dir() / "locks" / f"toolkit-{link_name(toolkit)}.lock"
+
+
+# ── git ──────────────────────────────────────────────────────────────────────────────────────
+
+
+def _git(cwd: Path, *args: str, stdin: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    try:
+        out = subprocess.run(["git", *args], cwd=str(cwd), input=stdin, capture_output=True,
+                             timeout=_GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        from auto_research.sandbox.gate import _clear_index_lock
+
+        _clear_index_lock(Path(cwd))
+        raise RuntimeError(f"git {' '.join(args[:3])} timed out after {_GIT_TIMEOUT_S}s in {cwd}") from exc
+    if check and out.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed in {cwd}: "
+                           f"{out.stderr.decode(errors='replace').strip()[:600]}")
+    return out
+
+
+def _text(cwd: Path, *args: str) -> str:
+    return _git(cwd, *args).stdout.decode(errors="surrogateescape").strip()
+
+
+def branch_tip(root: Path, branch: str) -> str:
+    """The commit ``branch`` names in ``root``'s repository."""
+    return _text(root, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+
+
+def _branch_exists(root: Path, branch: str) -> bool:
+    return _git(root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+
+
+def _worktrees(root: Path) -> list[tuple[Path, str]]:
+    """Every linked worktree of ``root``'s repository: ``(path, branch)`` (branch ``""`` if detached)."""
+    found: list[tuple[Path, str]] = []
+    path: Path | None = None
+    branch = ""
+    for line in _text(root, "worktree", "list", "--porcelain").splitlines() + [""]:
+        if line.startswith("worktree "):
+            path, branch = Path(line[len("worktree "):]), ""
+        elif line.startswith("branch refs/heads/"):
+            branch = line[len("branch refs/heads/"):]
+        elif not line and path is not None:
+            found.append((path, branch))
+            path = None
+    return found[1:]  # the first entry is the main checkout
+
+
+def change_patch(worktree: Path, base: str) -> bytes:
+    """The whole change in ``worktree`` against ``base`` (tracked edits, deletions, new files, a commit
+    the coder slipped), as a binary patch with full blob ids, leaving the tree as it was."""
+    _git(worktree, "add", "-A")
+    try:
+        return _git(worktree, "diff", "--cached", "--binary", "--full-index", base).stdout
+    finally:
+        _git(worktree, "reset", "-q", base)
+
+
+def patch_id(diff: bytes) -> str:
+    """``git patch-id --stable`` of ``diff``: the same for the same change whatever the line numbers,
+    so a clean rebase keeps it; ``""`` for no change."""
+    if not diff.strip():
+        return ""
+    with tempfile.TemporaryDirectory() as scratch:
+        out = _git(Path(scratch), "patch-id", "--stable", stdin=diff).stdout.decode().split()
+    return out[0] if out else ""
+
+
+def open_session_tree(root: Path, tree: Path, branch: str, base: str) -> None:
+    """``git worktree add -b <branch> <tree> <base>``, first removing what a close that could not
+    finish left at that place or under that name."""
+    remove_session_tree(root, tree, branch)
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    _git(root, "worktree", "add", "-q", "-b", branch, str(tree), base)
+
+
+def remove_session_tree(root: Path, tree: Path | None, branch: str) -> None:
+    """Remove a session's worktree (``None``: none registered) and its branch (its own; never the
+    authoring branch). Raises when git refuses."""
+    from auto_research.sandbox.merge_flow import _restore_owner_access
+
+    if tree is not None and os.path.lexists(tree):
+        tree = Path(tree)
+        _restore_owner_access(tree)  # a folder the coder made unlistable stops the removal
+        if _git(root, "worktree", "remove", "--force", "--force", str(tree), check=False).returncode != 0:
+            shutil.rmtree(tree, ignore_errors=True)
+    _git(root, "worktree", "prune")
+    if _branch_exists(root, branch):
+        _git(root, "branch", "-D", branch)
+
+
+# ── the landing lock ─────────────────────────────────────────────────────────────────────────
+
+
+@asynccontextmanager
+async def toolkit_lock(toolkit: str, *, poll_s: float = LOCK_POLL_S) -> AsyncIterator[Path]:
+    """Hold ``toolkit``'s landing lock: an exclusive ``flock`` on :func:`lock_path`, polled without
+    blocking so the event loop (and a ``/stop``) keeps running while another landing holds it. The
+    kernel releases it when its holder exits, however it exits, so a killed run's lock never blocks
+    (the file's content, the holder's pid, is for a human reading it)."""
+    path = lock_path(toolkit)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(poll_s)
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        yield path
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
+# ── re-applying a change onto a moved base ───────────────────────────────────────────────────
+
+
+def rebase_change(worktree: Path, base: str, head: str) -> list[str]:
+    """Move the session's tree from ``base`` to ``head`` carrying its change: the change saved as a
+    patch, the tree (and its branch) reset to ``head``, the patch applied with ``--3way``, the result
+    left unstaged. Returns the paths that conflict (their conflict marked in the files), ``[]`` when
+    the change applied cleanly."""
+    diff = change_patch(worktree, base)
+    _git(worktree, "reset", "-q", "--hard", head)
+    _git(worktree, "clean", "-ffdq")
+    if not diff.strip():
+        return []
+    with tempfile.NamedTemporaryFile(suffix=".patch", delete=False) as handle:
+        handle.write(diff)
+        patch = handle.name
+    try:
+        applied = _git(worktree, "apply", "--3way", "--whitespace=nowarn", patch, check=False)
+    finally:
+        os.unlink(patch)
+    conflicted = [p for p in _text(worktree, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
+    _git(worktree, "reset", "-q")  # unstaged: the gate reads the work tree, the coder cannot stage
+    if applied.returncode != 0 and not conflicted:
+        # Refused whole (no 3-way possible for some file): every file the patch names conflicts.
+        message = applied.stderr.decode(errors="replace")
+        conflicted = sorted(set(re.findall(r"error: (?:patch failed: )?([^:\s]+)", message))) or ["<the change>"]
+    return conflicted
+
+
+# ── the root checkout ────────────────────────────────────────────────────────────────────────
+
+
+def root_problem(root: Path, branch: str) -> str | None:
+    """Why ``root`` cannot be fast-forwarded now (not on ``branch``, or not clean), else ``None``."""
+    from auto_research.sandbox.merge_flow import _current_branch, _dirty_paths
+
+    current = _current_branch(root)
+    if current != branch:
+        return f"the toolkit checkout {root} is on {current!r}, not the authoring branch {branch!r}"
+    dirty = _dirty_paths(root)
+    if dirty:
+        return f"the toolkit checkout {root} has changes nobody committed: {dirty[:5]}"
+    return None
+
+
+def fast_forward(root: Path, sha: str) -> None:
+    """Move the root checkout's branch to ``sha`` by ``merge --ff-only`` (nothing else moves it)."""
+    _git(root, "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "-q", sha)
+
+
+# ── trailers ─────────────────────────────────────────────────────────────────────────────────
+
+
+def verdict_sha256(verdict: Any) -> str:
+    """The SHA-256 of a co-lead verdict as filed (its JSON)."""
+    dump = verdict.model_dump_json() if hasattr(verdict, "model_dump_json") else repr(verdict)
+    return hashlib.sha256(dump.encode()).hexdigest()
+
+
+def landing_trailers(session: Any) -> dict[str, str]:
+    """The git trailers of a landed commit (CrossAudit's receipt binding, read by the human in
+    ``git log``): run and link, the brief and the version reviewed, the CI pipeline's report hash, the
+    toolkit's declared CI (``none`` until a toolkit declares one), the co-lead's member and its
+    verdict's hash, the change's patch id."""
+    brief = getattr(session, "brief", None)
+    gate = getattr(session, "last_gate", None)
+    review = getattr(session, "last_review", None)
+    trailers = {
+        "AR-Run": getattr(session, "run_id", "") or "local",
+        "AR-Link": getattr(session, "link", "") or "",
+        "AR-Tool": session.tool_spec.proposed_tool_name,
+        "AR-Brief": getattr(brief, "id", None) or session.tool_spec.id,
+        "AR-Brief-Version": getattr(session, "reviewed_spec_sha", None) or "unbound",
+        "AR-Gate-Report": getattr(gate, "report_hash", "") or "none",
+        "AR-CI-Declared": getattr(session, "declared_ci_sha256", None) or "none",
+        "AR-Colead": getattr(session, "reviewed_by", None) or "unnamed",
+        "AR-Verdict": verdict_sha256(review) if review is not None else "none",
+        "AR-Patch-Id": getattr(session, "reviewed_patch_id", None) or "none",
+    }
+    return {k: " ".join(str(v).split()) for k, v in trailers.items() if str(v).strip()}
+
+
+# ── landing ──────────────────────────────────────────────────────────────────────────────────
+
+
+async def land(session: Any, message: str) -> str:
+    """Land ``session``'s accepted change on its target's authoring branch through the queue; return
+    the landed SHA. Raises :class:`LandingReturned` when the change goes back to its session, and
+    ``RuntimeError`` when the commit or the fast-forward fails (the tree then holds the change again).
+    """
+    target, root, branch = session.target, Path(session._toolkit_root), session.branch
+    monitor = session._monitor
+    tags = {"toolkit": target.name, "link": session.link}
+    async with toolkit_lock(target.name):
+        problem = await asyncio.to_thread(root_problem, root, branch)
+        if problem is not None:
+            raise LandingReturned(f"{problem}; nothing landed. A human sets the checkout right, then "
+                                  "submit again.", reason="root")
+        head = await asyncio.to_thread(branch_tip, root, branch)
+        base = session._base_ref
+        if head != base:
+            conflicts = await asyncio.to_thread(rebase_change, session.worktree, base, head)
+            session.moved_to(head)
+            await emit(monitor, "pipeline.land.rebased", level=4,
+                       summary=f"{session.link}: {target.name} moved {base[:10]} → {head[:10]}"
+                               + (f"; {len(conflicts)} file(s) conflict" if conflicts else "; re-applied cleanly"),
+                       data={**tags, "from": base, "to": head, "conflicts": conflicts})
+            if conflicts:
+                raise LandingReturned(
+                    f"the authoring branch of {target.name} moved to {head[:10]} while this change waited to "
+                    f"land, and the change conflicts with it in {', '.join(conflicts[:10])}. The working "
+                    f"tree now sits on {head[:10]} with each conflict marked, and the coder has its next "
+                    "turn to resolve them. This submission is not counted; submit again once the coder is done",
+                    reason="conflict", files=tuple(conflicts),
+                    coder_text=(
+                        f"The authoring branch moved to {head[:10]} while your change waited to land. Your "
+                        "working tree now sits on that commit with your change re-applied; these files hold "
+                        f"conflict markers: {', '.join(conflicts[:20])}. Resolve each conflict so both the "
+                        "new base's code and your tool work, re-run pytest until green, then stop."),
+                )
+            gate = await session.run_gate_step()
+            if not gate.passed:
+                from auto_research.sandbox.merge_flow import _gate_feedback_message
+
+                raise LandingReturned(
+                    f"the authoring branch of {target.name} moved to {head[:10]}; the change re-applied "
+                    f"cleanly but the CI pipeline fails on the new base ({gate.reason or 'see the coder'}). "
+                    "The coder has its next turn to fix it. This submission is not counted; submit again "
+                    "once the coder is done", reason="ci",
+                    coder_text=(None if gate.infrastructure else _gate_feedback_message(gate)) or "",
+                )
+            changed = await asyncio.to_thread(session.current_patch_id)
+            if changed != session.reviewed_patch_id:
+                try:
+                    review = await session.run_review_step(gate)
+                except Exception as exc:  # noqa: BLE001 — an account-wide failure is raised as it is
+                    if getattr(exc, "account_wide", False):
+                        raise
+                    raise LandingReturned(
+                        f"the change re-applied onto {head[:10]} differs from the one the co-lead approved, "
+                        f"and the co-lead could not review it again ({type(exc).__name__}: "
+                        f"{str(exc)[:200]}). This submission is not counted; submit again",
+                        reason="review") from exc
+                if not review.approved:
+                    from auto_research.sandbox.merge_flow import _review_feedback_message
+
+                    raise LandingReturned(
+                        f"the change re-applied onto {head[:10]} differs from the one the co-lead approved, "
+                        "and the co-lead rejected it: " + ("; ".join(review.issues) or review.rationale)
+                        + ". The coder has its next turn to address it. This submission is not counted",
+                        reason="review", coder_text=_review_feedback_message(review))
+            else:
+                session.carry_review(gate)
+                await emit(monitor, "review.carried", level=5,
+                           summary=f"{session.link}: the rebased change has the reviewed patch id; the "
+                                   "co-lead's verdict stands",
+                           data={**tags, "patch_id": changed})
+        sha = await session.commit_on_branch(message, trailers=landing_trailers(session))
+        await emit(monitor, "pipeline.land.intent", level=4,
+                   summary=f"{session.link}: landing {sha[:10]} on {target.name}",
+                   data={**tags, "sha": sha})
+        try:
+            await asyncio.to_thread(fast_forward, root, sha)
+        except Exception as exc:
+            await asyncio.to_thread(session.uncommit)
+            raise RuntimeError(f"the toolkit checkout could not fast-forward to {sha[:10]}: {exc}") from exc
+        await emit(monitor, "pipeline.land", level=3,
+                   summary=f"{session.link}: {target.name} fast-forwarded to {sha[:10]}",
+                   data={**tags, "sha": sha, "base": head})
+    return sha
+
+
+# ── sessions whose run is dead ───────────────────────────────────────────────────────────────
+
+
+class Pruned(NamedTuple):
+    """One session removed by :func:`prune_dead_sessions`: its branch, worktree and saved patch."""
+
+    branch: str
+    tree: str | None
+    patch: str | None
+
+
+def prune_dead_sessions(root: Path, is_dead: Callable[[str], bool]) -> list[Pruned]:
+    """Remove every session worktree and branch (``ar/<run>/<link>``) of ``root``'s repository whose
+    run ``is_dead``: a tree holding uncommitted work has it saved first as a patch in its link folder
+    (``pruned_<link>_<n>.patch``). Its link folder (snapshots, earlier patches) is kept. Returns what
+    was removed; a session whose run is alive or unknown is left alone."""
+    root = Path(root)
+    removed: list[Pruned] = []
+    if not (root / ".git").exists():
+        return removed  # no repository: no session ever opened on it
+    trees = {branch: path for path, branch in _worktrees(root) if branch}
+    refs = _text(root, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{SESSION_BRANCH_PREFIX}/")
+    for branch in [b for b in refs.splitlines() if b.strip()]:
+        parts = branch.split("/")
+        if len(parts) < 3 or not is_dead(parts[1]):
+            continue
+        tree = trees.get(branch)
+        patch: str | None = None
+        if tree is not None and tree.is_dir():
+            try:
+                # Against where the session branch left the authoring line: a commit nobody landed
+                # on it is carried into the patch with the uncommitted work.
+                base = _text(root, "merge-base", branch_tip(root, branch), "HEAD")
+                diff = change_patch(tree, base)
+                if diff.strip():
+                    folder = tree.parent
+                    path = folder / f"pruned_{link_name(parts[-1])}_{len(list(folder.glob('pruned_*.patch'))) + 1}.patch"
+                    path.write_bytes(diff)
+                    patch = str(path)
+            except Exception:  # noqa: BLE001 — a patch is an economy; the removal goes on
+                patch = None
+        remove_session_tree(root, tree, branch)
+        removed.append(Pruned(branch, str(tree) if tree is not None else None, patch))
+    return removed
+
+
+def trailers_of(root: Path, sha: str) -> Mapping[str, str]:
+    """The ``AR-*`` trailers of commit ``sha`` (for a reader and the tests)."""
+    body = _text(root, "log", "-1", "--format=%B", sha)
+    return {k: v.strip() for k, v in re.findall(r"^(AR-[A-Za-z-]+):\s*(.*)$", body, flags=re.M)}

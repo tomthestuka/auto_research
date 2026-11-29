@@ -63,6 +63,7 @@ Role-neutral access a clause test uses instead of naming a role's internals:
   tools that mint navigation receipts, with minimal arguments, receipt letter and producer;
 - ``workers=2`` and :meth:`Run.peer_result`: a second worker seat's real toolkit result;
 - :data:`TRUSTED_BRANCH`, ``Run.trusted_tip``, :meth:`Run.branch_tips`: the toolkit's trusted branch;
+  :meth:`Run.coder_tree`: the open coding link's own worktree (row K2), where its coder writes;
 - :func:`run_chain` (:class:`Chain`): one coding link end to end; ``conftest.approved_chain`` shares
   the approved one across tests; ``colead_members=`` (``Run``'s ``pipeline_colead=``) sets the
   co-lead group's vendors;
@@ -1115,6 +1116,14 @@ class Run:
         record beside the ledger, rewritten by every accepted write), or ``None`` before it filed."""
         stored = self._report_files.get((_check(role), seat))
         return stored[0] if stored else None
+
+    def coder_tree(self) -> Path:
+        """The working tree the open coding link's coder edits: its session's own worktree (row K2),
+        as the run's control holds the session; never the toolkit's root checkout."""
+        session = self.control.authoring_session
+        if session is None:
+            raise ScriptError("no coding link is open, so no coder's tree exists")
+        return Path(session.worktree)
 
     def branch_tips(self) -> dict[str, str]:
         """Every branch of the toolkit's repository and its tip."""

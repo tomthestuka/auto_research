@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pathlib
 
 from auto_research.agents.react import ReadOnlyToolProvider
 from auto_research.agents.roles import AnalystLeadAgent, ModelCallFailed, _ChainDriver
@@ -137,7 +138,7 @@ def _session(spec, *, lead, repo, worktree_base, review, queries, submit_cap=Non
         coder=_coder_member("fake-model"), monitor=monitor, run_gate=gate,
         run_review=review, submit_cap=submit_cap,
         sdk_client_factory=lambda options: _Coder(
-            repo, spec.proposed_tool_name, queries.setdefault(spec.proposed_tool_name, []),
+            pathlib.Path(options.cwd), spec.proposed_tool_name, queries.setdefault(spec.proposed_tool_name, []),
             broken_disconnect=broken_disconnect, disconnects=disconnects,
         ),
     )
@@ -404,9 +405,10 @@ def _failing_git(monkeypatch, *failing):
     monkeypatch.setattr(merge_flow, "_git_in", git)
 
 
-def test_a_failed_reset_names_the_patch_and_says_the_tree_may_hold_the_work(tmp_path, monkeypatch):
-    """The reset after a spent link fails once its patch is saved: the lead is told where the work
-    is and that the toolkit may still hold it, never that it was cleared."""
+def test_a_failed_reset_of_the_sessions_tree_still_removes_it_and_names_the_patch(tmp_path, monkeypatch):
+    """The reset after a spent link fails once its patch is saved: the session's own worktree is
+    removed all the same (row K2), so no tree holds the work and the root checkout never did; the
+    lead is told where the patch is."""
     _failing_git(monkeypatch, "reset", "--hard")
     one_link = ONE_LINK
     outcome, model, built, queries, reviews, repo, store = _cycle(
@@ -414,17 +416,15 @@ def test_a_failed_reset_names_the_patch_and_says_the_tree_may_hold_the_work(tmp_
         verdicts=[False], submit_cap=1,
     )
     session = built[0][1]
-    assert session.reset_failed and session.reset_patch is not None
+    assert not session.reset_failed and session.reset_patch is not None
     _, answered = model.seen[3]          # the call after the spent submit
     (told,) = [t for t in answered if "CI BUDGET SPENT" in t]
-    assert (
-        "it did not commit. Clearing this session's uncommitted changes from the toolkit failed, "
-        "so the toolkit tree may still hold them; they are saved as a patch at "
-        f"{session.reset_patch}."
-    ) in told
-    assert "were cleared" not in told
+    assert f"saved as a patch at {session.reset_patch}." in told
+    assert "may still hold" not in told
     assert "def tool_0" in session.reset_patch.read_text()
-    assert (repo / "demo_utils" / "lib" / "tool_0.py").exists(), "the reset really did fail"
+    assert not session.worktree.exists(), "the session's tree went with its close"
+    assert not (repo / "demo_utils" / "lib" / "tool_0.py").exists(), "the root checkout never held it"
+    assert _git_out(repo, "status", "--porcelain") == ""
     assert outcome is not None and outcome.report is not None
 
 
@@ -521,11 +521,24 @@ THREE_LINKS = ("author_chain", {"first_link": _link(0), "additional_links": [_li
                                "rationale": "r"})
 
 
+def _dirty_root_during_link_one(monkeypatch, tmp_path):
+    """A hand edit in the toolkit's root checkout while link 1's coder works (row K2: no coder writes
+    the root, so only a human leaves it dirty)."""
+    real = _Coder.query
+
+    async def query(self, message, session_id="default"):
+        await real(self, message, session_id)
+        if self.tool == "tool_0":
+            (tmp_path / "research_toolkit" / "hand_edit.txt").write_text("a human's edit\n")
+
+    monkeypatch.setattr(_Coder, "query", query)
+
+
 def test_a_dirty_tree_stops_the_chain_at_its_first_refusal(tmp_path, monkeypatch):
-    """Link 1's reset fails, so the tree is dirty and link 2 cannot open: the result that closed
+    """The root checkout is dirty when link 2 would open, so it cannot: the result that closed
     link 1 says so in one sentence, and the chain stops there (link 3 is never tried, no further
     credit spent; C2c, C2d)."""
-    _failing_git(monkeypatch, "reset", "--hard")
+    _dirty_root_during_link_one(monkeypatch, tmp_path)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], *FINISH],
         verdicts=[False], submit_cap=1,
@@ -543,7 +556,7 @@ def test_a_dirty_tree_stops_the_chain_at_its_first_refusal(tmp_path, monkeypatch
 def test_a_stopped_chain_opens_nothing_for_a_new_brief(tmp_path, monkeypatch):
     """After the dirty-tree refusal the lead briefs again: no link opens and no credit is spent,
     because every link would be refused the same way (C2d)."""
-    _failing_git(monkeypatch, "reset", "--hard")
+    _dirty_root_during_link_one(monkeypatch, tmp_path)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], [THREE_LINKS], *FINISH],
         verdicts=[False], submit_cap=1,
@@ -560,7 +573,7 @@ def test_a_stopped_chain_opens_nothing_for_a_new_brief(tmp_path, monkeypatch):
 def test_a_short_new_brief_after_the_stop_is_told_the_chain_stopped(tmp_path, monkeypatch):
     """A new brief shorter than the links already opened still gets the stop sentence, not
     "the chain is finished" (C2d review)."""
-    _failing_git(monkeypatch, "reset", "--hard")
+    _dirty_root_during_link_one(monkeypatch, tmp_path)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], [ONE_LINK], *FINISH],
         verdicts=[False], submit_cap=1,

@@ -156,7 +156,7 @@ def test_two_sessions_on_two_toolkits_each_gate_and_commit_into_their_own(kits, 
             coder=_coder_member("stand-in"), colead=coleads[name],
             sdk_client_factory=lambda options: coders.setdefault(name, _Coder(options)),
         )
-        _author(root, name, package)
+        _author(session.worktree, name, package)  # the coder's edit, in its session's own worktree
         ci = await session.run_ci()
         gate = await session.run_gate_step()
         review = await session.run_review_step(gate)
@@ -176,9 +176,11 @@ def test_two_sessions_on_two_toolkits_each_gate_and_commit_into_their_own(kits, 
         # The co-lead read this toolkit's change.
         (diff,) = coleads[name].diffs
         assert f"{package}/tests/test_count_lines.py" in diff and f"{name}.{package}.{TOOL}" in diff
-        # The author's shell was built in this toolkit's default environment, its tree first on the path.
+        # The author's shell was built in this toolkit's default environment, the tree it edits (its
+        # session's worktree, never the root checkout) first on the path.
         env = coders[name].options.env
-        assert env is not None and env["PYTHONPATH"].split(":")[0] == str(root), env
+        assert env is not None and env["PYTHONPATH"].split(":")[0] == str(session.worktree), env
+        assert session.worktree != root and not session.worktree.exists()  # its own, gone at close
         assert env.get("KIT_MARK") == env_id, env
         # One commit on its own authoring branch, holding only its own package's files; the
         # environment its package names built after it.

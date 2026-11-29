@@ -504,7 +504,7 @@ def _manifest_gate():
     return gate
 
 
-def test_a_direct_branch_commit_builds_its_environment_and_the_catalogue_lists_it(tmp_path, monkeypatch):
+def test_a_landed_commit_builds_its_environment_and_the_catalogue_lists_it(tmp_path, monkeypatch):
     """B3c-4, through the lead's submit path: the committed definition is built into the runtime's
     agent conda dir, the ledger records env.build, the lead is told, and `use_env` can see it."""
     from tests.test_merge_flow import (_FakeClient, _FakeLead, _RecordingMonitor, _coder_member, _git,
@@ -526,9 +526,10 @@ def test_a_direct_branch_commit_builds_its_environment_and_the_catalogue_lists_i
         run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
-    (repo / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
-    (repo / "demo_utils" / "lib" / "x.py").write_text("X = 1\n")
-    _derived_definition(repo)
+    # The coder's edits, in its own worktree (row K2).
+    (session.worktree / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
+    (session.worktree / "demo_utils" / "lib" / "x.py").write_text("X = 1\n")
+    _derived_definition(session.worktree)
     answer = asyncio.run(execute_submit(session)).text
     assert "COMMITTED" in answer and "Environment built: ar-stack" in answer
     built = [e for e in mon.events if e["event"] == "env.build"]
@@ -559,8 +560,9 @@ def test_a_commit_whose_environment_fails_to_build_still_stands_and_says_so(tmp_
         run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
-    _derived_definition(repo)
-    (repo / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
+    # The coder's edits, in its own worktree (row K2).
+    _derived_definition(session.worktree)
+    (session.worktree / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
     answer = asyncio.run(execute_submit(session)).text
     assert "COMMITTED" in answer and "ar-stack did not build" in answer and "network unreachable" in answer
     assert [e for e in mon.events if e["event"] == "env.build.error"]
@@ -592,9 +594,10 @@ def test_a_commit_deleting_a_definition_drops_it_from_the_catalogue(tmp_path, mo
         run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
-    _git(repo, "rm", "-rq", "--cached", "envs")
+    # The coder's edits, in its own worktree (row K2).
+    _git(session.worktree, "rm", "-rq", "--cached", "envs")
     import shutil as _shutil
-    _shutil.rmtree(repo / "envs")
+    _shutil.rmtree(session.worktree / "envs")
     answer = asyncio.run(execute_submit(session)).text
     assert "COMMITTED" in answer and "Removed from the catalogue (definition deleted): ar-stack" in answer
     assert "ar-stack" not in [e.name for e in env_catalogue({})] and mon.of("env.forget")
@@ -642,8 +645,9 @@ def test_a_stop_during_the_commit_build_kills_it_and_says_so(tmp_path, monkeypat
         run_review=_pass_review, sdk_client_factory=lambda _o: _FakeClient(), approve_edit=approve_edit,
         monitor=mon,
     )
-    _derived_definition(repo)
-    (repo / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
+    # The coder's edits, in its own worktree (row K2).
+    _derived_definition(session.worktree)
+    (session.worktree / "demo_utils" / "tool_config.yaml").write_text("env: stack\n")
 
     async def scenario():
         session.last_gate = await session._run_gate(session.worktree, session.tool_spec)

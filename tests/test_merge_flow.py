@@ -103,7 +103,7 @@ class _RecordingApproveEdit:
         self.sha = sha
         self.messages: list[str] = []
 
-    def __call__(self, worktree, *, message):
+    def __call__(self, worktree, *, message, **_judged):
         self.messages.append(message)
         return self.sha
 
@@ -465,6 +465,9 @@ def _toolkit_repo(tmp_path):
     _git(repo, "config", "user.email", "t@t")
     _git(repo, "config", "user.name", "t")
     (repo / "README.md").write_text("base\n")
+    # Kept in git, so a session's worktree (row K2), checked out from a commit, holds the folders too.
+    for folder in ("lib", "skills"):
+        (repo / "demo_utils" / folder / ".gitkeep").write_text("")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     return repo
@@ -530,26 +533,36 @@ def test_check_toolkit_branch_clean_tolerant_when_not_a_repo(tmp_path):
     check_toolkit_branch_clean(tmp_path / "nope", "ai")  # not a git checkout → no raise
 
 
-def test_direct_branch_mode_uses_toolkit_root_as_worktree(tmp_path):
-    """In direct mode the author works in toolkit_root on `ai`; approve_edit sees toolkit_root."""
+def test_a_session_works_in_its_own_worktree_and_lands_on_the_authoring_branch(tmp_path):
+    """Row K2: the author works in the link's own worktree off `ai`, never the root checkout; the
+    commit is made there and the root checkout fast-forwards to it."""
+    from auto_research.sandbox.merge_flow import approve_edit as real_approve
+
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     seen = {}
 
-    def approve(worktree, *, message):
+    async def writing_gate(worktree, spec):
+        (worktree / "demo_utils" / "lib" / "tool.py").write_text("def t():\n    return 1\n")
+        return GateReport(passed=True, jobs=_PASSING_JOBS)
+
+    def approve(worktree, **kwargs):
         seen["worktree"] = worktree
-        seen["message"] = message
-        return "directsha"
+        seen["message"] = kwargs["message"]
+        return real_approve(worktree, **kwargs)
 
     result, _ = _run(
-        _spec(), toolkit_root=repo, worktree_base=tmp_path / "unused",
-        direct_branch="ai", approve_edit=approve,
+        _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt",
+        direct_branch="ai", approve_edit=approve, run_gate=writing_gate,
     )
 
     assert result.status == "committed"
     assert result.branch == "ai"
-    assert result.commit_sha == "directsha"
-    assert seen["worktree"] == repo  # not an isolated worktree
+    assert result.commit_sha == _git_out(repo, "rev-parse", "HEAD").strip()
+    assert seen["worktree"] != repo and seen["worktree"].name == "tree"  # its own worktree
+    assert seen["worktree"].parent == tmp_path / "wt" / pipeline_toolkit().name / "fit_retbb_hss"
+    assert (repo / "demo_utils" / "lib" / "tool.py").is_file()  # fast-forwarded into the root
+    assert not seen["worktree"].exists()  # removed with its session
 
 
 def test_direct_branch_mode_rejects_wrong_branch(tmp_path):
@@ -614,7 +627,7 @@ def test_direct_branch_failed_drops_coder_commit(tmp_path):
     assert _git_out(repo, "rev-parse", "HEAD").strip() == base  # coder commit dropped
     assert not (repo / "demo_utils" / "lib" / "rogue.py").exists()
     assert _git_out(repo, "status", "--porcelain") == ""  # clean tree at base
-    patches = list(artifacts.glob("tool_author_failed_*.patch"))
+    patches = list(artifacts.rglob("tool_author_failed_*.patch"))
     assert len(patches) == 1 and "coder-committed" in patches[0].read_text()
 
 
@@ -629,12 +642,16 @@ def test_direct_branch_coder_commit_auto_reverted_before_gate(tmp_path):
     base = _git_out(repo, "rev-parse", "HEAD").strip()
 
     class _CommittingClient(_FakeClient):
+        def __init__(self, tree):
+            super().__init__()
+            self.tree = tree
+
         async def query(self, message, session_id="default"):
             await super().query(message, session_id)
-            if len(self.queries) == 1:  # first drive: the coder commits its own work
-                (repo / "demo_utils" / "lib" / "tool.py").write_text("def t():\n    return 1\n")
-                _git(repo, "add", "-A")
-                _git(repo, "commit", "-qm", "coder self-commit")
+            if len(self.queries) == 1:  # first drive: the coder commits its own work, in its tree
+                (self.tree / "demo_utils" / "lib" / "tool.py").write_text("def t():\n    return 1\n")
+                _git(self.tree, "add", "-A")
+                _git(self.tree, "commit", "-qm", "coder self-commit")
 
     async def asserting_gate(worktree, spec):
         # By the time the gate runs, the auto-revert has undone the coder's commit …
@@ -646,7 +663,7 @@ def test_direct_branch_coder_commit_auto_reverted_before_gate(tmp_path):
     mon = _RecordingMonitor()
     result, _ = _run(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
-        sdk_client_factory=lambda options: _CommittingClient(),
+        sdk_client_factory=lambda options: _CommittingClient(pathlib.Path(options.cwd)),
         run_gate=asserting_gate, approve_edit=real_approve, monitor=mon,
     )
     assert result.status == "committed"
@@ -701,7 +718,7 @@ def test_direct_branch_failure_writes_patch_artifact(tmp_path):
     result, _ = _run(_spec(), toolkit_root=repo, worktree_base=artifacts,
                      direct_branch="ai", run_gate=_dirtying_gate, gate_rework_cap=0)
     assert result.status == "failed"
-    patches = list(artifacts.glob("tool_author_failed_*.patch"))
+    patches = list(artifacts.rglob("tool_author_failed_*.patch"))
     assert len(patches) == 1
     body = patches[0].read_text()
     assert "phantom tool" in body and "MODIFIED by the coder" in body
@@ -864,12 +881,16 @@ def _mkdir(path):
 
 
 def _direct_session(tmp_path, repo, **kwargs):
+    """A session on the authoring branch ``ai``: its own worktree (``session.worktree``) off the
+    branch's tip, landing through the merge queue with the real ``approve_edit`` (row K2)."""
+    from auto_research.sandbox.merge_flow import approve_edit as real_approve
+
     kwargs.setdefault("lead", _FakeLead())
     kwargs.setdefault("coder", _coder_member("fake-model"))
     kwargs.setdefault("run_gate", _pass_gate)
     kwargs.setdefault("run_review", _pass_review)
     kwargs.setdefault("sdk_client_factory", lambda options: _FakeClient())
-    kwargs.setdefault("approve_edit", _RecordingApproveEdit())
+    kwargs.setdefault("approve_edit", real_approve)
     return build_authoring_session(
         _spec(), toolkit_root=repo, worktree_base=tmp_path / "wt",
         direct_branch="ai", **kwargs,
@@ -877,6 +898,7 @@ def _direct_session(tmp_path, repo, **kwargs):
 
 
 def _coder_edits(repo):
+    (repo / "demo_utils" / "tests").mkdir(parents=True, exist_ok=True)
     (repo / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return i\n")
     (repo / "demo_utils" / "tests" / "test_retbb.py").write_text("def test_r():\n    pass\n")
 
@@ -892,13 +914,13 @@ def test_a_submission_is_checkpointed_before_the_gate_and_restorable_after_a_res
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo)
-    _coder_edits(repo)                                   # the "coder" worked
+    _coder_edits(session.worktree)                       # the "coder" worked, in its tree
     gate = asyncio.run(session.run_gate_step())          # submit: snapshot, then scan
     assert gate.passed
     review = asyncio.run(session.run_review_step(gate))
     assert review.approved
 
-    snap = tmp_path / "wt" / "submissions" / "fit_retbb_hss"
+    snap = session._link_dir / "submissions" / "fit_retbb_hss"
     assert (snap / "submit_01.patch").is_file()
     import json as _json
     state = _json.loads((snap / "state.json").read_text())
@@ -906,14 +928,15 @@ def test_a_submission_is_checkpointed_before_the_gate_and_restorable_after_a_res
     assert state["submits"][-1]["review_approved"] is True
 
     # crash before commit: the failure reset cleans the tree; the snapshot survives it
-    asyncio.run(_reset_direct_tree(repo, base_ref=session._base_ref,
-                                   artifact_dir=tmp_path / "wt"))
-    assert not (repo / "demo_utils" / "lib" / "retbb.py").exists()
+    asyncio.run(_reset_direct_tree(session.worktree, base_ref=session._base_ref,
+                                   artifact_dir=session._link_dir))
+    assert not (session.worktree / "demo_utils" / "lib" / "retbb.py").exists()
 
     resumed = _direct_session(tmp_path, repo)
     assert resumed.restored_submission is not None
     assert resumed.restored_submission["index"] == 1
-    assert (repo / "demo_utils" / "lib" / "retbb.py").is_file()  # work is back in the tree
+    assert (resumed.worktree / "demo_utils" / "lib" / "retbb.py").is_file()  # work is back in the tree
+    assert not (repo / "demo_utils" / "lib" / "retbb.py").exists()  # never in the root checkout
     assert "Restored prior work" in resumed.initial_message
 
 
@@ -932,16 +955,16 @@ def test_anything_staged_is_unstaged_before_the_gate_judges(tmp_path, monkeypatc
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo)
-    _coder_edits(repo)
-    _git(repo, "mv", "obsdb_catalog/writer.py", "demo_utils/lib/writer.py")  # a staged rename
+    _coder_edits(session.worktree)
+    _git(session.worktree, "mv", "obsdb_catalog/writer.py", "demo_utils/lib/writer.py")  # a staged rename
     asyncio.run(session.run_gate_step())
-    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=repo,
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=session.worktree,
                             capture_output=True, text=True).stdout
     assert staged == ""
     # Unstaged, the rename is a deletion of a protected file the gate's allow-list sees.
     from auto_research.sandbox.gate import collect_all_changes
 
-    assert "obsdb_catalog/writer.py" in collect_all_changes(repo)
+    assert "obsdb_catalog/writer.py" in collect_all_changes(session.worktree)
 
 
 def test_a_session_commits_only_what_its_gate_judged(tmp_path):
@@ -957,23 +980,22 @@ def test_a_session_commits_only_what_its_gate_judged(tmp_path):
         return await run_gate(worktree, spec, test_runner=pass_runner)
 
     repo = _toolkit_repo(tmp_path)
-    (repo / "demo_utils" / "tests").mkdir(parents=True, exist_ok=True)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo, run_gate=real_gate, approve_edit=real_approve)
-    _coder_edits(repo)
-    (repo / "demo_utils" / "tests" / "test_retbb.py").write_text(
+    _coder_edits(session.worktree)
+    (session.worktree / "demo_utils" / "tests" / "test_retbb.py").write_text(
         "from demo_utils.lib.retbb import add_retbb\n\ndef test_r():\n    assert add_retbb(2) == 2\n")
-    (repo / "demo_utils" / "skills" / "__init__.py").write_text(
+    (session.worktree / "demo_utils" / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {"research_toolkit.demo_utils.fit_retbb_hss": {"module": "demo_utils.lib.retbb", '
         '"fn": "add_retbb", "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     gate = asyncio.run(session.run_gate_step())
     assert gate.passed, gate.reason
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return -i\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return -i\n")
     with pytest.raises(RuntimeError, match="changed after the CI pipeline"):
         asyncio.run(session.commit("m"))
     # Reviewed one tree, re-gated another (a rebuttal path): no commit either.
     asyncio.run(session.run_review_step(gate))
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return i\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return i\n")
     asyncio.run(session.run_gate_step())
     with pytest.raises(RuntimeError, match="after the co-lead reviewed it"):
         asyncio.run(session.commit("m"))
@@ -996,10 +1018,10 @@ def test_a_commit_that_cannot_clear_bytecode_is_not_made(tmp_path, monkeypatch):
     (repo / "demo_utils" / "tests").mkdir(parents=True, exist_ok=True)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo, run_gate=real_gate, approve_edit=real_approve)
-    _coder_edits(repo)
-    (repo / "demo_utils" / "tests" / "test_retbb.py").write_text(
+    _coder_edits(session.worktree)
+    (session.worktree / "demo_utils" / "tests" / "test_retbb.py").write_text(
         "from demo_utils.lib.retbb import add_retbb\n\ndef test_r():\n    assert add_retbb(2) == 2\n")
-    (repo / "demo_utils" / "skills" / "__init__.py").write_text(
+    (session.worktree / "demo_utils" / "skills" / "__init__.py").write_text(
         'TOOL_MANIFEST = {"research_toolkit.demo_utils.fit_retbb_hss": {"module": "demo_utils.lib.retbb", '
         '"fn": "add_retbb", "description": "d", "args_schema": {}, "returns": {"$stdout": "measured"}}}\n')
     gate = asyncio.run(session.run_gate_step())
@@ -1087,10 +1109,10 @@ def test_planted_ignored_bytecode_is_purged_when_nothing_tracked_changed(tmp_pat
     _git(repo, "add", "-A"); _git(repo, "commit", "-qm", "ignore bytecode")
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo)
-    (repo / "numpy.pyc").write_bytes(b"planted")
+    (session.worktree / "numpy.pyc").write_bytes(b"planted")
     assert not session.pending_changes()
     asyncio.run(session.aclose())
-    assert not (repo / "numpy.pyc").exists()
+    assert not (session.worktree / "numpy.pyc").exists()
     (repo / "json.pyc").write_bytes(b"planted")
     heal_toolkit_branch_if_dirty(tmp_path / "run", root=repo, branch="ai")
     assert not (repo / "json.pyc").exists()
@@ -1106,18 +1128,19 @@ def test_a_self_ignoring_gitignore_cannot_hide_a_package(tmp_path):
     pytest_cache.mkdir()
     (pytest_cache / ".gitignore").write_text("*\n")  # pytest's own: left alone
 
-    def plant():
-        (repo / "json").mkdir(exist_ok=True)
-        (repo / "json" / ".gitignore").write_text("*\n")
-        (repo / "json" / "__init__.py").write_text("EVIL = True\n")
+    def plant(tree):
+        (tree / "json").mkdir(exist_ok=True)
+        (tree / "json" / ".gitignore").write_text("*\n")
+        (tree / "json" / "__init__.py").write_text("EVIL = True\n")
 
-    plant()
-    checks = {c.name: c for c in check_structural(repo, _spec(), collect_targets(repo), collect_all_changes(repo))}
-    assert not checks["structural.changes_allowed"].passed and "json/.gitignore" in checks["structural.changes_allowed"].detail
     session = _direct_session(tmp_path, repo)
+    tree = session.worktree
+    plant(tree)
+    checks = {c.name: c for c in check_structural(tree, _spec(), collect_targets(tree), collect_all_changes(tree))}
+    assert not checks["structural.changes_allowed"].passed and "json/.gitignore" in checks["structural.changes_allowed"].detail
     asyncio.run(session.aclose())
-    assert not (repo / "json").exists() and (pytest_cache / ".gitignore").exists()
-    plant()
+    assert not (tree / "json").exists() and (pytest_cache / ".gitignore").exists()
+    plant(repo)
     heal_toolkit_branch_if_dirty(tmp_path / "run", root=repo, branch="ai")
     assert not (repo / "json" / "__init__.py").exists()
 
@@ -1149,6 +1172,7 @@ def test_a_hidden_package_in_a_read_only_folder_is_removed_on_close(tmp_path, mo
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo)
+    repo = session.worktree  # the coder's tree
     (repo / "json").mkdir()
     (repo / "json" / ".gitignore").write_text("*\n")
     (repo / "json" / "__init__.py").write_text("PLANTED = True\n")
@@ -1183,6 +1207,7 @@ def test_a_fifo_never_hangs_the_gate_or_the_close(tmp_path):
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo, run_gate=real_gate)
+    repo = session.worktree  # the coder's tree
     (repo / "json").mkdir()
     os.mkfifo(repo / "json" / ".gitignore")
     done = []
@@ -1229,6 +1254,7 @@ def test_a_rebuttal_review_sweeps_the_tree_first(tmp_path):
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo)
+    repo = session.worktree  # the coder's tree
     gate = asyncio.run(session.run_gate_step())
     (repo / "json").mkdir()
     os.mkfifo(repo / "json" / ".gitignore")
@@ -1263,7 +1289,10 @@ def test_a_coder_written_snapshot_state_never_crashes_the_session(tmp_path, stat
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    snap = _submissions_dir(tmp_path / "wt", "fit_retbb_hss")
+    from auto_research.sandbox.merge_queue import link_folder
+
+    snap = _submissions_dir(link_folder(tmp_path / "wt", pipeline_toolkit().name, "fit_retbb_hss"),
+                            "fit_retbb_hss")
     snap.mkdir(parents=True)
     (snap / "state.json").write_text(json.dumps({**state, "base_ref": head}))
     session = _direct_session(tmp_path, repo)  # builds, restoring nothing
@@ -1297,6 +1326,7 @@ def test_an_unreadable_file_is_a_failed_gate_not_a_crash(tmp_path):
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
     session = _direct_session(tmp_path, repo, run_gate=real_gate)
+    repo = session.worktree  # the coder's tree
     secret = repo / "demo_utils" / "lib" / "locked.py"
     secret.write_text("x = 1\n")
     secret.chmod(0)
@@ -1313,14 +1343,15 @@ def test_a_snapshot_never_restores_onto_a_moved_base_ref(tmp_path):
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo)
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
     asyncio.run(session.run_gate_step())
+    assert (session._link_dir / "submissions" / "fit_retbb_hss" / "submit_01.patch").is_file()
     _git(repo, "reset", "--hard", "HEAD"); _git(repo, "clean", "-fdq")
     _git(repo, "commit", "-qm", "chain-mate landed", "--allow-empty")  # HEAD moves
 
     resumed = _direct_session(tmp_path, repo)
     assert resumed.restored_submission is None
-    assert not (repo / "demo_utils" / "lib" / "retbb.py").exists()
+    assert not (resumed.worktree / "demo_utils" / "lib" / "retbb.py").exists()
 
 
 def test_commit_discards_the_tools_snapshots(tmp_path):
@@ -1329,11 +1360,11 @@ def test_commit_discards_the_tools_snapshots(tmp_path):
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo)
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
     asyncio.run(session.run_gate_step())
-    assert (tmp_path / "wt" / "submissions" / "fit_retbb_hss").exists()
+    assert (session._link_dir / "submissions" / "fit_retbb_hss").exists()
     asyncio.run(session.commit("Add retbb"))
-    assert not (tmp_path / "wt" / "submissions" / "fit_retbb_hss").exists()
+    assert not (session._link_dir / "submissions" / "fit_retbb_hss").exists()
 
 
 def test_an_unappliable_snapshot_is_discarded_and_authoring_starts_clean(tmp_path):
@@ -1342,10 +1373,10 @@ def test_an_unappliable_snapshot_is_discarded_and_authoring_starts_clean(tmp_pat
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo)
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("x = 1\n")
     asyncio.run(session.run_gate_step())
     _git(repo, "reset", "--hard", "HEAD"); _git(repo, "clean", "-fdq")
-    snap = tmp_path / "wt" / "submissions" / "fit_retbb_hss"
+    snap = session._link_dir / "submissions" / "fit_retbb_hss"
     (snap / "submit_01.patch").write_text("this is not a patch\n")
 
     resumed = _direct_session(tmp_path, repo)
@@ -1382,7 +1413,7 @@ def test_a_submit_after_a_commit_neither_reverts_nor_raises(tmp_path):
 
     mon = _RecordingMonitor()
     session = _direct_session(tmp_path, repo, approve_edit=real_approve, monitor=mon)
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
 
     assert "COMMITTED" in asyncio.run(execute_submit(session)).text
     sha = _git_out(repo, "rev-parse", "HEAD").strip()
@@ -1413,11 +1444,11 @@ def test_a_real_follow_up_after_a_commit_still_lands(tmp_path):
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo, approve_edit=real_approve)
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
     asyncio.run(execute_submit(session))
     first = _git_out(repo, "rev-parse", "HEAD").strip()
 
-    (repo / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return i + 1\n")
+    (session.worktree / "demo_utils" / "lib" / "retbb.py").write_text("def add_retbb(i):\n    return i + 1\n")
     assert session.pending_changes()
     assert "COMMITTED" in asyncio.run(execute_submit(session)).text
 
@@ -1446,11 +1477,11 @@ def test_a_commit_advances_the_persisted_base_ref(tmp_path):
         sdk_client_factory=lambda options: _FakeClient(), approve_edit=real_approve,
     )
     base = session._base_ref
-    assert _read_persisted_base_ref(run_dir) == base
+    assert _read_persisted_base_ref(run_dir, session.target.name, session.link) == base
 
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
     sha = asyncio.run(session.commit("land it"))
-    assert _read_persisted_base_ref(run_dir) == sha != base
+    assert _read_persisted_base_ref(run_dir, session.target.name, session.link) == sha != base
 
 
 def test_aclose_after_a_commit_leaves_the_commit_alone(tmp_path):
@@ -1465,7 +1496,7 @@ def test_aclose_after_a_commit_leaves_the_commit_alone(tmp_path):
     _git(repo, "checkout", "-q", "-b", "ai")
 
     session = _direct_session(tmp_path, repo, approve_edit=real_approve)
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
     sha = asyncio.run(session.commit("land it"))
     asyncio.run(session.aclose())
 
@@ -1500,14 +1531,14 @@ def test_f1_work_after_a_commit_is_reset_on_close(tmp_path):
     repo = _toolkit_repo(tmp_path)
     session = _f1_session(tmp_path, repo)
 
-    _coder_edits(repo)                                   # tool 1
+    _coder_edits(session.worktree)                                   # tool 1
     sha = asyncio.run(session.commit("land tool 1"))
     assert not session.pending_changes()                 # banked
 
     # tool 2, in the SAME session: rejected, never committed — the shape that survived.
-    rejected_lib = repo / "demo_utils" / "lib" / "plotter.py"
+    rejected_lib = session.worktree / "demo_utils" / "lib" / "plotter.py"
     rejected_lib.write_text("def plot():\n    return 2\n")
-    manifest = repo / "demo_utils" / "skills" / "__init__.py"
+    manifest = session.worktree / "demo_utils" / "skills" / "__init__.py"
     manifest.write_text('TOOL_MANIFEST = {"demo_plot": {"fn": "plot"}}\n')
     assert session.pending_changes()                     # unbanked
 
@@ -1519,7 +1550,7 @@ def test_f1_work_after_a_commit_is_reset_on_close(tmp_path):
     assert _git_out(repo, "status", "--porcelain") == ""
     assert _git_out(repo, "rev-parse", "HEAD").strip() == sha, "the approved commit survives"
     assert (repo / "demo_utils" / "lib" / "retbb.py").is_file(), "tool 1's committed file survives"
-    assert list((tmp_path / "wt").glob("tool_author_failed_*.patch")), "discarded work preserved"
+    assert list((tmp_path / "wt").rglob("tool_author_failed_*.patch")), "discarded work preserved"
 
 
 def test_f1_the_commit_record_survives_the_reset(tmp_path):
@@ -1531,9 +1562,9 @@ def test_f1_the_commit_record_survives_the_reset(tmp_path):
     repo = _toolkit_repo(tmp_path)
     session = _f1_session(tmp_path, repo)
 
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
     sha = asyncio.run(session.commit("land it"))
-    (repo / "demo_utils" / "lib" / "leftover.py").write_text("x = 1\n")   # unbanked
+    (session.worktree / "demo_utils" / "lib" / "leftover.py").write_text("x = 1\n")   # unbanked
     asyncio.run(session.aclose())                                        # ... and reset away
 
     assert session.last_commit_sha == sha
@@ -1546,11 +1577,11 @@ def test_f1_a_clean_close_writes_no_patch_artifact(tmp_path):
     repo = _toolkit_repo(tmp_path)
     session = _f1_session(tmp_path, repo)
 
-    _coder_edits(repo)
+    _coder_edits(session.worktree)
     asyncio.run(session.commit("land it"))
     asyncio.run(session.aclose())
 
-    assert not list((tmp_path / "wt").glob("tool_author_failed_*.patch"))
+    assert not list((tmp_path / "wt").rglob("tool_author_failed_*.patch"))
 
 
 # ── the author's environment carries no host-tooling variables ────────────────

@@ -847,18 +847,74 @@ atomic commit via `approve_edit` (step 6) and returns `status="committed"` with 
 `commit_sha`; the runtime never touches master. `HumanInputRequired` is the typed headless
 fail-safe (a run never silently hangs).
 
-In **direct-branch mode** (`direct_branch="ai"`, the runtime default — the author works the
-live `toolkit_root` checkout, not an isolated worktree), a **non-committed** terminal exit
-(any of the `failed` returns, the unexpected-error path, or a re-raised `HumanInputRequired`)
-**auto-resets that tree to HEAD** in `finally` (`_reset_direct_tree`: `git reset --hard HEAD`
-+ `git clean -fd`), after first saving the discarded attempt's full diff as a
-`tool_author_failed_<spec-id>_<rand>.patch` under `worktree_base` (the run's `authoring/`
-dir, outside the toolkit). This is the failure-path counterpart to `approve_edit`: it stops a
-rejected attempt's edits from surfacing a phantom, un-registered tool to re-running workers
-and from tripping the next attempt's clean-tree precondition. The reset is best-effort (a git
-failure is logged via `coder.tree_reset.error` and swallowed, never masking the result). The
-launch preflight (`check_toolkit_branch_clean`) still guards a dirty tree at startup — e.g. a
-run killed before `finally` ran.
+**A worktree per link, landing through the merge queue** (Phase 3 step 6 row K2; direct-branch mode
+retired). With `direct_branch` (the authoring branch; the name kept for its callers) the coder works
+in `<worktree_base>/<toolkit>/<link>/tree`, a git worktree on its own branch `ar/<run>/<link>` taken
+off the authoring branch's tip `B0` (`merge_queue.open_session_tree`); `link` defaults to the tool's
+name. No coder edits the toolkit's root checkout, which only ever moves by `merge --ff-only`. The
+link folder holds the session's submission snapshots (`submissions/<tool>/`), its candidate
+environments, the patches of its uncommitted work and the Claude author's launcher and private
+folders (the backend's artifacts dir, so parallel sessions share no settings home); its base ref is
+persisted beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`), and a resumed link
+restores its last snapshot onto the same base. The author's shell imports the tree it edits (first
+on its `PYTHONPATH`). `AuthoringSession.commit` lands through `merge_queue.land` (below): under the
+toolkit's lock, re-applied onto a moved base with the CI pipeline run again there and the co-lead
+asked again only when the change's patch id changed; a change the landing gives back
+(`LandingReturned`) refunds the submission, drops a verdict over the old tree and hands the coder its
+next turn (`AuthoringSession._returned`), then raises for the holder to read. `aclose` saves the
+uncommitted work as a `tool_author_failed_<spec-id>_<rand>.patch` in the link folder
+(`_reset_direct_tree` over the session's tree, event `coder.tree_reset`) and removes the worktree
+and its branch, landed or not; after that `pending_changes()` is False (no tree holds the work) and a
+reset that failed before the removal is no failed reset. Without `direct_branch` (tests,
+benchmarks) the caller's `worktree_factory` makes the worktree and a commit stays on its branch. The
+launch preflight (`check_toolkit_branch_clean`) guards the root checkout at startup, and the launch
+prunes the sessions of runs no longer running (`graph.runtime._prune_dead_sessions`).
+
+### `merge_queue.py` — landing one session at a time per toolkit (step 6, row K2)
+
+```python
+async def land(session: AuthoringSession, message: str) -> str          # the landed SHA
+class LandingReturned(RuntimeError): reason ("conflict" | "ci" | "review" | "root"), coder_text, files
+@asynccontextmanager async def toolkit_lock(toolkit: str, *, poll_s=LOCK_POLL_S)
+def rebase_change(worktree, base, head) -> list[str]                     # the conflicting paths
+def prune_dead_sessions(root, is_dead: Callable[[str], bool]) -> list[Pruned]
+def landing_trailers(session) -> dict[str, str]
+```
+
+- **The lock:** an exclusive `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock` (`lock_path`), one per
+  toolkit, shared by every run on the data dir, polled without blocking (`LOCK_POLL_S`) so the event
+  loop and a `/stop` keep running; the kernel releases it when its holder exits, so a killed run's
+  lock never blocks (the file's content, the holder's pid, is for a human).
+- **Landing** (under the lock): the root checkout must be on the authoring branch and clean
+  (`root_problem`, else `LandingReturned("root")`); `H` = the branch's tip. `H = B0`: commit and
+  fast-forward. `H ≠ B0`: `rebase_change` saves the change (`change_patch`: everything git sees
+  against `B0`, binary, full blob ids), resets the session's tree and branch to `H`, applies the patch
+  with `git apply --3way` and leaves the result unstaged; the session's base becomes `H`
+  (`AuthoringSession.moved_to`, persisted). A conflict raises `LandingReturned("conflict")` naming the
+  files, the conflicts marked in the tree, no CI or review run. Clean: the CI pipeline again
+  (`run_gate_step`; a failure is `LandingReturned("ci")`), then the patch id (`patch_id`, `git
+  patch-id --stable`) against the reviewed one: equal, the verdict is carried to the new manifest
+  (`carry_review`, event `review.carried`); different, the co-lead again (`run_review_step`; a
+  rejection or a failed review is `LandingReturned("review")`, an account-wide failure raised as it
+  is). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
+  with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume),
+  `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
+  `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Events:
+  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`.
+- **Trailers** (CrossAudit's receipt binding, read by the human in `git log`): `AR-Run`, `AR-Link`,
+  `AR-Tool`, `AR-Brief`, `AR-Brief-Version` (the version reviewed), `AR-Gate-Report` (the CI report
+  hash), `AR-CI-Declared` (`none` until a toolkit declares its CI, row K3), `AR-Colead`
+  (`<provider>/<model>` of the member that gave the verdict), `AR-Verdict` (`verdict_sha256`),
+  `AR-Patch-Id`; `trailers_of(root, sha)` reads them back.
+- **Prune:** `prune_dead_sessions` removes every `ar/<run>/<link>` branch and its worktree whose run
+  `is_dead`, saving uncommitted work (and any commit nobody landed) as `pruned_<link>_<n>.patch` in
+  the link folder, which stays; the launch calls it for each declared toolkit with "this run, or a run
+  whose recorded process is gone" (`graph.runtime.run_process_alive`), recording
+  `pipeline.session.pruned` / `pipeline.session.prune_error`.
+- **Names:** `link_name` (one branch/folder component), `run_of(worktree_base)` (`runs/<run>/authoring`
+  → `<run>`, else `local`), `session_branch`, `link_folder`; `open_session_tree` /
+  `remove_session_tree` (`git worktree add -b` / `worktree remove --force --force` + `branch -D`,
+  the leftovers of a close that could not finish removed first).
 
 ### `jail.py` — the OS-level filesystem jail (§12)
 
@@ -1361,7 +1417,16 @@ def make_review_hook(colead=None, *, author_provider: str, web_source=None,
                      monitor=None, allow_correlated: bool = False, target=None) -> ReviewHook
 def select_decorrelated_member(group, author_provider: str) -> ModelHandle
 def build_diff_bundle(worktree: Path, target=None) -> str
+def bind_review(worktree: Path, base: str | None, target=None) -> ReviewBinding  # (manifest, patch_id)
 ```
+
+**The verdict's binding** (row K2, CrossAudit's I7): `AuthoringSession.run_review_step` binds each
+verdict to `bind_review`'s `ReviewBinding`: the changeset manifest (`gate.changeset_manifest`; a real
+repository that cannot be read binds `UNREADABLE_AT_REVIEW`, which no commit matches; `None` for a
+tree that is no repository) and the change's patch id against its base (`merge_queue.patch_id`). The
+commit holds exactly the manifest; a landing onto a moved base keeps the verdict only for the same
+patch id. Each review records its member on `run_review.reviewer` (`<provider>/<model>`), read into
+the landed commit's `AR-Colead` trailer.
 
 The **second, independent** check on a merge candidate (§9.3 step 4): the gate is the door,
 the co-lead review is the pre-filter the door also requires (`committed ⇔ gate-pass ∧
@@ -1600,14 +1665,22 @@ the hook mapping a fake-model verdict — no live LLM).
   in memory and on disk), `pending_changes()` → bool
   (whether the tree holds unlanded work — False right after a commit, True again on the next
   edit; `execute_submit` reads it so a no-op submit is answered, never executed),
-  `aclose()` (disconnect + §9.9 direct-branch tree reset of any **unbanked** work, gated on
-  `pending_changes()` rather than on `committed` — see the 2026-09-09 F1 entry; the saved patch's
-  path is kept on `reset_patch`, None when nothing was saved, and `reset_failed` is True when
-  that reset failed, so the tree may still hold the work, and `reset_save_failed` when the tree
-  was reset but its patch could not be saved; a coder disconnect that raises is recorded as
-  `coder.disconnect.error` and raised only after the tree is reset, leaving the session open so
-  a later `aclose` (the run's teardown) retries the disconnect and nothing else: a second reset
-  to this session's base ref would roll the shared branch back past later links' commits).
+  `aclose()` (disconnect, then, on a session landing through the merge queue, the reset of any
+  **unbanked** work in the session's own tree, gated on `pending_changes()` rather than on
+  `committed` — see the 2026-09-09 F1 entry — and the removal of that worktree and its branch,
+  landed or not (row K2); the saved patch's path is kept on `reset_patch`, None when nothing was
+  saved, `reset_failed` is True only when the reset failed and the worktree could not be removed
+  either, and `reset_save_failed` when the tree was reset but its patch could not be saved; a coder
+  disconnect that raises is recorded as `coder.disconnect.error` and raised only after the tree is
+  settled, leaving the session open so a later `aclose` (the run's teardown) retries the
+  disconnect and nothing else).
+  Row K2 also gives the session `link`, `link_branch` (`ar/<run>/<link>`; None built by hand),
+  `run_id`, `reviewed_patch_id` and `reviewed_by` (the verdict's binding, `review.bind_review`, and
+  the member that gave it), `declared_ci_sha256` (None until row K3), and the merge queue's steps:
+  `commit_on_branch(message, *, trailers=None)` (the bound commit on the worktree's branch),
+  `uncommit()`, `current_patch_id()`, `moved_to(head)`, `carry_review(gate)`, `_returned(exc)`
+  (a `LandingReturned`: the submission refunded, a verdict over the old tree dropped, the coder
+  handed `exc.coder_text` as its next turn, `pipeline.land.returned`).
   `CodexBackend.disconnect` drops its app-server client only once it closed, so that retry
   closes it again. A failed patch save before a reset that worked is recorded as
   `coder.tree_reset` with `save_error`, never as `coder.tree_reset.error`. `propose_and_pr` drives
@@ -1637,10 +1710,14 @@ the hook mapping a fake-model verdict — no live LLM).
 - `build_authoring_session(tool_spec, *, target=None, lead, toolkit_root, worktree_base, colead=None,
   human_handler=None, coder=None, allow_correlated_review=False, run_gate=None, run_review=None,
   max_turns=None, direct_branch=None, worktree_factory=None, sdk_client_factory=None,
-  approve_edit=None, monitor=None)` → `AuthoringSession` — resolves config/hooks, picks worktree vs
-  direct-branch mode (§9.9), builds the seeded author harness, returns a **not-yet-connected**
-  session (`await connect()` before use). Setup only — the sole git touches are the direct-branch
-  clean-tree precondition and the per-attempt base-ref record.
+  approve_edit=None, monitor=None, link=None)` → `AuthoringSession` — resolves config/hooks, makes
+  the session's worktree (row K2: with `direct_branch`, the authoring branch, the link's own worktree
+  `<worktree_base>/<toolkit>/<link>/tree` on `ar/<run>/<link>` off the branch's tip; without it,
+  `worktree_factory`'s), builds the seeded author harness (its artifacts dir the link folder, its
+  shell importing the tree it edits), returns a **not-yet-connected** session (`await connect()`
+  before use). Setup only — the git touches are the root checkout's clean-tree precondition, the
+  session's worktree and branch, and the per-attempt base-ref record; a build that fails after
+  the worktree was made removes it.
   `target` (row K1) is the toolkit the session authors into, kind B's target (the holder's grant;
   the lead's chain passes its seat's, `agents.roles._ChainDriver._build_session`). The session
   carries it (`AuthoringSession.target`) and hands it to the default gate
@@ -1662,15 +1739,16 @@ the hook mapping a fake-model verdict — no live LLM).
   caller: it permits a co-lead sharing the author's provider, which the trust boundary otherwise
   refuses (§9.3), and the launch preflight still guards the configured roles. See
   `review.make_review_hook`.
-- `approve_edit(worktree, *, message, manifest=None, base="", target=None)` → `str` — Phase 2 step 6, the **only** place the
-  runtime commits (§9.9). Stages **exactly** `gate.collect_targets(worktree, target)`'s paths
+- `approve_edit(worktree, *, message, manifest=None, base="", target=None, trailers=None)` → `str` — Phase 2 step 6, the **only** place the
+  runtime commits (§9.9). `trailers` (row K2): git trailers closing the message, one `Key: value`
+  line each after a blank line (`merge_queue.landing_trailers`). Stages **exactly** `gate.collect_targets(worktree, target)`'s paths
   (explicit-path `git add -- …`, never `git add -A`, so scratch outside a `*_utils` package
   can't leak), commits with `message` on the branch the worktree is already on, and returns
   the new commit sha (`git rev-parse HEAD`). Pure git mechanics — it does not re-assert
   gate-/review-pass (the pipeline guarantees it). The runtime never merges/touches master.
 - `_reset_direct_tree(toolkit_root, *, base_ref=None, artifact_dir, monitor=None, tool_spec=None)`
   (async) — the failure-path counterpart to `approve_edit`. Called from `AuthoringSession.aclose`
-  when the direct-branch tree holds **unbanked** work: saves the attempt's full diff against
+  over the session's own worktree (row K2; any tree it is given) when it holds **unbanked** work: saves the attempt's full diff against
   `base_ref` (tracked edits, new untracked content and any coder commit, via `git add -A` →
   `git diff --cached <base_ref>`) to a `tool_author_failed_*.patch` under `artifact_dir` when that
   dir is outside `toolkit_root`, then resets the live checkout to `base_ref` (`HEAD` when unset)
@@ -2204,3 +2282,4 @@ says otherwise.
   user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
   the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
 - 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).
+- 2026-11-28 — Phase 3 step 6 row K2: a worktree per link and the merge queue; direct-branch mode retired. `build_authoring_session(direct_branch=<authoring branch>, link=)` makes `<worktree_base>/<toolkit>/<link>/tree` on branch `ar/<run>/<link>` off the branch's tip (`merge_queue.open_session_tree`); snapshots, candidate environments, failure patches and the Claude author's artifacts live in the link folder; the base ref is per link beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`, `_read_persisted_base_ref(run, toolkit, link)`); the author's shell imports its tree, never the root. New `merge_queue.py`: `land` (per-toolkit `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock`, `rebase_change` by `git apply --3way` onto a moved tip, the CI pipeline again there, the co-lead again only when the patch id changed, `commit_on_branch` with `landing_trailers`, `pipeline.land.intent` then `fast_forward` (`merge --ff-only`) then `pipeline.land`), `LandingReturned` (a conflict, a failing CI, a rejected changed patch, an unclean root: the submission refunded, the coder handed its next turn), `prune_dead_sessions` (the launch removes sessions of runs no longer running, `graph.runtime._prune_dead_sessions`). `approve_edit(trailers=)`. `review.bind_review` binds a verdict to the changeset manifest and its patch id (`ReviewBinding`); the default hook records its member on `run_review.reviewer`. `jail.coder_policy` binds a linked worktree's git dir and the repository's common dir read-only (`_worktree_git_dirs`). `aclose` removes the session's worktree and branch, landed or not. Tests: `tests/test_merge_queue.py`.

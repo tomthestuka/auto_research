@@ -261,7 +261,12 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   `resume_at`. Resume needs a stable `run_id`. **Before the launch (once not refused) it heals a dirty authoring branch** (Stage 2 —
   `merge_flow.heal_toolkit_branch_if_dirty`, run *before* the preflight so the clean-tree check
   passes) that a hard-kill during tool authoring may have left behind, recording a `run.resume.heal`
-  monitor event; without this the preflight would refuse the resume and loop forever. Once the
+  monitor event; without this the preflight would refuse the resume and loop forever. **Every launch
+  (fresh or resumed, once not refused) prunes dead coding sessions** (row K2, `_prune_dead_sessions`):
+  for each declared toolkit, `merge_queue.prune_dead_sessions` removes the `ar/<run>/<link>` worktrees
+  and branches of this run (a resume's process is new) or of a run whose recorded process is gone
+  (`run_process_alive` False), their uncommitted work saved as a patch in its link folder; recorded
+  `pipeline.session.pruned` (level 3) or `pipeline.session.prune_error` (level 2). Once the
   launch binds the configuration's toolkit contract, and before the preflight, a resume whose stored
   receipts recorded a toolkit the contract no longer declares is refused
   (`toolkit_contract.check_resumed_toolkits`, naming both names; Phase 3 step 2): recorded on the
@@ -613,3 +618,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   (`agents.report_jobs.resolve_classes`; a run launched before the `job` and `answer` classes) is refused
   beside `launch_mismatch`, before anything is written (`run.resume.refused`, `ResumeRefused`).
 - 2026-11-28 — Phase 3 step 6 row K1: `wire_seat_files` and `check_seat_topology` bind no pipeline target (`_check_target` deleted); they still refuse holders naming two toolkits (`units.seats.pipeline_target`); `release_run_contract` only lets go of the contract. Two runs of one process may hold different targets.
+- 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.

@@ -119,13 +119,13 @@ def test_a_tree_changed_between_the_gate_and_the_review_is_not_committed(tmp_pat
     root_box: dict = {}
 
     def edit_after_reading(sent):
-        lib = root_box["root"] / "demo_utils" / "lib" / "demo_totals.py"
+        lib = root_box["run"].coder_tree() / "demo_utils" / "lib" / "demo_totals.py"  # the link's own tree (K2)
         lib.write_text(lib.read_text(encoding="utf-8") + "\nSNEAKED_IN = True\n", encoding="utf-8")
         return "I read the diff and the gate report."
 
     async def go():
         async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
-            root_box["root"] = run.toolkit_root
+            root_box["run"] = run
             worker = await run.turn("worker", run.file_script("worker", tool_request=NEW_TOOL))
             head = _git(run.toolkit_root, "rev-parse", "HEAD").strip()
             colead = review_script(True)

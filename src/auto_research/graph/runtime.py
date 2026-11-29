@@ -519,6 +519,28 @@ async def wire_seat_files(
     return seats
 
 
+def _prune_dead_sessions(run_id: str) -> list[tuple[str, Any]]:
+    """Row K2: every declared toolkit's coding sessions whose run is no longer running removed at
+    launch (``merge_queue.prune_dead_sessions``; this run's own when it resumes: its process is new).
+    ``[(toolkit, Pruned | error text)]``, recorded once the monitor exists."""
+    from auto_research.sandbox.merge_queue import prune_dead_sessions
+
+    def dead(run: str) -> bool:
+        return run == run_id or run_process_alive(run) is False
+
+    found: list[tuple[str, Any]] = []
+    try:
+        declared = toolkits()
+    except Exception:  # noqa: BLE001 — the preflight refuses a contract that does not read
+        return found
+    for contract in declared:
+        try:
+            found += [(contract.name, entry) for entry in prune_dead_sessions(contract.root, dead)]
+        except Exception as exc:  # noqa: BLE001 — recorded; the launch goes on
+            found.append((contract.name, f"{type(exc).__name__}: {exc}"))
+    return found
+
+
 def _resumed_pipeline(run_id: str) -> str | None:
     """The coding pipeline's target of a resumed run, for its authoring-branch heal (which runs before
     anything is wired): the lead seat's grant as its file holds it, read against the run's seat record;
@@ -1205,6 +1227,7 @@ async def run_research(
             contract = toolkit_named(target)
             heal_result = heal_toolkit_branch_if_dirty(run_dir(run_id), root=contract.root,
                                                        branch=contract.authoring_branch)
+    pruned = _prune_dead_sessions(run_id) if refusal is None else []
 
     # The monitor is built BEFORE the preflight so the launch checklist lands in the run
     # ledger ([J1]a): previously preflight ran first and printed only to stdout, so a detached
@@ -1242,6 +1265,15 @@ async def run_research(
                 "note": heal_result.note,
             },
         )
+    for toolkit_name, entry in pruned:  # row K2: what the launch removed, or why it could not
+        if isinstance(entry, str):
+            await run_monitor.record("run", "pipeline.session.prune_error", level=2,
+                                     summary=f"Launch: pruning the coding sessions of {toolkit_name} failed: {entry}",
+                                     data={"toolkit": toolkit_name, "error": entry})
+        else:
+            await run_monitor.record("run", "pipeline.session.pruned", level=3,
+                                     summary=f"Launch: removed {entry.branch} of {toolkit_name}, a run no longer running",
+                                     data={"toolkit": toolkit_name, **entry._asdict()})
 
     # Run the full launch checklist — which pings the channel — before any LLM (§9.8). The run reads
     # its configuration once, here, and binds its toolkit contract first, so the preflight, the
