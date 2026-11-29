@@ -618,12 +618,13 @@ def test_n11_author_credits_are_never_refilled_by_a_send_back():
     what the first left."""
     state = {"authored": 0}
     lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state, chain_len=2)
-    workers = [AuthoringWorker("w1", state, stop_after=99)]
     strategy = DebateToConverge(max_rounds=1, registry=FakeRegistry(), toolkit_root=TOOLKIT,
                                 direct_branch="ai")
-    asyncio.run(strategy.run(workers, lead, AnalysisTask(question="q")))
+    # The worker asks until two tools landed: one chain of two links.
+    asyncio.run(strategy.run([AuthoringWorker("w1", state, stop_after=2)], lead, AnalysisTask(question="q")))
     assert lead.pool.left() == 1, "the first entry's chain spent two credits"
-    asyncio.run(strategy.run(workers, lead, AnalysisTask(question="q")))  # the send-back
+    # The send-back: the worker asks again, the same chain of two is briefed, one credit is left.
+    asyncio.run(strategy.run([AuthoringWorker("w1", state, stop_after=4)], lead, AnalysisTask(question="q")))
     assert lead.pool.left() == 0 and lead._drive_calls == 3, "the send-back drew only the credit left"
 
 

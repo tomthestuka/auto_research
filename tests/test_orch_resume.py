@@ -46,7 +46,7 @@ def _initial(max_iterations: int = 3) -> dict[str, Any]:
     """The run's input, as ``run_research`` gives it to the graph."""
     return {"request": ResearchRequest(question="q"), "report": None, "verdict": None, "verdicts": [],
             "arrived": "request", "human_rounds": 0, "lit_iterations": 0, "analysis_iterations": 0,
-            "max_iterations": max_iterations, "author_credits_spent": 0}
+            "max_iterations": max_iterations}
 
 
 def _replay(path: Path, *, max_iterations: int = 3) -> Any:
@@ -76,13 +76,13 @@ class _Librarian:
 
 
 def _graph(path: Path, reviewer: Any, *, consensus: Any = None, lead: Any = None, start: Any = None,
-           workers: Any = None, io_agent: Any = None) -> Any:
+           workers: Any = None, io_agent: Any = None, monitor: Any = None) -> Any:
     from auto_research.graph import build_graph
     from auto_research.graph.position import Position
     from auto_research.monitor import RunMonitor
     from tests.test_graph import FakeLead, FakeRetrieval, FakeWorker
 
-    monitor = RunMonitor(run_id="orch", jsonl_path=path)
+    monitor = monitor or RunMonitor(run_id="orch", jsonl_path=path)
     from auto_research.provenance import ReceiptStore
 
     return build_graph(
@@ -126,7 +126,7 @@ def test_each_node_writes_its_step_and_update_and_the_replay_folds_them_through_
     assert set(state["literature_receipts"]) == set(final["literature_receipts"])
     assert state["report"] == final["report"] and state["verdict"] == final["verdict"]
     assert (state["lit_iterations"], state["analysis_iterations"], state["human_rounds"]) == (1, 1, 1)
-    assert state["author_credits_spent"] == 0
+    assert "author_credits_spent" not in state, "the credits are the toolkits' pools (row K5)"
 
 
 def test_a_run_stopped_in_a_node_reenters_that_node_under_its_step_and_the_finished_ones_stay_done(tmp_path):
@@ -168,45 +168,80 @@ def test_a_run_stopped_in_a_node_reenters_that_node_under_its_step_and_the_finis
     assert between.state["arrived"] == "librarian"
 
 
-def test_the_author_credits_spent_are_the_states_and_a_resume_does_not_refill_them(tmp_path):
-    """N11 across a resume ([A30]): the first analysis pass spent one credit; the run dies in the
-    second pass's lead cycle; the resumed pass is granted the cap minus that credit, on a strategy
-    built afresh (the new process's)."""
+def test_the_toolkits_pool_is_replayed_from_the_ledger_and_a_resume_does_not_refill_it(tmp_path):
+    """N11 across a resume ([A30]), row K5: the first analysis pass's lead opens a link (one credit
+    from the toolkit's pool, its ``pipeline.link.open`` line); the run dies in the second pass's lead
+    cycle; the new process's run table, restored from the ledger (``Run.restore``, as the spawn
+    registry's replay calls it), holds the cap minus that credit, and the resumed pass's lead draws
+    from it, on a strategy built afresh."""
     from auto_research.consensus import DebateToConverge
+    from auto_research.monitor.events import read_rows
+    from auto_research.units.pipeline import Chain
     from tests.test_graph import FakeReviewer, FakeWorker
 
-    class SpendingLead:
-        def __init__(self, die_on: int | None = None):
-            self.granted: list[int] = []
-            self.die_on = die_on
+    path = tmp_path / "monitor.jsonl"
 
-        async def run_cycle(self, task, reports, *, author_budget=0, **kwargs):
-            self.granted.append(author_budget)
-            if len(self.granted) == self.die_on:
+    class SpendingLead:
+        """A lead whose cycle opens one link through production's chain (its credit spent on the
+        toolkit's pool and recorded on the ledger), then files."""
+
+        agent_key = role = "analyst_lead"
+        run_control = None
+
+        def __init__(self, table, monitor, die_on: int | None = None):
+            self.pipeline = type("P", (), {"queue": table.queue("research_toolkit")})()
+            self.monitor, self.left, self.die_on = monitor, [], die_on
+
+        async def _record(self, event, *, level, summary, data=None):
+            await self.monitor.record("analysts", event, level=level, summary=summary,
+                                      actor=self.agent_key, data=data)
+
+        async def run_cycle(self, task, reports, **kwargs):
+            self.left.append(self.pipeline.queue.left())
+            if len(self.left) == self.die_on:
                 raise _Kill()
-            return LeadCycleOutcome(filed=TURN_END_TOOL, author_budget=author_budget - 1, report=AnalystReport(
-                summary="final", findings=["f"], status="succeeded"))
+            chain = Chain(lead=self, pool=self.pipeline.queue, outcome=LeadCycleOutcome(filed=None))
+            assert await chain._spend("analyst_lead/call_1", "spec1")
+            return LeadCycleOutcome(filed=TURN_END_TOOL, author_budget=self.pipeline.queue.left(),
+                                    report=AnalystReport(summary="final", findings=["f"], status="succeeded"))
 
     def debate():
-        return DebateToConverge(max_rounds=2, tool_author_cap=3, toolkit_root=tmp_path)
+        return DebateToConverge(max_rounds=2, toolkit_root=tmp_path)
 
-    path = tmp_path / "monitor.jsonl"
-    first = SpendingLead(die_on=2)
+    first_table, monitor = _table(), graph_monitor(path)
+    first = SpendingLead(first_table, monitor, die_on=2)
     with pytest.raises(_Kill):
         asyncio.run(_graph(path, FakeReviewer(("analysts", "analysts", "human")), consensus=debate(),
-                           lead=first).ainvoke(_initial()))
-    assert first.granted == [3, 2]
-    passes = [r["data"]["update"] for r in _rows(path)
-              if r["event"] == "orch.node.end" and r["data"]["node"] == "analysis"]
-    assert [p["author_credits_spent"] for p in passes] == [1]
+                           lead=first, monitor=monitor).ainvoke(_initial()))
+    assert first.left == [3, 2]
+    opened = [r for r in _rows(path) if r["event"] == "pipeline.link.open"]
+    assert [(r["data"]["toolkit"], r["data"]["group"]) for r in opened] == [("research_toolkit", "analyst_lead/call_1")]
 
     start = _replay(path)
-    assert (start.resume_at, start.state["author_credits_spent"]) == ("analysis", 1)
-    again = SpendingLead()
-    final = _enter(_graph(path, FakeReviewer(("human",)), consensus=debate(), lead=again,
-                          workers=[FakeWorker("w1")], start=start), start)
-    assert again.granted == [2], "the credit spent before the crash is not refilled"
-    assert final["author_credits_spent"] == 2
+    assert start.resume_at == "analysis"
+    table = _table()
+    table.restore(list(read_rows(path)), {})
+    monitor = graph_monitor(path)  # the new process's, reopening the ledger
+    again = SpendingLead(table, monitor)
+    _enter(_graph(path, FakeReviewer(("human",)), consensus=debate(), lead=again,
+                  workers=[FakeWorker("w1")], start=start, monitor=monitor), start)
+    assert again.left == [2], "the credit spent before the crash is not refilled"
+    assert table.queue("research_toolkit").left() == 1
+
+
+def _table() -> Any:
+    """A run's instance table holding three author credits per toolkit."""
+    from auto_research.units import Run, RunScope
+
+    return Run(max_agents=20, max_depth=5, author_cap=3,
+               scope=RunScope(read=frozenset(), write=frozenset(), network=True, environments=frozenset()))
+
+
+def graph_monitor(path: Path) -> Any:
+    """A monitor on the run's ledger (the lead's lines land beside the graph's)."""
+    from auto_research.monitor import RunMonitor
+
+    return RunMonitor(run_id="orch", jsonl_path=path)
 
 
 def test_a_reexecuted_pass_that_asks_for_a_key_its_unit_never_ran_while_it_ran_a_later_one_is_refused(tmp_path):

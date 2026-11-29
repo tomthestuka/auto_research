@@ -22,8 +22,9 @@ decision.
   cap files the result.
 - **Briefs on the debate's edges** (row BR, CLAUDE.md §9.8): the strategy reads each unit's filed
   briefs (`Unit.filed_briefs`), never a report field: each filing worker's `tool_request` brief goes to
-  the lead's cycle by worker key (`run_cycle(..., tool_requests=)`, `_tool_requests`), and offers
-  authoring when one comes from a worker on the target (`_requested_on_target`); the lead's
+  the lead's cycle by worker key (`run_cycle(..., tool_requests=)`, `_tool_requests`); authoring is
+  offered on every cycle of a run with a pipeline target (any time for a holder, design §2.3, row K5;
+  the old offer gate `_requested_on_target` is retired); the lead's
   `what_to_probe` brief (`_probe`) goes to every worker verbatim (`_augment_with_probe(task, report,
   probe)`). A graph edge hands the filed brief in the receiver's task as before; a spawn edge puts it
   in the parent's inbox (`units.spawn`); step 6a (routes as per-seat `assign_to` over children)
@@ -37,10 +38,12 @@ decision.
   once, and those workers' backends restarted when ≥1 tool committed (a worker on another toolkit
   keeps its registry and session; with no `toolkit_root`, or a registry naming no toolkits, every
   worker counts; `_serves_target`), then the workers rerun **once**; with nothing committed
-  but credits left they rerun on the failure note; with credits spent and nothing committed the
-  rerun is skipped (A11) and the next cycle judges the existing reports. Every commit spends a
-  credit, so `tool_author_cap` bounds the reruns; it counts tools per analysis, never refilled across
-  the reviewer's send-backs (human ruling 2026-09-09, N11).
+  but credits left they rerun on the failure note; with credits spent and nothing committed (the
+  cycle's `outcome.author_budget`, the pool as the cycle left it) the rerun is skipped (A11) and the
+  next cycle judges the existing reports. The strategy counts no credit (row K5): each link opened
+  spends one from the target toolkit's pool (`units.pipeline.ToolkitQueue`, `tool_author_cap` per
+  toolkit per run, kept on the run's table and shared by every holder), so the pool bounds the
+  reruns, never refilled across the reviewer's send-backs (human ruling 2026-09-09, N11).
 - A cycle that ends with no report raises: nothing is composed on the lead's behalf ([F6]).
 
 **Containment (D1, A4, CLAUDE.md §9.3.8).** A worker whose turn ended in a `UnitTurnFailed` (a
@@ -50,9 +53,9 @@ that follows such a worker round the lead gets one runtime **notice** in its inb
 nothing and what ended each (`_notify_lead`; navigation, never a receipt); a worker already told to
 the lead by its own `HarnessFault` notice is skipped. With every worker failed the lead still runs on
 no reports. A lead's `UnitTurnFailed` propagates (the graph's `analysis` node returns the pass to the
-reviewer, A4b) after `lead_cycle` charges the credits its cycle spent (`cycle_outcome`, C3b) and,
-when authoring could have run, the toolkit is reloaded and the workers' backends restarted (A4b
-ruling (b)). `ReactBudgetExhausted` and any other exception propagate.
+reviewer, A4b; the credits its cycle spent stay spent on the toolkit's pool) and, when authoring
+could have run, the toolkit is reloaded and the workers' backends restarted (A4b ruling (b)).
+`ReactBudgetExhausted` and any other exception propagate.
 
 **Re-executed on a resume, never restored** (step 5 R2f; design R1, the orchestration row). Given
 the graph's `step`, every unit turn of a pass carries a key: worker turns
@@ -68,22 +71,21 @@ while the unit ran a key of this pass not yet re-issued is a **divergence**; so 
 (the lead filed its result, or its failure ends the pass) with a key of the pass a unit ran left
 un-reissued (`_Pass.close`): recorded `orch.resume.diverged` (team `orchestration`, level 1,
 `{key, ran}`, `key` `null` at the pass's end) and raised `ResumeDiverged`, so the resume is refused
-(Temporal's non-determinism rule). The author credits a pass charges are its
-`credits` holder (`AuthorCredits`, seeded by the graph from `ResearchState.author_credits_spent`;
-each cycle charges `granted − outcome.author_budget` once, when it returns or fails; the lead's own
-continued turn recounts what it spent before the crash, R2d), so a resume never refills them ([A30]).
+(Temporal's non-determinism rule). The author credits are no state of the pass (row K5): each
+toolkit's pool is replayed from the ledger's `pipeline.link.open` / `pipeline.link.refund` lines by
+the run's table (`units.run.Run.restore`), so a resume never refills them ([A30]).
 
 ## Interfaces / Contracts
-- `ConsensusStrategy` protocol: `async run(workers, lead, task, *, step=None, credits=None) ->
-  AnalystReport` (the graph passes both).
+- `ConsensusStrategy` protocol: `async run(workers, lead, task, *, step=None) -> AnalystReport`
+  (the graph passes `step`).
 - Worker objects provide `analyze(task, *, peer_reports=(), key=None) -> AnalystReport`.
 - Lead objects provide one method: `run_cycle(task, reports, *, sources=None, rounds_left=0,
-  author_budget=0, toolkit_root=None, worktree_base=None, direct_branch=None, colead=None,
-  human_handler=None, key=None) -> LeadCycleOutcome`. `sources` names each report's worker, so the lead keys
-  its per-worker figure catalog (V-4).
+  toolkit_root=None, worktree_base=None, direct_branch=None, colead=None,
+  human_handler=None, key=None, tool_requests=None) -> LeadCycleOutcome` (its `author_budget` the
+  credits its toolkit's pool has left as the cycle ends). `sources` names each report's worker, so the
+  lead keys its per-worker figure catalog (V-4).
 - The production strategy is built by `graph.runtime.default_consensus` (Phase 3 step 1 C3), and the
-  invariant drivers call the same methods the run does: `lead_cycle`, `revision_task`,
-  `author_budget`.
+  invariant drivers call the same methods the run does: `lead_cycle`, `revision_task`.
 - Monitor events (optional `monitor`): `analyst.consensus.start`, `analyst.worker.failed` (level 2),
   `analyst.lead.notice`, `analyst.lead.cycle`, `analyst.lead.convergence`,
   `analyst.lead.adjudication`, `analyst.toolkit.reload_error`, `orch.resume.diverged`; a worker's
@@ -99,16 +101,14 @@ continued turn recounts what it spent before the crash, R2d), so a resume never 
 ## Dictionary-level reference
 - `WorkerLike`, `LeadLike`, `ConsensusStrategy` — the protocols above.
 - `DebateToConverge(max_rounds=3, monitor=None, registry=None, tool_retry_cap=3,
-  tool_author_cap=3, toolkit_root=None, worktree_base=None, direct_branch=None,
+  toolkit_root=None, worktree_base=None, direct_branch=None,
   human_handler=None, colead=None, run_control=None)` (frozen dataclass; `tool_retry_cap` accepted,
   unused). Methods:
-  - `run(workers, lead, task, *, step=None, credits=None) -> AnalystReport` — the pass
-    (Architecture); `step` keys its turns, `credits` the holder it charges (default the strategy's
-    own `_credits`, for a caller outside the graph);
-  - `author_budget(credits=None) -> int` — credits left this analysis (0 without a toolkit);
+  - `run(workers, lead, task, *, step=None) -> AnalystReport` — the pass (Architecture); `step`
+    keys its turns;
   - `lead_cycle(lead, workers, reports, task, *, debate_round, failures=None, notify=True,
-    pass_=None)` — one lead cycle on the filed reports, notice first when `notify`, credits charged
-    on return or failure (to the pass's holder inside `run`);
+    pass_=None)` — one lead cycle on the filed reports, notice first when `notify`, its pipeline
+    target (`toolkit_root`) offered on every cycle;
   - `revision_task(workers, task, index, reports, last_round=None) -> (task, peer_reports)` — worker
     `index`'s revision turn;
   - internals: `_initial_reports`, `_revision_round`, `_run_worker` (`None` on a
@@ -119,9 +119,8 @@ continued turn recounts what it spent before the crash, R2d), so a resume never 
   rationale, handed to every worker verbatim), `_filed_briefs`, `_probe`, `_tool_requests`, `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
   `_peer_tool_summary`, `_source_keys`, `_key_of`, `_failure_cause`, `_tool_results` (the units'
   attribute snapshot, kept for `revision_task` without `last_round` and the drivers).
-- `AuthorCredits(spent=0)` — the mutable credit holder; `ResumeDiverged(RuntimeError)`;
-  `_Pass(step, credits, results, round, cycles, issued)` — a pass in progress (`worker_key`,
-  `lead_key`, `notice_id`, `issue`, `close`).
+- `ResumeDiverged(RuntimeError)`; `_Pass(step, results, round, cycles, issued)` — a pass in
+  progress (`worker_key`, `lead_key`, `notice_id`, `issue`, `close`).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -164,3 +163,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-24 — Row RC0 review (F3): a worker's account-wide failure (a run incident: the account, or a
   store that does not answer a brief's record check) is re-raised by the debate, never carried on as
   that worker's failure; the run stops.
+- 2026-11-29 — Phase 3 step 6 row K5: the strategy counts no author credit: `AuthorCredits`, `author_budget`, `run(credits=)`, `_Pass.credits`, `tool_author_cap` and `lead_cycle`'s charge lines removed (each toolkit's pool, `units.pipeline.ToolkitQueue` on the run's table, is drawn as links open and replayed from the ledger); the offer gate `_requested_on_target` retired (authoring offered on every cycle of a run with a pipeline target, design §2.3).

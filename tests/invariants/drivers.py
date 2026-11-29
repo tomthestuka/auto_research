@@ -1278,9 +1278,12 @@ class Run:
         self.router = seats.router
         #: The run's spawn registry (``units.spawn.Spawner``): spawns and the jobs one unit asks another.
         self.spawner = seats.spawner
+        # A run opened without ``pipeline`` gives its debate no coding pipeline target, so the lead's
+        # cycles are offered no authoring (row K5 offers it on every cycle of a run that has one).
         self.consensus = default_consensus(
             orch, run_id=self.run_id, monitor=monitor, registry=seats.registry,
-            pipeline=seats.pipeline, human_handler=self.human, run_control=control,
+            pipeline=seats.pipeline if self.pipeline else None, human_handler=self.human,
+            run_control=control,
         )
         self.seats = {"reviewer": seats.reviewer, "librarian": seats.io_agent, "worker": seats.workers[0],
                       "lead": seats.lead}
