@@ -666,11 +666,17 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   reply_dir, receipts=None, model_label, model, spawn=None, ask=None)` — frozen; what the channel needs from its
   seat: `pending()` the seats it resumed still in their turn, `note_human(direction, text)` its
   exchange with the human (C4), `receipt_source()` / `reply_dir()` / `model()` read at each send.
-- `CoderLink(session, declared, no_session_text)` — frozen; a holder's coder as callables, built from
-  its coding pipeline (`units.pipeline.Pipeline.coder_link`, row K4).
-- `coding_session(tools)` — the session a turn's source drives now: its pipeline's open group's
-  (`tools.pipeline.session()`), else its one fixed `authoring_session` (`drive_authoring`), else
-  `None`; read by `coder_event`, `link_tags` and `agents.loop_hooks.Segments`.
+- `CoderLink(session, declared, no_session_text, sessions=lambda: {})` — frozen; a holder's coders as
+  callables, built from its coding pipeline (`units.pipeline.Pipeline.coder_link`, rows K4, K5):
+  `sessions()` every open group's session by its address; a `message` to a group's name reaches that
+  group's coder, `to="coder"` reaches the one open group and is refused, naming each address, while
+  several are open; `list_peers` lists each open group when several are.
+- `coding_sessions(tools) -> {address: session}` (row K5) and `coding_session(tools)` — the sessions a
+  turn's source drives now: its pipeline's open groups' (`tools.pipeline.sessions()`; one: the
+  earliest open, `tools.pipeline.session()`), else its one fixed `authoring_session`
+  (`drive_authoring`, as `coder`), else none; `coder_event` reports the first stopped coder with news
+  among them; `link_tags(provider, address=None)` the named group's tags (a drive call's `coder`
+  argument or a `message`'s `to`), else the earliest open group's; read by `agents.loop_hooks.Segments`.
 - `Channel(seat, *, coder=None, resumed=False, declared=None)` — `tool_set(base, *, provider,
   free, terminal, turn=None)` (see Architecture; `turn`, the loop's `TurnState`, kept as
   `Channel.turn`), `definitions()` (the composed set's definitions now; kept with a filed turn),
@@ -820,3 +826,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   the roles line; `call_context`'s `defaults` include settings' declared defaults.
 - 2026-11-28 — Phase 3 step 6 row K1: `UnitTurn.pipeline_target`: the toolkit the unit's coding pipeline authors into, read by a tool brief's `depends_on_tools` job (was the process-wide target).
 - 2026-11-28 — Phase 3 step 6 row K4: `CoderLink` is built from the unit's coding pipeline (`units.pipeline`); `coding_session(tools)` replaces the readers' `provider.authoring_session` (`coder_event`, `link_tags`); `report._read_only_surface` and `restore_reports`/the saved brief state read the holder's chain (`provider.pipeline.chain`) for spec briefs and the link queue; `report._extra_names` leaves out the pipeline's tools, which the report tools follow.
+- 2026-11-29 — Phase 3 step 6 row K5: several kind B groups may be open at once: `CoderLink.sessions`, a `message` to a group's address, `coder` refused while several are open, `coding_sessions`, `coder_event` over every open coder, `link_tags(provider, address)`; the coder message's ledger recipient is the address used.

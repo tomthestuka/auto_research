@@ -385,9 +385,10 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   definitions, holders)`; `RunSeats.pipeline`), which travels with each authoring session the lead
   builds (`build_authoring_session(target=…)`, row K1; no process-wide binding); holders naming two
   toolkits are refused at the topology check and before any file is written. The
-  lead offers authoring only when its seat holds the grant (`authoring_possible`) and a worker on the
-  target toolkit asks for a tool (`DebateToConverge._requested_on_target`); its turn names the target
-  (a data line); a committed tool is noted on the tasks of the workers on the target only. A resume's branch heal reads the target from the
+  lead is offered authoring on every cycle while its seat holds the grant and the debate names the
+  target's root (`authoring_possible`; any time, design §2.3, row K5); its turn names the target and
+  the credits its pool has left (data lines); a committed tool is noted on the tasks of the workers on
+  the target only. A resume's branch heal reads the target from the
   lead's seat file against the record (`graph.runtime._resumed_pipeline`).
 
 ### The unit (`units/unit.py`, C2)
@@ -425,13 +426,16 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
 ### The coding pipeline on the unit (`units/pipeline.py`, step 6 row K4; CLAUDE.md §9.7 "Kind B")
 
 ```
- wire_unit ── definition names coding_pipeline? ──► unit.pipeline = Pipeline(unit)   (else None)
+ wire_unit ── definition names coding_pipeline? ──► unit.pipeline = Pipeline(unit, queue=run_table.queue(target),
+                                                                           run=run_table)   (else None)
  holder's turn (today: AnalystLeadAgent.run_cycle)
    provider = read_only_source(pipeline=…, extra_tools=pipeline.extra_tools(enabled))
    chain    = pipeline.begin(enabled=…, provider, outcome, messages, …)   one Chain per turn
      briefs / queue / brief          what LeadCycle held (the report workspace shares chain.briefs)
      groups {<holder>/<call>: Group} the open links: session, spec, brief, mark, link_from
-     advance → _close_current (link record with its group) → _open_next (one group at a time)
+     open_ready: every queued link whose depends_on links ended, one credit (pipeline.link.open) and
+                 one group each, at once (row K5); a start that failed gives its credit back
+     advance(session) → _close_current(its group) → open_ready (the links it unblocked)
    turn_end ── Unit.validate: pipeline.exit_problems() (a group open) + the report classes' jobs
    finally chain.close(); pipeline.end()
 ```
@@ -445,15 +449,35 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   address (`coder_link`, the channel's `CoderLink`) and the exit rule (`exit_problems`).
 - **Groups** (§9 ruling: a holder may run several kind B groups): each open link is a `Group`, an
   instance named `<holder>/<call>` (the door's call id, `guard.turn.CALL`; `link<n>` for a direct
-  advance), with its own session, coder address (`coder`) and link record (`analyst.tool.link_record`
-  carries `group`). The chain holds them as a set and still opens one at a time (lead parity); row K5
-  opens every independent link of a chain at once, after the merge queue. Groups are not yet in the
-  run's instance table (K5/K8 replay them).
+  advance; `.<k>` for the k-th group one call opens), recorded in the run's instance table
+  (`Run.open_group`, kind `group`, one generation below its holder, not counted against
+  `max_agents`), with its own session, link record (`analyst.tool.link_record` carries `group`) and
+  address: its name, and `coder` while it is the only group open (`Pipeline.pick`; `coder` with
+  several open is refused naming each). Row K5 opens every link whose `depends_on` links have ended
+  at once (`Chain.open_ready`), so independent links run in parallel, each session in its own
+  worktree, and land one at a time through the merge queue (`sandbox.merge_queue`); a dependent link
+  opens when its dependency's link ends (committed or not: its state reaches the coder as a fact).
+  The drive tools take an optional `coder` argument naming the group (`wait_for_reply` without it,
+  while several are open, waits for the first coder with news: `execute_wait_coders`). The cut that
+  drops closed links' transcripts waits until no group is open (it removes a contiguous tail), then
+  cuts from the earliest closed link's mark. Groups are not replayed at a resume (K8 reopens them).
+- **One credit pool per toolkit** (row K5, design §2.6): `ToolkitQueue(toolkit, cap, spent,
+  sessions)`, kept by the run's table (`Run.queue(toolkit)`, cap `tool_author_cap` per toolkit per
+  run) and handed to every holder's pipeline by `wire_unit` (a unit built outside the run's wiring
+  gets its own, `default_queue`). A credit is spent when a link opens (`take`, then the holder's
+  `pipeline.link.open {toolkit, group, brief_id, credits_left}`); a link whose coding program failed
+  to start (its session's start raised, or the session reports `start_failed`: the reason
+  `START_FAILED`) gives it back (`refund`, `pipeline.link.refund {toolkit, group, reason}`; ruling
+  2026-11-28); a landing conflict spends none (the merge queue's). `Run.restore` replays every pool
+  from those lines (`ToolkitQueue.replay`), so a resumed run re-spends nothing. `sessions` holds the
+  sessions open on the toolkit; `lock_path` is the merge queue's landing lock. The debate counts no
+  credit; the lead's cycle outcome's `author_budget` is the pool as the cycle left it.
 - **The exit rule binds every holder:** `Unit.validate` refuses `turn_end` while any group is open,
   whatever the report class (it left the lead's `lead_rules`); the refusal is listed first, unheaded.
-- **What did not move (rows K5, K6, K7):** whether a turn may author is still the lead's cycle's
-  condition (grant ∧ a toolkit root ∧ credits ∧ a worker's tool request); credits stay the debate's;
-  the target is the definition's grant, read per link (`pipeline_target`); no holder but the lead.
+- **What did not move (rows K6, K7, K8):** whether a turn may author is still the lead's cycle's
+  condition (grant ∧ a toolkit root, offered on every cycle); the target is the definition's grant,
+  read per link (`pipeline_target`); no holder but the lead; groups open at a crash close as
+  interrupted (K8 reopens them).
 
 ### A unit's turns by key, and its resume (`units/unit.py`, step 5 R2d; CLAUDE.md §9.7 Resume)
 
@@ -923,11 +947,16 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `environments` as the definition holds them (`Reach`'s defaults, `True` and `"all"`, are what a unit
   held before step 5, so a test's hand-built reach keeps today's behaviour). An instance named
   `<parent>/<call>` resolves `own` to `runs/<run>/<parent>/<call>/`.
-- `units.run`: `Run(max_agents, max_depth, scope)`, `Run.from_config(config=None)`,
+- `units.run`: `Run(max_agents, max_depth, scope, instances={}, author_cap=3, queues={})`,
+  `Run.from_config(config=None)` (also `tool_author_cap`),
   `Run.start(definition, *, instance) -> Instance`, `Run.spawn(parent, definition, *, call) -> Instance`
   (`parent` an `Instance` of this run or its name), `Run.restore(rows, definitions) -> list[Instance]`
-  (step 5 R2g: the spawned instances replayed from the ledger), `spawned_instances(rows)`, `Run.instances`; `Instance(instance, definition,
-  parent, call, depth, max_agents, max_depth)` (frozen); `SpawnRefused(rule, message)` (`.rule`).
+  (step 5 R2g: the spawned instances replayed from the ledger; row K5: every toolkit's pool too),
+  `Run.queue(toolkit) -> ToolkitQueue` and `Run.open_group(holder, call) -> Instance` (row K5),
+  `spawned_instances(rows)`, `queues_named(rows)`, `Run.instances`; `Instance(instance, definition,
+  parent, call, depth, max_agents, max_depth, kind="unit")` (frozen; `kind` `group` with
+  `definition` `None` for a kind B group); `SpawnRefused(rule, message)` (`.rule`); only `unit`
+  instances count against `max_agents`.
   `units.reach`: `RunScope(read, write, network, environments)` (frozen; place and environment names),
   `run_scope(config=None)`, `reach_beyond(spec, scope) -> list[str]`.
 - `RUNTIME_PLACES` (`run`, `runs`, `papers`, `own`) and `make_runtime_roots(definition, *, run_id,
@@ -1194,20 +1223,28 @@ and documents sent with the next opening message through the sanitiser (`_media`
 ## Dictionary-level reference
 - `UnitDefinition` / `UnitCaps` / `ReachSpec` / `Grant` — from `schemas.unit` (see `schemas/DOCS.md`;
   all four exported from `auto_research.units`).
-- `units.pipeline` (row K4): `Pipeline(unit)` (`chain`, `target`, `groups`, `declared()`, `session()`,
-  `begin(enabled=, **chain_fields) -> Chain`, `end()`, `no_session_text()`, `exit_problems() ->
-  list[str]`, `coder_link() -> CoderLink`, `extra_tools(enabled) -> list[ExtraTool]`); `Chain(lead=,
+- `units.pipeline` (rows K4, K5): `Pipeline(unit, *, queue=None, run=None)` (`chain`, `target`,
+  `queue` (settable), `run`, `groups`, `declared()`, `session()` (the earliest open group's),
+  `sessions() -> {address: session}`, `pick(address) -> (session, why)`, `begin(enabled=,
+  **chain_fields) -> Chain`, `end()`, `no_session_text()`, `exit_problems() -> list[str]`,
+  `coder_link() -> CoderLink`, `extra_tools(enabled) -> list[ExtraTool]`); `Chain(lead=,
   provider=, outcome=, messages=, toolkit_root=, worktree_base=, direct_branch=, colead=,
-  human_handler=, coder=, allow_correlated_review=, authoring_enabled=True)` (state: `authoring_enabled`,
-  `brief`, `advance_chain`, `briefs`, `queue`, `brief_viewable`, `records`, `attempted`, `groups`,
-  `patches`, `pending_cuts`, `blocked`, `turn_id`, `link_records`; `specs`, `session_open`, `group`,
-  `session`; `advance`, `state_lines`, `state_text`, `_build_session` (the test seam), `rebase`,
-  `apply_cut`, `close`); `Group(name, number, session, spec, brief=None, mark=0, link_from=0)`
-  (`address = "coder"`); `session_tools(session, *, chain, scope, no_session, author_chain)` (also
-  `drive_authoring`'s fixed-session tools); `coder_link_for(tools)`; `pipeline_target(unit)`;
+  human_handler=, coder=, allow_correlated_review=, authoring_enabled=True, pool=None, run=None)`
+  (state: `authoring_enabled`, `brief`, `advance_chain`, `briefs`, `queue`, `brief_viewable`,
+  `records`, `pool`, `run`, `attempted` (opening order), `closed` (closing order, aligned with
+  `outcome.authored`), `groups`, `patches`, `pending_cuts`, `blocked`, `turn_id`, `link_records`;
+  `specs`, `session_open`, `group` (the earliest open), `session`, `credits_left()`, `group_of(session)`;
+  `advance(session=None)`, `open_ready()`, `state_lines`, `state_text`, `_build_session` (the test
+  seam), `rebase`, `apply_cut`, `close`); `Group(name, number, session, spec, brief=None, mark=0,
+  link_from=0)`; `ToolkitQueue(toolkit, cap, spent=0, sessions={})` (`left()`, `take()`, `refund()`,
+  `replay(rows)`, `lock_path`), `default_queue(toolkit)`; `session_tools(session, *, chain, scope,
+  no_session, author_chain, pick=None, sessions=None)` (with `pick`, each drive tool takes `coder`;
+  also `drive_authoring`'s fixed-session tools, without it); `execute_wait_coders(sessions,
+  arguments)`; `coder_link_for(tools)`; `pipeline_target(unit)`;
   `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result`,
   `chain_decision` (moved from `agents.roles`, re-exported there under their old names);
-  `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`.
+  `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`, `LINK_OPEN`,
+  `LINK_REFUND`, `START_FAILED`, `CODER_ARG`.
 - `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
   `Unit._chain_driver` (the pipeline's running chain, under its pre-K4 name).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
@@ -1290,7 +1327,9 @@ and documents sent with the next opening message through the sanitiser (`_media`
     (a definition that does not load, a runtime with no adapter, a store the run does not bind or one
     it binds left without the unit's keys, a shell listing the launch probe cannot read; no process of the unit starts here); the caller closes `run.processes` and `run.sandboxes`.
   - `RunContext(run_id, monitor=None, run_control=None, processes=UnitProcesses(), keys=None,
-    stores=(), orch=None, sandbox_settings=None, retrieval=None, web_source=None, router=None)`, filled
+    stores=(), orch=None, sandbox_settings=None, retrieval=None, web_source=None, router=None,
+    run_table=None)` (`run_table`: the run's `units.run.Run`, whose toolkit queues every holder's
+    pipeline draws on and where its groups are recorded, row K5), filled
     as units are wired: `registries` (toolkit name → `ToolkitRegistry`, one per toolkit, loaded with the
     shells' tools), `sandboxes` (each executing unit's REPL); `config()` (`orch`, else the configured
     `orchestration.yaml`), `settings_for(contract) -> SandboxSettings` (the prepared settings for the
@@ -1434,3 +1473,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K1: the pipeline target is no longer bound for the run; the lead seat's grant reaches each authoring session through its construction (`agents.roles._pipeline_target`).
 - 2026-11-28 — Phase 3 step 6 row K4: `units/pipeline.py` (`Pipeline`, `Chain`, `Group`): the coding pipeline is the unit's, built by `wire_unit` for a granted definition; the chain (from `roles._ChainDriver` and `LeadCycle`), its tools as extra tools, the `coder` address and the exit rule ("a coding session is still open", now `Unit.validate`'s for every holder) moved there; the open links are a set of groups named `<holder>/<call>`, opened one at a time; `Unit.free_tools`/`granted_tools` read `Unit.pipeline`; a granted unit's prompt reads `coding_pipeline.md` after its own file; the import-boundary test covers the new module.
 - 2026-11-28 — Row K4 review fix: `run_on_seat` rebuilds the prompt when the seat's `coding_pipeline` differs from the template's (a spawned lead, whose seat holds none, reads no pipeline guidance).
+- 2026-11-29 — Phase 3 step 6 row K5: `ToolkitQueue` (one credit pool per toolkit per run, `tool_author_cap`, its open sessions and landing lock) on the run's table (`Run.queue`, `Run.author_cap`, replayed by `Run.restore` from `pipeline.link.open`/`pipeline.link.refund`); `Run.open_group` records each kind B group (kind `group`, not counted against `max_agents`); `RunContext.run_table`; `Pipeline(unit, queue=, run=)`, `sessions`, `pick`; the chain opens every link whose dependencies ended at once (`open_ready`), closes the group a session ran (`advance(session)`), cuts once no group is open, refunds a link whose coding program never started (`START_FAILED`, ruling 2026-11-28); the drive tools take `coder` (a group's address) and a wait naming none waits on every open coder (`execute_wait_coders`).

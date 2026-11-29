@@ -169,8 +169,9 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   Raises `run_control.UserInterruptionError` when a human stops the run (`/stop`, or SIGINT/SIGTERM
   when `install_signal_handlers`); only a process that owns its signals may pass that flag.
 - `run_control.RunControl` — run-wide control shared by the agents and the HITL command channel.
-  `authoring_session` is the live coding session; `unclosed_sessions` holds sessions whose close
-  raised, closed again by the run's teardown (C2c).
+  `authoring_sessions` holds every open coding session by its kind B group (`<holder>/<call>`,
+  row K5), closed leaf to root by a stop's cleanup and the run's teardown; `unclosed_sessions` holds
+  sessions whose close raised, closed again by the run's teardown (C2c).
   `credentials` holds the run's store keys (`store.keys.RunKeys`, S4), revoked by the run's teardown
   and a stop's cleanup once nothing holding them runs (leaf to root); a dead unit's alone through
   `credentials.revoke(unit)`.
@@ -458,3 +459,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   no store tool passes). The fixture toolkit now carries `storelib/tool_config.yaml`.
 - 2026-11-28 — Phase 3 step 6 row K1: `_PIPELINE`, `check_pipeline`, `bind_pipeline` and `unbind_pipeline` deleted (the one-target-per-process global); `pipeline_toolkit()` kept only as the unbound default of a pipeline function run by hand (one declared toolkit; several: `ValueError` naming them); `reset()` no longer touches a target.
 - 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs (`ci.yaml`): `CiJob`, `ToolkitCi`, `read_ci` (from the checkout's HEAD), `bind()` reads each toolkit's declaration, `declared_ci`, `bound_ci`, `ci_record`, `ci_resume_problem`; launch preflight item `toolkit_ci` (`check_toolkit_ci`), registered after `toolkit_branch_clean`. research_toolkit's `ci.yaml` names `storelib/tests` in `envs/archive` (toolkit `be85dd9`, user-approved).
+- 2026-11-29 — Phase 3 step 6 row K5: `RunControl.authoring_session` (one slot) became `authoring_sessions`, a dict by kind B group, so several coding sessions may be open at once.
