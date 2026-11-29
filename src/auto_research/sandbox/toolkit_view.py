@@ -11,11 +11,15 @@ manifests from the same folder (``ToolkitRegistry.pin``); its receipts stamp the
 Each view records who holds it, one empty file per owner under ``<commit>.pins/`` (the run's id, or
 ``pid-<n>`` for a process outside a run). :func:`release_views` drops an owner's marks at its run's end
 and deletes every view nobody holds; :func:`prune_views` does the same at launch for owners no longer
-running. Runtime git (P2 §9.9): a read-only export from the toolkit's object store.
+running. Both, and every pin's create-and-mark, hold one ``flock`` on ``toolkit_views/.lock`` (separate
+from a toolkit's landing lock, held through CI), so a prune never deletes a view another run pins at
+that moment (ruling R1). Runtime git (P2 §9.9): a read-only export from the toolkit's object store.
 """
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import io
 import os
@@ -23,7 +27,7 @@ import shutil
 import subprocess
 import tarfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 #: The folder under the runtime data dir that holds every view.
@@ -44,6 +48,20 @@ def default_owner() -> str:
     return f"pid-{os.getpid()}"
 
 
+@contextlib.contextmanager
+def _views_lock() -> Iterator[None]:
+    """Hold the views' lock (an exclusive ``flock`` on ``toolkit_views/.lock``, released by the kernel
+    when its holder exits): a pin's create-and-mark and a sweep's check-and-delete never interleave."""
+    root = views_root()
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root / ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the lock
+
+
 def _checkout_key(root: Path) -> str:
     resolved = Path(root).resolve()
     return f"{resolved.name}-{hashlib.sha256(str(resolved).encode()).hexdigest()[:12]}"
@@ -56,8 +74,13 @@ def view_path(root: Path, commit: str) -> Path:
 
 def toolkit_view(root: Path, commit: str, *, owner: str | None = None) -> Path:
     """``root``'s tracked files at ``commit``, as a folder of their own (made at the first ask, then
-    shared), marked held by ``owner`` (default :func:`default_owner`). Raises ``RuntimeError`` when git
-    cannot export the commit."""
+    shared), marked held by ``owner`` (default :func:`default_owner`), under the views' lock. Raises
+    ``RuntimeError`` when git cannot export the commit."""
+    with _views_lock():
+        return _made_and_marked(root, commit, owner)
+
+
+def _made_and_marked(root: Path, commit: str, owner: str | None) -> Path:
     path = view_path(root, commit)
     pins = path.parent / f"{commit}{PINS}"
     pins.mkdir(parents=True, exist_ok=True)
@@ -98,7 +121,13 @@ def _pid_dead(owner: str) -> bool:
 
 
 def _sweep(drop: Callable[[str], bool]) -> list[Path]:
-    """Remove every owner mark ``drop`` names, then every view no mark holds; the views removed."""
+    """Remove every owner mark ``drop`` names, then every view no mark holds, under the views' lock;
+    the views removed."""
+    with _views_lock():
+        return _swept(drop)
+
+
+def _swept(drop: Callable[[str], bool]) -> list[Path]:
     removed: list[Path] = []
     base = views_root()
     if not base.is_dir():

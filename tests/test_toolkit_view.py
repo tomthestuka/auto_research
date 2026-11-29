@@ -349,12 +349,14 @@ def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_
         await line(CHAIN_NOTICE, "analyst_worker_0", toolkit="research_toolkit", holder="analyst_worker_0",
                    text="mine")
         await line(TURN_START, "analyst_worker_0", action="resume")  # a kept turn resumed: no fresh turn
+        told.append(await worker.take_toolkit(notices=False))  # a job's answer (ruling R5) takes none
+        await line(TURN_START, "analyst_worker_0", action="job")  # and its start moves no cursor
         told.append(worker.landing_notices())
         await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
         told.append(worker.landing_notices())
         return told
 
-    assert asyncio.run(go()) == [[], ["N1"], []]
+    assert asyncio.run(go()) == [[], [], ["N1"], []]
 
 
 def test_the_notices_join_the_turns_own_message_list():
@@ -365,3 +367,38 @@ def test_the_notices_join_the_turns_own_message_list():
     messages = [ModelMessage(role="system", content="s"), ModelMessage(role="user", content="task")]
     assert _with_notices(messages, ["a", "b"]) is messages and messages[-1].content == "task\n\na\n\nb"
     assert _with_notices(messages, []) is messages and len(messages) == 2
+
+
+def test_a_pin_made_while_a_prune_deletes_its_view_waits_for_the_lock_and_holds_a_whole_view(tmp_path, runtime,
+                                                                                            monkeypatch):
+    """Ruling R1: a launch's prune and another run's pin share the views' lock, so a view nobody held
+    when the prune judged it, pinned while the prune deletes it, is made again and held, never handed
+    over half deleted."""
+    import shutil
+    import threading
+
+    from auto_research.sandbox import toolkit_view as views
+
+    first, _ = _repo(tmp_path / "kit")
+    path = views.toolkit_view(tmp_path / "kit", first, owner="dead-run")
+    deleting, pinned = threading.Event(), []
+    real = shutil.rmtree
+
+    def slow_rmtree(target, *args, **kwargs):
+        if Path(target) == path:
+            deleting.set()  # the prune judged the view unheld and starts deleting it
+            threading.Event().wait(0.5)  # a pin arriving now must wait for the lock
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(views.shutil, "rmtree", slow_rmtree)
+
+    def pin():
+        deleting.wait(10)
+        pinned.append(views.toolkit_view(tmp_path / "kit", first, owner="live-run"))
+
+    pinner = threading.Thread(target=pin)
+    pinner.start()
+    assert views.prune_views(lambda run: run == "dead-run") == [path]
+    pinner.join(10)
+    assert pinned == [path] and (path / "mod.py").read_text() == "VALUE = 'A'\n"
+    assert [p.name for p in (path.parent / f"{first}.pins").iterdir()] == ["live-run"]

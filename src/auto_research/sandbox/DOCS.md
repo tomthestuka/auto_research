@@ -969,6 +969,9 @@ export, so a concurrent prune never takes a view half made. `release_views` (cal
 `graph.runtime.end_run`) drops one owner's marks and deletes every view no mark holds; `prune_views`
 (launch, `graph.runtime._prune_dead_views`: this run's own earlier process or a run whose recorded
 process is gone; a `pid-<n>` owner whose process exited) does the same for owners no longer running.
+Every pin's create-and-mark and every sweep's check-and-delete hold one `flock` on
+`toolkit_views/.lock` (`_views_lock`, apart from a toolkit's landing lock), so a launch's prune never
+deletes a view another run pins at that moment (ruling R1).
 A REPL's jail binds a view at its checkout's path (`jail.JailPolicy.views`; a view missing at the
 bind is refused, `RuntimeError`, never the checkout's moving tree in its place); a registry reads its
 manifests from it (`ToolkitRegistry.pin`). Untracked and ignored files of the checkout are not in it.
@@ -2603,3 +2606,4 @@ says otherwise.
 - 2026-11-29 — Phase 3 step 6 row K6: the three-pair vendor check (`pipeline_pairs`, `select_pipeline_pair`, `holder_provider`, `PipelineVendorRefused`), run at launch for every seat and template holding `author_tools`, at a spawn and when a chain opens; `make_review_hook(colead_member=)`, `build_authoring_session(colead_member=)`; `pipeline_runtime_problem` (the own-loop rule is the pipeline's own, its texts no longer "until step 6"). Residual (main's ruling Q7): several coder members (per-member pairing at preflight, jail, backend) not built; a holder sharing the only coder's vendor cannot author.
 - 2026-11-29 — Phase 3 step 6 row K7: the pinned toolkit view. New `toolkit_view.py` (a commit's tracked files exported once per data dir, owner marks, `release_views`, `prune_views`); `JailPolicy.views` and `unit_policy(views=)` bind a view at its checkout's path (`_view_mount_points` makes the mount point of an entry nested inside a viewed checkout); `PersistentSandbox.pinned_commit`, `view_owner=`, `move_to` (start reads the pin, restarts keep it, the pool takes its parent's); `ToolkitRegistry.pin`, `pinned`, `refresh` (a pinned registry reads its commit's view; an unpinned one reloads when a checkout's HEAD moved); `AuthoringSession._refresh_onto_tip` (each coder turn starts on its tree moved onto a moved authoring tip, event `coder.refreshed`, a conflict marked at no credit or submission).
 - 2026-11-29 — Row K7 review fix F3: `jail_argv` refuses a pinned view that is missing at the bind (it bound nothing there before, leaving the checkout unmounted).
+- 2026-11-29 — Row K7 ruling R1: the views' lock (`toolkit_view._views_lock`, a `flock` on `toolkit_views/.lock`) around each pin's create-and-mark and each sweep's check-and-delete.

@@ -891,7 +891,7 @@ class Unit(AgentRole):
                                       # The toolkit commit its REPL reads this turn (row K7).
                                       **({"toolkit": pinned} if isinstance(pinned, str) else {}),
                                       **({"notices_through": through} if isinstance(through, int)
-                                         and kwargs.get("action") != "resume" else {})})
+                                         and kwargs.get("action") not in ("resume", JOB_ACTION) else {})})
         try:
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)
@@ -1008,7 +1008,8 @@ class Unit(AgentRole):
             if (run_id is not None and row.get("run_id") != run_id) or not isinstance(data, Mapping):
                 continue
             sequence = row.get("sequence") if isinstance(row.get("sequence"), int) else 0
-            if row.get("event") == TURN_START and row.get("actor") == actor and data.get("action") != "resume":
+            if (row.get("event") == TURN_START and row.get("actor") == actor
+                    and data.get("action") not in ("resume", JOB_ACTION)):
                 marked = data.get("notices_through")
                 told = marked if isinstance(marked, int) else sequence
             elif row.get("event") == CHAIN_NOTICE:
@@ -1018,16 +1019,21 @@ class Unit(AgentRole):
         self._notices_through = max(through, told or 0)
         return [text for sequence, text in notices if told is not None and sequence > told]
 
-    async def take_toolkit(self) -> list[str]:
+    async def take_toolkit(self, *, notices: bool = True) -> list[str]:
         """The fresh-turn hook of row K7, run before a fresh turn's task is read and again as it starts
         (idempotent until the turn's start line): an executing unit's view moves to its toolkit's HEAD
         (:meth:`move_toolkit`), and the notices of every landing it has not been told
         (:meth:`landing_notices`) are returned for the turn's first message. A turn answered or
-        continued from its record keeps its view and is told nothing."""
+        continued from its record keeps its view and is told nothing; with ``notices`` false (a job's
+        answer, ruling R5: the notices are for the unit's own conversation) the view moves and no
+        notice is taken."""
         call = self._entry_call()
         if call is not None and call.pending() is not None:
             return []
         await self.move_toolkit(why="fresh_turn")
+        if not notices:
+            self.__dict__.pop("_notices_through", None)
+            return []
         return self.landing_notices()
 
     def _restore_toolkit_view(self, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -1820,7 +1826,7 @@ class Unit(AgentRole):
         if record is None:
             # A fresh turn (row K7): the unit's toolkit view moves to the head, and the landings it has
             # not been told reach its first message.
-            seed = _with_notices(seed, await self.take_toolkit())
+            seed = _with_notices(seed, await self.take_toolkit(notices=not job))
         messages, figures, documents = await self._react(
             seed_messages=seed,
             tools=task.source,
