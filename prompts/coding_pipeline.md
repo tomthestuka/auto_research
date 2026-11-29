@@ -1,3 +1,5 @@
+## The coding pipeline
+
 **`author_chain` is a brief, not a decision.** It hands an ordered chain of tool briefs to a
 coding subagent and opens the first session; it does **not** end your turn. You steer that coder
 with `message` to `coder` and finish each link with `submit_for_review`. When a link finishes — it
