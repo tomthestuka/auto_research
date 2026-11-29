@@ -45,7 +45,12 @@ from auto_research.config_paths import orchestration_yaml
 from auto_research.agents.prompts import load_prompt
 from auto_research.hitl import HumanHandler, HumanInputRequired, resolve_human
 from auto_research.models.types import RoleModelConfig
-from auto_research.sandbox.coder.backend import CodingPipeline, PipelineLaunch, PipelineServices
+from auto_research.sandbox.coder.backend import (
+    CodingPipeline,
+    PipelineLaunch,
+    PipelineServices,
+    PipelineStartFailed,
+)
 # The coding pipelines are reached through the contract (``_build_backend``). Three of the Claude
 # instance's helpers are still read here: ``_default_sdk_client_factory`` is the default client seam
 # ``build_authoring_session`` hands every session (the one tests script the coder through), and two
@@ -1646,6 +1651,16 @@ class AuthoringSession:
     _ci_closed = False  # the coder's CI runs (run_ci), as __init__ sets them
     _ci_running = 0
     _coder_seen: tuple[str, str] | None = None
+    #: The restored submission's state entry, when a prior attempt's work was put back (``__init__``).
+    restored_submission: dict | None = None
+    #: Whether the coding program was started (its first turn handed to ``start`` or ``reopen``).
+    _program_started = False
+    #: Why the coding program did not start (:class:`PipelineStartFailed`), or ``None``: the link
+    #: then closes as ``start_failed``, an infrastructure fault costing no submission.
+    start_failed: str | None = None
+    #: The holder's messages that reached no program because it did not start, word for word, in
+    #: order: queued while it was starting, or sent after (the holder's notice lists them).
+    start_failed_undelivered: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -1772,16 +1787,20 @@ class AuthoringSession:
 
     @property
     def initial_message(self) -> str:
-        """The seed turn: the ToolSpec brief + runtime-safe local structure context; when a
-        prior attempt's submission was restored, a section saying what is already in the tree
-        and what feedback it last earned."""
-        message = _initial_message(self.tool_spec, self._structure_context, self.dependency_states())
-        if self.restored_submission:
-            message += "\n\n" + _restored_note(self.restored_submission)
-        return message
+        """The coder's task, the seed turn: the ToolSpec brief + runtime-safe local structure
+        context. The pipeline takes it at start (``CodingPipeline.start``), with
+        :attr:`restored_note` when a prior attempt's submission was restored (``reopen``)."""
+        return _initial_message(self.tool_spec, self._structure_context, self.dependency_states())
+
+    @property
+    def restored_note(self) -> str | None:
+        """When a prior attempt's submission was restored, the section saying what is already in
+        the tree and what feedback it last earned; else ``None``."""
+        return _restored_note(self.restored_submission) if self.restored_submission else None
 
     async def connect(self) -> None:
-        await self._backend.start()
+        """Record the session's start. The coding program itself starts on the first turn, which
+        hands it its task (:meth:`_turn`; most coding-agent CLIs take their task at launch)."""
         await _emit(
             self._monitor, "coder.session_start", level=4,
             summary=f"authoring {self.tool_spec.proposed_tool_name} on branch {self.branch}",
@@ -1809,7 +1828,34 @@ class AuthoringSession:
         **Blocking.** :meth:`start_drive` is the non-blocking form the lead uses (B1) — this one
         remains because ``drive_authoring`` and the seed call still want to wait.
         """
-        return await self._backend.send(await self._coder_instruction(message))
+        return await self._turn(message)
+
+    async def _turn(self, message: str, version: tuple[str, str] | None = None) -> str:
+        """One coder turn on ``message``. The first starts the coding program on it, its task
+        (``start``; ``reopen`` with :attr:`restored_note` when a submission was restored); later
+        turns ``send``. A program that cannot be brought up raises :class:`PipelineStartFailed`,
+        recorded once (``coder.start_failed``), and every later turn raises it again."""
+        if self.start_failed is not None:
+            self.start_failed_undelivered += (message,)
+            raise PipelineStartFailed(self.start_failed)
+        instruction = await self._coder_instruction(message, version)
+        if self._program_started:
+            return await self._backend.send(instruction)
+        self._program_started = True
+        note = self.restored_note
+        try:
+            if note:
+                return await self._backend.reopen(instruction, note)
+            return await self._backend.start(instruction)
+        except PipelineStartFailed as exc:
+            self.start_failed = str(exc) or type(exc).__name__
+            await _emit(
+                self._monitor, "coder.start_failed", level=2,
+                summary=f"the coding program for {self.tool_spec.proposed_tool_name} did not start",
+                data={"tool": self.tool_spec.proposed_tool_name, "cause": "start_failed",
+                      "error": self.start_failed},
+            )
+            raise
 
     @property
     def tool_spec(self) -> ToolSpec:
@@ -1976,12 +2022,22 @@ class AuthoringSession:
         """
         while True:
             try:
-                text = await self._backend.send(await self._coder_instruction(message, version))
+                text = await self._turn(message, version)
                 version = None  # a queued turn reads the brief as it stands when it starts
             except asyncio.CancelledError:
                 self._drive_status = "cancelled"
                 self._queued = []
                 raise
+            except PipelineStartFailed as exc:
+                # The program never came up (an infrastructure fault, not the coder's): the holder
+                # is told so at its next wait or submit, which closes the link as `start_failed`.
+                self._drive_status = "stopped"
+                self._drive_error = f"the coding program did not start: {exc}"
+                self._drive_result = f"[harness error] the coding program did not start: {exc}"
+                self.start_failed_undelivered += tuple(self._queued)  # listed to the holder
+                self._queued = []
+                self._wake.set()
+                return self._drive_result
             except Exception as exc:  # noqa: BLE001 — a dead coder is a result, not a crash
                 # Never let a backend failure escape into the event loop as an unretrieved
                 # exception: the lead has to be TOLD the coder died. A Claude-harness session
@@ -3066,6 +3122,12 @@ async def propose_and_pr(
             )
     except HumanInputRequired:
         raise  # §9.8 fail-safe must reach the caller — never silently become a "failed".
+    except PipelineStartFailed as exc:
+        # The coding program never came up: an infrastructure fault, its own recorded cause.
+        return MergeFlowResult(
+            tool_spec_id=tool_spec.id, status="failed", branch=session.branch, cause="start_failed",
+            reason=f"the coding program did not start (an infrastructure fault): {exc}",
+        )
     except Exception as exc:  # noqa: BLE001
         # A gate/author/review error (e.g. a git hiccup, a decode error) is an honest failure,
         # not a reason to crash the whole research run. The lead surfaces it per §9.6/§9.7.

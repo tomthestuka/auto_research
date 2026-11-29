@@ -395,7 +395,9 @@ review.** A persuaded commit advances the chain, and every commit goes through o
 Per-attempt base refs, resets with a saved patch, submission snapshots. A tree with a store tool gets a throwaway CI
 store per test run (`store/ci.py`), seeded with the brief's validation records, every store call judged from its
 records and a final sweep failing any write outside a call. A fault outside the change is `infrastructure`; one likely
-to pass costs no submission (up to three).
+to pass costs no submission (up to three). A coding program that does not start closes its link `start_failed`
+(one fact sentence to the holder, the credit refunded, undelivered messages listed); a second for the same coder member
+is a run incident.
 
 **Sandbox and reach.** Each unit's reach (place names resolved per instance; `agent_fs_readonly` is the `software`
 place; `network` and `environments` on the definition since step 5); every in-process read for a unit (`read_file`, `list_dir`, input hashing, product reachability) is answered
@@ -707,7 +709,9 @@ state under the data dir).
     under the call's `output` argument; **its own CI** (step 6 row K3): `<root>/ci.yaml`, jobs `{name, tests, marks,
     env}` (pytest), read from the launch commit and frozen for the run (SHA-256 on `run.start`; a changed file refuses
     resume), run after our seven jobs as `toolkit.<name>`; preflight `toolkit_ci` refuses a job path inside a package or
-    `envs/`, a name of ours, an unknown env, uncompilable marks and a top-level `tests/` no job covers;
+    `envs/`, a name of ours, an unknown env, uncompilable marks and a top-level `tests/` no job covers, and
+    `toolkit_ci_base` runs each job once on the launch commit (a broken base refuses the launch); a declared job fails
+    unless at least one test passed;
   - stores (step 0b): a `record` argument names `{store, bucket, key[, version_id]}`; a storing tool declares
     `writes: [<store>]` and `algorithm_version` (bumped when what it stores changes; with the tool, settings and input
     versions it forms the recipe whose hash names the product); a store reader without a `record` argument declares

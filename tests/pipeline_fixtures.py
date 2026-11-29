@@ -37,8 +37,9 @@ class Conforming(CodingPipeline):
         cls.built.append((launch, services))
         return cls()
 
-    async def start(self) -> None:
-        self.events.append("start")
+    async def start(self, brief: str) -> str:
+        self.events.append(f"start:{brief}")
+        return "done"
 
     async def send(self, message: str) -> str:
         self.events.append(f"send:{message}")
@@ -73,8 +74,22 @@ class WrongSignature(Conforming):
 class SyncStart(Conforming):
     """Item 1: ``start`` is not a coroutine."""
 
-    def start(self) -> None:  # type: ignore[override]
-        return None
+    def start(self, brief: str) -> str:  # type: ignore[override]
+        return "done"
+
+
+class TasklessStart(Conforming):
+    """Item 1: ``start`` takes no task (the program would wait for its first ``send``)."""
+
+    async def start(self) -> str:  # type: ignore[override]
+        return "done"
+
+
+class NotelessReopen(Conforming):
+    """Item 1: ``reopen`` takes the task without the restored note."""
+
+    async def reopen(self, brief: str) -> str:  # type: ignore[override]
+        return await self.start(brief)
 
 
 class NotAPipeline:

@@ -1,8 +1,8 @@
 """The coding-pipeline contract (design K §4.1, §9; row K9), over every registered implementation.
 
 Each implementation ``sandbox.coder.harness.PIPELINES`` registers is built by the host's own path
-(``merge_flow._build_backend``) and driven through the contract's endpoints: start, send, steer,
-stop, reopen, with its events and spend. Only the vendor program is scripted (the Claude SDK's
+(``merge_flow._build_backend``) and driven through the contract's endpoints: start (on its task),
+send, steer, stop, reopen (on the task and the restored note), with its events and spend. Only the vendor program is scripted (the Claude SDK's
 client through the session's client seam, the Codex app-server client by its class), since it lies
 outside the code under test and would call a model. The launch check ``pipeline_conformance`` is
 driven through its production function: it passes both implementations (the probe cells start the
@@ -28,6 +28,7 @@ from auto_research.sandbox.coder.backend import (
     HOST_SERVICES,
     CodingPipeline,
     PipelineProbe,
+    PipelineStartFailed,
     conformance_problems,
 )
 from auto_research.toolkit_contract import pipeline_toolkit
@@ -58,6 +59,22 @@ class _Program:
         self.configs: list[Any] = []
         #: The vendor's error text for a failed turn (no reply text then); ``None`` for a turn that works.
         self.fail: str | None = None
+        #: Why the program does not come up (its bring-up raises this); ``None`` when it does.
+        self.refuse_start: str | None = None
+        #: Set to hold the program's bring-up until released (a stop landing during a start).
+        self.hold_start: threading.Event | None = None
+        #: The bring-up and close, in the order they happened.
+        self.log: list[str] = []
+
+    def bring_up(self) -> None:
+        """The program coming up: held while :attr:`hold_start` is unset, then counted."""
+        if self.refuse_start is not None:
+            raise OSError(self.refuse_start)
+        self.log.append("starting")
+        if self.hold_start is not None:
+            self.hold_start.wait(10)
+        self.starts += 1
+        self.log.append("started")
 
 
 class _ClaudeClient:
@@ -69,7 +86,7 @@ class _ClaudeClient:
         self.in_turn = False
 
     async def connect(self) -> None:
-        self.program.starts += 1
+        await asyncio.to_thread(self.program.bring_up)
 
     async def query(self, message: str) -> None:
         if self.in_turn:
@@ -94,6 +111,7 @@ class _ClaudeClient:
 
     async def disconnect(self) -> None:
         self.program.stops += 1
+        self.program.log.append("stopped")
 
 
 class _CodexClient:
@@ -105,7 +123,7 @@ class _CodexClient:
         self.turns: dict[str, queue.Queue] = {}
 
     def start(self) -> None:
-        self.program.starts += 1
+        self.program.bring_up()
 
     def initialize(self) -> None:
         return None
@@ -152,6 +170,7 @@ class _CodexClient:
 
     def close(self) -> None:
         self.program.stops += 1
+        self.program.log.append("stopped")
         for notes in self.turns.values():
             notes.put(RuntimeError("closed"))
 
@@ -269,20 +288,20 @@ def test_a_pipeline_takes_a_turn_records_it_and_books_its_spend(runtime, monkeyp
     assert isinstance(pipeline, CodingPipeline)
     assert program.starts == 0, "build starts nothing"
 
-    async def scenario() -> tuple[str, int]:
+    async def scenario() -> tuple[str, str, int]:
         meter = install_cost_meter(run_id="contract")
-        await pipeline.start()
         program.release.set()
+        first = await pipeline.start("write the tool")  # the task, taken at launch
         try:
-            return await pipeline.send("write the tool"), meter.calls
+            return first, await pipeline.send("now its tests"), meter.calls
         finally:
             await pipeline.stop()
 
-    reply, booked = asyncio.run(scenario())
-    assert reply == TEXT
-    assert program.sent == ["write the tool"]
+    first, reply, booked = asyncio.run(scenario())
+    assert first == reply == TEXT
+    assert program.sent == ["write the tool", "now its tests"] and program.starts == 1
     assert "coder.text" in monitor.events and "coder.turn_end" in monitor.events
-    assert booked >= 1, "the turn's spend never reached the run's cost meter"
+    assert booked >= 2, "the turns' spend never reached the run's cost meter"
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)
@@ -291,17 +310,69 @@ def test_a_failed_turn_reads_as_a_harness_error_never_as_an_empty_reply(runtime,
     pipeline, program = _build(runtime, monkeypatch, tmp_path, monitor)
     program.fail = "Credit balance is too low"
 
-    async def scenario() -> str:
-        await pipeline.start()
+    async def scenario() -> tuple[str, str]:
         program.release.set()
         try:
-            return await pipeline.send("write the tool")
+            return await pipeline.start("write the tool"), await pipeline.send("again")
         finally:
             await pipeline.stop()
 
-    reply = asyncio.run(scenario())
-    assert "[harness error]" in reply and "Credit balance is too low" in reply
+    first, reply = asyncio.run(scenario())
+    for text in (first, reply):  # the first turn (at start) and a later one alike
+        assert "[harness error]" in text and "Credit balance is too low" in text
     assert "coder.turn_end" in monitor.events
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_program_that_does_not_come_up_raises_start_failed_and_runs_no_turn(runtime, monkeypatch, tmp_path):
+    """A bring-up that fails is told apart from a failed turn: ``start`` (and ``reopen``) raise
+    ``PipelineStartFailed`` naming the cause, no turn reaches the program, and ``stop`` still works."""
+    pipeline, program = _build(runtime, monkeypatch, tmp_path)
+    program.refuse_start = "the binary is not in the jail"
+    program.release.set()
+
+    async def scenario() -> list[str]:
+        said = []
+        for attempt in (lambda: pipeline.start("write the tool"),
+                        lambda: pipeline.reopen("write the tool", "## Restored prior work")):
+            with pytest.raises(PipelineStartFailed) as failed:
+                await attempt()
+            said.append(str(failed.value))
+        await pipeline.stop()
+        return said
+
+    said = asyncio.run(scenario())
+    assert all("did not start" in text and "the binary is not in the jail" in text for text in said), said
+    assert program.sent == [] and program.starts == 0
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_stop_during_a_start_waits_for_it_and_closes_what_it_built(runtime, monkeypatch, tmp_path):
+    """A stop (a /stop, the session's close) landing while the program is coming up, its start
+    cancelled: the stop waits for the bring-up in flight, then closes the program it brought up, so
+    no program outlives the session; no turn reaches it."""
+    pipeline, program = _build(runtime, monkeypatch, tmp_path)
+    program.hold_start = threading.Event()
+
+    async def scenario() -> bool:
+        start = asyncio.create_task(pipeline.start("write the tool"))
+        for _ in range(400):
+            if "starting" in program.log:
+                break
+            await asyncio.sleep(0.005)
+        start.cancel()
+        stopping = asyncio.create_task(pipeline.stop())
+        await asyncio.sleep(0.05)
+        waited = not stopping.done()
+        program.hold_start.set()
+        await stopping
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        return waited
+
+    assert asyncio.run(scenario()), "the stop did not wait for the start in flight"
+    assert program.log[:2] == ["starting", "started"] and "stopped" in program.log[2:], program.log
+    assert program.sent == []
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)
@@ -309,10 +380,9 @@ def test_a_steer_reaches_only_the_turn_in_flight(runtime, monkeypatch, tmp_path)
     pipeline, program = _build(runtime, monkeypatch, tmp_path)
 
     async def scenario() -> tuple[bool, bool, bool, str]:
-        await pipeline.start()
         try:
             before = await pipeline.steer("too early")
-            turn = asyncio.create_task(pipeline.send("first"))
+            turn = asyncio.create_task(pipeline.start("first"))  # the first turn runs at start
             for _ in range(400):
                 if program.sent:
                     break
@@ -339,9 +409,9 @@ def test_stop_disposes_everything_the_pipeline_started(runtime, monkeypatch, tmp
     async def scenario() -> set[asyncio.Task]:
         await pipeline.stop()  # an instance that never started
         before = _other_tasks()
-        await pipeline.start()
         program.release.set()
-        await pipeline.send("go")
+        await pipeline.start("go")
+        await pipeline.send("and on")
         await pipeline.stop()
         await pipeline.stop()  # a second stop
         await asyncio.sleep(0)
@@ -358,20 +428,20 @@ def test_reopen_brings_up_a_fresh_program_with_the_services_wired(runtime, monke
     _, services_wired = PROGRAMS[runtime]
 
     async def scenario() -> tuple[bool, str, bool]:
-        await pipeline.start()
         program.release.set()
+        await pipeline.start("first")
         first = await services_wired(program)
-        await pipeline.send("first")
-        await pipeline.reopen()
         try:
-            return first, await pipeline.send("the restored note"), await services_wired(program)
+            reply = await pipeline.reopen("the brief", "## Restored prior work")
+            return first, reply, await services_wired(program)
         finally:
             await pipeline.stop()
 
     first, reply, again = asyncio.run(scenario())
     assert reply == TEXT
     assert program.starts == 2 and program.stops >= 2
-    assert program.sent == ["first", "the restored note"]
+    # The reopened program takes the task and the restored note together, at its launch.
+    assert program.sent == ["first", "the brief\n\n## Restored prior work"]
     assert first, "the started program never reached the host's services"
     assert again, "the reopened program lost the host's services"
 
@@ -439,8 +509,12 @@ def test_the_check_passes_a_conforming_pipeline_whose_probe_is_clean(monkeypatch
     ("MissingEndpoint", r"it leaves the endpoint\(s\) steer unimplemented"),
     ("WrongSignature", r"its endpoint async method send\(self, message, urgent\) differs from the "
                        r"contract's async method send\(self, message\)"),
-    ("SyncStart", r"its endpoint method start\(self\) differs from the contract's async method "
-                  r"start\(self\)"),
+    ("SyncStart", r"its endpoint method start\(self, brief\) differs from the contract's async method "
+                  r"start\(self, brief\)"),
+    ("TasklessStart", r"its endpoint async method start\(self\) differs from the contract's async method "
+                      r"start\(self, brief\)"),
+    ("NotelessReopen", r"its endpoint async method reopen\(self, brief\) differs from the contract's async "
+                       r"method reopen\(self, brief, restored_note\)"),
     ("NoServices", r"it declares no host services"),
     ("UnofferedService", r"asks for the service\(s\) shell_root, which the host does not offer"),
     ("FailingProbe", r"its probe failed: RuntimeError: the program's binary is not in the jail"),

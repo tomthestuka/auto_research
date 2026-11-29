@@ -37,6 +37,8 @@ from auto_research.sandbox.coder.backend import (
     PipelineLaunch,
     PipelineProbe,
     PipelineServices,
+    bring_up,
+    settle_bring_up,
     run_version,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -239,7 +241,13 @@ class CodexBackend(CodingPipeline):
 
     # ---------------------------------------------------------------- lifecycle
 
-    async def start(self) -> None:
+    async def start(self, brief: str) -> str:
+        """The escalation endpoint, the app-server and its thread brought up (shielded, so a stop
+        during it waits for it), then the first turn on ``brief``."""
+        await bring_up(self, self._bring_up(), program="Codex app-server")
+        return await self.send(brief)
+
+    async def _bring_up(self) -> None:
         import asyncio
 
         if self._escalation is not None:
@@ -445,9 +453,11 @@ class CodexBackend(CodingPipeline):
 
     async def stop(self) -> None:
         """The app-server client, then the escalation endpoint. The endpoint object is kept (its
-        close is idempotent), so :meth:`reopen`'s ``start`` serves it again on a fresh port."""
+        close is idempotent), so :meth:`reopen`'s ``start`` serves it again on a fresh port. A start
+        still in flight finishes first, so the app-server it built is closed too."""
         import asyncio
 
+        await settle_bring_up(self)
         client = self._client
         try:
             if client is not None:

@@ -937,7 +937,15 @@ def test_a_submission_is_checkpointed_before_the_gate_and_restorable_after_a_res
     assert resumed.restored_submission["index"] == 1
     assert (resumed.worktree / "demo_utils" / "lib" / "retbb.py").is_file()  # work is back in the tree
     assert not (repo / "demo_utils" / "lib" / "retbb.py").exists()  # never in the root checkout
-    assert "Restored prior work" in resumed.initial_message
+    assert "Restored prior work" in resumed.restored_note
+    assert "Restored prior work" not in resumed.initial_message  # the task alone
+    # The coding program is reopened on the task plus the restored note, taken at its launch.
+    client = _FakeClient()
+    resumed._backend._client = client
+    asyncio.run(resumed.connect())
+    asyncio.run(resumed.drive(resumed.initial_message))
+    assert client.queries == [f"{resumed.initial_message}\n\n{resumed.restored_note}"]
+    asyncio.run(resumed.aclose())
 
 
 def test_anything_staged_is_unstaged_before_the_gate_judges(tmp_path, monkeypatch):
@@ -1382,7 +1390,7 @@ def test_an_unappliable_snapshot_is_discarded_and_authoring_starts_clean(tmp_pat
     resumed = _direct_session(tmp_path, repo)
     assert resumed.restored_submission is None
     assert not snap.exists()
-    assert "Restored prior work" not in resumed.initial_message
+    assert resumed.restored_note is None and "Restored prior work" not in resumed.initial_message
 
 
 # ── an approved commit is the new base ref (§9.9) ────────────────────────────
@@ -1636,8 +1644,9 @@ class _SlowBackend:
         self.driven: list[str] = []
         self.steered: list[str] = []
 
-    async def start(self):
+    async def start(self, brief: str) -> str:
         self.events.append("connect")
+        return await self.send(brief)  # the program takes its task at launch
 
     async def send(self, message: str) -> str:
         self.driven.append(message)
@@ -1683,6 +1692,167 @@ def _bg_session(events, **kw):
     session._init_channel()
     session.tool_spec = types.SimpleNamespace(proposed_tool_name="ixpe_pcube_bands")
     return session
+
+
+class _RecordingBackend(_SlowBackend):
+    """Records which endpoint each turn reached; ``refuse`` makes the program's start fail."""
+
+    def __init__(self, events: list, *, refuse: str | None = None, coming_up: float = 0, **kw):
+        super().__init__(events, delay=0, **kw)
+        self.refuse = refuse
+        self.coming_up = coming_up  # how long the program takes to come up (or to fail to)
+        self.calls: list[tuple] = []
+
+    async def start(self, brief: str) -> str:
+        from auto_research.sandbox.coder.backend import PipelineStartFailed
+
+        self.calls.append(("start", brief))
+        await asyncio.sleep(self.coming_up)
+        if self.refuse:
+            raise PipelineStartFailed(self.refuse)
+        return await self.send(brief)
+
+    async def reopen(self, brief: str, restored_note: str) -> str:
+        self.calls.append(("reopen", brief, restored_note))
+        return await self.send(f"{brief}\n\n{restored_note}")
+
+    async def send(self, message: str) -> str:
+        self.calls.append(("send", message))
+        return await super().send(message)
+
+
+def test_the_first_turn_starts_the_program_on_its_task_and_later_turns_send():
+    """The session's first turn hands the program its task at launch (``start``), or the task and
+    the restored note (``reopen``) when a submission was restored; every later turn is a ``send``."""
+    events: list = []
+
+    async def scenario(restored):
+        session = _bg_session(events)
+        session._backend = backend = _RecordingBackend(events)
+        session.restored_submission = restored
+        await session.drive("the task")
+        await session.drive("the next change")
+        return backend.calls, session.restored_note
+
+    calls, _ = asyncio.run(scenario(None))
+    assert [c[0] for c in calls] == ["start", "send", "send"] and calls[0] == ("start", "the task")
+    assert calls[-1] == ("send", "the next change")
+    calls, note = asyncio.run(scenario({"index": 2, "gate_passed": True}))
+    assert calls[0] == ("reopen", "the task", note) and "Restored prior work" in note
+    assert calls[-1] == ("send", "the next change") and not any(c[0] == "start" for c in calls)
+
+
+class _Chain:
+    """The holder's chain as the session tools see it: counts each advance."""
+
+    def __init__(self) -> None:
+        self.advances = 0
+
+    async def advance_chain(self, session=None) -> str:
+        self.advances += 1
+        self.closed = session  # the link to close: the session whose program did not start
+        return "Coding session 2 of 2 is open on 'next_tool'."
+
+
+def test_a_program_that_does_not_start_closes_its_link_as_start_failed_at_no_submission(monkeypatch):
+    """The coding program never comes up: the holder's wait closes the link once through the chain
+    (whose closing sentence states the facts) and lists, word for word, the messages queued while it
+    was starting (ruling R3); the failure is on the ledger as ``coder.start_failed``; a later wait says
+    the program did not start, and a submit runs no gate and counts no submission."""
+    from auto_research.agents import react
+
+    events: list = []
+    recorded: list = []
+
+    class _Monitor:
+        async def record(self, team, event, **kw):
+            recorded.append((event, kw.get("data")))
+
+    async def scenario():
+        session = _bg_session(events)
+        session._backend = backend = _RecordingBackend(events, refuse="the binary is not in the jail",
+                                                       coming_up=0.1)
+        session._monitor = _Monitor()
+        session.submits_used, session.submit_cap = 0, 3
+        gated: list = []
+
+        async def gate():
+            gated.append(1)
+
+        session.run_gate_step = gate
+        chain = _Chain()
+        session.start_drive("the task")
+        queued = await session.send("use the 2-8 keV band\nand say why")  # while it is coming up
+        waited = await react.execute_wait_coder(session, {"timeout_s": 99}, chain)
+        again = await react.execute_wait_coder(session, {"timeout_s": 99}, chain)
+        submitted = await react.execute_submit(session, chain)
+        # A later instruction reaches no program: the start failure is raised again, the text kept.
+        from auto_research.sandbox.coder.backend import PipelineStartFailed
+
+        with pytest.raises(PipelineStartFailed, match="the binary is not in the jail"):
+            await session.drive("more")
+        return session, backend, chain, queued, waited, again, submitted, gated
+
+    session, backend, chain, queued, waited, again, submitted, gated = asyncio.run(scenario())
+    assert queued == "queued"
+    assert waited.text.split("]\n\n", 1)[1].startswith("Coding session 2 of 2 is open on 'next_tool'.")
+    assert not waited.is_error
+    assert waited.text.endswith("These messages you sent it reached no program, word for word:\n"
+                                "1. use the 2-8 keV band\nand say why")
+    assert "The coder session FAILED" not in waited.text
+    assert chain.advances == 1 and chain.closed is session, "the link closes once, that session's"
+    assert again.is_error and "submitted" not in again.text
+    assert again.text.split("]\n\n", 1)[1].startswith("The coding program for ixpe_pcube_bands did not start (the binary is not in "
+                                 "the jail). This is an infrastructure fault, outside the coder's work and "
+                                 "yours; no review submission was used.")
+    assert "did not start" in submitted.text and gated == [] and session.submits_used == 0
+    assert session.start_failed_undelivered == ("use the 2-8 keV band\nand say why", "more")
+    assert backend.calls == [("start", "the task")], "no turn reached a program that never started"
+    assert [(e, d["cause"]) for e, d in recorded if e == "coder.start_failed"] == [("coder.start_failed", "start_failed")]
+    assert session.start_failed == "the binary is not in the jail"
+
+
+def test_a_start_failure_with_no_chain_claims_no_link_closed():
+    """``drive_authoring``'s session has no chain: the notice says the program did not start and
+    claims no link was closed (ruling R5)."""
+    from auto_research.agents import react
+
+    events: list = []
+
+    async def scenario():
+        session = _bg_session(events)
+        session._backend = _RecordingBackend(events, refuse="the binary is not in the jail")
+        session.start_drive("the task")
+        return await react.execute_wait_coder(session, {"timeout_s": 99}, None)
+
+    out = asyncio.run(scenario())
+    assert "did not start (the binary is not in the jail)" in out.text
+    assert "closed" not in out.text and "start_failed" not in out.text
+
+
+def test_a_wait_over_parallel_links_closes_only_the_link_whose_program_did_not_start():
+    """Two coding links run in parallel (row K5) and one program does not start: the unnamed wait
+    closes that link, through the chain, by its own session, and reports the other coder's turn."""
+    from auto_research.units.pipeline import execute_wait_coders
+
+    events: list = []
+
+    async def scenario():
+        broken, working = _bg_session(events), _bg_session(events)
+        broken._backend = _RecordingBackend(events, refuse="the binary is not in the jail")
+        working._backend = _RecordingBackend(events)
+        chain = _Chain()
+        broken.start_drive("task a")
+        working.start_drive("task b")
+        await asyncio.sleep(0.05)
+        out = await execute_wait_coders({"coder/a": broken, "coder/b": working}, {"timeout_s": 99}, chain)
+        return out, chain, broken
+
+    out, chain, broken = asyncio.run(scenario())
+    assert chain.advances == 1 and chain.closed is broken
+    block_a, block_b = out.text.split("[coder/a]", 1)[1].split("[coder/b]", 1)
+    assert "Coding session 2 of 2 is open on 'next_tool'." in block_a
+    assert "coder says: task b" in block_b and "did not start" not in block_b
 
 
 def test_start_drive_returns_before_the_coder_finishes():

@@ -53,7 +53,7 @@ from auto_research.agents.react import (
     submit_tool_def,
     wait_for_reply_tool_def,
 )
-from auto_research.agents.react import _coder_clock, _fmt_s, _read_coder_news, _wait_timeout
+from auto_research.agents.react import _close_unstarted, _coder_clock, _fmt_s, _read_coder_news, _wait_timeout
 from auto_research.guard.receipts import guard_commit
 from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
 from auto_research.schemas import AuthoringDecision, MergeFlowResult
@@ -128,6 +128,9 @@ class ToolkitQueue:
     spent: int = 0
     #: The coding sessions open on the toolkit, by group instance.
     sessions: dict[str, Any] = field(default_factory=dict)
+    #: The links whose coding program did not start, by coder member (its model): a second one for
+    #: a member is a run incident (ruling C3, follow-ups review), counted from the refund lines.
+    start_failures: dict[str, int] = field(default_factory=dict)
 
     def left(self) -> int:
         """The credits left for the run."""
@@ -145,6 +148,11 @@ class ToolkitQueue:
         """Give back one credit spent on a link that never ran its coding program."""
         self.spent = max(0, self.spent - 1)
 
+    def note_start_failure(self, member: str) -> int:
+        """Count one link of ``member`` whose coding program did not start; the count so far."""
+        self.start_failures[member] = self.start_failures.get(member, 0) + 1
+        return self.start_failures[member]
+
     @property
     def lock_path(self) -> Any:
         """The toolkit's landing lock file (``sandbox.merge_queue.lock_path``)."""
@@ -155,7 +163,7 @@ class ToolkitQueue:
     def replay(self, rows: Any) -> None:
         """``spent`` as the run's ledger rows hold it: every link opened on this toolkit, less every
         credit given back."""
-        spent = 0
+        spent, failures = 0, {}
         for row in rows:
             data = row.get("data") or {}
             if not isinstance(data, Mapping) or data.get("toolkit") != self.toolkit:
@@ -164,7 +172,10 @@ class ToolkitQueue:
                 spent += 1
             elif row.get("event") == LINK_REFUND:
                 spent -= 1
+                if data.get("reason") == START_FAILED and data.get("member"):
+                    failures[data["member"]] = failures.get(data["member"], 0) + 1
         self.spent = max(0, spent)
+        self.start_failures = failures
 
 
 def default_queue(toolkit: str) -> ToolkitQueue:
@@ -339,6 +350,12 @@ def authoring_result(session: Any, spec: Any) -> MergeFlowResult:
             commit_sha=session.last_commit_sha, gate_report=session.last_gate,
             review=session.last_review, reason="gate-pass and co-lead review-pass",
         )
+    if getattr(session, "start_failed", None) is not None:
+        # The coding program never came up: an infrastructure fault, recorded as its own cause.
+        return MergeFlowResult(
+            tool_spec_id=spec_id, status="failed", branch=session.branch, cause="start_failed",
+            reason=f"the coding program did not start (an infrastructure fault): {session.start_failed}",
+        )
     if session.last_review is not None and not session.last_review.approved:
         reason = f"co-lead review unresolved: {session.last_review.rationale}"
     elif session.last_gate is not None and not session.last_gate.passed:
@@ -410,6 +427,10 @@ class Chain:
     ``drive_authoring`` (benchmarks) is untouched and still owns its own single session — it backs
     the paper's published authoring measurements, so its path stays byte-identical.
     """
+
+    #: Set by a close whose coder member's program did not start for the second time in the run;
+    #: :meth:`advance` raises it as the run's incident (ruling C3).
+    _repeated_start_failure: str | None = None
 
     def __init__(
         self,
@@ -537,6 +558,13 @@ class Chain:
         group = self.group_of(session) if session is not None else self.group
         # A session no longer open (a stop's close took it) closes nothing: never another link.
         closed = await self._close_current(group) if group is not None else ""
+        repeated, self._repeated_start_failure = self._repeated_start_failure, None
+        if repeated is not None:
+            # A coder member whose program failed to start twice would fail every link: the run
+            # stops as an incident (ruling C3) before another link opens.
+            from auto_research.agents.react import CodingProgramDoesNotStart
+
+            raise CodingProgramDoesNotStart(repeated)
         opened = await self.open_ready()
         return f"{closed}\n\n{opened}" if closed else opened
 
@@ -699,17 +727,19 @@ class Chain:
         )
         return True
 
-    async def _refund(self, name: str, reason: str) -> None:
-        """Give the link ``name``'s credit back (its coding program never started), and record it."""
+    async def _refund(self, name: str, reason: str, member: str | None = None) -> bool:
+        """Give the link ``name``'s credit back (its coding program never started), and record it,
+        with the coder ``member`` whose program it was when known; whether a credit went back."""
         if self.pool is None:
-            return
+            return False
         self.pool.refund()
         self.outcome.author_budget = self.pool.left()
         await self.lead._record(
             LINK_REFUND, level=5, summary=f"Coding link {name}'s credit given back: {reason}",
             data={"toolkit": self.pool.toolkit, "group": name, "reason": reason,
-                  "credits_left": self.pool.left()},
+                  "credits_left": self.pool.left(), **({"member": member} if member else {})},
         )
+        return True
 
     async def _try_open(self, name: str, brief: Any, position: int, total: int) -> str | None:
         """Open the link of ``brief`` as the group ``name``; ``None`` when it opened, else what the
@@ -855,7 +885,9 @@ class Chain:
             await session.connect()
         except Exception:
             if started is not None:
-                started[0] = False  # its coding program never started: no credit spent (K5)
+                # `connect` raised before the link opened (since the K9 follow-up it only records:
+                # a program that does not start closes its open link as start_failed instead).
+                started[0] = False  # no credit spent (K5)
             # Built but never published, so nothing else would close it (C2d): its coder and any
             # restored submission in the tree go with it, then the refusal is the caller's.
             if brief is not None:
@@ -939,17 +971,31 @@ class Chain:
             self.closed.append(brief_id)
         if result.status == "committed":
             self.outcome.committed += 1
-        if getattr(session, "start_failed", False) is True or result.reason == START_FAILED:
-            # Its coding program never started (an infrastructure fault): its credit goes back.
-            await self._refund(group.name, START_FAILED)
-        # Both arms compact: the summary carries what the next brief is written against; the raw
-        # transcript stays in the run ledger for a human.
-        span = self.messages[group.mark + 1:]
-        summary = await self._outcome_for(group, result, span)
-        # The cut waits for a complete tool round (B14 (c)): this runs inside the tool call that
-        # closed the link, whose result the loop has not appended yet. The loop applies it at its
-        # next boundary (`apply_cut`, via the holder's `_segment_cut`), or `close()` does.
-        self.pending_cuts.append((group.mark, summary, spec.proposed_tool_name, result.status))
+        fact = ""
+        if (getattr(session, "start_failed", None) is not None or getattr(result, "cause", None) == START_FAILED
+                or result.reason == START_FAILED):
+            # Its coding program never started (an infrastructure fault): its credit goes back, and
+            # the link is stated in one sentence of facts, no narrative, the opening answer kept (C2).
+            member = getattr(session, "_coder_model", "") or None
+            refunded = await self._refund(group.name, START_FAILED, member)
+            cause = getattr(session, "start_failed", None) or result.reason
+            fact = (f"The coding program for '{spec.proposed_tool_name}' did not start ({cause}); coding link "
+                    f"{group.name} is closed as start_failed"
+                    + (", its author credit refunded" if refunded else "") + " and no review submission used.")
+            await self._record_link(group, result, fact)
+            if self.pool is not None and member and self.pool.note_start_failure(member) >= 2:
+                self._repeated_start_failure = (
+                    f"the coding program of coder {member} did not start twice in this run ({cause}); every "
+                    "coding link would fail the same way")
+        else:
+            # Both arms compact: the summary carries what the next brief is written against; the raw
+            # transcript stays in the run ledger for a human.
+            span = self.messages[group.mark + 1:]
+            summary = await self._outcome_for(group, result, span)
+            # The cut waits for a complete tool round (B14 (c)): this runs inside the tool call that
+            # closed the link, whose result the loop has not appended yet. The loop applies it at its
+            # next boundary (`apply_cut`, via the holder's `_segment_cut`), or `close()` does.
+            self.pending_cuts.append((group.mark, summary, spec.proposed_tool_name, result.status))
         if not self.groups:
             # The cut removes a contiguous tail of the conversation, so it waits until no other
             # group's link runs inside that tail (row K5).
@@ -981,7 +1027,8 @@ class Chain:
                 data={"error": repr(exc), "tree_dirty": dirty},
             )
             return (
-                f"Closing the coding session for {spec.proposed_tool_name} failed "
+                (f"{fact} " if fact else "")
+                + f"Closing the coding session for {spec.proposed_tool_name} failed "
                 f"({type(exc).__name__}: {exc}); "
                 + ("the toolkit tree may still hold its uncommitted changes." if dirty
                    else "the toolkit tree is clean.")
@@ -992,7 +1039,7 @@ class Chain:
         # Released only once it closed (D8): a /stop landing mid-close leaves the handle, and the
         # stop's cleanup closes it again, resetting the branch.
         self._release(group, session)
-        return ""
+        return fact
 
     async def _outcome_for(self, group: Group, result: Any, span: list) -> str:
         """What the opening call answers with once its link is decided.
@@ -1055,6 +1102,7 @@ class Chain:
             data={"link": tags.get("link", group.number), "group": group.name,
                   "brief_id": tags.get("brief_id"), "tool": spec.proposed_tool_name,
                   "status": result.status, "reason": getattr(result, "reason", None),
+                  "cause": getattr(result, "cause", None),
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
                   "author_credits_left": self.credits_left(),
@@ -1386,13 +1434,15 @@ def _with_coder(definition: dict) -> dict:
     return {**definition, "input_schema": schema}
 
 
-async def execute_wait_coders(sessions: Mapping[str, Any], arguments: Mapping[str, Any]) -> ToolOutcome:
+async def execute_wait_coders(sessions: Mapping[str, Any], arguments: Mapping[str, Any],
+                              chain: Any = None) -> ToolOutcome:
     """``wait_for_reply`` while several coding sessions are open and none is named: park until the
     first of the coders that is working or has news has something (or a message reaches the holder),
-    then report every open session's news, each under its address."""
+    then report every open session's news, each under its address. A session whose coding program
+    did not start has its link closed as ``start_failed`` through ``chain`` (``react._close_unstarted``)."""
     live = {name: s for name, s in sessions.items() if hasattr(s, "wait_for_event")}
     if len(live) == 1:
-        return await execute_wait_coder(next(iter(live.values())), arguments)
+        return await execute_wait_coder(next(iter(live.values())), arguments, chain)
     candidates = {name: s for name, s in live.items()
                   if getattr(s, "drive_status", None) == "working"
                   or getattr(s, "has_unread_result", lambda: False)()}
@@ -1411,6 +1461,10 @@ async def execute_wait_coders(sessions: Mapping[str, Any], arguments: Mapping[st
     blocks: list[str] = []
     failed = False
     for name, session in live.items():
+        closed = await _close_unstarted(session, chain)
+        if closed is not None:  # its program never started: its link closes as start_failed
+            blocks.append(f"[{name}]\n\n{closed.text}")
+            continue
         parts, broke, _ = _read_coder_news(session)
         failed = failed or broke
         blocks.append(f"[{name}] {_coder_clock(session)}" + ("\n\n" + "\n\n".join(parts) if parts else ""))
@@ -1449,9 +1503,9 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
 
     async def wait(arguments: Mapping[str, Any]) -> ToolOutcome:
         if pick is not None and not arguments.get(CODER_ARG) and sessions is not None and len(sessions()) > 1:
-            return await execute_wait_coders(sessions(), arguments)
+            return await execute_wait_coders(sessions(), arguments, chain())
         live, why = chosen(arguments)
-        return unopened(why) if live is None else await execute_wait_coder(live, arguments)
+        return unopened(why) if live is None else await execute_wait_coder(live, arguments, chain())
 
     async def committed(arguments: Mapping[str, Any], run: Any) -> ToolOutcome:
         live, why = chosen(arguments)

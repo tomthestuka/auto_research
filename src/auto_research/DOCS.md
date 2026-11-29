@@ -135,7 +135,12 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `runner.analysis_activation_env`),
   `sandbox.runner.check_analysis_probe` (runs each declared toolkit's default environment's `env.yaml`
   `probe` as a unit's REPL on it starts, inside the jail; no probe, nothing runs),
-  `units.wiring.check_shell_servers` (`shell_server`: each declared toolkit's shell server started once in
+  `sandbox.gate.check_toolkit_ci_base` (`toolkit_ci_base`, after `analysis_probe`; step 6 K3
+  follow-up, ruling C1: each job of each toolkit's `ci.yaml` runs once on the launch commit through
+  the CI pipeline's jailed runner, in its environment; a job failing there, selecting no test, or
+  whose environment does not build, or whose every selected test skipped (ruling C1), refuses the
+  launch, naming the toolkit, the job and its failing tests, so no coder is charged for a broken base; slow: it builds the job's environment, cached by
+  definition), `units.wiring.check_shell_servers` (`shell_server`: each declared toolkit's shell server started once in
   its default environment inside the jail, listed and closed; the listing is what every unit's shell
   declares, since units start their processes at their first turn), and — when a channel is
   resolved — `hitl.make_human_channel_check` (pings the channel, green only on a reply). `run_research()`
@@ -460,4 +465,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K1: `_PIPELINE`, `check_pipeline`, `bind_pipeline` and `unbind_pipeline` deleted (the one-target-per-process global); `pipeline_toolkit()` kept only as the unbound default of a pipeline function run by hand (one declared toolkit; several: `ValueError` naming them); `reset()` no longer touches a target.
 - 2026-11-28 — Phase 3 step 6 row K3: the toolkit's own CI jobs (`ci.yaml`): `CiJob`, `ToolkitCi`, `read_ci` (from the checkout's HEAD), `bind()` reads each toolkit's declaration, `declared_ci`, `bound_ci`, `ci_record`, `ci_resume_problem`; launch preflight item `toolkit_ci` (`check_toolkit_ci`), registered after `toolkit_branch_clean`. research_toolkit's `ci.yaml` names `storelib/tests` in `envs/archive` (toolkit `be85dd9`, user-approved).
 - 2026-11-29 — Phase 3 step 6 row K5: `RunControl.authoring_session` (one slot) became `authoring_sessions`, a dict by kind B group, so several coding sessions may be open at once.
+- 2026-11-28 — Phase 3 step 6 K3 follow-up (ruling C1): launch preflight item `toolkit_ci_base` (`sandbox.gate.check_toolkit_ci_base`), after `analysis_probe`: each declared CI job runs once on the launch commit; a failing one refuses the launch.
 - 2026-11-29 — Phase 3 step 6 row K6: the preflight item `author_reviewer_decorrelation` also checks that every unit definition whose grant names `author_tools` has a (coder, co-lead) pair passing the three vendor rules against its model role's first member (`sandbox.review.check_author_reviewer_decorrelation`).
