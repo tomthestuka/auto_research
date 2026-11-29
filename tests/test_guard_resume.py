@@ -402,14 +402,10 @@ def _lead_provider(lead: Any) -> Any:
     chain's briefs, row K4); the chain files briefs and opens no link (its ``advance_chain`` unset)."""
     from auto_research.agents.react import LeadCycle, LeadCycleOutcome
 
-    workspace = lead._make_report_workspace({})
-    pipeline = lead.pipeline
-    provider = lead.read_only_source(report_workspace=workspace, cycle=LeadCycle(rounds_left=1),
-                                     pipeline=pipeline, extra_tools=pipeline.extra_tools(True))
-    chain = pipeline.begin(enabled=True, provider=provider, messages=[],
-                           outcome=LeadCycleOutcome(filed=None, author_budget=3))
+    provider, chain = lead._cycle_source(
+        workspace=lead._make_report_workspace({}), cycle=LeadCycle(rounds_left=1), authoring=True,
+        outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=[])
     chain.advance_chain = None
-    workspace.briefs = chain.briefs
     return provider
 
 

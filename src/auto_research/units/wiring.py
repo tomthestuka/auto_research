@@ -600,18 +600,18 @@ def run_on_seat(unit: Any, seat: Any) -> None:
     definition set on it, and, when the file names another model role or prompt than the definition
     the unit was built on, that role's first member (§6) and that prompt file; its prompt is rebuilt
     too when its runtime or the tools its runtime note names change (another member's ``harness:``,
-    other tool sets)."""
+    other tool sets, a coding pipeline granted or withdrawn: its guidance, row K4)."""
     from auto_research.models import resolve
     from auto_research.units.runtime import runtime_name
 
     built = unit.definition
-    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution)
+    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.coding_pipeline)
     unit.seat, unit.definition = seat, seat.definition
     if seat.definition.model != built.model:
         unit.model = resolve(seat.definition.model).handles[0]
     # The prompt follows its file, and its runtime note the runtime and the tools the unit holds.
     if (seat.definition.prompt, runtime_name(unit), seat.definition.tool_sets,
-            seat.definition.execution) != before:
+            seat.definition.execution, seat.definition.coding_pipeline) != before:
         unit.prompt = unit._default_prompt()
 
 

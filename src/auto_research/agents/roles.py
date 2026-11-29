@@ -1982,6 +1982,35 @@ class AnalystLeadAgent(Unit):
                                 authored=list(authored),
                                 committed=sum(r.status == "committed" for r in authored))
 
+    def _cycle_source(self, *, workspace: Any, cycle: LeadCycle, authoring: bool, outcome: Any,
+                      messages: list, **links: Any) -> tuple[Any, Any]:
+        """A cycle turn's source and its coding chain (row K4): its read tools, the coding pipeline's
+        tools while it may author (``authoring``) and its report; the chain begun on the unit's
+        pipeline (``links``: how its sessions are built), its briefs the report workspace's, with
+        what a brief's check before a submission reads. ``(provider, None)`` without a pipeline.
+        The configured provider is never changed."""
+        pipeline = self.pipeline
+        provider = self.read_only_source(
+            report_workspace=workspace, cycle=cycle,
+            **({"pipeline": pipeline, "extra_tools": pipeline.extra_tools(authoring)}
+               if pipeline is not None else {}),
+        )
+        chain = None
+        if pipeline is not None:
+            # The turn's chain: its state is restated after every cut (C4).
+            chain = pipeline.begin(enabled=authoring, provider=provider, outcome=outcome,
+                                   messages=messages, **links)
+            chain.records = self.store_records  # a tool brief's records, checked before its submission
+        if workspace is not None:
+            workspace.viewable = self._viewable_by_message
+            if chain is not None:
+                # The turn's briefs are reports of the same turn (C3): the chain's dict, reached by id.
+                from auto_research.agents.react import _brief_viewable
+
+                workspace.briefs = chain.briefs
+                chain.brief_viewable = _brief_viewable(workspace)
+        return provider, chain
+
     def _turn_state(self) -> dict[str, Any]:
         return {"round": self._round, "figures": {
             key: [f.model_dump(mode="json") for f in slot] for key, slot in self._figure_catalog.items()}}
@@ -2155,31 +2184,12 @@ class AnalystLeadAgent(Unit):
             for f in all_figures
         ]
         messages: list = self.seed(history, payload)
-        # The turn's own source: its read tools, the coding pipeline's tools while it may author
-        # (the unit's pipeline, row K4) and its report; the configured provider is never changed.
-        provider = self.read_only_source(
-            report_workspace=workspace, cycle=cycle,
-            **({"pipeline": pipeline, "extra_tools": pipeline.extra_tools(authoring_possible)}
-               if pipeline is not None else {}),
+        provider, chain = self._cycle_source(
+            workspace=workspace, cycle=cycle, authoring=authoring_possible, outcome=outcome,
+            messages=messages, toolkit_root=toolkit_root, worktree_base=worktree_base,
+            direct_branch=direct_branch, colead=colead, human_handler=human_handler, coder=coder,
+            allow_correlated_review=allow_correlated_review,
         )
-        chain = None
-        if pipeline is not None:
-            # The turn's chain: its state is restated after every cut (C4).
-            chain = pipeline.begin(
-                enabled=authoring_possible, provider=provider, outcome=outcome, messages=messages,
-                toolkit_root=toolkit_root, worktree_base=worktree_base, direct_branch=direct_branch,
-                colead=colead, human_handler=human_handler, coder=coder,
-                allow_correlated_review=allow_correlated_review,
-            )
-            chain.records = self.store_records  # a tool brief's records, checked before its submission
-        if workspace is not None:
-            workspace.viewable = self._viewable_by_message
-            if chain is not None:
-                # The turn's briefs are reports of the same turn (C3): the chain's dict, reached by id.
-                from auto_research.agents.react import _brief_viewable
-
-                workspace.briefs = chain.briefs
-                chain.brief_viewable = _brief_viewable(workspace)
         # A re-issued cycle continues its turn in the same id (step 5 R2d).
         turn_id = self.resumed_turn_id() or new_turn_id(self.agent_key or self.role)
         if chain is not None:

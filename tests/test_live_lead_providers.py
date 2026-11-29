@@ -111,7 +111,6 @@ def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, p
     refusing on OUTPUT schemas, and it survives as the lead's only form."""
     from auto_research.agents.react import (
         AUTHOR_CHAIN_TOOL,
-            LeadCycle,
         author_chain_tool_def,
         execute_author_chain,
     )
@@ -131,7 +130,9 @@ def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, p
             return response, None, None
         # The real handler, so what is asserted is that the arguments survive the path the
         # runtime actually puts them through — not that the JSON merely parsed.
-        cycle = LeadCycle(authoring_enabled=True, rounds_left=0)
+        from auto_research.units.pipeline import Chain
+
+        cycle = Chain(lead=None)  # the holder's chain, filing only (row K4)
         outcome = await execute_author_chain(cycle, dict(calls[0].arguments or {}))
         return response, cycle, outcome
 
@@ -285,7 +286,7 @@ async def _lead_on(provider_name: str, model: str, parameters: dict, run_id: str
     from tests.live_store import unit_context
 
     lead = AnalystLeadAgent(
-        model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst_lead")
+        model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst_lead", pipeline=True)
     )
     create_run_workspace(run_id, ["analyst_lead"])
     await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))

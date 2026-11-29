@@ -79,6 +79,25 @@ def test_wire_unit_builds_the_pipeline_only_for_a_granted_definition(tmp_path, m
         unit.opener.close()
 
 
+def test_a_seat_without_the_grant_reads_no_pipeline_guidance(tmp_path):
+    """A lead whose seat holds no coding pipeline (a spawned child's, until row K6, or a launch edit)
+    runs from that seat's file: its prompt is rebuilt without ``coding_pipeline.md``; a seat keeping
+    the grant keeps it."""
+    from pathlib import Path
+
+    from auto_research.agents.prompts import load_prompt
+    from auto_research.units.seats import Seat
+    from auto_research.units.wiring import run_on_seat
+
+    lead = no_call_lead()
+    assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
+    run_on_seat(lead, Seat("analyst_lead", Path("kept.yaml"), lead.definition, "0"))
+    assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
+    child = lead.definition.model_copy(update={"coding_pipeline": None})
+    run_on_seat(lead, Seat("analyst_lead/c1", Path("child.yaml"), child, "0"))
+    assert lead.prompt == load_prompt("analyst_lead")
+
+
 def test_a_group_is_named_by_its_holder_and_the_call_that_opened_it(monkeypatch):
     lead = no_call_lead()
     lead.agent_key = "analyst_lead"

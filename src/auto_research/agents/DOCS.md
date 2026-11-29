@@ -356,7 +356,7 @@ Current role capability surfaces:
 | Librarian I/O | `LibrarianToolProvider`: arXiv/ADS/web search, full-text reading of papers and pages (each minted as a receipt), local text search, `write_report`/`edit_report`/`turn_end`. | One research pass: a `LiteratureReport` whose findings cite, by handle, the documents it read. |
 | Local retrieval | Pure-Python `text_search_paths()` over SQLite. | No runtime LLM role; returns local paper paths for reviewer attachments. |
 | Analyst worker | `SandboxToolProvider` over the declared toolkit's manifest tools in a persistent REPL per environment, the builtin shell server's `bash_exec` / `list_dir`, `list_env` / `use_env`, `read_file`, `web_search` + `web_fetch`. | Runs the analysis tool chain inside `analyze()`, then files a grounded `AnalystReport` with its figures. |
-| Analyst lead | `ReadOnlyToolProvider` over run artifacts, papers, and `research_toolkit`; `web_search` + `web_fetch`; `catalog_query` over the stores it holds a reader login to; `author_chain` + `submit_for_review` / `respond_to_review` and `message` to `coder` when a `LeadCycle` authors. | One cycle: investigate, triage the tool request, drive the coding chain, judge, and file through `turn_end` the report that is the decision. Also answers author questions. |
+| Analyst lead | `ReadOnlyToolProvider` over run artifacts, papers, and `research_toolkit`; `web_search` + `web_fetch`; `catalog_query` over the stores it holds a reader login to; the coding pipeline's tools (`units.pipeline`, row K4): `author_chain` + `submit_for_review` / `respond_to_review` and `message` to `coder` when a `LeadCycle` authors. | One cycle: investigate, triage the tool request, drive the coding chain, judge, and file through `turn_end` the report that is the decision. Also answers author questions. |
 | Analyst co-lead | `ReadOnlyToolProvider` over the **toolkit worktree** (`include_text_search=False`) + `web_search` + `web_fetch`. | Provider-decorrelated **code review** of one authored tool: brief-match, Layer-B check adequacy, no-fabrication second pass, subtle bugs (§9.3 step 4). |
 | Reviewer | `ReadOnlyToolProvider` over run artifacts, figures, papers and the toolkit (to read tool source and `TOOL_MANIFEST`), plus `read_paper`, `text_search`, `web_search` + `web_fetch`. | Routes (`assign_to`), reviews, requests capped rework, and files the report to the human. |
 
@@ -641,8 +641,8 @@ Role wrappers:
     the whole cycle, which is how slot 1 finished an analysis with 11 of 12 author credits
     unspent.
   - **Each link is a brief report of the turn (C3, ruling Q3).** `execute_author_chain` files one
-    `BriefReport` per link into `LeadCycle.briefs` (ids `spec1`, `spec2`, … in filing order; the
-    lead's `ReportWorkspace.briefs` is the same dict) and appends the ids to `LeadCycle.queue` after
+    `BriefReport` per link into `units.pipeline.Chain.briefs` (ids `spec1`, `spec2`, … in filing order; the
+    lead's `ReportWorkspace.briefs` is the same dict) and appends the ids to `units.pipeline.Chain.queue` after
     any links still waiting (ruling (a)); with a link running it only queues. `edit_report` /
     `write_report` take `report` (default `result`, the lead's report; the tool briefs are offered
     with authoring on, `specs=True`) and edit a brief as a
@@ -663,7 +663,7 @@ Role wrappers:
     link that ends uncommitted — its submissions spent, or its session never opening — locks its
     brief as the attempt was given ("link_end", ruling 2026-11-04), so an edit is refused saying
     its link ended. Each submission and rebuttal runs the brief's validator before the gate or the
-    review (`_brief_unready`, `LeadCycle.brief_viewable`; nothing is spent on a refusal), since a
+    review (`_brief_unready`, `units.pipeline.Chain.brief_viewable`; nothing is spent on a refusal), since a
     commit locks it. A brief locks at its link's commit (`AuthoringSession.commit`), at its link's
     end, or at `turn_end` (a link never attempted; a queued brief no link can open any more —
     no credit left, or the chain stopped — is `stranded` at once, its validator then waived, and
@@ -678,7 +678,7 @@ Role wrappers:
     worker and the reviewer too, and the librarian's provider locks its report the same way; a
     locked report refuses `write_report`/`edit_report`.
   - **The chain advances on a tool result.** `_ChainDriver.advance` (wired to
-    `LeadCycle.advance_chain`) closes the finished link — committed, or its review submissions
+    `units.pipeline.Chain.advance_chain`) closes the finished link — committed, or its review submissions
     spent — records its `MergeFlowResult`, and opens the next, returning the sentence the lead
     reads. Every commit advances: a direct approval in `_submit_now` and a persuaded rebuttal in
     `execute_respond_to_review` (which takes the cycle for this) both land through
@@ -1232,7 +1232,7 @@ Rulings in force (detail in the body where it states current behaviour):
   result reports and became briefs (`BriefType`, `BRIEF_TYPES`, `brief_type`, `TOOL_BRIEF`;
   `BriefReport.type`/`blocks` from its id); `ReportWorkspace.brief_ids`; `_edit_brief` creates a
   declared brief; `edit_report_tool_def`/`write_report_tool_def(briefs=, specs=)`; `brief_problems`
-  by type; `LeadCycle.specs`; `lead_turn_problems(cycle, workspace)` (its `viewable` dropped; rework
+  by type; `units.pipeline.Chain.specs`; `lead_turn_problems(cycle, workspace)` (its `viewable` dropped; rework
   needs the probe brief); `reviewer_turn_problems(..., briefs=)` (its `viewable` dropped; the handle
   check is the briefs'); `run_cycle(..., tool_requests=)` (payload `tool_requests` with each version,
   `authoring_possible` from them); `_cycle_instruction(cycle, tool_requests, …)`; the librarian's
@@ -1278,7 +1278,7 @@ Rulings in force (detail in the body where it states current behaviour):
   `check_report_jobs`); `react`: `report_citations`/`citations_resolve`/`citations_evidence`,
   `figure_files`, `figures_in_catalog`, `report_written`, `worker_rules`, `lead_rules`, `brief_handles`,
   `brief_records` (+ `StoreUnreachable`), `depends_on_links`, `depends_on_tools`, `bound_name`,
-  `dependency_states` (ruling 6), `ReportWorkspace.report_class`, `LeadCycle.records`; `_edit_brief`
+  `dependency_states` (ruling 6), `ReportWorkspace.report_class`, `units.pipeline.Chain.records`; `_edit_brief`
   and `_brief_unready` run the brief's class jobs; `reviewer_tools`: `reviewer_rules`,
   `reviewer_render`; `librarian_tools`: `librarian_rules`, `librarian_support`,
   `LibrarianToolProvider.citations` (replacing `_binding_problems`); `roles`: verdict jobs, ruling 2,
@@ -1357,3 +1357,4 @@ Rulings in force (detail in the body where it states current behaviour):
   (one decision for the page and the job).
 - 2026-11-28 — Phase 3 step 6 row K1: `react.depends_on_tools` checks a link's `depends_on` tools against `turn.pipeline_target` (none: nothing to check) in place of the process-wide target; the lead's cycle sets it from its seat's grant (`roles._pipeline_target`), and `_ChainDriver._build_session` passes the same toolkit as `build_authoring_session(target=…)`. The pre-submission brief check (`_brief_unready`) passes the session's target; a turn naming `depends_on` tools with no target raises (a wiring fault, never passed as checked); `drive_authoring` passes its grant too (review K1 F1–F3).
 - 2026-11-28 — Phase 3 step 6 row K4: the chain moved to the unit's coding pipeline (`units.pipeline`: `Chain`, `Group`, `Pipeline`); `roles._ChainDriver`, `_authoring_result`, `_chain_decision`, `_compact_coding_span`, `_unanswered_call_ids`, `INTERRUPTED_LINK`, `recorded_chain`, `_pipeline_target` are re-exports; `LeadCycle` holds only `rounds_left`; `run_cycle` begins the pipeline's chain and passes its tools as extra tools (`read_only_source(pipeline=, extra_tools=)`); `ReadOnlyToolProvider` lost its pipeline branches (`_authoring_declared`, `_no_session_text`), keeps `authoring_session` for `drive_authoring` (its tools from `units.pipeline.session_tools`) and gained `pipeline`; `react.CODING_PIPELINE_NAMES` orders the pipeline's tools before other extras; `execute_author_chain`/`execute_submit`/`execute_respond_to_review` take the holder's chain; `lead_rules` no longer holds the open-session clause (the pipeline's exit rule, `Unit.validate`); `_cycle_instruction(authoring: bool, …)`; `load_prompt(..., pipeline=)` reads `coding_pipeline.md` after a granted unit's role file; `compaction.turn_chain`, `chain_block`, `_link_start`, `seat_links` and `loop_hooks.Segments` read the holder's pipeline.
+- 2026-11-28 — Row K4 review fixes: `AnalystLeadAgent._cycle_source(workspace=, cycle=, authoring=, outcome=, messages=, **links) -> (provider, chain)`, the one assembly of a cycle turn's source and chain (`run_cycle` and the tests' `holder_source` call it); `coding_pipeline.md` opens with the chain's mechanics (the four paragraphs), then the sections; `drive_authoring`'s system prompt is the lead's prompt, so its text is the same and its order moved (the benchmark test reads it with `pipeline=True`).
