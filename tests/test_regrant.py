@@ -363,11 +363,22 @@ def test_an_accepted_regrant_waits_for_the_childs_turn_start(tmp_path, monkeypat
 
     spawner, seat = _registry(tmp_path, monkeypatch, Grant(spawn=("analyst_worker", "librarian_io")),
                               child_grant=Grant(spawn=("librarian_io",)))
+    from auto_research.sandbox.workspace import ledger_dir, run_dir
+
+    def files() -> dict:
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file()}
+
     before = spawner.run.instances["reviewer/c1"]
+    on_disk = files()
     outcome = asyncio.run(spawner.regrant("reviewer", "reviewer/c1", {}))
     unit = spawner.children["reviewer/c1"].unit
     assert not outcome.is_error and spawner.run.instances["reviewer/c1"] is before and unit.withdrawn == {}
     assert unit._regrant_seat.definition.grant == Grant()
+    # A regrant writes what a spawn writes: the seat file's versions under the run folder and the run's
+    # seat record beside the ledger, nothing else (main's approval of the oracle's _NON_WRITERS entry).
+    written = [p for p, stamp in files().items() if on_disk.get(p) != stamp]
+    allowed = (run_dir("rg").resolve(), ledger_dir("rg").resolve())
+    assert written and all(any(p.resolve().is_relative_to(root) for root in allowed) for p in written), written
 
 
 def test_an_interrupted_regrant_is_answered_with_what_was_done():

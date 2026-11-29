@@ -422,7 +422,7 @@ def test_a_resumed_turn_that_rewrites_the_filed_report_shows_the_rewrite(tmp_pat
 
 #: Per role, the declared tools that are no harness navigation tool: the report and channel
 #: tools, and what produces evidence or mints nothing (the librarian's search tools).
-_NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply", "spawn", "ask",
+_NOT_HARNESS = {"write_report", "edit_report", "turn_end", "message", "view_receipt", "wait_for_reply", "spawn", "regrant", "ask",
                 "list_peers", "read_paper", "search_literature"}
 _NOT_HARNESS_BY_ROLE = {"librarian": {"text_search"}}
 
