@@ -3878,6 +3878,7 @@
     "data": {
      "brief_id": "spec1",
      "figure_count": 0,
+     "group": "analyst_lead/c1_0",
      "history": {
       "documents": [],
       "figures": [],
@@ -3915,6 +3916,7 @@
     "data": {
      "args": "{\"content\": \"# approved\\ntrue\\n# issues\\n# checks_adequate\\ntrue\\n# rationale\\nThe change does what the brief asks.\\n# commit_summary\\nAdd band_totals\\n\"}",
      "brief_id": "spec1",
+     "group": "analyst_lead/c1_0",
      "iteration": 2,
      "link": 1,
      "model": "fake",
@@ -3930,6 +3932,7 @@
     "data": {
      "brief_id": "spec1",
      "figure_count": 0,
+     "group": "analyst_lead/c1_0",
      "history": {
       "documents": [],
       "figures": [],
@@ -3953,6 +3956,7 @@
     "data": {
      "args": "{\"summary\": \"approved\"}",
      "brief_id": "spec1",
+     "group": "analyst_lead/c1_0",
      "iteration": 2,
      "link": 1,
      "model": "fake",
@@ -3968,6 +3972,7 @@
     "data": {
      "brief_id": "spec1",
      "figure_count": 0,
+     "group": "analyst_lead/c1_0",
      "history": {
       "documents": [],
       "figures": [],
@@ -3991,6 +3996,7 @@
     "data": {
      "brief_id": "spec1",
      "figure_count": 0,
+     "group": "analyst_lead/c1_0",
      "history": {
       "documents": [],
       "figures": [],
