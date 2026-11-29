@@ -157,3 +157,7 @@ class MergeFlowResult(MessageModel):
     gate_report: GateReport | None = None
     review: ToolReviewVerdict | None = None
     reason: str = ""
+    #: A machine-readable cause beside ``reason`` for a failure outside the coder's work:
+    #: ``start_failed`` (the coding program did not start; an infrastructure fault, costing no
+    #: submission), else ``None``.
+    cause: Literal["start_failed"] | None = None

@@ -31,6 +31,7 @@ from auto_research.sandbox.coder.backend import (
     PipelineLaunch,
     PipelineProbe,
     PipelineServices,
+    PipelineStartFailed,
     run_version,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -368,8 +369,13 @@ class ClaudeSdkBackend(CodingPipeline):
         factory = launch.client_factory or _default_sdk_client_factory
         return cls(factory(options), monitor=launch.monitor, coder_model=launch.member.model)
 
-    async def start(self) -> None:
-        await self._client.connect()
+    async def start(self, brief: str) -> str:
+        """The CLI brought up by the client's ``connect``, then the first turn on ``brief``."""
+        try:
+            await self._client.connect()
+        except Exception as exc:  # noqa: BLE001 — the program never came up: the host's fault class
+            raise PipelineStartFailed(f"the Claude Code CLI did not start: {type(exc).__name__}: {exc}") from exc
+        return await self.send(brief)
 
     async def send(self, message: str) -> str:
         self._in_turn = True

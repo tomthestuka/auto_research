@@ -580,9 +580,10 @@ def test_a_short_new_brief_after_the_stop_is_told_the_chain_stopped(tmp_path, mo
     assert outcome.author_budget == 1
 
 
-def test_an_unconnected_session_that_will_not_close_is_handed_to_the_teardown(tmp_path, monkeypatch):
-    """Link 2's coder fails to connect and its close fails too (the disconnect raises): the
-    session goes to the run's unclosed sessions, so the run's teardown retries it (C2d)."""
+def test_a_link_whose_program_did_not_start_and_will_not_close_is_handed_to_the_teardown(tmp_path, monkeypatch):
+    """Link 2's coding program does not start and its close fails too (the disconnect raises): the
+    link closes as start_failed and its session goes to the run's unclosed sessions, so the run's
+    teardown retries it (C2d)."""
     from auto_research.run_control import RunControl
 
     real = _Coder.connect
@@ -595,20 +596,25 @@ def test_an_unconnected_session_that_will_not_close_is_handed_to_the_teardown(tm
     monkeypatch.setattr(_Coder, "connect", connect)
     control = RunControl()
     outcome, model, built, queries, reviews, repo, store = _cycle(
-        tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], *FINISH],
+        tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
         verdicts=[True, True], broken_disconnect=("tool_1",), run_control=control,
     )
     assert control.unclosed_sessions == [built[1][1]]
     assert [r.status for r in outcome.authored] == ["committed", "failed", "committed"]
-    assert model.workspaces[0].briefs["spec2"].bound is False, "the unopened link's brief is free"
+    assert [r.cause for r in outcome.authored] == [None, "start_failed", None]
+    assert model.workspaces[0].briefs["spec2"].bound is False, "the closed link's brief is free"
     spec2 = model.workspaces[0].briefs["spec2"]
     assert spec2.locked_by == "link_end" and store.text(spec2.receipt) == spec2.document(), (
-        "an attempt that never opened locks its brief as given (C3 ruling)")
+        "a link whose program never started locks its brief as given (C3 ruling)")
 
 
-def test_a_session_whose_connect_raises_is_closed_and_named(tmp_path, monkeypatch):
-    """Link 2's coder fails to connect: that session is closed (its coder disconnected), and the
-    result that closed link 1 names the link and the error; the chain goes on (C2c, C2d)."""
+def test_a_link_whose_program_does_not_start_closes_as_start_failed_and_the_chain_goes_on(tmp_path, monkeypatch):
+    """Link 2's coding program does not start (the program takes its task at launch, so the link
+    opens first): the holder's next submit says the program failed to start, an infrastructure
+    fault, and closes the link as start_failed with no submission used; its session is closed, the
+    link record and the ledger carry the cause, and the chain goes on (C2c, C2d)."""
+    from auto_research.monitor import RunMonitor
+
     real = _Coder.connect
 
     async def connect(self):
@@ -617,19 +623,30 @@ def test_a_session_whose_connect_raises_is_closed_and_named(tmp_path, monkeypatc
         return await real(self)
 
     monkeypatch.setattr(_Coder, "connect", connect)
+    monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl")
     outcome, model, built, queries, reviews, repo, store = _cycle(
-        tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], *FINISH],
-        verdicts=[True, True],
+        tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
+        verdicts=[True, True], monitor=monitor,
     )
     assert [spec.proposed_tool_name for spec, _ in built] == ["tool_0", "tool_1", "tool_2"]
-    assert "tool_1" in model.disconnects, "the unconnected session was closed"
-    _, answered = model.seen[2]          # the call after link 1's commit
+    assert "tool_1" in model.disconnects, "the session whose program did not start was closed"
+    _, opened = model.seen[2]            # the call after link 1's commit: link 2 opened
+    assert any("Coding session 2 of 3 is open on 'tool_1'" in t for t in opened)
+    _, answered = model.seen[3]          # the submit on link 2
     assert any(
-        "Coding session 2 of 3 on 'tool_1' could not be opened (RuntimeError: the author process "
-        "did not start); it is recorded as a failed link and used one author credit.\n\n"
-        "Coding session 3 of 3 is open on 'tool_2'" in t for t in answered
-    )
+        "The coding program for tool_1 failed to start (the Claude Code CLI did not start: "
+        "RuntimeError: the author process did not start). This is an infrastructure fault, outside "
+        "the coder's work and yours: the link is closed as start_failed and used no review submission."
+        in t and "Coding session 3 of 3 is open on 'tool_2'" in t for t in answered
+    ), answered
+    assert not any("The coder session FAILED" in t for t in answered)
     assert [r.status for r in outcome.authored] == ["committed", "failed", "committed"]
+    assert outcome.authored[1].cause == "start_failed"
+    assert built[1][1].submits_used == 0, "a link whose program never started used no submission"
+    rows = [json.loads(line) for line in monitor.jsonl_path.read_text().splitlines()]
+    (record,) = [r for r in rows if r["event"] == "analyst.tool.link_record" and r["data"]["tool"] == "tool_1"]
+    assert record["data"]["cause"] == "start_failed" and record["data"]["submissions_used"] == 0
+    assert [r["data"]["cause"] for r in rows if r["event"] == "coder.start_failed"] == ["start_failed"]
 
 
 def test_a_session_whose_close_raised_waits_for_the_runs_teardown(tmp_path, monkeypatch):

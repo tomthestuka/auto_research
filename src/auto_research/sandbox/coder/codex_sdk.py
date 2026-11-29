@@ -37,6 +37,7 @@ from auto_research.sandbox.coder.backend import (
     PipelineLaunch,
     PipelineProbe,
     PipelineServices,
+    PipelineStartFailed,
     run_version,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -239,18 +240,24 @@ class CodexBackend(CodingPipeline):
 
     # ---------------------------------------------------------------- lifecycle
 
-    async def start(self) -> None:
+    async def start(self, brief: str) -> str:
+        """The escalation endpoint, the app-server and its thread brought up, then the first turn on
+        ``brief``."""
         import asyncio
 
-        if self._escalation is not None:
-            await self._escalation.start()
-            self._escalation_url = self._escalation.url
-            self._escalation_token_env = self._escalation.token_env
-            # The author process reads the bearer token from its own environment, so it has to
-            # be stamped on before the client is built.
-            self._env = {**(self._env or {}), **self._escalation.env()}
-        self._client = await asyncio.to_thread(self._build_client)
-        self._thread_id = await asyncio.to_thread(self._start_thread)
+        try:
+            if self._escalation is not None:
+                await self._escalation.start()
+                self._escalation_url = self._escalation.url
+                self._escalation_token_env = self._escalation.token_env
+                # The author process reads the bearer token from its own environment, so it has to
+                # be stamped on before the client is built.
+                self._env = {**(self._env or {}), **self._escalation.env()}
+            self._client = await asyncio.to_thread(self._build_client)
+            self._thread_id = await asyncio.to_thread(self._start_thread)
+        except Exception as exc:  # noqa: BLE001 — the program never came up: the host's fault class
+            raise PipelineStartFailed(f"the Codex app-server did not start: {type(exc).__name__}: {exc}") from exc
+        return await self.send(brief)
 
     def _build_client(self) -> Any:
         from openai_codex.client import CodexClient, CodexConfig

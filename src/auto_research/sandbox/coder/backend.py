@@ -17,17 +17,22 @@ consumer split):
 
 The endpoints:
 
-* ``build(launch, services)`` — construct an instance over one working tree; nothing starts yet.
-* ``start()`` — bring the program up, ready to take a turn.
-* ``send(message)`` — one turn: send, drain, return the program's text. The host's first ``send``
-  is the seed (brief, structure context, and a restored submission's note when there is one).
+* ``build(launch, services)`` — construct an instance over one working tree and the host services;
+  nothing starts yet. Tree and services stay bound for the instance's life.
+* ``start(brief)`` — bring the program up on its task and run that first turn: ``brief`` is the
+  task (the ToolSpec brief and the structure context), as most coding-agent CLIs take their task at
+  launch; returns the turn's text like ``send``. A program that cannot be brought up raises
+  :class:`PipelineStartFailed` (an infrastructure fault, never the coder's), so the host can tell it
+  from a turn that failed.
+* ``send(message)`` — one later turn: send, drain, return the program's text.
 * ``steer(message)`` — say something inside the turn in flight; ``False`` when none is.
 * ``stop()`` — dispose of everything the instance started (its process, its servers); idempotent,
   and tolerant of an instance that never started. A stop that raised keeps what it could not
   dispose of, so a later ``stop`` retries it.
-* ``reopen()`` — a fresh program on the same tree (ruling 7: reopen from the last submission, whose
-  note the host puts in the next seed). The base's ``stop`` then ``start`` serves every
-  implementation; one with a cheaper path overrides it.
+* ``reopen(brief, restored_note)`` — a fresh program on the same tree, started on the task plus the
+  restored note (ruling 7: reopen from the last submission; the note says what the tree already holds
+  and the feedback it last earned). The base's ``stop`` then ``start`` on the brief followed by the
+  note serves every implementation; one with a cheaper path overrides it.
 * ``probe(member, home)`` — start the program in its jail with no model call, report its name and
   version, stop. The host checks that nothing it started is left running.
 * **events and spend** — not a method but an obligation: while a turn runs, record under the
@@ -117,6 +122,12 @@ class PipelineProbe:
     version: str
 
 
+class PipelineStartFailed(RuntimeError):
+    """``start`` or ``reopen`` could not bring the program up, so its first turn never ran: an
+    infrastructure fault, not the coder's work and not the holder's. Implementations raise it from
+    their bring-up (raised from the cause); a turn that ran and failed returns its marked text instead."""
+
+
 class CodingPipeline(ABC):
     """One coding pipeline over one working tree; see the module docstring for the endpoints.
 
@@ -133,8 +144,10 @@ class CodingPipeline(ABC):
         starts until :meth:`start`."""
 
     @abstractmethod
-    async def start(self) -> None:
-        """Bring the program up, ready to take a turn."""
+    async def start(self, brief: str) -> str:
+        """Bring the program up on ``brief`` (its task) and run that first turn, as :meth:`send`
+        runs one: record its events and spend, return the program's text. Raises
+        :class:`PipelineStartFailed` when the program cannot be brought up."""
 
     @abstractmethod
     async def send(self, message: str) -> str:
@@ -154,10 +167,13 @@ class CodingPipeline(ABC):
         """Dispose of everything this instance started. Called from a ``finally`` and from
         interrupt cleanup, so it tolerates an instance that never started and a second call."""
 
-    async def reopen(self) -> None:
-        """A fresh program on the same tree: :meth:`stop`, then :meth:`start`."""
+    async def reopen(self, brief: str, restored_note: str) -> str:
+        """A fresh program on the same tree, on ``brief`` plus ``restored_note`` (what the tree
+        already holds and the feedback it last earned): :meth:`stop`, then :meth:`start` on the brief
+        followed by the note. Returns the first turn's text; raises :class:`PipelineStartFailed` as
+        :meth:`start` does."""
         await self.stop()
-        await self.start()
+        return await self.start(f"{brief}\n\n{restored_note}")
 
     @classmethod
     @abstractmethod

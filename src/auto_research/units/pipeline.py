@@ -225,6 +225,12 @@ def authoring_result(session: Any, spec: Any) -> MergeFlowResult:
             commit_sha=session.last_commit_sha, gate_report=session.last_gate,
             review=session.last_review, reason="gate-pass and co-lead review-pass",
         )
+    if getattr(session, "start_failed", None) is not None:
+        # The coding program never came up: an infrastructure fault, recorded as its own cause.
+        return MergeFlowResult(
+            tool_spec_id=spec_id, status="failed", branch=session.branch, cause="start_failed",
+            reason=f"the coding program did not start (an infrastructure fault): {session.start_failed}",
+        )
     if session.last_review is not None and not session.last_review.approved:
         reason = f"co-lead review unresolved: {session.last_review.rationale}"
     elif session.last_gate is not None and not session.last_gate.passed:
@@ -756,6 +762,7 @@ class Chain:
             data={"link": tags.get("link", group.number), "group": group.name,
                   "brief_id": tags.get("brief_id"), "tool": spec.proposed_tool_name,
                   "status": result.status, "reason": getattr(result, "reason", None),
+                  "cause": getattr(result, "cause", None),
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
                   "author_credits_left": self.outcome.author_budget,
@@ -991,7 +998,7 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
 
     async def wait(arguments: Mapping[str, Any]) -> ToolOutcome:
         live = session()
-        return unopened() if live is None else await execute_wait_coder(live, arguments)
+        return unopened() if live is None else await execute_wait_coder(live, arguments, chain())
 
     async def committed(run: Any) -> ToolOutcome:
         live = session()

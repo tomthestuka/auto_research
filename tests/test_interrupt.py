@@ -369,8 +369,9 @@ class _WritingBackend:
         self._log = log
         self.writes = 0
 
-    async def start(self) -> None:
+    async def start(self, brief: str) -> str:
         self._log.events.append("connect")
+        return await self.send(brief)  # the program takes its task at launch
 
     async def send(self, message: str) -> str:
         self._log.events.append("drive:start")
