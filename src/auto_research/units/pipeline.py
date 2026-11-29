@@ -830,7 +830,9 @@ class Chain:
             await session.connect()
         except Exception:
             if started is not None:
-                started[0] = False  # its coding program never started: no credit spent (K5)
+                # `connect` raised before the link opened (since the K9 follow-up it only records:
+                # a program that does not start closes its open link as start_failed instead).
+                started[0] = False  # no credit spent (K5)
             # Built but never published, so nothing else would close it (C2d): its coder and any
             # restored submission in the tree go with it, then the refusal is the caller's.
             if brief is not None:

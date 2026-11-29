@@ -704,11 +704,14 @@ Role wrappers:
     opens only on a clean tree), so a commit that call landed keeps its receipt; the session
     moves from `run_control.authoring_sessions` to `run_control.unclosed_sessions`, which the run's
     teardown closes again (C2c). A next link that cannot be opened is named in the same result,
-    with why and whether it used an author credit (C2c; a start that raised used none, row K5); a dirty-tree refusal
+    with why and whether it used an author credit (C2c; a `connect()` that raised used none, row K5); a dirty-tree refusal
     (`ToolkitBranchUnclean`) is one fixed sentence ("the toolkit tree still holds uncommitted
     changes", the refusal's own text stays in the ledger) and stops the chain: `_ChainDriver.blocked`
     answers every later advance, a new brief included, with no link opened and no credit spent
-    (C2d). A session whose `connect()` raises in `_open` is closed before the refusal is handled;
+    (C2d). Since the K9 follow-up `connect()` only records the session's start (the coding program
+    starts on the background seed turn, `CodingPipeline.start(brief)`), so a program that does not
+    start opens its link and closes it as `start_failed` at the holder's next wait or submit (above);
+    a session whose `connect()` still raises in `_open` is closed before the refusal is handled;
     if that close fails, or a cancel (a /stop) lands during `connect()`, the session goes to
     `run_control.unclosed_sessions` for the bounded teardown instead (C2d). A reset whose patch could not be saved is
     said as such ("cleared from the toolkit; saving them as a patch failed",
