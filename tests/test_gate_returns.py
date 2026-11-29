@@ -1098,3 +1098,46 @@ def test_a_declared_job_that_selects_no_test_fails(tmp_path, analysis_env):
     report = _gate(repo)
     job = next(c for c in report.layer_b if c.name == "toolkit.support")
     assert not job.passed and "selected no test" in job.detail and not report.passed, job.detail
+
+
+# -- the launch runs each declared job once on the launch commit (step 6 K3 follow-up, ruling C1) ---
+
+
+def _launch_check():
+    """The launch check production registers as ``toolkit_ci_base``, awaited."""
+    from auto_research.preflight import build_default_preflight
+
+    return asyncio.run(dict(build_default_preflight()._checks)["toolkit_ci_base"]())
+
+
+def test_a_declared_job_failing_on_the_launch_commit_refuses_the_launch(tmp_path, analysis_env):
+    """A job of the toolkit's ci.yaml that already fails on the launch commit refuses the launch,
+    naming the toolkit, the job and its failing test, before any coder could be charged for it."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
+        **_ROOT_CHECK, "support/tests/test_base.py": "def test_the_base_is_broken():\n    assert 1 == 2\n"})
+    _bind_repo(repo)
+    with pytest.raises(RuntimeError) as refused:
+        _launch_check()
+    said = str(refused.value)
+    assert "toolkit research_toolkit: its CI job support" in said and "launch commit" in said, said
+    assert "test_the_base_is_broken" in said and "fails on the toolkit's launch commit" in said, said
+    # The job's other test passes on the base, so it is not named.
+    assert "test_every_tool_describes_itself_in_a_sentence" not in said
+
+
+def test_a_declared_job_passing_on_the_launch_commit_lets_the_launch_go_on(tmp_path, analysis_env):
+    """The job runs on the launch commit, never the working tree: the tree holds a tool the job
+    refuses (an uncommitted change), and the launch still goes on."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
+    _bind_repo(repo)
+    assert _launch_check() is None
+
+
+def test_a_declared_job_selecting_no_test_on_the_launch_commit_refuses_the_launch(tmp_path, analysis_env):
+    """A job whose marks select nothing on the launch commit verifies nothing: the launch is refused."""
+    repo = _repo(tmp_path, *_CLEAN_TOOL, base_files={
+        **_ROOT_CHECK, "ci.yaml": "jobs:\n  - name: support\n    tests: [support/tests/]\n    marks: live\n"})
+    _bind_repo(repo)
+    with pytest.raises(RuntimeError, match="selected no test") as refused:
+        _launch_check()
+    assert "message the lead" not in str(refused.value)

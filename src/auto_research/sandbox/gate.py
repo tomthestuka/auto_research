@@ -1488,6 +1488,7 @@ async def _default_test_runner(
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
     runner: Any | None = None, target: ToolkitContract, declared: tuple[CiJob, ...] = (),
+    on_base: bool = False,
 ) -> dict:
     """Run the worktree's tests twice and compare **per-test outcomes** for determinism.
 
@@ -1511,6 +1512,10 @@ async def _default_test_runner(
     :func:`_gate_environment`. Its Python runs the tests, its activation sourced inside the jail
     (:func:`envs.in_environment`, never in this process: it is coder-written and not yet reviewed),
     its prefix and activation copy bound read-only.
+
+    ``on_base``: the tree is the toolkit's launch commit, run for the launch check
+    :func:`check_toolkit_ci_base` (no change, no ``test_paths``): the declared jobs' failures are worded
+    for the person who keeps the toolkit.
     """
     import os
 
@@ -1680,6 +1685,7 @@ async def _default_test_runner(
                 they happen to call. ``what`` names the tests, ``one`` a test of them, in a failure's detail.
                 ``selects``: a run that selects no test (pytest exit 5) fails the check (a declared job
                 that runs nothing verifies nothing); otherwise it passes (a package with no fast test)."""
+                against = "on the toolkit's launch commit" if on_base else "with this change"
                 failing: dict[str, str] = {}  # test id -> what it returned
                 unfinished: list[tuple[str, str]] = []  # (what happened, pytest output)
                 data_skipped: list[str] = []  # a data test the gate skipped fails the change too
@@ -1699,8 +1705,9 @@ async def _default_test_runner(
                                            "ran no further", ""))
                     elif rc3 == 5 and selects:
                         unfinished.append((f"the {what} in {label} selected no test (marks {marks!r}); the "
-                                           f"toolkit's {CI_FILE} names what the job runs, outside this change: "
-                                           "message the lead with this check", ""))
+                                           f"toolkit's {CI_FILE} names what the job runs"
+                                           + ("" if on_base else ", outside this change: message the lead with "
+                                              "this check"), ""))
                     elif rc3 not in (0, 5) and not broken:  # 5: no selected test there
                         unfinished.append((f"the {what} in {label} did not finish within {timeout_s}s"
                                            if rc3 == 124 else
@@ -1715,11 +1722,11 @@ async def _default_test_runner(
                 names = sorted(failing)
                 shown = names[:_REGRESSION_SHOWN]
                 share = _layer_b_output_cap() // max(1, len(shown) + sum(1 for _what, out in unfinished if out))
-                parts = [f"{one} that fails with this change: {t}\n{_bounded_text(failing[t], share)}"
+                parts = [f"{one} that fails {against}: {t}\n{_bounded_text(failing[t], share)}"
                          for t in shown]
                 rest = names[len(shown):]
                 if rest:
-                    parts.append(f"and {len(rest)} more {what} that fail with this change: "
+                    parts.append(f"and {len(rest)} more {what} that fail {against}: "
                                  + ", ".join(rest[:20]) + (f" and {len(rest) - 20} more" if len(rest) > 20 else ""))
                 parts += [line + (":\n" + _bounded_text(out, share) if out else ".") for line, out in unfinished]
                 if data_skipped:
@@ -1739,7 +1746,9 @@ async def _default_test_runner(
                 once(job.report_name, [(", ".join(job.tests), list(job.tests))], job.marks,
                      what=f"tests of the toolkit's CI job {job.name}",
                      one=f"a test of the toolkit's CI job {job.name}", ignored=[], selects=True,
-                     closing=f"Make the change keep the toolkit's CI job {job.name} passing (its {CI_FILE}).")
+                     closing=(f"Make the job pass on the toolkit's branch (its tests or its {CI_FILE}), commit, "
+                              "and launch again." if on_base else
+                              f"Make the change keep the toolkit's CI job {job.name} passing (its {CI_FILE})."))
     except _Stopped as stop:
         # A run that cannot be judged (its store, the brief's data) ends Layer B with that one
         # check: no partial verdict beside it (ruling B: an infrastructure fault is the only failure).
@@ -2361,6 +2370,65 @@ def ci_run_limit_s(worktree: Path) -> int:
 
     return (int(inspect.signature(build).parameters["timeout_s"].default)
             + 3 * _gate_test_timeout(Path(worktree), {}))
+
+
+async def check_toolkit_ci_base() -> None:
+    """Launch-time preflight ``toolkit_ci_base`` (no LLM; step 6 K3 follow-up, ruling C1): each job a
+    declared toolkit's ``ci.yaml`` declares runs once on the toolkit's launch commit (its ``HEAD``),
+    through the runner the CI pipeline runs a declared job with (:func:`_default_test_runner`: jailed, no
+    network, the job's environment built from that commit's definition by :func:`_gate_environment`). A
+    job that fails there, selects no test, or whose environment does not build refuses the launch,
+    naming the toolkit, the job and its failing tests, so no coder is charged for a broken base. A
+    declaration that did not read is ``toolkit_ci``'s to refuse."""
+    from auto_research import toolkit_contract
+
+    problems: list[str] = []
+    for contract in toolkits():
+        ci = (toolkit_contract.bound_ci() or {}).get(contract.name) or toolkit_contract.read_ci(contract)
+        if ci.problem or not ci.jobs:
+            continue
+        commit = _git(contract.root, "rev-parse", "HEAD").strip()
+        for check in await _declared_jobs_on_base(contract, ci.jobs):
+            if not check.passed:
+                problems.append(f"toolkit {contract.name}: its CI job {check.name.removeprefix(CI_JOB_PREFIX)} "
+                                f"({contract.root / CI_FILE}) does not pass on the launch commit {commit[:12]}:\n"
+                                f"{check.detail}")
+    if problems:
+        raise RuntimeError("\n\n".join(problems))
+
+
+async def _declared_jobs_on_base(contract: ToolkitContract, jobs: tuple[CiJob, ...]) -> list[CheckResult]:
+    """One check per job of ``jobs`` (``toolkit.<name>``), each run once on an export of ``contract``'s
+    ``HEAD`` (:func:`_export_judged` with nothing judged), the live checkout hidden from the jail, the
+    jobs grouped by environment as the CI pipeline groups them (:func:`_run_layer_b`)."""
+    export_root = Path(tempfile.mkdtemp(prefix="ci-base-export-"))
+    try:
+        export = export_root / contract.root.name
+        _export_judged(contract.root, {}, export, base="HEAD")
+        groups: dict[str, list[CiJob]] = {}
+        for job in jobs:
+            groups.setdefault(str(job.env), []).append(job)
+        checks: dict[str, CheckResult] = {}
+        for env_id, group in groups.items():
+            environment, error = await _gate_environment(export, env_id)
+            if environment is None:
+                checks.update({job.report_name: CheckResult(
+                    name=job.report_name, layer="B", passed=False,
+                    detail=f"envs/{env_id}, which the job runs in, did not build: {error}") for job in group})
+                continue
+            outcome = await _default_test_runner(
+                export, [], timeout_s=_gate_test_timeout(export, {}, contract), masked=contract.root,
+                environment=environment, target=contract, declared=tuple(group), on_base=True)
+            results = outcome.get("results", [])
+            checks.update({c.name: c for c in results if c.name.startswith(CI_JOB_PREFIX)})
+            # A run stopped before the jobs (its store did not start) fails each with that reason.
+            stopped = "; ".join(c.detail for c in results if not c.passed and not c.name.startswith(CI_JOB_PREFIX))
+            for job in group:
+                checks.setdefault(job.report_name, CheckResult(
+                    name=job.report_name, layer="B", passed=False, detail=stopped or "the job reported no outcome"))
+        return [checks[job.report_name] for job in jobs]
+    finally:
+        shutil.rmtree(export_root, ignore_errors=True)
 
 
 async def _run_layer_b(
