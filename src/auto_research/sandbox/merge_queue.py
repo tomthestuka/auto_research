@@ -49,7 +49,8 @@ _LINK_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 class LandingReturned(RuntimeError):
     """The landing gave the change back to its session: ``reason`` ``conflict`` (the change does not
-    apply onto the moved base), ``ci`` (the CI pipeline fails at the moved base), ``review`` (the
+    apply onto the moved base), ``ci`` (the CI pipeline fails at the moved base), ``infrastructure``
+    (the CI pipeline could not judge it there, a cause outside the change), ``review`` (the
     co-lead rejects the changed patch, or could not review it) or ``root`` (the root checkout is not
     clean on the authoring branch). Nothing landed; the session refunds the submission and, with
     ``coder_text``, hands the coder its next turn. The message is what the holder reads."""
@@ -216,30 +217,51 @@ async def toolkit_lock(toolkit: str, *, poll_s: float = LOCK_POLL_S) -> AsyncIte
 # ── re-applying a change onto a moved base ───────────────────────────────────────────────────
 
 
-def rebase_change(worktree: Path, base: str, head: str) -> list[str]:
-    """Move the session's tree from ``base`` to ``head`` carrying its change: the change saved as a
-    patch, the tree (and its branch) reset to ``head``, the patch applied with ``--3way``, the result
-    left unstaged. Returns the paths that conflict (their conflict marked in the files), ``[]`` when
-    the change applied cleanly."""
+class Rebased(NamedTuple):
+    """What :func:`rebase_change` did: the paths holding conflict markers, the hunks git could not
+    apply at all (each left as ``<path>.rej`` beside its file, or the path when it has none), and the
+    saved patch of the whole change (``None`` when there was no change)."""
+
+    conflicts: list[str]
+    rejected: list[str]
+    patch: Path | None
+
+    @property
+    def clean(self) -> bool:
+        return not self.conflicts and not self.rejected
+
+
+def rebase_change(worktree: Path, base: str, head: str, *, save_to: Path) -> Rebased:
+    """Move the session's tree from ``base`` to ``head`` carrying its change: the change saved first as
+    a patch at ``save_to`` (outside the tree), the tree (and its branch) reset to ``head``, the patch
+    applied with ``--3way``, the result left unstaged. A file whose change conflicts holds the conflict
+    marked. A patch git refuses whole (a file the new base deleted or that the change deletes and the
+    base changed, a binary both changed) is applied again with ``--reject``: every hunk that applies
+    lands, each refused one is kept as ``<path>.rej``; the saved patch keeps the whole change either
+    way."""
     diff = change_patch(worktree, base)
+    patch: Path | None = None
+    if diff.strip():
+        save_to.parent.mkdir(parents=True, exist_ok=True)
+        save_to.write_bytes(diff)
+        patch = save_to
     _git(worktree, "reset", "-q", "--hard", head)
     _git(worktree, "clean", "-ffdq")
-    if not diff.strip():
-        return []
-    with tempfile.NamedTemporaryFile(suffix=".patch", delete=False) as handle:
-        handle.write(diff)
-        patch = handle.name
-    try:
-        applied = _git(worktree, "apply", "--3way", "--whitespace=nowarn", patch, check=False)
-    finally:
-        os.unlink(patch)
+    if patch is None:
+        return Rebased([], [], None)
+    applied = _git(worktree, "apply", "--3way", "--whitespace=nowarn", str(patch), check=False)
     conflicted = [p for p in _text(worktree, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
     _git(worktree, "reset", "-q")  # unstaged: the gate reads the work tree, the coder cannot stage
-    if applied.returncode != 0 and not conflicted:
-        # Refused whole (no 3-way possible for some file): every file the patch names conflicts.
-        message = applied.stderr.decode(errors="replace")
-        conflicted = sorted(set(re.findall(r"error: (?:patch failed: )?([^:\s]+)", message))) or ["<the change>"]
-    return conflicted
+    if applied.returncode == 0 or conflicted:
+        return Rebased(conflicted, [], patch)
+    # Refused whole (git apply is atomic: nothing landed). Hunk by hunk instead, the refused kept.
+    _git(worktree, "reset", "-q", "--hard", head)
+    _git(worktree, "clean", "-ffdq")
+    again = _git(worktree, "apply", "--reject", "--whitespace=nowarn", str(patch), check=False)
+    message = again.stderr.decode(errors="replace") + applied.stderr.decode(errors="replace")
+    named = set(re.findall(r"error: (?:patch failed: )?([^:\s]+)(?::\d+)?: ", message))
+    rejected = sorted({str(p.relative_to(worktree)) for p in Path(worktree).rglob("*.rej")} | named)
+    return Rebased([], rejected or ["<the change>"], patch)
 
 
 # ── the root checkout ────────────────────────────────────────────────────────────────────────
@@ -314,26 +336,46 @@ async def land(session: Any, message: str) -> str:
         head = await asyncio.to_thread(branch_tip, root, branch)
         base = session._base_ref
         if head != base:
-            conflicts = await asyncio.to_thread(rebase_change, session.worktree, base, head)
+            saved = Path(session._link_dir) / f"landing_{head[:10]}.patch"
+            moved = await asyncio.to_thread(rebase_change, session.worktree, base, head, save_to=saved)
             session.moved_to(head)
             await emit(monitor, "pipeline.land.rebased", level=4,
                        summary=f"{session.link}: {target.name} moved {base[:10]} → {head[:10]}"
-                               + (f"; {len(conflicts)} file(s) conflict" if conflicts else "; re-applied cleanly"),
-                       data={**tags, "from": base, "to": head, "conflicts": conflicts})
-            if conflicts:
+                               + ("; re-applied cleanly" if moved.clean else
+                                  f"; {len(moved.conflicts) + len(moved.rejected)} file(s) to resolve"),
+                       data={**tags, "from": base, "to": head, "conflicts": moved.conflicts,
+                             "rejected": moved.rejected, "patch": str(moved.patch) if moved.patch else None})
+            if not moved.clean:
+                files = [*moved.conflicts, *moved.rejected]
+                parts = []
+                if moved.conflicts:
+                    parts.append(f"these files hold conflict markers: {', '.join(moved.conflicts[:20])}")
+                if moved.rejected:
+                    parts.append("these parts of your change could not be applied and are kept as "
+                                 "rejected hunks (a .rej file beside its file, where git could write one): "
+                                 f"{', '.join(moved.rejected[:20])}")
                 raise LandingReturned(
                     f"the authoring branch of {target.name} moved to {head[:10]} while this change waited to "
-                    f"land, and the change conflicts with it in {', '.join(conflicts[:10])}. The working "
-                    f"tree now sits on {head[:10]} with each conflict marked, and the coder has its next "
-                    "turn to resolve them. This submission is not counted; submit again once the coder is done",
-                    reason="conflict", files=tuple(conflicts),
+                    f"land, and the change does not apply onto it cleanly ({', '.join(files[:10])}). The "
+                    f"working tree now sits on {head[:10]}, the whole change saved at {moved.patch}, and "
+                    "the coder has its next turn to bring it onto the new base. This submission is not "
+                    "counted; submit again once the coder is done",
+                    reason="conflict", files=tuple(files),
                     coder_text=(
                         f"The authoring branch moved to {head[:10]} while your change waited to land. Your "
-                        "working tree now sits on that commit with your change re-applied; these files hold "
-                        f"conflict markers: {', '.join(conflicts[:20])}. Resolve each conflict so both the "
-                        "new base's code and your tool work, re-run pytest until green, then stop."),
+                        "working tree now sits on that commit with your change re-applied where it applied; "
+                        + "; ".join(parts) + ". Your whole change, as you submitted it, is saved at "
+                        f"{moved.patch}. Bring every part of it onto the new base so both the new base's code "
+                        "and your tool work, delete any .rej file once its hunk is applied, re-run pytest "
+                        "until green, then stop."),
                 )
             gate = await session.run_gate_step()
+            if not gate.passed and gate.infrastructure:
+                raise LandingReturned(
+                    f"the authoring branch of {target.name} moved to {head[:10]}; the change re-applied "
+                    "cleanly, and the CI pipeline could not judge it there for a cause outside the change "
+                    f"({gate.reason or 'its infrastructure'}). Nothing landed and this submission is not "
+                    "counted; submit again", reason="infrastructure")
             if not gate.passed:
                 from auto_research.sandbox.merge_flow import _gate_feedback_message
 
@@ -341,8 +383,7 @@ async def land(session: Any, message: str) -> str:
                     f"the authoring branch of {target.name} moved to {head[:10]}; the change re-applied "
                     f"cleanly but the CI pipeline fails on the new base ({gate.reason or 'see the coder'}). "
                     "The coder has its next turn to fix it. This submission is not counted; submit again "
-                    "once the coder is done", reason="ci",
-                    coder_text=(None if gate.infrastructure else _gate_feedback_message(gate)) or "",
+                    "once the coder is done", reason="ci", coder_text=_gate_feedback_message(gate),
                 )
             changed = await asyncio.to_thread(session.current_patch_id)
             if changed != session.reviewed_patch_id:
@@ -351,6 +392,7 @@ async def land(session: Any, message: str) -> str:
                 except Exception as exc:  # noqa: BLE001 — an account-wide failure is raised as it is
                     if getattr(exc, "account_wide", False):
                         raise
+                    session.last_review = None  # the approval was of the change at the old base
                     raise LandingReturned(
                         f"the change re-applied onto {head[:10]} differs from the one the co-lead approved, "
                         f"and the co-lead could not review it again ({type(exc).__name__}: "

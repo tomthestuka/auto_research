@@ -2313,8 +2313,9 @@ class AuthoringSession:
         # As at the gate's entry: owner access, no FIFO/socket/device or nested repository before
         # git walks the tree (a rebuttal review had run on an unswept tree, B3c-1 review 23).
         await asyncio.to_thread(_restore_owner_access, self.worktree)
+        # Read before the co-lead sees the tree, bound only once its verdict is in: a review that
+        # raises leaves no earlier verdict bound to this tree.
         binding = await asyncio.to_thread(bind_review, self.worktree, self._base_ref, self.target)
-        self._reviewed_manifest, self.reviewed_patch_id = binding.manifest, binding.patch_id
         await self._brief_read("co-lead")
         if self.brief is not None:
             self.reviewed_spec_sha = self.brief.sha256
@@ -2328,6 +2329,7 @@ class AuthoringSession:
             )
         else:
             review = await self._run_review(self.worktree, self.tool_spec, gate, **self._dependency_kwargs())
+        self._reviewed_manifest, self.reviewed_patch_id = binding.manifest, binding.patch_id
         self.reviewed_by = getattr(self._run_review, "reviewer", None)
         await _emit(
             self._monitor, "review.result", level=4,

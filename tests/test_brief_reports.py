@@ -373,13 +373,14 @@ def test_a_rebuttal_with_an_unready_brief_spends_no_debate_turn(tmp_path, monkey
 
 
 def test_a_dirty_tree_strands_the_rest_of_the_queue(tmp_path, monkeypatch):
-    """Review of C3c: link 1's reset fails, so link 2 is refused and the chain stops; spec3, still
-    queued and naming a handle no receipt carries, is stranded at once: turn_end accepts the turn
-    and locks it as never attempted, and an edit says so."""
-    from tests.test_chain_advance import THREE_LINKS, _failing_git
+    """Review of C3c: the root checkout is dirty when link 2 would open (row K2: only a human's edit
+    dirties it), so link 2 is refused and the chain stops; spec3, still queued and naming a handle
+    no receipt carries, is stranded at once: turn_end accepts the turn and locks it as never
+    attempted, and an edit says so."""
+    from tests.test_chain_advance import THREE_LINKS, _dirty_root_during_link_one
 
     ghost = "{{analyst_worker_0:r99}}"
-    _failing_git(monkeypatch, "reset", "--hard")
+    _dirty_root_during_link_one(monkeypatch, tmp_path)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch,
         [[THREE_LINKS], [SUBMIT], [SUBMIT], [_edit("spec3", ENDING, f"{ENDING} See {ghost}.")],

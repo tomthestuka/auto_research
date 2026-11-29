@@ -404,6 +404,8 @@ def _live_session(log: _Recorder):
     session._init_channel()
     session._toolkit_root = None
     session._worktree_base = None
+    session.worktree = None  # the session's own tree (row K2); the reset is recorded, never run
+    session._link_dir = None
     session._base_ref = "abc1234"
     session.tool_spec = SimpleNamespace(proposed_tool_name="ixpe_pcube_bands")
 

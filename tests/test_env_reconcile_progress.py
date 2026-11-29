@@ -145,7 +145,7 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     monkeypatch.setattr(env_build, "StoppableRunner", _SlowConda)
     monkeypatch.setattr("auto_research.sandbox.merge_flow.BUILD_HEARTBEAT_S", 0.05)
     mon = _Ledger()
-    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _monitor=mon,
+    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _toolkit_root=toolkit, _monitor=mon,
                               last_commit_sha="c0ffee", target=pipeline_toolkit())
 
     note = asyncio.run(AuthoringSession._build_environments(session, {"envs/built/env.yaml": "added"}))

@@ -2801,6 +2801,8 @@ async def _commit_and_advance(
     try:
         sha = await session.commit(review.commit_summary.strip() or name)
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        if getattr(exc, "account_wide", False):
+            raise  # a co-lead failure hitting every agent (the landing's re-review) is a run incident
         return ToolOutcome(text=f"Not committed: {exc}. Call submit_for_review to judge the tree as it is now.",
                            is_error=True)
     return ToolOutcome(

@@ -361,7 +361,7 @@ def test_a_kept_build_put_back_at_commit_is_one_restore_and_the_lead_is_told(tmp
 
     monkeypatch.setattr(env_build, "StoppableRunner", _Conda)
     mon = _Ledger()
-    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _monitor=mon, last_commit_sha="c0ffee",
+    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _toolkit_root=toolkit, _monitor=mon, last_commit_sha="c0ffee",
                               target=pipeline_toolkit())
     note = asyncio.run(AuthoringSession._build_environments(session, {"envs/built/env.lock": "modified"}))
     assert [e["event"] for e in mon.events] == ["env.restored"]

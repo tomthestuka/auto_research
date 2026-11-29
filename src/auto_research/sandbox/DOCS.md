@@ -874,9 +874,9 @@ prunes the sessions of runs no longer running (`graph.runtime._prune_dead_sessio
 
 ```python
 async def land(session: AuthoringSession, message: str) -> str          # the landed SHA
-class LandingReturned(RuntimeError): reason ("conflict" | "ci" | "review" | "root"), coder_text, files
+class LandingReturned(RuntimeError): reason ("conflict" | "ci" | "infrastructure" | "review" | "root"), coder_text, files
 @asynccontextmanager async def toolkit_lock(toolkit: str, *, poll_s=LOCK_POLL_S)
-def rebase_change(worktree, base, head) -> list[str]                     # the conflicting paths
+def rebase_change(worktree, base, head, *, save_to: Path) -> Rebased      # conflicts, rejected, patch
 def prune_dead_sessions(root, is_dead: Callable[[str], bool]) -> list[Pruned]
 def landing_trailers(session) -> dict[str, str]
 ```
@@ -888,15 +888,19 @@ def landing_trailers(session) -> dict[str, str]
 - **Landing** (under the lock): the root checkout must be on the authoring branch and clean
   (`root_problem`, else `LandingReturned("root")`); `H` = the branch's tip. `H = B0`: commit and
   fast-forward. `H ≠ B0`: `rebase_change` saves the change (`change_patch`: everything git sees
-  against `B0`, binary, full blob ids), resets the session's tree and branch to `H`, applies the patch
-  with `git apply --3way` and leaves the result unstaged; the session's base becomes `H`
-  (`AuthoringSession.moved_to`, persisted). A conflict raises `LandingReturned("conflict")` naming the
-  files, the conflicts marked in the tree, no CI or review run. Clean: the CI pipeline again
-  (`run_gate_step`; a failure is `LandingReturned("ci")`), then the patch id (`patch_id`, `git
+  against `B0`, binary, full blob ids) as `landing_<H>.patch` in the link folder, resets the session's
+  tree and branch to `H`, applies the patch with `git apply --3way` and leaves the result unstaged; a
+  patch git refuses whole (a file `H` deleted that the change edits, or the reverse) is applied again
+  with `--reject`, every hunk that applies landing and each refused one kept as `<path>.rej`
+  (`Rebased(conflicts, rejected, patch)`). The session's base becomes `H` (`AuthoringSession.moved_to`,
+  persisted). Conflicts or rejected hunks raise `LandingReturned("conflict")` naming the files and the
+  saved patch, no CI or review run. Clean: the CI pipeline again (`run_gate_step`; a failure is
+  `LandingReturned("ci")`, one for a cause outside the change `LandingReturned("infrastructure")`,
+  which starts no coder turn and keeps the review), then the patch id (`patch_id`, `git
   patch-id --stable`) against the reviewed one: equal, the verdict is carried to the new manifest
   (`carry_review`, event `review.carried`); different, the co-lead again (`run_review_step`; a
   rejection or a failed review is `LandingReturned("review")`, an account-wide failure raised as it
-  is). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
+  is; a review that raised also drops the approval of the old change). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
   with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume),
   `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
   `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Events:
@@ -1423,8 +1427,9 @@ def bind_review(worktree: Path, base: str | None, target=None) -> ReviewBinding 
 **The verdict's binding** (row K2, CrossAudit's I7): `AuthoringSession.run_review_step` binds each
 verdict to `bind_review`'s `ReviewBinding`: the changeset manifest (`gate.changeset_manifest`; a real
 repository that cannot be read binds `UNREADABLE_AT_REVIEW`, which no commit matches; `None` for a
-tree that is no repository) and the change's patch id against its base (`merge_queue.patch_id`). The
-commit holds exactly the manifest; a landing onto a moved base keeps the verdict only for the same
+tree that is no repository) and the change's patch id against its base (`merge_queue.patch_id`), read before the co-lead sees the tree and bound
+only once its verdict is in (a review that raises binds nothing). The commit holds exactly the
+manifest; a landing onto a moved base keeps the verdict only for the same
 patch id. Each review records its member on `run_review.reviewer` (`<provider>/<model>`), read into
 the landed commit's `AR-Colead` trailer.
 
@@ -2283,3 +2288,4 @@ says otherwise.
   the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
 - 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).
 - 2026-11-28 — Phase 3 step 6 row K2: a worktree per link and the merge queue; direct-branch mode retired. `build_authoring_session(direct_branch=<authoring branch>, link=)` makes `<worktree_base>/<toolkit>/<link>/tree` on branch `ar/<run>/<link>` off the branch's tip (`merge_queue.open_session_tree`); snapshots, candidate environments, failure patches and the Claude author's artifacts live in the link folder; the base ref is per link beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`, `_read_persisted_base_ref(run, toolkit, link)`); the author's shell imports its tree, never the root. New `merge_queue.py`: `land` (per-toolkit `flock` on `<DATA_DIR>/locks/toolkit-<name>.lock`, `rebase_change` by `git apply --3way` onto a moved tip, the CI pipeline again there, the co-lead again only when the patch id changed, `commit_on_branch` with `landing_trailers`, `pipeline.land.intent` then `fast_forward` (`merge --ff-only`) then `pipeline.land`), `LandingReturned` (a conflict, a failing CI, a rejected changed patch, an unclean root: the submission refunded, the coder handed its next turn), `prune_dead_sessions` (the launch removes sessions of runs no longer running, `graph.runtime._prune_dead_sessions`). `approve_edit(trailers=)`. `review.bind_review` binds a verdict to the changeset manifest and its patch id (`ReviewBinding`); the default hook records its member on `run_review.reviewer`. `jail.coder_policy` binds a linked worktree's git dir and the repository's common dir read-only (`_worktree_git_dirs`). `aclose` removes the session's worktree and branch, landed or not. Tests: `tests/test_merge_queue.py`.
+- 2026-11-28 — Row K2 review fixes (`tmp_review_step6_K2.md` 1-4): a patch `git apply --3way` refuses whole is saved in the link folder and applied again with `--reject` (no part of the change lost; the coder told the refused files and the saved patch; `Rebased`); an account-wide co-lead failure during a landing's re-review is raised by `react._commit_and_advance` as the run incident it is; a verdict is bound only once it is in; a CI pipeline that could not judge the change at the moved base is `LandingReturned("infrastructure")`, no coder turn promised. Residuals (K8: landing CI runs look like submissions, a withdrawn intent after a failed fast-forward, the prune of a committed-but-unlanded branch; K4/K6: two links with one name; others) are in that file.

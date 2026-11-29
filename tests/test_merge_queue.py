@@ -315,7 +315,7 @@ def test_a_conflict_returns_the_session_to_its_coder_spending_no_submission(kit,
         return out, await execute_submit(session)
 
     out, again = asyncio.run(go())
-    assert out.is_error and "Not committed" in out.text and "conflicts with it in" in out.text, out.text
+    assert out.is_error and "Not committed" in out.text and "does not apply onto it cleanly" in out.text, out.text
     assert MANIFEST in out.text and "not counted" in out.text
     # Nothing landed: the submission refunded, the old verdicts dropped, the tree on the new tip.
     assert state == {"submits": 0, "gate": None, "review": None, "base": sha1, "head": sha1, "ci": 1,
@@ -328,6 +328,59 @@ def test_a_conflict_returns_the_session_to_its_coder_spending_no_submission(kit,
     assert "COMMITTED count_text" in again.text, again.text
     assert session.submits_used == 1
     _assert_only_fast_forwards(kit, [sha1, _tip(kit)])
+
+
+def test_a_change_git_refuses_whole_keeps_every_part_and_names_the_saved_patch(kit, tmp_path):
+    """The first session deletes a file the second one edits: ``git apply --3way`` refuses the second
+    change whole. Its other files still land in the tree at the new tip, the refused file is named
+    to the coder, and the whole change is saved in the link folder; nothing lands, nothing counted."""
+    readme = f"{PKG}/README.md"
+    first = open_session(kit, tmp_path, "count_lines")
+    second = open_session(kit, tmp_path, "count_text")
+    write_tool(first.session.worktree, "count_lines", "count_lines", where="top")
+    (first.session.worktree / readme).unlink()
+    write_tool(second.session.worktree, "count_text", "count_words", where="bottom")
+    (second.session.worktree / readme).write_text("# beta_utils\n\nCounts words and text.\n", encoding="utf-8")
+    assert "COMMITTED" in submit(first).text
+    sha1 = _tip(kit)
+    out = submit(second)
+    session = second.session
+    assert out.is_error and "does not apply onto it cleanly" in out.text and readme in out.text, out.text
+    assert _tip(kit) == sha1 and session.submits_used == 0 and session._base_ref == sha1
+    # The parts that applied are in the tree at the new tip; the refused one is named with the patch.
+    assert (session.worktree / PKG / "tests" / "test_count_text.py").is_file()
+    assert f"{KIT}.{PKG}.count_text" in (session.worktree / MANIFEST).read_text(encoding="utf-8")
+    saved = list(session._link_dir.glob("landing_*.patch"))
+    assert len(saved) == 1 and "Counts words and text." in saved[0].read_text(encoding="utf-8")
+    instruction = second.coder.instructions[0]
+    assert readme in instruction and str(saved[0]) in instruction and ".rej" in instruction
+
+
+def test_an_account_wide_failure_of_the_landings_review_stops_the_submission(kit, tmp_path):
+    """The base moved and the patch changed, so the co-lead is asked again; its model call fails for
+    the whole account (an auth refusal): the submit raises it, as a run incident, rather than telling
+    the lead to submit again."""
+    from auto_research.harness.loop import ModelCallFailed
+
+    class Refused(Exception):
+        status_code = 401
+
+    class FailingColead(_Colead):
+        async def review_tool(self, tool_spec, **kwargs):
+            if self.diffs:
+                raise ModelCallFailed(agent="analyst_colead", action="review", cause=Refused("401"),
+                                      provider="openai")
+            return await super().review_tool(tool_spec, **kwargs)
+
+    first = open_session(kit, tmp_path, "count_lines")
+    second = open_session(kit, tmp_path, "count_text", colead=FailingColead())
+    write_tool(first.session.worktree, "count_lines", "count_lines", where="bottom",
+               comment="# The beta toolkit's published tools.\n")
+    write_tool(second.session.worktree, "count_text", "count_words", where="top")
+    assert "COMMITTED" in submit(first).text
+    with pytest.raises(ModelCallFailed) as raised:
+        submit(second)
+    assert raised.value.account_wide
 
 
 def test_a_lock_held_by_a_killed_process_does_not_block_a_landing(kit, tmp_path):
