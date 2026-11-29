@@ -282,7 +282,12 @@ refused; every return starts `[waited X of Y; coder working, Z into its current 
 clock. `wait_for_reply` is free in every seat's loop. `submit_for_review` on a working coder waits
 for it to stop (up to `coder_wait_max_s`) before the gate runs, and hands back a message instead of
 gating. `_ChainDriver._open` wires the lead's `RunControl.steer_event(agent_key)` into each link's
-session.
+session. A link whose coding program did not start (`AuthoringSession.start_failed`, step 6 K9
+follow-up) is closed by the holder's next `wait_for_reply` or `submit_for_review` (`_close_unstarted`,
+`execute_wait_coder(session, arguments, chain=None)`): the result says the coding program failed to
+start, an infrastructure fault outside the coder's work, closes the link as `start_failed` through
+the chain, runs no gate and counts no submission; `_read_coder_news` words the same failure the same
+way.
 
 **The lead's cycle (`LeadCycle`, §9.3; since row K4 `LeadCycle` holds only `rounds_left`, its chain
 fields are the pipeline's `Chain`).** The lead's turn is **one ReAct loop with no stages**,
@@ -1359,3 +1364,4 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-28 — Phase 3 step 6 row K4: the chain moved to the unit's coding pipeline (`units.pipeline`: `Chain`, `Group`, `Pipeline`); `roles._ChainDriver`, `_authoring_result`, `_chain_decision`, `_compact_coding_span`, `_unanswered_call_ids`, `INTERRUPTED_LINK`, `recorded_chain`, `_pipeline_target` are re-exports; `LeadCycle` holds only `rounds_left`; `run_cycle` begins the pipeline's chain and passes its tools as extra tools (`read_only_source(pipeline=, extra_tools=)`); `ReadOnlyToolProvider` lost its pipeline branches (`_authoring_declared`, `_no_session_text`), keeps `authoring_session` for `drive_authoring` (its tools from `units.pipeline.session_tools`) and gained `pipeline`; `react.CODING_PIPELINE_NAMES` orders the pipeline's tools before other extras; `execute_author_chain`/`execute_submit`/`execute_respond_to_review` take the holder's chain; `lead_rules` no longer holds the open-session clause (the pipeline's exit rule, `Unit.validate`); `_cycle_instruction(authoring: bool, …)`; `load_prompt(..., pipeline=)` reads `coding_pipeline.md` after a granted unit's role file; `compaction.turn_chain`, `chain_block`, `_link_start`, `seat_links` and `loop_hooks.Segments` read the holder's pipeline.
 - 2026-11-28 — Row K4 review fixes: `AnalystLeadAgent._cycle_source(workspace=, cycle=, authoring=, outcome=, messages=, **links) -> (provider, chain)`, the one assembly of a cycle turn's source and chain (`run_cycle` and the tests' `holder_source` call it); `coding_pipeline.md` opens with the chain's mechanics (the four paragraphs), then the sections; `drive_authoring`'s system prompt is the lead's prompt, so its text is the same and its order moved (the benchmark test reads it with `pipeline=True`).
 - 2026-11-28 — Phase 3 step 6 row K2: `_commit_and_advance` raises an account-wide failure (`exc.account_wide`, a co-lead model call refused for the whole account during a merge-queue landing's re-review) as the run incident it is, instead of answering "Not committed"; a landing that gives the change back (`merge_queue.LandingReturned`, a `RuntimeError`) still reads "Not committed: …" with its own text.
+- 2026-11-28 — Phase 3 step 6 K9 follow-up: `execute_wait_coder` takes the holder's chain; `_close_unstarted` and `_start_failed_text` close a link whose coding program did not start as `start_failed` at the holder's next wait or submit (no gate, no submission); `_read_coder_news` names that failure as the program failing to start.

@@ -342,8 +342,10 @@ carried by **reference** (`FigureRef`), never embedded
   name if empty).
 - `MergeFlowResult(tool_spec_id: str, status: "committed"|"failed"|"needs_human",
   branch: str | None = None, commit_sha: str | None = None, gate_report: GateReport | None = None,
-  review: ToolReviewVerdict | None = None, reason: str = "")` — return type of
-  `merge_flow.propose_and_pr`. `committed` ⇔ gate-pass ∧ co-lead review-pass.
+  review: ToolReviewVerdict | None = None, reason: str = "", cause: "start_failed" | None = None)`
+  — return type of `merge_flow.propose_and_pr`. `committed` ⇔ gate-pass ∧ co-lead review-pass.
+  `cause` names a failure outside the coder's work beside `reason`: `start_failed`, the coding
+  program did not start (an infrastructure fault costing no submission; step 6 K9 follow-up).
 - `AnalystReport.status: "ok"|"failed"|"needs_human"` (default `"ok"`) — §9.6 terminal
   state; an honest failure is a correct outcome, never a reason to fabricate.
 - `HumanQuery(id, kind: "clarify_science"|"clarify_code"|"blocked"|"report", message: str,
@@ -456,3 +458,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   citation (`AnalystReport.findings`, `AnswerReport.answer`, `ReviewerReport.abstract`,
   `LiteratureFinding.claim`), replacing "every number its own citation".
 - 2026-11-28 — Phase 3 step 6 row K3: `required_jobs(declared)`, `jobs_pass(jobs, declared)` and `GateReport.declared`: our seven jobs, then every job the toolkit declares (`toolkit.<name>`), each required.
+- 2026-11-28 — Phase 3 step 6 K9 follow-up: `MergeFlowResult.cause` (`"start_failed"` or `None`), the machine-readable cause of a link whose coding program did not start.

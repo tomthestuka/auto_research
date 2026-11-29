@@ -1205,7 +1205,10 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `apply_cut`, `close`); `Group(name, number, session, spec, brief=None, mark=0, link_from=0)`
   (`address = "coder"`); `session_tools(session, *, chain, scope, no_session, author_chain)` (also
   `drive_authoring`'s fixed-session tools); `coder_link_for(tools)`; `pipeline_target(unit)`;
-  `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result`,
+  `recorded_chain`, `compact_coding_span`, `unanswered_call_ids`, `authoring_result` (a session whose
+  coding program did not start, `AuthoringSession.start_failed`, yields `failed` with `cause:
+  start_failed`; the link record `analyst.tool.link_record` carries `cause`; `session_tools`' wait
+  passes the chain so that link closes at the holder's next wait),
   `chain_decision` (moved from `agents.roles`, re-exported there under their old names);
   `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`.
 - `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
@@ -1434,3 +1437,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K1: the pipeline target is no longer bound for the run; the lead seat's grant reaches each authoring session through its construction (`agents.roles._pipeline_target`).
 - 2026-11-28 — Phase 3 step 6 row K4: `units/pipeline.py` (`Pipeline`, `Chain`, `Group`): the coding pipeline is the unit's, built by `wire_unit` for a granted definition; the chain (from `roles._ChainDriver` and `LeadCycle`), its tools as extra tools, the `coder` address and the exit rule ("a coding session is still open", now `Unit.validate`'s for every holder) moved there; the open links are a set of groups named `<holder>/<call>`, opened one at a time; `Unit.free_tools`/`granted_tools` read `Unit.pipeline`; a granted unit's prompt reads `coding_pipeline.md` after its own file; the import-boundary test covers the new module.
 - 2026-11-28 — Row K4 review fix: `run_on_seat` rebuilds the prompt when the seat's `coding_pipeline` differs from the template's (a spawned lead, whose seat holds none, reads no pipeline guidance).
+- 2026-11-28 — Phase 3 step 6 K9 follow-up: `authoring_result` returns `cause="start_failed"` for a session whose coding program did not start; `_record_link` records `cause`; `session_tools`' `wait_for_reply` hands `execute_wait_coder` the chain.
