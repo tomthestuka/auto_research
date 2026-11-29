@@ -2911,7 +2911,7 @@ def build_authoring_session(
             if not _is_ancestor(toolkit_root, reopen.base_ref, base_ref):
                 raise RuntimeError(f"the recorded base {reopen.base_ref[:12]} of link {link} is not on "
                                    f"{direct_branch}; the link cannot reopen on it")
-            pass
+            base_ref = reopen.base_ref
         merge_queue.open_session_tree(toolkit_root, worktree, link_branch, base_ref)
         # Persisted beside the ledger (the link folder is the coder's to write), for a resume.
         try:
