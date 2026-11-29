@@ -17,7 +17,7 @@ from auto_research.models.providers import provider_for
 from auto_research.toolkit_contract import pipeline_toolkit
 from auto_research.models.providers._harness_only import HarnessOnlyProvider
 from auto_research.models.types import CHAT_PROVIDERS, RoleModelConfig
-from auto_research.sandbox.coder.backend import CoderBackend
+from auto_research.sandbox.coder.backend import CodingPipeline
 from auto_research.sandbox.coder.claude_sdk import ClaudeSdkBackend
 from auto_research.sandbox.coder.codex_sdk import CodexBackend
 from auto_research.sandbox.coder.escalation_server import EscalationServer
@@ -233,25 +233,25 @@ class _FakeSdkClient:
 
 
 def test_both_backends_satisfy_the_interface():
-    assert isinstance(ClaudeSdkBackend(_FakeSdkClient()), CoderBackend)
+    assert isinstance(ClaudeSdkBackend(_FakeSdkClient()), CodingPipeline)
     assert isinstance(
         CodexBackend(
             member=_member(harness="openai-codex", provider="deepseek", base_url="https://x/"),
             worktree=Path("/tmp"),
             system_prompt="p",
         ),
-        CoderBackend,
+        CodingPipeline,
     )
 
 
 def test_claude_backend_drives_its_injected_client():
     client = _FakeSdkClient()
     backend = ClaudeSdkBackend(client)
-    asyncio.run(backend.connect())
+    asyncio.run(backend.start())
     assert client.connected
-    assert asyncio.run(backend.drive("go")) == ""
+    assert asyncio.run(backend.send("go")) == ""
     assert client.sent == ["go"]
-    asyncio.run(backend.disconnect())
+    asyncio.run(backend.stop())
     assert not client.connected
 
 
@@ -278,13 +278,13 @@ def test_claude_failed_turn_is_marked_as_a_harness_error():
     # is_error on the result, and the lead read it as the coder's reply for three drives.
     client = _ScriptedSdkClient("Credit balance is too low", is_error=True,
                                 result="Credit balance is too low")
-    reply = asyncio.run(ClaudeSdkBackend(client).drive("go"))
+    reply = asyncio.run(ClaudeSdkBackend(client).send("go"))
     assert reply.endswith("[harness error] the anthropic turn failed: Credit balance is too low")
 
 
 def test_claude_successful_turn_carries_no_error_marker():
     client = _ScriptedSdkClient("done", is_error=False, result="done")
-    assert asyncio.run(ClaudeSdkBackend(client).drive("go")) == "done"
+    assert asyncio.run(ClaudeSdkBackend(client).send("go")) == "done"
 
 
 def _codex() -> CodexBackend:
@@ -406,10 +406,10 @@ def test_codex_items_map_onto_the_harness_independent_event_names():
     assert texts == ["hello"]
 
 
-def test_codex_drive_before_connect_is_an_explicit_error():
+def test_codex_send_before_start_is_an_explicit_error():
     backend = _codex()
-    with pytest.raises(RuntimeError, match="before connect"):
-        asyncio.run(backend.drive("go"))
+    with pytest.raises(RuntimeError, match="before start"):
+        asyncio.run(backend.send("go"))
 
 
 # --------------------------------------------------------------------------- escalation endpoint
@@ -1118,7 +1118,7 @@ def test_a_cancelled_codex_turn_stays_registered_so_the_close_time_wake_lands():
     seen: dict = {}
 
     async def run() -> None:
-        task = asyncio.create_task(backend.drive("go"))
+        task = asyncio.create_task(backend.send("go"))
         seen["pollers"] = await _await_poller(router, before)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -1149,7 +1149,7 @@ def test_the_codex_poller_is_daemonised_and_ends_with_a_turn_that_completes():
     seen: dict = {}
 
     async def run() -> None:
-        task = asyncio.create_task(backend.drive("go"))
+        task = asyncio.create_task(backend.send("go"))
         seen["pollers"] = await _await_poller(router, before)
         assert all(t.daemon for t in seen["pollers"]), (
             "the notification poll is on a non-daemon thread; a stranded one blocks exit forever"
@@ -1298,7 +1298,7 @@ def test_codex_steer_reaches_the_turn_in_flight():
     client = backend._client
 
     async def run() -> None:
-        task = asyncio.create_task(backend.drive("go"))
+        task = asyncio.create_task(backend.send("go"))
         for _ in range(500):
             if backend._turn_id is not None:
                 break
@@ -1330,7 +1330,7 @@ def test_codex_steer_that_loses_the_race_reports_false():
     backend._client.refuse = True
 
     async def run() -> None:
-        task = asyncio.create_task(backend.drive("go"))
+        task = asyncio.create_task(backend.send("go"))
         for _ in range(500):
             if backend._turn_id is not None:
                 break
@@ -1370,7 +1370,7 @@ def test_both_backends_satisfy_the_extended_interface():
             "auto_research.sandbox.coder.claude_sdk", fromlist=["ClaudeSdkBackend"]
         ).ClaudeSdkBackend(client=object()),
     ):
-        assert isinstance(backend, CoderBackend)
+        assert isinstance(backend, CodingPipeline)
         assert callable(backend.steer)
 
 
@@ -1389,8 +1389,8 @@ def test_a_codex_close_that_raised_keeps_its_client_for_the_retry():
 
     backend._client = Client()
     with pytest.raises(RuntimeError, match="broken pipe"):
-        asyncio.run(backend.disconnect())
-    asyncio.run(backend.disconnect())
+        asyncio.run(backend.stop())
+    asyncio.run(backend.stop())
     assert Client.closes == 2 and backend._client is None
 
 

@@ -1,7 +1,8 @@
 """The Codex author harness (CLAUDE.md §9.3, §6 provider-swappable author).
 
 The Codex SDK talks JSON-RPC to a ``codex app-server`` subprocess. This backend maps that
-harness onto the same three-method contract the authoring flow drives, and onto the same
+harness onto the coding-pipeline contract the authoring flow drives
+(:class:`~auto_research.sandbox.coder.backend.CodingPipeline`), and onto the same
 ``coder.*`` ledger events, so a run authored by Codex reads like a run authored by the Claude
 Agent SDK and the two are comparable in one campaign.
 
@@ -31,6 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from auto_research.models.keys import env_var_names, resolve_key
+from auto_research.sandbox.coder.backend import (
+    CodingPipeline,
+    PipelineLaunch,
+    PipelineProbe,
+    PipelineServices,
+    run_version,
+)
 from auto_research.sandbox.coder.events import cap_text, emit
 
 
@@ -100,10 +108,49 @@ def jail_label(worktree: Path) -> str:
 resolve_vendor_key = resolve_key
 
 
-class CodexBackend:
-    """:class:`~auto_research.sandbox.coder.backend.CoderBackend` over one Codex thread."""
+class CodexBackend(CodingPipeline):
+    """The Codex instance of :class:`~auto_research.sandbox.coder.backend.CodingPipeline`, over one
+    Codex thread."""
 
     harness = "codex"
+    #: Every host service: the ``message`` tool (to the lead or the human), ``run_ci`` and the
+    #: environment tools, all served by its escalation endpoint.
+    services = frozenset({"message", "ask_human", "run_ci", "env_tools"})
+
+    @classmethod
+    def build(cls, launch: PipelineLaunch, services: PipelineServices) -> CodingPipeline:
+        """A backend over ``launch.tree`` whose escalation endpoint carries ``services``; the author
+        environment is read for its own jail home, and its private folders are set by the backend,
+        which knows that home (F23). It builds its own app-server client (``client_factory`` is its
+        constructor's seam)."""
+        from auto_research.sandbox.coder.escalation_server import EscalationServer
+        from auto_research.sandbox.jail import coder_home
+
+        env_tools = services.env_tools
+        return cls(
+            member=launch.member,
+            worktree=launch.tree,
+            system_prompt=launch.system_prompt,
+            escalation=EscalationServer(services.message, services.ask_human, env_tools=env_tools,
+                                        ci_run=services.run_ci),
+            env=launch.author_env(home=coder_home(jail_label(launch.tree)).resolve()),
+            jail_readonly=(str(env_tools.cand_dir),) if env_tools is not None else (),
+            monitor=launch.monitor,
+        )
+
+    @classmethod
+    async def probe(cls, member: Any, home: Path) -> PipelineProbe:
+        """The app-server's binary (the configured one, else the SDK's), through the jail launcher a
+        session uses, asked its version."""
+        import os
+
+        from auto_research.sandbox.agent_env import agent_env_names
+
+        launcher = cls(member=member, worktree=Path(home), system_prompt="")._jail_launcher(
+            None, pass_env=agent_env_names(member))
+        version = await run_version([launcher, "--version"],
+                                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
+        return PipelineProbe(name="openai-codex", version=version)
 
     def __init__(
         self,
@@ -153,7 +200,7 @@ class CodexBackend:
         self._thread_id: str | None = None
         # The turn currently in flight, or None between turns. `turn_steer` is pinned to it, so
         # this is the one piece of per-turn state the lead's side needs to reach into a running
-        # turn; kept here rather than as a local in `drive` for exactly that reason.
+        # turn; kept here rather than as a local in `send` for exactly that reason.
         self._turn_id: str | None = None
 
     # ---------------------------------------------------------------- vendor key
@@ -192,7 +239,7 @@ class CodexBackend:
 
     # ---------------------------------------------------------------- lifecycle
 
-    async def connect(self) -> None:
+    async def start(self) -> None:
         import asyncio
 
         if self._escalation is not None:
@@ -396,7 +443,9 @@ class CodexBackend:
         """A settings-home label unique to this author (:func:`jail_label`)."""
         return jail_label(self._worktree)
 
-    async def disconnect(self) -> None:
+    async def stop(self) -> None:
+        """The app-server client, then the escalation endpoint. The endpoint object is kept (its
+        close is idempotent), so :meth:`reopen`'s ``start`` serves it again on a fresh port."""
         import asyncio
 
         client = self._client
@@ -406,14 +455,14 @@ class CodexBackend:
             # Dropped only once closed (C2c): a close that raised keeps the client, so the run's
             # teardown retries it rather than finding nothing to close.
             self._client = None
+            self._thread_id = None
         finally:
-            escalation, self._escalation = self._escalation, None
-            if escalation is not None:
-                await escalation.aclose()
+            if self._escalation is not None:
+                await self._escalation.aclose()
 
     # ---------------------------------------------------------------- one turn
 
-    async def drive(self, message: str) -> str:
+    async def send(self, message: str) -> str:
         """Send one instruction, stream its items to the ledger, and return the final answer.
 
         A ``/stop`` lands here as a cancellation, and two properties keep it from wedging the
@@ -429,7 +478,7 @@ class CodexBackend:
         import asyncio
 
         if self._client is None or self._thread_id is None:
-            raise RuntimeError("CodexBackend.drive called before connect()")
+            raise RuntimeError("CodexBackend.send called before start()")
         started = await asyncio.to_thread(self._client.turn_start, self._thread_id, message)
         turn_id = started.turn.id
         await asyncio.to_thread(self._client.register_turn_notifications, turn_id)
@@ -453,7 +502,7 @@ class CodexBackend:
         `turn_steer` carries the turn id it expects, so a steer racing the end of a turn is
         refused by the server rather than landing in whatever comes next — the atomic-checkpoint
         rule the harness ecosystem converged on. A refusal is reported as "no turn in flight",
-        which is what the caller needs to know: say it with `drive_coder` instead.
+        which is what the caller needs to know: say it as a new turn instead.
         """
         import asyncio
 
@@ -482,7 +531,7 @@ class CodexBackend:
         The thread stops itself on a terminal notification, so nothing outlives a turn that ends
         normally. On a cancelled turn it stays blocked — which is safe precisely because it is
         daemonised: the interpreter abandons it at exit instead of joining it, and the client's
-        own close-time wake reaches it anyway while ``drive`` leaves the turn registered.
+        own close-time wake reaches it anyway while ``send`` leaves the turn registered.
         """
         import asyncio
         import threading

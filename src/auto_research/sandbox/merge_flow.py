@@ -45,13 +45,14 @@ from auto_research.config_paths import orchestration_yaml
 from auto_research.agents.prompts import load_prompt
 from auto_research.hitl import HumanHandler, HumanInputRequired, resolve_human
 from auto_research.models.types import RoleModelConfig
-from auto_research.sandbox.coder.claude_sdk import (  # noqa: F401 — re-exported: the Claude
-    ClaudeSdkBackend,                                # harness's own wires live in that module,
-    _build_options,                                  # and callers/tests still import them here
+from auto_research.sandbox.coder.backend import CodingPipeline, PipelineLaunch, PipelineServices
+# The coding pipelines are reached through the contract (``_build_backend``). Three of the Claude
+# instance's helpers are still read here: ``_default_sdk_client_factory`` is the default client seam
+# ``build_authoring_session`` hands every session (the one tests script the coder through), and two
+# are imported from here by callers.
+from auto_research.sandbox.coder.claude_sdk import (  # noqa: F401 — re-exported
     _default_sdk_client_factory,
     _drive_author,
-    _make_escalation_server,
-    _record_coder_cost,
     _with_live_anthropic_key,
 )
 from auto_research.sandbox.coder.events import cap_text, emit
@@ -1747,7 +1748,7 @@ class AuthoringSession:
         return message
 
     async def connect(self) -> None:
-        await self._backend.connect()
+        await self._backend.start()
         await _emit(
             self._monitor, "coder.session_start", level=4,
             summary=f"authoring {self.tool_spec.proposed_tool_name} on branch {self.branch}",
@@ -1775,7 +1776,7 @@ class AuthoringSession:
         **Blocking.** :meth:`start_drive` is the non-blocking form the lead uses (B1) — this one
         remains because ``drive_authoring`` and the seed call still want to wait.
         """
-        return await self._backend.drive(await self._coder_instruction(message))
+        return await self._backend.send(await self._coder_instruction(message))
 
     @property
     def tool_spec(self) -> ToolSpec:
@@ -1942,7 +1943,7 @@ class AuthoringSession:
         """
         while True:
             try:
-                text = await self._backend.drive(await self._coder_instruction(message, version))
+                text = await self._backend.send(await self._coder_instruction(message, version))
                 version = None  # a queued turn reads the brief as it stands when it starts
             except asyncio.CancelledError:
                 self._drive_status = "cancelled"
@@ -2478,7 +2479,7 @@ class AuthoringSession:
         self._closing = True
         try:
             if getattr(self, "_disconnect_pending", False):
-                await self._backend.disconnect()
+                await self._backend.stop()
                 self._disconnect_pending = False
                 self._closed = True
                 return
@@ -2492,7 +2493,7 @@ class AuthoringSession:
             # the unbanked work in the tree the workers' registry reloads from.
             disconnect_error: Exception | None = None
             try:
-                await self._backend.disconnect()
+                await self._backend.stop()
             except Exception as exc:  # noqa: BLE001 — raised below, once the tree is reset
                 disconnect_error = exc
                 await _emit(self._monitor, "coder.disconnect.error", level=3,
@@ -2550,63 +2551,51 @@ def _build_backend(
     env_tools: Any | None = None,
     ci_run: Callable[[], Awaitable[str]] | None = None,
     target: ToolkitContract,
-) -> Any:
-    """Build the author harness ``member`` names (§6, ``coder.harness``).
+) -> CodingPipeline:
+    """Build the coding pipeline ``member`` selects (its ``harness:``, ``coder.harness.PIPELINES``),
+    through the contract (``coder.backend``): the host offers its services, the implementation gets
+    the ones it declared, and an implementation that does not conform, or asks for a service the host
+    does not offer, is refused (``ValueError``) before anything starts.
 
-    Both backends receive the same brief, the same working tree, the same escalation handlers and
-    the same jail (``jail.coder_policy``); what differs is how each harness hosts the escalation
-    tools: the Claude SDK in-process, the Codex app-server through an MCP endpoint by URL (see
-    :mod:`auto_research.sandbox.coder.codex_sdk`).
+    Every implementation receives the same working tree, artifacts folder, role prompt, services and
+    author environment (``_author_env``: the toolkit's default environment, read for the jail home
+    the implementation names); how each hosts the services is its own business.
 
     ``member`` is passed in rather than read from config here so one caller can author with a
     member the config does not name, which is what lets a benchmark sweep the author across vendors
     while every other part of the flow stays byte-identical.
 
-    ``env_tools`` (a :class:`~auto_research.sandbox.coder.env_tools.CandidateEnvs`) adds the
-    environment tools to the escalation server, its ``active/bin`` first on the author's ``PATH``
-    and its folder read-only in the author's jail (env plan B3c-3). ``ci_run`` adds the ``run_ci``
-    tool (:meth:`AuthoringSession.run_ci`).
+    ``env_tools`` (a :class:`~auto_research.sandbox.coder.env_tools.CandidateEnvs`) is the
+    environment-tools service, its ``active/bin`` first on the author's ``PATH`` (env plan B3c-3);
+    ``ci_run`` the ``run_ci`` service (:meth:`AuthoringSession.run_ci`); ``ask_lead`` and
+    ``ask_human`` the ``message`` and ``ask_human`` services. ``sdk_client_factory`` is the program
+    client seam (``PipelineLaunch.client_factory``).
     """
-    coder_model = member.model
-    active_bin = env_tools.active_bin if env_tools is not None else None
-    cand_ro = (str(env_tools.cand_dir),) if env_tools is not None else ()
-    from auto_research.sandbox.jail import coder_home
+    from auto_research.sandbox.coder.backend import conformance_problems
+    from auto_research.sandbox.coder.harness import pipeline_class
 
-    if member.harness == "openai-codex":
-        from auto_research.sandbox.coder.codex_sdk import CodexBackend, jail_label
-        from auto_research.sandbox.coder.escalation_server import EscalationServer
+    try:
+        implementation = pipeline_class(member.runtime)
+    except ValueError as exc:
+        raise ValueError(f"the author member {member.name!r} names the runtime {member.runtime!r}: "
+                         f"{exc}") from exc
+    problems = conformance_problems(implementation)
+    if problems:
+        raise ValueError(f"the coding pipeline {member.runtime!r} does not conform to the contract: "
+                         + "; ".join(problems))
+    services = PipelineServices(message=ask_lead, ask_human=ask_human, run_ci=ci_run,
+                                env_tools=env_tools).granted(implementation.services)
+    active_bin = services.env_tools.active_bin if services.env_tools is not None else None
 
-        return CodexBackend(
-            member=member,
-            worktree=worktree,
-            system_prompt=system_prompt,
-            escalation=EscalationServer(ask_lead, ask_human, env_tools=env_tools, ci_run=ci_run),
-            # author's shell == analyst/gate execution env, read for its own jail home; its private
-            # folders are set by the backend, which knows that home (F23)
-            env=_author_env(toolkit_root, active_bin=active_bin,
-                            home=coder_home(jail_label(worktree)).resolve(), target=target),
-            jail_readonly=cand_ro,
-            monitor=monitor,
-        )
+    def author_env(*, home: Path, private_at: Path | None = None) -> dict[str, str] | None:
+        return _author_env(toolkit_root, private_at, active_bin, home=home, target=target)
 
-    if member.harness != "claude-agent-sdk":
-        raise ValueError(
-            f"the author member {member.name!r} names the runtime {member.runtime!r}; the "
-            "author runs on `claude-agent-sdk` or `openai-codex`."
-        )
-    from auto_research.sandbox.coder.claude_sdk import jail_label
-
-    options = _build_options(
-        worktree=worktree, member=member, system_prompt=system_prompt,
-        escalation_server=_make_escalation_server(ask_lead, ask_human, env_tools, ci_run=ci_run), max_turns=max_turns,
-        # author's Bash == analyst/gate code-execution env, read for its own jail home; its private
-        # folders in its artifacts dir
-        env=_author_env(toolkit_root, _author_private_at(worktree_base, toolkit_root), active_bin,
-                        home=coder_home(jail_label(worktree_base)).resolve(), target=target),
-        worktree_base=worktree_base,    # where the jail launcher is written
-        jail_readonly=cand_ro,
+    launch = PipelineLaunch(
+        member=member, tree=worktree, home=worktree_base, system_prompt=system_prompt,
+        max_turns=max_turns, monitor=monitor, author_env=author_env,
+        private_at=_author_private_at(worktree_base, toolkit_root), client_factory=sdk_client_factory,
     )
-    return ClaudeSdkBackend(sdk_client_factory(options), monitor=monitor, coder_model=coder_model)
+    return implementation.build(launch, services)
 
 
 def build_authoring_session(

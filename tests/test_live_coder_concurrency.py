@@ -139,10 +139,10 @@ async def _one_session(index: int) -> dict[str, Any]:
     backend = None
     try:
         backend = _make_backend(_Leg(), root, ledger, _ask_lead, _ask_human)
-        await backend.connect()
+        await backend.start()
         row["connected"] = True
         row["connect_s"] = round(time.monotonic() - started, 2)
-        reply = await backend.drive(INSTRUCTION)
+        reply = await backend.send(INSTRUCTION)
         row["replied"] = bool((reply or "").strip())
         row["reply_chars"] = len(reply or "")
         # The only proof the author *worked* rather than answered: the tree moved.
@@ -155,7 +155,7 @@ async def _one_session(index: int) -> dict[str, Any]:
     finally:
         if backend is not None:
             try:
-                await backend.disconnect()
+                await backend.stop()
             except Exception:  # noqa: BLE001 — teardown never fails a measured cell
                 pass
         shutil.rmtree(root, ignore_errors=True)

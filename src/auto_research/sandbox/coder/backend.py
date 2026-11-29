@@ -1,53 +1,240 @@
-"""The author-harness interface the authoring flow drives.
+"""The coding-pipeline contract (CLAUDE.md §9.7 kind B; design K §4.1, row K9).
 
-An :class:`AuthoringSession` needs four things from a coder: bring the author up, send it one
-instruction and hand back what it said, say something to it *while* it is working, and take it
-down. Everything else about a harness
-(how it is configured, how its permission gate works, what its event stream looks like, how its
-spend is priced) belongs to the backend and is invisible here.
+Kind B is an **untrusted agentic coding pipeline**: it proposes a change to a toolkit the runtime
+owns, and its only product is the working tree it edited. Acceptance (our CI, the toolkit's CI, the
+decorrelated co-lead) and landing (the commit and its receipt) stay outside every pipeline, as
+``turn_end`` sits outside every agent. This module is the **definition** the host and every
+implementation share; it imports no implementation (the DeepSeek harness's definition / provider /
+consumer split):
 
-That narrowness is what makes a second harness a drop-in rather than a fork of the flow: the
-gate, the review, the commit, the per-attempt base ref and the failure reset are all defined over
-the working tree, not over the process that edited it.
+* **definition** — :class:`CodingPipeline` (the endpoints), :class:`PipelineServices` (the host
+  services an implementation may use), :class:`PipelineLaunch` (what the host binds at build),
+  :class:`PipelineProbe` (what ``probe`` reports), and :func:`conformance_problems` (items 1 and 2 of
+  the launch check ``pipeline_conformance``);
+* **providers** — ``claude_sdk.ClaudeSdkBackend`` and ``codex_sdk.CodexBackend``, selected by the
+  ``coder`` member's ``harness:`` (``harness.PIPELINES``, a configuration row);
+* **consumer** — ``merge_flow.AuthoringSession``, which drives one instance through the endpoints.
 
-Two obligations every backend carries, because they are what the run's record depends on:
+The endpoints:
 
-* **Stream to the ledger** while a turn runs, under the harness-independent ``coder.*`` event
-  names in :mod:`auto_research.sandbox.coder.events`, so a run reads the same either way.
-* **Book its own spend** on the run's cost meter. Each harness reports usage differently (dollars
-  in one case, token counts in the other), and converting that into one recorded figure is the
-  backend's job.
+* ``build(launch, services)`` — construct an instance over one working tree; nothing starts yet.
+* ``start()`` — bring the program up, ready to take a turn.
+* ``send(message)`` — one turn: send, drain, return the program's text. The host's first ``send``
+  is the seed (brief, structure context, and a restored submission's note when there is one).
+* ``steer(message)`` — say something inside the turn in flight; ``False`` when none is.
+* ``stop()`` — dispose of everything the instance started (its process, its servers); idempotent,
+  and tolerant of an instance that never started. A stop that raised keeps what it could not
+  dispose of, so a later ``stop`` retries it.
+* ``reopen()`` — a fresh program on the same tree (ruling 7: reopen from the last submission, whose
+  note the host puts in the next seed). The base's ``stop`` then ``start`` serves every
+  implementation; one with a cheaper path overrides it.
+* ``probe(member, home)`` — start the program in its jail with no model call, report its name and
+  version, stop. The host checks that nothing it started is left running.
+* **events and spend** — not a method but an obligation: while a turn runs, record under the
+  harness-independent ``coder.*`` event names (:mod:`auto_research.sandbox.coder.events`), so a run
+  reads the same whichever pipeline wrote the code; book the turn's spend on the run's cost meter
+  (dollars in one case, token counts in the other: converting is the implementation's job). The
+  figures are accounting, never evidence.
+
+The host refuses to build an implementation that asks for a service it does not offer, and hands
+each instance only the services it declared (:meth:`PipelineServices.granted`).
 """
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+import inspect
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+from typing import Any, ClassVar
+
+#: The host services, by name: ``message`` (the coder's ``message`` tool to the unit that briefed it),
+#: ``ask_human`` (the same tool's ``human`` address), ``run_ci`` (our CI pipeline on its tree, at no
+#: cost to its submissions), ``env_tools`` (candidate environments: solve, pin, activate).
+HOST_SERVICES: frozenset[str] = frozenset({"message", "ask_human", "run_ci", "env_tools"})
 
 
-@runtime_checkable
-class CoderBackend(Protocol):
-    """One warm author session over one working tree."""
+@dataclass(frozen=True)
+class PipelineServices:
+    """What the host offers one session; ``None`` where this session has no such service (a session
+    with no artifacts folder has no candidate environments)."""
 
-    async def connect(self) -> None:
-        """Bring the author process up, ready to receive instructions."""
+    #: ``message``: a text to the unit that briefed the pipeline; returns its answer.
+    message: Callable[[str], Awaitable[str]] | None = None
+    #: ``ask_human``: a text to the run's human channel; returns the answer.
+    ask_human: Callable[[str], Awaitable[str]] | None = None
+    #: ``run_ci``: our CI pipeline on the pipeline's tree; returns each job's status.
+    run_ci: Callable[[], Awaitable[str]] | None = None
+    #: ``env_tools``: an ``env_tools.CandidateEnvs`` for this attempt.
+    env_tools: Any | None = None
 
-    async def drive(self, message: str) -> str:
-        """Send one instruction, drain the response, and return the author's text."""
+    def granted(self, declared: frozenset[str]) -> PipelineServices:
+        """These services cut to the ones ``declared``; raises ``ValueError`` naming any declared
+        service the host does not offer (:data:`HOST_SERVICES`)."""
+        unknown = sorted(set(declared) - HOST_SERVICES)
+        if unknown:
+            raise ValueError(
+                f"it asks for the service(s) {', '.join(unknown)}, which the host does not offer "
+                f"(offered: {', '.join(sorted(HOST_SERVICES))})")
+        return replace(self, **{f.name: None for f in fields(self) if f.name not in declared})
 
+
+@dataclass(frozen=True)
+class PipelineLaunch:
+    """What the host binds when it builds an instance."""
+
+    #: The ``coder`` member (``models.types.RoleModelConfig``): model, provider, endpoint, key variable.
+    member: Any
+    #: The working tree the pipeline edits: its only product.
+    tree: Path
+    #: The session's artifacts folder, outside the tree: launchers and private folders go here.
+    home: Path
+    #: The coder's role prompt (``prompts/coder.md``).
+    system_prompt: str
+    #: The cap on the program's own turns per ``send``, for a program that takes one.
+    max_turns: int
+    #: The run monitor the ``coder.*`` events go to.
+    monitor: Any | None
+    #: ``(home, private_at) -> environment``: the toolkit's default environment as the analyst shell
+    #: and the CI start it, its derived paths rewritten onto the jail ``home`` the program runs in,
+    #: private folders under ``private_at`` when given (``merge_flow._author_env``).
+    author_env: Callable[..., dict[str, str] | None]
+    #: Where private folders go when the host places them (the artifacts folder, unless it lies
+    #: inside the toolkit); ``None`` when the implementation places them in its own home.
+    private_at: Path | None = None
+    #: A factory for the program's client, where an implementation takes one (the Claude SDK's
+    #: ``ClaudeSDKClient``; the seam a test scripts where a model would be called).
+    client_factory: Callable[..., Any] | None = None
+
+
+@dataclass(frozen=True)
+class PipelineProbe:
+    """What ``probe`` reports: the program it started and that program's version."""
+
+    name: str
+    version: str
+
+
+class CodingPipeline(ABC):
+    """One coding pipeline over one working tree; see the module docstring for the endpoints.
+
+    Every subclass declares ``services``: the host services it uses, a subset of
+    :data:`HOST_SERVICES`."""
+
+    #: The host services this implementation uses (declared by every implementation).
+    services: ClassVar[frozenset[str]]
+
+    @classmethod
+    @abstractmethod
+    def build(cls, launch: PipelineLaunch, services: PipelineServices) -> CodingPipeline:
+        """An instance over ``launch.tree`` using ``services`` (only the declared ones); nothing
+        starts until :meth:`start`."""
+
+    @abstractmethod
+    async def start(self) -> None:
+        """Bring the program up, ready to take a turn."""
+
+    @abstractmethod
+    async def send(self, message: str) -> str:
+        """One turn: send ``message``, record its events and spend, return the program's text. A
+        failed turn returns text marked ``[harness error]``, never an empty reply."""
+
+    @abstractmethod
     async def steer(self, message: str) -> bool:
-        """Say something to the author mid-turn; False when no turn is in flight.
+        """Say ``message`` inside the turn in flight; ``False`` when no turn is in flight.
 
-        The lead↔author channel is symmetric by design: the author reaches the lead at the lead's
-        next safe injection point, and the lead reaches the author inside the turn it is already
-        running. Without this, an answer to the author's own question could only be delivered by
-        starting a *new* turn, which no harness allows while one is in flight — so the lead was
-        refused by the very state its answer would have cleared (measured 2026-09-12).
+        The holder↔coder channel is symmetric: the coder reaches its holder at the holder's next
+        safe point, and the holder reaches the coder inside the turn it is already running, so an
+        answer to the coder's own question lands without starting a new turn."""
 
-        Both harnesses publish the primitive: Codex as ``turn_steer(thread_id, expected_turn_id,
-        …)``, pinned to the turn in flight so a late steer fails loudly rather than landing in the
-        wrong one; the Claude SDK as a second ``query()`` on the live streaming client.
-        """
+    @abstractmethod
+    async def stop(self) -> None:
+        """Dispose of everything this instance started. Called from a ``finally`` and from
+        interrupt cleanup, so it tolerates an instance that never started and a second call."""
 
-    async def disconnect(self) -> None:
-        """Take the author process down. Called from a ``finally`` and from interrupt cleanup,
-        so it tolerates being called on a session that never connected."""
+    async def reopen(self) -> None:
+        """A fresh program on the same tree: :meth:`stop`, then :meth:`start`."""
+        await self.stop()
+        await self.start()
+
+    @classmethod
+    @abstractmethod
+    async def probe(cls, member: Any, home: Path) -> PipelineProbe:
+        """Start the program ``member`` selects in its jail with no model call, report its name and
+        version, and stop it; files go under ``home``."""
+
+
+async def run_version(argv: list[str], *, env: dict[str, str], timeout: float = 60) -> str:
+    """Run a program's version command (``argv``, already wrapped in its jail) with exactly ``env``
+    and return the first line it prints; raises when it fails or outlives ``timeout`` (then killed
+    and reaped). The shared body of the implementations' ``probe``."""
+    import asyncio
+
+    process = await asyncio.create_subprocess_exec(
+        *argv, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), timeout)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
+    text = out.decode(errors="replace").strip()
+    if process.returncode != 0 or not text:
+        detail = err.decode(errors="replace").strip().splitlines()
+        raise RuntimeError(f"`{' '.join(argv[-2:])}` exited {process.returncode}"
+                           + (f": {detail[-1]}" if detail else ""))
+    return text.splitlines()[0]
+
+
+#: The endpoints whose signatures every implementation keeps (``conformance_problems``).
+ENDPOINTS: tuple[str, ...] = ("build", "start", "send", "steer", "stop", "reopen", "probe")
+
+
+def _shape(owner: type, name: str) -> tuple[str, bool, list[tuple[str, Any, Any]]]:
+    """An endpoint's kind (classmethod or method), whether it is a coroutine, and its parameters
+    (name, kind, default); annotations are not compared (Python does not enforce them)."""
+    raw = inspect.getattr_static(owner, name)
+    kind = "classmethod" if isinstance(raw, classmethod) else "staticmethod" if isinstance(raw, staticmethod) \
+        else "method"
+    function = getattr(owner, name)
+    params = [(p.name, p.kind, p.default) for p in inspect.signature(function).parameters.values()]
+    return kind, inspect.iscoroutinefunction(function), params
+
+
+def _spelled(name: str, shape: tuple[str, bool, list[tuple[str, Any, Any]]]) -> str:
+    kind, coroutine, params = shape
+    args = ", ".join(n if d is inspect.Parameter.empty else f"{n}={d!r}" for n, _, d in params)
+    return f"{'async ' if coroutine else ''}{kind} {name}({args})"
+
+
+def conformance_problems(implementation: Any) -> list[str]:
+    """What keeps ``implementation`` from conforming to the contract (items 1 and 2 of the launch
+    check ``pipeline_conformance``), each problem naming the endpoint or service; ``[]`` when it
+    conforms: a subclass of :class:`CodingPipeline` with every endpoint implemented, each with the
+    contract's kind, coroutine-ness and parameters, declaring ``services`` as a frozenset of
+    service names the host offers."""
+    if not (isinstance(implementation, type) and issubclass(implementation, CodingPipeline)):
+        return [f"{implementation!r} is not a subclass of the contract's base, CodingPipeline"]
+    problems: list[str] = []
+    left = sorted(getattr(implementation, "__abstractmethods__", ()))
+    if left:
+        problems.append(f"it leaves the endpoint(s) {', '.join(left)} unimplemented")
+    for name in ENDPOINTS:
+        if name in left:
+            continue
+        theirs, ours = _shape(implementation, name), _shape(CodingPipeline, name)
+        if theirs != ours:
+            problems.append(f"its endpoint {_spelled(name, theirs)} differs from the contract's "
+                            f"{_spelled(name, ours)}")
+    declared = getattr(implementation, "services", None)
+    if not isinstance(declared, frozenset) or not all(isinstance(s, str) for s in declared):
+        problems.append("it declares no host services: set `services` to a frozenset of the services "
+                        f"it uses, from {', '.join(sorted(HOST_SERVICES))}")
+    else:
+        try:
+            PipelineServices().granted(declared)
+        except ValueError as exc:
+            problems.append(str(exc))
+    return problems

@@ -294,11 +294,11 @@ def test_an_author_the_flow_builds_keeps_its_own_variables_and_nothing_foreign(
         backend._client_factory = _spawning_codex_factory(fake_bwrap, captured)
 
         async def start() -> tuple[str, str]:
-            await backend.connect()
+            await backend.start()
             try:
                 return backend._escalation.token_env, backend._escalation.token
             finally:
-                await backend.disconnect()
+                await backend.stop()
 
         token_env, token = asyncio.run(start())
         child, overlay = _read_child(fake_bwrap), captured["env"]

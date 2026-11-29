@@ -1605,10 +1605,10 @@ class _SlowBackend:
         self.driven: list[str] = []
         self.steered: list[str] = []
 
-    async def connect(self):
+    async def start(self):
         self.events.append("connect")
 
-    async def drive(self, message: str) -> str:
+    async def send(self, message: str) -> str:
         self.driven.append(message)
         self.events.append("drive:start")
         try:
@@ -1630,7 +1630,7 @@ class _SlowBackend:
         self.steered.append(message)
         return True
 
-    async def disconnect(self):
+    async def stop(self):
         self.events.append("disconnect")
 
 
@@ -1756,13 +1756,13 @@ def test_the_background_drive_inherits_the_cost_meter_context():
         marker.set("run-42")
         session = _bg_session([], delay=0.01)
 
-        original = session._backend.drive
+        original = session._backend.send
 
         async def observing(message):
             seen.append(marker.get())
             return await original(message)
 
-        session._backend.drive = observing
+        session._backend.send = observing
         session.start_drive("go")
         await asyncio.sleep(0.1)
 

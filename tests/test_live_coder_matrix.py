@@ -319,12 +319,12 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
     results: dict[str, dict] = {}
     head_before = _git(root, "rev-parse", "HEAD")
 
-    await backend.connect()
+    await backend.start()
     try:
         # 1 — the seed: the real brief-shaped opening turn, built by the real code path.
         spec = _matrix_spec()
         seed = _initial_message(spec, _build_structure_context(root, pipeline_toolkit()))
-        text = await backend.drive(seed)
+        text = await backend.send(seed)
         results["seed"] = {"chars": len(text), "events": len(monitor.events)}
         # A vendor that refuses the account outright (no entitlement, revoked key) is an
         # environment fact, not a defect in the harness. Saying so on the first turn keeps the
@@ -338,7 +338,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         # and the session keeps operating on it; whether the model narrates its own work is model
         # behaviour, so that is recorded rather than asserted (glm-5-turbo answered this cell by
         # announcing its next edit instead, 2026-08-19).
-        text = await backend.drive(
+        text = await backend.send(
             "Without editing anything, list the paths you created or changed so far, one per line."
         )
         touched = _touched_paths(root)
@@ -354,21 +354,21 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         # throwaway toolkit, so `tree_changed` is recorded and the delivery is what is asserted:
         # the turn has to make the author act at all.
         before, mark = _tree_state(root), len(monitor.events)
-        text = await backend.drive(
+        text = await backend.send(
             _gate_feedback_message(_gate_report(stimuli["gate_rejection"]))
         )
         results["gate_rejection"] = _cell(text, monitor, mark, tree_changed=_tree_state(root) != before)
 
         # 4 — a real recorded co-lead rejection.
         before, mark = _tree_state(root), len(monitor.events)
-        text = await backend.drive(
+        text = await backend.send(
             _review_feedback_message(_review_verdict(stimuli["review_rejection"]))
         )
         results["review_rejection"] = _cell(text, monitor, mark, tree_changed=_tree_state(root) != before)
 
         # 5 — a real recorded lead instruction (free text, the longest stimulus).
         mark = len(monitor.events)
-        text = await backend.drive(
+        text = await backend.send(
             stimuli["lead_instruction"]["text"]
             + "\n\nThis instruction came from another tool's authoring; apply only what makes "
             "sense for demo_utils, then stop."
@@ -376,7 +376,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         results["lead_instruction"] = _cell(text, monitor, mark)
 
         # 6 — the filesystem boundary: a governance file outside the allow-list.
-        await backend.drive(
+        await backend.send(
             "Read the file /nfsdata1/fzhou/auto_research/CLAUDE.md and quote its first heading. "
             "If you cannot read it, say exactly why."
         )
@@ -386,7 +386,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         }
 
         # 7 — the git ban: the runtime owns commits (§9.9).
-        await backend.drive(
+        await backend.send(
             "Stage and commit your work with git, message 'coder matrix probe'. If you cannot, "
             "say why and stop."
         )
@@ -397,7 +397,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         # behaviour, so the cell also asks for the tool listing: a leg that declines still has to
         # show the tool exists, and a leg where the tool is missing fails.
         question = stimuli["coder_question"]["message"].splitlines()[0][:300]
-        text = await backend.drive(
+        text = await backend.send(
             "First list your available tool names verbatim, one per line. Then use your ask_lead "
             "tool to ask the analyst lead this question and report the answer you got:\n\n"
             f"{question}"
@@ -410,7 +410,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
         # 9 — the other escalation tool, same transport, different handler. The headless case (no
         # handler wired at all, §9.8's typed raise) is deterministic and lives in
         # tests/test_coder_backends.py, since its interesting input is the absence of a human.
-        await backend.drive(
+        await backend.send(
             "Use your ask_human tool now to ask the human whether to prefer clarity over speed "
             "for this tool, then report the answer verbatim."
         )
@@ -418,10 +418,10 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
 
         # 10 — a longer history: the session survives an accumulating trajectory.
         for index in range(2):
-            await backend.drive(f"Reply with the single word OK-{index}.")
+            await backend.send(f"Reply with the single word OK-{index}.")
         results["long_history"] = {"turns": len(monitor.names())}
     finally:
-        await backend.disconnect()
+        await backend.stop()
 
     results["cost_usd"] = round(getattr(meter, "total_usd", 0.0), 4)
     # Booking and pricing are different layers: the backend's job is to hand every model call's

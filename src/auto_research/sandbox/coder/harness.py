@@ -84,6 +84,29 @@ HARNESS_DIALECT: dict[str, str] = {
     "openai-codex": "the OpenAI Responses API",
 }
 
+#: The coding pipelines a ``coder`` member's ``harness:`` selects (design K §4.1, row K9): runtime
+#: package → ``"module:class"`` of an implementation of ``backend.CodingPipeline``, imported on use, so
+#: the contract module imports none of them. A pipeline is added by one row here, with its contract
+#: suite green (``tests/test_pipeline_contract.py``); launch refuses one that does not conform
+#: (:func:`check_pipeline_conformance`).
+PIPELINES: dict[str, str] = {
+    "claude-agent-sdk": "auto_research.sandbox.coder.claude_sdk:ClaudeSdkBackend",
+    "openai-codex": "auto_research.sandbox.coder.codex_sdk:CodexBackend",
+}
+
+
+def pipeline_class(runtime: str) -> type:
+    """The implementation :data:`PIPELINES` registers as ``runtime``, imported; raises ``ValueError``
+    naming the registered ones when there is none."""
+    import importlib
+
+    target = PIPELINES.get(runtime)
+    if target is None:
+        raise ValueError(f"no coding pipeline is registered as {runtime!r} (registered: "
+                         f"{', '.join(sorted(PIPELINES))})")
+    module, _, attribute = target.partition(":")
+    return getattr(importlib.import_module(module), attribute)
+
 
 def coder_member() -> RoleModelConfig:
     """The single configured ``coder`` member.
@@ -173,6 +196,143 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
     return cautions
 
 
+def coder_pairing_problem(member: RoleModelConfig) -> str | None:
+    """Why the ``coder`` member ``member`` cannot drive its pipeline, or ``None``: it names an SDK
+    runtime, its (provider, runtime) pair exists, a non-native pair names its endpoint, and the key
+    variable it names is set."""
+    harness = member.runtime
+    if harness == "auto_research":
+        legal = ", ".join(sorted({h for _, h in HARNESS_ENDPOINTS}))
+        return (f"the coder member {member.name!r} names no SDK runtime. Add `harness: <{legal}>` to "
+                "it in `config/models.yaml`: the runtime is what drives the author process, and it is "
+                "not inferable from the model id.")
+    key = (member.provider, harness)
+    if key not in HARNESS_ENDPOINTS:
+        supported = ", ".join(f"{provider}+{name}" for provider, name in sorted(HARNESS_ENDPOINTS))
+        return (f"the coder pairing {member.provider}+{harness} does not exist: {harness} speaks "
+                f"{HARNESS_DIALECT.get(harness, 'one wire dialect')} and {member.provider} publishes "
+                f"no endpoint in it. Supported pairings: {supported}.")
+    documented = HARNESS_ENDPOINTS[key]
+    if documented is not None and not member.base_url:
+        return (f"the coder member {member.name!r} pairs {member.provider} with {harness}, which "
+                f"needs an explicit endpoint. Add `base_url: {documented}` (the endpoint "
+                f"{member.provider} documents for {harness}) to it in `config/models.yaml`.")
+    if member.key_env and not os.environ.get(member.key_env):
+        return (f"the coder member {member.name!r} authenticates from ${member.key_env}, which is "
+                f"unset. Add {member.key_env} to `.env` (and to `.env.example` as a documented "
+                "requirement) before authoring with this member.")
+    return None
+
+
+def _descendants() -> dict[int, str]:
+    """This process's living descendants, ``{pid: command line}``, read from ``/proc`` (a zombie
+    counts as gone: it runs nothing)."""
+    from pathlib import Path
+
+    parent: dict[int, int] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+            state, ppid = stat[stat.rindex(")") + 2:].split()[:2]
+        except (OSError, ValueError):
+            continue  # gone meanwhile
+        if state not in ("Z", "X"):
+            parent[int(entry.name)] = int(ppid)
+    found: dict[int, str] = {}
+    frontier = [os.getpid()]
+    while frontier:
+        pid = frontier.pop()
+        for child, ppid in parent.items():
+            if ppid == pid and child not in found:
+                try:
+                    command = (Path("/proc") / str(child) / "cmdline").read_bytes()
+                except OSError:
+                    command = b""
+                found[child] = command.replace(b"\0", b" ").decode(errors="replace").strip()
+                frontier.append(child)
+    return found
+
+
+async def _probe_problems(implementation: type, member: RoleModelConfig, runtime: str) -> list[str]:
+    """Item 4 of ``pipeline_conformance``: ``probe`` reports a name (the runtime it is registered
+    as) and a version, and leaves none of the processes it started running (any found is ended)."""
+    import asyncio
+    import signal
+    import tempfile
+    from pathlib import Path
+
+    from auto_research.sandbox.coder.backend import PipelineProbe
+
+    before = set(_descendants())
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="pipeline-probe-") as home:
+        try:
+            report = await asyncio.wait_for(implementation.probe(member, Path(home)), timeout=120)
+        except Exception as exc:  # noqa: BLE001 — a failed probe is the finding
+            problems.append(f"its probe failed: {type(exc).__name__}: {exc}")
+        else:
+            if not isinstance(report, PipelineProbe) or not report.version.strip():
+                problems.append(f"its probe reported {report!r}, not a PipelineProbe with a version")
+            elif report.name != runtime:
+                problems.append(f"its probe reports the program {report.name!r}; it is registered "
+                                f"as {runtime!r}")
+        left: dict[int, str] = {}
+        for _ in range(20):  # a process on its way out gets a second to finish
+            left = {pid: cmd for pid, cmd in _descendants().items() if pid not in before}
+            if not left:
+                break
+            await asyncio.sleep(0.05)
+    if left:
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        problems.append("its probe left running: " + "; ".join(f"pid {pid} ({cmd or '?'})"
+                                                              for pid, cmd in sorted(left.items())))
+    return problems
+
+
+async def check_pipeline_conformance() -> None:
+    """Launch preflight ``pipeline_conformance`` (design K §9, row K9), for every coding pipeline a
+    seat or template can select (the runtime each ``coder`` member names): (1) it subclasses the
+    contract's ``CodingPipeline`` and implements every endpoint with the contract's signature, (2) it
+    declares the host services it uses, each one the host offers (``backend.conformance_problems``),
+    (3) the member's (provider, runtime) pairing is legal and its key variable set
+    (:func:`coder_pairing_problem`), (4) its ``probe`` starts the program in its jail with no model
+    call, reports name and version, and leaves nothing running. Raises ``ValueError`` naming each
+    member, implementation and problem."""
+    from auto_research.models import load_registry
+    from auto_research.sandbox.coder.backend import conformance_problems
+
+    group = load_registry().config.roles.get("coder")
+    problems: list[str] = []
+    for member in (group.members if group is not None else ()):
+        found: list[str] = []
+        pairing = coder_pairing_problem(member)
+        if pairing:
+            found.append(pairing)
+        target = PIPELINES.get(member.runtime)
+        if target is None:
+            if not pairing:
+                found.append(f"no coding pipeline is registered as {member.runtime!r}")
+        else:
+            try:
+                implementation = pipeline_class(member.runtime)
+            except Exception as exc:  # noqa: BLE001 — an unimportable implementation is the finding
+                found.append(f"{target} does not import: {type(exc).__name__}: {exc}")
+            else:
+                shape = conformance_problems(implementation)
+                found += shape
+                if not shape:
+                    found += await _probe_problems(implementation, member, member.runtime)
+        problems += [f"coder member {member.name!r} ({target or member.runtime}): {p}" for p in found]
+    if problems:
+        raise ValueError("; ".join(problems))
+
+
 def check_coder_harness_supported() -> None:
     """Launch-time preflight: the coder's (provider, harness) pair exists and is configured, and every
     unit's members name a runtime it can run on (:func:`check_unit_runtimes`).
@@ -183,47 +343,16 @@ def check_coder_harness_supported() -> None:
     cautions = check_unit_runtimes()
 
     member = coder_member()
-    harness = member.runtime
-    if harness == "auto_research":
-        legal = ", ".join(sorted({h for _, h in HARNESS_ENDPOINTS}))
-        raise ValueError(
-            f"the coder member {member.name!r} names no SDK runtime. Add `harness: <{legal}>` to it "
-            "in `config/models.yaml`: the runtime is what drives the author process, and it is "
-            "not inferable from the model id."
-        )
-
-    key = (member.provider, harness)
-    if key not in HARNESS_ENDPOINTS:
-        supported = ", ".join(
-            f"{provider}+{name}" for provider, name in sorted(HARNESS_ENDPOINTS)
-        )
-        raise ValueError(
-            f"the coder pairing {member.provider}+{harness} does not exist: {harness} speaks "
-            f"{HARNESS_DIALECT.get(harness, 'one wire dialect')} and {member.provider} publishes "
-            f"no endpoint in it. Supported pairings: {supported}."
-        )
-
-    documented = HARNESS_ENDPOINTS[key]
-    if documented is not None and not member.base_url:
-        raise ValueError(
-            f"the coder member {member.name!r} pairs {member.provider} with {harness}, which "
-            f"needs an explicit endpoint. Add `base_url: {documented}` (the endpoint "
-            f"{member.provider} documents for {harness}) to it in `config/models.yaml`."
-        )
-
-    if member.key_env and not os.environ.get(member.key_env):
-        raise ValueError(
-            f"the coder member {member.name!r} authenticates from ${member.key_env}, which is "
-            f"unset. Add {member.key_env} to `.env` (and to `.env.example` as a documented "
-            "requirement) before authoring with this member."
-        )
+    problem = coder_pairing_problem(member)
+    if problem:
+        raise ValueError(problem)
 
     # Configured correctly, but never proven against the real service. The launch continues and
     # says so, so a first-time failure reads against a known gap instead of looking like a defect
     # in the authoring flow.
-    unverified = UNVERIFIED_PAIRINGS.get(key)
+    unverified = UNVERIFIED_PAIRINGS.get((member.provider, member.runtime))
     if unverified:
-        cautions.append(f"the coder pairing {member.provider}+{harness} is {unverified}. Authoring "
+        cautions.append(f"the coder pairing {member.provider}+{member.runtime} is {unverified}. Authoring "
                         "on it is a first run, not a repeat of a tested path")
     if cautions:
         from auto_research.preflight import PreflightWarning
