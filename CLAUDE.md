@@ -371,8 +371,8 @@ class's parse job and printed as brackets in every channel text a unit wrote.
 `SeatRouter.deliver_reply`. `DebateToConverge`: peers' reports and figures each round, the lead judges, cap 3 rounds, a
 commit reloads the registry and reruns the workers.
 
-**Spawning and resume** (step 5, §9.7). A unit whose definition holds a grant declares `spawn(definition, brief)`
-(every shipped definition grants all four); a child's reach, network and environments lie within the run's scope,
+**Spawning and resume** (step 5, §9.7). A unit whose grant lists a definition declares `spawn(definition, brief, grant)`
+(the starting units' templates list all four; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
 `max_agents` 20 and `max_depth` 5 are run-wide; the spawn returns at once, the child's filed report (or recorded
 failure) reaches the parent's inbox and its citations the parent's citable scope; children live for the run, torn
 down leaf to root by the instance table's parent pointers. **The ledger is the run's checkpoint:** LangGraph runs
@@ -556,7 +556,7 @@ four walls (ruling 2026-11-22). Its hooks may speed a rule up; none enforces one
                            ▼                ▼                ▼
   ┌──────────────────────────────────── MTA unit ─────────────────────────────────────┐
   │ definition  config/units/<name>.yaml: source · model · prompt · report · validators │
-  │             tool_sets · execution · toolkits · coding_pipeline · caps               │
+  │             tool_sets · execution · toolkits · grant · caps                         │
   │ harness     loop · ToolSet · dispatch · budget + grace · context and compaction     │
   │ (guard-free) fault containment · hooks: before_turn inject after_model wrap_tool    │
   │                                         on_stop on_end                              │
@@ -591,8 +591,8 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 4. **Texts are not evidence:** channel messages and a human's text mint no receipt and widen no citable scope.
 5. **Reach is bounded by the run** (ruling 2026-11-22, replacing "monotone down the tree"): every spawned unit's
    filesystem reach, network and environments lie within the run's global scope (the places configured for the run, its
-   toolkits' environments, network as the run allows); spawn rights come from the unit's own definition's grant, within its parent's grant (frozen cell; moot while every
-   definition grants every definition); the
+   toolkits' environments, network as the run allows); a unit's grant (what it may spawn, which toolkits it may author into) is set by its parent at spawn, a subset of
+   the parent's own (step 6, 2026-11-29); the
    agent count and depth are run-wide caps; asking for more is refused at spawn (step 5).
 6. **Commit ⇔ gate ∧ decorrelated review**, one tool per commit, on a branch; no concept of master.
 7. **No write outside declared roots:** none into `auto_research`, none into a toolkit except through the pipeline's
@@ -636,10 +636,9 @@ field exists only where two roles differ, plus identity.**
 | `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
 | `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | worker only |
 | `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
-| `coding_pipeline` | the toolkit its coding pipeline authors into (`str \| None`, kind B's target; ruling 2026-11-22); only the lead's seat may hold it until step 6 | lead `research_toolkit` |
 | `caps.react_loop` | an `orchestration.yaml` key, read by production's reader (one source) | librarian `librarian_react_loop_cap`, others `react_loop_cap` |
 | `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a); `network` (bool: off jails the unit's REPL and shell without network) and `environments` (`all` or names; `[]` = the default only; needs `execution`) (step 5, G1) | reviewer and lead read `[run, papers, toolkits]`, worker `[runs, software]` and writes `[own]`, librarian nothing; lead `{db: reader}`, worker `{db: producer}`; network on everywhere; environments worker `all`, others `[]` |
-| `grant` | `Grant(children, max_agents?, max_depth?)`: the definitions the unit may spawn; caps only lower the run's (step 5, G1) | every definition grants all four (any to any, ruling 2026-11-22) |
+| `grant` | the unit's allow-list `Grant(spawn, author_tools, max_agents?, max_depth?)`: the definitions it may spawn, the toolkits its coding pipeline may author into (kind B's target; at most one today, needing a report kind that files briefs and a passing vendor pair), caps only lowering the run's (step 5 G1; step 6, rulings 2026-11-29: a child's grant is the one its parent passes at spawn, a subset of the parent's, omitted = nothing) | templates: `spawn` all four everywhere; `author_tools` lead `[research_toolkit]`, others `[]` |
 
 Grants, a reach's network and environments are definition fields since step 5 (G1); the spawn tool that uses a grant is S1.
 A definition names no validator: each report class's jobs are `orchestration.yaml` `report_jobs` (ruling 3,
@@ -790,8 +789,11 @@ state under the data dir).
   was stopped"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
   name (depth 0), a spawned one `<parent>/<call>`; a monitor over an existing ledger rebuilds its instances. The event
   classes not yet stamped are tracked in §13.
-- **Grants today** (ruling 2026-11-22): any unit may spawn any unit (every shipped definition grants every definition);
-  the total agent count is the only spawn cap besides depth (no concurrency or spend cap).
+- **Grants** (rulings 2026-11-29, replacing 2026-11-22's "any to any"): each unit's grant is an allow-list on its seat
+  file (`spawn`, `author_tools`, caps); the starting units' come from the templates, a child's is what its parent passes
+  in `spawn(…, grant=)`, a subset of the parent's (more refused; omitted = nothing; an empty `spawn` declares no spawn
+  tool). A unit wanting more asks its parent; it never changes its own grant. The total agent count is the only spawn
+  cap besides depth (no concurrency or spend cap).
 - **Kind A — a child unit:** a spawn returns at once with the child's instance name (ruling 2026-11-22); the child's
   filed report reaches the parent's inbox with its receipt closure, which enters the parent's citable scope;
   `wait_for_reply` lets time pass; `message` resumes a finished child on its kept conversation. **Children live for the
@@ -856,8 +858,12 @@ state under the data dir).
   received citable scope is rebuilt from the reports it was shown.
 - **Kind B — the coding pipeline:** author harness + gate + decorrelated co-lead + `approve_edit`. It holds **two
   pointers** (ruling 2026-11-22): its **parent**, the unit instance that spawned it, and its **target**, the toolkit it
-  works on, named by the grant (`coding_pipeline: <toolkit>`), not inferred from the parent's own `toolkits:` (the lead
-  declares none and authors into one); only the lead's seat holds the grant until step 6; the target travels with its authoring session
+  works on, named by the grant (`author_tools: [<toolkit>]`), not inferred from the parent's own `toolkits:` (the lead
+  declares none and authors into one); any unit whose grant names a toolkit holds it (row K6: the vendors coder ≠
+  holder, co-lead ≠ holder, coder ≠ co-lead checked at launch and spawn, the holder naming its pair or taking the first
+  passing one, recorded on `pipeline.link.open`; a grant needs a report kind that files briefs, so not the librarian
+  today); a chain opens in a fresh, brief, job or continued turn, never in a turn a message resumed (a message is
+  conversation, a job is work); the target travels with its authoring session
   (`build_authoring_session(target=)`, `AuthoringSession.target`, passed to gate, review and commit; step 6 row K1). The brief is a `ToolSpec` brief report of the parent's turn (`author_chain`, one per link,
   `specN`; C3 2026-11-04), bound to its session by id and read live (the coder each turn, a revision as a diff; gate and
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
@@ -952,8 +958,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   done 2026-11-22; left: the `mcp` 2.x migration (`FastMCP` → `MCPServer` in `sandbox/builtin_server.py` and the
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
-- **Step 6:** the lead's pipeline target is expressed (`coding_pipeline: <toolkit>`, L1g-b; ruling 2026-11-22: kind B
-  has a parent and a target pointer) and travels with its session (K1); step 6 makes the grant holdable by any unit.
+- **Step 6:** the grant is holdable by any unit (K6, `author_tools`); left: reload after commit (K7), crash reopen
+  (K8), regrant (K6b), LV6.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1248,7 +1254,7 @@ when closed.
   turn's result); a Codex response whose usage report never reached the meter before the kill, its calls all answered,
   is not booked; on another host with an NFS data dir the kept homes' SQLite state (Codex, WAL) would sit on NFS (this
   machine: local ext4); in a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too.
-- **Seats and toolkits (L1g):** the pipeline target travels with its session (K1), still the lead seat's grant until step 6's holder row; `store produce` takes
+- **Seats and toolkits (L1g):** the pipeline target travels with its session (K1), named by the holder's `author_tools` (K6); `store produce` takes
   `--toolkit` when several are declared; the `runs` place exposes the pipeline's authoring worktrees to a worker reading
   it; a tool no declared toolkit owns is still granted (only fakes have one); the fresh-turn seat read verifies only.
 - **Opener:** one stuck in a hung mount cannot be reaped (abandoned after 10 s, one process per timeout); `read_file`
@@ -1301,9 +1307,10 @@ unmeasured [I20].
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
 `catalog_query` as "a catalog listing"; observed: `search_literature` and `text_search` mint no receipt though
 `NOT_EVIDENCE_NAMES` lists one; a `commit` receipt's `commit_sha`/`toolkit_commit` stay empty (the record holds the
-SHA); a product records no parent receipt. The drivers' worker turn sits about 900 tokens under the cold-cache
-compaction floor (`compaction_cold_min_tokens` 20,000; 19,120 estimated after row VB's prompts), so prompt growth of
-that size makes the turn-boundary compaction fork and scripted tests far from the change run past their scripts.
+SHA); a product records no parent receipt. The drivers run with `compaction_cold_min_tokens` 30,000 (production
+20,000; step 6 K6) because their scripted lead and worker turns sit near 20,000 tokens: a turn-boundary fork there
+would run model calls no script holds. Scripted tests outside the drivers keep production's floor, so prompt growth
+there can still run past their scripts.
 
 **This machine** (moved 2026-11-21 to `/home/tomth/AR`)
 - **Set up 2026-11-21:** HEASoft 6.37.1 (HEASARC conda, XSPEC 13.0.1, python 3.14, + `mcp`) at `~/astro-software/heasoft` as the human `astropy` env; CALDB (IXPE, NuSTAR, geomag) at `~/astro-software/CALDB`; local store under `ar_runtime/store{,.d,.run}`; fixture paper in `ar_runtime/papers/`. **Absent:** `/data/fzhou` (test data, relxill), `lualatex`, XSPEC model data (`ftgetmodeldata` when needed); `ar-xspec` needs a pipeline rebuild for 6.37.1; preflight fails only `toolkit_test_data`. `test_live_blue_ref_chain.py` and the provenance-html worker cells need the IXPE data.
@@ -1458,3 +1465,11 @@ ruling; detail in git history.
   the builder uses conda-forge only; a value computed only from chosen inputs is a choice; only `acquire` and
   `data_catalog` turn an identifier into a store record; a read refuses a record naming a store its toolkit does not
   declare.
+- 2026-11-29 — Step 6 rows K3f, K9f, K6 merged. Rulings (user): links of a chain open in parallel, the holder
+  coordinating them by message (a coder told to wait ends its turn; a released link's worktree is refreshed onto the
+  new tip at its next turn, K7); the grant is an allow-list (`spawn`, `author_tools`, caps) the parent sets at spawn,
+  omitted = nothing, a subset of its own; a parent may regrant an active child, applied at the child's next turn
+  (K6b); a unit wanting more asks its parent; review findings on behaviour or tradeoffs are ruled by the coordinating
+  session, never by the coding agent. Main's calls: resumed (message) turns stay read-only, a holder authors in a fresh
+  or job turn; the oracle edits in `test_commit_and_roots.py` (a link's worktree) and `test_reach.py` (`children` →
+  `spawn`) accepted.

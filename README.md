@@ -293,8 +293,10 @@ done (its live cells pending): each report class's validation jobs in `orchestra
 boxes and lineage, is done (its live cells pending): the citing syntax as one formal grammar, a typed number is plain
 text, each cited value shown in an evidence, choice, fixed or paper box drawn only by the runtime (for agents, on the
 HTML page and in LaTeX), every evidence value's chain required to reach the data store, and every toolkit tool
-declaring the roles of what it returns (refused at launch and by the CI pipeline otherwise). Next: the coding
-pipeline as a grant (6), topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
+declaring the roles of what it returns (refused at launch and by the CI pipeline otherwise). Step 6 is in
+progress: any unit whose grant lists a toolkit (`author_tools`) may author tools into it, each link in its own worktree,
+links landing one at a time through a merge queue per toolkit, one credit pool per toolkit, and the toolkit's own CI
+jobs (`ci.yaml`) run on every submission. Next: the rest of step 6, topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
 archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
 
 ---
