@@ -109,7 +109,8 @@ the run's table (`units.run.Run.restore`), so a resume never refills them ([A30]
     keys its turns;
   - `lead_cycle(lead, workers, reports, task, *, debate_round, failures=None, notify=True,
     pass_=None)` — one lead cycle on the filed reports, notice first when `notify`, its pipeline
-    target (`toolkit_root`) offered on every cycle;
+    target (`toolkit_root`) offered on every cycle; its catalogue from `_lead_catalogue` (the recorded
+    text for a key the lead ran, else the refreshed run registry, recorded `analyst.lead.catalogue`);
   - `revision_task(workers, task, index, reports, last_round=None) -> (task, peer_reports)` — worker
     `index`'s revision turn;
   - internals: `_initial_reports`, `_revision_round`, `_run_worker` (`None` on a
@@ -166,3 +167,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   that worker's failure; the run stops.
 - 2026-11-29 — Phase 3 step 6 row K5: the strategy counts no author credit: `AuthorCredits`, `author_budget`, `run(credits=)`, `_Pass.credits`, `tool_author_cap` and `lead_cycle`'s charge lines removed (each toolkit's pool, `units.pipeline.ToolkitQueue` on the run's table, is drawn as links open and replayed from the ledger); the offer gate `_requested_on_target` retired (authoring offered on every cycle of a run with a pipeline target, design §2.3).
 - 2026-11-29 — Phase 3 step 6 row K7: the debate reloads nothing. `_reload_toolkit`, `_serves_target`, the failure-path reload after a lead's failed cycle (with its `analyst.toolkit.reload_error`) and `_augment_with_authored_tool` retired; `_initial_reports` lost `authored=`. A landed tool reaches each reran worker at its fresh turn (its pinned view moved, the chain's ruled notice in its first message; `units.unit.Unit.take_toolkit`); `lead_cycle` refreshes the run's registry (`ToolkitRegistry.refresh`) before the lead's catalogue. The rerun after a commit is unchanged.
+- 2026-11-29 — Row K7 (K8's finding, main's ruling): a lead cycle re-issued under a key the lead ran reads the catalogue its record holds (`_lead_catalogue`: each fresh key's catalogue text recorded `analyst.lead.catalogue {key, catalogue}`, read back by `_recorded_catalogue`), so a tool landed since never changes the re-executed cycle's arguments (KeyDiverged); a fresh key reads the run's registry, refreshed when a checkout moved.

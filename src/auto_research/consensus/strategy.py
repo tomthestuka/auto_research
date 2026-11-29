@@ -364,13 +364,12 @@ class DebateToConverge:
         if notify:
             await self._notify_lead(lead, workers, reports, failures,
                                     msg_id=pass_.notice_id() if pass_ is not None else None)
-        refresh = getattr(self.registry, "refresh", None)
-        if refresh is not None:
-            refresh()  # a checkout a chain landed into since the last cycle is read again (row K7)
-        task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
+        key = pass_.lead_key() if pass_ is not None else None
+        # The lead's catalogue: every toolkit's tools, read again when a chain landed since the last
+        # cycle (row K7); a cycle re-issued under a key the lead ran reads the one it was given.
+        task = with_catalogue(task, await self._lead_catalogue(lead, key))
         sources, filed = _filed(workers, reports)
         requests = _tool_requests(workers, reports)
-        key = pass_.lead_key() if pass_ is not None else None
         if pass_ is not None:
             await pass_.issue(lead, key, self.monitor)
             pass_.cycles += 1
@@ -408,6 +407,29 @@ class DebateToConverge:
         peers = [i for i, report in enumerate(reports) if i != index and report is not None]
         return (self._with_peer_tools(workers, task, index, last_round), _peers_for(reports, index),
                 [requests[i] for i in peers])
+
+    async def _lead_catalogue(self, lead: LeadLike, key: str | None) -> Any:
+        """What the lead's cycle under ``key`` reads its catalogue from (``with_catalogue``). A key the
+        lead already ran (a pass re-executed on a resume, step 5 R2f) reads the catalogue it was given,
+        from its ``analyst.lead.catalogue`` line: a tool landed since would change the cycle's task and so
+        its key's arguments (what a re-issued key reads comes from the record). A fresh key reads the run's
+        registry, refreshed when a checkout moved (row K7), and records the text it hands on."""
+        ran = getattr(lead, "turn_of_key", None)
+        if key is not None and callable(ran) and ran(key) is not None:
+            recorded = _recorded_catalogue(self.monitor, key)
+            if recorded is not None:
+                return _Catalogue(recorded)
+        refresh = getattr(self.registry, "refresh", None)
+        if refresh is not None:
+            refresh()
+        catalogue = getattr(self.registry, "tool_catalogue", None)
+        if key is not None and catalogue is not None:
+            text = catalogue()
+            await _record(self.monitor, LEAD_CATALOGUE, level=8, summary=f"The lead's catalogue for {key}",
+                          actor=getattr(lead, "agent_key", None) or "analyst_lead",
+                          data={"key": key, "catalogue": text})
+            return _Catalogue(text)
+        return self.registry
 
     async def _resume_after_authoring(
         self,
@@ -698,6 +720,38 @@ class DebateToConverge:
         return task.model_copy(
             update={"instructions": "\n\n".join(filter(None, [task.instructions, summary]))}
         )
+
+
+#: The catalogue a lead cycle was handed, by its key (row K7): ``{key, catalogue}``.
+LEAD_CATALOGUE = "analyst.lead.catalogue"
+
+
+@dataclass(frozen=True)
+class _Catalogue:
+    """A catalogue as text, read by ``with_catalogue`` as a registry's."""
+
+    text: str
+
+    def tool_catalogue(self) -> str:
+        return self.text
+
+
+def _recorded_catalogue(monitor: Any, key: str) -> str | None:
+    """The catalogue the run's ledger records for the lead's cycle ``key`` (its latest line), or
+    ``None``."""
+    from auto_research.monitor.events import read_rows
+
+    path = getattr(monitor, "jsonl_path", None)
+    if path is None:
+        return None
+    run_id = getattr(monitor, "run_id", None)
+    found = None
+    for row in read_rows(path, needles=(f'"{LEAD_CATALOGUE}"',)):
+        data = row.get("data") or {}
+        if (row.get("event") == LEAD_CATALOGUE and isinstance(data, Mapping) and data.get("key") == key
+                and (run_id is None or row.get("run_id") == run_id) and isinstance(data.get("catalogue"), str)):
+            found = data["catalogue"]
+    return found
 
 
 def _augment_with_failed_tool(task: AnalysisTask, tool_spec: Any, result: Any) -> AnalysisTask:

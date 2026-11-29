@@ -736,3 +736,54 @@ def test_f9_the_unclean_error_names_the_dirty_paths(tmp_path):
     with pytest.raises(ToolkitBranchUnclean) as exc:
         check_toolkit_branch_clean(repo, "ai")
     assert "obsdb_catalog/neutral.py" in str(exc.value)
+
+
+def test_a_lead_cycle_re_issued_under_a_key_it_ran_reads_the_catalogue_it_was_given(tmp_path):
+    """Row K7 (K8's finding): a tool landed after a cycle started changes the run's catalogue; the same
+    cycle re-executed on a resume (its key ran) reads the catalogue its record holds, so its arguments
+    hash as they did; a fresh key reads the refreshed registry."""
+    from types import SimpleNamespace
+
+    from auto_research.consensus.strategy import _Pass
+    from auto_research.monitor.events import RunMonitor
+
+    class Registry:
+        text = "Available: fit"
+
+        def refresh(self) -> bool:
+            return False
+
+        def tool_catalogue(self) -> str:
+            return self.text
+
+    class Lead:
+        agent_key = "analyst_lead"
+
+        def __init__(self) -> None:
+            self.ran: set[str] = set()
+            self.tasks: list = []
+
+        def turn_of_key(self, key):
+            return SimpleNamespace(key=key) if key in self.ran else None
+
+        async def run_cycle(self, task, reports, *, key=None, **kwargs):
+            self.ran.add(key)
+            self.tasks.append(task.instructions)
+            return SimpleNamespace(author_budget=0)
+
+    registry, lead = Registry(), Lead()
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
+    debate = DebateToConverge(registry=registry, monitor=monitor)
+    task = AnalysisTask(question="q")
+
+    async def cycle():
+        await debate.lead_cycle(lead, [], [], task, debate_round=0, notify=False,
+                                pass_=_Pass(step=1, results=[]))
+
+    asyncio.run(cycle())
+    registry.text = "Available: fit, band_totals"  # a tool landed in that cycle
+    asyncio.run(cycle())  # the pass re-executed on a resume: the same key, which the lead ran
+    lead.ran.clear()
+    asyncio.run(cycle())  # a key the lead never ran reads the registry as it is now
+    assert ["band_totals" in t for t in lead.tasks] == [False, False, True]
+    assert lead.tasks[0] == lead.tasks[1]
