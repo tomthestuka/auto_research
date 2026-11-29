@@ -194,8 +194,9 @@ class ToolkitBranchUnclean(RuntimeError):
     A ``RuntimeError`` subclass so the launch preflight still aggregates it normally, but a
     distinct type so the **mid-run** authoring path can catch it specifically and degrade to an
     honest §9.6 terminal instead of crashing the run (a generic ``except RuntimeError`` would
-    mask real bugs). At resume time the branch is healed first (``heal_toolkit_branch_if_dirty``)
-    so this should not fire; it is the defense-in-depth for a tree dirtied mid-run.
+    mask real bugs). Since row K2 no coder edits the root checkout and the runtime moves it only by
+    the queue's fast-forward, so a dirty root is a person's edit: the launch refuses it, and so does
+    a resume (row K8, ``graph.runtime``), leaving the edit for that person.
     """
 
 
@@ -227,7 +228,7 @@ def check_toolkit_branch_clean(root: Path | None = None, branch: str | None = No
             f"The toolkit ({root}) has uncommitted changes on {branch!r}. A prior tool "
             f"authoring may have failed terminally and left edits for you to inspect (§9.9).\n"
             f"Uncommitted paths:\n" + "".join(f"  {p}\n" for p in _dirty_paths(root))
-            + f"Review and clean before the next run, or re-run with resume=True to auto-heal:\n"
+            + f"Commit or remove them on the checkout, then start (or resume) the run:\n"
             f"  git -C {root} status\n"
             f"  git -C {root} restore . && git -C {root} clean -fd   # discard, if appropriate"
         )
@@ -835,7 +836,7 @@ def _save_diff_and_reset(
     ``git clean -fd``. Returns the patch path (or ``None`` when there was nothing to save).
 
     The shared core of the failed-attempt reset (:func:`_reset_direct_tree`) and the resume-time
-    heal (:func:`heal_toolkit_branch_if_dirty`). Everything is staged first so the diff captures
+    heal it once served. Everything is staged first so the diff captures
     new untracked files (and any coder commit, diffed against ``reset_to``); the reset unstages
     it. Raises on a git failure — the caller decides whether to swallow it; a failure of the
     reset itself raises :class:`TreeResetFailed`, carrying the patch already saved, and a failed
@@ -1056,16 +1057,6 @@ def discard_submission_snapshots(worktree_base: Path, tool_name: str) -> None:
     import shutil
 
     shutil.rmtree(_submissions_dir(Path(worktree_base), tool_name), ignore_errors=True)
-
-
-class BranchHealResult(NamedTuple):
-    """Outcome of a resume-time authoring-branch heal (for a monitor event)."""
-
-    healed: bool
-    reason: str  # "clean" | "healed" | "not_git" | "wrong_branch" | "error: <repr>"
-    base_ref: str | None = None
-    patch_path: Path | None = None
-    note: str | None = None  # e.g. a healed tree whose patch could not be saved (C2d)
 
 
 def committed_environments(toolkit_root: Path, manifest: dict[str, str],
@@ -1350,61 +1341,6 @@ def _rebuild_drifted(toolkit_root: Path, env_id: str, prefix: Path, record: dict
     return {**result, "error": built["error"]}
 
 
-def heal_toolkit_branch_if_dirty(
-    run_directory: Path,
-    *,
-    root: Path | None = None,
-    branch: str | None = None,
-) -> BranchHealResult:
-    """Resume-time repair (§12): tidy a dirty authoring branch left by a hard-kill *during
-    authoring* (whose in-process failure reset never ran), so a resumed run's first authoring
-    attempt does not die on :func:`check_toolkit_branch_clean` — the unrecoverable restart loop.
-
-    Runs the **same** cleanup a failed authoring session runs: reset the branch to the per-attempt
-    base-ref persisted by :func:`build_authoring_session` (:func:`_base_ref_path`, beside the ledger;
-    falls back to ``HEAD`` when absent), after saving the discarded work as a
-    ``resume_heal_*.patch``. Resetting to the recorded base-ref (not blindly to ``HEAD``) drops the
-    killed attempt's mess **and** any commit it slipped, while preserving tools committed earlier
-    in the chain.
-
-    No-op on a clean tree, a non-git ``root``, or a wrong current branch (a config problem the
-    preflight surfaces loudly). Best-effort/tolerant — a git failure returns ``reason="error: …"``
-    rather than raising, so resume falls through to the (loud) preflight check instead of crashing
-    here. Sync (git is subprocess-sync); the caller records a ``run.resume.heal`` monitor event
-    from the returned result once its monitor exists.
-    """
-    root = Path(root) if root is not None else _resolve_toolkit_root()
-    branch = branch or _resolve_tool_author_branch()
-    if not (root / ".git").exists():
-        return BranchHealResult(False, "not_git")
-    base_ref: str | None = None
-    try:
-        remove_untracked_ignores(root)  # files a coder-written `.gitignore` hid become dirty
-        purge_bytecode(root)  # git ignores bytecode: "clean" must not keep a planted `.pyc`
-        if not _is_dirty(root):
-            return BranchHealResult(False, "clean")
-        if _current_branch(root) != branch:
-            return BranchHealResult(False, "wrong_branch")
-        base_ref = _read_persisted_base_ref(run_directory)
-        if base_ref is not None and not _is_ancestor(root, base_ref, "HEAD"):
-            # A base ref the branch never passed through is not an attempt's start: refuse it
-            # rather than reset the branch there (F27).
-            return BranchHealResult(False, f"refused: base ref {base_ref[:12]} is not an ancestor of HEAD")
-        reset_to = base_ref or "HEAD"
-        patch_path = _save_diff_and_reset(
-            root, reset_to, Path(run_directory) / "authoring", patch_prefix="resume_heal",
-        )
-        return BranchHealResult(True, "healed", base_ref, patch_path)
-    except PatchSaveFailed as exc:
-        # The tree was reset; only its patch is missing, which the record says (C2d).
-        return BranchHealResult(True, "healed", base_ref, None,
-                                note=f"the patch of the discarded work could not be saved: {exc}")
-    except Exception as exc:  # noqa: BLE001 — never crash the launch; the preflight is the loud backstop
-        # A reset that failed after its patch was saved keeps the patch in the record (C2c).
-        patch = exc.patch if isinstance(exc, TreeResetFailed) else None
-        return BranchHealResult(False, f"error: {exc!r}", base_ref, patch)
-
-
 # Captured so ``propose_and_pr``'s ``approve_edit`` parameter (a test seam) can default to
 # the real implementation without the local name shadowing the module-level function.
 _DEFAULT_APPROVE_EDIT = approve_edit
@@ -1525,6 +1461,14 @@ def _initial_message(tool_spec: ToolSpec, structure_context: str, dependencies: 
 def _restored_note(entry: dict) -> str:
     """The seed-message section for a restored submission: what the tree already holds and the
     feedback it last earned, so the coder continues rather than restarts."""
+    if entry.get("unapplied"):
+        return "\n".join([
+            "## Restored prior work",
+            f"A previous session for this tool was interrupted after submission {entry.get('index')}. "
+            "That submission no longer applies onto the working tree, which sits at the base the "
+            f"session started from; the submission is saved as a patch at {entry['unapplied']}. "
+            "Read it, bring its work onto the tree, re-run pytest until green, then stop.",
+        ])
     lines = [
         "## Restored prior work",
         f"A previous session for this tool was interrupted after submission {entry.get('index')}. "
@@ -1979,6 +1923,10 @@ class AuthoringSession:
                     data={"text": message, "queued": len(self._queued)},
                 )
                 return "queued"
+        if not self._program_started and self.start_failed is None:
+            # A link reopened at a resume whose program has not started yet (row K8): its first turn
+            # is its task, whatever reaches it first.
+            message = f"{self.initial_message}\n\n{message}"
         self.start_drive(message)
         return "started"
 
@@ -2442,8 +2390,8 @@ class AuthoringSession:
         # the §9.9 gate-entry backstop below (which reverts on a moved HEAD and cannot otherwise
         # tell this legitimate commit from a coder's illegitimate one — a later submit_for_review
         # reverted an approved commit, observed live), `aclose`'s failure reset (which would
-        # otherwise reset *behind* a legitimate commit), and the resume-time heal, which does a
-        # `reset --hard` to the persisted value after a hard kill.
+        # otherwise reset *behind* a legitimate commit), and a resume's reopen of the link (row
+        # K8), which opens its tree at the persisted value.
         self._base_ref = commit_sha
         self._persist_base_ref()
         # The committed work now lives in git; the snapshot record has nothing left to restore.
@@ -2503,6 +2451,31 @@ class AuthoringSession:
         """The change re-applied onto a moved base has the patch id the co-lead approved: its verdict
         stands for the manifest the CI pipeline judged at the new base."""
         self._reviewed_manifest = gate.manifest
+
+    async def adopt(self, sha: str) -> None:
+        """A landing the run stopped in after its fast-forward (row K8: ``pipeline.land.intent``, and
+        the authoring branch holds ``sha``): recorded as this session's commit, never landed again,
+        with the commit tail a landing runs (the brief locked, the base advanced, the snapshots
+        dropped, ``commit``, the environments the commit concerns built, read from the commit itself
+        against its parent, ``merge_queue.commit_manifest``)."""
+        from auto_research.sandbox.merge_queue import commit_manifest
+
+        self.last_commit_sha = sha
+        if self.brief is not None:
+            self.reviewed_spec_sha = self.reviewed_spec_sha or self.brief.sha256
+            self.brief.lock("commit")
+        self.commits.append(sha)
+        self._base_ref = sha
+        self._persist_base_ref()
+        discard_submission_snapshots(self._link_dir, self.tool_spec.proposed_tool_name)
+        await _emit(
+            self._monitor, "commit", level=3,
+            summary=f"adopted {self.tool_spec.proposed_tool_name} → {sha[:10]} (landed before the run stopped)",
+            data={"tool": self.tool_spec.proposed_tool_name, "commit_sha": sha, "branch": self.branch,
+                  "adopted": True},
+        )
+        manifest = await asyncio.to_thread(commit_manifest, Path(self._toolkit_root), sha)
+        self.env_note = await self._build_environments(manifest)
 
     def _persist_base_ref(self) -> None:
         """Record the session's base beside the ledger (its link's file), for a resume. Best-effort."""
@@ -2787,6 +2760,18 @@ def _build_backend(
     return implementation.build(launch, services)
 
 
+class Reopen(NamedTuple):
+    """A coding link a resume reopens (row K8; ruling 7: from its last submission, no new credit):
+    ``base_ref`` the base its tree sat on when the run stopped (persisted beside the ledger,
+    :func:`_read_persisted_base_ref`), ``patch`` its last submission's snapshot (the ledger names
+    which one; ``None``: none was taken), ``entry`` what the coder is told of that submission
+    (:func:`_restored_note`; read off the ledger, never off the link folder's ``state.json``)."""
+
+    base_ref: str
+    patch: Path | None = None
+    entry: dict | None = None
+
+
 def build_authoring_session(
     tool_spec: ToolSpec,
     *,
@@ -2810,6 +2795,7 @@ def build_authoring_session(
     monitor: Any | None = None,
     link: str | None = None,
     colead_member: str | None = None,
+    reopen: Reopen | None = None,
 ) -> AuthoringSession:
     """Resolve config + hooks, make the session's worktree (§9.9, row K2), build the author harness
     (seeded via ``coder`` prompt + escalation tools), and return a **not yet connected**
@@ -2843,6 +2829,12 @@ def build_authoring_session(
 
     ``colead_member`` names the ``analyst_colead`` member the default review routes to (a holder's
     chosen layout, row K6: ``review.select_pipeline_pair``); ``None``: the first decorrelated one.
+
+    ``reopen`` (row K8, with ``direct_branch``): the link a resume reopens. Its tree opens at the
+    recorded base (which the authoring branch must hold) rather than the tip, and its last
+    submission's patch is applied there, so the coder goes on from that tree (``reopen`` on the
+    contract, with the restored note); a landing onto the moved tip re-applies it as any landing
+    does. A patch that no longer applies leaves the tree at its base, its note naming the patch.
     """
     from auto_research.toolkit_contract import pipeline_toolkit
 
@@ -2906,6 +2898,11 @@ def build_authoring_session(
         # The session's base B0, per attempt: the authoring branch's tip now. A failed attempt's tree
         # is reset to it (its patch saved first); a landing compares the tip it finds with it.
         base_ref = merge_queue.branch_tip(toolkit_root, direct_branch)
+        if reopen is not None:
+            if not _is_ancestor(toolkit_root, reopen.base_ref, base_ref):
+                raise RuntimeError(f"the recorded base {reopen.base_ref[:12]} of link {link} is not on "
+                                   f"{direct_branch}; the link cannot reopen on it")
+            base_ref = reopen.base_ref
         merge_queue.open_session_tree(toolkit_root, worktree, link_branch, base_ref)
         # Persisted beside the ledger (the link folder is the coder's to write), for a resume.
         try:
@@ -2915,7 +2912,14 @@ def build_authoring_session(
         # Restore an interrupted attempt's latest submission of this link (the pre-gate checkpoint):
         # only onto the exact base ref it was taken from. A restore failure discards the record and
         # starts clean — the snapshot is an economy, never a dependency.
-        found = find_submission_snapshot(link_dir, tool_spec.proposed_tool_name, base_ref=base_ref)
+        found = None if reopen is not None else find_submission_snapshot(
+            link_dir, tool_spec.proposed_tool_name, base_ref=base_ref)
+        if reopen is not None and reopen.patch is not None:
+            try:
+                restore_submission_snapshot(worktree, reopen.patch)
+                restored_submission = dict(reopen.entry or {})
+            except Exception:  # noqa: BLE001 — the tree stays at its base; the note says where the work is
+                restored_submission = {**(reopen.entry or {}), "unapplied": str(reopen.patch)}
         if found is not None:
             patch, state = found
             try:

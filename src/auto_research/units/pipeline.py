@@ -33,6 +33,7 @@ import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from auto_research.agents.react import (
@@ -83,10 +84,18 @@ START_FAILED = "start_failed"
 #: The argument naming which open coding session a drive tool acts on (row K5).
 CODER_ARG = "coder"
 
-#: Why a coding link the run stopped in ended (step 5 R2d; ruling 2026-11-23: reset to its base,
-#: patch saved, closed as interrupted, until row K8).
-INTERRUPTED_LINK = ("the run stopped while its coding session ran; its work was reset to its base "
-                    "at the restart, its patch saved")
+#: The ledger lines of a coding link the run stopped in (row K8): the session's counters after each
+#: submit and rebuttal (a resume reads the submissions spent from here, never from the link folder),
+#: and what a resume did with the link (``outcome``: ``adopted``, ``landed``, ``reopened``,
+#: ``failed``).
+COUNTS_EVENT = "pipeline.link.counts"
+REOPEN_EVENT = "pipeline.link.reopen"
+#: The session counters a reopened link carries over.
+COUNTERS = ("submits_used", "debates_used", "colead_refunds", "infra_refunds")
+
+#: How a drive tool's call the run stopped in is answered when its holder had coding links open.
+INTERRUPTED_DRIVE = ("{tool} was interrupted when the run stopped at {time}. The coding links open then "
+                     "are restored at the restart, and a notice follows with each one's state.")
 
 
 def _run_ending(run_control: Any) -> bool:
@@ -255,6 +264,129 @@ def recorded_links(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> 
         elif row.get("event") == "analyst.tool.authored" and data.get("brief_id"):
             closed.append(str(data["brief_id"]))
     return opened, closed
+
+
+def _window(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> tuple[int | None, int | None]:
+    """The sequences of the holder's turn ``turn``'s start and end lines (``None`` when absent)."""
+    start = end = None
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("actor") == actor and data.get("turn") == turn:
+            if row.get("event") == "unit.turn.start" and start is None:
+                start = int(row.get("sequence") or 0)
+            elif row.get("event") == "unit.turn.end":
+                end = int(row.get("sequence") or 0)
+    return start, end
+
+
+def stopped_links(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> list[dict[str, Any]]:
+    """The links the holder's turn ``turn`` opened that never closed (row K8): each its
+    ``pipeline.link.open`` line's data with that line's ``sequence``, in the order they opened; a link
+    closes with its ``analyst.tool.authored`` line naming its brief."""
+    start, end = _window(rows, actor, turn)
+    if start is None:
+        return []
+    opened: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        sequence = int(row.get("sequence") or 0)
+        if sequence <= start or (end is not None and sequence > end) or row.get("actor") != actor:
+            continue
+        data = row.get("data") or {}
+        if row.get("event") == LINK_OPEN and data.get("brief_id") and data.get("group"):
+            opened[str(data["group"])] = {**data, "sequence": sequence}
+        elif row.get("event") == "analyst.tool.authored" and data.get("brief_id"):
+            for name in [n for n, d in opened.items() if d["brief_id"] == data["brief_id"]]:
+                del opened[name]
+    return list(opened.values())
+
+
+def filed_chains(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> list[dict[str, Any]]:
+    """The arguments of every ``author_chain`` the holder's turn ``turn`` filed, in order (row K8): a
+    call answered without an error, or one the run stopped in after its links began to open (a
+    ``pipeline.link.open`` line follows its call): filing comes before any link opens."""
+    start, end = _window(rows, actor, turn)
+    if start is None:
+        return []
+    calls: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    filed: set[str] = set()
+    last: str | None = None
+    for row in rows:
+        sequence = int(row.get("sequence") or 0)
+        if sequence <= start or (end is not None and sequence > end) or row.get("actor") != actor:
+            continue
+        data, event = row.get("data") or {}, str(row.get("event") or "")
+        if event.endswith(".tool_call"):
+            last = None
+            if data.get("tool") == AUTHOR_CHAIN_TOOL:
+                call = str(data.get("tool_call_id"))
+                try:
+                    calls[call] = json.loads(str(data.get("args") or "{}"))
+                except ValueError:
+                    continue
+                order.append(call)
+                last = call
+        elif event.endswith(".tool_result") and data.get("tool") == AUTHOR_CHAIN_TOOL and not data.get("is_error"):
+            filed.add(str(data.get("tool_call_id")))
+        elif event == LINK_OPEN and last is not None:
+            filed.add(last)
+    return [calls[c] for c in order if c in filed]
+
+
+def _turn_ended(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> bool:
+    """Whether the holder's turn ``turn`` ended (its end line, or its accepted ``turn_end``)."""
+    start, end = _window(rows, actor, turn)
+    if end is not None:
+        return True
+    return any(row.get("actor") == actor and str(row.get("event") or "").endswith("turn.accepted")
+               and (row.get("data") or {}).get("turn") == turn for row in rows)
+
+
+def _landing_state(own: Sequence[Mapping[str, Any]]) -> tuple[str, str | None, Mapping[str, Any] | None]:
+    """Where a link's landing stood when the run stopped, from its own ledger lines ``own`` in order:
+    ``("intent", sha, queued)`` when its last landing line is an intent (or the landing after it),
+    ``("queued", None, queued)`` when the change entered the queue and nothing followed, else
+    ``("open", None, None)`` (never queued, or given back to its coder). ``queued``: the last queue
+    line's data before that point."""
+    from auto_research.sandbox.merge_queue import INTENT_EVENT, LAND_EVENT, QUEUE_EVENT
+
+    state, sha, queued = "open", None, None
+    for row in own:
+        event, data = row.get("event"), row.get("data") or {}
+        if event == QUEUE_EVENT:
+            state, sha, queued = "queued", None, data
+        elif event in (INTENT_EVENT, LAND_EVENT) and data.get("sha"):
+            state, sha = "intent", str(data["sha"])
+        elif event == "pipeline.land.returned":
+            state, sha, queued = "open", None, None
+    return state, sha, queued
+
+
+def _commit_minted(scope: Any, sha: str) -> bool:
+    """Whether the run's receipt store already holds a ``commit`` receipt naming ``sha`` (minted before
+    the run stopped)."""
+    for receipt in scope.store.receipts(kind="commit"):
+        try:
+            if json.loads(Path(receipt.path).read_text(encoding="utf-8")).get("commit_sha") == sha:
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
+def _interrupted_drive(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """A drive tool's call the run stopped in, when its holder had coding links open then: they are
+    restored at the restart (row K8), so the answer says a notice follows; else the plain answer."""
+    if not stopped_links(rows, call.instance, call.turn):
+        return None
+    return INTERRUPTED_DRIVE.format(tool=call.tool, time=call.stopped_at)
+
+
+def _register_interrupted_answers() -> None:
+    from auto_research.guard.server import answer_interrupted
+
+    for tool in (AUTHOR_CHAIN_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, WAIT_FOR_REPLY_TOOL):
+        answer_interrupted(tool, _interrupted_drive)
 
 
 # ── the conversation edits a closed link makes ───────────────────────────────────────────────
@@ -848,6 +980,7 @@ class Chain:
             direct_branch=self.direct_branch,
             monitor=self.lead.monitor,
             colead_member=None if layout is None else layout.colead.config.name,
+            **({"reopen": self._reopening} if getattr(self, "_reopening", None) is not None else {}),
         )
 
     def _holder(self) -> str:
@@ -869,18 +1002,23 @@ class Chain:
         return call + (f".{k}" if k > 1 else "")
 
     async def _open(self, spec: Any, brief: Any = None, name: str | None = None,
-                    started: list[bool] | None = None) -> None:
+                    started: list[bool] | None = None, *, reopen: Any = None, drive: bool = True,
+                    number: int | None = None, mark: int | None = None) -> Any:
+        """Open the link of ``brief`` as the group ``name``; returns its session. ``reopen`` (row K8,
+        ``merge_flow.Reopen``): a link a resume reopens, its tree at its recorded base with its last
+        submission; ``number`` and ``mark`` then its recorded number and where its opening call is
+        answered; ``drive``: hand the coder its task now (a link landing again first does not)."""
         name = name or self._group_name()
         if self.run is not None:
             # The group is an instance of the run (§9 ruling), one generation below its holder (the
             # holder's own name may hold "/": a spawned holder).
             self.run.open_group(self._holder(), name[len(self._holder()) + 1:])
-        self._building = name
+        self._building, self._reopening = name, reopen
         try:
             session = await self._build_session(spec)
         finally:
-            self._building = None
-        number = len(self.attempted)
+            self._building = self._reopening = None
+        number = number if number is not None else len(self.attempted)
         # The link's number and brief id ride every row the session records (B5c).
         tags = getattr(session, "link_tags", None)
         if isinstance(tags, dict):
@@ -929,7 +1067,7 @@ class Chain:
         # so `len(messages)` is the index that results turn takes. `compact_coding_span`
         # rewrites the answer there rather than cutting from it, which is what keeps the
         # opening call paired; a cut starting here orphaned it and 400'd the next call.
-        mark = len(self.messages)
+        mark = len(self.messages) if mark is None else mark
         group = Group(name=name, number=number, session=session, spec=spec,
                       brief=brief, mark=mark, link_from=mark + 1)
         self.groups[group.name] = group
@@ -943,10 +1081,13 @@ class Chain:
         # and the holder keeps its turn (measured 2026-09-12: a blocking seed held the lead still
         # for 263 s). A session predating B (a benchmark's, a test double's) has no `start_drive`;
         # it keeps the blocking call, as `execute_coder_message` does for the same reason.
+        if not drive:
+            return session
         if hasattr(session, "start_drive"):
             session.start_drive(session.initial_message)
         else:
             await session.drive(session.initial_message)
+        return session
 
     def _release(self, group: Group, session: Any) -> None:
         """The group's session leaves the run's and the toolkit's open sessions."""
@@ -1222,6 +1363,305 @@ class Chain:
                 ) if self.turn_id else {}),
             },
         )
+
+    # ── a turn the run stopped in, restored at a resume (row K8) ─────────────────────────────
+
+    async def restore(self, rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> None:
+        """Take back what the holder's turn ``turn`` did with its chain before the run stopped, from the
+        run's ledger ``rows`` (no credit regained, no closed link lost): the links opened, oldest
+        first, are its first briefs in filing order; the results of the closed ones and the decision
+        its last chain filed come back (their credits are the toolkit pool's, replayed from the run's
+        link lines, row K5). A turn that ended stops there.
+
+        A turn the run stopped in goes on (ruling 7; main's K8 rulings): every link it opened that
+        never closed is restored, at no new credit (:meth:`_restore_link`): **adopted** when its
+        landing's intent line names a commit the authoring branch holds; **landed again** when it
+        waited in the merge queue (its tree restored, the CI pipeline run again, the co-lead's
+        recorded verdict carried for the identical changeset only); else **reopened** from its last
+        submission with its coder started again on that tree. The briefs filed and never opened wait
+        again, and every ready one opens. The holder is told in one notice."""
+        _opened, authored, rationale = recorded_chain(rows, actor, turn)
+        ended = _turn_ended(rows, actor, turn)
+        if not ended:
+            # The briefs live only in the turn's memory until a link ends or the turn files: filed
+            # again from the ledger for the turn that goes on (an ended turn's are its drafts').
+            self._refile(rows, actor, turn)
+            filed = filed_chains(rows, actor, turn)
+            if filed:
+                rationale = str(filed[-1].get("rationale") or "").strip()
+        opened_ids, closed_ids = recorded_links(rows, actor, turn)
+        self.turn_id = self.turn_id or turn
+        self.attempted = [b for b in opened_ids if b in self.specs]
+        self.queue[:] = [b for b in self.queue if b not in self.attempted]
+        self.outcome.authored = list(authored)
+        self.outcome.committed = sum(r.status == "committed" for r in authored)
+        self.outcome.author_budget = self.credits_left()
+        self.closed = [b for b in closed_ids if b in self.specs]
+        if rationale is not None and self.specs:
+            self.brief = AuthoringDecision(should_author=True, rationale=rationale,
+                                           tool_specs=[b.value for b in self.specs.values()])
+        if ended:
+            return
+        if rationale is not None:
+            # Filed, never opened (the run stopped before their links could): they wait again.
+            self.queue[:] = [b for b in self.specs
+                             if b not in self.attempted and self.briefs[b].locked_by is None]
+        earlier = sum(1 for r in rows if r.get("event") == REOPEN_EVENT and r.get("actor") == actor)
+        texts = [await self._restore_link(rows, actor, data)
+                 for data in stopped_links(rows, actor, turn) if data["brief_id"] in self.attempted
+                 and data["brief_id"] not in self.closed]
+        if self.queue and self.advance_chain is not None:
+            texts.append(await self.open_ready())
+        texts = [t for t in texts if t]
+        control, key = getattr(self.lead, "run_control", None), getattr(self.lead, "agent_key", None)
+        if texts and control is not None and key:
+            control.add_steer(key, "\n\n".join(["The run restarted. Your coding links, as the runtime restored "
+                                                 "them:", *texts]),
+                              sender="runtime", kind="notice", msg_id=f"pipeline.restore/{turn}/{earlier}")
+
+    def _refile(self, rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> None:
+        """The tool briefs the turn's ``author_chain`` calls filed (:func:`filed_chains`), filed again
+        as each call filed them, ``spec<n>`` in order (``agents.react.execute_author_chain``'s own
+        normalisation, so each reads back the version it was filed at); a brief the turn's drafts
+        already restored (a later edit of it) is kept as restored."""
+        from auto_research.agents.react import _as_brief_value, _unwritten_nulls
+        from auto_research.schemas import ToolSpec
+
+        n = 0
+        for arguments in filed_chains(rows, actor, turn):
+            first, rest = arguments.get("first_link"), arguments.get("additional_links") or []
+            for item in ([first] if isinstance(first, dict) else []) + (list(rest) if isinstance(rest, list) else []):
+                n += 1
+                brief_id = f"spec{n}"
+                if brief_id in self.briefs:
+                    continue
+                value, lost = _as_brief_value(ToolSpec.model_validate(_unwritten_nulls(item)))
+                if value is None or lost:
+                    raise RuntimeError(f"brief {brief_id} as filed does not read back: {lost}")
+                self.briefs[brief_id] = BriefReport(id=brief_id, value=value)
+
+    async def _restore_link(self, rows: Sequence[Mapping[str, Any]], actor: str, opened: Mapping[str, Any]) -> str:
+        """Restore the link ``opened`` (its ``pipeline.link.open`` line's data, with its ``sequence``) as
+        :meth:`restore` says; returns what the holder is told of it."""
+        from auto_research.sandbox import merge_queue
+        from auto_research.sandbox.merge_flow import Reopen, _read_persisted_base_ref
+
+        name, brief_id = str(opened["group"]), str(opened["brief_id"])
+        brief = self.briefs[brief_id]
+        spec = brief.value
+        tool = spec.proposed_tool_name
+        own = [r for r in rows if isinstance(r.get("data"), Mapping) and r["data"].get("group") == name]
+        state, sha, queued = _landing_state(own)
+        counts = next((r["data"] for r in reversed(own) if r.get("event") == COUNTS_EVENT), {})
+        target = pipeline_target(self.lead)
+        base = (_read_persisted_base_ref(Path(self.worktree_base).parent, target.name, merge_queue.link_name(name))
+                if self.worktree_base is not None else None)
+        if base is None:  # no recorded base: the tip (its last submission then applies only if the tip held still)
+            base = merge_queue.branch_tip(Path(target.root), target.authoring_branch)
+        number = self.attempted.index(brief_id) + 1
+        mark = self._opening_mark(rows, actor, int(opened.get("sequence") or 0))
+        if state == "intent" and not merge_queue.on_branch(Path(target.root), target.authoring_branch, sha):
+            state = "queued" if queued is not None else "open"
+        outcome, text = "reopened", ""
+        try:
+            self._restore_layout(opened)
+            if state == "intent":
+                session = await self._open(spec, brief, name, reopen=Reopen(base_ref=sha), drive=False,
+                                           number=number, mark=mark)
+                await session.adopt(sha)
+                outcome, text = "adopted", await self._close_restored(
+                    name, f"Coding link {name} ('{tool}', brief {brief_id}) had landed {sha[:10]} on "
+                          f"{target.name} when the run stopped; the restart recorded it, so '{tool}' is committed.",
+                    sha)
+            else:
+                reopen = self._reopen_of(own, spec, base, link_dir=merge_queue.link_folder(
+                    Path(self.worktree_base), target.name, merge_queue.link_name(name)) if self.worktree_base else None)
+                session = await self._open(spec, brief, name, reopen=reopen, drive=state != "queued",
+                                           number=number, mark=mark)
+                for counter in COUNTERS:
+                    setattr(session, counter, int(counts.get(counter, 0) or 0))
+                if state == "queued":
+                    landed, why = await self._land_again(session, queued)
+                    if landed is not None:
+                        outcome, text = "landed", await self._close_restored(
+                            name, f"Coding link {name} ('{tool}', brief {brief_id}) had passed the CI pipeline "
+                                  "and the co-lead's review and waited to land when the run stopped; at the "
+                                  f"restart it landed as {landed[:10]}, so '{tool}' is committed.", landed)
+                    else:
+                        text = (f"Coding link {name} ('{tool}', brief {brief_id}) waited to land when the run "
+                                f"stopped; at the restart it did not land: {why} The link is open again, "
+                                f"{self._open_state(session)} Its address is {name}.")
+                else:
+                    text = (f"Coding link {name} ('{tool}', brief {brief_id}) is open again, "
+                            f"{self._open_state(session)} Its address is {name}.")
+        except Exception as exc:  # noqa: BLE001 — a link that cannot be restored is a failed link, not a dead run
+            outcome = "failed"
+            text = await self._fail_restored(name, brief, f"{type(exc).__name__}: {exc}")
+        await self.lead._record(REOPEN_EVENT, level=3, summary=f"Coding link {name} restored: {outcome}",
+                                data={"group": name, "brief_id": brief_id, "toolkit": target.name,
+                                      "outcome": outcome, "sha": sha if outcome == "adopted" else None,
+                                      **{c: int(counts.get(c, 0) or 0) for c in COUNTERS}})
+        return text
+
+    def _open_state(self, session: Any) -> str:
+        """How a link reopened at a resume stands, for the holder: its tree, its submissions, its coder."""
+        entry = getattr(session, "restored_submission", None) or {}
+        if entry.get("unapplied"):
+            tree = (f"its tree at its base; its last submission ({entry.get('index')}) no longer applies there "
+                    f"and is saved at {entry['unapplied']} for its coder")
+        elif entry:
+            tree = f"its tree holding its last submission ({entry.get('index')})"
+        else:
+            tree = "its tree at its base (it had no submission)"
+        used, cap = self._submissions_spent(session)
+        working = ("its coder starts again on that tree" if getattr(session, "drive_status", "") == "working"
+                   else "its coder idle until you message it")
+        return (f"with {tree}, {working}, no new author credit spent; review submissions used: {used} of "
+                f"{cap}.")
+
+    @staticmethod
+    def _reopen_of(own: Sequence[Mapping[str, Any]], spec: Any, base: str, *, link_dir: Any) -> Any:
+        """The ``merge_flow.Reopen`` of a link from its ledger lines ``own``: its recorded base, the
+        snapshot its last ``authoring.snapshot.saved`` line names in its link folder, and what its last
+        CI pipeline and co-lead verdict after that said (the ledger's, never ``state.json``'s)."""
+        from auto_research.sandbox.merge_flow import Reopen, _submissions_dir
+
+        saved = next((r for r in reversed(own) if r.get("event", "").endswith("authoring.snapshot.saved")), None)
+        patch, entry = None, None
+        if saved is not None and link_dir is not None:
+            index = int(saved["data"].get("index") or 0)
+            patch = Path(_submissions_dir(Path(link_dir), spec.proposed_tool_name)) / f"submit_{index:02d}.patch"
+            after = [r for r in own if int(r.get("sequence") or 0) > int(saved.get("sequence") or 0)]
+            gate = next((r["data"] for r in reversed(after) if r.get("event", "").endswith("gate.result")), None)
+            review = next((r["data"] for r in reversed(after) if r.get("event", "").endswith("review.result")), None)
+            entry = {"index": index, "gate_passed": None if gate is None else bool(gate.get("passed")),
+                     "review_approved": None if review is None else bool(review.get("approved")),
+                     "review_issues": list((review or {}).get("issues") or [])}
+            if not patch.is_file():
+                patch, entry = None, None
+        return Reopen(base_ref=base, patch=patch, entry=entry)
+
+    def _restore_layout(self, opened: Mapping[str, Any]) -> None:
+        """The coder and co-lead members the link opened with (its ``pipeline.link.open`` line; main's
+        K8 ruling), checked again by vendor; a chain given an injected author or co-lead keeps them."""
+        if self.coder is not None or self.colead is not None or self.allow_correlated_review:
+            return
+        refused = self.choose_layout(opened.get("coder") or None, opened.get("colead") or None)
+        if refused is not None:
+            raise RuntimeError(refused)
+
+    def _opening_mark(self, rows: Sequence[Mapping[str, Any]], actor: str, sequence: int) -> int:
+        """Where the call that opened a link (the holder's last chain-driving call before the link's
+        open line at ``sequence``) is answered in the rebuilt conversation; past its end when it is not
+        there, so no cut ever rewrites another message."""
+        call = None
+        for row in rows:
+            if int(row.get("sequence") or 0) >= sequence:
+                break
+            data = row.get("data") or {}
+            if (row.get("actor") == actor and str(row.get("event") or "").endswith(".tool_call")
+                    and data.get("tool") in CHAIN_DRIVING_TOOLS):
+                call = data.get("tool_call_id")
+        for index, message in enumerate(self.messages):
+            if isinstance(message, ToolResultMessage) and any(p.tool_call_id == call for p in message.results):
+                return index
+        return len(self.messages)
+
+    async def _land_again(self, session: Any, queued: Mapping[str, Any]) -> tuple[str | None, str]:
+        """Land a link that waited in the merge queue when the run stopped (``queued``: its queue line's
+        data): the CI pipeline runs again on its restored tree; the co-lead's recorded verdict is carried
+        only when that tree's changeset is the one it approved (its manifest hash and brief version);
+        then the landing goes through the queue as any landing does. ``(sha, "")`` once landed, else
+        ``(None, why)``, the link left open."""
+        from auto_research.sandbox.merge_queue import LandingReturned, manifest_sha256
+        from auto_research.schemas import ToolReviewVerdict
+
+        verdict = queued.get("verdict")
+        if not isinstance(verdict, Mapping) or not verdict.get("approved"):
+            return None, "its queue line holds no approving verdict."
+        gate = await session.run_gate_step()
+        if not gate.passed:
+            return None, f"the CI pipeline does not pass on its restored tree ({gate.reason or 'see its jobs'})."
+        if manifest_sha256(gate.manifest) != queued.get("manifest_sha256"):
+            return None, "its restored tree is not the changeset the co-lead approved; submit it for review again."
+        brief = getattr(session, "brief", None)
+        if brief is not None and queued.get("brief_sha256") and brief.sha256 != queued["brief_sha256"]:
+            return None, "its brief is not the version the co-lead reviewed; submit it for review again."
+        review = ToolReviewVerdict.model_validate(verdict)
+        session.last_review = review
+        session._reviewed_manifest = gate.manifest
+        session.reviewed_patch_id = queued.get("patch_id")
+        session.reviewed_by = queued.get("member")
+        session.reviewed_spec_sha = queued.get("brief_sha256") or (brief.sha256 if brief is not None else None)
+        try:
+            sha = await session.commit(review.commit_summary.strip() or session.tool_spec.proposed_tool_name)
+        except LandingReturned as exc:
+            return None, f"{exc}."
+        except (RuntimeError, OSError) as exc:
+            if getattr(exc, "account_wide", False):
+                raise
+            return None, f"the landing failed ({exc}); submit it for review again."
+        return sha, ""
+
+    async def _close_restored(self, name: str, fact: str, sha: str) -> str:
+        """Close the restored group ``name`` whose commit ``sha`` stands (adopted or landed again at the
+        restart): its result and record written by code alone (no fork of the holder's conversation:
+        the facts are the whole of it), its commit receipt minted once (``guard.receipts.mint_commit``),
+        its session closed. Returns what the holder is told, the receipt first."""
+        from auto_research.guard.receipts import mint_commit
+
+        group = self.groups.pop(name)
+        session, spec, brief = group.session, group.spec, group.brief
+        if brief is not None:
+            brief.bound = False
+            brief.lock("commit")
+            self._mint_brief(brief)
+        result = authoring_result(session, spec)
+        self.outcome.authored.append(result)
+        self.outcome.committed += 1
+        if brief is not None:
+            self.closed.append(brief.id)
+        text = fact + (getattr(session, "env_note", "") or "")
+        scope = self.provider.scope() if self.provider is not None and hasattr(self.provider, "scope") else None
+        if scope is not None and not _commit_minted(scope, sha):
+            text = mint_commit(scope, session, None, ToolOutcome(text=text)).text
+        await self._record_link(group, result, fact)
+        await self.lead._record(
+            "analyst.tool.authored", level=5, summary=f"Tool authoring committed: {spec.proposed_tool_name}",
+            data={"result": result.model_dump(mode="json"), "brief_id": getattr(brief, "id", None),
+                  "group": name, "restored": True},
+        )
+        try:
+            await session.aclose()
+        finally:
+            self._release(group, session)
+        return text
+
+    async def _fail_restored(self, name: str, brief: Any, why: str) -> str:
+        """A link the restart could not restore: closed as a failed link (its credit stays spent), what
+        the holder is told."""
+        group = self.groups.pop(name, None)
+        if group is not None:
+            try:
+                await group.session.aclose()
+            except Exception:  # noqa: BLE001 — the failure below is the news
+                pass
+            self._release(group, group.session)
+        spec = brief.value
+        brief.bound = False
+        if brief.locked_by is None:
+            brief.lock("link_end")
+        self._mint_brief(brief)
+        result = MergeFlowResult(tool_spec_id=getattr(spec, "id", None) or spec.proposed_tool_name,
+                                 status="failed", reason=f"the link could not be restored at the restart: {why}")
+        self.outcome.authored.append(result)
+        self.closed.append(brief.id)
+        await self.lead._record(
+            "analyst.tool.authored", level=5, summary=f"Tool authoring failed: {spec.proposed_tool_name}",
+            data={"result": result.model_dump(mode="json"), "brief_id": brief.id, "group": name, "restored": True},
+        )
+        return (f"Coding link {name} ('{spec.proposed_tool_name}', brief {brief.id}) could not be restored at the "
+                f"restart ({why}); it is recorded as a failed link.")
 
     async def close(self) -> None:
         """Release whatever is still open when the turn ends, however it ended.
@@ -1541,7 +1981,9 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
         live, why = chosen(arguments)
         if live is None:
             return unopened(why)
-        return await guard_commit(scope(), live, lambda: run(live))
+        outcome = await guard_commit(scope(), live, lambda: run(live))
+        await record_counts(live)
+        return outcome
 
     async def submit(arguments: Mapping[str, Any]) -> ToolOutcome:
         return await committed(arguments, lambda live: execute_submit(live, chain()))
@@ -1563,6 +2005,21 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
     return tools
 
 
+async def record_counts(session: Any) -> None:
+    """The session's counters on the ledger (:data:`COUNTS_EVENT`, row K8), after a submit or a
+    rebuttal returned: what a resume reads the submissions spent from. A call the run stopped in
+    records none, so it is not charged (main's ruling Q1: the crash is not the coder's fault)."""
+    monitor = getattr(session, "_monitor", None)
+    if monitor is None:
+        return
+    from auto_research.sandbox.coder.events import emit
+
+    counts = {name: int(getattr(session, name, 0) or 0) for name in COUNTERS}
+    await emit(monitor, COUNTS_EVENT, level=6,
+               summary=f"submissions used {counts['submits_used']} of {getattr(session, 'submit_cap', '?')}",
+               data=counts)
+
+
 def coder_link_for(tools: Any) -> Any:
     """The ``coder`` address a turn's source ``tools`` holds: its pipeline's (``tools.pipeline``), or,
     for a source driving one fixed session (``drive_authoring``), that session's; else a link with no
@@ -1578,8 +2035,13 @@ def coder_link_for(tools: Any) -> Any:
 
 
 __all__ = [
-    "CHAIN_DRIVING_TOOLS", "CODER_ARG", "Chain", "Group", "INTERRUPTED_LINK", "LINK_OPEN", "LINK_REFUND",
+    "CHAIN_DRIVING_TOOLS", "CODER_ARG", "COUNTERS", "COUNTS_EVENT", "Chain", "Group", "INTERRUPTED_DRIVE",
+    "LINK_OPEN", "LINK_REFUND", "REOPEN_EVENT",
     "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline", "START_FAILED", "ToolkitQueue", "TurnChainOutcome", "authoring_result", "recorded_links",
     "chain_decision", "coder_link_for", "compact_coding_span", "default_queue", "execute_wait_coders",
-    "pipeline_target", "recorded_chain", "session_tools", "unanswered_call_ids",
+    "filed_chains", "pipeline_target", "recorded_chain", "session_tools", "stopped_links",
+    "unanswered_call_ids",
 ]
+
+
+_register_interrupted_answers()

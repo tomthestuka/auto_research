@@ -941,6 +941,11 @@ class Unit(AgentRole):
         chain.turn_id = kwargs["turn_id"]
         kwargs["share_messages"] = True
         try:
+            if kwargs.get("continuing") is not None:
+                # A turn the run stopped in goes on: its chain takes back what it did, and the links it
+                # left open are restored (row K8, ``units.pipeline.Chain.restore``).
+                await chain.restore(self._ledger_rows(), getattr(self, "agent_key", None) or self.role,
+                                    kwargs["turn_id"])
             return await self._channel_react(tools=tools, resumed=resumed, declared=declared, **kwargs)
         finally:
             await pipeline.close_turn()

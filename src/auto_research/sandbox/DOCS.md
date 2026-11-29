@@ -857,7 +857,12 @@ link folder holds the session's submission snapshots (`submissions/<tool>/`), it
 environments, the patches of its uncommitted work and the Claude author's launcher and private
 folders (the backend's artifacts dir, so parallel sessions share no settings home); its base ref is
 persisted beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`), and a resumed link
-restores its last snapshot onto the same base. The author's shell imports the tree it edits (first
+reopens on it (row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))`: the tree at
+that base, which the authoring branch must hold, the snapshot the ledger names applied, a patch that
+no longer applies left named in the restored note; `AuthoringSession.adopt(sha)` records a landing the
+run stopped in after its fast-forward as the session's commit, with the commit tail and the
+environments the commit's own diff concerns, `merge_queue.commit_manifest`). A program not yet started
+is handed its task with the first text that reaches it (`AuthoringSession.send`). The author's shell imports the tree it edits (first
 on its `PYTHONPATH`). `AuthoringSession.commit` lands through `merge_queue.land` (below): under the
 toolkit's lock, re-applied onto a moved base with the CI pipeline run again there and the co-lead
 asked again only when the change's patch id changed; a change the landing gives back
@@ -902,10 +907,16 @@ def landing_trailers(session) -> dict[str, str]
   (`carry_review`, event `review.carried`); different, the co-lead again (`run_review_step`; a
   rejection or a failed review is `LandingReturned("review")`, an account-wide failure raised as it
   is; a review that raised also drops the approval of the old change). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
-  with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume),
+  with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume when
+  the branch holds the SHA, `on_branch`),
   `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
   `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Events:
-  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`.
+  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`;
+  at `land`'s entry, before the lock, `pipeline.land.queue {toolkit, link, verdict, member, patch_id,
+  manifest_sha256, brief_sha256}` (`QUEUE_EVENT`, `queued_acceptance`): what the change was accepted on,
+  so a resume lands a link that waited here again on that verdict, for the identical changeset only
+  (row K8). `INTENT_EVENT`, `LAND_EVENT`, `manifest_sha256(manifest)`, `on_branch(root, branch, sha)`,
+  `commit_manifest(root, sha) -> {path: "changed" | "deleted"}` (the commit against its parent).
 - **Trailers** (CrossAudit's receipt binding, read by the human in `git log`): `AR-Run`, `AR-Link`,
   `AR-Tool`, `AR-Brief`, `AR-Brief-Version` (the version reviewed), `AR-Gate-Report` (the CI report
   hash), `AR-CI-Declared` (`none` until a toolkit declares its CI, row K3), `AR-Colead`
@@ -1941,11 +1952,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   still returns the patch, carried by `TreeResetFailed` out of `_save_diff_and_reset`, which names
   a patch only once it is written. Best-effort — any git failure is emitted as
   `coder.tree_reset.error` (with the patch) and swallowed so cleanup never masks the caller's
-  result. `heal_toolkit_branch_if_dirty` keeps a `TreeResetFailed`'s patch on its
-  `BranchHealResult.patch_path` (reason `error: …`, `base_ref` kept); a failed save before a
-  reset that worked (`PatchSaveFailed`, raised by `_save_diff_and_reset` once its reset ran) is
-  a heal: `healed=True`, reason `healed`, `base_ref`, no patch, and `BranchHealResult.note`
-  saying the patch could not be saved (recorded on `run.resume.heal`). In `_reset_direct_tree`
+  result. (`heal_toolkit_branch_if_dirty` and `BranchHealResult` retired at row K8, main's ruling
+  Q2: a dirty root checkout is refused at a resume, never reset.) In `_reset_direct_tree`
   only `PatchSaveFailed` counts as "cleared, patch missing"; any other error counts as a failed
   reset, the tree's state being unknown.
 - `TreeResetFailed(message, *, patch)` — raised by `_save_diff_and_reset` when the reset itself
@@ -2549,3 +2557,4 @@ says otherwise.
 - 2026-11-28 — Phase 3 step 6 follow-ups K3f and K9f. K3f (ruling C1): `gate.check_toolkit_ci_base`, launch preflight `toolkit_ci_base` (after `analysis_probe`): each job of each toolkit's `ci.yaml` runs once on an export of the launch commit (`_export_judged` with nothing judged, the live checkout masked), through `_default_test_runner` (`on_base=True`: failures worded for the toolkit's keeper) in the job's environment built by `_gate_environment`; a job failing there, selecting no test, or whose environment does not build refuses the launch naming the toolkit, the job and its failing tests (`_declared_jobs_on_base`). K9f (contract ruling): `CodingPipeline.start(brief) -> str` and `reopen(brief, restored_note) -> str` take the task at launch and run the first turn; `PipelineStartFailed`; both instances wrap their bring-up; `AuthoringSession._turn` dispatches the first turn to `start` (or `reopen` with `restored_note` when a submission was restored), `initial_message` is the task alone, `restored_note` new, `connect` records only; a start failure is recorded `coder.start_failed`, kept on `start_failed`, and closes the link as `start_failed` (no submission). Tests: `test_gate_returns.py` (three launch cells), `test_pipeline_contract.py` (cells on the new endpoints, a start-failure cell, `TasklessStart`/`NotelessReopen` fixtures), `test_merge_flow.py`, `test_chain_advance.py` (the two C2d cells rewritten for a start failure).
 - 2026-11-29 — K3f+K9f review rulings: a toolkit-declared CI job fails unless one of its tests passed (every selected test skipped is a failure, at launch in `toolkit_ci_base` and in every submission; C1; the real research_toolkit's `storelib` job passes on this machine); `backend.bring_up`/`settle_bring_up`, both instances' `stop` waits for a start in flight and closes what it built (R1); `AuthoringSession.start_failed_undelivered`, the holder's messages that reached no program, listed word for word in its notice (R3). Residual (R2): the brief read is recorded (`coder.toolspec.read`) when the seed is composed, before the program starts, so a link whose program never started shows the coder read its brief.
 - 2026-11-29 — Phase 3 step 6 row K6: the three-pair vendor check (`pipeline_pairs`, `select_pipeline_pair`, `holder_provider`, `PipelineVendorRefused`), run at launch for every seat and template holding `author_tools`, at a spawn and when a chain opens; `make_review_hook(colead_member=)`, `build_authoring_session(colead_member=)`; `pipeline_runtime_problem` (the own-loop rule is the pipeline's own, its texts no longer "until step 6"). Residual (main's ruling Q7): several coder members (per-member pairing at preflight, jail, backend) not built; a holder sharing the only coder's vendor cannot author.
+- 2026-11-29 — Phase 3 step 6 row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))` reopens a link the run stopped in at its recorded base with the submission the ledger names (a patch that no longer applies is named in `_restored_note`); `AuthoringSession.adopt(sha)` records a landing cut after its fast-forward, environments built from the commit's diff; `AuthoringSession.send` hands a program not yet started its task first. `merge_queue`: `pipeline.land.queue` at `land`'s entry (`queued_acceptance`, `manifest_sha256`), `on_branch`, `commit_manifest`, `QUEUE_EVENT`/`INTENT_EVENT`/`LAND_EVENT`. `heal_toolkit_branch_if_dirty` and `BranchHealResult` retired (main's ruling Q2); `check_toolkit_branch_clean`'s text no longer offers a resume heal.

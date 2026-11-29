@@ -1110,8 +1110,6 @@ def test_deep_nesting_never_stops_the_failure_reset(tmp_path):
 
 
 def test_planted_ignored_bytecode_is_purged_when_nothing_tracked_changed(tmp_path):
-    from auto_research.sandbox.merge_flow import heal_toolkit_branch_if_dirty
-
     repo = _toolkit_repo(tmp_path)
     (repo / ".gitignore").write_text("*.pyc\n")
     _git(repo, "add", "-A"); _git(repo, "commit", "-qm", "ignore bytecode")
@@ -1121,14 +1119,10 @@ def test_planted_ignored_bytecode_is_purged_when_nothing_tracked_changed(tmp_pat
     assert not session.pending_changes()
     asyncio.run(session.aclose())
     assert not (session.worktree / "numpy.pyc").exists()
-    (repo / "json.pyc").write_bytes(b"planted")
-    heal_toolkit_branch_if_dirty(tmp_path / "run", root=repo, branch="ai")
-    assert not (repo / "json.pyc").exists()
 
 
 def test_a_self_ignoring_gitignore_cannot_hide_a_package(tmp_path):
     from auto_research.sandbox.gate import check_structural, collect_all_changes, collect_targets
-    from auto_research.sandbox.merge_flow import heal_toolkit_branch_if_dirty
 
     repo = _toolkit_repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "ai")
@@ -1148,9 +1142,6 @@ def test_a_self_ignoring_gitignore_cannot_hide_a_package(tmp_path):
     assert not checks["structural.changes_allowed"].passed and "json/.gitignore" in checks["structural.changes_allowed"].detail
     asyncio.run(session.aclose())
     assert not (tree / "json").exists() and (pytest_cache / ".gitignore").exists()
-    plant(repo)
-    heal_toolkit_branch_if_dirty(tmp_path / "run", root=repo, branch="ai")
-    assert not (repo / "json" / "__init__.py").exists()
 
 
 def test_a_failing_bytecode_purge_never_skips_the_ignore_removal(tmp_path, monkeypatch):
@@ -1466,9 +1457,8 @@ def test_a_real_follow_up_after_a_commit_still_lands(tmp_path):
 
 
 def test_a_commit_advances_the_persisted_base_ref(tmp_path):
-    """The resume-time heal resets ``--hard`` to the persisted base ref, so a commit has to
-    advance the file too — otherwise a hard kill after an approved commit heals *behind* it and
-    the tool is silently gone from the branch."""
+    """A resume reopens a link at its persisted base ref (row K8), so a commit has to advance the
+    file too — otherwise a link reopened after an approved commit would sit *behind* it."""
     from auto_research.sandbox.merge_flow import _read_persisted_base_ref, approve_edit as real_approve
 
     repo = _toolkit_repo(tmp_path)

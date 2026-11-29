@@ -16,7 +16,7 @@ condition B5 cannot fake.
 ===  ==================================================================================
 B1   [I5] cost accounting on live rows — nonzero cache_read/cache_write, reasoning tokens
 B2   Durable resume Stage 1 — kill the backend, relaunch with resume=True, continue not restart
-B3   Durable resume Stage 2 — kill **mid-authoring**, resume, dirty `ai` branch self-heals
+B3   Durable resume Stage 2 — kill **mid-authoring**, resume, the link reopens (row K8)
 B5   [A11] authoring chain recovery — ≥1 tool commits, a later one fails, workers rerun anyway
 F1   Discovery-block trim — no dangling `Tool reference` 400 on a tool-less request
 D2   Model-facing effect of the manifest reshape — one-line brief → schema fetch → correct call
@@ -178,8 +178,8 @@ def _kill_backend_tree(run_directory: Path) -> int:
     The group, not the pid: sandbox REPL subprocesses share the backend's process group (they are
     spawned without ``start_new_session``), so killing the pid alone orphans live XSPEC children
     that keep writing into the run's folders (§12, the interim hard-kill contract). This deliberately
-    skips the in-process ``finally``, which is the point — it is what leaves the `ai` branch dirty
-    for B3 to heal.
+    skips the in-process ``finally``, which is the point — it is what leaves a coding link open for
+    B3 to reopen.
     """
     from auto_research.graph.detached import _read_backend, is_run_alive
 
@@ -308,8 +308,9 @@ def test_b_run_drills() -> None:
     print("[B-run] B3/B5 evidence present; assertions in test_b_run_evidence")
 
 
-def test_b_run_midauthoring_kill_heals() -> None:
-    """B3: kill **mid-authoring** so the `ai` branch is left dirty, then resume and self-heal.
+def test_b_run_midauthoring_kill_reopens() -> None:
+    """B3: kill **mid-authoring**, then resume: the link reopens from its last submission (row K8); the
+    root checkout, never a coder's tree since row K2, stays clean.
 
     Separate from the B2 leg because it needs a *fresh* authoring attempt to interrupt: run it
     while the run above is mid-chain, or against a re-launch that authors again.
@@ -332,29 +333,23 @@ def test_b_run_midauthoring_kill_heals() -> None:
     _kill_backend_tree(directory)
     print("[B-run] B3: killed backend tree mid-authoring")
 
-    # The hard kill skips the in-process reset, so the authoring branch should be left dirty —
-    # precisely the footgun Stage 2 exists to clear.
-    assert _toolkit_dirty(), (
-        "expected a dirty toolkit tree after a mid-authoring kill; without it this leg proves "
-        "nothing about the heal"
-    )
+    # The coder works in its link's worktree (row K2): the root checkout stays clean through the kill.
+    assert not _toolkit_dirty(), "a mid-authoring kill left the root checkout dirty"
 
     from tests.live_store import require_store
 
-    require_store()  # a store that is not ready skips the heal leg with its own refusal
+    require_store()  # a store that is not ready skips the reopen leg with its own refusal
     before = len(_events(jsonl))
     asyncio.run(run_research_nohup(
         request, chatter=7, human_channel="telegram", run_id=RUN_ID, resume=True
     ))
     new = _events(jsonl)[before:]
 
-    assert any(e.get("event") == "run.resume.heal" for e in new), (
-        "B3 FAILED: no run.resume.heal event — the dirty branch was not self-healed"
+    assert any(e.get("event") == "pipeline.link.reopen" for e in new), (
+        "B3 FAILED: no pipeline.link.reopen event — the link open at the kill was not restored"
     )
-    patches = list((directory / "authoring").glob("resume_heal_*.patch"))
-    assert patches, "B3 FAILED: heal saved no resume_heal_*.patch (the discarded work is lost)"
-    assert not _toolkit_dirty(), "B3 FAILED: tree still dirty after heal"
-    print(f"[B-run] B3 ✓ healed; patch saved: {patches[0].name}")
+    assert not _toolkit_dirty(), "B3 FAILED: the root checkout is dirty after the resume"
+    print("[B-run] B3 ✓ the link reopened")
 
 
 # ── post-hoc evidence (re-runnable, spends nothing) ─────────────────────────────

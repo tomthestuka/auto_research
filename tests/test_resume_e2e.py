@@ -47,7 +47,8 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 class _Run:
     """One run of a scenario in ``tests/resume_backend.py``, leg by leg, each leg a detached backend."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, *,
+                 pipeline: bool = False) -> None:
         from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
         from auto_research.env import RUNTIME_DIR_ENV
         from auto_research.graph import detached
@@ -68,7 +69,12 @@ class _Run:
         monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(REPO), os.environ.get("PYTHONPATH")])))
         prefix = Path(sys.prefix)
         root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
-        drivers._read_a_record(root)  # the worker's data tool is handed the stored object (value boxes row 6)
+        self.toolkit_root = root
+        if pipeline:
+            # The coding pipeline's CI judges a tree with no store tool (no store runs here).
+            drivers._drop_store_tools(root)
+        else:
+            drivers._read_a_record(root)  # the worker's data tool is handed the stored object (value boxes row 6)
         config = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix, **drivers._DEFAULT_CONFIG)
         # Every member a model the capability table knows (its media checks are production's), named so
         # the backend's scripted network answers each seat from its own script.
@@ -78,6 +84,13 @@ class _Run:
         roles = {role: {"members": [{"name": MEMBERS[role], "provider": "anthropic", "model": "claude-sonnet-5"}
                                     if role in MEMBERS else {**repo[role]["members"][0], "name": f"unused_{role}"}]}
                  for role in sorted(registry.REQUIRED_ROLES)}
+        if pipeline:
+            # Three vendors (design §2.8): the coder (the scripted Claude SDK client), the holder, the co-lead.
+            roles["coder"] = {"members": [{"name": "coder", "provider": "anthropic", "model": "claude-sonnet-5",
+                                           "harness": "claude-agent-sdk"}]}
+            roles["analyst_lead"] = {"members": [{"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}]}
+            roles["analyst_colead"] = {"members": [{"name": "colead", "provider": "openai", "model": "gpt-5.6-sol"}]}
+            monkeypatch.setenv("DEEPSEEK_API_KEY", "freeze-deepseek_api_key")
         (config / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False), encoding="utf-8")
         (config / "model_capabilities.yaml").write_bytes((repo_config_dir() / "model_capabilities.yaml").read_bytes())
         monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
@@ -134,6 +147,11 @@ class _Run:
             assert time.monotonic() < deadline, f"the backend of {self.run_id} did not exit"
             time.sleep(0.2)
 
+    def git(self, *args: str) -> str:
+        """``git`` in the fixture toolkit's checkout."""
+        return subprocess.run(["git", *args], cwd=self.toolkit_root, capture_output=True, text=True,
+                              check=True).stdout
+
     def log(self) -> str:
         from auto_research.sandbox.workspace import resolve_record
 
@@ -159,7 +177,7 @@ def _of(rows: list[dict], suffix: str, actor: str | None = None) -> list[dict]:
 
 
 def _counts(run: _Run, leg: int) -> dict[str, int]:
-    return {m: len(run.called(leg, m)) for m in ("rev", "lib", "lead", "w0") if run.called(leg, m)}
+    return {m: len(run.called(leg, m)) for m in ("rev", "lib", "lead", "w0", "colead") if run.called(leg, m)}
 
 
 @pytest.mark.slow  # four detached backends on the fixture toolkit (a jailed REPL and shell each)
@@ -369,6 +387,65 @@ def test_a_job_queued_behind_a_stopped_resume_runs_after_it_and_its_answer_is_th
     assert [t for e, a, t in turns if e == "unit.turn.end" and a == "resume"] == [resume], "the resume went on"
     (answered,) = _of(rows, "job.answer")
     assert answered["actor"] == "librarian_io" and answered["data"]["filed"] and answered["data"]["job"] == job
+    assert [r["event"] for r in rows].count("run.finish") == 1
+
+
+@pytest.mark.slow  # five detached backends, the lead's coding link (the real CI pipeline, jailed, each leg)
+def test_a_coding_link_killed_open_after_a_submission_in_the_queue_and_after_its_landing_resumes_and_lands_once(
+        tmp_path, monkeypatch):
+    """Row K8 (ruling 7; main's K8 rulings): a link the run stopped in is reopened at no new credit (its
+    tree from its last submission, its coder reopened, its submissions spent carried from the ledger); a
+    link waiting in the merge queue lands again on the co-lead's recorded verdict; a landing cut after its
+    fast-forward is adopted, never landed again; the holder's calls in flight are answered with the drive
+    text and the holder is told each link's state in one notice."""
+    from auto_research.sandbox.merge_queue import branch_tip
+    from tests.fixtures.toolkit import BRANCH
+    from tests.invariants.drivers import NEW_TOOL
+
+    run = _Run(tmp_path, monkeypatch, "pipeline", pipeline=True)
+    base = branch_tip(run.toolkit_root, BRANCH)
+    lead = "analyst_lead"
+    # 1: killed as the link opens (its credit spent, its session never built).
+    run.leg(1, resume=False, kill={"event": "pipeline.link.open", "actor": lead})
+    # 2: reopened at no credit; the coder writes the tool; the co-lead rejects the first submission;
+    # killed after that submission was counted.
+    run.leg(2, kill={"event": "pipeline.link.counts"})
+    # 3: reopened from submission 1 (its tree restored, one submission spent); approved; killed in the queue.
+    run.leg(3, kill={"event": "pipeline.land.queue"})
+    # 4: landed again at the restart on the recorded verdict; killed right after the fast-forward.
+    run.leg(4, kill={"event": "pipeline.land"})
+    landed = branch_tip(run.toolkit_root, BRANCH)
+    assert landed != base
+    # 5: the landing is adopted; the run finishes.
+    done = run.leg(5)
+    assert done.verdict.assign_to == "human"
+
+    rows = run.rows()
+    (opened,) = _of(rows, "pipeline.link.open", lead)  # one credit, never spent again
+    group = opened["data"]["group"]
+    reopened = [(r["data"]["outcome"], r["data"]["submits_used"]) for r in _of(rows, "pipeline.link.reopen", lead)]
+    assert reopened == [("reopened", 0), ("reopened", 1), ("adopted", 1)], reopened
+    # The queue leg's landing: the CI pipeline ran again, the co-lead was not asked again (two verdicts in all).
+    assert [r["data"]["approved"] for r in _of(rows, "review.result")] == [False, True]
+    assert not run.called(4, "colead") and not run.called(4, "lead")
+    # Landed once: one intent, one landing, the branch one commit past its base, that commit adopted.
+    intents = _of(rows, "pipeline.land.intent")
+    assert len(intents) == 1 and intents[0]["data"]["sha"] == landed
+    assert len(_of(rows, "pipeline.land")) == 1
+    assert run.git("rev-list", "--count", f"{base}..{landed}").strip() == "1"
+    (adopted,) = [r for r in _of(rows, "pipeline.link.reopen") if r["data"]["outcome"] == "adopted"]
+    assert adopted["data"]["sha"] == landed and adopted in run.rows(5)
+    authored = [r for r in _of(rows, "analyst.tool.authored", lead) if r["data"].get("group") == group]
+    assert [a["data"]["result"]["status"] for a in authored] == ["committed"]
+    assert NEW_TOOL in run.git("show", "--stat", landed)
+    # Leg 3's coder was reopened on its last submission, told so.
+    assert _of(run.rows(3), "authoring.snapshot.restored")
+    # The holder's calls in flight were answered with the drive text; it was told each link's state.
+    answered = [r for r in _of(rows, "tool_result", lead) if r["data"].get("interrupted")]
+    assert [a["data"]["tool"] for a in answered] == ["author_chain", "submit_for_review", "submit_for_review"]
+    told = [run.called(leg, "lead")[0]["text"] for leg in (2, 3, 5)]
+    assert all("Your coding links, as the runtime restored them" in t for t in told), told
+    assert "is committed" in told[-1] and landed[:10] in told[-1]
     assert [r["event"] for r in rows].count("run.finish") == 1
 
 

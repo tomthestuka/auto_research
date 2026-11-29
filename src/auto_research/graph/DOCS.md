@@ -142,8 +142,9 @@ entered at (`resume_at`).
   `seat_edits`; an unknown seat or field, or a value that does not validate or resolve (a toolkit or
   pipeline target the contract does not declare, a report the role cannot file), is refused there,
   before the preflight runs (`check_seat_topology`, recorded `unit.seat.refused`), so a bad topology
-  spends nothing. A resume reads the seat files its launch wrote and refuses `seats`; its
-  authoring-branch heal runs on the target the lead's seat file names (`_resumed_pipeline`).
+  spends nothing. A resume reads the seat files its launch wrote and refuses `seats`; it reads every
+  seat file's grant (`_resumed_pipelines`, row K8) and is refused when a checkout a seat authors into
+  holds an edit nobody committed (`_pipeline_refusal`).
   It also installs the run's **cost meter** (`observability.install_cost_meter`) before any model
   client exists and pins the monitor's `run_id` to the run's, so every ledger line carries the
   accumulated spend and names the run dir it belongs to; and it records a final `run.summary`
@@ -205,7 +206,7 @@ entered at (`resume_at`).
   coder disconnect raised after its reset is two lines: the reset (✓, with its patch) and
   "coder disconnected ✗" with the error (C2d). The reset line is read from the ledger only when
   the close ran through (it returned, or it raised that recorded disconnect error itself); a close
-  that timed out or was cancelled keeps the step's own failure. `run.resume.heal` carries the heal's `note`. A
+  that timed out or was cancelled keeps the step's own failure. A
   `run_control.fatal` (a resumed seat's `ReactBudgetExhausted`, ruling D6) cancels the run task;
   `run_research` then runs `_interrupt_cleanup(..., fatal=)` in the run task itself (kill, the
   authoring-branch repair, close; recorded as `run.error`, not `run.interrupted`) and raises it.
@@ -240,16 +241,19 @@ entered at (`resume_at`).
   ledger whose first `run.start` carries no `ledger_format` (recorded before the ledger became the
   checkpoint) or another format than `LEDGER_FORMAT` (row BR: format 1 held the old report fields), a
   finished run (`run.finish`), or a ledger holding what only a started run writes (a
-  node, `unit.turn.*` or `spawn.*` line) but no `run.start` (R2h) is refused before anything is healed,
+  node, `unit.turn.*` or `spawn.*` line) but no `run.start` (R2h) is refused before anything is
   launched or wired, recorded `run.resume.refused` (level 1, `{run_id, error}`), the connector closed,
   raised as `ResumeRefused` (a `PreflightError`; `_refuse_resume`); a stopped run resumes; a ledger
   with no `run.start` and nothing else a run writes starts fresh (and needs its request). **A resume runs on what its launch
-  recorded:** the first `run.start`'s `report_jobs` (row RC0: each report class's jobs, bound at the launch by `RunLaunch.start` → `bind_run_report_jobs` and at a resume from the record), its `toolkit_ci` (step 6 K3: each toolkit's `ci.yaml` SHA-256 and job names, `toolkit_contract.ci_record` of the declarations the launch bound; a resume whose record is missing, or whose toolkit's file at its HEAD now differs, is refused before anything is written, `_toolkit_ci_refusal` → `toolkit_contract.ci_resume_problem`), its `request`, `max_iterations` and `report_formats` (recorded since
+  recorded:** the first `run.start`'s `report_jobs` (row RC0: each report class's jobs, bound at the launch by `RunLaunch.start` → `bind_run_report_jobs` and at a resume from the record), its `toolkit_ci` (step 6 K3: each toolkit's `ci.yaml` SHA-256 and job names, `toolkit_contract.ci_record` of the declarations the launch bound; a resume whose record is missing, or whose toolkit's file at its HEAD now differs, is refused before anything is written, `_toolkit_ci_refusal` → `toolkit_contract.ci_resume_problem`; and the
+  coding pipelines' checkouts, row K8: a seat file that does not read, a changed one or one written before row
+  K6 with `grant.children`, or a checkout a seat authors into that holds an edit nobody committed is refused,
+  the files named, never reset, `_pipeline_refusal`), its `request`, `max_iterations` and `report_formats` (recorded since
   R2f; `position.recorded_launch`); `request=None` and the others unset take them, an explicit value
   that differs is refused the same way, naming each (`position.launch_mismatch`). The CLI's `request`
   is optional with `--resume`, and `run_research_nohup`'s resume argv names no request, cap or format. **The resume sequence (R2h; R1 §2)**, each step one mechanism's replay, none calling
   another's, nothing running a model before step 8: (0) rows read once, refusals; (1) the launch
-  (heal, monitor, torn receipts, toolkits, seat files against their record, preflight); (2) receipts;
+  (dead-session prune, monitor, torn receipts, toolkits, seat files against their record, preflight); (2) receipts;
   the graph seats wired (`wire_seats`, dormant: lazy start); then `_restore_run`: (3-4) the spawn
   registry (`Spawner.restore`: instance table, children wired dormant), (6) every instance's turns
   (`Unit.restore`, graph seats and children: turns by key, role state, received scope, kept turn,
@@ -262,10 +266,10 @@ entered at (`resume_at`).
   `Spawner.resume_children`, then `SeatRouter.restart` per instance (a resume of a kept turn the run
   stopped in goes on in its own turn id, its senders waiting again; an idle seat with a kept turn and
   a waking text is resumed; a seat stopped in a keyed turn is left to its caller); (9) the graph at
-  `resume_at`. Resume needs a stable `run_id`. **Before the launch (once not refused) it heals a dirty authoring branch** (Stage 2 —
-  `merge_flow.heal_toolkit_branch_if_dirty`, run *before* the preflight so the clean-tree check
-  passes) that a hard-kill during tool authoring may have left behind, recording a `run.resume.heal`
-  monitor event; without this the preflight would refuse the resume and loop forever. **Every launch
+  `resume_at`. Resume needs a stable `run_id`. A coding link the run stopped in is restored where its
+  holder's turn goes on (row K8, `units.pipeline.Chain.restore`): adopted, landed again or reopened
+  from its last submission; no checkout is reset at a resume (the heal of Stage 2 retired with
+  direct-branch mode, main's ruling Q2). **Every launch
   (fresh or resumed, once not refused) prunes dead coding sessions** (row K2, `_prune_dead_sessions`):
   for each declared toolkit, `merge_queue.prune_dead_sessions` removes the `ar/<run>/<link>` worktrees
   and branches of this run (a resume's process is new) or of a run whose recorded process is gone
@@ -512,8 +516,13 @@ entered at (`resume_at`).
   seat's `author_toolkit` (the debate's lead cycles take it; every other holder's chain reads its own
   grant, row K6); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
   role or prompt the file changes against what the unit ran on: that role's first member, §6, and that
-  prompt). `_resumed_pipeline(run_id)` — the target a resume heals: the lead seat file's grant, read
-  against the record; the lead template's for a run without seat files.
+  prompt). `_resumed_pipelines(run_id) -> list[str]` — the toolkits a resumed run's pipelines author
+  into: every seat file's `grant.author_tools` (starting seats and spawned children), each read
+  against the record (`SeatError` for a file that does not read); the starting templates' for a run
+  without seat files. `_pipeline_refusal(run_id) -> str | None` — the resume's refusal for those
+  (row K8): a seat file that does not read, or such a toolkit's checkout holding uncommitted changes
+  (`merge_flow.check_toolkit_branch_clean`'s words); a wrong branch or an undeclared toolkit is left
+  to the preflight.
 - `default_workers(*, monitor=None, human_handler=None)` — the workers when the caller names none (each then runs from its seat file, `wire_seat_files`):
   one per member of the model role the worker's definition names, the first `DEFAULT_WORKER_COUNT`,
   each holding that definition (`wire_seats`, `_default_graph`).
@@ -635,3 +644,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.
 - 2026-11-29 — Phase 3 step 6 row K5: the credit fold left the graph (`ResearchState.author_credits_spent`, the analysis node's `AuthorCredits`/`credits=`): each toolkit's pool lives on the run's table (`RunContext.run_table`, made in `wire_seats` before the seats are wired, shared with the spawn registry) and is replayed from the ledger; `default_consensus` takes no `tool_author_cap`; the stop's step 3 and `end_run` close every open coding session (`run_control.authoring_sessions`, by group) leaf to root through `open_sessions`, after the units and their REPLs.
 - 2026-11-29 — Phase 3 step 6 row K6: any seat may hold the grant (`grant.author_tools`): `_templates` returns the templates alone (no holders), `_seat_vendors` gives each seat's provider to `seat_definitions`, `units.seats.pipeline_target` deleted (one pipeline per holder); `RunSeats.pipeline` is the lead seat's grant, read for the debate's lead cycles.
+- 2026-11-29 — Phase 3 step 6 row K8: the resume-time authoring-branch heal retired (main's ruling Q2: a dirty root checkout is a person's edit since row K2); `_resumed_pipeline` became `_resumed_pipelines` (every seat file's grant, children included) and `_pipeline_refusal` refuses the resume, before anything is written, for a seat file that does not read (a pre-K6 `grant.children` included) or a dirty checkout a seat authors into; `run.resume.heal` is no longer written. Links the run stopped in are restored by `units.pipeline.Chain.restore`.

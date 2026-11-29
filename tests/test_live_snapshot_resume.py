@@ -5,7 +5,7 @@ Activate with:
 
 The scenario the checkpoint exists for, end to end, through PRODUCTION functions only —
 `build_authoring_session`, the session primitives the lead's authoring tools call
-(`drive`/`run_gate_step`/`run_review_step`/`commit`), `heal_toolkit_branch_if_dirty` — with a
+(`drive`/`run_gate_step`/`run_review_step`/`commit`), — with a
 REAL coder (the configured `coder` member), the REAL deterministic gate, and the REAL
 provider-decorrelated co-lead review:
 
@@ -16,8 +16,7 @@ provider-decorrelated co-lead review:
            cancelled and NO cleanup runs (`aclose` is skipped), exactly a hard kill's shape:
            dirty tree, no reset, no verdict.
 
-  phase 2  the production resume sequence: `heal_toolkit_branch_if_dirty` (resets the dirty
-           branch to the recorded base ref), then `build_authoring_session` for the same tool —
+  phase 2  the resume: `build_authoring_session` for the same tool —
            which restores the last submission onto the tree — and a fresh coder session that
            must (a) find the prior work already in the tree and continue on it, and (b) receive
            the previous session's memory (the restored-work seed section carrying the last
@@ -25,7 +24,7 @@ provider-decorrelated co-lead review:
            review completes; a commit is recorded when earned.
 
 Asserted mechanically (the probe-asserts-actor-capability rule — LLM behaviour is recorded for
-hand-reading, never asserted): the snapshot exists with the gate outcome; the heal resets; the
+hand-reading, never asserted): the snapshot exists with the gate outcome; the
 restore puts the phase-1 files back BEFORE the new coder's first turn; the seed message carries
 the restored-work section; the phase-2 submission's snapshot index advances (cumulative work,
 not a wipe); the phase-2 gate delivers a verdict over that tree. The coder's own words and the
@@ -48,7 +47,6 @@ from auto_research.sandbox.merge_flow import (
     _gate_feedback_message,
     _review_feedback_message,
     build_authoring_session,
-    heal_toolkit_branch_if_dirty,
 )
 
 pytestmark = [pytest.mark.live, pytest.mark.skip(
@@ -232,9 +230,8 @@ def test_live_kill_mid_review_then_resume_restores_and_continues():
     log("phase1", f"submits={phase1_submits} base_ref={base_ref} lib_files={lib_files}")
 
     # ── the production resume sequence ──
-    heal = heal_toolkit_branch_if_dirty(run_dir, root=clone, branch="ai")
-    assert heal.healed and heal.base_ref == base_ref, heal
-    assert not _git(clone, "status", "--porcelain").strip()  # branch healed to base
+    # No heal (row K8, main's ruling Q2): the root checkout is never a coder's tree, so a resume
+    # leaves it as it is and reopens the link on its last submission.
 
     async def phase2() -> dict:
         session = build_authoring_session(
