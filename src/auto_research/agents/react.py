@@ -326,6 +326,13 @@ def message_tool_def(directory: Sequence[str]) -> dict:
     )
     properties: dict[str, Any] = {}
     if "coder" in directory:
+        properties["coder"] = {
+            "type": "string",
+            "description": (
+                "Coder only: the coding session the text is for, by the address its opening gave. "
+                "Needed only while several sessions are open; with one open, leave it out."
+            ),
+        }
         properties["mid_turn"] = {
             "type": "boolean",
             "description": (
@@ -2433,7 +2440,7 @@ async def _close_unstarted(session: Any, chain: Any) -> ToolOutcome | None:
     if getattr(session, "start_failed_told", False):
         return ToolOutcome(text=text, is_error=True)
     session.start_failed_told = True
-    return ToolOutcome(text=text + await _advance(chain))
+    return ToolOutcome(text=text + await _advance(chain, session))
 
 
 async def execute_wait_coder(session: Any, arguments: Mapping[str, Any], chain: Any = None) -> ToolOutcome:
@@ -2598,7 +2605,7 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
         # that had committed twice was told "it did not commit", run polevo-20261104) and the
         # patch its uncommitted work was saved to when the close reset the tree (C2).
         name = session.tool_spec.proposed_tool_name
-        advanced = await _advance(chain)
+        advanced = await _advance(chain, session)
         commits = list(getattr(session, "commits", ()))
         landed = (
             f"are used. This session committed {name} ({', '.join(sha[:10] for sha in commits)}); "
@@ -2833,12 +2840,13 @@ async def _commit_and_advance(
         return ToolOutcome(text=f"Not committed: {exc}. Call submit_for_review to judge the tree as it is now.",
                            is_error=True)
     return ToolOutcome(
-        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(chain)
+        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(chain, session)
     )
 
 
-async def _advance(chain: Any) -> str:
-    """Close this link and open the next, as a line appended to the tool result.
+async def _advance(chain: Any, session: Any = None) -> str:
+    """Close the link ``session`` ran and open what it unblocks, as a line appended to the tool
+    result.
 
     The chain advances on a *tool result* rather than by ending the round, which is the whole of
     A7: the lead reads "that one is done, here is the next" in the same conversation and keeps
@@ -2847,7 +2855,7 @@ async def _advance(chain: Any) -> str:
     """
     if chain is None or chain.advance_chain is None:
         return ""
-    return "\n\n" + await chain.advance_chain()
+    return "\n\n" + await chain.advance_chain(session)
 
 
 def _has_pending_changes(session: Any) -> bool:
@@ -3334,8 +3342,8 @@ def author_chain_tool_def() -> dict:
         "name": AUTHOR_CHAIN_TOOL,
         "description": (
             "File the ordered chain of tool briefs to author now: each link becomes a brief report "
-            "of its own (spec1, spec2, ... in filing order), queued after any links still waiting, "
-            "and the next link's coding session opens when none is running. A brief stays yours to "
+            "of its own (spec1, spec2, ... in filing order), and every link whose depends_on links "
+            "have ended opens its own coding session at once, one credit each. A brief stays yours to "
             "revise with edit_report or write_report, report set to its id, until its link commits "
             "or your turn ends. Each link IS the opening prompt of one coding session: a coder reads "
             "it and writes that tool, so write it as instructions to an engineer — the signature, "
@@ -3344,9 +3352,11 @@ def author_chain_tool_def() -> dict:
             "COMPLETE dependency chain in dependency order (acquire, then reduce, then analyse, "
             "then plot), keeping a data/analysis tool and its companion plotter as separate links "
             "in the same chain. Read the target lib/ source with read_file/list_dir before filing, "
-            "so each link's target_domain and disposition reflect what is already there. The links "
-            "are authored back-to-back, each coder seeing the previous link's committed code; you "
-            "then steer each one with message to the coder and finish it with submit_for_review. "
+            "so each link's target_domain and disposition reflect what is already there. Give a link "
+            "that needs an earlier link's code that link in depends_on: it opens once that link has "
+            "ended, its coder seeing the committed code; links without depends_on open side by side "
+            "and land one at a time. You then steer each one with message to its coder and finish it "
+            "with submit_for_review, naming the session as coder while several are open. "
             "If the request resolves without new code, write your report and end your turn."
         ),
         "strict": True,
@@ -3460,6 +3470,17 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
             + "\n".join(f"- {p}" for p in problems),
             is_error=True,
         )
+    pool = getattr(chain, "pool", None)
+    if pool is not None and pool.left() <= 0:
+        # No link could open (design §2.3): nothing is filed, so the turn's decision stays as it was.
+        return ToolOutcome(
+            text=(
+                f"The author credits for {pool.toolkit} are spent for this run, so no coding session "
+                "can open and nothing was filed. Write your report with edit_report — say which "
+                "capability is still missing — and call turn_end."
+            ),
+            is_error=True,
+        )
     # One brief report per link (C3), queued after any links still waiting (ruling (a)).
     waiting = list(chain.queue)
     filed = []
@@ -3478,10 +3499,11 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
     if waiting:
         after += f" They open after the links still waiting ({', '.join(waiting)})."
     opened = ""
-    if chain.session_open:
-        after += " They open once the running link ends."
-    elif chain.advance_chain is not None:
-        opened = "\n\n" + await chain.advance_chain()
+    if chain.advance_chain is not None:
+        # Every link ready to open opens now, beside any session already running (row K5); a link
+        # whose depends_on names a link still open waits for it to end.
+        ready = chain.open_ready() if chain.session_open else chain.advance_chain()
+        opened = "\n\n" + await ready
     return ToolOutcome(
         text=(
             f"Brief accepted — {len(specs)} link(s), filed as briefs {names}, in order.{after} "

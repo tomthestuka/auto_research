@@ -703,7 +703,12 @@ def _link_start(role: Any, messages: Sequence[Any], link: Mapping[str, Any]) -> 
     that call (a closing call opens the next link and its answer is folded into the rewritten answer
     of the earlier link's opening call), the latest chain call made before the link opened."""
     chain = turn_chain(role)
-    group = getattr(chain, "group", None) if chain is not None else None
+    groups = dict(getattr(chain, "groups", None) or {}) if chain is not None else {}
+    # The group this link is (several may be open, row K5): by its brief, else its number.
+    group = next((g for g in groups.values()
+                  if (link.get("brief_id") is not None and getattr(g.brief, "id", None) == link.get("brief_id"))
+                  or (link.get("brief_id") is None and g.number == link.get("link"))),
+                 getattr(chain, "group", None) if len(groups) <= 1 else None)
     if group is not None and chain.messages is messages:
         return group.link_from or group.mark + 1
     line = seat_timeline(role)

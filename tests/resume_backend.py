@@ -110,7 +110,11 @@ def debate(leg: int, product: Path, human: "Human") -> dict[str, Any]:
     if leg == 3:
         return {"lead": [[_write("lead", what_to_probe=PROBE), _brief("what_to_probe", PROBE)], END],
                 "w0": [_write("worker")]}
-    return {"w0": [END], "lead": [_write("lead"), END], "rev": [_write("reviewer", assign_to="human"), END],
+    # The lead's second cycle opens over the cold-cache floor (it declares the coding pipeline's tools on
+    # every cycle, step 6 row K5): its earlier turn is compacted by a fork of its model first, which
+    # answers in prose twice (no structured record; the record is code alone).
+    fork = ["The earlier cycle asked for round 2.", "The earlier cycle asked for round 2."]
+    return {"w0": [END], "lead": [*fork, _write("lead"), END], "rev": [_write("reviewer", assign_to="human"), END],
             "human": ["done"]}
 
 

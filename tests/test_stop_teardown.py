@@ -246,8 +246,8 @@ def _cleanup(tmp_path, *, session_fails=False, sandbox_hang=0.0, cancel_after=No
     order: list[str] = []
     control = RunControl()
     control.request_stop("human /stop")
-    control.authoring_session = _Session(order, monitor, fails=session_fails, unsaved=unsaved,
-                                         drops=drops, stalls=stalls)
+    control.authoring_sessions["analyst_lead/call_1"] = _Session(order, monitor, fails=session_fails, unsaved=unsaved,
+                                                                   drops=drops, stalls=stalls)
     control.unclosed_sessions = [_Session(order, monitor) for _ in range(unclosed)]
     handler = _Handler(order)
 
@@ -330,7 +330,7 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
 
     control = RunControl()
     session = Session()
-    control.authoring_session = session
+    control.authoring_sessions["analyst_lead/call_1"] = session
     control.request_stop("human /stop")
     recorded: list[tuple[str, dict]] = []
 
@@ -346,7 +346,7 @@ def test_an_open_authoring_link_is_left_to_the_stop_cleanup():
     group = Group(name="analyst_lead/call_1", number=1, session=session, spec=object())
     driver.groups[group.name] = group
     asyncio.run(driver.close())
-    assert closed == [] and control.authoring_session is session and driver.session is None
+    assert closed == [] and control.authoring_sessions["analyst_lead/call_1"] is session and driver.session is None
     # The link's record says it ended with the run (B5c), so a resume never reads it as open.
     assert [(e, d["status"], d["group"]) for e, d in recorded] == [
         ("analyst.tool.link_record", "stopped", "analyst_lead/call_1")]
@@ -406,6 +406,64 @@ def test_the_stop_cleanup_closes_the_unclosed_sessions_after_the_live_one(tmp_pa
     assert "unclosed coding session 1 closed" in sent[0]
 
 
+def _group_table():
+    """A run's table with a holder, a child it spawned, and a kind B group under each (row K5)."""
+    from auto_research.units import Run, RunScope, load_definitions
+    from auto_research.units.reach import PLACES, WRITE_PLACES
+
+    table = Run(max_agents=20, max_depth=5, scope=RunScope(
+        read=frozenset(PLACES) - WRITE_PLACES, write=WRITE_PLACES, network=True, environments=frozenset()))
+    lead = load_definitions()["analyst_lead"]
+    table.start(lead, instance="analyst_lead")
+    table.open_group("analyst_lead", "call_1")
+    table.spawn("analyst_lead", lead, call="call_2")
+    table.open_group("analyst_lead/call_2", "call_3")
+    return table
+
+
+def test_a_stop_closes_every_open_session_leaf_to_root_after_the_units_processes(tmp_path):
+    """Row K5: every coding session open at the stop closes in the toolkit step, after the units and
+    their REPLs and before the tools server, deepest group first (the run's one order,
+    ``teardown_order``), each its own reported step; the run's open sessions are emptied once."""
+    from auto_research.graph.runtime import _interrupt_cleanup
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import RunControl
+
+    table = _group_table()
+    monitor = RunMonitor(jsonl_path=tmp_path / "ledger.jsonl")
+    order: list[str] = []
+
+    class Named(_Session):
+        def __init__(self, name):
+            super().__init__(order, monitor)
+            self.name = name
+
+        async def aclose(self):
+            await super().aclose()
+            order[-1] = f"reset {self.name}"
+
+    class Spawner:
+        teardown_order = staticmethod(table.teardown_order)
+
+        async def close(self):
+            order.append("units")
+
+    control = RunControl()
+    control.request_stop("human /stop")
+    # Opened shallow first; the stop closes the deeper group first.
+    control.authoring_sessions = {"analyst_lead/call_1": Named("lead group"),
+                                  "analyst_lead/call_2/call_3": Named("child group")}
+    handler = _Handler(order)
+    asyncio.run(_interrupt_cleanup(control, sandboxes=[_Sandbox(order)], mcp_client=_Client(order),
+                                   human_handler=handler, monitor=monitor, spawner=Spawner()))
+    assert order == ["units", "sandbox", "reset child group", "reset lead group", "mcp", "checklist",
+                     "connector"]
+    assert control.authoring_sessions == {}
+    (checklist,) = handler.sent
+    assert "authoring branch reset (analyst_lead/call_2/call_3) ✓" in checklist
+    assert "authoring branch reset (analyst_lead/call_1) ✓" in checklist
+
+
 def test_a_finished_run_closes_the_sessions_left_open(tmp_path, monkeypatch):
     """Through `run_research`, ending normally: a session whose close raised, and one still
     published, are closed by the run's own teardown; one whose close raises again is recorded
@@ -429,7 +487,7 @@ def test_a_finished_run_closes_the_sessions_left_open(tmp_path, monkeypatch):
     class Reviewer:
         async def review(self, request, **_):
             self.run_control.unclosed_sessions += [Session("left"), Session("stuck", fails=True)]
-            self.run_control.authoring_session = Session("published")
+            self.run_control.authoring_sessions["analyst_lead/call_1"] = Session("published")
             return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A")
 
     class Consensus:

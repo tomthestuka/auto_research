@@ -7,10 +7,13 @@ what the lead's cycle and its chain driver held until row K4, for any holder:
 - **the chain** (:class:`Chain`, one per turn of the holder): the turn's briefs (a tool brief
   ``spec<n>`` per link ``author_chain`` filed, beside the turn's other briefs: the holder's report
   workspace shares the chain's dict), the links still to open, and the **groups** open on it;
-- **groups**: each open link is a kind B group (:class:`Group`), an instance named
-  ``<holder>/<call>`` (the call that opened it) with its own coding session, ``coder`` address and
-  link record; the chain holds them as a set, and opens one at a time (row K5 opens every independent
-  link of a chain at once, after the merge queue);
+- **groups**: each open link is a kind B group (:class:`Group`), an instance of the run named
+  ``<holder>/<call>`` (the call that opened it; ``.<k>`` for the k-th group one call opens) with its
+  own coding session, channel address (its name; ``coder`` while it is the only one open) and link
+  record; the chain opens every link whose dependencies have closed at once, one group each (row K5),
+  so independent links run in parallel and land one at a time through the merge queue;
+- **the toolkit's queue** (:class:`ToolkitQueue`, row K5): one credit pool per toolkit per run,
+  shared by every holder on it (``units.run.Run.queue``); a link opening spends one credit;
 - **the tool set** (:meth:`Pipeline.extra_tools`): ``author_chain``, ``submit_for_review``,
   ``respond_to_review`` and ``wait_for_reply`` on the coder, added to whatever source the unit's turn
   builds; the commit receipt minted by ``guard.receipts.guard_commit`` under the unit's store;
@@ -25,9 +28,11 @@ any orchestrator, pinned by ``tests/test_unit.py``).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from auto_research.agents.react import (
@@ -48,6 +53,7 @@ from auto_research.agents.react import (
     submit_tool_def,
     wait_for_reply_tool_def,
 )
+from auto_research.agents.react import _close_unstarted, _coder_clock, _fmt_s, _read_coder_news, _wait_timeout
 from auto_research.guard.receipts import guard_commit
 from auto_research.models import ModelMessage, ModelResponse, ToolResultMessage
 from auto_research.schemas import AuthoringDecision, MergeFlowResult
@@ -64,6 +70,18 @@ OPEN_GROUP = (
     "blocking wait that returns when the coder stops); then finish the session with "
     "submit_for_review, or let its budget run out, before ending your turn."
 )
+
+#: The ledger lines of a toolkit's credit pool (row K5): a link opened (one credit spent), and a
+#: credit given back (a link whose coding program failed to start). Each names its toolkit.
+LINK_OPEN = "pipeline.link.open"
+LINK_REFUND = "pipeline.link.refund"
+
+#: The reason a link's coding program failed to start (an infrastructure fault): it spends no credit
+#: (ruling 2026-11-28, as a conflict round spends none).
+START_FAILED = "start_failed"
+
+#: The argument naming which open coding session a drive tool acts on (row K5).
+CODER_ARG = "coder"
 
 #: Why a coding link the run stopped in ended (step 5 R2d; ruling 2026-11-23: reset to its base,
 #: patch saved, closed as interrupted, until row K8).
@@ -87,6 +105,75 @@ def pipeline_target(unit: Any) -> Any:
 
     name = getattr(getattr(unit, "definition", None), "coding_pipeline", None)
     return toolkit_named(name) if name else None
+
+
+# ── the toolkit's queue: one credit pool per toolkit per run (row K5) ────────────────────────
+
+
+@dataclass(eq=False)
+class ToolkitQueue:
+    """One toolkit's queue for the run (row K5; design §2.2, §2.6), kept by ``units.run.Run.queue``
+    and shared by every holder whose grant targets the toolkit: ``cap`` author credits
+    (``tool_author_cap``, per toolkit per run, never refilled), ``spent`` of them, the coding sessions
+    open on it (by group instance) and its landing lock (:attr:`lock_path`, ``sandbox.merge_queue``'s
+    flock, shared by every run on the data dir).
+
+    A credit is spent when a link opens (the holder's ``pipeline.link.open`` line, naming the
+    toolkit); a link whose coding program failed to start gives it back (``pipeline.link.refund``);
+    a landing conflict and a crash reopen spend none. :meth:`replay` rebuilds ``spent`` from the run's
+    ledger, so a resumed run re-spends nothing."""
+
+    toolkit: str
+    cap: int
+    spent: int = 0
+    #: The coding sessions open on the toolkit, by group instance.
+    sessions: dict[str, Any] = field(default_factory=dict)
+
+    def left(self) -> int:
+        """The credits left for the run."""
+        return max(0, self.cap - self.spent)
+
+    def take(self) -> bool:
+        """Spend one credit if one is left (synchronous, so two holders' tasks never both take the
+        last one); returns whether it was spent."""
+        if self.left() <= 0:
+            return False
+        self.spent += 1
+        return True
+
+    def refund(self) -> None:
+        """Give back one credit spent on a link that never ran its coding program."""
+        self.spent = max(0, self.spent - 1)
+
+    @property
+    def lock_path(self) -> Any:
+        """The toolkit's landing lock file (``sandbox.merge_queue.lock_path``)."""
+        from auto_research.sandbox.merge_queue import lock_path
+
+        return lock_path(self.toolkit)
+
+    def replay(self, rows: Any) -> None:
+        """``spent`` as the run's ledger rows hold it: every link opened on this toolkit, less every
+        credit given back."""
+        spent = 0
+        for row in rows:
+            data = row.get("data") or {}
+            if not isinstance(data, Mapping) or data.get("toolkit") != self.toolkit:
+                continue
+            if row.get("event") == LINK_OPEN:
+                spent += 1
+            elif row.get("event") == LINK_REFUND:
+                spent -= 1
+        self.spent = max(0, spent)
+
+
+def default_queue(toolkit: str) -> ToolkitQueue:
+    """The queue of a holder built outside a run's wiring (no ``units.run.Run``): its own pool of the
+    configured ``tool_author_cap``."""
+    from auto_research.env import _orch_config
+    from auto_research.units.run import DEFAULT_AUTHOR_CAP
+
+    return ToolkitQueue(toolkit=toolkit, cap=int(_orch_config().get("tool_author_cap", DEFAULT_AUTHOR_CAP)))
 
 
 # ── the chain's records, read back from the ledger (step 5 R2d) ─────────────────────────────
@@ -130,6 +217,33 @@ def recorded_chain(rows: Sequence[Mapping[str, Any]], actor: str,
         if "brief_id" in data and isinstance(link, int) and not isinstance(link, bool) and link > 0:
             links.add(link)
     return max([len(authored), *links]), authored, rationale
+
+
+def recorded_links(rows: Sequence[Mapping[str, Any]], actor: str, turn: str) -> tuple[list[str], list[str]]:
+    """The briefs whose links the holder's turn ``turn`` opened (its ``pipeline.link.open`` lines, in
+    order) and those whose links closed (its ``analyst.tool.authored`` lines naming a brief, in
+    order), from the run's ledger rows between its ``unit.turn.start`` and its ``unit.turn.end``.
+    Parallel links (row K5) open and close out of filing order; these name each by its brief."""
+    start = end = None
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("actor") == actor and data.get("turn") == turn:
+            if row.get("event") == "unit.turn.start" and start is None:
+                start = int(row.get("sequence") or 0)
+            elif row.get("event") == "unit.turn.end":
+                end = int(row.get("sequence") or 0)
+    opened: list[str] = []
+    closed: list[str] = []
+    for row in rows:
+        sequence = int(row.get("sequence") or 0)
+        if start is None or sequence <= start or (end is not None and sequence > end) or row.get("actor") != actor:
+            continue
+        data = row.get("data") or {}
+        if row.get("event") == LINK_OPEN and data.get("brief_id"):
+            opened.append(str(data["brief_id"]))
+        elif row.get("event") == "analyst.tool.authored" and data.get("brief_id"):
+            closed.append(str(data["brief_id"]))
+    return opened, closed
 
 
 # ── the conversation edits a closed link makes ───────────────────────────────────────────────
@@ -267,7 +381,7 @@ class Group:
     bound to the session by id; ``mark`` where the call that opened the link is answered in the
     holder's conversation, ``link_from`` the first message of the link's own conversation (after that
     answer, or after the compaction record a mid-link compaction left; user ruling 2026-11-20).
-    Its address on the channel is ``coder`` (one group open at a time, row K4)."""
+    Its address on the channel is its name, and ``coder`` while it is the only group open (row K5)."""
 
     name: str
     number: int
@@ -277,18 +391,19 @@ class Group:
     mark: int = 0
     link_from: int = 0
 
-    address = "coder"
-
 
 class Chain:
     """One turn's coding chain of a holder: the turn's briefs, its links still to open, its open
     groups, and the driving of each link, advancing on a tool result (A7).
 
-    The holder's loop never ends to move between links. When a link finishes — committed, or its CI
-    budget spent — the closing tool calls :meth:`advance` (through ``advance_chain``, wired by
-    :meth:`Pipeline.begin`), which closes that group, drops its coding transcript, and opens the
-    next link's group, returning the sentence the holder reads next. A chain built without a turn
-    (``advance_chain`` ``None``) only files briefs.
+    The holder's loop never ends to move between links. Filing a chain opens, at once, one group per
+    link whose ``depends_on`` links have all closed (:meth:`open_ready`, row K5), each spending one
+    credit from the toolkit's pool (:attr:`pool`) while credits remain. When a link finishes —
+    committed, or its CI budget spent — the closing tool calls :meth:`advance` with its session
+    (through ``advance_chain``, wired by :meth:`Pipeline.begin`), which closes that group and opens
+    every link it unblocked, returning the sentence the holder reads next. The coding transcripts of
+    closed links are dropped once no group is open (the cut needs a contiguous span). A chain built
+    without a turn (``advance_chain`` ``None``) only files briefs.
 
     ``authoring_enabled`` decides whether the pipeline's tools are declared for the turn (declared
     for the whole turn, never with a live session: a declared set that shrinks mid-conversation is
@@ -317,6 +432,8 @@ class Chain:
         coder: Any | None = None,
         allow_correlated_review: bool = False,
         authoring_enabled: bool = True,
+        pool: ToolkitQueue | None = None,
+        run: Any = None,
     ) -> None:
         # What the turn's tools read (moved from the lead's cycle, row K4).
         self.authoring_enabled = authoring_enabled
@@ -338,9 +455,18 @@ class Chain:
         self.human_handler = human_handler
         self.coder = coder
         self.allow_correlated_review = allow_correlated_review
+        #: The toolkit's credit pool (row K5): every holder on the toolkit draws from it.
+        self.pool = pool
+        #: The run's instance table (``units.run.Run``), where each group is recorded; ``None`` for a
+        #: holder built outside a run's wiring.
+        self.run = run
         # The ids of the briefs whose links were opened, in order (C3: a session is bound to its
         # brief by id).
         self.attempted: list[str] = []
+        #: The ids of the briefs whose links closed, in the order they closed (aligned with
+        #: ``outcome.authored``).
+        self.closed: list[str] = []
+        self._per_call: dict[str, int] = {}  # groups each call opened (their names' ``.<k>``)
         #: The open groups, by instance name.
         self.groups: dict[str, Group] = {}
         self.patches: dict[str, Any] = {}  # brief id -> (its link's saved patch, reset failed)
@@ -367,8 +493,12 @@ class Chain:
 
     @property
     def group(self) -> Group | None:
-        """The group opened last and still open, or ``None`` (one at a time, row K4)."""
-        return next(reversed(self.groups.values()), None) if self.groups else None
+        """The earliest-opened group still open, or ``None`` (the only one, when one is open)."""
+        return next(iter(self.groups.values()), None)
+
+    def credits_left(self) -> int:
+        """The author credits left on the toolkit's pool (none without a pool)."""
+        return self.pool.left() if self.pool is not None else 0
 
     @property
     def session(self) -> Any:
@@ -378,15 +508,22 @@ class Chain:
 
     # ── advancing ───────────────────────────────────────────────────────────────────────────
 
-    async def advance(self) -> str:
-        """Close the current link and open the next; return what to tell the holder."""
-        closed = await self._close_current()
-        opened = await self._open_next()
+    def group_of(self, session: Any) -> Group | None:
+        """The open group whose coding session ``session`` is, or ``None``."""
+        return next((g for g in self.groups.values() if g.session is session), None)
+
+    async def advance(self, session: Any = None) -> str:
+        """Close the link ``session`` ran (default the earliest open), open every link that unblocks;
+        return what to tell the holder."""
+        group = self.group_of(session) if session is not None else self.group
+        # A session no longer open (a stop's close took it) closes nothing: never another link.
+        closed = await self._close_current(group) if group is not None else ""
+        opened = await self.open_ready()
         return f"{closed}\n\n{opened}" if closed else opened
 
     def state_lines(self) -> list[str]:
         """One line per brief of the turn, written by code from the chain's own state (C4)."""
-        results = dict(zip(self.attempted, self.outcome.authored))
+        results = dict(zip(self.closed, self.outcome.authored))
         running = {id(g.brief) for g in self.groups.values() if g.brief is not None}
         lines = []
         for brief_id, brief in self.specs.items():
@@ -427,7 +564,7 @@ class Chain:
         """The chain as the runtime holds it (C4), restated after every cut."""
         lines = self.state_lines() or ["- no brief filed yet this turn"]
         return ("Your coding chain this turn, as the runtime holds it:\n" + "\n".join(lines)
-                + f"\nAuthor credits left: {self.outcome.author_budget}.")
+                + f"\nAuthor credits left: {self.credits_left()}.")
 
     def _strand_queue(self) -> None:
         """The queued briefs no link can open any more (ruling C3c): each is kept, locked at
@@ -439,33 +576,129 @@ class Chain:
         mint_brief(brief, getattr(self.provider, "receipts", None),
                    getattr(self.provider, "receipt_source", None))
 
-    async def _open_next(self) -> str:
-        """Open the next unfinished link, if any; return what to tell the holder."""
+    def _ready(self, brief_id: str) -> bool:
+        """Whether a queued link may open: every earlier link its ``depends_on`` names has closed
+        (committed or not; its state reaches the coder as a fact, ruling 6)."""
+        waiting = set(self.queue) | {g.brief.id for g in self.groups.values() if g.brief is not None}
+        dependencies = getattr(self.briefs[brief_id].value, "depends_on", None) or []
+        return not any(getattr(d, "link", None) is not None and d.link in waiting for d in dependencies)
+
+    async def open_ready(self) -> str:
+        """Open every queued link that is ready (:meth:`_ready`), in filing order, one group and one
+        credit each while the toolkit's pool has credits (row K5); return what to tell the holder."""
         if self.blocked is not None:
             self._strand_queue()
             return self.blocked
         if not self.queue:
+            if self.groups:
+                return self._open_groups_text()
             return (
                 "The chain is finished — every link you briefed has been attempted. Write your "
                 "report with edit_report and call turn_end. You may also brief a new chain with "
                 "author_chain if the analysis still needs a capability and credits remain "
-                f"({self.outcome.author_budget} left)."
+                f"({self.credits_left()} left)."
             )
-        if self.outcome.author_budget <= 0:
-            self._strand_queue()
-            return (
-                "No author credits remain, so no further link can be opened. Write your report "
-                "with edit_report — say what capability is still missing — and call turn_end. An "
-                "honest stop is a correct outcome with no quality penalty (§9.6)."
-            )
-        brief_id = self.queue.pop(0)
-        brief = self.briefs[brief_id]
+        texts: list[str] = []
+        opened: list[tuple[int, int, Group]] = []
+        others = bool(self.groups)
+        while self.blocked is None:
+            ready = [b for b in self.queue if self._ready(b)]
+            if not ready:
+                break
+            brief_id = ready[0]
+            name = self._group_name()
+            if not await self._spend(name, brief_id):
+                self._strand_queue()
+                texts.append(
+                    "No author credits remain, so no further link can be opened. Write your report "
+                    "with edit_report — say what capability is still missing — and call turn_end. An "
+                    "honest stop is a correct outcome with no quality penalty (§9.6)."
+                )
+                break
+            self.queue.remove(brief_id)
+            brief = self.briefs[brief_id]
+            self.attempted.append(brief_id)
+            position, total = len(self.attempted), len(self.attempted) + len(self.queue)
+            failed = await self._try_open(name, brief, position, total)
+            if failed is not None:
+                texts.append(failed)
+                continue
+            opened.append((position, total, self.groups[name]))
+        if opened:
+            texts.append(self._opened_text(opened, others=others))
+        elif self.queue and not any(self.briefs[b].stranded for b in self.queue):
+            texts.append(f"Brief(s) {', '.join(self.queue)} open once the links they depend on have "
+                         "ended. " + self._open_groups_text())
+        return "\n\n".join(texts)
+
+    def _opened_text(self, opened: list[tuple[int, int, Group]], *, others: bool) -> str:
+        """What the holder reads once links opened: the one-link text when one group runs, else each
+        group with its address."""
+        guidance = (
+            "The coder has your brief and is working on it now — "
+            "you keep your turn, and it will take minutes rather than seconds. Spend them on "
+            "the library it is extending, the next link, or your report, and when you have "
+            "nothing else to do for this link call wait_for_reply: it returns the moment the coder "
+            "stops or asks you something, and says how long it has been working. Messages you "
+            "send the coder while it works are queued for its next turn. "
+            "submit_for_review waits for the coder to stop before the CI pipeline runs. If it cannot be "
+            "made mergeable, let "
+            "its submissions run out and the next link opens automatically — an honest failure "
+            "is correct."
+        )
+        if len(opened) == 1 and not others:
+            position, total, group = opened[0]
+            return (f"Coding session {position} of {total} is open on "
+                    f"'{group.spec.proposed_tool_name}' (brief {group.brief.id}). " + guidance)
+        lines = [f"Coding session {position} of {total} is open on '{group.spec.proposed_tool_name}' "
+                 f"(brief {group.brief.id}), address {group.name}." for position, total, group in opened]
+        return " ".join(lines) + " " + guidance + " " + self._open_groups_text()
+
+    def _open_groups_text(self) -> str:
+        """How to address the open groups: by name, each its own coder."""
+        if not self.groups:
+            return ""
+        if len(self.groups) == 1:
+            group = next(iter(self.groups.values()))
+            return (f"One coding session is open: {group.name} "
+                    f"({group.spec.proposed_tool_name}); its address is coder.")
+        names = ", ".join(f"{g.name} ({g.spec.proposed_tool_name})" for g in self.groups.values())
+        return (f"{len(self.groups)} coding sessions are open, each with its own coder: {names}. "
+                "Address each by its name: message to it, and give it as coder to submit_for_review, "
+                "respond_to_review and wait_for_reply (wait_for_reply without it returns when any "
+                "of them has news). They land one at a time, each when it passes.")
+
+    async def _spend(self, name: str, brief_id: str) -> bool:
+        """Take one credit from the toolkit's pool for the link ``name`` opens, and record it."""
+        if self.pool is None or not self.pool.take():
+            return False
+        self.outcome.author_budget = self.pool.left()
+        await self.lead._record(
+            LINK_OPEN, level=5, summary=f"Coding link {name} opened on {self.pool.toolkit}",
+            data={"toolkit": self.pool.toolkit, "group": name, "brief_id": brief_id,
+                  "credits_left": self.pool.left()},
+        )
+        return True
+
+    async def _refund(self, name: str, reason: str) -> None:
+        """Give the link ``name``'s credit back (its coding program never started), and record it."""
+        if self.pool is None:
+            return
+        self.pool.refund()
+        self.outcome.author_budget = self.pool.left()
+        await self.lead._record(
+            LINK_REFUND, level=5, summary=f"Coding link {name}'s credit given back: {reason}",
+            data={"toolkit": self.pool.toolkit, "group": name, "reason": reason,
+                  "credits_left": self.pool.left()},
+        )
+
+    async def _try_open(self, name: str, brief: Any, position: int, total: int) -> str | None:
+        """Open the link of ``brief`` as the group ``name``; ``None`` when it opened, else what the
+        holder reads about the failed open (recorded as a failed link)."""
         spec = brief.value
-        self.attempted.append(brief_id)
-        position, total = len(self.attempted), len(self.attempted) + len(self.queue)
-        self.outcome.author_budget -= 1
+        started = [True]  # False once the session was built and its start (connect) raised
         try:
-            await self._open(spec, brief)
+            await self._open(spec, brief, name, started)
         except Exception as exc:  # noqa: BLE001 — an unopenable link is a result, not a crash
             # A dirty authoring branch is the known case (ToolkitBranchUnclean); anything else
             # that stops a session from opening is treated the same way, because an F6-class
@@ -484,11 +717,17 @@ class Chain:
             brief.lock("link_end")
             self._mint_brief(brief)
             self.outcome.authored.append(result)
+            self.closed.append(brief.id)
             await self.lead._record(
                 "analyst.tool.authored", level=5,
                 summary=f"Tool authoring failed: {spec.proposed_tool_name}",
-                data={"result": result.model_dump(mode="json")},
+                data={"result": result.model_dump(mode="json"), "brief_id": brief.id, "group": name},
             )
+            # Its coding program never started (an infrastructure fault): no credit is spent.
+            credit = "used one author credit"
+            if not started[0]:
+                await self._refund(name, START_FAILED)
+                credit = "used no author credit"
             # The holder is told which link and why, in the result that closed the previous one
             # (C2c); before, it read only what came next, as if the link had been attempted.
             from auto_research.sandbox.merge_flow import ToolkitBranchUnclean
@@ -505,27 +744,14 @@ class Chain:
                 return (
                     f"Coding session {position} of {total} on '{spec.proposed_tool_name}' "
                     "could not be opened: the toolkit tree still holds uncommitted changes. It is "
-                    "recorded as a failed link and used one author credit.\n\n" + self.blocked
+                    f"recorded as a failed link and {credit}.\n\n" + self.blocked
                 )
             return (
                 f"Coding session {position} of {total} on '{spec.proposed_tool_name}' "
                 f"could not be opened ({type(exc).__name__}: {exc}); it is recorded as a failed "
-                "link and used one author credit.\n\n" + await self._open_next()
+                f"link and {credit}."
             )
-        return (
-            f"Coding session {position} of {total} is open on "
-            f"'{spec.proposed_tool_name}' (brief {brief_id}). The coder has your brief and is "
-            "working on it now — "
-            "you keep your turn, and it will take minutes rather than seconds. Spend them on "
-            "the library it is extending, the next link, or your report, and when you have "
-            "nothing else to do for this link call wait_for_reply: it returns the moment the coder "
-            "stops or asks you something, and says how long it has been working. Messages you "
-            "send the coder while it works are queued for its next turn. "
-            "submit_for_review waits for the coder to stop before the CI pipeline runs. If it cannot be "
-            "made mergeable, let "
-            "its submissions run out and the next link opens automatically — an honest failure "
-            "is correct."
-        )
+        return None
 
     async def _build_session(self, spec: Any) -> Any:
         """Construct this link's authoring session.
@@ -539,9 +765,15 @@ class Chain:
         """
         from auto_research.sandbox.merge_flow import build_authoring_session
 
+        from auto_research.sandbox.merge_queue import link_name
+
+        # The session's worktree and branch are named after its group (row K5), so two open groups
+        # never share a tree, whatever their tools are called.
+        building = getattr(self, "_building", None)
         return build_authoring_session(
             spec,
             target=pipeline_target(self.lead),  # the holder's grant: the toolkit this link authors into
+            link=link_name(building) if building else None,
             lead=self.lead,
             toolkit_root=self.toolkit_root,
             worktree_base=self.worktree_base,
@@ -553,21 +785,41 @@ class Chain:
             monitor=self.lead.monitor,
         )
 
-    def _group_name(self, number: int) -> str:
+    def _holder(self) -> str:
+        return getattr(self.lead, "agent_key", None) or getattr(self.lead, "role", None) or "holder"
+
+    def _group_name(self) -> str:
         """``<holder>/<call>``: the holder's instance and the call that opens the group (the door's
-        call id; ``link<n>`` for a call the door does not run, a test's direct advance)."""
+        call id; ``link<n>`` for a call the door does not run, a test's direct advance), ``.<k>`` for
+        the k-th group one call opens."""
+        return f"{self._holder()}/{self._group_segment()}"
+
+    def _group_segment(self) -> str:
+        """The group's own segment of its name (one path segment: ``<call>`` or ``<call>.<k>``)."""
         from auto_research.guard.turn import CALL
+        from auto_research.sandbox.merge_queue import link_name
 
-        holder = getattr(self.lead, "agent_key", None) or getattr(self.lead, "role", None) or "holder"
-        return f"{holder}/{CALL.get() or f'link{number}'}"
+        call = link_name(CALL.get() or f"link{len(self.attempted) + 1}")
+        k = self._per_call[call] = self._per_call.get(call, 0) + 1
+        return call + (f".{k}" if k > 1 else "")
 
-    async def _open(self, spec: Any, brief: Any = None) -> None:
-        session = await self._build_session(spec)
+    async def _open(self, spec: Any, brief: Any = None, name: str | None = None,
+                    started: list[bool] | None = None) -> None:
+        name = name or self._group_name()
+        if self.run is not None:
+            # The group is an instance of the run (§9 ruling), one generation below its holder (the
+            # holder's own name may hold "/": a spawned holder).
+            self.run.open_group(self._holder(), name[len(self._holder()) + 1:])
+        self._building = name
+        try:
+            session = await self._build_session(spec)
+        finally:
+            self._building = None
         number = len(self.attempted)
         # The link's number and brief id ride every row the session records (B5c).
         tags = getattr(session, "link_tags", None)
         if isinstance(tags, dict):
-            tags.update(link=number, brief_id=getattr(brief, "id", None))
+            tags.update(link=number, brief_id=getattr(brief, "id", None), group=name)
         control = self.lead.run_control
         if brief is not None:
             # Bound by id (C3): the session reads the brief's current version from here on.
@@ -577,6 +829,8 @@ class Chain:
         try:
             await session.connect()
         except Exception:
+            if started is not None:
+                started[0] = False  # its coding program never started: no credit spent (K5)
             # Built but never published, so nothing else would close it (C2d): its coder and any
             # restored submission in the tree go with it, then the refusal is the caller's.
             if brief is not None:
@@ -599,15 +853,17 @@ class Chain:
             if control is not None:
                 control.unclosed_sessions.append(session)
             raise
-        if self.lead.run_control is not None:
-            self.lead.run_control.authoring_session = session
+        if control is not None:
+            control.authoring_sessions[name] = session
+        if self.pool is not None:
+            self.pool.sessions[name] = session
         # Where this link's OPENING CALL will be answered. The loop appends the assistant
         # turn, runs the tools (we are inside one of them now), then appends one results turn —
         # so `len(messages)` is the index that results turn takes. `compact_coding_span`
         # rewrites the answer there rather than cutting from it, which is what keeps the
         # opening call paired; a cut starting here orphaned it and 400'd the next call.
         mark = len(self.messages)
-        group = Group(name=self._group_name(number), number=number, session=session, spec=spec,
+        group = Group(name=name, number=number, session=session, spec=spec,
                       brief=brief, mark=mark, link_from=mark + 1)
         self.groups[group.name] = group
         # A message for the holder (a human steer, the coder's question) wakes a pending
@@ -625,14 +881,23 @@ class Chain:
         else:
             await session.drive(session.initial_message)
 
-    async def _close_current(self) -> str:
-        """Record the finished link's result, compact its coding span, release its group.
+    def _release(self, group: Group, session: Any) -> None:
+        """The group's session leaves the run's and the toolkit's open sessions."""
+        control = self.lead.run_control
+        if control is not None and control.authoring_sessions.get(group.name) is session:
+            del control.authoring_sessions[group.name]
+        if self.pool is not None and self.pool.sessions.get(group.name) is session:
+            del self.pool.sessions[group.name]
+
+    async def _close_current(self, group: Group | None = None) -> str:
+        """Record the finished link's result, compact its coding span, release its group
+        (``group``, default the earliest open).
 
         Returns "" or, when the session's close raised, the sentence telling the holder so (C2b):
         the tool call that closed the link still returns, so a commit it landed keeps its receipt.
         """
-        group = self.group
-        if group is None:
+        group = group if group is not None else self.group
+        if group is None or self.groups.get(group.name) is not group:
             return ""
         del self.groups[group.name]
         session, spec, brief = group.session, group.spec, group.brief
@@ -645,8 +910,14 @@ class Chain:
             self._mint_brief(brief)
         result = authoring_result(session, spec)
         self.outcome.authored.append(result)
+        if brief_id is not None:
+            self.closed.append(brief_id)
         if result.status == "committed":
             self.outcome.committed += 1
+        if (getattr(session, "start_failed", None) is not None or getattr(result, "cause", None) == START_FAILED
+                or result.reason == START_FAILED):
+            # Its coding program never started (an infrastructure fault): its credit goes back.
+            await self._refund(group.name, START_FAILED)
         # Both arms compact: the summary carries what the next brief is written against; the raw
         # transcript stays in the run ledger for a human.
         span = self.messages[group.mark + 1:]
@@ -655,11 +926,14 @@ class Chain:
         # closed the link, whose result the loop has not appended yet. The loop applies it at its
         # next boundary (`apply_cut`, via the holder's `_segment_cut`), or `close()` does.
         self.pending_cuts.append((group.mark, summary, spec.proposed_tool_name, result.status))
-        self.lead._segment_cut = self.apply_cut
+        if not self.groups:
+            # The cut removes a contiguous tail of the conversation, so it waits until no other
+            # group's link runs inside that tail (row K5).
+            self.lead._segment_cut = self.apply_cut
         await self.lead._record(
             "analyst.tool.authored", level=5,
             summary=f"Tool authoring {result.status}: {spec.proposed_tool_name}",
-            data={"result": result.model_dump(mode="json")},
+            data={"result": result.model_dump(mode="json"), "brief_id": brief_id, "group": group.name},
         )
         try:
             await session.aclose()
@@ -670,9 +944,8 @@ class Chain:
             # The handle moves to the run's unclosed sessions (C2c): the run's teardown closes it
             # again, leaf to root (D8), and the next link's `_open` cannot overwrite it.
             control = self.lead.run_control
+            self._release(group, session)
             if control is not None:
-                if control.authoring_session is session:
-                    control.authoring_session = None
                 control.unclosed_sessions.append(session)
             try:
                 dirty = session.pending_changes()
@@ -694,11 +967,7 @@ class Chain:
                                       bool(getattr(session, "reset_failed", False)))
         # Released only once it closed (D8): a /stop landing mid-close leaves the handle, and the
         # stop's cleanup closes it again, resetting the branch.
-        if (
-            self.lead.run_control is not None
-            and self.lead.run_control.authoring_session is session
-        ):
-            self.lead.run_control.authoring_session = None
+        self._release(group, session)
         return ""
 
     async def _outcome_for(self, group: Group, result: Any, span: list) -> str:
@@ -713,11 +982,11 @@ class Chain:
         """
         session, spec = group.session, group.spec
         name = spec.proposed_tool_name
-        narrative = await self._narrative_for(span)
+        narrative = await self._narrative_for(span, group)
         await self._record_link(group, result, narrative)
         used, cap = self._submissions_spent(session)
         spent = f" Review submissions used: {used} of {cap}." if cap else ""
-        credits = f" Author credits left: {self.outcome.author_budget}."
+        credits = f" Author credits left: {self.credits_left()}."
         if result.status == "committed":
             sha = (result.commit_sha or "")[:10]
             return (
@@ -765,11 +1034,11 @@ class Chain:
                   "cause": getattr(result, "cause", None),
                   "commit_sha": getattr(result, "commit_sha", None),
                   "submissions_used": used, "submission_cap": cap,
-                  "author_credits_left": self.outcome.author_budget,
+                  "author_credits_left": self.credits_left(),
                   "gate": plain(gate), "review": plain(review), "summary": narrative},
         )
 
-    async def _narrative_for(self, span: list) -> str:
+    async def _narrative_for(self, span: list, group: Group | None = None) -> str:
         """One paragraph on the coding span, from the holder's own fork (B5b): its model over its
         live conversation, every call of the turn that closed the link answered by a placeholder
         (its result lands after this record), the tools its last call declared refused, the
@@ -788,8 +1057,11 @@ class Chain:
         if isinstance(last, ModelResponse) and last.tool_calls:
             messages.append(ToolResultMessage(results=[
                 ToolResultPart(tool_call_id=call.id, name=call.name,
-                               content="[This call closed the coding link; its result follows "
-                                       "after the link's record.]")
+                               content="[This call closed the coding link"
+                                       + (f" {group.name} ({group.spec.proposed_tool_name}, brief "
+                                          f"{getattr(group.brief, 'id', '?')}); the summary is of that "
+                                          "link alone" if group is not None and (self.groups or self.pending_cuts) else "")
+                                       + "; its result follows after the link's record.]")
                 for call in last.tool_calls
             ]))
         definitions = getattr(self.lead, "_last_definitions", None)
@@ -826,10 +1098,11 @@ class Chain:
             self.lead._segment_cut = None
         if not pending:
             return
-        # Two links closed in one batch (rare): the first link's opening answer is the bound. The
-        # answer every later cut rewrites carries every link closed this turn, one record each, so
-        # an earlier link's record never leaves with a later cut (B5b: the overwrite defect).
-        mark = pending[0][0]
+        # Several links closed since the last cut (one batch, or parallel groups, row K5): the
+        # earliest link's opening answer is the bound. The answer every later cut rewrites carries
+        # every link closed this turn, one record each, so an earlier link's record never leaves
+        # with a later cut (B5b: the overwrite defect).
+        mark = min(p[0] for p in pending)
         self.link_records.extend(p[1] for p in pending)
         summary = "\n\n".join(self.link_records)
         tool = ", ".join(p[2] for p in pending)
@@ -902,7 +1175,7 @@ class Chain:
             self.pending_cuts = []
             return
         while self.groups:
-            await self._close_current()
+            await self._close_current(self.group)
         self.pending_cuts = []
         if getattr(self.lead, "_segment_cut", None) == self.apply_cut:
             self.lead._segment_cut = None
@@ -912,18 +1185,34 @@ class Chain:
 
 
 class Pipeline:
-    """Kind B for one holder instance (row K4): built by ``units.wiring.wire_unit`` for a unit
+    """Kind B for one holder instance (rows K4, K5): built by ``units.wiring.wire_unit`` for a unit
     whose definition names ``coding_pipeline``. ``chain`` is the holder's turn's :class:`Chain`
     while one runs (:meth:`begin`, :meth:`end`), else ``None``; its open groups are the pipeline's.
-    Its target is the definition's grant, read at each link (:func:`pipeline_target`)."""
+    Its target is the definition's grant, read at each link (:func:`pipeline_target`); ``queue`` the
+    target's :class:`ToolkitQueue` (the run's, shared by every holder on it; one of its own for a
+    holder built outside a run's wiring); ``run`` the run's instance table (``units.run.Run``), where
+    each group is recorded, or ``None``."""
 
-    def __init__(self, unit: Any) -> None:
+    def __init__(self, unit: Any, *, queue: ToolkitQueue | None = None, run: Any = None) -> None:
         self.unit = unit
         self.chain: Chain | None = None
+        self.run = run
+        self._queue = queue
 
     @property
     def target(self) -> Any:
         return pipeline_target(self.unit)
+
+    @property
+    def queue(self) -> ToolkitQueue:
+        """The target toolkit's queue (its credit pool, open sessions and landing lock)."""
+        if self._queue is None:
+            self._queue = default_queue(str(getattr(self.unit.definition, "coding_pipeline", "") or ""))
+        return self._queue
+
+    @queue.setter
+    def queue(self, value: ToolkitQueue) -> None:
+        self._queue = value
 
     @property
     def groups(self) -> dict[str, Group]:
@@ -935,12 +1224,33 @@ class Pipeline:
         return self.chain is not None and self.chain.authoring_enabled
 
     def session(self) -> Any:
-        """The open group's coding session, or ``None``."""
+        """The earliest-opened group's coding session (the only one, when one is open), or ``None``."""
         return self.chain.session if self.chain is not None else None
 
+    def sessions(self) -> dict[str, Any]:
+        """Every open group's coding session, by its address (the group's name)."""
+        return {name: group.session for name, group in self.groups.items()}
+
+    def pick(self, address: str | None) -> tuple[Any, str | None]:
+        """The open session ``address`` names (a group's name, or ``coder`` / none while one group is
+        open), as ``(session, None)``; else ``(None, why)``."""
+        sessions = self.sessions()
+        if address and address != "coder":
+            if address in sessions:
+                return sessions[address], None
+            return None, (f"No open coding session is named {address}. Open now: "
+                          + (", ".join(sessions) or "none") + ".")
+        if len(sessions) > 1:
+            return None, ("Several coding sessions are open; name the one you mean as coder: "
+                          + ", ".join(sessions) + ".")
+        if not sessions:
+            return None, self.no_session_text()
+        return next(iter(sessions.values())), None
+
     def begin(self, *, enabled: bool, **chain: Any) -> Chain:
-        """Open the turn's chain (``chain``: :class:`Chain`'s fields): it advances on a tool result."""
-        opened = Chain(lead=self.unit, authoring_enabled=enabled, **chain)
+        """Open the turn's chain (``chain``: :class:`Chain`'s fields): it advances on a tool result,
+        drawing credits from the toolkit's queue."""
+        opened = Chain(lead=self.unit, authoring_enabled=enabled, pool=self.queue, run=self.run, **chain)
         opened.advance_chain = opened.advance
         self.chain = opened
         return opened
@@ -964,15 +1274,17 @@ class Pipeline:
         return [OPEN_GROUP] if self.groups else []
 
     def coder_link(self) -> Any:
-        """The ``coder`` address as the channel reaches it: the open group's session, declared for
-        the whole turn the pipeline is enabled in."""
+        """The coders as the channel reaches them: each open group's session by its address (and
+        ``coder`` while one is open), declared for the whole turn the pipeline is enabled in."""
         from auto_research.guard.channel import CoderLink
 
-        return CoderLink(session=self.session, declared=self.declared, no_session_text=self.no_session_text)
+        return CoderLink(session=self.session, declared=self.declared, no_session_text=self.no_session_text,
+                         sessions=self.sessions)
 
     def extra_tools(self, enabled: bool) -> list[Any]:
         """The pipeline's tools for a turn (``agents.react.ExtraTool``: definition, executor), or
-        none when ``enabled`` is false. Each executor reads the turn's chain at call time."""
+        none when ``enabled`` is false. Each executor reads the turn's chain at call time and acts on
+        the open session its ``coder`` argument names (:meth:`pick`)."""
         if not enabled:
             return []
 
@@ -981,36 +1293,109 @@ class Pipeline:
             return provider.scope() if provider is not None else None
 
         return session_tools(self.session, chain=lambda: self.chain, scope=scope,
-                             no_session=self.no_session_text, author_chain=True)
+                             no_session=self.no_session_text, author_chain=True, pick=self.pick,
+                             sessions=self.sessions)
+
+
+def _coder_property() -> dict:
+    return {CODER_ARG: {
+        "type": "string",
+        "description": ("The coding session this acts on, by the address its opening gave. Needed only "
+                        "while several sessions are open; with one open, leave it out."),
+    }}
+
+
+def _with_coder(definition: dict) -> dict:
+    """``definition`` with the optional ``coder`` argument (row K5: several groups may be open)."""
+    schema = dict(definition["input_schema"])
+    schema["properties"] = {**schema.get("properties", {}), **_coder_property()}
+    return {**definition, "input_schema": schema}
+
+
+async def execute_wait_coders(sessions: Mapping[str, Any], arguments: Mapping[str, Any],
+                              chain: Any = None) -> ToolOutcome:
+    """``wait_for_reply`` while several coding sessions are open and none is named: park until the
+    first of the coders that is working or has news has something (or a message reaches the holder),
+    then report every open session's news, each under its address. A session whose coding program
+    did not start has its link closed as ``start_failed`` through ``chain`` (``react._close_unstarted``)."""
+    live = {name: s for name, s in sessions.items() if hasattr(s, "wait_for_event")}
+    if len(live) == 1:
+        return await execute_wait_coder(next(iter(live.values())), arguments, chain)
+    candidates = {name: s for name, s in live.items()
+                  if getattr(s, "drive_status", None) == "working"
+                  or getattr(s, "has_unread_result", lambda: False)()}
+    timeout, note = _wait_timeout(arguments)
+    started = time.monotonic()
+    reasons: set[str] = set()
+    if candidates:
+        waits = {asyncio.ensure_future(s.wait_for_event(timeout)): name for name, s in candidates.items()}
+        try:
+            done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in waits:
+                task.cancel()
+        reasons = {task.result() for task in done if not task.cancelled() and task.exception() is None}
+    waited = time.monotonic() - started
+    blocks: list[str] = []
+    failed = False
+    for name, session in live.items():
+        closed = await _close_unstarted(session, chain)
+        if closed is not None:  # its program never started: its link closes as start_failed
+            blocks.append(f"[{name}]\n\n{closed.text}")
+            continue
+        parts, broke, _ = _read_coder_news(session)
+        failed = failed or broke
+        blocks.append(f"[{name}] {_coder_clock(session)}" + ("\n\n" + "\n\n".join(parts) if parts else ""))
+    if "steer" in reasons:
+        blocks.append("A message for you has arrived (a coder's question, the human, or another member); "
+                      "it is delivered right after this result.")
+    elif not candidates:
+        blocks.append("No coder is working and none has anything unread. Give one work with message to its "
+                      "address, inspect its tree with read_file, or submit_for_review naming it as coder.")
+    elif reasons <= {"timeout"}:
+        blocks.append(f"No news in {_fmt_s(timeout)}: the coders are still working. Carry on with other "
+                      "work, or call wait_for_reply again.")
+    header = f"[waited {_fmt_s(waited)} of {_fmt_s(timeout)}{note}; {len(live)} coding sessions open]"
+    return ToolOutcome(text=header + "\n\n" + "\n\n".join(blocks), is_error=failed)
 
 
 def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambda: None,
                   no_session: Any = lambda: "authoring is not enabled for this role.",
-                  author_chain: bool = False) -> list[Any]:
+                  author_chain: bool = False, pick: Any = None, sessions: Any = None) -> list[Any]:
     """The coding pipeline's drive tools over ``session()`` (the open link's session, or ``None``):
     ``wait_for_reply``, ``submit_for_review``, ``respond_to_review`` and, with ``author_chain``,
     ``author_chain`` over ``chain()``. Each submit and rebuttal mints its commit through
-    ``guard.receipts.guard_commit`` under ``scope()``. ``drive_authoring``'s fixed session reads the
-    same tools with no chain."""
+    ``guard.receipts.guard_commit`` under ``scope()``. With ``pick`` (a pipeline's, row K5) each drive
+    tool takes an optional ``coder`` argument and acts on the session ``pick(address)`` names
+    (``sessions()``: every open one, which a wait naming none waits on). ``drive_authoring``'s fixed
+    session reads the same tools with no chain and no ``coder`` argument."""
 
-    def unopened() -> ToolOutcome:
-        return ToolOutcome(text=no_session(), is_error=True)
+    def unopened(text: str | None = None) -> ToolOutcome:
+        return ToolOutcome(text=text or no_session(), is_error=True)
+
+    def chosen(arguments: Mapping[str, Any]) -> tuple[Any, str | None]:
+        if pick is None:
+            return session(), None
+        address = arguments.get(CODER_ARG)
+        return pick(str(address) if address else None)
 
     async def wait(arguments: Mapping[str, Any]) -> ToolOutcome:
-        live = session()
-        return unopened() if live is None else await execute_wait_coder(live, arguments, chain())
+        if pick is not None and not arguments.get(CODER_ARG) and sessions is not None and len(sessions()) > 1:
+            return await execute_wait_coders(sessions(), arguments, chain())
+        live, why = chosen(arguments)
+        return unopened(why) if live is None else await execute_wait_coder(live, arguments, chain())
 
-    async def committed(run: Any) -> ToolOutcome:
-        live = session()
+    async def committed(arguments: Mapping[str, Any], run: Any) -> ToolOutcome:
+        live, why = chosen(arguments)
         if live is None:
-            return unopened()
+            return unopened(why)
         return await guard_commit(scope(), live, lambda: run(live))
 
     async def submit(arguments: Mapping[str, Any]) -> ToolOutcome:
-        return await committed(lambda live: execute_submit(live, chain()))
+        return await committed(arguments, lambda live: execute_submit(live, chain()))
 
     async def respond(arguments: Mapping[str, Any]) -> ToolOutcome:
-        return await committed(lambda live: execute_respond_to_review(live, arguments, chain()))
+        return await committed(arguments, lambda live: execute_respond_to_review(live, arguments, chain()))
 
     async def author(arguments: Mapping[str, Any]) -> ToolOutcome:
         held = chain()
@@ -1018,8 +1403,9 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
             return unopened()
         return await execute_author_chain(held, arguments)
 
-    tools: list[Any] = [(wait_for_reply_tool_def(), wait), (submit_tool_def(), submit),
-                        (respond_to_review_tool_def(), respond)]
+    drive = (lambda d: _with_coder(d)) if pick is not None else (lambda d: d)
+    tools: list[Any] = [(drive(wait_for_reply_tool_def()), wait), (drive(submit_tool_def()), submit),
+                        (drive(respond_to_review_tool_def()), respond)]
     if author_chain:
         tools.append((author_chain_tool_def(), author))
     return tools
@@ -1040,7 +1426,8 @@ def coder_link_for(tools: Any) -> Any:
 
 
 __all__ = [
-    "CHAIN_DRIVING_TOOLS", "Chain", "Group", "INTERRUPTED_LINK", "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline",
-    "authoring_result", "chain_decision", "coder_link_for", "compact_coding_span", "pipeline_target",
-    "recorded_chain", "session_tools", "unanswered_call_ids",
+    "CHAIN_DRIVING_TOOLS", "CODER_ARG", "Chain", "Group", "INTERRUPTED_LINK", "LINK_OPEN", "LINK_REFUND",
+    "OPEN_GROUP", "PIPELINE_TOOLS", "Pipeline", "START_FAILED", "ToolkitQueue", "authoring_result", "recorded_links",
+    "chain_decision", "coder_link_for", "compact_coding_span", "default_queue", "execute_wait_coders",
+    "pipeline_target", "recorded_chain", "session_tools", "unanswered_call_ids",
 ]

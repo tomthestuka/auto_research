@@ -233,7 +233,9 @@ class RunControl:
         # raises it.
         self.fatal: BaseException | None = None
         self._cancel_sent = False  # the run task's stop/failure cancel goes out once
-        self.authoring_session: Any | None = None
+        # The coding sessions open now, by kind B group instance (``<holder>/<call>``, row K5): a
+        # stop's cleanup and the run's teardown close each after the units' processes, leaf to root.
+        self.authoring_sessions: dict[str, Any] = {}
         # Coding sessions whose close raised (a coder disconnect that failed, C2c): the run's
         # teardown closes each again, leaf to root (D8), so no coder process outlives the run.
         self.unclosed_sessions: list[Any] = []

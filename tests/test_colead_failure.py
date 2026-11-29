@@ -97,9 +97,9 @@ def test_an_account_wide_colead_error_still_ends_the_run(tmp_path, monkeypatch):
     assert raised.value.action == "review_tool" and raised.value.account_wide
 
 
-def test_a_failed_lead_cycle_charges_the_credits_it_spent(tmp_path, monkeypatch):
-    """N11 (no refill): the lead's cycle opens a link (one credit) and its model call fails; the
-    debate charges that credit, so the analysis's next cycle starts with one fewer."""
+def test_a_failed_lead_cycle_keeps_the_credit_it_spent(tmp_path, monkeypatch):
+    """N11 (no refill), row K5: the lead's cycle opens a link (one credit from the toolkit's pool)
+    and its model call fails; the credit stays spent, so the analysis's next cycle sees one fewer."""
 
     def fails(model):
         raise _VendorError(529, "overloaded")
@@ -107,23 +107,23 @@ def test_a_failed_lead_cycle_charges_the_credits_it_spent(tmp_path, monkeypatch)
     lead, model, built, queries, reviews, repo, store = _wire(
         tmp_path, monkeypatch, [[ONE], fails, *FINISH], verdicts=[True],
     )
-    budgets: list[int] = []
+    left: list[int] = []
     real = type(lead).run_cycle
 
-    async def spy(self, task, reports, **kwargs):  # records what the debate grants, then runs it
-        budgets.append(kwargs["author_budget"])
+    async def spy(self, task, reports, **kwargs):  # records what the pool holds, then runs it
+        left.append(self.pipeline.queue.left())
         return await real(self, task, reports, **kwargs)
 
     monkeypatch.setattr(type(lead), "run_cycle", spy)
     state = {"authored": 0}
     workers = [AuthoringWorker("w1", state, stop_after=5)]
-    debate = DebateToConverge(max_rounds=3, tool_author_cap=3, toolkit_root=repo,
+    debate = DebateToConverge(max_rounds=3, toolkit_root=repo,
                               worktree_base=tmp_path / "wt", direct_branch="ai")
     with pytest.raises(ModelCallFailed) as raised:
         asyncio.run(debate.run(workers, lead, AnalysisTask(question="q")))
     assert raised.value.cycle_outcome.author_budget == 2
     asyncio.run(debate.run(workers, lead, AnalysisTask(question="q")))  # a send-back re-enters
-    assert budgets == [3, 2], "the failed cycle's credit is charged and never refilled"
+    assert left == [3, 2], "the failed cycle's credit stays spent and is never refilled"
 
 
 @pytest.mark.parametrize("failure, cause", [

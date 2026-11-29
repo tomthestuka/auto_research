@@ -349,7 +349,8 @@ class ToolSpec(MessageModel):
         default_factory=list,
         description=(
             "What this link builds on: an earlier link of this chain by brief id ({\"link\": "
-            "\"spec1\"}), or a tool already committed by name ({\"tool\": \"<name>\"})."
+            "\"spec1\"}; this link opens once that link has ended), or a tool already committed by "
+            "name ({\"tool\": \"<name>\"}). A link naming no earlier link opens at once."
         ),
     )
 

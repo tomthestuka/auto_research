@@ -1746,8 +1746,9 @@ class _Chain:
     def __init__(self) -> None:
         self.advances = 0
 
-    async def advance_chain(self) -> str:
+    async def advance_chain(self, session=None) -> str:
         self.advances += 1
+        self.closed = session  # the link to close: the session whose program did not start
         return "Coding session 2 of 2 is open on 'next_tool'."
 
 
@@ -1792,12 +1793,37 @@ def test_a_program_that_does_not_start_closes_its_link_as_start_failed_at_no_sub
     assert "infrastructure fault" in waited.text and "used no review submission" in waited.text
     assert "The coder session FAILED" not in waited.text
     assert waited.text.endswith("Coding session 2 of 2 is open on 'next_tool'.") and not waited.is_error
-    assert chain.advances == 1, "the link closes once"
+    assert chain.advances == 1 and chain.closed is session, "the link closes once, that session's"
     assert again.is_error and "failed to start" in again.text and "submitted" not in again.text
     assert "failed to start" in submitted.text and gated == [] and session.submits_used == 0
     assert backend.calls == [("start", "the task")], "no turn reached a program that never started"
     assert [(e, d["cause"]) for e, d in recorded if e == "coder.start_failed"] == [("coder.start_failed", "start_failed")]
     assert session.start_failed == "the binary is not in the jail"
+
+
+def test_a_wait_over_parallel_links_closes_only_the_link_whose_program_did_not_start():
+    """Two coding links run in parallel (row K5) and one program does not start: the unnamed wait
+    closes that link, through the chain, by its own session, and reports the other coder's turn."""
+    from auto_research.units.pipeline import execute_wait_coders
+
+    events: list = []
+
+    async def scenario():
+        broken, working = _bg_session(events), _bg_session(events)
+        broken._backend = _RecordingBackend(events, refuse="the binary is not in the jail")
+        working._backend = _RecordingBackend(events)
+        chain = _Chain()
+        broken.start_drive("task a")
+        working.start_drive("task b")
+        await asyncio.sleep(0.05)
+        out = await execute_wait_coders({"coder/a": broken, "coder/b": working}, {"timeout_s": 99}, chain)
+        return out, chain, broken
+
+    out, chain, broken = asyncio.run(scenario())
+    assert chain.advances == 1 and chain.closed is broken
+    block_a, block_b = out.text.split("[coder/a]", 1)[1].split("[coder/b]", 1)
+    assert "failed to start (the binary is not in the jail)" in block_a
+    assert "coder says: task b" in block_b and "failed to start" not in block_b
 
 
 def test_start_drive_returns_before_the_coder_finishes():

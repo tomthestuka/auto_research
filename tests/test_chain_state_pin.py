@@ -186,7 +186,7 @@ def test_the_next_cycle_opens_with_the_exchange_and_the_earlier_chain(tmp_path, 
         asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
             tool_requests=requests,
-            author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
+            toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
             coder=_coder_member("fake-model"),
         ))
     from auto_research.harness import context
@@ -339,7 +339,7 @@ def test_a_cleanup_failure_never_replaces_the_cycles_own_failure(tmp_path, monke
         asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
             tool_requests=requests,
-            author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
+            toolkit_root=repo, worktree_base=tmp_path / "wt", direct_branch="ai",
             coder=_coder_member("fake-model"),
         ))
     assert raised.value.cycle_outcome is not None

@@ -672,6 +672,7 @@ from auto_research.units.pipeline import (  # noqa: E402
     compact_coding_span as _compact_coding_span,
     pipeline_target as _pipeline_target,
     recorded_chain,
+    recorded_links,
     unanswered_call_ids as _unanswered_call_ids,
 )
 
@@ -1734,7 +1735,7 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
 
 
 def _cycle_instruction(authoring: bool, tool_requests: Mapping[str, Any], rounds_left: int,
-                       target: str | None = None) -> str:
+                       target: str | None = None, credits: int | None = None) -> str:
     """The one instruction that opens the cycle: what the turn is for, and how it ends.
 
     Short on purpose — each tool's own description says what it needs, which is the channel a
@@ -1753,18 +1754,25 @@ def _cycle_instruction(authoring: bool, tool_requests: Mapping[str, Any], rounds
     ]
     if authoring:
         raised = [request.proposed_tool_name for request in tool_requests.values()]
-        lines.append(
+        # Any time for a holder (design §2.3): offered whether or not a worker asked.
+        opening = (
             "A worker reports the toolkit lacks capability the analysis needs "
-            f"({', '.join(raised) or 'see the tool_requests'}). Read the target lib/ source first, "
+            f"({', '.join(raised)}). Read" if raised
+            else "When the analysis needs a capability the toolkit lacks, read"
+        )
+        lines.append(
+            f"{opening} the target lib/ source first, "
             "then brief the ordered chain with author_chain — one link is one capability is one "
-            "commit. Briefing does not end your turn: the first coding session opens, you steer "
-            "it with message to the coder and submit_for_review, and when a link finishes the next "
-            "one "
-            "opens automatically. A link that cannot be made mergeable simply ends and the chain "
+            "commit. Briefing does not end your turn: every link whose depends_on links have ended "
+            "opens at once, each in its own coding session; you steer each with message to its "
+            "coder and submit_for_review, and when a link finishes the links waiting on it open "
+            "automatically. A link that cannot be made mergeable simply ends and the chain "
             "moves on; you decide when to stop and write your report."
         )
         if target:
             lines.append(f"Coding pipeline target toolkit: {target}.")
+        if credits is not None:
+            lines.append(f"Author credits left on it for this run: {credits}.")
         from auto_research.sandbox.gate import ci_test_rules
 
         lines.append(ci_test_rules())
@@ -1942,25 +1950,33 @@ class AnalystLeadAgent(Unit):
     async def _restored_source(self, source: Any, ledger: Any) -> None:
         """A cycle rebuilt for its turn from the record keeps what its chain did before the run
         stopped (no credit regained, no closed link lost): the links opened, oldest first, are its
-        first briefs in filing order (the chain opens them in that order); their spent credits, the
-        results of the closed ones and the decision its last chain filed come back; a link the run
-        stopped in closes as interrupted, recorded as closed links are (its work reset at the
-        incident, its patch saved by the launch's heal)."""
+        first briefs in filing order (the chain opens them in that order); the results of the
+        closed ones and the decision its last chain filed come back (their credits are the
+        toolkit pool's, replayed from the run's link lines, row K5); a link the run stopped in
+        closes as interrupted, recorded as closed links are (its work reset at the incident, its
+        patch saved by the launch's heal)."""
         chain = self.pipeline.chain if self.pipeline is not None else None
         if chain is None:
             return
-        opened, authored, rationale = recorded_chain(self._ledger_rows(), self.agent_key or self.role,
-                                                     ledger.turn.id)
+        rows = self._ledger_rows()
+        actor = self.agent_key or self.role
+        _opened, authored, rationale = recorded_chain(rows, actor, ledger.turn.id)
+        # Which links opened and which closed, by brief (parallel links open and close out of
+        # filing order, row K5): the turn's own link lines name each brief.
+        opened_ids, closed_ids = recorded_links(rows, actor, ledger.turn.id)
         outcome = chain.outcome
-        chain.attempted = list(chain.specs)[:opened]
+        chain.attempted = [b for b in opened_ids if b in chain.specs]
         chain.queue[:] = [b for b in chain.queue if b not in chain.attempted]
         outcome.authored = list(authored)
         outcome.committed = sum(r.status == "committed" for r in authored)
-        outcome.author_budget -= opened
+        outcome.author_budget = chain.credits_left()
+        closed = [b for b in closed_ids if b in chain.specs]
+        chain.closed = list(closed)
         if rationale is not None and chain.specs:
             chain.brief = AuthoringDecision(should_author=True, rationale=rationale,
                                             tool_specs=[b.value for b in chain.specs.values()])
-        for brief_id in chain.attempted[len(authored):]:
+        for brief_id in [b for b in chain.attempted if b not in closed]:
+            chain.closed.append(brief_id)
             brief = chain.briefs[brief_id]
             if brief.locked_by is None:
                 brief.lock("link_end")
@@ -1970,15 +1986,17 @@ class AnalystLeadAgent(Unit):
             outcome.authored.append(result)
             await self._record("analyst.tool.authored", level=5,
                                summary=f"Tool authoring interrupted: {brief.value.proposed_tool_name}",
-                               data={"result": result.model_dump(mode="json"), "interrupted": True})
+                               data={"result": result.model_dump(mode="json"), "interrupted": True,
+                                     "brief_id": brief_id})
 
     def _carried_by(self, record: Any, kwargs: Mapping[str, Any]) -> Any:
-        """A cycle that raised before its result line was written still charges what its chain
-        spent (N11): its outcome rebuilt from the record."""
+        """A cycle that raised before its result line was written: its outcome rebuilt from the
+        record (what its chain authored; its credits are the toolkit pool's, row K5)."""
         if record.action != "run_cycle":
             return None
-        opened, authored, _ = recorded_chain(self._ledger_rows(), self.agent_key or self.role, record.turn)
-        return LeadCycleOutcome(filed=None, author_budget=int(kwargs.get("author_budget", 0) or 0) - opened,
+        _opened, authored, _ = recorded_chain(self._ledger_rows(), self.agent_key or self.role, record.turn)
+        return LeadCycleOutcome(filed=None,
+                                author_budget=self.pipeline.queue.left() if self.pipeline is not None else 0,
                                 authored=list(authored),
                                 committed=sum(r.status == "committed" for r in authored))
 
@@ -2066,7 +2084,6 @@ class AnalystLeadAgent(Unit):
         *,
         sources: Sequence[str] | None = None,
         rounds_left: int = 0,
-        author_budget: int = 0,
         toolkit_root: Path | None = None,
         worktree_base: Path | None = None,
         direct_branch: str | None = None,
@@ -2080,7 +2097,9 @@ class AnalystLeadAgent(Unit):
 
         ``tool_requests``: the ``tool_request`` brief each worker filed with its report, by worker key
         (the debate's edge from the workers, CLAUDE.md §9.8); handed in the cycle's task with each
-        one's version hash, and what makes authoring available.
+        one's version hash. Authoring is offered on every cycle of a holder whose debate names a
+        toolkit root (any time, design §2.3); its credits are the target toolkit's pool
+        (``units.pipeline.ToolkitQueue``, row K5), shared by every holder on it.
 
         This is the lead's whole turn, and it has no stages. The lead investigates, briefs a coder
         chain if the analysts hit a missing capability, drives and submits each link, writes its
@@ -2099,7 +2118,7 @@ class AnalystLeadAgent(Unit):
         the end of the turn.
 
         **Python still owns the counting.** ``rounds_left`` bounds the debate and is enforced at
-        ``turn_end``; ``author_budget`` bounds authoring attempts; every session lifecycle and
+        ``turn_end``; the toolkit's pool bounds authoring attempts; every session lifecycle and
         every git operation stay here (§9.9); the caller reloads the registry and reruns the
         workers. The loop chooses *what* to do; this decides *how many times*.
 
@@ -2116,14 +2135,10 @@ class AnalystLeadAgent(Unit):
         task_receipt = _mint_task_input(self.receipts, task)
         workspace = self._make_report_workspace(source_reports)
         pipeline = self.pipeline  # its seat's grant (kind B, §9.7): the unit's pipeline (row K4)
-        authoring_possible = (
-            pipeline is not None
-            and toolkit_root is not None
-            and author_budget > 0
-            and bool(tool_requests)
-        )
+        authoring_possible = pipeline is not None and toolkit_root is not None
         cycle = LeadCycle(rounds_left=rounds_left)
-        outcome = LeadCycleOutcome(filed=None, author_budget=author_budget)
+        outcome = LeadCycleOutcome(filed=None,
+                                   author_budget=pipeline.queue.left() if pipeline is not None else 0)
         if self.tools is None:
             # No tool surface: nothing to investigate with and no way to write a report. The
             # honest answer is the failure, not a composed report ([F6]).
@@ -2134,7 +2149,8 @@ class AnalystLeadAgent(Unit):
             "worker_reports": [_for_reader(report, self.receipts) for report in reports],
             "worker_sources": source_keys,
             "your_turn": _cycle_instruction(authoring_possible, tool_requests or {}, rounds_left,
-                                            self.definition.coding_pipeline),
+                                            self.definition.coding_pipeline,
+                                            pipeline.queue.left() if authoring_possible else None),
         }
         if tool_requests:
             # Each worker's tool_request brief, as its document reads, with its version (the hash
@@ -2204,8 +2220,8 @@ class AnalystLeadAgent(Unit):
             ))
         except BaseException as exc:
             if isinstance(exc, UnitTurnFailed):
-                # The cycle's outcome leaves with the failure (C3b): the debate charges the author
-                # credits it spent (N11), and the close below records the link still open.
+                # The cycle's outcome leaves with the failure (C3b): what its chain did, read by
+                # the debate (its credits were spent on the toolkit's pool as each link opened).
                 exc.cycle_outcome = outcome
             failure = exc
             raise
@@ -2247,7 +2263,11 @@ class AnalystLeadAgent(Unit):
         report = _written_report(workspace) if end.filed else None
         outcome.report = report
         outcome.filed = TURN_END_TOOL if report is not None else None
-        outcome.decision = _chain_decision(chain, chain.attempted) if chain is not None else None
+        outcome.decision = (_chain_decision(chain, [*chain.closed, *(b for b in chain.attempted
+                                                                    if b not in chain.closed)])
+                            if chain is not None else None)
+        if pipeline is not None:
+            outcome.author_budget = pipeline.queue.left()  # the pool as the cycle leaves it (row K5)
         if report is not None:
             self._last_report = report
         return outcome
@@ -2300,17 +2320,19 @@ class AnalystLeadAgent(Unit):
         # Publish the live session so a human interrupt can close it: on a stop this `finally`
         # leaves it to the interrupt cleanup, which resets the branch after the sandboxes are
         # killed (D8). Whichever closes it clears the handle, and `aclose` is idempotent.
+        slot = f"{self.agent_key or self.role}/drive_authoring"
         if self.run_control is not None:
-            self.run_control.authoring_session = session
+            self.run_control.authoring_sessions[slot] = session
         try:
             return await self._drive_authoring_loop(session, tool_spec, human_handler)
         finally:
-            if _run_ending(self.run_control) and self.run_control.authoring_session is session:
+            held = self.run_control.authoring_sessions if self.run_control is not None else {}
+            if _run_ending(self.run_control) and held.get(slot) is session:
                 pass  # the stop's cleanup resets it, after the sandboxes are killed (D8)
             else:
                 await session.aclose()
-                if self.run_control is not None and self.run_control.authoring_session is session:
-                    self.run_control.authoring_session = None
+                if held.get(slot) is session:
+                    del held[slot]
 
     async def _drive_authoring_loop(
         self, session: Any, tool_spec: ToolSpec, human_handler: Any | None

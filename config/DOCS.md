@@ -226,8 +226,9 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.tool_author_review_rework_cap` — how many times the author is
   re-driven after a co-lead review rejection (L3). All three are *pathology backstops*,
   not workflow budgets (like the ReAct caps).
-- `orchestration.yaml.tool_author_cap` — max tool-authoring attempts per analysis (default 3),
-  bounding the acquire→reduce→analyse dependency chain; a pathology backstop, not a budget.
+- `orchestration.yaml.tool_author_cap` — author credits per toolkit per run (default 3): one pool per
+  toolkit (`units.pipeline.ToolkitQueue` on the run's table, step 6 row K5), drawn by every holder, one
+  credit per link opened (a link whose coding program never started gives it back), never refilled.
   Consumed by `DebateToConverge`.
 - `orchestration.yaml.human_channel` — default raise-to-human connector for an unattended
   (library/non-TTY) run with no explicit channel: `cli|slack|whatsapp|none`. Default `none`
@@ -467,3 +468,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   answer_rules]` (the asked unit's answer); launch refuses a configuration missing either class, or an
   `answer` without its required jobs.
 - 2026-11-28 — Value boxes row 6: `report_jobs` lists `citations_lineage` after `citations_evidence` for every result class and `answer` (both `orchestration.yaml` and `.example`); it is required, so a run launched before it is refused at resume.
+- 2026-11-29 — Phase 3 step 6 row K5: `tool_author_cap` reads per toolkit per run (one pool every holder draws from), no longer per analysis.
