@@ -23,6 +23,14 @@ The rules of a spawn by ``parent`` of ``definition``:
 
 A unit's caps are the run's, lowered by its own grant and every ancestor's (a grant is refused above
 what its parent holds, so each instance's record carries the lowest).
+
+The run also keeps **one toolkit queue per toolkit** a coding pipeline targets (Phase 3 step 6, row K5;
+design §2.2, §2.6): :meth:`Run.queue` returns the toolkit's ``units.pipeline.ToolkitQueue`` (its credit
+pool of ``tool_author_cap`` for the run, the sessions open on it, its landing lock), one object shared
+by every holder on that toolkit; :meth:`Run.restore` replays each pool from the ledger's link lines.
+Each open kind B group is an instance of the table too (:meth:`Run.open_group`, ``<holder>/<call>``,
+kind ``group``): it has a parent and comes down before it (:meth:`teardown_order`), and it is no unit,
+so it is not counted against ``max_agents``.
 """
 
 from __future__ import annotations
@@ -38,6 +46,8 @@ from auto_research.units.reach import RunScope, reach_beyond, run_scope
 #: The caps a run holds when ``orchestration.yaml`` names none (user ruling 2026-11-18).
 DEFAULT_MAX_AGENTS = 20
 DEFAULT_MAX_DEPTH = 5
+#: A toolkit's author credits for the run when ``orchestration.yaml`` names no ``tool_author_cap``.
+DEFAULT_AUTHOR_CAP = 3
 
 #: A call id or starting instance's name: one path segment (an instance's folder is
 #: ``runs/<run>/<parent>/<call>``).
@@ -55,17 +65,19 @@ class SpawnRefused(Exception):
 
 @dataclass(frozen=True)
 class Instance:
-    """One unit instance of the run: its name (``<parent>/<call>`` for a child), its definition, its
+    """One instance of the run: its name (``<parent>/<call>`` for a child), its definition, its
     parent's instance and the call that spawned it (``None`` for a starting unit), its generation, and
-    the caps the spawns it makes are held to."""
+    the caps the spawns it makes are held to. ``kind`` is ``unit``, or ``group`` for a kind B group a
+    holder's call opened (row K5), which has no definition of its own (``definition`` ``None``)."""
 
     instance: str
-    definition: UnitDefinition
+    definition: UnitDefinition | None
     parent: str | None
     call: str | None
     depth: int
     max_agents: int
     max_depth: int
+    kind: str = "unit"
 
 
 def _cap(value: Any, key: str, floor: int) -> int:
@@ -83,10 +95,15 @@ class Run:
     scope: RunScope
     #: Every instance the run has created, by name, in creation order.
     instances: dict[str, Instance] = field(default_factory=dict)
+    #: Each toolkit's author credits for the run (``tool_author_cap``, design §2.6).
+    author_cap: int = DEFAULT_AUTHOR_CAP
+    #: One queue per targeted toolkit, by toolkit name (:meth:`queue`).
+    queues: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _cap(self.max_agents, "max_agents", 1)
         _cap(self.max_depth, "max_depth", 0)
+        _cap(self.author_cap, "tool_author_cap", 0)
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "Run":
@@ -97,7 +114,39 @@ class Run:
 
         config = dict(config) if config is not None else _orch_config()
         return cls(max_agents=config.get("max_agents", DEFAULT_MAX_AGENTS),
-                   max_depth=config.get("max_depth", DEFAULT_MAX_DEPTH), scope=run_scope(config))
+                   max_depth=config.get("max_depth", DEFAULT_MAX_DEPTH), scope=run_scope(config),
+                   author_cap=config.get("tool_author_cap", DEFAULT_AUTHOR_CAP))
+
+    # -- the toolkits' queues (row K5) -----------------------------------------------------------
+
+    def queue(self, toolkit: str) -> Any:
+        """The run's queue on ``toolkit`` (``units.pipeline.ToolkitQueue``): made at its first ask with
+        :attr:`author_cap` credits, the same object for every holder that targets it."""
+        from auto_research.units.pipeline import ToolkitQueue
+
+        held = self.queues.get(toolkit)
+        if held is None:
+            held = self.queues[toolkit] = ToolkitQueue(toolkit=toolkit, cap=self.author_cap)
+        return held
+
+    def open_group(self, holder: str, call: str) -> Instance:
+        """Record the kind B group ``<holder>/<call>`` that ``holder``'s call opened (row K5): one
+        generation below it, its caps, no definition, not counted against ``max_agents``. A repeat
+        returns the record; raises ``ValueError`` for a holder this run does not hold."""
+        _segment(call, "call")
+        parent = self.instances.get(holder)
+        if parent is None:
+            raise ValueError(f"{holder}: not an instance of this run")
+        name = f"{holder}/{call}"
+        held = self.instances.get(name)
+        if held is not None:
+            if held.kind != "group":
+                raise ValueError(f"{name}: already a unit instance of this run")
+            return held
+        record = Instance(instance=name, definition=None, parent=holder, call=call, depth=parent.depth + 1,
+                          max_agents=parent.max_agents, max_depth=parent.max_depth, kind="group")
+        self.instances[name] = record
+        return record
 
     # -- the two requests ---------------------------------------------------------------------
 
@@ -161,7 +210,11 @@ class Run:
         recorded once. ``definitions``: each spawned instance's definition (its seat's file). The
         starting units are recorded first (:meth:`start`); a child whose parent the run does not hold
         raises ``ValueError``. Reads only its own events (R1 §1, the spawn registry's row); returns the
-        instances restored, in order."""
+        instances restored, in order. Each toolkit queue's pool is replayed from its own link lines
+        (``ToolkitQueue.replay``, row K5), so a resumed run re-spends no credit."""
+        rows = list(rows)
+        for name in [*self.queues, *(n for n in queues_named(rows) if n not in self.queues)]:
+            self.queue(name).replay(rows)
         restored: list[Instance] = []
         for name, parent_name in spawned_instances(rows):
             if name in self.instances:
@@ -213,8 +266,9 @@ class Run:
             raise SpawnRefused("reach", f"{name} ({definition.name}): " + "; ".join(problems))
 
     def _count(self, cap: int, name: str) -> None:
-        if len(self.instances) + 1 > cap:
-            raise SpawnRefused("max_agents", f"{name} would be unit {len(self.instances) + 1} of the run, past "
+        units = sum(1 for i in self.instances.values() if i.kind == "unit")
+        if units + 1 > cap:
+            raise SpawnRefused("max_agents", f"{name} would be unit {units + 1} of the run, past "
                                              f"the cap of {cap}")
 
     def _record(self, definition: UnitDefinition, name: str, *, caps: tuple[int, int], **fields: Any) -> Instance:
@@ -245,9 +299,22 @@ def spawned_instances(rows: Any) -> list[tuple[str, str]]:
     return list(seen.items())
 
 
+def queues_named(rows: Any) -> list[str]:
+    """Every toolkit the run's link lines name (``pipeline.link.open``), in first-seen order."""
+    from auto_research.units.pipeline import LINK_OPEN
+
+    seen: dict[str, None] = {}
+    for row in rows:
+        data = row.get("data") or {}
+        if row.get("event") == LINK_OPEN and isinstance(data, Mapping) and data.get("toolkit"):
+            seen.setdefault(str(data["toolkit"]), None)
+    return list(seen)
+
+
 def _segment(value: Any, what: str) -> None:
     if not isinstance(value, str) or not _SEGMENT.fullmatch(value):
         raise ValueError(f"{what} {value!r}: give one path segment (letters, digits, '_', '.', '-'; at most 128)")
 
 
-__all__ = ["DEFAULT_MAX_AGENTS", "DEFAULT_MAX_DEPTH", "Instance", "Run", "SpawnRefused", "spawned_instances"]
+__all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_DEPTH", "Instance", "Run", "SpawnRefused",
+           "queues_named", "spawned_instances"]

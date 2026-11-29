@@ -107,9 +107,10 @@ class AuthoringLead:
 
     It mirrors the three production decisions the strategy depends on, and nothing else:
 
-    - the **authoring stage** exists only while a worker's request is open, credits remain and a
-      toolkit is wired (the same condition ``run_cycle`` computes), and a cycle that authors ends
-      *before* judging so the caller reruns the workers on what committed (A8);
+    - the **authoring stage** is offered whenever a toolkit is wired (any time for a holder, the
+      condition ``run_cycle`` computes, row K5) and opens links while its toolkit's pool
+      (``ToolkitQueue``, ``cap`` credits) has credits; a cycle that authors ends *before* judging
+      so the caller reruns the workers on what committed (A8);
     - a link that cannot commit **stops the chain** there, leaving a dependency-satisfied prefix;
     - credits spent with nothing ever committed files the honest terminal (§9.6) rather than
       re-entering debate.
@@ -121,6 +122,7 @@ class AuthoringLead:
     def __init__(
         self,
         *,
+        cap: int = 3,
         should_author: bool = True,
         converge_on: int = 1,
         state: dict | None = None,
@@ -129,6 +131,10 @@ class AuthoringLead:
         chain_len: int = 1,
         fail_on: int | None = None,
     ) -> None:
+        from auto_research.units.pipeline import ToolkitQueue
+
+        # The toolkit's credit pool for the run (row K5): what a holder's links draw from.
+        self.pool = ToolkitQueue(toolkit="research_toolkit", cap=cap)
         self.should_author = should_author
         self.converge_on = converge_on
         self.decided = 0
@@ -172,7 +178,6 @@ class AuthoringLead:
         *,
         sources=None,
         rounds_left=0,
-        author_budget=0,
         toolkit_root=None,
         worktree_base=None,
         direct_branch=None,
@@ -181,13 +186,10 @@ class AuthoringLead:
     ):
         from auto_research.sandbox.merge_flow import ToolkitBranchUnclean
 
-        authoring_open = (
-            toolkit_root is not None
-            and author_budget > 0
-            and bool(tool_requests)
-        )
+        # Offered any time (row K5); this lead chooses to author when a worker asked for a tool.
+        authoring_open = toolkit_root is not None and self.pool.left() > 0
         self.filed_briefs = {}
-        if authoring_open and self.should_author:
+        if authoring_open and self.should_author and bool(tool_requests):
             self.decided += 1
             specs = [_toolspec(f"pcube_tool_{i}") for i in range(self.chain_len)]
             outcome = LeadCycleOutcome(
@@ -199,12 +201,12 @@ class AuthoringLead:
                 decision=AuthoringDecision(
                     should_author=True, tool_specs=specs, rationale="fake decision"
                 ),
-                author_budget=author_budget,
+                author_budget=self.pool.left(),
             )
             for spec in specs:
-                if outcome.author_budget <= 0:
+                if not self.pool.take():
                     break
-                outcome.author_budget -= 1
+                outcome.author_budget = self.pool.left()
                 self._attempts += 1
                 try:
                     result = await self._drive_link(
@@ -221,7 +223,7 @@ class AuthoringLead:
                 else:
                     break
             return outcome
-        if self._attempts > 0 and self._committed_total == 0 and author_budget <= 0:
+        if self._attempts > 0 and self._committed_total == 0 and self.pool.left() <= 0:
             # Credits spent, nothing ever committed: the honest §9.6 terminal, not another debate
             # round. Judging never happens, so `judged` stays empty.
             self.finalized += 1
@@ -232,7 +234,7 @@ class AuthoringLead:
                     findings=["honest failure"],
                     status="failed",
                 ),
-                author_budget=author_budget,
+                author_budget=self.pool.left(),
             )
         self.judged.append(len(self.judged) + 1)
         if len(self.judged) < self.converge_on and rounds_left > 0:
@@ -245,12 +247,12 @@ class AuthoringLead:
                     rework=True,
                     rationale="r",
                 ),
-                author_budget=author_budget,
+                author_budget=self.pool.left(),
             )
         return LeadCycleOutcome(
             filed=TURN_END_TOOL,
             report=AnalystReport(summary="final", findings=["done"]),
-            author_budget=author_budget,
+            author_budget=self.pool.left(),
         )
 
 
@@ -258,13 +260,12 @@ def test_committed_authoring_reloads_restarts_and_reruns():
     state = {"authored": 0}
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=1), AuthoringWorker("w2", state, stop_after=1)]
-    lead = AuthoringLead(should_author=True, converge_on=1, state=state, calls=calls)
+    lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state, calls=calls)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=3,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="Intra-obs PA/PD stability."))
     )
 
@@ -284,13 +285,12 @@ def test_should_author_false_falls_through_to_debate():
     state = {"authored": 0}
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=99)]  # would keep requesting
-    lead = AuthoringLead(should_author=False, converge_on=99, state=state, calls=calls)
+    lead = AuthoringLead(cap=3, should_author=False, converge_on=99, state=state, calls=calls)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=2, registry=registry, tool_author_cap=3,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=2, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -305,13 +305,12 @@ def test_author_cap_bounds_attempts():
     calls: list = []
     # Worker is never satisfied (stop_after huge), so authoring would loop forever but the cap bounds it.
     workers = [AuthoringWorker("w1", state, stop_after=99)]
-    lead = AuthoringLead(should_author=True, converge_on=99, state=state, calls=calls)
+    lead = AuthoringLead(cap=2, should_author=True, converge_on=99, state=state, calls=calls)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=1, registry=registry, tool_author_cap=2,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=1, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -328,14 +327,13 @@ def test_uncommittable_tool_recovers_then_finalizes_at_exhaustion(monkeypatch):
     state = {"authored": 0}
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=99)]
-    lead = AuthoringLead(should_author=True, converge_on=99, state=state, calls=calls,
+    lead = AuthoringLead(cap=3, should_author=True, converge_on=99, state=state, calls=calls,
                          author_status="failed")
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=3,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -360,13 +358,12 @@ def test_chain_authored_sequentially_reruns_once():
         AuthoringWorker("w1", state, stop_after=2),
         AuthoringWorker("w2", state, stop_after=2),
     ]
-    lead = AuthoringLead(should_author=True, converge_on=1, state=state, calls=calls, chain_len=2)
+    lead = AuthoringLead(cap=12, should_author=True, converge_on=1, state=state, calls=calls, chain_len=2)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=12,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="Broadband PD-hardness survey."))
     )
 
@@ -393,15 +390,14 @@ def test_partial_chain_commit_reloads_and_reruns():
         AuthoringWorker("w2", state, stop_after=1),
     ]
     # chain of 2: tool 1 commits, the 2nd drive_authoring returns a non-commit.
-    lead = AuthoringLead(
+    lead = AuthoringLead(cap=12,
         should_author=True, converge_on=1, state=state, calls=calls, chain_len=2, fail_on=2
     )
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=12,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -421,15 +417,14 @@ def test_committed_zero_recovers_on_retry():
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=1)]
     # fail_on=1 fails only the FIRST drive_authoring call; the retry commits.
-    lead = AuthoringLead(
+    lead = AuthoringLead(cap=12,
         should_author=True, converge_on=1, state=state, calls=calls, chain_len=1, fail_on=1
     )
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=12,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -447,13 +442,12 @@ def test_chain_budget_caps_total_tools():
     state = {"authored": 0}
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=99)]  # never satisfied
-    lead = AuthoringLead(should_author=True, converge_on=1, state=state, calls=calls, chain_len=3)
+    lead = AuthoringLead(cap=2, should_author=True, converge_on=1, state=state, calls=calls, chain_len=3)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=1, registry=registry, tool_author_cap=2,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=1, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -493,13 +487,12 @@ def test_mid_run_unclean_branch_degrades_to_honest_terminal():
 
     state = {"authored": 0}
     workers = [AuthoringWorker("w1", state, stop_after=1)]
-    lead = _UncleanLead(should_author=True, converge_on=1, state=state)
+    lead = _UncleanLead(cap=3, should_author=True, converge_on=1, state=state)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=3,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -521,13 +514,12 @@ def test_stop_flag_no_longer_gates_authoring():
     rc.request_stop("human stop")
     state = {"authored": 0}
     workers = [AuthoringWorker("w1", state, stop_after=1)]      # requests a tool
-    lead = AuthoringLead(should_author=True, converge_on=1, state=state)
+    lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state)
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=2, registry=registry, tool_author_cap=3,
-            toolkit_root=TOOLKIT, direct_branch="ai", run_control=rc,
+            max_rounds=2, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai", run_control=rc,
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -575,15 +567,14 @@ def test_terminal_filed_mid_chain_still_reloads_restarts_and_reruns():
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=1), AuthoringWorker("w2", state, stop_after=1)]
     # The live shape: three links, the third fails, the terminal is filed with committed=2.
-    lead = TerminalMidChainLead(
+    lead = TerminalMidChainLead(cap=12,
         should_author=True, converge_on=1, state=state, calls=calls, chain_len=3, fail_on=3,
     )
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=12,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -604,15 +595,14 @@ def test_terminal_with_nothing_committed_still_ends_the_analysis():
     """
     state = {"authored": 0}
     workers = [AuthoringWorker("w1", state, stop_after=99)]
-    lead = AuthoringLead(
+    lead = AuthoringLead(cap=2,
         should_author=True, converge_on=99, state=state, author_status="failed",
     )
     registry = FakeRegistry()
 
     final = asyncio.run(
         DebateToConverge(
-            max_rounds=3, registry=registry, tool_author_cap=2,
-            toolkit_root=TOOLKIT, direct_branch="ai",
+            max_rounds=3, registry=registry, toolkit_root=TOOLKIT, direct_branch="ai",
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
@@ -621,38 +611,20 @@ def test_terminal_with_nothing_committed_still_ends_the_analysis():
     assert lead.finalized == 1
 
 
-def test_n11_author_credits_are_per_analysis_and_never_refilled_by_a_send_back():
-    """N11: `tool_author_cap` is documented as a per-analysis ceiling, but the budget was a local
-    initialised inside `run()`, and `run()` is re-entered on every reviewer send-back — so a
-    send-back silently refilled it and the real ceiling was `max_iterations x tool_author_cap`.
-    Observed in slot 2's ledger as `author_budget: 11 -> 10 -> 10` across cycles that spent 1, 1
-    and 2 credits."""
-    from auto_research.consensus.strategy import DebateToConverge
-
-    strategy = DebateToConverge(tool_author_cap=3, toolkit_root=Path("/tmp"))
-
-    # Entry 1 of the analysis: the full cap is available.
-    assert strategy.tool_author_cap - strategy._credits.spent == 3
-
-    # Two credits spent inside that entry.
-    strategy._credits.spent += 2
-
-    # Entry 2 — what a reviewer send-back causes. One credit left, not three.
-    assert max(0, strategy.tool_author_cap - strategy._credits.spent) == 1
-
-    strategy._credits.spent += 1
-    assert max(0, strategy.tool_author_cap - strategy._credits.spent) == 0
-
-
-def test_n11_the_credit_holder_is_mutable_under_a_frozen_strategy():
-    """The strategy is a frozen dataclass, so the count lives in a mutable holder. A plain int
-    field would raise `FrozenInstanceError` at the first spend (caught during F1-F9 work)."""
-    from auto_research.consensus.strategy import DebateToConverge
-
-    a, b = DebateToConverge(), DebateToConverge()
-    a._credits.spent += 1
-    assert a._credits.spent == 1
-    assert b._credits.spent == 0, "the holder must not be shared between instances"
+def test_n11_author_credits_are_never_refilled_by_a_send_back():
+    """N11: `tool_author_cap` once refilled on every reviewer send-back (`run()` re-entered with a
+    fresh local budget; slot 2's ledger read `author_budget: 11 -> 10 -> 10`). Row K5: the credits
+    are the toolkit's pool, which no debate entry refills: a second `run()` (the send-back) sees
+    what the first left."""
+    state = {"authored": 0}
+    lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state, chain_len=2)
+    workers = [AuthoringWorker("w1", state, stop_after=99)]
+    strategy = DebateToConverge(max_rounds=1, registry=FakeRegistry(), toolkit_root=TOOLKIT,
+                                direct_branch="ai")
+    asyncio.run(strategy.run(workers, lead, AnalysisTask(question="q")))
+    assert lead.pool.left() == 1, "the first entry's chain spent two credits"
+    asyncio.run(strategy.run(workers, lead, AnalysisTask(question="q")))  # the send-back
+    assert lead.pool.left() == 0 and lead._drive_calls == 3, "the send-back drew only the credit left"
 
 
 # ── F9: the chain outlives one failed link; status is agent-declared ─────────
@@ -680,7 +652,9 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
 
     from auto_research.units.pipeline import Group
 
+    # The second link builds on the first, so it opens when the first ends (row K5).
     specs = [_toolspec("link_one"), _toolspec("link_two")]
+    specs[1] = specs[1].model_copy(update={"depends_on": [{"link": "spec1"}]})
     outcome = LeadCycleOutcome(filed=None, author_budget=4)
 
     opened: list[str] = []
@@ -692,7 +666,10 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
         async def _record(self, *a, **k):
             return None
 
-    driver = _ChainDriver(lead=_Lead(), provider=SimpleNamespace(), outcome=outcome, messages=[])
+    from auto_research.units.pipeline import ToolkitQueue
+
+    driver = _ChainDriver(lead=_Lead(), provider=SimpleNamespace(), outcome=outcome, messages=[],
+                          pool=ToolkitQueue(toolkit="research_toolkit", cap=4))
     cycle = driver
     # Filed as the lead files it (C3): one brief report per link, queued in order.
     from auto_research.agents.react import execute_author_chain
@@ -702,14 +679,13 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
         "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
     }))
 
-    async def _open(spec, brief=None):
+    async def _open(spec, brief=None, name=None, started=None):
         opened.append(spec.proposed_tool_name)
-        name = f"lead/{spec.proposed_tool_name}"
-        driver.groups[name] = Group(name=name, number=len(opened),
+        driver.groups[name] = Group(name=name, number=len(opened), brief=brief,
                                     session=SimpleNamespace(proposed=spec.proposed_tool_name), spec=spec)
 
-    async def _close():
-        group = driver.group
+    async def _close(group=None):
+        group = group or driver.group
         if group is None:
             return
         del driver.groups[group.name]
@@ -791,10 +767,10 @@ def test_a_reloaded_tool_whose_arguments_declare_no_kind_is_said_loudly(tmp_path
 
     state = {"authored": 0}
     workers = [AuthoringWorker("w1", state, stop_after=1)]
-    lead = AuthoringLead(should_author=True, converge_on=1, state=state, calls=[])
+    lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state, calls=[])
     ledger = tmp_path / "monitor.jsonl"
     asyncio.run(DebateToConverge(
-        max_rounds=3, registry=KindlessAfterReload(), tool_author_cap=3, toolkit_root=TOOLKIT,
+        max_rounds=3, registry=KindlessAfterReload(), toolkit_root=TOOLKIT,
         direct_branch="ai", monitor=RunMonitor(chatter=10, jsonl_path=ledger),
     ).run(workers, lead, AnalysisTask(question="q")))
     events = [json.loads(line) for line in ledger.read_text().splitlines()]

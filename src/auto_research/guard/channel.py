@@ -104,15 +104,18 @@ class CoderLink:
     """A holder's coder as the channel reaches it, built from its coding pipeline
     (``units.pipeline.Pipeline.coder_link``, row K4).
 
-    ``session()`` is the open group's coding session (``None`` between links); ``declared()`` whether
-    the ``coder`` address is declared (for the whole turn the pipeline is enabled in, never with the
-    live session: a declared set that shrinks mid-conversation is the 2026-07-29 run-killer);
-    ``no_session_text()`` why a text has no session to reach.
+    ``session()`` is the open group's coding session (``None`` between links; the earliest open when
+    several are); ``declared()`` whether the ``coder`` address is declared (for the whole turn the
+    pipeline is enabled in, never with the live session: a declared set that shrinks mid-conversation
+    is the 2026-07-29 run-killer); ``no_session_text()`` why a text has no session to reach;
+    ``sessions()`` every open group's session by its address (row K5: a text to a group's name reaches
+    its coder, ``coder`` only while one group is open).
     """
 
     session: Callable[[], Any]
     declared: Callable[[], bool]
     no_session_text: Callable[[], str] = lambda: "No coding session is open."
+    sessions: Callable[[], Mapping[str, Any]] = lambda: {}
 
 
 class Channel:
@@ -229,7 +232,7 @@ class Channel:
         """A text to a peer, the human, or (the lead) its coder."""
         seat = self.seat
         to = str(arguments.get("to") or "")
-        if to == "coder":
+        if to == "coder" or (self.coder is not None and to in self.coder.sessions()):
             return await self._to_coder(arguments)
         text = str(arguments.get("text") or "")
         reply, is_error = await seat.router.send(
@@ -253,7 +256,15 @@ class Channel:
                 text="The coder is reachable only from your own authoring turn.", is_error=True
             )
         assert self.coder is not None
-        session = self.coder.session()
+        to, open_ = str(arguments.get("to") or ""), self.coder.sessions()
+        if to != "coder":
+            session = open_.get(to)
+        elif len(open_) > 1:
+            return ToolOutcome(text=("Several coding sessions are open, each with its own coder; send "
+                                     "the text to one by its address: " + ", ".join(open_) + "."),
+                               is_error=True)
+        else:
+            session = self.coder.session()
         if session is None:
             return ToolOutcome(text=self.coder.no_session_text(), is_error=True)
         text = str(arguments.get("text") or "")
@@ -262,7 +273,7 @@ class Channel:
             mid_turn=bool(arguments.get("mid_turn")),
         )
         await self.seat.router.record_message(
-            self.seat.name, "coder", text, route="coder", is_error=outcome.is_error
+            self.seat.name, to, text, route="coder", is_error=outcome.is_error
         )
         return outcome
 
@@ -280,6 +291,12 @@ class Channel:
         if self.resumed or not self._coder_declared():
             return listed
         assert self.coder is not None
+        open_ = self.coder.sessions()
+        if len(open_) > 1:
+            return ToolOutcome(text=listed.text + "".join(
+                f"\n- {name} — a coding agent writing the tool "
+                f"{getattr(getattr(s, 'tool_spec', None), 'proposed_tool_name', '?')}; its session is "
+                f"{getattr(s, 'drive_status', None) or 'open'}." for name, s in open_.items()))
         status = getattr(self.coder.session(), "drive_status", None)
         state = f"its session is {status}" if status else "no coding session is open yet"
         return ToolOutcome(text=listed.text + (
@@ -405,6 +422,16 @@ def _parent_of(seat: Any) -> str | None:
     }.get(role)
 
 
+def coding_sessions(tools: Any) -> dict[str, Any]:
+    """Every coding session a turn's source ``tools`` drives now, by address: its coding pipeline's
+    open groups' (row K5), else the one fixed session it drives as ``coder``, else none."""
+    pipeline = getattr(tools, "pipeline", None)
+    if pipeline is not None:
+        return dict(pipeline.sessions())
+    fixed = getattr(tools, "authoring_session", None)
+    return {"coder": fixed} if fixed is not None else {}
+
+
 def coding_session(tools: Any) -> Any:
     """The coding session a turn's source ``tools`` drives now: its coding pipeline's open group's
     (``tools.pipeline``, row K4), else the one fixed session it drives (``drive_authoring``), else
@@ -424,11 +451,10 @@ def coder_event(tools: Any) -> str | None:
     not the looking. A lead parked in ``wait_for_reply`` consumes the narration itself, so this
     fires only for a lead busy elsewhere.
     """
-    session = coding_session(tools)
-    if session is None or getattr(session, "drive_status", None) != "stopped":
-        return None
-    if not session.has_unread_result():
-        return None  # already reported; nothing new to say
+    session = next((s for s in coding_sessions(tools).values()
+                    if getattr(s, "drive_status", None) == "stopped" and s.has_unread_result()), None)
+    if session is None:
+        return None  # none stopped with news (already reported, or still working)
     name = getattr(getattr(session, "tool_spec", None), "proposed_tool_name", "the tool")
     if session.drive_failed:
         return (
@@ -514,12 +540,15 @@ class CoderEvent(Hook):
         """B5c: the lead's call that drives its coding link — the chain's calls, a text to the
         coder, a wait while a link is open — names that link on its ``tool_result`` line (its
         number and brief id): the link open before the call, else the one the call opened."""
-        before = link_tags(self.provider)
-        outcome = await proceed(run)
         name, args = run.call.name, run.call.arguments or {}
-        driving = (name in LINK_CALLS or (name == MESSAGE and args.get("to") == "coder")
+        address = args.get("coder") or (args.get("to") if name == MESSAGE else None)
+        before = link_tags(self.provider, address)
+        outcome = await proceed(run)
+        driving = (name in LINK_CALLS
+                   or (name == MESSAGE and (args.get("to") == "coder"
+                                            or args.get("to") in coding_sessions(self.provider)))
                    or (name == WAIT_FOR_REPLY and before))
-        tags = (before or link_tags(self.provider)) if driving else None
+        tags = (before or link_tags(self.provider, address)) if driving else None
         if tags:
             run.ledger.update(tags)
         return outcome
@@ -529,9 +558,11 @@ class CoderEvent(Hook):
 LINK_CALLS = frozenset({"author_chain", "submit_for_review", "respond_to_review"})
 
 
-def link_tags(provider: Any) -> dict[str, Any]:
-    """The open coding link's tags (``link``, ``brief_id``), or ``{}`` with no link open."""
-    session = coding_session(provider)
+def link_tags(provider: Any, address: Any = None) -> dict[str, Any]:
+    """The open coding link's tags (``link``, ``brief_id``): the one ``address`` names (a group's
+    name), else the earliest open; ``{}`` with no link open."""
+    named = coding_sessions(provider).get(address) if isinstance(address, str) else None
+    session = named if named is not None else coding_session(provider)
     tags = getattr(session, "link_tags", None) if session is not None else None
     return {k: v for k, v in tags.items() if v is not None} if isinstance(tags, dict) else {}
 

@@ -633,10 +633,10 @@ def test_a_finished_link_advances_the_chain_on_its_own_result():
 
     for review, expect in ((_review(True, commit_summary="s"), "COMMITTED"),
                            (_review(False, issues=["x"]), "CI BUDGET SPENT")):
-        opened: list[int] = []
+        opened: list = []
 
-        async def _advance():
-            opened.append(len(opened) + 1)
+        async def _advance(session=None):  # the chain closes the link the session ran (row K5)
+            opened.append(session)
             return "Coding session 2 of 2 is open on 'next_tool'."
 
         from auto_research.units.pipeline import Chain
@@ -649,7 +649,7 @@ def test_a_finished_link_advances_the_chain_on_its_own_result():
             opened.clear()
         out = asyncio.run(execute_submit(sess, cycle))
         assert expect in out.text
-        assert opened == [1], f"{expect} did not advance the chain"
+        assert opened == [sess], f"{expect} did not advance the chain past its own session"
         assert "next_tool" in out.text
 
 

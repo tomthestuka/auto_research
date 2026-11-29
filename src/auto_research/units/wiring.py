@@ -726,7 +726,10 @@ class RunContext:
     ``retrieval`` and ``web_source`` the read-only tools' knowledge base and web source (default
     ``SqliteRetrievalBackend()`` and ``WebSource()``); ``router`` the quick channel each unit joins.
     ``registries`` (one per toolkit, shared by the units running it) and ``sandboxes`` (each
-    executing unit's REPL, which the caller starts and closes) are filled as units are wired."""
+    executing unit's REPL, which the caller starts and closes) are filled as units are wired.
+    ``run_table`` is the run's instance table (``units.run.Run``): a holder's coding pipeline draws
+    from its toolkit's queue there and records its groups in it (row K5); ``None`` leaves each
+    holder its own pool."""
 
     run_id: str
     monitor: Any = None
@@ -741,6 +744,7 @@ class RunContext:
     router: Any = None
     registries: dict[str, Any] = field(default_factory=dict)
     sandboxes: list[Any] = field(default_factory=list)
+    run_table: Any = None
     _settings: dict[str, SandboxSettings] = field(default_factory=dict, repr=False)
 
     def config(self) -> Mapping[str, Any]:
@@ -853,7 +857,8 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     7. its driver, opener and ``/tmp`` closed with ``run.processes`` (:meth:`UnitProcesses.adopt`);
     8. on the quick channel (:func:`join_channel`) when the run has one;
     9. with ``coding_pipeline``: its coding pipeline (``units.pipeline.Pipeline``, kind B, row K4),
-       whose tools, ``coder`` address and exit rule its turns hold; ``None`` without the grant.
+       whose tools, ``coder`` address and exit rule its turns hold, drawing on its target toolkit's
+       queue in ``run.run_table`` (row K5); ``None`` without the grant.
 
     Opening the instance on the ledger (``unit.spawn``) is the caller's, once it is wired. A
     duck-typed fake that is no unit gets its identity and the channel only."""
@@ -870,7 +875,10 @@ async def wire_unit(unit: Any, instance: str, run: RunContext) -> None:
     definition = unit.definition
     from auto_research.units.pipeline import Pipeline
 
-    unit.pipeline = Pipeline(unit) if definition.coding_pipeline else None
+    table = run.run_table
+    unit.pipeline = (Pipeline(unit, queue=table.queue(definition.coding_pipeline) if table is not None else None,
+                              run=table)
+                     if definition.coding_pipeline else None)
     held = None
     if definition.reach.stores and run.stores:
         if run.keys is not None:  # raises when the run binds stores without the one the definition names

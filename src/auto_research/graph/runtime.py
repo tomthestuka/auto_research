@@ -650,7 +650,7 @@ def default_consensus(
     """The analysis pass production runs: the workers' debate and the lead's cycles, with the lead's
     coding pipeline on its target toolkit's authoring branch (Phase-2 step 7; ``pipeline``, the
     toolkit the seats' grants name: :attr:`RunSeats.pipeline`; None, no coding pipeline), its caps
-    from ``orch``."""
+    from ``orch`` (the author credits are each toolkit's pool on the run, ``units.run.Run.queue``)."""
     target = toolkit_named(pipeline) if pipeline is not None else None
     return DebateToConverge(
         max_rounds=int(orch.get("debate_max_rounds", 3)),
@@ -659,7 +659,6 @@ def default_consensus(
         tool_retry_cap=int(orch.get("tool_retry_cap", 3)),
         # Phase-2 step-7 authoring/resume: the lead authors missing capability into
         # the toolkit on its authoring branch, then workers rerun (§9.10).
-        tool_author_cap=int(orch.get("tool_author_cap", 3)),
         toolkit_root=target.root if target is not None else None,
         worktree_base=run_dir(run_id) / "authoring",
         direct_branch=target.authoring_branch if target is not None else None,
@@ -835,10 +834,13 @@ async def wire_seats(
     # can confirm an authoritative-doc/science point against a primary source rather than guessing
     # (their prompts promise it). WebSource's Tavily client is lazy; TAVILY_API_KEY is a launch
     # preflight requirement, so construction never touches the key here.
+    # The run's spawn registry's table (step 5) and its toolkits' queues (row K5: one credit pool per
+    # toolkit, shared by every holder on it), made before any unit is wired.
+    table = Run.from_config(orch)
     run = RunContext(
         run_id=run_id, monitor=monitor, run_control=run_control, processes=processes, keys=keys,
         stores=bound_stores(), orch=orch, sandbox_settings=sandbox_settings, retrieval=retrieval,
-        web_source=WebSource(), sandboxes=seats.sandboxes,
+        web_source=WebSource(), sandboxes=seats.sandboxes, run_table=table,
         # The quick channel (E12): every graph seat on one router (the co-lead and status monitor never).
         router=channel_router(run_id=run_id, run_control=run_control, human_handler=human_handler,
                               monitor=monitor, orch=orch),
@@ -865,7 +867,7 @@ async def wire_seats(
     closing.push_async_callback(close_unit_instances, monitor, "the run's setup failed")
     # The run's spawn registry (step 5): its caps and scope from the configuration, each starting unit
     # recorded in it (counted; a granted one gets its spawn right, so its channel declares ``spawn``).
-    seats.spawner = spawner = Spawner(Run.from_config(orch), run)
+    seats.spawner = spawner = Spawner(table, run)
     for name, seat in named.items():
         spawner.start(name, seat)
     # A stop (or a channel failure) ends the children, deepest first, before the run task's cancel
@@ -934,6 +936,17 @@ def take_stop(task: asyncio.Task | None) -> bool:
     return _spend_cancels(task)
 
 
+def open_sessions(run_control: RunControl, spawner: Any = None) -> list[tuple[str, Any]]:
+    """Every coding session still open on the run (``RunControl.authoring_sessions``, by kind B group),
+    leaf to root (row K5): in the run's one order (``spawner.teardown_order``, deepest instance
+    first), a session whose group the table does not hold after them in the order they opened."""
+    held = dict(run_control.authoring_sessions)
+    order = spawner.teardown_order() if spawner is not None else []
+    rank = {name: i for i, name in enumerate(order)}
+    names = sorted(held, key=lambda name: rank.get(name, len(rank)))
+    return [(name, held[name]) for name in names]
+
+
 async def end_run(
     run_control: RunControl,
     *,
@@ -952,11 +965,11 @@ async def end_run(
     await end_units(run_control, monitor, "the run ended", spawner)
     for sandbox in sandboxes:
         await _closed("sandbox", sandbox.shutdown, monitor)
-    # The toolkit, before the tools server (leaf to root, D8): a coding session whose close raised,
-    # or one still published, is closed again here (C2c).
-    leftover = [run_control.authoring_session] if run_control.authoring_session else []
+    # The toolkit, after the units' processes and before the tools server (leaf to root, D8): every
+    # coding session still open, deepest group first (row K5), then each whose close raised (C2c).
+    leftover = [session for _name, session in open_sessions(run_control, spawner)]
     leftover += run_control.unclosed_sessions
-    run_control.authoring_session, run_control.unclosed_sessions = None, []
+    run_control.authoring_sessions, run_control.unclosed_sessions = {}, []
     for session in leftover:
         try:
             await asyncio.wait_for(session.aclose(), timeout=_INTERRUPT_RESET_TIMEOUT_S)
@@ -1427,7 +1440,6 @@ async def run_research(
             "lit_iterations": 0,
             "analysis_iterations": 0,
             "max_iterations": max_iterations,
-            "author_credits_spent": 0,
         }
         start: Replay | None = None
         if resume:
@@ -1948,11 +1960,14 @@ async def _interrupt_cleanup(
     else:
         await _skipped("sandboxes killed", "kill_sandboxes", "this run started no sandbox")
 
-    # 3 — the toolkit: disconnect the coder, then reset the branch to the attempt's base ref
+    # 3 — the toolkit: every open coding session, leaf to root (row K5: each kind B group before its
+    # holder's ancestors), disconnects its coder, then resets its tree to the attempt's base ref
     # (saving the discarded work as a patch). Nothing can write to it any more.
-    session = run_control.authoring_session
-    if session is not None:
-        run_control.authoring_session = None  # idempotent: never reset twice
+    held = open_sessions(run_control, spawner)
+    run_control.authoring_sessions = {}  # idempotent: never reset twice
+    for index, (name, session) in enumerate(held):
+        label, key = (("authoring branch reset", "authoring_reset") if len(held) == 1
+                      else (f"authoring branch reset ({name})", f"authoring_reset_{index}"))
         mark = _ledger_mark(monitor)
         raised: list[BaseException] = []
 
@@ -1963,8 +1978,7 @@ async def _interrupt_cleanup(
                 raised.append(exc)
                 raise
 
-        closed = await _step("authoring branch reset", "authoring_reset", _close(),
-                             timeout=_INTERRUPT_RESET_TIMEOUT_S)
+        closed = await _step(label, key, _close(), timeout=_INTERRUPT_RESET_TIMEOUT_S)
         new = _ledger_since(monitor, mark)
         # `aclose` raises a failed disconnect only after its reset ran (C2b), so the reset and the
         # disconnect are two facts on the checklist (C2d). The reset line is read from the ledger
@@ -1994,7 +2008,7 @@ async def _interrupt_cleanup(
                 steps[-1] = (steps[-1][0], True, "")
         if dropped:
             steps.append(("coder disconnected", False, dropped[-1].get("summary", "disconnect failed")))
-    else:
+    if not held:
         await _skipped("authoring branch reset", "authoring_reset", "no tool was being authored")
     # Sessions whose close raised earlier (C2c): closed again, each its own bounded step.
     leftover, run_control.unclosed_sessions = run_control.unclosed_sessions, []

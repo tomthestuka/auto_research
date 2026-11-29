@@ -1119,11 +1119,12 @@ class Run:
 
     def coder_tree(self) -> Path:
         """The working tree the open coding link's coder edits: its session's own worktree (row K2),
-        as the run's control holds the session; never the toolkit's root checkout."""
-        session = self.control.authoring_session
-        if session is None:
-            raise ScriptError("no coding link is open, so no coder's tree exists")
-        return Path(session.worktree)
+        as the run's control holds the session (one open group, row K5); never the toolkit's root
+        checkout."""
+        sessions = list(self.control.authoring_sessions.values())
+        if len(sessions) != 1:
+            raise ScriptError(f"{len(sessions)} coding links are open; a coder's tree is read with one open")
+        return Path(sessions[0].worktree)
 
     def branch_tips(self) -> dict[str, str]:
         """Every branch of the toolkit's repository and its tip."""
@@ -1678,7 +1679,7 @@ class Run:
         # What ended each handed worker that filed nothing, as the debate keeps it for the notice.
         failures = {t.unit: t.error for t in ran if isinstance(t.error, UnitTurnFailed)}
 
-        # The analysis's author credits are the run's consensus's, charged by each cycle (N11).
+        # The author credits are the target toolkit's pool on the run, drawn as links open (row K5).
         return lambda: consensus.lead_cycle(unit, ran_workers, ran_reports, task,
                                             debate_round=self._debate_round, failures=failures)
 

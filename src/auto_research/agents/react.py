@@ -2566,7 +2566,7 @@ async def _submit_now(session: Any, chain: Any) -> ToolOutcome:
         # that had committed twice was told "it did not commit", run polevo-20261104) and the
         # patch its uncommitted work was saved to when the close reset the tree (C2).
         name = session.tool_spec.proposed_tool_name
-        advanced = await _advance(chain)
+        advanced = await _advance(chain, session)
         commits = list(getattr(session, "commits", ()))
         landed = (
             f"are used. This session committed {name} ({', '.join(sha[:10] for sha in commits)}); "
@@ -2801,12 +2801,13 @@ async def _commit_and_advance(
         return ToolOutcome(text=f"Not committed: {exc}. Call submit_for_review to judge the tree as it is now.",
                            is_error=True)
     return ToolOutcome(
-        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(chain)
+        text=headline(name, sha[:10]) + getattr(session, "env_note", "") + await _advance(chain, session)
     )
 
 
-async def _advance(chain: Any) -> str:
-    """Close this link and open the next, as a line appended to the tool result.
+async def _advance(chain: Any, session: Any = None) -> str:
+    """Close the link ``session`` ran and open what it unblocks, as a line appended to the tool
+    result.
 
     The chain advances on a *tool result* rather than by ending the round, which is the whole of
     A7: the lead reads "that one is done, here is the next" in the same conversation and keeps
@@ -2815,7 +2816,7 @@ async def _advance(chain: Any) -> str:
     """
     if chain is None or chain.advance_chain is None:
         return ""
-    return "\n\n" + await chain.advance_chain()
+    return "\n\n" + await chain.advance_chain(session)
 
 
 def _has_pending_changes(session: Any) -> bool:
@@ -3446,10 +3447,11 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
     if waiting:
         after += f" They open after the links still waiting ({', '.join(waiting)})."
     opened = ""
-    if chain.session_open:
-        after += " They open once the running link ends."
-    elif chain.advance_chain is not None:
-        opened = "\n\n" + await chain.advance_chain()
+    if chain.advance_chain is not None:
+        # Every link ready to open opens now, beside any session already running (row K5); a link
+        # whose depends_on names a link still open waits for it to end.
+        ready = chain.open_ready() if chain.session_open else chain.advance_chain()
+        opened = "\n\n" + await ready
     return ToolOutcome(
         text=(
             f"Brief accepted — {len(specs)} link(s), filed as briefs {names}, in order.{after} "
