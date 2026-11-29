@@ -11,7 +11,6 @@ from langgraph.graph import END, START, StateGraph
 
 from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.consensus import ConsensusStrategy, DebateToConverge, LeadLike, WorkerLike
-from auto_research.consensus.strategy import AuthorCredits
 from auto_research.graph.position import Position
 from auto_research.graph.state import ResearchState
 from auto_research.harness.loop import safe_repr, safe_str
@@ -200,7 +199,7 @@ def build_graph(
     call inside a node carries a key built from the node's step (``review@<step>``,
     ``literature@<step>``, the debate's ``analysis@<step>/…``), so a node re-run on a resume re-spends
     no turn that finished: ``review``, ``research`` and the strategy's ``run`` take ``key=`` /
-    ``step=, credits=`` (the protocols below).
+    ``step=`` (the protocols below).
     """
 
     if max_iterations < 1:
@@ -333,12 +332,10 @@ def build_graph(
                 "task": task,
             },
         )
-        # The run's author credits are the state's (N11, never refilled; step 5 R2f): what the
-        # ended passes spent, folded back on a resume; this pass charges its own and returns the sum.
-        credits = AuthorCredits(spent=state.get("author_credits_spent", 0))
+        # The run's author credits are each toolkit's pool (row K5), replayed from the ledger's link
+        # lines on a resume, never the graph's state.
         try:
-            report = await consensus_strategy.run(workers, lead, task, step=_position.current,
-                                                  credits=credits)
+            report = await consensus_strategy.run(workers, lead, task, step=_position.current)
         except UnitTurnFailed as exc:
             # A worker's failure is contained inside the debate (D1); what reaches here is the
             # lead's, the one unit that files the analysis.
@@ -347,7 +344,7 @@ def build_graph(
                 counter="analysis_iterations", passes=state.get("analysis_iterations", 0),
                 recipient=getattr(reviewer, "agent_key", None) or "reviewer",
             )
-            return {**failed, "author_credits_spent": credits.spent}
+            return failed
         await _record(
             monitor,
             "analyst.analysis.report",
@@ -360,7 +357,6 @@ def build_graph(
             "analysis_iterations": state.get("analysis_iterations", 0) + 1,
             "arrived": "analysts",
             "pass_failure": None,
-            "author_credits_spent": credits.spent,
         }
 
     async def finalize_run_node(state: ResearchState) -> dict[str, Any]:

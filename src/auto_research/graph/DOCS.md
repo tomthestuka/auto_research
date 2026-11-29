@@ -95,16 +95,16 @@ without a model call. The lines name nodes and steps, never LangGraph.
 when sandbox + registry are attached, continues its session from the run ledger
 (`agents/history.py`), and exposes `last_tool_results`. `DebateToConverge` injects a
 truncated cross-worker summary into `task.instructions` for the next round. The run's author
-credits are the state's (`author_credits_spent`): the node seeds the pass's `AuthorCredits` holder
-from it and returns the sum, on a filed pass and a failed one (N11, never refilled, closes [A30] for
-resume).
+credits are no state of the graph (row K5): each toolkit's pool (`units.pipeline.ToolkitQueue` on the
+run's table, `RunSeats.spawner.run`) is drawn as each link opens and replayed from the ledger's
+`pipeline.link.*` lines on a resume (N11, never refilled, [A30]).
 
 `ResearchState` carries: the request, the literature reports and their receipts, the latest analyst
 report, the reviewer's reports (`verdicts`, the latest in `verdict`), `arrived`, `pass_failure` (the
 notice of a pass that filed no report, A4b), the human's nudges
 (`human_nudges`) and file handles (`human_thread`), `human_rounds`, two pass counters, the cap, and
-the published artifact paths and handles (`report_artifacts`), the author credits the ended analysis
-passes spent (`author_credits_spent`), and on a resumed run the node it was entered at (`resume_at`).
+the published artifact paths and handles (`report_artifacts`), and on a resumed run the node it was
+entered at (`resume_at`).
 
 ## Interfaces / Contracts
 - `build_graph(*, reviewer, io_agent, retrieval=None, workers, lead,
@@ -175,8 +175,9 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   run task is unregistered, so a late `/stop` cannot cancel the teardown, and the `finally` does
   not repeat a cleanup that ran. The run's normal `finally` cancels
   resumed seats too, on a finish or a crash (D5), then shuts the sandboxes down, then closes every
-  coding session still open (`run_control.authoring_session` and `run_control.unclosed_sessions`,
-  sessions whose close raised; each bounded, a failure recorded as `run.teardown.session_error`),
+  coding session still open (`run_control.authoring_sessions`, every kind B group's, leaf to root by
+  the run's `teardown_order`, row K5; then `run_control.unclosed_sessions`, sessions whose close
+  raised; each bounded, a failure recorded as `run.teardown.session_error`),
   then the MCP client, the store keys and the connector (C2c). An outer cancel that is not a stop
   (a caller's timeout, a kernel shutdown) runs this same `finally` with the task's cancel count
   spent (anyio 4.16 re-raises a pending cancel when the MCP client's cancel scope exits, #1214),
@@ -195,8 +196,11 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   - graph and strategy events name units by literal actor strings (`"reviewer"`,
     `"librarian_io"`, `"analyst_lead"` beside the seats' `agent_key`), equal today but not read
     from the seat.
-  The stop's cleanup closes the unclosed sessions in its toolkit step,
-  after the live one, each its own reported step ("unclosed coding session i closed"); a reset
+  The stop's toolkit step (step 3, after the units and their REPLs, before the tools server) closes
+  every open coding session (`run_control.authoring_sessions`, one per kind B group, row K5) leaf to
+  root in the run's `teardown_order` (`open_sessions`): one open session is the step "authoring
+  branch reset", several are "authoring branch reset (<group>)" each; then it closes the unclosed
+  sessions, each its own reported step ("unclosed coding session i closed"); a reset
   whose patch could not be saved is ✓ "reset; saving its patch failed". A live session whose
   coder disconnect raised after its reset is two lines: the reset (✓, with its patch) and
   "coder disconnected ✗" with the error (C2d). The reset line is read from the ledger only when
@@ -295,7 +299,7 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   usable result (process died mid-run, or the pipeline raised).
 - `ResearchState` — `TypedDict`; see the Architecture paragraph. `literature` and `verdicts`
   accumulate (`operator.add`), `literature_receipts` merges by handle, `human_nudges` and
-  `human_thread` accumulate; `author_credits_spent` and `resume_at` are replaced. A resume decodes
+  `human_thread` accumulate; `resume_at` is replaced. A resume decodes
   each recorded update by its annotations (`TypeAdapter(ResearchState)`) and folds it by its reducer.
 - Monitor events are optional. When a monitor is supplied, graph nodes record
   node starts, search strategy/results, local retrieval paths, analyst reports,
@@ -439,7 +443,9 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   run's workspace folders; the units' processes (`RunSeats.mcp_client`, a `units.wiring.UnitProcesses`)
   and the REPLs' closes pushed on `closing`; the run's `units.wiring.RunContext` (monitor, stop
   channel, processes, `keys` against `bound_stores()`, `orch`, `sandbox_settings`, `retrieval`, a
-  `WebSource()`, the quick channel's router, `RunSeats.router`); each seat wired by
+  `WebSource()`, the quick channel's router, `RunSeats.router`, and the run's instance table
+  `units.run.Run.from_config(orch)` as `run_table`, made before any seat is wired so every holder's
+  pipeline draws on its toolkit's one queue, row K5; the spawn registry takes the same table); each seat wired by
   `units.wiring.wire_unit` in seat order (reviewer, librarian, lead, workers: identity, store logins,
   an executing unit's shell, registry and REPL, opener, read-only tools, the channel; the REPLs land in
   `RunSeats.sandboxes`); the human's commands (`command_context`) on a connector with
@@ -461,7 +467,8 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   (`stamp_run_environments`; each other toolkit's analysis environment's lock written too); the stamp's error is returned for the caller
   to record once the ledger is open (`run_research`) or to raise (the drivers).
 - `default_consensus(orch, *, run_id, monitor, registry, pipeline, human_handler=None,
-  run_control=None) -> DebateToConverge` — the analysis pass production runs (caps from `orch`, the
+  run_control=None) -> DebateToConverge` — the analysis pass production runs (its round cap from
+  `orch`; the author credits are each toolkit's pool on the run's table, row K5; the
   lead's pipeline on its target toolkit's root and authoring branch, `pipeline` = `RunSeats.pipeline`,
   None for no pipeline; worktrees under `<run>/authoring`).
 - `command_context(run_control, *, reviewer, io_agent, lead, workers, monitor, run_id)` — the
@@ -477,6 +484,9 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
 - `take_stop(task) -> bool` — the run task takes the cancel that delivered a stop or a channel
   failure and spends any other counted with it; returns whether an outer cancel came along. The
   three stop/D6 paths of `run_research` and the drivers' turn call it.
+- `open_sessions(run_control, spawner=None) -> list[(group, session)]` — every coding session open on
+  the run, leaf to root (`spawner.teardown_order()`, deepest instance first; a group the table does
+  not hold after them, in opening order); the stop's step 3 and `end_run` close them in this order.
 - `async end_run(run_control, *, sandboxes, mcp_client, launch, human_handler, monitor, spawner=None)` — the
   run's own teardown when no stop's cleanup ran (D8, leaf to root): the spawned units with their
   processes, deepest first (`end_units`), resumed seats (bounded), units'
@@ -621,3 +631,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K1: `wire_seat_files` and `check_seat_topology` bind no pipeline target (`_check_target` deleted); they still refuse holders naming two toolkits (`units.seats.pipeline_target`); `release_run_contract` only lets go of the contract. Two runs of one process may hold different targets.
 - 2026-11-28 — Phase 3 step 6 row K3: `run.start` records `toolkit_ci` (`_bound_toolkit_ci`); a resume whose recorded toolkit CI is missing or differs from each toolkit's HEAD `ci.yaml` is refused (`_toolkit_ci_refusal`, `ResumeRefused`); `bind_run_contract` keeps the running runs' CI declarations and refuses a run beside them whose toolkit's `ci.yaml` changed.
 - 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.
+- 2026-11-29 — Phase 3 step 6 row K5: the credit fold left the graph (`ResearchState.author_credits_spent`, the analysis node's `AuthorCredits`/`credits=`): each toolkit's pool lives on the run's table (`RunContext.run_table`, made in `wire_seats` before the seats are wired, shared with the spawn registry) and is replayed from the ledger; `default_consensus` takes no `tool_author_cap`; the stop's step 3 and `end_run` close every open coding session (`run_control.authoring_sessions`, by group) leaf to root through `open_sessions`, after the units and their REPLs.

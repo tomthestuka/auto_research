@@ -103,7 +103,7 @@ def stub_link_narrative(monkeypatch, text: str = "It built the thing and the rev
     """
     from auto_research.agents.roles import _ChainDriver
 
-    async def _fake_narrative(self, span):
+    async def _fake_narrative(self, span, group=None):
         return text
 
     monkeypatch.setattr(_ChainDriver, "_narrative_for", _fake_narrative)

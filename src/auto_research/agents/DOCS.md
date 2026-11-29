@@ -629,9 +629,12 @@ Role wrappers:
   consensus peer summary. Without a sandbox and a registry it raises before any model call (ruling
   Q3, 2026-11-21); a loop that ends unfiled returns a `failed` report stating so, composing nothing
   (F5d). `agent_key`/`report_dir` (set by runtime) name its catalog source + report folder.
-- `AnalystLeadAgent.run_cycle(task, reports, *, sources=None, rounds_left=0, author_budget=0,
+- `AnalystLeadAgent.run_cycle(task, reports, *, sources=None, rounds_left=0,
   toolkit_root=None, worktree_base=None, direct_branch=None, colead=None, human_handler=None,
-  coder=None, allow_correlated_review=False) -> LeadCycleOutcome` — **the lead's whole turn**, one
+  coder=None, allow_correlated_review=False, tool_requests=None) -> LeadCycleOutcome` — **the lead's
+  whole turn** (authoring offered on every cycle while its seat holds the grant and a toolkit root is
+  given, design §2.3; its credits the target toolkit's pool, `units.pipeline.ToolkitQueue`, row K5;
+  the cycle's instruction names the credits left), one
   ReAct loop over one conversation, **with no stages**, ending on `turn_end`. It investigates,
   optionally briefs a coding chain, drives and submits each link, writes its report, and ends.
   **The report is the decision** (A3): `rework=true` sends the analysts back, `rework=false` makes
@@ -694,9 +697,9 @@ Role wrappers:
     records `analyst.tool.close_failed`) is told in the closing call's result, with whether the
     toolkit tree is clean (`pending_changes()`), and the chain goes on to its next link (which
     opens only on a clean tree), so a commit that call landed keeps its receipt; the session
-    moves from `run_control.authoring_session` to `run_control.unclosed_sessions`, which the run's
+    moves from `run_control.authoring_sessions` to `run_control.unclosed_sessions`, which the run's
     teardown closes again (C2c). A next link that cannot be opened is named in the same result,
-    with why and that it used an author credit (C2c); a dirty-tree refusal
+    with why and whether it used an author credit (C2c; a start that raised used none, row K5); a dirty-tree refusal
     (`ToolkitBranchUnclean`) is one fixed sentence ("the toolkit tree still holds uncommitted
     changes", the refusal's own text stays in the ledger) and stops the chain: `_ChainDriver.blocked`
     answers every later advance, a new brief included, with no link opened and no credit spent
@@ -1359,3 +1362,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-28 — Phase 3 step 6 row K4: the chain moved to the unit's coding pipeline (`units.pipeline`: `Chain`, `Group`, `Pipeline`); `roles._ChainDriver`, `_authoring_result`, `_chain_decision`, `_compact_coding_span`, `_unanswered_call_ids`, `INTERRUPTED_LINK`, `recorded_chain`, `_pipeline_target` are re-exports; `LeadCycle` holds only `rounds_left`; `run_cycle` begins the pipeline's chain and passes its tools as extra tools (`read_only_source(pipeline=, extra_tools=)`); `ReadOnlyToolProvider` lost its pipeline branches (`_authoring_declared`, `_no_session_text`), keeps `authoring_session` for `drive_authoring` (its tools from `units.pipeline.session_tools`) and gained `pipeline`; `react.CODING_PIPELINE_NAMES` orders the pipeline's tools before other extras; `execute_author_chain`/`execute_submit`/`execute_respond_to_review` take the holder's chain; `lead_rules` no longer holds the open-session clause (the pipeline's exit rule, `Unit.validate`); `_cycle_instruction(authoring: bool, …)`; `load_prompt(..., pipeline=)` reads `coding_pipeline.md` after a granted unit's role file; `compaction.turn_chain`, `chain_block`, `_link_start`, `seat_links` and `loop_hooks.Segments` read the holder's pipeline.
 - 2026-11-28 — Row K4 review fixes: `AnalystLeadAgent._cycle_source(workspace=, cycle=, authoring=, outcome=, messages=, **links) -> (provider, chain)`, the one assembly of a cycle turn's source and chain (`run_cycle` and the tests' `holder_source` call it); `coding_pipeline.md` opens with the chain's mechanics (the four paragraphs), then the sections; `drive_authoring`'s system prompt is the lead's prompt, so its text is the same and its order moved (the benchmark test reads it with `pipeline=True`).
 - 2026-11-28 — Phase 3 step 6 row K2: `_commit_and_advance` raises an account-wide failure (`exc.account_wide`, a co-lead model call refused for the whole account during a merge-queue landing's re-review) as the run incident it is, instead of answering "Not committed"; a landing that gives the change back (`merge_queue.LandingReturned`, a `RuntimeError`) still reads "Not committed: …" with its own text.
+- 2026-11-29 — Phase 3 step 6 row K5: `run_cycle` takes no `author_budget` (its credits are the toolkit's pool; `LeadCycleOutcome.author_budget` is the pool as the cycle left it) and offers authoring on every cycle of a granted seat with a toolkit root; `_cycle_instruction(…, credits=)` names the credits left and says independent links open at once; `_restored_source` and `_carried_by` no longer charge credits (the pool replays from the ledger) and map closed links to briefs by tool; `react._advance(chain, session)` closes the link the session ran; `execute_author_chain` opens every ready link beside a running one; `drive_authoring` holds its session in `run_control.authoring_sessions`.
+- 2026-11-29 — Row K5 review fixes: `execute_author_chain` refuses at an empty pool, filing nothing; `message_tool_def` declares `coder` for a holder's coder; `author_chain`'s description and `coding_pipeline.md` say independent links open at once; `compaction._link_start` matches the asked link's group by brief id or number; `_restored_source` reads `units.pipeline.recorded_links`.

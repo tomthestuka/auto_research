@@ -38,7 +38,8 @@ class LeadLike(Protocol):
     The five separate actions this used to name (judge convergence, adjudicate, decide authoring,
     drive it, finalize an honest failure) are branches the lead now takes *inside* one ReAct loop
     by filing a form, so consensus asks for a cycle and reads which form came back. What consensus
-    keeps is the counting: the round cap, the authoring budget, and the reload/restart/rerun.
+    keeps is the counting of rounds and the reload/restart/rerun; author credits are the target
+    toolkit's pool, which the lead's coding pipeline draws from (row K5).
     """
 
     async def run_cycle(
@@ -48,7 +49,6 @@ class LeadLike(Protocol):
         *,
         sources: Sequence[str] | None = None,
         rounds_left: int = 0,
-        author_budget: int = 0,
         toolkit_root: Path | None = None,
         worktree_base: Path | None = None,
         direct_branch: str | None = None,
@@ -62,9 +62,9 @@ class LeadLike(Protocol):
         ``sources`` names each report's worker (V-4), so the lead keys its per-worker figure
         catalog and can cite any worker's figure from any round. ``tool_requests``: the
         ``tool_request`` brief each of those workers filed, by worker key (CLAUDE.md §9.8).
-        ``rounds_left`` and ``author_budget`` are the caps consensus owns; the rest is the
-        authoring wiring the lead needs to build a session per chain link (§9.9: that code, never
-        the model, issues git).
+        ``rounds_left`` is the cap consensus owns; the rest is the authoring wiring the lead needs
+        to build a session per chain link (§9.9: that code, never the model, issues git). The
+        outcome's ``author_budget`` is the credits the toolkit's pool has left as the cycle ends.
         """
 
 
@@ -78,23 +78,9 @@ class ConsensusStrategy(Protocol):
         task: AnalysisTask,
         *,
         step: int | None = None,
-        credits: AuthorCredits | None = None,
     ) -> AnalystReport:
         """Run consensus and return a final report (``step``: the graph's step, keying the pass's
-        turns; ``credits``: the run's author credits, charged by the pass; step 5 R2f)."""
-
-
-@dataclass
-class AuthorCredits:
-    """How many authoring credits the run's analysis has already spent (N11: never refilled).
-
-    A mutable holder, because :class:`DebateToConverge` is frozen. In a run the graph holds the
-    count (``ResearchState.author_credits_spent``, step 5 R2f) and hands each pass a holder seeded
-    from it; a caller outside the graph uses the strategy's own, which survives every re-entry of
-    ``run()`` that a reviewer send-back causes.
-    """
-
-    spent: int = 0
+        turns; step 5 R2f)."""
 
 
 class ResumeDiverged(RuntimeError):
@@ -106,12 +92,11 @@ class ResumeDiverged(RuntimeError):
 @dataclass
 class _Pass:
     """One analysis pass in progress (one ``run()``): its graph step (``None`` outside the graph:
-    no keys), the credits it charges, its worker rounds (each a key segment ``r<w>``) and lead cycles
+    no keys), its worker rounds (each a key segment ``r<w>``) and lead cycles
     (``lead/<n>``), each worker's tool results of the latest round (the peers' summary), and the keys
     it issued (the divergence check)."""
 
     step: int | None
-    credits: AuthorCredits
     results: list[list[ToolResult]]
     round: int = -1
     cycles: int = 0
@@ -185,17 +170,9 @@ class DebateToConverge:
     tool_retry_cap: int = 3  # accepted, unused (the worker's react loop self-corrects)
     # --- Phase-2 step-7 authoring/resume (§9.10). All optional: when toolkit_root is unset
     # the strategy behaves exactly as Phase-1 debate (no authoring path). ---
-    tool_author_cap: int = 3  # max authoring attempts per ANALYSIS (the 3-gap chain bound)
-    # Credits already spent, carried across `run()` calls (N11). `tool_author_cap` is documented
-    # as a per-analysis ceiling, but the budget used to be a local initialised inside `run()`, and
-    # `run()` is re-entered on every reviewer send-back — so a send-back silently refilled it and
-    # the real ceiling was `max_iterations x tool_author_cap` (36, not 12). Human ruling
-    # 2026-09-09: per-analysis, never refilled. The strategy is built once per run
-    # (`graph/builder.py`, `graph/runtime.py`) and the node closes over it. In a run the graph's
-    # state holds the count and hands `run()` a holder of its own (`credits=`, step 5 R2f, so a
-    # resume folds it back); this one serves a caller outside the graph. A mutable holder because the
-    # strategy itself is frozen.
-    _credits: AuthorCredits = field(default_factory=AuthorCredits)
+    # Author credits are not counted here (row K5): each toolkit's pool (`tool_author_cap` per
+    # toolkit per run, never refilled; N11) is the run's `units.pipeline.ToolkitQueue`, drawn as
+    # each link opens and replayed from the ledger on a resume.
     toolkit_root: Path | None = None
     worktree_base: Path | None = None
     direct_branch: str | None = None  # runtime authoring branch (e.g. "ai"); None ⇒ worktree mode
@@ -212,7 +189,6 @@ class DebateToConverge:
         task: AnalysisTask,
         *,
         step: int | None = None,
-        credits: AuthorCredits | None = None,
     ) -> AnalystReport:
         """Run worker debate until the lead files a report, authoring tools as needed.
 
@@ -221,14 +197,14 @@ class DebateToConverge:
         investigates, may brief the coding pipeline with ``author_chain``, and ends on
         ``turn_end``. Its filed report *is* its decision (A3): ``rework`` true with
         its ``what_to_probe`` brief asks for another round, ``rework`` false is the result. This method acts
-        on the outcome (``LeadCycleOutcome``) and owns every count: the debate round cap, the
-        authoring budget, the registry reload, the sandbox restart and the worker rerun. The loop
-        chooses *what*; this chooses *how many times*.
+        on the outcome (``LeadCycleOutcome``) and owns the debate round cap, the registry reload,
+        the sandbox restart and the worker rerun; author credits are the toolkit's pool (row K5).
+        The loop chooses *what*; this chooses *how many times*.
 
         A cycle that briefed a chain ends before judging, because a committed tool is evidence
         the current reports predate: the workers rerun **once** on whatever committed (or on the
         failure note) and the lead judges the fresh reports in the next cycle (A8/A11). Bounded by
-        ``tool_author_cap``, which does not consume debate rounds. The rerun is driven by the
+        the toolkit's credits, which do not consume debate rounds. The rerun is driven by the
         **commit count** as well as by the brief: a report filed while a chain had committed tools
         still needs those tools callable before any report is final.
 
@@ -236,7 +212,6 @@ class DebateToConverge:
         key, ``analysis@<step>/r<w>/<worker>/<phase>`` (``w`` the pass's worker round) and
         ``analysis@<step>/lead/<n>``, and the lead's notice the id ``notice/<step>/<w>``, so a pass
         re-executed on a resume re-spends no finished turn; it reads only what each call returned.
-        ``credits``: the holder the pass charges (the graph's count); default the strategy's own.
         """
 
         if not workers:
@@ -256,8 +231,7 @@ class DebateToConverge:
         # What ended each worker that filed nothing in the latest worker round (its cause, for the
         # lead's notice); refilled by every round, local to this analysis.
         failures: dict[str, UnitTurnFailed] = {}
-        pass_ = _Pass(step=step, credits=credits if credits is not None else self._credits,
-                      results=[[] for _ in workers])
+        pass_ = _Pass(step=step, results=[[] for _ in workers])
         reports = await self._initial_reports(workers, task, failures=failures, pass_=pass_)
 
         debate_round = 0
@@ -276,7 +250,7 @@ class DebateToConverge:
                 )
             except UnitTurnFailed:
                 # The lead's turn ended on a failed model call (A4b): the pass returns to the
-                # reviewer without a report (its spent credits are charged by `lead_cycle`). A tool
+                # reviewer without a report (its credits stay spent on the toolkit's pool). A tool
                 # its chain committed before the failure must be callable in the next pass, and the
                 # cycle's commit count went with the failure, so whenever authoring could have run
                 # the toolkit is reloaded and the workers' backends restarted (ruling (b)).
@@ -328,8 +302,9 @@ class DebateToConverge:
                 # makes a freshly authored tool usable in the same run, and gating the resume
                 # on `authored_chain` alone let a mid-chain terminal discard it (observed live:
                 # two gated, approved, committed tools returned `exit 127 Tool not registered`).
-                # Terminates: each pass here needs ≥1 commit and every commit spends an author
-                # credit, so `tool_author_cap` bounds how often this branch can be taken.
+                # Terminates: each pass here needs ≥1 commit or a brief, and every link opened spends
+                # a credit of the toolkit's pool, so `tool_author_cap` bounds how often this branch
+                # can be taken.
                 reports, task = await self._resume_after_authoring(
                     workers, task, outcome, reports, failures=failures, pass_=pass_, probe=_probe(lead)
                 )
@@ -376,14 +351,6 @@ class DebateToConverge:
             await pass_.close([*workers, lead], self.monitor)
             return outcome.report
 
-    def author_budget(self, credits: AuthorCredits | None = None) -> int:
-        """The author credits this analysis has left: none without a toolkit, else the cap minus what
-        earlier cycles of this analysis already spent (never refilled on re-entry, N11); ``credits``
-        the holder counted (default the strategy's own)."""
-        if self.toolkit_root is None:
-            return 0
-        return max(0, self.tool_author_cap - (credits if credits is not None else self._credits).spent)
-
     async def lead_cycle(
         self,
         lead: LeadLike,
@@ -399,49 +366,35 @@ class DebateToConverge:
         """One cycle of the lead on the reports of the workers that filed (D1), aligned with
         ``workers``. With ``notify`` (once per worker round) the lead is first told which workers
         filed nothing and what ended each (``failures``, :meth:`_notify_lead`). The cycle gets the
-        rounds the cap still allows after this one (what ``rework`` is measured against), the author
-        credits left (:meth:`author_budget`) and the coding pipeline's target; the credits it spent
-        are charged to this analysis, whether it filed or failed (C3b; per analysis, never
-        refilled, N11). ``pass_`` (inside :meth:`run`): the pass's credits, the cycle's key and the
-        notice's id."""
-        credits = pass_.credits if pass_ is not None else self._credits
+        rounds the cap still allows after this one (what ``rework`` is measured against) and the
+        coding pipeline's target, offered on every cycle (any time for a holder, design §2.3); its
+        credits are the toolkit's pool, drawn by the lead's pipeline (row K5). ``pass_`` (inside
+        :meth:`run`): the cycle's key and the notice's id."""
         if notify:
             await self._notify_lead(lead, workers, reports, failures,
                                     msg_id=pass_.notice_id() if pass_ is not None else None)
         task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
-        budget = self.author_budget(credits)
         sources, filed = _filed(workers, reports)
         requests = _tool_requests(workers, reports)
         key = pass_.lead_key() if pass_ is not None else None
         if pass_ is not None:
             await pass_.issue(lead, key, self.monitor)
             pass_.cycles += 1
-        try:
-            outcome = await lead.run_cycle(
-                task,
-                filed,
-                key=key,
-                sources=sources,
-                # Rounds the cap still allows AFTER this cycle — what a rework report is measured
-                # against, so the lead's turn_end validator refuses rework with the cap named.
-                rounds_left=max(0, self.max_rounds - debate_round - 1),
-                author_budget=budget,
-                # The pipeline is offered when a worker on its target toolkit asks for a tool: a
-                # tool it commits serves only the workers on that toolkit.
-                toolkit_root=self.toolkit_root if self._requested_on_target(workers, reports) else None,
-                worktree_base=self.worktree_base or self.toolkit_root,
-                direct_branch=self.direct_branch,
-                colead=self.colead,
-                human_handler=self.human_handler,
-                tool_requests=requests,
-            )
-        except UnitTurnFailed as exc:
-            spent = getattr(exc, "cycle_outcome", None)
-            if spent is not None:
-                credits.spent += max(0, budget - spent.author_budget)
-            raise
-        credits.spent += max(0, budget - outcome.author_budget)
-        return outcome
+        return await lead.run_cycle(
+            task,
+            filed,
+            key=key,
+            sources=sources,
+            # Rounds the cap still allows AFTER this cycle — what a rework report is measured
+            # against, so the lead's turn_end validator refuses rework with the cap named.
+            rounds_left=max(0, self.max_rounds - debate_round - 1),
+            toolkit_root=self.toolkit_root,
+            worktree_base=self.worktree_base or self.toolkit_root,
+            direct_branch=self.direct_branch,
+            colead=self.colead,
+            human_handler=self.human_handler,
+            tool_requests=requests,
+        )
 
     def revision_task(
         self,
@@ -572,13 +525,6 @@ class DebateToConverge:
             if sandbox is not None and hasattr(sandbox, "restart"):
                 await sandbox.restart()
 
-    def _requested_on_target(self, workers: Sequence[WorkerLike], reports: Sequence[Any]) -> bool:
-        """Whether a worker whose registry serves the pipeline's target filed a ``tool_request``
-        brief with its report (``reports`` aligned with ``workers``)."""
-        return any(report is not None and "tool_request" in _filed_briefs(worker)
-                   and self._serves_target(getattr(worker, "registry", None))
-                   for worker, report in zip(workers, reports))
-
     def _serves_target(self, registry: Any) -> bool:
         """Whether ``registry`` serves the toolkit the chain commits into (``toolkit_root``); True
         when either is unknown."""
@@ -605,7 +551,7 @@ class DebateToConverge:
         revised: list[AnalystReport | None] = []
         if failures is not None:
             failures.clear()
-        pass_ = pass_ or _Pass(step=None, credits=self._credits, results=_tool_results(workers))
+        pass_ = pass_ or _Pass(step=None, results=_tool_results(workers))
         pass_.round += 1
         # Every worker sees its peers' results of the SAME round — the one their reports came
         # from: the results each call of that round returned with (`_run_worker`), and the tool
@@ -647,7 +593,7 @@ class DebateToConverge:
         reports: list[AnalystReport | None] = []
         if failures is not None:
             failures.clear()
-        pass_ = pass_ or _Pass(step=None, credits=self._credits, results=_tool_results(workers))
+        pass_ = pass_ or _Pass(step=None, results=_tool_results(workers))
         pass_.round += 1
         last_round = list(pass_.results)
         for index, worker in enumerate(workers):

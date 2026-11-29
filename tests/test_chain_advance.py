@@ -110,7 +110,7 @@ def _review(verdicts, reviews):
     """The co-lead: answers from ``verdicts`` in order, recording (tool, rebuttal) per call."""
     verdicts = list(verdicts)
 
-    async def review(worktree, spec, gate, *, prior_review=None, lead_rebuttal=None):
+    async def review(worktree, spec, gate, *, prior_review=None, lead_rebuttal=None, dependencies=()):
         reviews.append((spec.proposed_tool_name, lead_rebuttal))
         review.specs.append(spec.model_copy())
         approved = verdicts.pop(0)
@@ -187,6 +187,10 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
     lead.tools = ReadOnlyToolProvider(roots=[tmp_path])
+    # The toolkit's credit pool for the run (row K5): three credits.
+    from auto_research.units.pipeline import ToolkitQueue
+
+    lead.pipeline.queue = ToolkitQueue(toolkit="research_toolkit", cap=3)
     # As `units.wiring.wire_unit` wires it (`readonly_tools_for`): each commit becomes a
     # receipt of the lead's, minted under the unit's store (its turn's tools mint there, C2).
     lead.tools.receipts = store = ReceiptStore(tmp_path / "receipts")
@@ -227,7 +231,7 @@ def _cycle(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disc
         outcome = asyncio.run(lead.run_cycle(
             AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
             tool_requests=requests,
-            author_budget=3, toolkit_root=repo, worktree_base=tmp_path / "wt",
+            toolkit_root=repo, worktree_base=tmp_path / "wt",
             direct_branch="ai", coder=_coder_member("fake-model"),
         ))
     except (ModelCallFailed, _ScriptDone) as exc:
@@ -242,7 +246,10 @@ def _link(i):
     return {**GOOD_LINK, "proposed_tool_name": f"tool_{i}"}
 
 
-CHAIN = ("author_chain", {"first_link": _link(0), "additional_links": [_link(1)], "rationale": "r"})
+# The second link builds on the first, so they run one after the other (row K5 opens independent
+# links at once).
+CHAIN = ("author_chain", {"first_link": _link(0), "additional_links": [{**_link(1), "depends_on": [{"link": "spec1"}]}],
+                          "rationale": "r"})
 SUBMIT = ("submit_for_review", {})
 REBUT = ("respond_to_review", {"message": "the edge case is covered by the second test"})
 FINISH = [[("write_report", {"content": REPORT})], [("turn_end", {"summary": "done"})]]
@@ -514,8 +521,11 @@ def test_a_spent_session_whose_disconnect_raises_still_has_its_tree_reset(tmp_pa
 # ── C2c: what a close leaves behind is told and cleaned up ───────────────────
 
 
-THREE_LINKS = ("author_chain", {"first_link": _link(0), "additional_links": [_link(1), _link(2)],
-                               "rationale": "r"})
+# Each link builds on the one before, so they open one after the other (row K5).
+THREE_LINKS = ("author_chain", {"first_link": _link(0),
+                                "additional_links": [{**_link(1), "depends_on": [{"link": "spec1"}]},
+                                                     {**_link(2), "depends_on": [{"link": "spec2"}]}],
+                                "rationale": "r"})
 
 
 def _dirty_root_during_link_one(monkeypatch, tmp_path):
@@ -616,20 +626,29 @@ def test_a_session_whose_connect_raises_is_closed_and_named(tmp_path, monkeypatc
             raise RuntimeError("the author process did not start")
         return await real(self)
 
+    from auto_research.monitor import RunMonitor
+
     monkeypatch.setattr(_Coder, "connect", connect)
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[THREE_LINKS], [SUBMIT], [SUBMIT], *FINISH],
-        verdicts=[True, True],
+        verdicts=[True, True], monitor=RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl"),
     )
     assert [spec.proposed_tool_name for spec, _ in built] == ["tool_0", "tool_1", "tool_2"]
     assert "tool_1" in model.disconnects, "the unconnected session was closed"
     _, answered = model.seen[2]          # the call after link 1's commit
+    # Its coding program never started (an infrastructure fault): its credit is given back
+    # (ruling 2026-11-28, row K5).
     assert any(
         "Coding session 2 of 3 on 'tool_1' could not be opened (RuntimeError: the author process "
-        "did not start); it is recorded as a failed link and used one author credit.\n\n"
+        "did not start); it is recorded as a failed link and used no author credit.\n\n"
         "Coding session 3 of 3 is open on 'tool_2'" in t for t in answered
     )
     assert [r.status for r in outcome.authored] == ["committed", "failed", "committed"]
+    assert outcome.author_budget == 1, "three links opened, two spent a credit"
+    from auto_research.monitor.events import read_rows
+
+    refunds = [r for r in read_rows(tmp_path / "monitor.jsonl") if r["event"] == "pipeline.link.refund"]
+    assert [(r["data"]["toolkit"], r["data"]["reason"]) for r in refunds] == [("research_toolkit", "start_failed")]
 
 
 def test_a_session_whose_close_raised_waits_for_the_runs_teardown(tmp_path, monkeypatch):
@@ -644,7 +663,7 @@ def test_a_session_whose_close_raised_waits_for_the_runs_teardown(tmp_path, monk
     )
     first = built[0][1]
     assert control.unclosed_sessions == [first]
-    assert control.authoring_session is None, "link 2 closed normally and released its slot"
+    assert control.authoring_sessions == {}, "link 2 closed normally and released its slot"
     asyncio.run(first.aclose())          # what the run's teardown does
     assert model.disconnects == ["tool_0", "tool_1", "tool_0"], "the disconnect was retried"
     # The retry disconnects only: link 2's commit, landed after link 1's base, is still the head.

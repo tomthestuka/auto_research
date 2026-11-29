@@ -29,9 +29,12 @@ from tests.test_chain_advance import (
 
 ENDING = "-> per-segment PD/PA table."
 REVISED = "-> per-segment PD/PA table with 1-sigma errors."
-# Four links on three author credits: link 4 stays queued, so its brief is open at turn_end.
-FOUR_LINKS = ("author_chain", {"first_link": _link(0), "additional_links": [_link(1), _link(2), _link(3)],
-                              "rationale": "r"})
+# Four links on three author credits: link 4 stays queued, so its brief is open at turn_end. Each link
+# builds on the one before, so they open one after the other (row K5 opens independent links at once).
+FOUR_LINKS = ("author_chain", {"first_link": _link(0),
+                               "additional_links": [{**_link(k), "depends_on": [{"link": f"spec{k}"}]}
+                                                    for k in (1, 2, 3)],
+                               "rationale": "r"})
 
 
 def _edit(report, old, new):
@@ -118,8 +121,10 @@ def test_turn_end_locks_every_report_of_the_turn(tmp_path, monkeypatch):
 
 def test_a_second_chain_appends_and_opens_its_own_links(tmp_path, monkeypatch):
     """C5: a chain filed while link 1 runs is queued after the waiting link, and every link opens
-    in turn; the decision lists each brief beside its own authored result."""
-    later = ("author_chain", {"first_link": _link(2), "additional_links": [], "rationale": "r2"})
+    in turn (each depends on the one before, row K5); the decision lists each brief beside its own
+    authored result."""
+    later = ("author_chain", {"first_link": {**_link(2), "depends_on": [{"link": "spec2"}]},
+                              "additional_links": [], "rationale": "r2"})
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[CHAIN], [later], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
         verdicts=[True, True, True],
@@ -127,7 +132,7 @@ def test_a_second_chain_appends_and_opens_its_own_links(tmp_path, monkeypatch):
     filed = _results(model, 2)[0]
     assert "filed as briefs spec3 (tool_2), in order." in filed
     assert "They open after the links still waiting (spec2)." in filed
-    assert "They open once the running link ends." in filed
+    assert "Brief(s) spec2, spec3 open once the links they depend on have ended." in filed
     assert [spec.proposed_tool_name for spec, _ in built] == ["tool_0", "tool_1", "tool_2"]
     assert any("Coding session 3 of 3 is open on 'tool_2' (brief spec3)" in t
                for t in _results(model, 4))
@@ -412,7 +417,8 @@ def _withdrawing_worker(withdraw: bool):
 @pytest.mark.parametrize("withdraw", [False, True], ids=["filed", "drafted then withdrawn"])
 def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
     """An empty write withdraws an open brief: the worker's turn files without it, the withdrawal is on
-    the ledger (so a resume restores no brief), and the lead is offered no authoring for it."""
+    the ledger (so a resume restores no brief), and the lead is handed no tool request for it
+    (authoring itself is offered on every cycle of a run with a pipeline, row K5)."""
     from tests.invariants.drivers import open_run
 
     async def go():
@@ -424,7 +430,9 @@ def test_a_withdrawn_tool_request_is_handed_to_no_one(tmp_path, withdraw):
     run, worker, lead = asyncio.run(go())
     assert worker.filed and lead.filed, (worker.error, lead.error)
     assert list(worker.briefs) == ([] if withdraw else ["tool_request"])
-    assert ("author_chain" in lead.sent[0].tools) is not withdraw
+    assert "author_chain" in lead.sent[0].tools
+    opening = " ".join(str(m.content) for m in lead.sent[0].messages)
+    assert ('"tool_requests"' in opening) is not withdraw
     saved = [e["data"] for e in worker.events if e["event"].endswith(".report.saved")
              and e["data"]["target"] == "tool_request"]
     assert [bool(d.get("withdrawn")) for d in saved].count(True) == int(withdraw)

@@ -290,7 +290,9 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     ])
     lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
     lead.agent_key = "analyst_lead"
-    specs = [ToolSpec.model_validate({**GOOD_LINK, "proposed_tool_name": f"tool_{i}"})
+    # Each link builds on the one before, so they open one after the other (row K5).
+    specs = [ToolSpec.model_validate({**GOOD_LINK, "proposed_tool_name": f"tool_{i}",
+                                      **({"depends_on": [{"link": f"spec{i}"}]} if i else {})})
              for i in range(links)]
     messages = [ModelMessage(role="system", content="lead"), ModelMessage(role="user", content="t")]
 
@@ -312,8 +314,11 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
 
     provider = _Provider(roots=[tmp_path], include_text_search=False, include_open_paper=False,
                          turn_end_validator=lambda: [])
+    from auto_research.units.pipeline import ToolkitQueue
+
     driver = _ChainDriver(
         lead=lead, provider=provider, outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=messages,
+        pool=ToolkitQueue(toolkit="research_toolkit", cap=3),
     )
     # Filed as the lead files it (C3): one brief report per link, queued in order.
     from auto_research.agents.react import execute_author_chain

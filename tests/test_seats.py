@@ -258,7 +258,7 @@ def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(t
         with pytest.raises(Stop):
             asyncio.run(units["analyst_lead"].run_cycle(
                 AnalysisTask(question="q"), [request], sources=["analyst_worker_0"], rounds_left=1,
-                author_budget=1, toolkit_root=tmp_path, tool_requests=asked))
+                toolkit_root=tmp_path, tool_requests=asked))
         # The seat's grant builds its coding pipeline at wiring (row K4), its edit to none builds none.
         assert (units["analyst_lead"].pipeline is None) is (edits is not None)
     assert seen == [True, False]
@@ -393,8 +393,9 @@ class _OnToolkit:
 
 
 def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolkits):
-    """Re-review fix 1: a tool request from a worker on another toolkit offers the lead no authoring,
-    and a committed tool is noted only on the tasks of the workers on the target."""
+    """The pipeline is offered on every cycle of its holder (any time, design §2.3, row K5: the
+    re-review fix 1 offer gate retired), and a committed tool is noted only on the tasks of the
+    workers on the target."""
     from types import SimpleNamespace
 
     from auto_research import toolkit_contract
@@ -412,13 +413,13 @@ def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolki
     class Lead:
         async def run_cycle(self, task, reports, **kwargs):
             offered.append(kwargs["toolkit_root"])
-            return SimpleNamespace(author_budget=kwargs["author_budget"])
+            return SimpleNamespace(author_budget=0)
 
     task = AnalysisTask(question="q")
     asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [quiet, asking], task, debate_round=0, notify=False))
     on_a.report, on_a.asks, on_b.asks = asking, True, False
     asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [asking, quiet], task, debate_round=0, notify=False))
-    assert offered == [None, a.root]
+    assert offered == [a.root, a.root]
 
     spec = SimpleNamespace(proposed_tool_name="new_tool", target_domain="x_utils", disposition="new",
                            expected_behavior="does it")

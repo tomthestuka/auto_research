@@ -71,7 +71,7 @@ class _FakeHandler:
 def _cleanup(log: _Recorder, *, sandboxes=None, session=None, monitor=None, handler=True):
     rc = RunControl()
     rc.request_stop("human /stop")
-    rc.authoring_session = session
+    rc.authoring_sessions["analyst_lead/call_1"] = session
     return rc, _interrupt_cleanup(
         rc,
         sandboxes=sandboxes if sandboxes is not None else [_FakeSandbox(log, "w0")],
@@ -108,7 +108,7 @@ def test_cleanup_clears_the_session_so_the_reset_never_runs_twice():
     rc, coro = _cleanup(log, session=session)
     asyncio.run(coro)
 
-    assert rc.authoring_session is None
+    assert rc.authoring_sessions == {}
     assert log.events.count("authoring_reset") == 1
 
 
@@ -210,7 +210,7 @@ def test_cleanup_calls_no_model():
     log = _Recorder()
     rc = RunControl()
     rc.request_stop("human /stop")
-    rc.authoring_session = _FakeSession(log)
+    rc.authoring_sessions["analyst_lead/call_1"] = _FakeSession(log)
     asyncio.run(
         _interrupt_cleanup(
             rc, sandboxes=[_FakeSandbox(log, "w0")], mcp_client=_FakeMCP(log),

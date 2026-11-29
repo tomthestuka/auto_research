@@ -690,8 +690,11 @@ def _driver_with(monkeypatch, statuses):
     from auto_research.agents.react import LeadCycleOutcome
     from auto_research.agents.roles import _ChainDriver
 
+    # Each link builds on the one before, so the links open one after the other (row K5 opens
+    # independent links at once).
     specs = [
-        {**GOOD_LINK, "proposed_tool_name": f"tool_{i}"} for i in range(len(statuses))
+        {**GOOD_LINK, "proposed_tool_name": f"tool_{i}",
+         **({"depends_on": [{"link": f"spec{i}"}]} if i else {})} for i in range(len(statuses))
     ]
     from auto_research.schemas import ToolSpec
 
@@ -709,8 +712,11 @@ def _driver_with(monkeypatch, statuses):
         def _history_part(self, *a, **k):
             return {}
 
+    from auto_research.units.pipeline import ToolkitQueue
+
     driver = _ChainDriver(
         lead=_Lead(), provider=type("P", (), {})(), outcome=outcome, messages=messages,
+        pool=ToolkitQueue(toolkit="research_toolkit", cap=len(statuses) + 2),
     )
     # Filed as the lead files it (C3): one brief report per link, queued in order (no link opens:
     # the chain is not wired to a turn, so `advance_chain` is unset).

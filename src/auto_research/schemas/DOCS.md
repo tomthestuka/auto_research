@@ -456,3 +456,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   citation (`AnalystReport.findings`, `AnswerReport.answer`, `ReviewerReport.abstract`,
   `LiteratureFinding.claim`), replacing "every number its own citation".
 - 2026-11-28 — Phase 3 step 6 row K3: `required_jobs(declared)`, `jobs_pass(jobs, declared)` and `GateReport.declared`: our seven jobs, then every job the toolkit declares (`toolkit.<name>`), each required.
+- 2026-11-29 — Phase 3 step 6 row K5: `ToolSpec.depends_on`'s description says a link naming an earlier link opens once that link has ended, and one naming none opens at once.
