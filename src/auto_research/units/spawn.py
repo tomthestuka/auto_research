@@ -185,6 +185,9 @@ class SpawnRight:
     async def spawn(self, definition: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
         return await self.spawner.spawn(self.instance, definition, brief, call=call, grant=grant)
 
+    async def regrant(self, child: str, grant: Any = None) -> ToolOutcome:
+        return await self.spawner.regrant(self.instance, child, grant)
+
     def mine(self) -> list[Child]:
         return [c for c in self.spawner.children.values() if c.parent == self.instance]
 
@@ -205,6 +208,37 @@ class SpawnRight:
         return "Your child units:\n" + "\n".join(
             f"- {c.instance} — {c.definition}, receipts {c.source}:…; {states.get(c.status, c.status)}."
             for c in mine)
+
+
+#: A child's grant changed by its parent (design §12.5, row K6b): ``{instance, parent, grant, sha256,
+#: withdrawn}``, actor the child; ``regrant.refused`` a refusal, actor the parent.
+REGRANT = "unit.regrant"
+REGRANT_REFUSED = "regrant.refused"
+
+
+def _version_count(path: Any) -> int:
+    """How many earlier versions of the seat file at ``path`` the run keeps (``units.seats.regrant_seat``)."""
+    return len(list((path.parent / ".versions").glob(f"{path.stem}.*.yaml")))
+
+
+def _grant_text(grant: Any) -> str:
+    return (f"spawn [{', '.join(grant.spawn)}], author_tools [{', '.join(grant.author_tools)}]"
+            + (f", max_agents {grant.max_agents}" if grant.max_agents is not None else "")
+            + (f", max_depth {grant.max_depth}" if grant.max_depth is not None else ""))
+
+
+def withdrawn_names(before: Any, after: Any) -> list[str]:
+    """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` (and ``regrant``)
+    when no definition is left to spawn, ``author_chain`` when no toolkit is left to author into."""
+    from auto_research.agents.react import AUTHOR_CHAIN_TOOL
+    from auto_research.guard.channel import REGRANT_TOOL, SPAWN
+
+    names = []
+    if before.spawn and not after.spawn:
+        names += [SPAWN, REGRANT_TOOL]
+    if before.author_tools and not after.author_tools:
+        names.append(AUTHOR_CHAIN_TOOL)
+    return names
 
 
 def child_grant(requested: Any) -> Any:
@@ -307,6 +341,7 @@ class Spawner:
         try:
             if self.closed:
                 raise SpawnRefused("stopping", "the run is ending, so no unit is started")
+            self._not_withdrawn(parent, "spawn")
             if held is None or name not in held.spawn:
                 named = ", ".join(held.spawn) if held is not None and held.spawn else "none"
                 raise SpawnRefused("grant", f"{parent} may spawn {named}; {name or '(no definition)'} is not among them")
@@ -374,6 +409,114 @@ class Spawner:
         self._sources.add(source)
         return source
 
+    # -- a regrant (design §12.5, row K6b) -------------------------------------------------------
+
+    async def regrant(self, parent: str, child: str, grant: Any = None) -> ToolOutcome:
+        """Change ``child``'s grant to ``grant`` (the whole allow-list, as at a spawn: omitted fields
+        hold nothing), within ``parent``'s own. Refused (answered as an error, ``regrant.refused``) for a
+        unit that is not ``parent``'s child, a child that has ended, a grant beyond the parent's or one
+        that cannot work (:func:`grant_problem`). Otherwise the child's seat file gets a new version
+        (``units.seats.regrant_seat``, ``unit.regrant`` on the ledger) and the child is told by a notice,
+        which does not wake it. Nothing else changes until the child's next turn start (user ruling: a
+        regrant never acts mid-turn), when :meth:`_apply_grant` applies all of it: the run's table, the
+        definition, the spawn right, the coding pipeline, the prompt, and the tools it withdraws, refused
+        from then on "withdrawn by <parent>" (:attr:`Unit.withdrawn`); work started under the old grant
+        (open links, a chain's queued links, children) keeps running."""
+        from auto_research.schemas.unit import Grant
+        from auto_research.units.seats import regrant_seat
+
+        held = self.children.get(child)
+        try:
+            if self.closed:
+                raise SpawnRefused("stopping", "the run is ending, so no grant changes")
+            self._not_withdrawn(parent, "regrant")
+            if held is None or held.parent != parent:
+                raise SpawnRefused("grant", f"{child} is not a child unit of {parent}; a unit regrants only its "
+                                            "own children")
+            if held.unit is None or held.status in ("failed", "stopped"):
+                raise SpawnRefused("grant", f"{child} has ended ({held.status}); its grant stays as it was")
+            unit = held.unit
+            current = getattr(unit, "_regrant_seat", None) or unit.seat
+            definition = current.definition.model_copy(update={"grant": child_grant(grant)})
+            problem = grant_problem(definition)
+            if problem is not None:
+                raise SpawnRefused("grant", problem)
+            record = self.run.regrant(parent, child, definition)  # checked; recorded at the turn start
+            seat = regrant_seat(self.context.run_id, child, definition)
+        except SpawnRefused as exc:
+            await self._record(REGRANT_REFUSED, level=2, actor=parent,
+                               summary=f"{parent}'s regrant of {child} refused: {exc}",
+                               data={"parent": parent, "instance": child, "rule": exc.rule, "error": str(exc)})
+            return ToolOutcome(text=f"regrant was refused: {exc}", is_error=True)
+        new = definition.grant
+        withdrawn = withdrawn_names(current.definition.grant or Grant(), new)
+        unit._regrant_seat = seat
+        unit._apply_regrant = lambda: self._apply_grant(unit, child, seat, record, parent)
+        await self._record(REGRANT, level=3, actor=child,
+                           summary=f"{parent} changed {child}'s grant: {_grant_text(new)}",
+                           data={"instance": child, "parent": parent, "grant": new.model_dump(mode="json"),
+                                 "sha256": seat.sha256, "withdrawn": withdrawn})
+        control = self.context.run_control
+        if control is not None:
+            control.add_steer(child, f"{parent} changed your grant: {_grant_text(new)}. It applies from your "
+                              "next turn's start; work you started keeps running.", sender=parent, kind="notice",
+                              # One id per version of the seat's file: a grant given again is told again.
+                              msg_id=f"regrant/{child}/{_version_count(seat.path)}")
+        return ToolOutcome(text=(f"{child}'s grant is now {_grant_text(new)}. It applies from its next turn's "
+                                 "start; work it started keeps running; it was told."))
+
+    def _withdrawn_by_regrant(self, rows: Any) -> None:
+        """Replay the ``unit.regrant`` lines (a resume, row K6b): each child's withdrawn tools, by the
+        parent that withdrew them, as its last regrants left them."""
+        from auto_research.schemas.unit import Grant
+
+        restored: dict[str, dict[str, str]] = {}
+        for row in rows:
+            data = row.get("data") or {}
+            if row.get("event") != REGRANT or not isinstance(data, Mapping):
+                continue
+            held = restored.setdefault(str(data.get("instance")), {})
+            granted = Grant.model_validate(data.get("grant") or {})
+            for name in withdrawn_names(granted, Grant()):
+                held.pop(name, None)  # what the new grant gives is not withdrawn
+            held.update(dict.fromkeys(data.get("withdrawn") or (), str(data.get("parent"))))
+        self._restored_withdrawn = restored
+
+    def _not_withdrawn(self, instance: str, tool: str) -> None:
+        """Raise :class:`SpawnRefused` (rule ``grant``) when ``instance``'s parent withdrew ``tool``."""
+        by = getattr(self.units.get(instance), "withdrawn", {}).get(tool)
+        if by is not None:
+            raise SpawnRefused("grant", f"{tool} was withdrawn by {by}; ask {by} if you need it")
+
+    def _apply_grant(self, unit: Any, instance: str, seat: Any, record: Any, parent: str) -> None:
+        """At ``unit``'s turn start after a regrant: the run's table holds its new grant (``record``, as
+        ``Run.regrant`` checked it); it runs from its new seat file (``units.wiring.run_on_seat``:
+        definition and prompt); the tools the change withdraws are refused, "withdrawn by ``parent``", and
+        what it gives is no longer withdrawn; it holds the spawn right its grant gives and the coding
+        pipeline its ``author_tools`` names (built on the toolkit's queue when newly granted; dropped
+        when withdrawn, its groups having closed with the turn that held them)."""
+        from auto_research.sandbox.workspace import run_dir
+        from auto_research.schemas.unit import Grant
+        from auto_research.units.pipeline import Pipeline
+        from auto_research.units.wiring import run_on_seat
+
+        old, new = unit.definition.grant or Grant(), seat.definition.grant or Grant()
+        for name in withdrawn_names(new, Grant()):  # what the new grant gives is no longer withdrawn
+            unit.withdrawn.pop(name, None)
+        unit.withdrawn.update(dict.fromkeys(withdrawn_names(old, new), parent))
+        self.run.instances[instance] = record
+        run_on_seat(unit, seat)
+        unit.spawn_right = None
+        self._grant(unit, instance)
+        target = seat.definition.author_toolkit
+        held = unit.__dict__.get("_pipeline")
+        if target is None:
+            if held is None or not held.groups:
+                unit.pipeline = None
+        elif held is None or held.target is None or held.target.name != target:
+            unit.pipeline = Pipeline(unit, queue=self.run.queue(target), run=self.run,
+                                     worktree_base=run_dir(self.context.run_id) / "authoring")
+
     # -- the child's life, in its own task -------------------------------------------------------
 
     async def _life(self, child: Child, definition: Any, call: str, brief: str, ready: asyncio.Future) -> None:
@@ -434,6 +577,8 @@ class Spawner:
         child.unit = unit
         await wire_unit(unit, child.instance, context)
         self._grant(unit, child.instance)
+        # A restored child: the tools its parent withdrew by a regrant stay withdrawn (row K6b).
+        unit.withdrawn.update(getattr(self, "_restored_withdrawn", {}).get(child.instance, {}))
         self._admit(unit, child.instance)
         opener = getattr(context.monitor, "open_instance", None)
         if opener is not None:
@@ -774,6 +919,7 @@ class Spawner:
         tasks: dict[str, Mapping[str, Any]] = {}
         reports: dict[str, list[Mapping[str, Any]]] = {}
         failed: set[str] = set()
+        self._withdrawn_by_regrant(rows)
         for row in rows:
             event, data = row.get("event"), row.get("data") or {}
             if event == "spawn.task":
@@ -957,5 +1103,5 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
+__all__ = ["REGRANT", "REGRANT_REFUSED", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]

@@ -484,6 +484,33 @@ class Unit(AgentRole):
     #: ``ask`` with it.
     ask_right: Any | None = None
 
+    @property
+    def withdrawn(self) -> dict[str, str]:
+        """The tools the unit's parent withdrew by a regrant (row K6b, design §12.5), each by the parent
+        that withdrew it: every call of one is refused "withdrawn by <parent>" from the regrant on, while
+        work started before it keeps running; a fresh turn after it declares none of them."""
+        return self.__dict__.setdefault("_withdrawn", {})
+
+    def _granted_since(self, declared: list[dict]) -> list[dict]:
+        """A kept turn's declared set with the channel tools a regrant has granted since it was kept
+        (``spawn`` and ``regrant`` with the spawn right), appended."""
+        right = self.spawn_right
+        names = {d.get("name") for d in declared}
+        if right is None or "spawn" in names:
+            return declared
+        from auto_research.agents.react import regrant_tool_def, spawn_tool_def
+
+        return [*declared, spawn_tool_def(right.children, right.grant.author_tools),
+                regrant_tool_def(right.children, right.grant.author_tools)]
+
+    def _take_regrant(self) -> None:
+        """Apply a regrant waiting for this turn's start (``units.spawn.Spawner._apply_grant``): the
+        grant changes at a turn's start, never mid-turn (design §12.5)."""
+        apply = self.__dict__.pop("_apply_regrant", None)
+        if apply is not None:
+            self.__dict__.pop("_regrant_seat", None)
+            apply()
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         # The quick channel (E12): the run's SeatRouter, set by run_research on the graph seats, and
@@ -1038,6 +1065,12 @@ class Unit(AgentRole):
         kwargs.setdefault(
             "turn_id", new_turn_id(getattr(self, "agent_key", None) or self.role)
         )
+        # A regrant applies at every turn's start, a kept turn a text resumes included (row K6b): its
+        # declared set grows by what the grant now gives (it never shrinks; a withdrawn tool stays
+        # declared there and is refused).
+        self._take_regrant()
+        if declared is not None:
+            declared = self._granted_since(declared)
         # A unit with no definition to read (a bare loop built by hand) holds no grant.
         definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
         pipeline = self.pipeline if definable else None
@@ -1527,9 +1560,9 @@ class Unit(AgentRole):
         if self.pipeline is not None:
             granted |= {*CODING_PIPELINE_TOOLS, WAIT_FOR_REPLY_TOOL}
         if definition.grant is not None and definition.grant.spawn:
-            from auto_research.guard.channel import SPAWN
+            from auto_research.guard.channel import REGRANT_TOOL, SPAWN
 
-            granted.add(SPAWN)
+            granted |= {SPAWN, REGRANT_TOOL}
         if self.ask_right is not None:  # every unit of a run may ask another (row RC2)
             from auto_research.guard.channel import ASK
 
@@ -1732,6 +1765,7 @@ class Unit(AgentRole):
         from auto_research.agents.react import TURN_END_TOOL
         from auto_research.units.definitions import CAP_KEYS
 
+        self._take_regrant()  # a regrant applies at the turn's start (row K6b)
         if self.seat is not None:
             # A seat reads its file at each fresh turn (§9.4): a change the runtime wrote takes effect
             # here; a file changed outside the runtime is refused (its hash is the recorded one).

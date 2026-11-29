@@ -2755,6 +2755,7 @@ def seat_channel(
         model=lambda: getattr(role, "model", None),
         spawn=getattr(role, "spawn_right", None),
         ask=getattr(role, "ask_right", None),
+        withdrawn=lambda: getattr(role, "withdrawn", {}),
     )
     return Channel(seat, coder=_coder_link(tools), resumed=resumed, declared=declared)
 

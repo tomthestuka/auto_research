@@ -14,8 +14,9 @@ executing seat runs or whose vendors no (coder, co-lead) pair passes); :func:`se
 checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5);
 :func:`read_seats` reads them back on a resume, refusing a seat
 whose file is missing from the record or whose bytes differ from it; :func:`read_seat` reads one (at
-each fresh turn too, against the hash its unit holds). Only the runtime writes a seat's file; the
-writes during a run (a parent's grant, the human's command) are step 5's.
+each fresh turn too, against the hash its unit holds); :func:`regrant_seat` writes a new version of
+a child's file when its parent changes its grant (row K6b: the grant only, the old bytes kept). Only
+the runtime writes a seat's file.
 """
 
 from __future__ import annotations
@@ -211,6 +212,39 @@ def add_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
     return seat
 
 
+def regrant_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
+    """Write a new version of seat ``instance``'s file holding ``definition`` (a regrant, design §12.5,
+    row K6b: "a seat's file is written once" relaxes for the grant only): refused (:class:`SeatError`)
+    for a seat the run's record does not hold, a file that differs from its recorded hash, or a
+    definition that differs from the current one in any field but ``grant``. The current file's bytes
+    are kept as ``.versions/<name>.<n>.yaml`` beside it (``n`` counting from 1), so every hash the
+    ledger recorded stays checkable; the record then holds the new file's hash. Returns the new seat."""
+    record = record_path(run_id)
+    try:
+        hashes = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SeatError(f"{record}: the run's seat record cannot be read ({exc})") from exc
+    if not isinstance(hashes.get(instance), str):
+        raise SeatError(f"seat {instance}: the run's seat record holds no such seat")
+    path = seats_dir(run_id) / f"{instance}.yaml"
+    current = read_seat(path, sha256=hashes[instance])
+    changed = sorted(field for field in UnitDefinition.model_fields
+                     if field != "grant" and getattr(current.definition, field) != getattr(definition, field))
+    if changed:
+        raise SeatError(f"seat {instance}: a regrant changes the grant only, not {', '.join(changed)}")
+    versions = path.parent / ".versions"
+    versions.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while (versions / f"{path.stem}.{n}.yaml").exists():
+        n += 1
+    _write_atomic(versions / f"{path.stem}.{n}.yaml", path.read_bytes())
+    data = _text(definition).encode("utf-8")
+    _write_atomic(path, data)
+    seat = Seat(instance, path, definition, hashlib.sha256(data).hexdigest())
+    _write_atomic(record, json.dumps({**hashes, instance: seat.sha256}, indent=1).encode("utf-8"))
+    return seat
+
+
 def read_seats(run_id: str, instances: Any) -> dict[str, Seat]:
     """Read back the seats ``instances`` of a run (a resume): each file against the hash the run's
     seat record holds for it. Raises :class:`SeatError` when the record is missing or unreadable, holds
@@ -277,6 +311,7 @@ __all__ = [
     "read_seat",
     "read_seats",
     "record_path",
+    "regrant_seat",
     "seat_definitions",
     "seats_dir",
     "seed",

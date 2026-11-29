@@ -662,7 +662,9 @@ state under the data dir).
   another toolkit.
 - **A seat's file is written once** (ruling 2026-11-23, dropping mid-run edits as unlikely): at launch, or at spawn for
   a child (`units.seats.add_seat`, validated by the same schema, within the run's scope (§9.3.5), hashed into the
-  record and the ledger); a different configuration means a new unit (spawn one). A seat verifies its file at each
+  record and the ledger); a different configuration means a new unit (spawn one), except the grant: a parent's
+  `regrant(child, grant)` writes a new version of a direct child's file, grant only, the old bytes kept
+  (`<instance>.v<n>.yaml`, ledger `unit.regrant`; step 6 K6b, ruling 2026-11-29). A seat verifies its file at each
   fresh turn against the recorded hash; a resume takes no edits and refuses a missing or changed file. No runtime
   process has `config/` in reach.
 
@@ -792,7 +794,11 @@ state under the data dir).
 - **Grants** (rulings 2026-11-29, replacing 2026-11-22's "any to any"): each unit's grant is an allow-list on its seat
   file (`spawn`, `author_tools`, caps); the starting units' come from the templates, a child's is what its parent passes
   in `spawn(…, grant=)`, a subset of the parent's (more refused; omitted = nothing; an empty `spawn` declares no spawn
-  tool). A unit wanting more asks its parent; it never changes its own grant. The total agent count is the only spawn
+  tool). A unit wanting more asks its parent; it never changes its own grant. A parent may `regrant` an active direct
+  child within its own grant (the whole allow-list, checked as at spawn); it applies at the child's next turn start,
+  never mid-turn: a widened tool is declared, a narrowed one stays declared in a kept conversation and is refused
+  "withdrawn by <parent>"; work started under the old grant (children, a filed chain's links) keeps running and a
+  narrowing does not cascade to grandchildren; the child reads a notice that does not wake it. The total agent count is the only spawn
   cap besides depth (no concurrency or spend cap).
 - **Kind A — a child unit:** a spawn returns at once with the child's instance name (ruling 2026-11-22); the child's
   filed report reaches the parent's inbox with its receipt closure, which enters the parent's citable scope;
@@ -959,7 +965,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
 - **Step 6:** the grant is holdable by any unit (K6, `author_tools`); left: reload after commit (K7), crash reopen
-  (K8), regrant (K6b), LV6.
+  (K8), LV6; regrant built (K6b).
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
