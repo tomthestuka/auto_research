@@ -372,7 +372,7 @@ def test_a_chain_naming_a_colead_of_the_coders_vendor_opens_nothing_and_names_th
 # ── slow: production's run_research, the reviewer seat holding the grant ─────────────────────────
 
 
-def _pipeline_research(tmp_path: Path, monkeypatch):
+def _pipeline_research(tmp_path: Path, monkeypatch, config: dict | None = None):
     """The fixture toolkit with no store tool and a configuration as the oracle's pipeline runs read
     them: the coder an ``anthropic`` member on ``claude-agent-sdk`` (the scripted author process), the
     co-lead ``openai`` (its network scripted), every other role a ``google`` member (a child's network),
@@ -395,7 +395,7 @@ def _pipeline_research(tmp_path: Path, monkeypatch):
     root = fixture.build_toolkit(tmp_path / "toolkit", env_base=prefix.name)
     drivers._drop_store_tools(root)
     config_dir = fixture.write_config(tmp_path / "config", root, analysis_prefix=prefix,
-                                      **{**drivers._DEFAULT_CONFIG, "tool_author_submit_cap": 1})
+                                      **{**drivers._DEFAULT_CONFIG, "tool_author_submit_cap": 1, **(config or {})})
 
     def member(vendor: str, **extra) -> dict:
         return {"name": f"{vendor}_stand_in", "provider": vendor, "model": "fake", **extra}

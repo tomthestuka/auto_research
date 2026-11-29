@@ -47,6 +47,8 @@ TURN_END = "turn_end"
 #: (``Seat.spawn``, the run's ``units.spawn.SpawnRight``), run by :class:`ChannelGuard`, which reads
 #: the call's id (a child is ``<parent>/<call id>``).
 SPAWN = "spawn"
+#: Change a child's grant (row K6b): declared with ``spawn``, run by :class:`ChannelGuard`.
+REGRANT_TOOL = "regrant"
 #: Ask another unit of the run a job (row RC2): declared beside the channel's tools to a seat holding
 #: an ask right (``Seat.ask``, the run's ``units.spawn.AskRight``: every unit of a run), run by
 #: :class:`ChannelGuard` with the call's id (a job is ``<asker>/<call id>``).
@@ -101,6 +103,9 @@ class Seat:
     #: The seat's right to ask a job (``units.spawn.AskRight``: ``ask``, ``peers``, ``waiting``,
     #: ``table``), or ``None``: no ``ask`` is declared.
     ask: Any = None
+    #: The tools the seat's parent withdrew by a regrant, each by that parent (row K6b,
+    #: ``units.unit.Unit.withdrawn``): a kept turn still declaring one answers it "withdrawn by <parent>".
+    withdrawn: Callable[[], Mapping[str, str]] = lambda: {}
 
 
 @dataclass(frozen=True)
@@ -206,7 +211,10 @@ class Channel:
         if self.seat.spawn is not None:
             from auto_research.agents.react import spawn_tool_def
 
+            from auto_research.agents.react import regrant_tool_def
+
             defs.append(spawn_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
+            defs.append(regrant_tool_def(self.seat.spawn.children, self.seat.spawn.grant.author_tools))
         if self.seat.ask is not None:
             from auto_research.agents.react import ask_tool_def
 
@@ -224,7 +232,7 @@ class Channel:
             return await self.list_peers(arguments)
         if name == VIEW_RECEIPT:
             return await self.view_receipt(arguments)
-        if name in (SPAWN, ASK):  # every call passes ChannelGuard, which runs it with its call id
+        if name in (SPAWN, ASK, REGRANT_TOOL):  # every call passes ChannelGuard, which runs it with its call id
             return ToolOutcome(text=f"{name} was not run: it runs only as a call of your turn.", is_error=True)
         if self._coder_working() and self._fallback is not None:
             return await self._fallback(name, arguments)  # the coder is working: its wait
@@ -361,10 +369,17 @@ class ChannelGuard(Hook):
         if harness_answer(run) is not None:
             return await proceed(run)
         channel, name = self.channel, run.call.name
+        by = channel.seat.withdrawn().get(name) if name in (SPAWN, REGRANT_TOOL) else None
+        if by is not None and channel.seat.spawn is None:
+            # A kept turn still declares what a regrant withdrew (its declarations never shrink).
+            return ToolOutcome(text=f"{name} was withdrawn by {by}; ask {by} if you need it", is_error=True)
         if name == SPAWN and channel.seat.spawn is not None:
             return await channel.spawn(run.arguments, run.call.id)
         if name == ASK and channel.seat.ask is not None:
             return await channel.ask(run.arguments, run.call.id)
+        if name == REGRANT_TOOL and channel.seat.spawn is not None:
+            return await channel.seat.spawn.regrant(str(run.arguments.get("child") or ""),
+                                                    run.arguments.get("grant"))
         if name == WAIT_FOR_REPLY and not channel._coder_working():
             return await channel.wait_for_reply(run.arguments)
         if name == TURN_END:
@@ -686,6 +701,26 @@ def _interrupted_spawn(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | No
             "Call spawn again if you still need it.")
 
 
+def _interrupted_regrant(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """A ``regrant`` the run stopped during (row K6b, as ruling Q8 for ``spawn``), answered with what was
+    done, read from the ledger: the ``unit.regrant`` of the call's child by this parent recorded after
+    the call started, or none."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.spawn import _grant_text
+
+    child = str((call.arguments or {}).get("child") or "")
+    done = [row for row in rows if row.get("event") == "unit.regrant"
+            and (row.get("data") or {}).get("parent") == call.instance
+            and (row.get("data") or {}).get("instance") == child
+            and (call.sequence is None or (row.get("seq") or 0) > call.sequence)]
+    if done:
+        grant = Grant.model_validate(done[-1]["data"].get("grant") or {})
+        return (f"regrant was interrupted when the run stopped at {call.stopped_at}; {child}'s grant was "
+                f"changed to {_grant_text(grant)}; it applies from its next turn's start.")
+    return (f"regrant was interrupted when the run stopped at {call.stopped_at}; {child}'s grant was not "
+            "changed. Call regrant again if you still need it.")
+
+
 def _interrupted_ask(call: Any, rows: Sequence[Mapping[str, Any]]) -> str | None:
     """An ``ask`` the run stopped during (row RC2, as ruling Q8 for ``spawn``), answered with what was
     done, read from the ledger: the job its call sent (the last ``job.task`` of this asker naming the
@@ -713,6 +748,7 @@ def _register_interrupted_answer() -> None:
 
     answer_interrupted(SPAWN, _interrupted_spawn)
     answer_interrupted(ASK, _interrupted_ask)
+    answer_interrupted(REGRANT_TOOL, _interrupted_regrant)
 
 
 _register_interrupted_answer()
@@ -720,5 +756,5 @@ _register_interrupted_answer()
 
 __all__ = [
     "ASK", "CHANNEL_NAMES", "SPAWN", "Channel", "ChannelGuard", "CoderEvent", "CoderLink", "FREE_NAMES", "Inbox",
-    "ParentNotice", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
+    "ParentNotice", "REGRANT_TOOL", "RESUMED_AUTHORING", "RESUME_CLOSED", "Seat", "coder_event", "coding_session",
 ]

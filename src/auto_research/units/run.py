@@ -185,14 +185,7 @@ class Run:
         if definition.name not in grant.spawn:
             raise SpawnRefused("grant", f"{parent.instance}'s grant names {', '.join(grant.spawn)}; "
                                         f"{definition.name} is not among them")
-        if definition.grant is not None:
-            # The child's allow-list lies within its parent's (design §12.2): what it may spawn and the
-            # toolkits it may author into.
-            for part, held in (("spawn", grant.spawn), ("author_tools", grant.author_tools)):
-                beyond = [name for name in getattr(definition.grant, part) if name not in held]
-                if beyond:
-                    raise SpawnRefused("grant", f"the child's grant.{part} names {', '.join(beyond)}, which "
-                                                f"{parent.instance}'s grant does not")
+        self._within(parent, definition)
         self._grant_caps(definition, parent.max_agents, parent.max_depth, name)
         self._reach(definition, name)
         if parent.depth + 1 > parent.max_depth:
@@ -201,6 +194,41 @@ class Run:
         self._count(parent.max_agents, name)
         return self._record(definition, name, parent=parent.instance, call=call, depth=parent.depth + 1,
                             caps=(parent.max_agents, parent.max_depth))
+
+    def regrant(self, parent: str, instance: str, definition: UnitDefinition) -> Instance:
+        """Check ``definition`` (the same definition with another grant) for ``instance``, a child of
+        ``parent`` (design §12.5, row K6b): the new grant lies within the parent's grant and caps, as at
+        a spawn. Returns the instance's record under it (its caps again the parent's, lowered by the new
+        grant), for the caller to put in :attr:`instances` when the grant applies (the child's next turn
+        start); the table is unchanged here. Raises :class:`SpawnRefused` (rule ``grant``) for an
+        instance that is not ``parent``'s child unit, or a grant beyond the parent's."""
+        held = self.instances.get(instance)
+        if held is None or held.kind != "unit" or held.parent != parent:
+            raise SpawnRefused("grant", f"{instance} is not a child unit of {parent}; a unit regrants only "
+                                        "its own children")
+        owner = self.instances[parent]
+        self._within(owner, definition)
+        self._grant_caps(definition, owner.max_agents, owner.max_depth, instance)
+        grant = definition.grant
+        max_agents = grant.max_agents if grant is not None and grant.max_agents is not None else owner.max_agents
+        max_depth = grant.max_depth if grant is not None and grant.max_depth is not None else owner.max_depth
+        return Instance(instance=instance, definition=definition, parent=parent, call=held.call, depth=held.depth,
+                        max_agents=max_agents, max_depth=max_depth)
+
+    @staticmethod
+    def _within(parent: Instance, definition: UnitDefinition) -> None:
+        """The child's allow-list lies within its parent's (design §12.2): what it may spawn and the
+        toolkits it may author into."""
+        from auto_research.schemas.unit import Grant
+
+        grant = parent.definition.grant or Grant()  # a parent holding none grants nothing
+        if definition.grant is None:
+            return
+        for part, allowed in (("spawn", grant.spawn), ("author_tools", grant.author_tools)):
+            beyond = [name for name in getattr(definition.grant, part) if name not in allowed]
+            if beyond:
+                raise SpawnRefused("grant", f"the child's grant.{part} names {', '.join(beyond)}, which "
+                                            f"{parent.instance}'s grant does not")
 
     # -- a resumed run ---------------------------------------------------------------------------
 
