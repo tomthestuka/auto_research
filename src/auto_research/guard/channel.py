@@ -256,12 +256,18 @@ class Channel:
                 text="The coder is reachable only from your own authoring turn.", is_error=True
             )
         assert self.coder is not None
-        to, open_ = str(arguments.get("to") or ""), self.coder.sessions()
-        if to != "coder":
-            session = open_.get(to)
+        open_ = self.coder.sessions()
+        to = str(arguments.get("to") or "")
+        named = str(arguments.get("coder") or "") if to == "coder" else to
+        if named and named != "coder":
+            session = open_.get(named)
+            if session is None:
+                return ToolOutcome(text=(f"No open coding session is named {named}. Open now: "
+                                         + (", ".join(open_) or "none") + "."), is_error=True)
+            to = named
         elif len(open_) > 1:
-            return ToolOutcome(text=("Several coding sessions are open, each with its own coder; send "
-                                     "the text to one by its address: " + ", ".join(open_) + "."),
+            return ToolOutcome(text=("Several coding sessions are open, each with its own coder; name "
+                                     "the one the text is for as coder: " + ", ".join(open_) + "."),
                                is_error=True)
         else:
             session = self.coder.session()
@@ -456,14 +462,17 @@ def coder_event(tools: Any) -> str | None:
     if session is None:
         return None  # none stopped with news (already reported, or still working)
     name = getattr(getattr(session, "tool_spec", None), "proposed_tool_name", "the tool")
+    sessions = coding_sessions(tools)
+    # Several coders open (row K5): the notice names the one that stopped by its address.
+    where = next((f" (address {a})" for a, s in sessions.items() if s is session), "") if len(sessions) > 1 else ""
     if session.drive_failed:
         return (
-            f"[coder] the session on '{name}' FAILED and is not usable. Call wait_for_reply for the "
-            "fault, then write your report and say what happened."
+            f"[coder] the session on '{name}'{where} FAILED and is not usable. Call wait_for_reply for "
+            "the fault, then write your report and say what happened."
         )
     return (
-        f"[coder] the coder working on '{name}' has stopped. Call wait_for_reply to read what it "
-        "did (it returns at once), then inspect the tree or submit_for_review."
+        f"[coder] the coder working on '{name}'{where} has stopped. Call wait_for_reply to read what "
+        "it did (it returns at once), then inspect the tree or submit_for_review."
     )
 
 

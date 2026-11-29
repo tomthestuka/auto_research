@@ -326,6 +326,13 @@ def message_tool_def(directory: Sequence[str]) -> dict:
     )
     properties: dict[str, Any] = {}
     if "coder" in directory:
+        properties["coder"] = {
+            "type": "string",
+            "description": (
+                "Coder only: the coding session the text is for, by the address its opening gave. "
+                "Needed only while several sessions are open; with one open, leave it out."
+            ),
+        }
         properties["mid_turn"] = {
             "type": "boolean",
             "description": (
@@ -3303,8 +3310,8 @@ def author_chain_tool_def() -> dict:
         "name": AUTHOR_CHAIN_TOOL,
         "description": (
             "File the ordered chain of tool briefs to author now: each link becomes a brief report "
-            "of its own (spec1, spec2, ... in filing order), queued after any links still waiting, "
-            "and the next link's coding session opens when none is running. A brief stays yours to "
+            "of its own (spec1, spec2, ... in filing order), and every link whose depends_on links "
+            "have ended opens its own coding session at once, one credit each. A brief stays yours to "
             "revise with edit_report or write_report, report set to its id, until its link commits "
             "or your turn ends. Each link IS the opening prompt of one coding session: a coder reads "
             "it and writes that tool, so write it as instructions to an engineer — the signature, "
@@ -3313,9 +3320,11 @@ def author_chain_tool_def() -> dict:
             "COMPLETE dependency chain in dependency order (acquire, then reduce, then analyse, "
             "then plot), keeping a data/analysis tool and its companion plotter as separate links "
             "in the same chain. Read the target lib/ source with read_file/list_dir before filing, "
-            "so each link's target_domain and disposition reflect what is already there. The links "
-            "are authored back-to-back, each coder seeing the previous link's committed code; you "
-            "then steer each one with message to the coder and finish it with submit_for_review. "
+            "so each link's target_domain and disposition reflect what is already there. Give a link "
+            "that needs an earlier link's code that link in depends_on: it opens once that link has "
+            "ended, its coder seeing the committed code; links without depends_on open side by side "
+            "and land one at a time. You then steer each one with message to its coder and finish it "
+            "with submit_for_review, naming the session as coder while several are open. "
             "If the request resolves without new code, write your report and end your turn."
         ),
         "strict": True,
@@ -3427,6 +3436,17 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
         return ToolOutcome(
             text="These chain links are incomplete — fix them and file again:\n"
             + "\n".join(f"- {p}" for p in problems),
+            is_error=True,
+        )
+    pool = getattr(chain, "pool", None)
+    if pool is not None and pool.left() <= 0:
+        # No link could open (design §2.3): nothing is filed, so the turn's decision stays as it was.
+        return ToolOutcome(
+            text=(
+                f"The author credits for {pool.toolkit} are spent for this run, so no coding session "
+                "can open and nothing was filed. Write your report with edit_report — say which "
+                "capability is still missing — and call turn_end."
+            ),
             is_error=True,
         )
     # One brief report per link (C3), queued after any links still waiting (ruling (a)).

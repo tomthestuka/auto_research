@@ -567,7 +567,11 @@ def test_a_debate_stopped_in_round_two_resumes_there_and_respends_nothing_of_rou
     again, human = _nets(), _Connector()
     again["w0"].load([(write, {"content": report_content("worker")}), (end, {"summary": "filed"})])
     again["w1"].load([(write, {"content": report_content("worker")}), (end, {"summary": "filed"})])
-    again["lead"].load([(write, {"content": report_content("lead")}), (end, {"summary": "filed"})])
+    # The lead's cycle declares the coding pipeline's tools (offered on every cycle, step 6 row K5), so
+    # its second cycle opens over the cold-cache floor and its earlier turn is compacted by a fork of
+    # its own model first: two prose answers, no structured record (asked once more), code alone.
+    fork = ["The earlier cycle asked for round 2.", "The earlier cycle asked for round 2."]
+    again["lead"].load([*fork, (write, {"content": report_content("lead")}), (end, {"summary": "filed"})])
     again["reviewer"].load([(write, {"content": report_content("reviewer", assign_to="human")}),
                             (end, {"summary": "filed"})])
     result = asyncio.run(asyncio.wait_for(_launch(tmp_path, again, human, resume=True), timeout=300))
@@ -577,7 +581,7 @@ def test_a_debate_stopped_in_round_two_resumes_there_and_respends_nothing_of_rou
     assert not any(net.script for net in again.values()), "every scripted call was made"
     # Round 1 re-spent nothing: each network was called for round 2 and after only.
     assert {name: len(net.sent) for name, net in again.items()} == {
-        "reviewer": 2, "librarian": 0, "lead": 2, "w0": 2, "w1": 2}
+        "reviewer": 2, "librarian": 0, "lead": 4, "w0": 2, "w1": 2}
     rows = _rows(tmp_path / "monitor.jsonl")
     later = rows[first:]
     # The resume ran on its launch's request, cap and formats (it was given none of them).

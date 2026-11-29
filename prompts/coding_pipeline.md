@@ -1,9 +1,11 @@
 ## The coding pipeline
 
-**`author_chain` is a brief, not a decision.** It hands an ordered chain of tool briefs to a
-coding subagent and opens the first session; it does **not** end your turn. You steer that coder
-with `message` to `coder` and finish each link with `submit_for_review`. When a link finishes — it
-commits, or it uses up its review submissions — the next one opens automatically and you are told
+**`author_chain` is a brief, not a decision.** It hands a chain of tool briefs to coding subagents
+and opens a coding session for every link whose `depends_on` links have ended, each with its own
+coder in its own working tree; it does **not** end your turn. You steer a coder with `message` to
+`coder` and finish each link with `submit_for_review`; while several sessions are open, name the
+one you mean by its address (its opening says it) as `coder`. When a link finishes — it commits,
+or it uses up its review submissions — each link waiting on it opens automatically and you are told
 so. A link that cannot be made mergeable simply ends; you decide whether to brief a different
 one, and you have credits left to do it with. Stopping is your call and you make it by writing
 your report.
@@ -47,9 +49,10 @@ surfaces only the **first** gap it hits (it cannot run past a missing step), but
 whole analysis prescription — so plan the **entire dependency chain** up front, not just that
 first gap. Prefer **surfacing existing `lib/` capability** (expose a function that already
 exists) over writing new science. Order the chain by **dependency**: acquire data, then reduce
-it, then analyse it, then plot it. The tools are authored **back-to-back in that order** — each
-coder sees the prior tool's committed code — and the workers rerun **once**, after the whole
-chain (not once per tool).
+it, then analyse it, then plot it, and give every link that needs an earlier link's code that link
+in its `depends_on`: it opens once that link has ended, and its coder sees the committed code.
+Links with no `depends_on` open at once, side by side, each off the toolkit as it stands, and land
+one at a time. The workers rerun **once**, after the whole chain (not once per tool).
 ### One link is one capability, one commit
 
 **One link is one capability, one commit.** A brief that names a second function makes that link

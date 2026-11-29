@@ -192,7 +192,7 @@ def test_a_debate_killed_mid_batch_after_its_acceptance_and_in_round_two_resumes
     # 4: the revision goes on, the lead files, the reviewer reports to the human: the run finishes.
     done = run.leg(4)
     assert done.verdict.assign_to == "human"
-    assert _counts(run, 4) == {"w0": 1, "lead": 2, "rev": 2}
+    assert _counts(run, 4) == {"w0": 1, "lead": 4, "rev": 2}  # the lead's two include its compaction fork
 
     rows = run.rows()
     starts = [(r["actor"], r["data"].get("key")) for r in _of(rows, "unit.turn.start")]

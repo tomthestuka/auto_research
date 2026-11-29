@@ -672,6 +672,7 @@ from auto_research.units.pipeline import (  # noqa: E402
     compact_coding_span as _compact_coding_span,
     pipeline_target as _pipeline_target,
     recorded_chain,
+    recorded_links,
     unanswered_call_ids as _unanswered_call_ids,
 )
 
@@ -1957,25 +1958,20 @@ class AnalystLeadAgent(Unit):
         chain = self.pipeline.chain if self.pipeline is not None else None
         if chain is None:
             return
-        opened, authored, rationale = recorded_chain(self._ledger_rows(), self.agent_key or self.role,
-                                                     ledger.turn.id)
+        rows = self._ledger_rows()
+        actor = self.agent_key or self.role
+        _opened, authored, rationale = recorded_chain(rows, actor, ledger.turn.id)
+        # Which links opened and which closed, by brief (parallel links open and close out of
+        # filing order, row K5): the turn's own link lines name each brief.
+        opened_ids, closed_ids = recorded_links(rows, actor, ledger.turn.id)
         outcome = chain.outcome
-        chain.attempted = list(chain.specs)[:opened]
+        chain.attempted = [b for b in opened_ids if b in chain.specs]
         chain.queue[:] = [b for b in chain.queue if b not in chain.attempted]
         outcome.authored = list(authored)
         outcome.committed = sum(r.status == "committed" for r in authored)
         outcome.author_budget = chain.credits_left()
-        # Which opened links closed: each result names its brief's tool (parallel links close out of
-        # filing order, row K5); the rest closed as interrupted below.
-        names = {bid: b.value.proposed_tool_name for bid, b in chain.specs.items()}
-        closed: list[str] = []
-        for result in authored:
-            match = next((bid for bid in chain.attempted if bid not in closed
-                          and result.tool_spec_id in (names[bid], getattr(chain.specs[bid].value, "id", None))),
-                         next((bid for bid in chain.attempted if bid not in closed), None))
-            if match is not None:
-                closed.append(match)
-        chain.closed = closed
+        closed = [b for b in closed_ids if b in chain.specs]
+        chain.closed = list(closed)
         if rationale is not None and chain.specs:
             chain.brief = AuthoringDecision(should_author=True, rationale=rationale,
                                             tool_specs=[b.value for b in chain.specs.values()])
@@ -1990,7 +1986,8 @@ class AnalystLeadAgent(Unit):
             outcome.authored.append(result)
             await self._record("analyst.tool.authored", level=5,
                                summary=f"Tool authoring interrupted: {brief.value.proposed_tool_name}",
-                               data={"result": result.model_dump(mode="json"), "interrupted": True})
+                               data={"result": result.model_dump(mode="json"), "interrupted": True,
+                                     "brief_id": brief_id})
 
     def _carried_by(self, record: Any, kwargs: Mapping[str, Any]) -> Any:
         """A cycle that raised before its result line was written: its outcome rebuilt from the

@@ -223,6 +223,90 @@ def test_a_link_whose_coding_program_never_started_spends_no_credit(tmp_path, mo
     assert again.queue(TOOLKIT).left() == 2
 
 
+def test_author_chain_at_an_empty_pool_files_nothing(tmp_path, monkeypatch):
+    """Design §2.3: with the toolkit's credits spent, ``author_chain`` is answered "the credits for
+    <toolkit> are spent", files no brief and leaves the turn's decision as it was, so the debate
+    reads no chain from the cycle (a filed chain at an empty pool once looped the debate)."""
+    from auto_research.units.pipeline import chain_decision
+
+    _, (a, _b), ledger = _holders(tmp_path, monkeypatch, cap=0)
+    built: list = []
+    chain = _chain(a, built)
+    told = asyncio.run(execute_author_chain(chain, _links("one", "two")))
+    assert told.is_error and f"credits for {TOOLKIT} are spent" in told.text
+    assert chain.briefs == {} and chain.brief is None and chain_decision(chain, []) is None
+    assert built == [] and not [r for r in ledger.rows if r["event"] == LINK_OPEN]
+
+
+def test_a_text_reaches_the_coder_its_address_names_while_several_are_open(tmp_path, monkeypatch):
+    """With two groups open, ``message(to="coder")`` naming a group as ``coder`` (or ``to`` the
+    group's address) reaches that group's coder only; with none named it is refused naming each; a
+    stopped coder's notice names its address."""
+    from types import SimpleNamespace
+
+    from auto_research.guard.channel import Channel, coder_event
+
+    _, (a, _b), _ = _holders(tmp_path, monkeypatch)
+    built: list = []
+    chain = _chain(a, built)
+    asyncio.run(execute_author_chain(chain, _links("one", "two")))
+    (_, _, first), (_, _, second) = built
+    sent: list = []
+
+    async def record_message(*args, **kwargs):
+        sent.append(args[1])
+
+    seat = SimpleNamespace(name="analyst_lead", router=SimpleNamespace(record_message=record_message))
+    channel = Channel(seat, coder=a.pipeline.coder_link())
+    refused = asyncio.run(channel.message({"to": "coder", "text": "hi"}))
+    assert refused.is_error and "analyst_lead/link1" in refused.text and "analyst_lead/link2" in refused.text
+    asyncio.run(channel.message({"to": "coder", "coder": "analyst_lead/link2", "text": "use the band table"}))
+    asyncio.run(channel.message({"to": "analyst_lead/link1", "text": "add a test"}))
+    assert second.driven == ["Brief for two", "[Message from analyst_lead] use the band table"]
+    assert first.driven == ["Brief for one", "[Message from analyst_lead] add a test"]
+    assert sent == ["analyst_lead/link2", "analyst_lead/link1"]
+    second.drive_status, second.drive_failed = "stopped", False
+    second.has_unread_result = lambda: True
+    notice = coder_event(SimpleNamespace(pipeline=a.pipeline))
+    assert "(address analyst_lead/link2)" in notice
+
+
+def test_a_turns_links_are_named_by_brief_as_they_opened_and_closed(tmp_path, monkeypatch):
+    """A crash mid-turn rebuilds the chain from the turn's own lines (``recorded_links``): with
+    ``spec2`` waiting on ``spec1`` and ``spec3`` open beside it, the opened links are spec1 and spec3
+    (not the first two filed), and a link closed is named by its brief whatever the order."""
+    from auto_research.units.pipeline import recorded_links
+
+    _, (a, _b), ledger = _holders(tmp_path, monkeypatch)
+    built: list = []
+    chain = _chain(a, built)
+    rows = [{"event": "unit.turn.start", "actor": "analyst_lead", "data": {"turn": "t1"}}]
+    asyncio.run(execute_author_chain(chain, _links("one", "two", "three", depends={"two": "spec1"})))
+    asyncio.run(chain.advance(built[1][2]))  # spec3's link ends first
+    rows = [{**r, "sequence": i + 1} for i, r in enumerate(rows + ledger.rows)]
+    opened, closed = recorded_links(rows, "analyst_lead", "t1")
+    assert opened == ["spec1", "spec3"] and closed == ["spec3"]
+
+
+def test_a_spawned_holder_records_its_groups_and_a_closed_session_closes_nothing(tmp_path, monkeypatch):
+    """A holder whose own name holds "/" (a spawned instance) records each group under it; advancing
+    past a session no longer open closes no other group."""
+    from auto_research.units import load_definitions
+
+    table, (a, _b), _ = _holders(tmp_path, monkeypatch)
+    table.spawn("analyst_lead", load_definitions()["analyst_lead"], call="c9")
+    a.agent_key = "analyst_lead/c9"
+    built: list = []
+    chain = _chain(a, built)
+    asyncio.run(execute_author_chain(chain, _links("one", "two")))
+    assert set(chain.groups) == {"analyst_lead/c9/link1", "analyst_lead/c9/link2"}
+    assert table.instances["analyst_lead/c9/link1"].parent == "analyst_lead/c9"
+    gone = built[0][2]
+    asyncio.run(chain.advance(gone))
+    asyncio.run(chain.advance(gone))  # its group is closed already: nothing else closes
+    assert set(chain.groups) == {"analyst_lead/c9/link2"}
+
+
 # ── two groups in parallel, landing through the merge queue (slow) ─────────────────────────
 
 
