@@ -391,10 +391,10 @@ class _OnToolkit:
         return self.report
 
 
-def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolkits):
+def test_the_pipeline_is_offered_on_every_cycle_of_its_holder(tmp_path, two_toolkits):
     """The pipeline is offered on every cycle of its holder (any time, design §2.3, row K5: the
-    re-review fix 1 offer gate retired), and a committed tool is noted only on the tasks of the
-    workers on the target."""
+    re-review fix 1 offer gate retired). A committed tool reaches the units that see its toolkit at
+    their next fresh turn (row K7, ``tests/test_landing_notice.py``), never through the debate's task."""
     from types import SimpleNamespace
 
     from auto_research import toolkit_contract
@@ -419,13 +419,6 @@ def test_the_pipeline_serves_only_the_workers_on_its_target(tmp_path, two_toolki
     on_a.report, on_a.asks, on_b.asks = asking, True, False
     asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [asking, quiet], task, debate_round=0, notify=False))
     assert offered == [a.root, a.root]
-
-    spec = SimpleNamespace(proposed_tool_name="new_tool", target_domain="x_utils", disposition="new",
-                           expected_behavior="does it")
-    result = SimpleNamespace(commit_sha="0" * 40, branch="ai")
-    asyncio.run(debate._initial_reports([on_a, on_b], task, phase="rerun", authored=[(spec, result)]))
-    assert "new_tool" in on_a.tasks[-1].instructions
-    assert "new_tool" not in (on_b.tasks[-1].instructions or "")
 
 
 # ── through the launch: run_research(seats=...) ───────────────────────────────────────────

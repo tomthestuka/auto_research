@@ -38,8 +38,9 @@ class LeadLike(Protocol):
     The five separate actions this used to name (judge convergence, adjudicate, decide authoring,
     drive it, finalize an honest failure) are branches the lead now takes *inside* one ReAct loop
     by filing a form, so consensus asks for a cycle and reads which form came back. What consensus
-    keeps is the counting of rounds and the reload/restart/rerun; author credits are the target
-    toolkit's pool, which the lead's coding pipeline draws from (row K5).
+    keeps is the counting of rounds and the rerun; author credits are the target toolkit's pool, which
+    the lead's coding pipeline draws from (row K5), and a landed tool reaches each worker at its next
+    fresh turn, its view of the toolkit moved and the chain's notice in its first message (row K7).
     """
 
     async def run_cycle(
@@ -159,14 +160,16 @@ class DebateToConverge:
     real tool results (with the loop's figures attached), so this strategy executes no tools
     itself. Between rounds each worker's task gains a summary of what its PEERS' tools returned
     last round (:meth:`_with_peer_tools`), built per worker and never written back into the
-    shared task. ``registry`` is reloaded after a chain commits (:meth:`_reload_toolkit`), so
-    the reran workers can call the new tool; ``tool_retry_cap`` is accepted for call-site
-    compatibility and unused (the worker's loop self-corrects).
+    shared task. A chain's landed tool reaches each reran worker at its fresh turn (row K7: its view
+    of the toolkit moves to the head, ``Unit.take_toolkit``, and the chain's notice opens its task);
+    ``registry`` (the run's catalogue, the lead's) is read again when a checkout moved;
+    ``tool_retry_cap`` is accepted for call-site compatibility and unused (the worker's loop
+    self-corrects).
     """
 
     max_rounds: int = 3
     monitor: RunMonitor | None = None
-    registry: Any | None = None  # ToolkitRegistry | None — used for reload() after authoring
+    registry: Any | None = None  # ToolkitRegistry | None — the lead's catalogue, refreshed per cycle
     tool_retry_cap: int = 3  # accepted, unused (the worker's react loop self-corrects)
     # --- Phase-2 step-7 authoring/resume (§9.10). All optional: when toolkit_root is unset
     # the strategy behaves exactly as Phase-1 debate (no authoring path). ---
@@ -197,8 +200,9 @@ class DebateToConverge:
         investigates, may brief the coding pipeline with ``author_chain``, and ends on
         ``turn_end``. Its filed report *is* its decision (A3): ``rework`` true with
         its ``what_to_probe`` brief asks for another round, ``rework`` false is the result. This method acts
-        on the outcome (``LeadCycleOutcome``) and owns the debate round cap, the registry reload,
-        the sandbox restart and the worker rerun; author credits are the toolkit's pool (row K5).
+        on the outcome (``LeadCycleOutcome``) and owns the debate round cap and the worker rerun;
+        author credits are the toolkit's pool (row K5), and each reran worker takes the landed tool
+        at its fresh turn (row K7).
         The loop chooses *what*; this chooses *how many times*.
 
         A cycle that briefed a chain ends before judging, because a committed tool is evidence
@@ -251,21 +255,8 @@ class DebateToConverge:
             except UnitTurnFailed:
                 # The lead's turn ended on a failed model call (A4b): the pass returns to the
                 # reviewer without a report (its credits stay spent on the toolkit's pool). A tool
-                # its chain committed before the failure must be callable in the next pass, and the
-                # cycle's commit count went with the failure, so whenever authoring could have run
-                # the toolkit is reloaded and the workers' backends restarted (ruling (b)).
-                if self.toolkit_root is not None:
-                    try:
-                        await self._reload_toolkit(workers)
-                    except Exception as reload_exc:  # noqa: BLE001 — the lead's failure is the news
-                        # Said loudly, and the lead's failure still reaches the graph node, which
-                        # returns the pass to the reviewer.
-                        await _record(
-                            self.monitor, "analyst.toolkit.reload_error", level=1,
-                            summary=f"Reloading the toolkit after the lead's failure failed: "
-                            f"{reload_exc!r}",
-                            data={"error": repr(reload_exc)},
-                        )
+                # its chain committed before the failure reaches each worker at its next fresh turn
+                # (row K7), with the chain's notice, as after any landing.
                 await pass_.close([*workers, lead], self.monitor)  # the pass ends here
                 raise
             told = reports
@@ -373,6 +364,9 @@ class DebateToConverge:
         if notify:
             await self._notify_lead(lead, workers, reports, failures,
                                     msg_id=pass_.notice_id() if pass_ is not None else None)
+        refresh = getattr(self.registry, "refresh", None)
+        if refresh is not None:
+            refresh()  # a checkout a chain landed into since the last cycle is read again (row K7)
         task = with_catalogue(task, self.registry)  # the lead's: every toolkit's tools
         sources, filed = _filed(workers, reports)
         requests = _tool_requests(workers, reports)
@@ -429,18 +423,15 @@ class DebateToConverge:
         """Rerun the workers once on whatever the chain committed (A8/A11); ``probe``: the cycle's
         ``what_to_probe`` brief, handed on when its report also asks for another round.
 
-        Each authored link leaves a provenance note on the task so a reran worker uses the new
-        tool rather than re-reporting the gap, and a non-commit leaves a failure note so the
-        lead's next cycle adapts instead of repeating the plan. Discovery is reloaded and the
-        sandboxes restarted only when ≥1 tool committed — there is new code to import only then;
-        a chain that committed nothing still reruns so the workers see the failure note.
+        A non-commit leaves a failure note on the task so the lead's next cycle adapts instead of
+        repeating the plan. A committed link reaches each reran worker at its fresh turn (row K7):
+        its view of the toolkit moves to the head and the chain's notice opens its task
+        (``Unit.take_toolkit``); a chain that committed nothing still reruns so the workers see the
+        failure note.
         """
         specs = list(outcome.decision.tool_specs) if outcome.decision is not None else []
-        notes: list[tuple[Any, Any]] = []
         for spec, result in zip(specs, outcome.authored):
-            if result.status == "committed":
-                notes.append((spec, result))  # for the workers on the target toolkit only, below
-            else:
+            if result.status != "committed":
                 task = _augment_with_failed_tool(task, spec, result)
         # The two outcomes are separate branches on two budgets, but one report can carry both —
         # and when it does, the probe rides along here rather than being lost (ruling 18). The
@@ -449,8 +440,6 @@ class DebateToConverge:
         # rework unbounded. "The tool now exists, and here is what to point it at."
         if getattr(outcome.report, "rework", False):
             task = _augment_with_probe(task, outcome.report, probe)
-        if outcome.committed >= 1:
-            await self._reload_toolkit(workers)
         exhausted = outcome.committed == 0 and outcome.author_budget <= 0
         await _record(
             self.monitor,
@@ -474,65 +463,8 @@ class DebateToConverge:
             # honest terminal in the next cycle (§9.6). The same list, so the caller knows no
             # worker round ran and tells the lead nothing twice.
             return reports_unchanged, task
-        reports = await self._initial_reports(workers, task, phase="rerun", failures=failures,
-                                              authored=notes, pass_=pass_)
+        reports = await self._initial_reports(workers, task, phase="rerun", failures=failures, pass_=pass_)
         return reports, task
-
-    async def _reload_toolkit(self, workers: Sequence[WorkerLike]) -> None:
-        """Make what the chain committed callable: reload discovery, restart each worker backend.
-
-        The workers whose registry serves the toolkit the chain committed into (``toolkit_root``)
-        have their registry reloaded and their backend restarted, each registry once (workers on one
-        toolkit share one); a worker on another toolkit keeps its session. The run's registry
-        (``registry``, the analysis task's catalogue) is reloaded too. With no ``toolkit_root``, or a
-        registry that names no toolkits, every worker counts as touched. Load problems after the
-        reload are said loudly (``analyst.toolkit.load_error``).
-        """
-        touched = [worker for worker in workers if self._serves_target(getattr(worker, "registry", None))]
-        registries = list({id(r): r for r in (self.registry, *(getattr(w, "registry", None) for w in touched))
-                           if r is not None and hasattr(r, "reload")}.values())
-        broken: dict[str, str] = {}
-        misnamed: list[str] = []
-        unchecked: list[str] = []
-        for registry in registries:
-            registry.reload()
-            broken.update(getattr(registry, "import_errors", None) or {})
-            misnamed += [e for e in getattr(registry, "key_errors", None) or [] if e not in misnamed]
-            unchecked += [e for e in getattr(registry, "manifest_errors", None) or [] if e not in unchecked]
-        if broken:  # the commit's package (or another) now exposes no tools: say so loudly
-            await _record(
-                self.monitor, "analyst.toolkit.load_error", level=2,
-                summary="toolkit packages expose no tools after the reload: "
-                + "; ".join(f"{pkg} ({why})" for pkg, why in sorted(broken.items())),
-                data={"import_errors": broken},
-            )
-        if misnamed:  # a key outside the toolkit contract is not served: say so loudly
-            await _record(
-                self.monitor, "analyst.toolkit.load_error", level=2,
-                summary="manifest keys outside the toolkit's naming, not served after the reload: "
-                + "; ".join(misnamed),
-                data={"key_errors": misnamed},
-            )
-        if unchecked:  # a tool whose arguments declare no kind refuses every call: say so
-            await _record(
-                self.monitor, "analyst.toolkit.load_error", level=2,
-                summary="toolkit arguments the input validator cannot check after the reload: "
-                + "; ".join(unchecked),
-                data={"manifest_errors": unchecked},
-            )
-        for worker in touched:
-            sandbox = getattr(worker, "sandbox", None)
-            if sandbox is not None and hasattr(sandbox, "restart"):
-                await sandbox.restart()
-
-    def _serves_target(self, registry: Any) -> bool:
-        """Whether ``registry`` serves the toolkit the chain commits into (``toolkit_root``); True
-        when either is unknown."""
-        contracts = getattr(registry, "contracts", None)
-        if self.toolkit_root is None or not callable(contracts):
-            return True
-        target = Path(self.toolkit_root).resolve()
-        return any(Path(contract.root).resolve() == target for contract in contracts())
 
     async def _revision_round(
         self,
@@ -580,15 +512,12 @@ class DebateToConverge:
     async def _initial_reports(
         self, workers: Sequence[WorkerLike], task: AnalysisTask, *, phase: str = "initial",
         failures: dict[str, UnitTurnFailed] | None = None,
-        authored: Sequence[tuple[Any, Any]] = (),
         pass_: _Pass | None = None,
     ) -> list[AnalystReport | None]:
         """Each worker produces an initial report via its own tool loop.
 
         Aligned with ``workers`` by index; ``None`` marks a worker whose turn a failed model
-        call ended (D1, A4), so the others still report. ``authored``: the (brief, result) of each
-        tool the chain committed, noted on the task of each worker on the pipeline's target toolkit
-        (:meth:`_serves_target`), the only workers that can call it.
+        call ended (D1, A4), so the others still report.
         """
         reports: list[AnalystReport | None] = []
         if failures is not None:
@@ -603,9 +532,6 @@ class DebateToConverge:
                 self._with_peer_tools(workers, task, index, last_round)
                 if phase == "rerun" else task
             )
-            if authored and self._serves_target(getattr(worker, "registry", None)):
-                for spec, result in authored:
-                    worker_task = _augment_with_authored_tool(worker_task, spec, result)
             report = await self._run_worker(worker, index, worker_task, 0, phase=phase,
                                             failures=failures, pass_=pass_)
             reports.append(report)
@@ -772,22 +698,6 @@ class DebateToConverge:
         return task.model_copy(
             update={"instructions": "\n\n".join(filter(None, [task.instructions, summary]))}
         )
-
-
-def _augment_with_authored_tool(task: AnalysisTask, tool_spec: Any, result: Any) -> AnalysisTask:
-    """Append authored-tool provenance to the task so reran workers know to use it (§9.10)."""
-    sha = (getattr(result, "commit_sha", "") or "")[:12]
-    note = (
-        "A new toolkit capability was just authored and committed and is now available — "
-        f"use it instead of reporting the gap again:\n"
-        f"  tool: {tool_spec.proposed_tool_name} (domain: {tool_spec.target_domain}, "
-        f"disposition: {tool_spec.disposition})\n"
-        f"  provenance: branch {getattr(result, 'branch', '')}, commit {sha}\n"
-        f"  intent: {tool_spec.expected_behavior}"
-    )
-    new_instructions = "\n\n".join(filter(None, [task.instructions, note]))
-    # A copy, so no other task field (the literature) is dropped on the way.
-    return task.model_copy(update={"instructions": new_instructions})
 
 
 def _augment_with_failed_tool(task: AnalysisTask, tool_spec: Any, result: Any) -> AnalysisTask:

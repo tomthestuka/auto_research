@@ -270,7 +270,10 @@ entered at (`resume_at`).
   for each declared toolkit, `merge_queue.prune_dead_sessions` removes the `ar/<run>/<link>` worktrees
   and branches of this run (a resume's process is new) or of a run whose recorded process is gone
   (`run_process_alive` False), their uncommitted work saved as a patch in its link folder; recorded
-  `pipeline.session.pruned` (level 3) or `pipeline.session.prune_error` (level 2). Once the
+  `pipeline.session.pruned` (level 3) or `pipeline.session.prune_error` (level 2). It also prunes the
+  pinned toolkit views (row K7, `_prune_dead_views`: `sandbox.toolkit_view.prune_views` with the same
+  liveness rule; a view no running run holds deleted), recorded `toolkit.view.pruned` (level 5) or
+  `toolkit.view.prune_error` (level 2). Once the
   launch binds the configuration's toolkit contract, and before the preflight, a resume whose stored
   receipts recorded a toolkit the contract no longer declares is refused
   (`toolkit_contract.check_resumed_toolkits`, naming both names; Phase 3 step 2): recorded on the
@@ -492,7 +495,8 @@ entered at (`resume_at`).
   processes, deepest first (`end_units`), resumed seats (bounded), units'
   ends, REPLs, coding sessions left open (C2c), the units' processes (each shell, then each opener and
   each unit's `/tmp`: `UnitProcesses.shutdown`, the "MCP closed" step of a stop's cleanup too), the
-  store keys, the human channel.
+  run's toolkit views (row K7: `sandbox.toolkit_view.release_views(run_id)`, a failure recorded
+  `toolkit.view.release_error`), the store keys, the human channel.
 - `report_formats_for(orch, requested=None) -> list[str]` — the run's report formats, validated.
 - `async check_seat_topology(run_id, edits, *, resume, monitor, reviewer=None, io_agent=None, lead=None,
   workers=None)` — the launch's topology checked before the preflight: a resume takes no edits, a
@@ -635,3 +639,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Phase 3 step 6 row K2: every launch prunes the coding sessions (session worktrees and branches `ar/<run>/<link>`) of this run on a resume or of a run whose process is gone (`_prune_dead_sessions` → `merge_queue.prune_dead_sessions`), recorded `pipeline.session.pruned` / `pipeline.session.prune_error`. The resume heal of the root checkout stays (row K8 retires it); no coder writes the root checkout any more.
 - 2026-11-29 — Phase 3 step 6 row K5: the credit fold left the graph (`ResearchState.author_credits_spent`, the analysis node's `AuthorCredits`/`credits=`): each toolkit's pool lives on the run's table (`RunContext.run_table`, made in `wire_seats` before the seats are wired, shared with the spawn registry) and is replayed from the ledger; `default_consensus` takes no `tool_author_cap`; the stop's step 3 and `end_run` close every open coding session (`run_control.authoring_sessions`, by group) leaf to root through `open_sessions`, after the units and their REPLs.
 - 2026-11-29 — Phase 3 step 6 row K6: any seat may hold the grant (`grant.author_tools`): `_templates` returns the templates alone (no holders), `_seat_vendors` gives each seat's provider to `seat_definitions`, `units.seats.pipeline_target` deleted (one pipeline per holder); `RunSeats.pipeline` is the lead seat's grant, read for the debate's lead cycles.
+- 2026-11-29 — Phase 3 step 6 row K7: the launch prunes the pinned toolkit views of runs no longer running (`_prune_dead_views`, beside `_prune_dead_sessions`; `toolkit.view.pruned`, `toolkit.view.prune_error`), and `end_run` releases the run's own (`toolkit.view.release_error`); a stopped run keeps its views until a launch finds it dead.

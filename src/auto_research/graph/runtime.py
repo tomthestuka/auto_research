@@ -596,6 +596,18 @@ def _prune_dead_sessions(run_id: str) -> list[tuple[str, Any]]:
     return found
 
 
+def _prune_dead_views(run_id: str) -> list[Any] | str:
+    """Row K7: the pinned toolkit views (``sandbox.toolkit_view``) of runs no longer running released at
+    launch, as :func:`_prune_dead_sessions` judges a run dead, and every view nobody holds deleted. The
+    views removed, or the error text."""
+    from auto_research.sandbox.toolkit_view import prune_views
+
+    try:
+        return prune_views(lambda run: run == run_id or run_process_alive(run) is False)
+    except Exception as exc:  # noqa: BLE001 — recorded; the launch goes on
+        return f"{type(exc).__name__}: {exc}"
+
+
 def _resumed_pipeline(run_id: str) -> str | None:
     """The coding pipeline's target of a resumed run, for its authoring-branch heal (which runs before
     anything is wired): the lead seat's grant as its file holds it, read against the run's seat record;
@@ -1009,6 +1021,17 @@ async def end_run(
             )
     if mcp_client is not None:
         await _closed("mcp", mcp_client.shutdown, monitor)
+    # The toolkit views the run's REPLs read (row K7): its marks dropped, each view nobody holds deleted.
+    run_id = getattr(monitor, "run_id", None)
+    if run_id:
+        from auto_research.sandbox.toolkit_view import release_views
+
+        try:
+            await asyncio.to_thread(release_views, run_id)
+        except Exception as exc:  # noqa: BLE001 — recorded; the teardown goes on
+            await monitor.record("run", "toolkit.view.release_error", level=2,
+                                 summary=f"Releasing the run's toolkit views failed: {exc!r}",
+                                 data={"error": repr(exc)})
     # The store keys: every process holding them is gone (S4).
     await launch.revoke()
     # The channel last, as a stop's cleanup closes it (leaf to root, D8/D1c).
@@ -1300,6 +1323,7 @@ async def run_research(
             heal_result = heal_toolkit_branch_if_dirty(run_dir(run_id), root=contract.root,
                                                        branch=contract.authoring_branch)
     pruned = _prune_dead_sessions(run_id) if refusal is None else []
+    views_pruned = _prune_dead_views(run_id) if refusal is None else []
 
     # The monitor is built BEFORE the preflight so the launch checklist lands in the run
     # ledger ([J1]a): previously preflight ran first and printed only to stdout, so a detached
@@ -1346,6 +1370,14 @@ async def run_research(
             await run_monitor.record("run", "pipeline.session.pruned", level=3,
                                      summary=f"Launch: removed {entry.branch} of {toolkit_name}, a run no longer running",
                                      data={"toolkit": toolkit_name, **entry._asdict()})
+    if isinstance(views_pruned, str):  # row K7: the toolkit views no running run holds
+        await run_monitor.record("run", "toolkit.view.prune_error", level=2,
+                                 summary=f"Launch: pruning the toolkit views failed: {views_pruned}",
+                                 data={"error": views_pruned})
+    elif views_pruned:
+        await run_monitor.record("run", "toolkit.view.pruned", level=5,
+                                 summary=f"Launch: removed {len(views_pruned)} toolkit view(s) no running run holds",
+                                 data={"views": [str(v) for v in views_pruned]})
 
     # Run the full launch checklist — which pings the channel — before any LLM (§9.8). The run reads
     # its configuration once, here, and binds its toolkit contract first, so the preflight, the

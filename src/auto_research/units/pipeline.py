@@ -76,6 +76,18 @@ OPEN_GROUP = (
 LINK_OPEN = "pipeline.link.open"
 LINK_REFUND = "pipeline.link.refund"
 
+#: The ledger line of a chain that closed having landed at least one tool (row K7; ruling 5,
+#: 2026-11-28): ``{toolkit, holder, chain, succeeded, text}``. Every other unit that sees the toolkit
+#: reads ``text`` at its next fresh turn (``units.unit.Unit.landing_notices``); a text, minting nothing.
+CHAIN_NOTICE = "pipeline.chain.notice"
+
+
+def chain_notice_text(holder: str, chain: Sequence[str], succeeded: Sequence[str]) -> str:
+    """The ruled notice (user ruling 5, 2026-11-28), word for word: ``<seat_id>`` the holder's instance,
+    ``<chain>`` the chain's tool names in filing order, ``<succeeded_chain>`` those that landed."""
+    return (f"{holder} has proposed addition of the toolkit: {', '.join(chain)}, of which "
+            f"{', '.join(succeeded)} were added and available now.")
+
 #: The reason a link's coding program failed to start (an infrastructure fault): it spends no credit
 #: (ruling 2026-11-28, as a conflict round spends none).
 START_FAILED = "start_failed"
@@ -497,6 +509,8 @@ class Chain:
         #: ``sandbox.review.PipelinePair`` (coder and co-lead members) passing the three vendor rules
         #: against the holder; ``None`` until a chain is filed (a link then opens on the default pair).
         self.layout: Any = None
+        #: The briefs a chain notice already covered (row K7): the next notice names only later ones.
+        self.announced: set[str] = set()
 
     # ── the pipeline's layout (row K6) ──────────────────────────────────────────────────────────
 
@@ -557,6 +571,7 @@ class Chain:
         return what to tell the holder."""
         group = self.group_of(session) if session is not None else self.group
         # A session no longer open (a stop's close took it) closes nothing: never another link.
+        before = len(self.outcome.authored)
         closed = await self._close_current(group) if group is not None else ""
         repeated, self._repeated_start_failure = self._repeated_start_failure, None
         if repeated is not None:
@@ -565,8 +580,65 @@ class Chain:
             from auto_research.agents.react import CodingProgramDoesNotStart
 
             raise CodingProgramDoesNotStart(repeated)
+        # A tool landed: a holder that runs the target reloads now, inside the call (row K7), so it
+        # calls the new tool in this turn.
+        landed = any(r.status == "committed" for r in self.outcome.authored[before:])
+        reloaded = await self._reload_holder() if landed else ""
         opened = await self.open_ready()
-        return f"{closed}\n\n{opened}" if closed else opened
+        if not self.groups and not self.queue:
+            await self.announce()
+        return "\n\n".join(part for part in (closed, reloaded, opened) if part)
+
+    # ── after a landing (row K7) ─────────────────────────────────────────────────────────────
+
+    def _target_name(self) -> str | None:
+        if self.pool is not None:
+            return self.pool.toolkit
+        return getattr(getattr(self.lead, "definition", None), "author_toolkit", None)
+
+    def runs_target(self) -> bool:
+        """Whether the holder runs the toolkit its chain lands into (its definition names it under
+        ``toolkits``): its own registry and REPL then reload at each landing."""
+        definition = getattr(self.lead, "definition", None)
+        target = self._target_name()
+        return bool(target) and target in tuple(getattr(definition, "toolkits", ()) or ())
+
+    async def _reload_holder(self) -> str:
+        """A holder that runs the target moves its view to the landed head (``Unit.move_toolkit``): its
+        registry declares the new tool and its REPL restarts on it. The sentence the holder reads, or
+        "" for a holder that runs no toolkit there."""
+        if not self.runs_target() or not hasattr(self.lead, "move_toolkit"):
+            return ""
+        try:
+            head = await self.lead.move_toolkit(why="commit")
+        except Exception as exc:  # noqa: BLE001 — the landing stands; the holder is told what did not move
+            return (f"Your view of {self._target_name()} could not move to the landed commit "
+                    f"({type(exc).__name__}: {exc}); the tool becomes callable at your next turn.")
+        if head is None:
+            return ""
+        return (f"Your toolkit {self._target_name()} now reads at {head[:10]}: the tool is declared to "
+                "you and callable in this turn. Your REPL restarted on it, so its earlier variables are gone.")
+
+    async def announce(self) -> None:
+        """The chain closed (nothing open, nothing queued): when it landed at least one tool, every
+        other unit that sees the toolkit is told at its next fresh turn (ruling 5, 2026-11-28), through
+        one ``pipeline.chain.notice`` line naming the briefs filed since the last notice."""
+        fresh = [bid for bid in self.specs if bid not in self.announced]
+        if not fresh or self.outcome is None:
+            return
+        self.announced.update(fresh)
+        results = dict(zip(self.closed, self.outcome.authored))
+        succeeded = [bid for bid in fresh if bid in results and results[bid].status == "committed"]
+        target = self._target_name()
+        if not succeeded or not target:
+            return
+        names = [self.specs[bid].value.proposed_tool_name for bid in fresh]
+        landed = [self.specs[bid].value.proposed_tool_name for bid in succeeded]
+        holder = self._holder()
+        text = chain_notice_text(holder, names, landed)
+        await self.lead._record(CHAIN_NOTICE, level=4, summary=text,
+                                data={"toolkit": target, "holder": holder, "chain": names,
+                                      "succeeded": landed, "text": text})
 
     def state_lines(self) -> list[str]:
         """One line per brief of the turn, written by code from the chain's own state (C4)."""
@@ -1070,10 +1142,14 @@ class Chain:
         credits = f" Author credits left: {self.credits_left()}."
         if result.status == "committed":
             sha = (result.commit_sha or "")[:10]
+            # A holder that runs the target reloaded at the landing (row K7); the units that see the
+            # toolkit take it at their next fresh turn.
+            callable_ = ("is callable in your own turn" if self.runs_target()
+                         else "becomes callable once the workers rerun")
             return (
                 f"You dispatched {name}. {narrative} COMMITTED {sha} — the CI pipeline passed and the "
                 "independent reviewer approved, so the tool is on the authoring branch and "
-                f"becomes callable once the workers rerun.{spent}{credits}"
+                f"{callable_}.{spent}{credits}"
             ).replace("  ", " ")
         reason = (result.reason or "no mergeable tool was produced").rstrip(".")
         return (
@@ -1257,6 +1333,8 @@ class Chain:
             return
         while self.groups:
             await self._close_current(self.group)
+        # The turn closes its chain: a landing it holds is told to the units that see the toolkit.
+        await self.announce()
         self.pending_cuts = []
         if getattr(self.lead, "_segment_cut", None) == self.apply_cut:
             self.lead._segment_cut = None

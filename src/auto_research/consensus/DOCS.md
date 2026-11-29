@@ -3,8 +3,8 @@
 ## Purpose
 Drives the analyst workers and the lead to a filed analysis report through bounded debate, behind a
 swappable `ConsensusStrategy` interface (CLAUDE.md §8). The strategy owns every count (the round
-cap, the author credits, the registry reload, the worker reruns); the lead's report owns the
-decision.
+cap, the worker reruns); the lead's report owns the decision. A landed tool reaches each worker at
+its next fresh turn (`units.unit.Unit.take_toolkit`, row K7), never through the strategy.
 
 ## Architecture
 **`DebateToConverge`**, one analysis pass:
@@ -32,12 +32,12 @@ decision.
 - **Authoring** (when `toolkit_root` is set): a worker's `tool_request` brief is the lead's to triage;
   inside its cycle the lead may brief a coding chain (`author_chain`), drive each link through the
   CI pipeline and the co-lead review (`agents/DOCS.md`), and go on. A cycle with ≥1 commit (or one
-  that authored a chain) is followed by `_resume_after_authoring`: per-link notes on the task
-  (`_augment_with_authored_tool`, `_augment_with_failed_tool`), the run's `registry` and the
-  registry of every worker on the toolkit the chain committed into (`toolkit_root`) reloaded, each
-  once, and those workers' backends restarted when ≥1 tool committed (a worker on another toolkit
-  keeps its registry and session; with no `toolkit_root`, or a registry naming no toolkits, every
-  worker counts; `_serves_target`), then the workers rerun **once**; with nothing committed
+  that authored a chain) is followed by `_resume_after_authoring`: a failure note on the task for each
+  link that did not commit (`_augment_with_failed_tool`), then the workers rerun **once**; each
+  rerun is a fresh turn, so the worker's own view of the toolkit moves to the landed head there and
+  the chain's ruled notice opens its task (row K7, `units.unit.Unit.take_toolkit`; the strategy
+  reloads and restarts nothing). The run's `registry` (the lead's catalogue) is read again at each
+  cycle when a checkout moved (`ToolkitRegistry.refresh`); with nothing committed
   but credits left they rerun on the failure note; with credits spent and nothing committed (the
   cycle's `outcome.author_budget`, the pool as the cycle left it) the rerun is skipped (A11) and the
   next cycle judges the existing reports. The strategy counts no credit (row K5): each link opened
@@ -53,8 +53,9 @@ that follows such a worker round the lead gets one runtime **notice** in its inb
 nothing and what ended each (`_notify_lead`; navigation, never a receipt); a worker already told to
 the lead by its own `HarnessFault` notice is skipped. With every worker failed the lead still runs on
 no reports. A lead's `UnitTurnFailed` propagates (the graph's `analysis` node returns the pass to the
-reviewer, A4b; the credits its cycle spent stay spent on the toolkit's pool) and, when authoring
-could have run, the toolkit is reloaded and the workers' backends restarted (A4b ruling (b)).
+reviewer, A4b; the credits its cycle spent stay spent on the toolkit's pool); a tool its chain landed
+reaches each worker at its next fresh turn, as after any landing (row K7, replacing A4b ruling (b)'s
+reload).
 `ReactBudgetExhausted` and any other exception propagate.
 
 **Re-executed on a resume, never restored** (step 5 R2f; design R1, the orchestration row). Given
@@ -88,7 +89,7 @@ the run's table (`units.run.Run.restore`), so a resume never refills them ([A30]
   invariant drivers call the same methods the run does: `lead_cycle`, `revision_task`.
 - Monitor events (optional `monitor`): `analyst.consensus.start`, `analyst.worker.failed` (level 2),
   `analyst.lead.notice`, `analyst.lead.cycle`, `analyst.lead.convergence`,
-  `analyst.lead.adjudication`, `analyst.toolkit.reload_error`, `orch.resume.diverged`; a worker's
+  `analyst.lead.adjudication`, `orch.resume.diverged`; a worker's
   events name it by its `agent_key` (C3). A re-executed pass records its events again.
 - Live verification is opt-in (`--live`): a full run drives `DebateToConverge`
   (`tests/test_live_b_run.py`).
@@ -113,8 +114,8 @@ the run's table (`units.run.Run.restore`), so a resume never refills them ([A30]
     `index`'s revision turn;
   - internals: `_initial_reports`, `_revision_round`, `_run_worker` (`None` on a
     `UnitTurnFailed`, recorded `analyst.worker.failed`), `_notify_lead`, `_resume_after_authoring`,
-    `_reload_toolkit`, `_serves_target`, `_with_peer_tools`.
-- Module functions: `_augment_with_authored_tool`, `_augment_with_failed_tool`,
+    `_with_peer_tools`.
+- Module functions: `_augment_with_failed_tool`,
   `_augment_with_probe(task, verdict, probe)` (the lead's `what_to_probe` brief and its report's
   rationale, handed to every worker verbatim), `_filed_briefs`, `_probe`, `_tool_requests`, `_filed(workers, reports) -> (sources, reports)`, `_peers_for`,
   `_peer_tool_summary`, `_source_keys`, `_key_of`, `_failure_cause`, `_tool_results` (the units'
@@ -164,3 +165,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   store that does not answer a brief's record check) is re-raised by the debate, never carried on as
   that worker's failure; the run stops.
 - 2026-11-29 — Phase 3 step 6 row K5: the strategy counts no author credit: `AuthorCredits`, `author_budget`, `run(credits=)`, `_Pass.credits`, `tool_author_cap` and `lead_cycle`'s charge lines removed (each toolkit's pool, `units.pipeline.ToolkitQueue` on the run's table, is drawn as links open and replayed from the ledger); the offer gate `_requested_on_target` retired (authoring offered on every cycle of a run with a pipeline target, design §2.3).
+- 2026-11-29 — Phase 3 step 6 row K7: the debate reloads nothing. `_reload_toolkit`, `_serves_target`, the failure-path reload after a lead's failed cycle (with its `analyst.toolkit.reload_error`) and `_augment_with_authored_tool` retired; `_initial_reports` lost `authored=`. A landed tool reaches each reran worker at its fresh turn (its pinned view moved, the chain's ruled notice in its first message; `units.unit.Unit.take_toolkit`); `lead_cycle` refreshes the run's registry (`ToolkitRegistry.refresh`) before the lead's catalogue. The rerun after a commit is unchanged.

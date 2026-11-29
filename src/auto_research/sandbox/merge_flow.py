@@ -1838,6 +1838,9 @@ class AuthoringSession:
         if self.start_failed is not None:
             self.start_failed_undelivered += (message,)
             raise PipelineStartFailed(self.start_failed)
+        refreshed = await self._refresh_onto_tip()
+        if refreshed:
+            message = f"{refreshed}\n\n{message}"
         instruction = await self._coder_instruction(message, version)
         if self._program_started:
             return await self._backend.send(instruction)
@@ -1856,6 +1859,52 @@ class AuthoringSession:
                       "error": self.start_failed},
             )
             raise
+
+    async def _refresh_onto_tip(self) -> str:
+        """At a coder turn's start (row K7; ruling 2026-11-29): when the toolkit's authoring branch
+        gained a landing since this session's base, the link's tree is moved onto the new tip with its
+        change re-applied (``merge_queue.rebase_change``, 3-way), so a link released after the one it
+        waited for sees that tool. A conflict stays in the tree, marked, for the coder to resolve: no
+        credit and no submission is spent. Returns what the coder reads first ("" when nothing moved);
+        a verdict over the old tree no longer stands. A session on no authoring branch moves nothing."""
+        if self._direct_branch is None or self._base_ref is None or self.link_branch is None:
+            return ""
+        from auto_research.sandbox.merge_queue import branch_tip, rebase_change
+
+        head = await asyncio.to_thread(branch_tip, Path(self._toolkit_root), self._direct_branch)
+        base = self._base_ref
+        if head == base:
+            return ""
+        saved = Path(self._link_dir) / f"refresh_{head[:10]}.patch"
+        moved = await asyncio.to_thread(rebase_change, self.worktree, base, head, save_to=saved)
+        self.moved_to(head)
+        self.last_gate = self.last_review = None
+        self._reviewed_manifest = self.reviewed_patch_id = None
+        await _emit(
+            self._monitor, "coder.refreshed", level=4,
+            summary=f"{self.link}: the tree moved {base[:10]} → {head[:10]} at the coder's turn"
+                    + ("; re-applied cleanly" if moved.clean else
+                       f"; {len(moved.conflicts) + len(moved.rejected)} file(s) to resolve"),
+            data={"toolkit": self.target.name, "link": self.link, "from": base, "to": head,
+                  "conflicts": moved.conflicts, "rejected": moved.rejected,
+                  "patch": str(moved.patch) if moved.patch else None},
+        )
+        saved_text = f" Your change as it stood is saved at {moved.patch}." if moved.patch else ""
+        if moved.clean:
+            return (f"The authoring branch moved to {head[:10]} since your last turn: another tool landed. "
+                    "Your working tree now sits on that commit with your change re-applied cleanly, so "
+                    f"the landed code is there for you to use.{saved_text}")
+        parts = []
+        if moved.conflicts:
+            parts.append(f"these files hold conflict markers: {', '.join(moved.conflicts[:20])}")
+        if moved.rejected:
+            parts.append("these parts of your change could not be applied and are kept as rejected hunks "
+                         f"(a .rej file beside its file, where git could write one): {', '.join(moved.rejected[:20])}")
+        return (f"The authoring branch moved to {head[:10]} since your last turn: another tool landed. Your "
+                "working tree now sits on that commit with your change re-applied where it applied; "
+                + "; ".join(parts) + f".{saved_text} Bring every part of your change onto the new base so "
+                "both the landed code and your tool work, delete any .rej file once its hunk is applied, "
+                "and re-run pytest until green. No credit or review submission is spent on this.")
 
     @property
     def tool_spec(self) -> ToolSpec:

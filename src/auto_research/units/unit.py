@@ -93,11 +93,28 @@ TURN_RESULT = "unit.turn.result"
 TURN_EVENTS = (TURN_START, TURN_END, TURN_RESULT)
 #: A key re-issued with arguments other than its turn's: ``{key, turn, recorded, given}`` (the hashes).
 TURN_DIVERGED = "unit.turn.diverged"
+#: An executing unit's toolkit view moved (row K7, the pinned view): ``{toolkit, commit, from, why}``,
+#: ``why`` ``fresh_turn`` (a landing since its last fresh turn) or ``commit`` (its own chain landed a tool
+#: into the toolkit it runs). Its turn starts name the commit it reads (``unit.turn.start`` ``toolkit``),
+#: so a resume restores the pin (:meth:`Unit.restore`).
+TOOLKIT_VIEW = "unit.toolkit.view"
 
 
 class KeyDiverged(RuntimeError):
     """A turn entry re-issued with its key and arguments other than those its recorded turn ran
     with: the caller's replay left the path its record holds (raised, recorded, never answered)."""
+
+
+def _with_notices(messages: list, notices: Sequence[str]) -> list:
+    """``messages`` with ``notices`` (texts, minting nothing) at the end of the turn's first message,
+    the task's user message (row K7); unchanged with none."""
+    if not notices:
+        return messages
+    text = "\n\n".join(notices)
+    last = messages[-1] if messages else None
+    if isinstance(last, ModelMessage) and last.role == "user":
+        return [*messages[:-1], last.model_copy(update={"content": f"{last.content}\n\n{text}"})]
+    return [*messages, ModelMessage(role="user", content=text)]
 
 
 def _canonical(value: Any) -> Any:
@@ -671,6 +688,7 @@ class Unit(AgentRole):
                 self._restore_turn(record.result["state"], record.result, rows)
         self._restore_received(rows)
         self._restore_kept(rows)
+        self._restore_toolkit_view(rows)
 
     def _restore_received(self, rows: Sequence[Mapping[str, Any]]) -> None:
         """Admit again what the reports of its child units, and the answers to its jobs (RC2), cite that
@@ -830,12 +848,15 @@ class Unit(AgentRole):
             call.turn = kwargs["turn_id"]
         line = {"key": key, "turn": kwargs["turn_id"], "action": kwargs.get("action")}
         if continuing is None:
+            pinned = getattr(self.sandbox, "pinned_commit", None)
             await self._turn_line(TURN_START, f"{self.agent_key or self.role} started a "
                                   f"{kwargs.get('action')} turn", {
                                       **line, "args_sha256": call.args_sha256 if mine else None,
                                       "task_receipt": kwargs.get("task_receipt"),
                                       "base": dict(kwargs["history_base"]) if kwargs.get("history_base")
-                                      else None})
+                                      else None,
+                                      # The toolkit commit its REPL reads this turn (row K7).
+                                      **({"toolkit": pinned} if isinstance(pinned, str) else {})})
         try:
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)
@@ -867,6 +888,132 @@ class Unit(AgentRole):
         for sandbox in dict.fromkeys(s for s in (self.sandbox, getattr(tools, "sandbox", None)) if s is not None):
             if hasattr(sandbox, "is_alive") and not sandbox.is_alive:
                 await sandbox.start()
+
+    # ── the toolkit a unit sees: its pinned view, and the landings it is told (row K7) ─────────
+
+    def toolkits_seen(self) -> list[str]:
+        """The toolkits this unit sees (design §2.7): those its definition runs (``toolkits``), the one
+        its grant authors into (``author_tools``), and every declared one when its reach reads the
+        ``toolkits`` place. A unit with no definition to read sees none."""
+        definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
+        if not definable:
+            return []
+        definition = self.definition
+        names = [*definition.toolkits, *([definition.author_toolkit] if definition.author_toolkit else [])]
+        if "toolkits" in definition.reach.read:
+            from auto_research.toolkit_contract import toolkits
+
+            names += [contract.name for contract in toolkits()]
+        return list(dict.fromkeys(names))
+
+    async def move_toolkit(self, *, why: str) -> str | None:
+        """An executing unit's view of its toolkit moved to the checkout's HEAD (row K7): its registry
+        reads the manifests at that commit and its REPL restarts on it (one not started takes it at its
+        start). Returns the new commit when the view moved from an earlier one (recorded
+        ``unit.toolkit.view``), else ``None`` (nothing moved, or a first pin). A unit with no backend,
+        or whose toolkit's commit does not read, moves nothing."""
+        sandbox, registry = self.sandbox, self.registry
+        if sandbox is None or registry is None or not hasattr(sandbox, "move_to") or not hasattr(registry, "pin"):
+            return None
+        from auto_research.provenance.capture import toolkit_commit
+        from auto_research.toolkit_contract import unit_toolkit
+
+        try:
+            contract = unit_toolkit(self.definition)
+        except ValueError:
+            return None
+        head = await asyncio.to_thread(toolkit_commit, contract.root)
+        before = sandbox.pinned_commit
+        if head is None or (head == before and head == registry.pinned):
+            return None
+        await asyncio.to_thread(registry.pin, head, owner=getattr(sandbox, "_view_owner", None))
+        await sandbox.move_to(head)
+        if before is None or before == head:
+            return None
+        await self._record(TOOLKIT_VIEW, level=4,
+                           summary=f"{self.agent_key or self.role} reads {contract.name} at {head[:10]} "
+                                   f"(was {before[:10]}; {why})",
+                           data={"toolkit": contract.name, "commit": head, "from": before, "why": why})
+        # What the new commit's manifests leave unserved is said loudly (the launch refuses it; a
+        # landing reaches no launch check).
+        problems = {"import_errors": dict(getattr(registry, "import_errors", None) or {}),
+                    "key_errors": list(getattr(registry, "key_errors", None) or []),
+                    "manifest_errors": list(getattr(registry, "manifest_errors", None) or [])}
+        if any(problems.values()):
+            said = [*(f"{pkg} ({why_})" for pkg, why_ in sorted(problems["import_errors"].items())),
+                    *problems["key_errors"], *problems["manifest_errors"]]
+            await self._record("analyst.toolkit.load_error", level=2,
+                               summary=f"{contract.name} at {head[:10]} serves not every tool: " + "; ".join(said),
+                               data=problems)
+        return head
+
+    def landing_notices(self) -> list[str]:
+        """The ruled notices (design §2.7) of every chain that landed a tool into a toolkit this unit
+        sees (:meth:`toolkits_seen`), posted by another holder since this unit's last fresh turn
+        started: each chain's ``pipeline.chain.notice`` line after this unit's latest
+        ``unit.turn.start`` of a fresh turn (a resumed turn is no fresh turn), in ledger order. A
+        unit's first fresh turn reads none (it starts on the toolkit as it stands); a run with no
+        ledger file, none."""
+        from auto_research.monitor.events import read_rows
+        from auto_research.units.pipeline import CHAIN_NOTICE
+
+        seen = set(self.toolkits_seen())
+        path = getattr(self.monitor, "jsonl_path", None)
+        if not seen or path is None:
+            return []
+        actor = self.agent_key or self.role
+        run_id = getattr(self.monitor, "run_id", None)
+        started = False
+        notices: list[str] = []
+        for row in read_rows(path, needles=(f'"{TURN_START}"', f'"{CHAIN_NOTICE}"')):
+            data = row.get("data") or {}
+            if (run_id is not None and row.get("run_id") != run_id) or not isinstance(data, Mapping):
+                continue
+            if row.get("event") == TURN_START and row.get("actor") == actor and data.get("action") != "resume":
+                started, notices = True, []
+            elif (row.get("event") == CHAIN_NOTICE and data.get("toolkit") in seen
+                  and data.get("holder") != actor and data.get("text")):
+                notices.append(str(data["text"]))
+        return notices if started else []
+
+    async def take_toolkit(self) -> list[str]:
+        """The fresh-turn hook of row K7, run before a fresh turn's task is read and again as it starts
+        (idempotent until the turn's start line): an executing unit's view moves to its toolkit's HEAD
+        (:meth:`move_toolkit`), and the notices of every landing it has not been told
+        (:meth:`landing_notices`) are returned for the turn's first message. A turn answered or
+        continued from its record keeps its view and is told nothing."""
+        call = self._entry_call()
+        if call is not None and call.pending() is not None:
+            return []
+        await self.move_toolkit(why="fresh_turn")
+        return self.landing_notices()
+
+    def _restore_toolkit_view(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        """A resumed unit reads its toolkit at the commit its last turn read (row K7): its latest
+        ``unit.turn.start`` ``toolkit`` or ``unit.toolkit.view`` ``commit``, whichever came last."""
+        sandbox, registry = self.sandbox, self.registry
+        if sandbox is None or not hasattr(sandbox, "move_to"):
+            return
+        actor = self.agent_key or self.role
+        commit = None
+        for row in rows:
+            data = row.get("data") or {}
+            if row.get("actor") != actor or not isinstance(data, Mapping):
+                continue
+            if row.get("event") == TURN_START and isinstance(data.get("toolkit"), str):
+                commit = data["toolkit"]
+            elif row.get("event") == TOOLKIT_VIEW and isinstance(data.get("commit"), str):
+                commit = data["commit"]
+        if commit is None:
+            return
+        if registry is not None and hasattr(registry, "pin"):
+            try:
+                registry.pin(commit, owner=getattr(sandbox, "_view_owner", None))
+            except RuntimeError:
+                # The checkout no longer holds it (a human rewrote the branch): the view follows the
+                # head at the unit's next start, as a unit's first turn does.
+                return
+        sandbox.pinned_commit = commit
 
     async def _seat_react(
         self,
@@ -1620,8 +1767,13 @@ class Unit(AgentRole):
             options["share_messages"] = True
         if task.turn_id is not None:
             options["turn_id"] = task.turn_id
+        seed = task.messages
+        if record is None:
+            # A fresh turn (row K7): the unit's toolkit view moves to the head, and the landings it has
+            # not been told reach its first message.
+            seed = _with_notices(seed, await self.take_toolkit())
         messages, figures, documents = await self._react(
-            seed_messages=task.messages,
+            seed_messages=seed,
             tools=task.source,
             outcome=outcome,
             action=task.action,
