@@ -267,13 +267,15 @@ async def _probe_problems(implementation: type, member: RoleModelConfig, runtime
 
     before = set(_descendants())
     problems: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="pipeline-probe-") as home:
+    # The leftovers are found and ended inside the home's lifetime: one still writing there would
+    # otherwise turn the home's removal into the reported fault and outlive the check.
+    with tempfile.TemporaryDirectory(prefix="pipeline-probe-", ignore_cleanup_errors=True) as home:
         try:
             report = await asyncio.wait_for(implementation.probe(member, Path(home)), timeout=120)
         except Exception as exc:  # noqa: BLE001 — a failed probe is the finding
             problems.append(f"its probe failed: {type(exc).__name__}: {exc}")
         else:
-            if not isinstance(report, PipelineProbe) or not report.version.strip():
+            if not isinstance(report, PipelineProbe) or not str(report.version).strip():
                 problems.append(f"its probe reported {report!r}, not a PipelineProbe with a version")
             elif report.name != runtime:
                 problems.append(f"its probe reports the program {report.name!r}; it is registered "
@@ -284,12 +286,12 @@ async def _probe_problems(implementation: type, member: RoleModelConfig, runtime
             if not left:
                 break
             await asyncio.sleep(0.05)
-    if left:
         for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
+    if left:
         problems.append("its probe left running: " + "; ".join(f"pid {pid} ({cmd or '?'})"
                                                               for pid, cmd in sorted(left.items())))
     return problems

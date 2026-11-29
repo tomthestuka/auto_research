@@ -56,6 +56,8 @@ class _Program:
         self.steered: list[str] = []
         self.release = threading.Event()
         self.configs: list[Any] = []
+        #: The vendor's error text for a failed turn (no reply text then); ``None`` for a turn that works.
+        self.fail: str | None = None
 
 
 class _ClaudeClient:
@@ -81,10 +83,13 @@ class _ClaudeClient:
 
         while not self.program.release.is_set():
             await asyncio.sleep(0.005)
-        yield AssistantMessage(content=[TextBlock(text=TEXT)], model="m")
+        failure = self.program.fail
+        if failure is None:
+            yield AssistantMessage(content=[TextBlock(text=TEXT)], model="m")
         self.in_turn = False
-        yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
-                            num_turns=1, session_id=f"s{self.program.starts}",
+        yield ResultMessage(subtype="error_during_execution" if failure else "success", duration_ms=1,
+                            duration_api_ms=1, is_error=failure is not None, num_turns=1,
+                            session_id=f"s{self.program.starts}", result=failure,
                             total_cost_usd=0.25 * len(self.program.sent))
 
     async def disconnect(self) -> None:
@@ -121,13 +126,15 @@ class _CodexClient:
 
         def feed() -> None:
             self.program.release.wait()
-            notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
-                item=SimpleNamespace(type="agentMessage", text=TEXT))))
+            failure = self.program.fail
+            if failure is None:
+                notes.put(SimpleNamespace(method="item/completed", payload=SimpleNamespace(
+                    item=SimpleNamespace(type="agentMessage", text=TEXT))))
             notes.put(SimpleNamespace(method="thread/tokenUsage/updated", payload=SimpleNamespace(
                 token_usage=SimpleNamespace(last=SimpleNamespace(
                     input_tokens=1000, cached_input_tokens=0, output_tokens=100)))))
             notes.put(SimpleNamespace(method="turn/completed", payload=SimpleNamespace(
-                turn=SimpleNamespace(status="completed", error=None))))
+                turn=SimpleNamespace(status="failed" if failure else "completed", error=failure))))
 
         threading.Thread(target=feed, daemon=True).start()
 
@@ -276,6 +283,25 @@ def test_a_pipeline_takes_a_turn_records_it_and_books_its_spend(runtime, monkeyp
     assert program.sent == ["write the tool"]
     assert "coder.text" in monitor.events and "coder.turn_end" in monitor.events
     assert booked >= 1, "the turn's spend never reached the run's cost meter"
+
+
+@pytest.mark.parametrize("runtime", REGISTERED)
+def test_a_failed_turn_reads_as_a_harness_error_never_as_an_empty_reply(runtime, monkeypatch, tmp_path):
+    monitor = _Monitor()
+    pipeline, program = _build(runtime, monkeypatch, tmp_path, monitor)
+    program.fail = "Credit balance is too low"
+
+    async def scenario() -> str:
+        await pipeline.start()
+        program.release.set()
+        try:
+            return await pipeline.send("write the tool")
+        finally:
+            await pipeline.stop()
+
+    reply = asyncio.run(scenario())
+    assert "[harness error]" in reply and "Credit balance is too low" in reply
+    assert "coder.turn_end" in monitor.events
 
 
 @pytest.mark.parametrize("runtime", REGISTERED)

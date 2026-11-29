@@ -100,8 +100,9 @@ class PipelineLaunch:
     #: and the CI start it, its derived paths rewritten onto the jail ``home`` the program runs in,
     #: private folders under ``private_at`` when given (``merge_flow._author_env``).
     author_env: Callable[..., dict[str, str] | None]
-    #: Where private folders go when the host places them (the artifacts folder, unless it lies
-    #: inside the toolkit); ``None`` when the implementation places them in its own home.
+    #: Where the host would place the program's private folders: the artifacts folder, or ``None``
+    #: when that lies inside the toolkit. An implementation passes it to ``author_env`` or places
+    #: them in its own jail home instead (the Codex instance does).
     private_at: Path | None = None
     #: A factory for the program's client, where an implementation takes one (the Claude SDK's
     #: ``ClaudeSDKClient``; the seam a test scripts where a model would be called).
