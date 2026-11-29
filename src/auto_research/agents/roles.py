@@ -1933,6 +1933,16 @@ def _chain_decision(cycle: LeadCycle, attempted: Sequence[str]) -> AuthoringDeci
     )
 
 
+def _pipeline_target(unit: Any) -> Any:
+    """The toolkit ``unit``'s coding pipeline authors into (kind B's target): its definition's grant,
+    ``coding_pipeline: <toolkit>``, as a ``ToolkitContract``; None when it holds none (row K1: the
+    target travels with the session, never through a process-wide binding)."""
+    from auto_research.toolkit_contract import toolkit_named
+
+    name = getattr(getattr(unit, "definition", None), "coding_pipeline", None)
+    return toolkit_named(name) if name else None
+
+
 class _ChainDriver:
     """Owns the authoring chain's sessions for one cycle, advancing on a tool result (A7).
 
@@ -2151,6 +2161,7 @@ class _ChainDriver:
 
         return build_authoring_session(
             spec,
+            target=_pipeline_target(self.lead),  # the holder's grant: the toolkit this link authors into
             lead=self.lead,
             toolkit_root=self.toolkit_root,
             worktree_base=self.worktree_base,
@@ -2926,7 +2937,8 @@ class AnalystLeadAgent(Unit):
         try:
             end = await self.run_turn(TurnTask(
                 action="run_cycle", messages=messages, base=history_base, source=provider,
-                checks=UnitTurn(report=workspace, cycle=cycle, viewable=self._viewable_by_message),
+                checks=UnitTurn(report=workspace, cycle=cycle, viewable=self._viewable_by_message,
+                                pipeline_target=_pipeline_target(self)),
                 images=all_figures, task_receipt=task_receipt, share_messages=True, turn_id=turn_id,
             ))
         except BaseException as exc:
@@ -3009,6 +3021,7 @@ class AnalystLeadAgent(Unit):
 
         session = build_authoring_session(
             tool_spec,
+            target=_pipeline_target(self),
             lead=self,
             toolkit_root=toolkit_root,
             worktree_base=worktree_base,

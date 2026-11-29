@@ -269,17 +269,21 @@ def test_a_toolkit_whose_branch_does_not_read_is_an_infrastructure_fault_not_an_
         toolkit_contract.committed_tools(contract)
 
 
-def test_a_link_depending_on_a_tool_names_one_committed_to_the_target_toolkit(tmp_path, monkeypatch):
+def test_a_link_depending_on_a_tool_names_one_committed_to_the_target_toolkit(tmp_path):
     from auto_research import toolkit_contract
     from tests.fixtures.toolkit import TOOL_NAME, TOOLKIT_NAME, build_toolkit
 
     root = build_toolkit(tmp_path / "tk", env_base="astropy")
     contract = toolkit_contract.ToolkitContract(
         name=TOOLKIT_NAME, root=root, template_package="demo_utils", authoring_branch="ai", default_env="demo")
-    monkeypatch.setattr(toolkit_contract, "pipeline_toolkit", lambda: contract)
     _, workspace, cycle = _lead(tmp_path)
     cycle.briefs["spec1"] = _spec_brief(depends_on=[{"tool": TOOL_NAME}, {"tool": "not_yet_written"}])
-    problems = [p.text for p in _run(turn_problems(None, UnitTurn(report=workspace))) if p.job == "resolve"]
+    # The target is the turn's, its unit's grant (row K1); a turn naming depends_on tools without one
+    # is a wiring fault, raised, never passed as checked.
+    with pytest.raises(RuntimeError, match="no coding-pipeline target"):
+        _run(turn_problems(None, UnitTurn(report=workspace)))
+    problems = [p.text for p in _run(turn_problems(None, UnitTurn(report=workspace, pipeline_target=contract)))
+                if p.job == "resolve"]
     assert problems == ['# depends_on line 2: {"tool": "not_yet_written"} is not a tool committed to '
                         'research_toolkit; name a committed tool as its manifest names it, or an earlier link '
                         'of this chain as {"link": "spec<n>"}.']

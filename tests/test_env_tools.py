@@ -16,6 +16,7 @@ from auto_research.sandbox import env_build as B
 from auto_research.sandbox import jail
 from auto_research.sandbox.coder.env_tools import CandidateEnvs
 from auto_research.sandbox.envs import Environment
+from auto_research.toolkit_contract import pipeline_toolkit
 from tests.test_env_build import _conda
 from tests.fixtures.toolkit import commit_root
 from tests.fixtures.reach import opener_for, own_folder
@@ -276,7 +277,7 @@ def test_the_seed_names_each_package_environment_and_the_definitions(tmp_path, m
     (tmp_path / "spec_utils").mkdir()
     (tmp_path / "spec_utils" / "tool_config.yaml").write_text("env: sherpa\n")
     (tmp_path / "envs" / "sherpa").mkdir(parents=True)
-    context = _build_structure_context(tmp_path)
+    context = _build_structure_context(tmp_path, pipeline_toolkit())
     assert "- package spec_utils: env `sherpa`" in context
     assert "- definitions under envs/: sherpa" in context
     assert "as `base`: astropy" in context

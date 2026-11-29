@@ -23,6 +23,7 @@ from auto_research.sandbox.merge_flow import (
     propose_and_pr,
 )
 from auto_research.schemas import GATE_JOBS, GateJob, GateReport, ToolReviewVerdict, ToolSpec
+from auto_research.toolkit_contract import pipeline_toolkit
 
 #: Every job of the gate's pipeline passed: what a passing gate report lists (``GateReport`` refuses a
 #: pass without them).
@@ -146,7 +147,7 @@ def test_structure_context_states_absolute_cwd_and_paths(tmp_path):
     lib_file = pkg / "lib" / "xspec_help.py"
     lib_file.write_text("def load_data(): ...\n")
 
-    ctx = _build_structure_context(tmp_path)
+    ctx = _build_structure_context(tmp_path, pipeline_toolkit())
 
     # The cwd is stated up front, as an absolute path the author can use verbatim.
     assert f"Working directory (your cwd): {tmp_path}" in ctx
@@ -170,11 +171,11 @@ def test_the_coder_seed_names_the_data_sets_the_ci_pipeline_provides(tmp_path, m
     rows.mkdir()
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {
         "test_data": {"demo_rows": str(rows), "gone": str(tmp_path / "absent")}})
-    ctx = _build_structure_context(tmp_path)
+    ctx = _build_structure_context(tmp_path, pipeline_toolkit())
     assert 'data("demo_rows")' in ctx and "TOOLKIT_DATA_DEMO_ROWS" in ctx
     assert "gone" not in ctx
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {"test_data": {}})
-    assert "Data sets the CI pipeline provides" not in _build_structure_context(tmp_path)
+    assert "Data sets the CI pipeline provides" not in _build_structure_context(tmp_path, pipeline_toolkit())
 
 
 def test_drive_author_streams_sdk_blocks_to_monitor():
@@ -1577,7 +1578,8 @@ def test_author_env_drops_host_tooling_variables(tmp_path, monkeypatch):
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")  # the parent's key never reaches the activation
     toolkit_contract.reset()
-    env = merge_flow._author_env(pathlib.Path("/tk"), home=pathlib.Path("/author/home"))
+    env = merge_flow._author_env(pathlib.Path("/tk"), home=pathlib.Path("/author/home"),
+                               target=toolkit_contract.pipeline_toolkit())
     toolkit_contract.reset()
     assert env is not None
     for gone in ("CLAUDE_CODE_EXECPATH", "CLAUDECODE", "COPILOT_OTEL_FILE_EXPORTER_PATH", "VSCODE_PID"):

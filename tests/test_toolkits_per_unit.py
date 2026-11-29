@@ -271,11 +271,11 @@ def test_the_ci_pipeline_refuses_a_package_another_toolkit_holds(two_toolkits):
     from tests.test_gate import _spec
 
     a, _ = two_toolkits
-    toolkit_contract.bind_pipeline(fixture.TOOLKIT_NAME)
     (a / BETA_PKG / "lib").mkdir(parents=True)
     (a / BETA_PKG / "__init__.py").write_text("", encoding="utf-8")
     spec = _spec(target_domain=BETA_PKG, disposition="new_package")
-    [apart] = [c for c in check_structural(a, spec, {}, all_changes=[f"{BETA_PKG}/__init__.py"])
+    [apart] = [c for c in check_structural(a, spec, {}, all_changes=[f"{BETA_PKG}/__init__.py"],
+                                           target=toolkit_contract.toolkit_named(fixture.TOOLKIT_NAME))
                if c.name == "structural.toolkits_apart"]
     assert not apart.passed and f"{BETA_PKG} is in research_toolkit and {BETA}" in apart.detail
 

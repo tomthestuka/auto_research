@@ -35,7 +35,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -57,6 +57,7 @@ from auto_research.sandbox.coder.claude_sdk import (  # noqa: F401 — re-export
 from auto_research.sandbox.coder.events import cap_text, emit
 from auto_research.sandbox.gate import _clear_index_lock
 from auto_research.schemas import GateReport, HumanQuery, MergeFlowResult, ToolReviewVerdict, ToolSpec
+from auto_research.toolkit_contract import ToolkitContract
 
 # Type aliases for the injectable hooks (stubs in step 2; real impls in steps 3/4).
 GateHook = Callable[[Path, ToolSpec], Awaitable[GateReport]]
@@ -96,7 +97,8 @@ def _cap(key: str, default: int) -> int:
 
 
 def _resolve_toolkit_root() -> Path:
-    """The toolkit checkout the runtime commits authored tools into (§9.9; the toolkit contract)."""
+    """The toolkit checkout a check run by hand looks at when given no root (the unbound default,
+    ``toolkit_contract.pipeline_toolkit``); a run passes each toolkit's root explicitly."""
     from auto_research.toolkit_contract import pipeline_toolkit
 
     return pipeline_toolkit().root
@@ -134,8 +136,8 @@ def check_toolkit_git_identity(root: Path | None = None) -> None:
 
 
 def _resolve_tool_author_branch() -> str:
-    """The branch the runtime authors tools on directly (CLAUDE.md §9.9; the toolkit contract's
-    ``authoring_branch``)."""
+    """The authoring branch a check run by hand looks at when given none (the unbound default's
+    ``authoring_branch``, ``toolkit_contract.pipeline_toolkit``); a run passes each toolkit's branch."""
     from auto_research.toolkit_contract import pipeline_toolkit
 
     return pipeline_toolkit().authoring_branch
@@ -243,7 +245,7 @@ def _resolve_coder_model() -> str:
 # ----------------------------------------------------------------------------
 
 
-def _build_structure_context(workdir: Path) -> str:
+def _build_structure_context(workdir: Path, target: ToolkitContract) -> str:
     """Assemble the local-structure context the author is seeded with.
 
     Runtime-safe sources only (CLAUDE.md §4): the layout of the toolkit contract's
@@ -256,12 +258,11 @@ def _build_structure_context(workdir: Path) -> str:
     the author never has to guess the toolkit root: it used to receive relative paths with no
     root stated and burned turns probing wrong roots (``/root/…`` → EACCES → ``find /``). A tool
     reaches stored data through ``record`` arguments, never a store's location, so no store path
-    is listed.
+    is listed. ``target``: the toolkit the session authors into (its name, template package and
+    environments).
     """
-    from auto_research.toolkit_contract import pipeline_toolkit
-
     workdir = Path(workdir)
-    contract = pipeline_toolkit()
+    contract = target
     parts: list[str] = [
         f"# Working directory (your cwd): {workdir}\n"
         f"This absolute path is the {contract.name} checkout you edit; every tool package "
@@ -284,7 +285,7 @@ def _build_structure_context(workdir: Path) -> str:
     data_sets = _data_set_context()
     if data_sets:
         parts.append(data_sets)
-    environments = _environment_context(workdir)
+    environments = _environment_context(workdir, contract)
     if environments:
         parts.append(environments)
     return "\n\n".join(parts)
@@ -309,16 +310,16 @@ def _data_set_context() -> str:
             "shell, where a data test skips with its reason):\n" + lines)
 
 
-def _environment_context(workdir: Path) -> str:
+def _environment_context(workdir: Path, target: ToolkitContract) -> str:
     """The environments a coder can name or layer on (env plan B3c-3): each package's ``env:``, the
     definitions under ``envs/``, the default one (where a package naming none runs), the human
     environments a definition may name as ``base``, the declared externals and the environment
-    names other declared toolkits hold. Names only, from the tree, the toolkit contract and config."""
+    names other declared toolkits hold. Names only, from the tree, the toolkit contract (``target``,
+    the session's toolkit) and config."""
     from auto_research.sandbox.gate import _package_env
-    from auto_research.toolkit_contract import pipeline_toolkit
 
     named = {
-        package: env for package in pipeline_toolkit().packages(workdir) if (env := _package_env(workdir / package))
+        package: env for package in target.packages(workdir) if (env := _package_env(workdir / package))
     }
     definitions = sorted(p.name for p in (workdir / "envs").glob("*") if p.is_dir()) \
         if (workdir / "envs").is_dir() else []
@@ -328,9 +329,9 @@ def _environment_context(workdir: Path) -> str:
 
         humans = sorted(human_environments())
         externals = sorted(declared_externals())
-        default = pipeline_toolkit().default_env
+        default = target.default_env
         # Names another declared toolkit holds: `ar-<name>` is one prefix for every toolkit.
-        taken = sorted({name for c in toolkits() if c.name != pipeline_toolkit().name for name in environment_names(c)})
+        taken = sorted({name for c in toolkits() if c.name != target.name for name in environment_names(c)})
     except Exception:  # noqa: BLE001 — names for the seed only; a config gap leaves them out
         humans, externals, default, taken = [], [], None, []
     lines = [f"- package {pkg}: env `{env}`" for pkg, env in named.items()]
@@ -683,6 +684,7 @@ def _stage_judged(worktree: Path, manifest: dict[str, str]) -> None:
 
 def approve_edit(
     worktree: Path, *, message: str, manifest: dict[str, str] | None = None, base: str = "",
+    target: ToolkitContract | None = None,
 ) -> str:
     """Land one atomic commit per tool on the worktree's branch (CLAUDE.md §9.9, step 6).
 
@@ -696,8 +698,13 @@ def approve_edit(
     Pure git mechanics: it does **not** re-assert gate-/review-pass — the commit pipeline in
     ``propose_and_pr`` only reaches here on gate-pass ∧ review-pass (§9.9: commit ⇔ gate-pass
     ∧ co-lead review-pass). The runtime never merges and never touches master.
+
+    ``target``: the toolkit the worktree is a tree of, whose packages count (the authoring session's,
+    bound into its default commit; ``None`` only run by hand, ``gate._target``).
     """
-    from auto_research.sandbox.gate import changeset_manifest, collect_deleted, collect_targets
+    from auto_research.sandbox.gate import _target, changeset_manifest, collect_deleted, collect_targets
+
+    target = _target(target)
 
     worktree = Path(worktree)
     _git_in(worktree, "reset", "-q")  # the index holds only what is staged below
@@ -705,15 +712,15 @@ def approve_edit(
         # [G3]: exactly what the gate judged, unchanged since — or no commit at all.
         if base and _git_in(worktree, "rev-parse", "HEAD").strip() != base:
             raise RuntimeError("HEAD moved after the CI pipeline judged the changeset; submit again")
-        current = changeset_manifest(worktree)
+        current = changeset_manifest(worktree, target)
         changed = sorted(k for k in set(manifest) | set(current) if manifest.get(k) != current.get(k))
         if changed:
             raise RuntimeError(f"the changeset changed after the CI pipeline judged it: {changed[:10]}")
         _stage_judged(worktree, manifest)
     else:
-        rels = sorted(str(p.relative_to(worktree)) for p in collect_targets(worktree))
+        rels = sorted(str(p.relative_to(worktree)) for p in collect_targets(worktree, target))
         # Deletions the gate saw are part of the change: `git add -- <path>` records a removal.
-        rels += collect_deleted(worktree)
+        rels += collect_deleted(worktree, target)
         if rels:
             _git_in(worktree, "--literal-pathspecs", "add", "--", *rels)
     # No repository hooks: a hook could change the index after the judged bytes were staged.
@@ -1044,18 +1051,21 @@ class BranchHealResult(NamedTuple):
     note: str | None = None  # e.g. a healed tree whose patch could not be saved (C2d)
 
 
-def committed_environments(toolkit_root: Path, manifest: dict[str, str]) -> list[str]:
+def committed_environments(toolkit_root: Path, manifest: dict[str, str],
+                           target: ToolkitContract | None = None) -> list[str]:
     """The environment ids a commit concerns (env plan B3c-4): every definition it changed (and did
-    not delete) and the environment every package it changed names in ``tool_config.yaml``."""
+    not delete) and the environment every package of ``target`` (the session's toolkit; ``None`` only
+    run by hand, ``gate._target``) it changed names in ``tool_config.yaml``."""
     from auto_research.sandbox.env_build import _NAME
-    from auto_research.sandbox.gate import _ENV_DEF_RE, _in_package, _package_env
+    from auto_research.sandbox.gate import _ENV_DEF_RE, _in_package, _package_env, _target
 
+    target = _target(target)
     toolkit_root = Path(toolkit_root)
     ids: set[str] = set()
     for path in manifest:
         if match := _ENV_DEF_RE.match(path):
             ids.add(match.group(1))
-        elif _in_package(path):
+        elif _in_package(path, target):
             env = _package_env(toolkit_root / path.split("/", 1)[0])
             if env and _NAME.fullmatch(env):
                 ids.add(env)
@@ -1410,7 +1420,7 @@ def _author_private_at(worktree_base: Path | None, toolkit_root: Path) -> Path |
 
 def _author_env(
     toolkit_root: Path, private_at: Path | None = None, active_bin: Path | None = None, *,
-    home: Path | None = None,
+    home: Path | None = None, target: ToolkitContract,
 ) -> dict[str, str] | None:
     """The environment the SDK author's ``Bash`` runs in — **the toolkit's default environment, as
     the analyst shell and the gate start it** (CLAUDE.md §9.4): its activation's variables (sourced
@@ -1443,9 +1453,8 @@ def _author_env(
     try:
         from auto_research.env import analysis_environment
         from auto_research.sandbox.runner import analysis_activation_env
-        from auto_research.toolkit_contract import pipeline_toolkit
 
-        target = pipeline_toolkit()  # the coding pipeline's toolkit: its default environment
+        # ``target``: the session's toolkit, whose default environment the author's shell runs in.
         environment = analysis_environment(cfg, target)
         env = analysis_activation_env(cfg, home=str(home) if home is not None else None, contract=target)
     except Exception:  # noqa: BLE001 — the parent's PATH rather than fail the whole options build
@@ -1642,8 +1651,12 @@ class AuthoringSession:
         coder_model: str = "",
         restored_submission: dict | None = None,
         env_tools: Any | None = None,
+        target: ToolkitContract,
     ) -> None:
         self.tool_spec = tool_spec
+        #: The toolkit this session authors into (kind B's target: its holder's grant,
+        #: ``coding_pipeline: <toolkit>``): every gate, CI test run, review and commit judges it.
+        self.target = target
         self.spec_reads: list[dict[str, str]] = []
         self._env_tools = env_tools  # the attempt's candidate environments (B3c-3), cleared at close
         # The coder's run_ci: one run at a time, each with a stop (its runner), and the count of runs
@@ -2197,7 +2210,8 @@ class AuthoringSession:
                 with self._ci_idle:
                     self._ci_running += 1
                 try:
-                    return asyncio.run(gate.run_tests_job(self.worktree, spec, runner=runner))
+                    return asyncio.run(gate.run_tests_job(self.worktree, spec, runner=runner,
+                                                          target=self.target))
                 finally:
                     with self._ci_idle:
                         self._ci_running -= 1
@@ -2261,7 +2275,7 @@ class AuthoringSession:
         # git walks the tree (a rebuttal review had run on an unswept tree, B3c-1 review 23).
         await asyncio.to_thread(_restore_owner_access, self.worktree)
         try:
-            self._reviewed_manifest = changeset_manifest(self.worktree)
+            self._reviewed_manifest = changeset_manifest(self.worktree, self.target)
         except (subprocess.CalledProcessError, FileNotFoundError, NotADirectoryError, subprocess.TimeoutExpired):
             if (self.worktree / ".git").exists():  # a real repository: never a silent off-switch
                 self._reviewed_manifest = {"<unreadable at review>": ""}
@@ -2364,7 +2378,7 @@ class AuthoringSession:
         runner = StoppableRunner()
         dropped: list[str] = []
         try:
-            env_ids = committed_environments(self.worktree, manifest)
+            env_ids = committed_environments(self.worktree, manifest, self.target)
             deleted = deleted_environments(self.worktree, manifest)
             if deleted:
                 from auto_research.env import agent_conda_dir
@@ -2535,6 +2549,7 @@ def _build_backend(
     sdk_client_factory: Callable[[Any], Any],
     env_tools: Any | None = None,
     ci_run: Callable[[], Awaitable[str]] | None = None,
+    target: ToolkitContract,
 ) -> Any:
     """Build the author harness ``member`` names (§6, ``coder.harness``).
 
@@ -2569,7 +2584,7 @@ def _build_backend(
             # author's shell == analyst/gate execution env, read for its own jail home; its private
             # folders are set by the backend, which knows that home (F23)
             env=_author_env(toolkit_root, active_bin=active_bin,
-                            home=coder_home(jail_label(worktree)).resolve()),
+                            home=coder_home(jail_label(worktree)).resolve(), target=target),
             jail_readonly=cand_ro,
             monitor=monitor,
         )
@@ -2587,7 +2602,7 @@ def _build_backend(
         # author's Bash == analyst/gate code-execution env, read for its own jail home; its private
         # folders in its artifacts dir
         env=_author_env(toolkit_root, _author_private_at(worktree_base, toolkit_root), active_bin,
-                        home=coder_home(jail_label(worktree_base)).resolve()),
+                        home=coder_home(jail_label(worktree_base)).resolve(), target=target),
         worktree_base=worktree_base,    # where the jail launcher is written
         jail_readonly=cand_ro,
     )
@@ -2597,6 +2612,7 @@ def _build_backend(
 def build_authoring_session(
     tool_spec: ToolSpec,
     *,
+    target: ToolkitContract | None = None,
     lead: Any,
     toolkit_root: Path,
     worktree_base: Path,
@@ -2630,7 +2646,18 @@ def build_authoring_session(
     ``allow_correlated_review`` is a **measurement** switch, off in production: it permits a co-lead
     sharing the author's provider, which the trust boundary otherwise refuses (§9.3). Set it only to
     measure what decorrelation is worth; the launch preflight still guards the configured roles.
+
+    ``target`` is the toolkit the session authors into (kind B's target, the holder's grant
+    ``coding_pipeline: <toolkit>``; a run passes it, ``agents.roles._ChainDriver``). The session
+    carries it (:attr:`AuthoringSession.target`) and hands it to everything that judges the change:
+    the default gate, the coder's CI runs, the default review's diff, the default commit and the
+    structure context and author environment built here. ``None`` only for a session built by hand
+    (a test, a benchmark): the unbound default, ``toolkit_contract.pipeline_toolkit``. ``toolkit_root``
+    is the checkout the coder edits (``target.root`` in a run; a clone in a test).
     """
+    from auto_research.toolkit_contract import pipeline_toolkit
+
+    target = target if target is not None else pipeline_toolkit()
     toolkit_root = Path(toolkit_root)
     worktree_base = Path(worktree_base)
     # Every row this session records — the coder's, the CI pipeline's, the co-lead's — carries the
@@ -2647,7 +2674,7 @@ def build_authoring_session(
     if run_gate is None:
         from auto_research.sandbox.gate import run_gate as _real_gate
 
-        run_gate = _real_gate
+        run_gate = partial(_real_gate, target=target)
     if run_review is None:
         from auto_research.sandbox.review import make_review_hook
 
@@ -2658,14 +2685,14 @@ def build_authoring_session(
         # work was invisible.
         run_review = make_review_hook(
             colead=colead, author_provider=coder.provider, monitor=monitor,
-            allow_correlated=allow_correlated_review,
+            allow_correlated=allow_correlated_review, target=target,
         )
     max_turns = max_turns if max_turns is not None else _cap("tool_author_max_turns", 50)
     submit_cap = submit_cap if submit_cap is not None else _cap("tool_author_submit_cap", 5)
     debate_cap = debate_cap if debate_cap is not None else _cap("tool_author_debate_cap", 3)
     worktree_factory = worktree_factory or _create_worktree
     sdk_client_factory = sdk_client_factory or _default_sdk_client_factory
-    approve_edit = approve_edit or _DEFAULT_APPROVE_EDIT
+    approve_edit = approve_edit or partial(_DEFAULT_APPROVE_EDIT, target=target)
 
     # Direct-branch mode (runtime authoring, §9.9): the author works in ``toolkit_root`` on the
     # ambient ``ai`` branch instead of an isolated worktree. The runtime is passive about
@@ -2707,7 +2734,7 @@ def build_authoring_session(
         worktree = worktree_factory(toolkit_root, worktree_base, branch)
         restored_submission = None
 
-    structure_context = _build_structure_context(worktree)
+    structure_context = _build_structure_context(worktree, target)
     system_prompt = load_prompt("coder")
     # The handler is built before the session it parks questions on, so it reaches it late. A
     # one-slot holder rather than a forward reference: the backend captures the handler at
@@ -2745,6 +2772,7 @@ def build_authoring_session(
         max_turns=max_turns,
         monitor=monitor,
         sdk_client_factory=sdk_client_factory,
+        target=target,
     )
     session = AuthoringSession(
         tool_spec=tool_spec, backend=backend, worktree=worktree, branch=branch, base_ref=base_ref,
@@ -2752,6 +2780,7 @@ def build_authoring_session(
         approve_edit=approve_edit, direct_branch=direct_branch, toolkit_root=toolkit_root,
         worktree_base=worktree_base, submit_cap=submit_cap, debate_cap=debate_cap, monitor=monitor,
         coder_model=coder_model, restored_submission=restored_submission, env_tools=env_tools,
+        target=target,
     )
     session_slot[0] = session
     session.link_tags = link_tags
@@ -2778,6 +2807,7 @@ class LinkTagged:
 async def propose_and_pr(
     tool_spec: ToolSpec,
     *,
+    target: ToolkitContract | None = None,
     lead: Any,
     toolkit_root: Path,
     worktree_base: Path,
@@ -2812,7 +2842,8 @@ async def propose_and_pr(
 
     ``coder`` is the author member (``None`` = the configured one, every production caller) and
     ``allow_correlated_review`` is the measurement-only switch that permits a same-provider
-    co-lead; both are documented on :func:`build_authoring_session`.
+    co-lead; both are documented on :func:`build_authoring_session`, as is ``target`` (the toolkit
+    authored into).
 
     ``colead`` is the GPT co-lead reviewer (an ``AnalystColeadAgent``); when ``None`` the
     default ``run_review`` builds one from config, routed to a member whose provider differs
@@ -2823,7 +2854,7 @@ async def propose_and_pr(
     gate_rework_cap = gate_rework_cap if gate_rework_cap is not None else _cap("tool_author_gate_rework_cap", 3)
     review_rework_cap = review_rework_cap if review_rework_cap is not None else _cap("tool_author_review_rework_cap", 2)
     session = build_authoring_session(
-        tool_spec, lead=lead, toolkit_root=toolkit_root, worktree_base=worktree_base,
+        tool_spec, target=target, lead=lead, toolkit_root=toolkit_root, worktree_base=worktree_base,
         colead=colead, human_handler=human_handler, coder=coder,
         allow_correlated_review=allow_correlated_review, run_gate=run_gate,
         run_review=run_review, max_turns=max_turns, direct_branch=direct_branch,

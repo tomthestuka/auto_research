@@ -350,14 +350,12 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   match it, nor be `*`, contain `**` or `/`; package and toolkit names are ASCII identifiers.
   `harness_names() -> frozenset[str]` — the names a toolkit may not take.
   `check_toolkit_contract()` — the launch check (registered as `toolkit_contract`).
-- The coding pipeline's target (kind B, ruling 2026-11-22; L1g-b): `bind_pipeline(name | None, *,
-  shared=False)` (after `check_pipeline(name, *, shared=False)`, which raises without binding) — the run binds the toolkit its lead seat's grant names (`coding_pipeline`,
-  `graph.runtime.wire_seat_files`; None: no seat holds one; `shared`: another run of the process holds
-  the contract, so a different target is refused); `unbind_pipeline()` (the last run's release, and `reset()`);
-  `pipeline_toolkit() -> ToolkitContract` — what every pipeline-side reader takes (`sandbox.gate`,
-  `sandbox.merge_flow`, `store.ci`, `store.__main__ produce`): the bound target through
-  `toolkit_named`; unbound (outside a run), the contract's one toolkit; raises `ValueError` when the
-  run's seats hold no grant, or nothing is bound and several toolkits are declared.
+- The coding pipeline's target (kind B, ruling 2026-11-22) travels with its authoring session, never
+  through a process-wide binding (row K1): `merge_flow.build_authoring_session(target=…)`, the holder's
+  grant (`coding_pipeline: <toolkit>`) as a `ToolkitContract`, handed by the session to its gate, CI
+  test runs, review and commit. `pipeline_toolkit() -> ToolkitContract` — only the unbound default of a
+  pipeline function run by hand (a gate, a CI test run, a session built by a test or a benchmark): the
+  contract's toolkit when it declares exactly one; raises `ValueError` when several are declared.
   `committed_tools(contract) -> frozenset[str]` — the tools the toolkit's authoring branch holds at its
   tip (each manifest key, `<package>.<tool>` and `<tool>`), read from git as data, so a running coding
   session's uncommitted work is not counted (row RC0: a tool brief's `depends_on {"tool"}` names one).
@@ -437,3 +435,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   `toolkit_grants` and before the store servers: a store a unit holds keys to (`reach.stores`) must be in
   `stores:` of each toolkit the unit names (`storelib/tool_config.yaml`, read as data; a toolkit naming none with
   no store tool passes). The fixture toolkit now carries `storelib/tool_config.yaml`.
+- 2026-11-28 — Phase 3 step 6 row K1: `_PIPELINE`, `check_pipeline`, `bind_pipeline` and `unbind_pipeline` deleted (the one-target-per-process global); `pipeline_toolkit()` kept only as the unbound default of a pipeline function run by hand (one declared toolkit; several: `ValueError` naming them); `reset()` no longer touches a target.

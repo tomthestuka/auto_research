@@ -213,17 +213,10 @@ def test_the_pipeline_target_is_the_seats_grant_and_the_analysis_pass_authors_th
     seats = _wire("r5", units, RunMonitor(chatter=1, jsonl_path=tmp_path / "m.jsonl", run_id="r5"))
     target = toolkit_contract.toolkit_named(units["analyst_lead"].definition.coding_pipeline)
     assert pipeline_target({n: s.definition for n, s in seats.items()}, frozenset({"analyst_lead"})) == target.name
-    assert toolkit_contract.pipeline_toolkit() == target
     consensus = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=target.name)
     assert (consensus.toolkit_root, consensus.direct_branch) == (target.root, target.authoring_branch)
     off = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=None)
     assert (off.toolkit_root, off.direct_branch) == (None, None)
-
-    # No seat holding a grant: the pipeline has no target, and asking for one says so.
-    _wire("r6", _units(workers=1), RunMonitor(chatter=1, jsonl_path=tmp_path / "m6.jsonl", run_id="r6"),
-          edits={"analyst_lead": {"coding_pipeline": None}})
-    with pytest.raises(ValueError, match="no seat of this run holds a coding pipeline"):
-        toolkit_contract.pipeline_toolkit()
 
 
 def test_only_the_leads_seat_holds_the_pipeline_and_the_lead_authors_only_with_its_grant(tmp_path):
@@ -294,18 +287,18 @@ def test_a_seat_whose_model_role_runs_on_an_sdk_is_refused_the_pipeline(tmp_path
                   edits={"analyst_lead": {"model": "analyst_worker"}})
 
 
-def test_a_second_run_of_the_process_with_another_target_is_refused(tmp_path):
-    """Review P5: while another run holds the contract, its pipeline target stays."""
-    from auto_research import toolkit_contract
+def test_two_runs_of_the_process_hold_their_own_pipeline_targets(tmp_path):
+    """Row K1: a pipeline's target travels with its sessions, never through a process-wide binding,
+    so a second run of the process holding the contract may grant another target (here: none)."""
     from auto_research.graph import runtime
 
     runtime._CONTRACT_RUNS.update({"r15a", "r15b"})
     try:
-        _wire("r15a", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15a"))
-        with pytest.raises(SeatError, match="a run of this process authors into research_toolkit"):
-            _wire("r15b", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15b"),
-                  edits={"analyst_lead": {"coding_pipeline": None}})
-        assert toolkit_contract.pipeline_toolkit().name == "research_toolkit"
+        first = _wire("r15a", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15a"))
+        second = _wire("r15b", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r15b"),
+                       edits={"analyst_lead": {"coding_pipeline": None}})
+        assert first["analyst_lead"].definition.coding_pipeline == "research_toolkit"
+        assert second["analyst_lead"].definition.coding_pipeline is None
     finally:
         runtime._CONTRACT_RUNS.difference_update({"r15a", "r15b"})
 
@@ -365,24 +358,6 @@ def test_a_pipeline_target_no_executing_seat_runs_is_refused(tmp_path, two_toolk
               _units(2))  # a worker on it: accepted
     no_workers = {n: u for n, u in _units(1).items() if not n.startswith("analyst_worker")}
     _topology("q2", {"analyst_lead": {"coding_pipeline": BETA}}, no_workers)  # no worker can ask: accepted
-
-
-def test_a_second_runs_other_target_is_refused_before_any_seat_file(tmp_path):
-    """Re-review Q4: the concurrent-target refusal comes at the topology check and before seeding."""
-    from auto_research.graph import runtime
-    from auto_research.units.seats import record_path
-
-    runtime._CONTRACT_RUNS.update({"q4a", "q4b"})
-    try:
-        _wire("q4a", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="q4a"))
-        edits = {"analyst_lead": {"coding_pipeline": None}}
-        with pytest.raises(SeatError, match="a run of this process authors into research_toolkit"):
-            _topology("q4b", edits, _units(1))
-        with pytest.raises(SeatError, match="a run of this process authors into research_toolkit"):
-            _wire("q4b", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="q4b"), edits=edits)
-        assert not list(seats_dir("q4b").glob("*.yaml")) and not record_path("q4b").exists()
-    finally:
-        runtime._CONTRACT_RUNS.difference_update({"q4a", "q4b"})
 
 
 class _OnToolkit:

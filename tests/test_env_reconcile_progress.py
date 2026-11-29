@@ -127,6 +127,8 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     session holding only what it reads; conda is faked and slow."""
     from types import SimpleNamespace
 
+    from auto_research.toolkit_contract import pipeline_toolkit
+
     from tests.test_env_build import _fake_conda
 
     from auto_research.sandbox import env_build
@@ -144,7 +146,7 @@ def test_the_commit_time_build_records_its_start_and_a_heartbeat(tmp_path, monke
     monkeypatch.setattr("auto_research.sandbox.merge_flow.BUILD_HEARTBEAT_S", 0.05)
     mon = _Ledger()
     session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _monitor=mon,
-                              last_commit_sha="c0ffee")
+                              last_commit_sha="c0ffee", target=pipeline_toolkit())
 
     note = asyncio.run(AuthoringSession._build_environments(session, {"envs/built/env.yaml": "added"}))
 

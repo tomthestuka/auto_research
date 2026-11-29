@@ -530,7 +530,8 @@ another kind). A class is a result report kind
   `store_records` view; a unit with none reads nothing; a store that does not answer once its admin
   client's retries are spent raises `StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
   ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
-  the pipeline's target toolkit, `toolkit_contract.committed_tools`).
+  the unit's pipeline target, `turn.pipeline_target`, its seat's grant or, before a submission, the
+  session's; `toolkit_contract.committed_tools`; a tool named with no target raises).
 - `evidence` — `citations_evidence` (the producer rule, the citable scope, flags, paper locators, a
   quote from a text the tool declares and never its log; a number typed outside a citation is text,
   value boxes 2026-11-28); `citations_lineage` (value boxes row 6, required of every result class and
@@ -1350,3 +1351,4 @@ Rulings in force (detail in the body where it states current behaviour):
   computed only from chosen inputs stand (a choice, `boxes.lineage`); a chain holding a file or an
   unknown call is refused as before; a shown table's or figure's box is `report.render.receipt_box`'s
   (one decision for the page and the job).
+- 2026-11-28 — Phase 3 step 6 row K1: `react.depends_on_tools` checks a link's `depends_on` tools against `turn.pipeline_target` (none: nothing to check) in place of the process-wide target; the lead's cycle sets it from its seat's grant (`roles._pipeline_target`), and `_ChainDriver._build_session` passes the same toolkit as `build_authoring_session(target=…)`. The pre-submission brief check (`_brief_unready`) passes the session's target; a turn naming `depends_on` tools with no target raises (a wiring fault, never passed as checked); `drive_authoring` passes its grant too (review K1 F1–F3).

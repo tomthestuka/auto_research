@@ -99,16 +99,19 @@ class StoreTools(NamedTuple):
     entries: dict[str, tuple[str, str]]
 
 
-def store_tools(root: Path) -> StoreTools:
-    """The store tools of the toolkit tree at ``root``: a tool whose manifest entry declares
+def store_tools(root: Path, target: Any = None) -> StoreTools:
+    """The store tools of the toolkit tree at ``root``, a tree of the toolkit ``target`` (a
+    ``ToolkitContract``: the CI pipeline's, its authoring session's; ``None`` only run by hand, the
+    unbound default ``toolkit_contract.pipeline_toolkit``): a tool whose manifest entry declares
     ``writes`` or ``reads``, or an argument of kind ``record``. Manifests are read as data
     (``registry.manifest_literal``)."""
     from auto_research.provenance.inputs import declared_kinds
     from auto_research.sandbox.registry import manifest_literal
     from auto_research.toolkit_contract import pipeline_toolkit
 
+    target = target if target is not None else pipeline_toolkit()
     packages, writes, entries = set(), {}, {}
-    for package in pipeline_toolkit().packages(root):
+    for package in target.packages(root):
         path = Path(root) / package / "skills" / "__init__.py"
         try:
             manifest = manifest_literal(path.read_text(encoding="utf-8")) if path.is_file() else None

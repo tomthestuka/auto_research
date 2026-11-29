@@ -340,6 +340,7 @@ def test_a_kept_build_put_back_at_commit_is_one_restore_and_the_lead_is_told(tmp
     """Review finding: the commit-time path logs one `env.restored` and the note says restored."""
     from types import SimpleNamespace
 
+    from auto_research.toolkit_contract import pipeline_toolkit
     from tests.test_env_reconcile_progress import _Ledger
     from tests.test_env_tools import _reconcile_setup
 
@@ -360,7 +361,8 @@ def test_a_kept_build_put_back_at_commit_is_one_restore_and_the_lead_is_told(tmp
 
     monkeypatch.setattr(env_build, "StoppableRunner", _Conda)
     mon = _Ledger()
-    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _monitor=mon, last_commit_sha="c0ffee")
+    session = SimpleNamespace(_direct_branch="ai", worktree=toolkit, _monitor=mon, last_commit_sha="c0ffee",
+                              target=pipeline_toolkit())
     note = asyncio.run(AuthoringSession._build_environments(session, {"envs/built/env.lock": "modified"}))
     assert [e["event"] for e in mon.events] == ["env.restored"]
     assert mon.events[0]["summary"].startswith("restored kept build ar-built.prev-")

@@ -43,6 +43,7 @@ from dotenv import load_dotenv
 from auto_research.models.types import RoleModelConfig
 from auto_research.sandbox.coder.harness import HARNESS_ENDPOINTS
 from auto_research.schemas import CheckResult, GateReport, ToolReviewVerdict
+from auto_research.toolkit_contract import pipeline_toolkit
 from tests.dev_logs import dev_log_path
 
 
@@ -322,7 +323,7 @@ async def _run_leg(leg: Leg, root: Path, monitor: _Monitor, escalations: Escalat
     try:
         # 1 — the seed: the real brief-shaped opening turn, built by the real code path.
         spec = _matrix_spec()
-        seed = _initial_message(spec, _build_structure_context(root))
+        seed = _initial_message(spec, _build_structure_context(root, pipeline_toolkit()))
         text = await backend.drive(seed)
         results["seed"] = {"chars": len(text), "events": len(monitor.events)}
         # A vendor that refuses the account outright (no entitlement, revoked key) is an
@@ -505,7 +506,7 @@ def _make_backend(leg: Leg, root: Path, monitor: _Monitor, ask_lead, ask_human):
             worktree=root,
             system_prompt=_coder_prompt(),
             escalation=EscalationServer(ask_lead, ask_human),
-            env=_author_env(root, home=coder_home(jail_label(root)).resolve()),
+            env=_author_env(root, home=coder_home(jail_label(root)).resolve(), target=pipeline_toolkit()),
             monitor=monitor,
         )
 
@@ -518,7 +519,8 @@ def _make_backend(leg: Leg, root: Path, monitor: _Monitor, ask_lead, ask_human):
         system_prompt=_coder_prompt(),
         escalation_server=_make_escalation_server(ask_lead, ask_human),
         max_turns=12,
-        env=_author_env(root, _author_private_at(base, root), home=coder_home(claude_label(base)).resolve()),
+        env=_author_env(root, _author_private_at(base, root), home=coder_home(claude_label(base)).resolve(),
+                        target=pipeline_toolkit()),
         worktree_base=base,
     )
     return ClaudeSdkBackend(

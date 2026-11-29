@@ -486,14 +486,14 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
   recorded (`unit.seat.refused`, level 1) and raised (`SeatError`). `_seat_classes(...)` (each unit seat
   as its role class; the default workers counted as `default_workers` builds them) and `_templates`
   (each seat's role template; the holders: lead-class seats) serve it and `wire_seat_files`; both
-  check the target against another run's (`_check_target`) before anything is written.
+  refuse holders naming two toolkits (`units.seats.pipeline_target`) before anything is written.
 - `async wire_seat_files(run_id, units, *, edits=None, resume=False, monitor=None) -> {instance: Seat}`
   — each unit seat of `units` runs from its own file (`units.seats`): seeded from its role's template
   with its `edits` (checked by `seat_definitions`), or on a `resume` whose files exist read back against
   the run's seat record (edits refused in every branch; a resume whose launch wrote no files seeds them
-  from the templates); each hash mirrored on the ledger (`unit.seat`); the lead seat's grant bound as
-  the pipeline target (`bind_pipeline(shared=)`: another target while another run of the process holds
-  the contract is refused); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
+  from the templates); each hash mirrored on the ledger (`unit.seat`); the seats holding a grant
+  checked to name one toolkit (`units.seats.pipeline_target`; the lead seat's grant is the target its
+  authoring sessions take, `agents.roles._ChainDriver`, row K1); each seat set on its unit (`units.wiring.run_on_seat`: `seat`, `definition`, and a model
   role or prompt the file changes against what the unit ran on: that role's first member, §6, and that
   prompt). `_resumed_pipeline(run_id)` — the target a resume heals: the lead seat file's grant, read
   against the record; the lead template's for a run without seat files.
@@ -513,8 +513,7 @@ passes spent (`author_credits_spent`), and on a resumed run the node it was ente
 - `bind_run_contract(orch, run_id)` / `release_run_contract(run_id)` — binds the process to `orch`'s
   toolkit contract (`toolkit_contract.bind`) and holds it for the run; `run_research` binds with the
   configuration it read once, before its preflight, and releases when it ends however it ends, so
-  every reader (`toolkit()`) sees the contract the run was launched with; the last run to release it
-  unbinds the coding pipeline's target (`toolkit_contract.unbind_pipeline`). While a run of the process
+  every reader (`toolkit()`) sees the contract the run was launched with. While a run of the process
   holds it, a run whose configuration declares another contract (or an invalid block) is refused; a
   run with the same contract shares it; once none holds it, a later run binds its own configuration's
   whole contract. With none holding it, an invalid block binds nothing; the preflight's contract
@@ -613,3 +612,4 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-24 — Row RC2 review 4: a resume whose recorded `report_jobs` this runtime cannot bind
   (`agents.report_jobs.resolve_classes`; a run launched before the `job` and `answer` classes) is refused
   beside `launch_mismatch`, before anything is written (`run.resume.refused`, `ResumeRefused`).
+- 2026-11-28 — Phase 3 step 6 row K1: `wire_seat_files` and `check_seat_topology` bind no pipeline target (`_check_target` deleted); they still refuse holders naming two toolkits (`units.seats.pipeline_target`); `release_run_contract` only lets go of the contract. Two runs of one process may hold different targets.

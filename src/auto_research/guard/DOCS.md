@@ -464,6 +464,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
 - `Job(name, stage, check)` — frozen; `check(turn, report) -> list[str]`; `name` one of `JOB_NAMES`.
 - `Problem(report, job, text)` — a `NamedTuple`: the report (`result` or a brief's id), the job, the text.
 - `UnitTurn(report, cycle=None, lookup=None, budgets=None, render=None, viewable=None, records=None,
+  pipeline_target=None (the `ToolkitContract` the unit's coding pipeline authors into, row K1),
   memo={})` — frozen; what a turn's jobs read (re-exported by `units.unit`).
 - `arun(reports, stage, turn) -> list[Problem]` — as `run`, every job run, an `async` check (one doing
   I/O, off the event loop) awaited; what a unit's `turn_end` runs.
@@ -813,3 +814,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   `receipt_call(returns=flat_returns(entry.returns), defaulted=…)` (no roles for an MCP tool), so every
   receipt records the roles and the arguments a declared default filled, and the result's header gains
   the roles line; `call_context`'s `defaults` include settings' declared defaults.
+- 2026-11-28 — Phase 3 step 6 row K1: `UnitTurn.pipeline_target`: the toolkit the unit's coding pipeline authors into, read by a tool brief's `depends_on_tools` job (was the process-wide target).

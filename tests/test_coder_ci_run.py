@@ -105,7 +105,7 @@ def _fake_tests_job(monkeypatch, outcome) -> dict:
     gives the n-th run's result (it may await). Returns its calls and how many runs are under way."""
     state: dict = {"calls": [], "active": 0}
 
-    async def run_tests_job(worktree, spec, *, runner=None):
+    async def run_tests_job(worktree, spec, *, runner=None, target=None):
         state["calls"].append((worktree, spec))
         state["active"] += 1
         try:

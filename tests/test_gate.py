@@ -21,6 +21,7 @@ from auto_research.sandbox.gate import (
 )
 from auto_research.schemas import CheckResult, ToolSpec, ValidationDataset
 from tests.fixtures.toolkit import PYTEST_INI
+from auto_research.toolkit_contract import pipeline_toolkit
 
 
 # ── pure scanner: false-positive landmines that MUST stay clean ─────────────────
@@ -2090,4 +2091,4 @@ def test_the_earlier_tests_hold_the_toolkits_root_level_checks(tmp_path):
                    "__pycache__/tests", "envs/demo"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "demo_utils" / "skills" / "__init__.py").write_text("TOOL_MANIFEST = {}\n")
-    assert gate._earlier_tests(tmp_path) == ["demo_utils/tests", "storelib/tests", "tests"]
+    assert gate._earlier_tests(tmp_path, pipeline_toolkit()) == ["demo_utils/tests", "storelib/tests", "tests"]

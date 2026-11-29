@@ -101,19 +101,20 @@ def _truncate(text: str) -> str:
     return text[:_DIFF_FILE_CAP] + f"\n… [truncated — {len(text):,} chars total; use read_file]"
 
 
-def build_diff_bundle(worktree: Path) -> str:
+def build_diff_bundle(worktree: Path, target: Any = None) -> str:
     """Render the new/changed ``*_utils`` files and environment definitions as one review artifact.
 
     Reuses ``gate.collect_targets`` for the file set (every changed file under a ``*_utils``
     package — ``.py`` and other text such as shell scripts): a new (untracked) file is shown
     in full; a modified file is shown as its unified ``git diff``. Mirrors the gate's view, so
-    the co-lead judges exactly the lines the gate scanned.
+    the co-lead judges exactly the lines the gate scanned. ``target``: the toolkit the change is to
+    (a ``ToolkitContract``, the session's; ``None`` only run by hand, ``gate._target``).
     """
     from auto_research.sandbox.gate import collect_deleted
 
     worktree = Path(worktree)
-    targets = collect_targets(worktree)
-    deleted = collect_deleted(worktree)
+    targets = collect_targets(worktree, target)
+    deleted = collect_deleted(worktree, target)
     if not targets and not deleted:
         return "(no toolkit changes detected in the worktree)"
 
@@ -153,6 +154,7 @@ def make_review_hook(
     web_source: Any | None = None,
     monitor: Any | None = None,
     allow_correlated: bool = False,
+    target: Any = None,
 ) -> ReviewHook:
     """Build the default ``run_review`` hook for ``merge_flow.propose_and_pr`` (§9.3 step 4).
 
@@ -170,6 +172,10 @@ def make_review_hook(
     roles are decorrelated, so enabling it cannot change how a research run behaves. A correlated
     review records a ``review.correlated`` event rather than passing silently, because a verdict
     reached under it does not carry the guarantee the same verdict carries in production.
+
+    ``target`` is the toolkit the reviewed change is to (a ``ToolkitContract``, the authoring
+    session's), whose packages the co-lead's diff bundle shows; ``None`` only for a hook built by
+    hand (``gate._target``).
     """
 
     async def run_review(
@@ -239,7 +245,7 @@ def make_review_hook(
         except Exception as exc:
             raise ReviewSetupError(f"building the co-lead's tools failed: {type(exc).__name__}: {exc}") from exc
         try:
-            diff = build_diff_bundle(Path(worktree))
+            diff = build_diff_bundle(Path(worktree), target)
             return await agent.review_tool(
                 tool_spec, diff=diff, gate=gate, tools=tools,
                 prior_review=prior_review, lead_rebuttal=lead_rebuttal, dependencies=dependencies,

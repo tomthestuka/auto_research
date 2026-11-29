@@ -19,6 +19,7 @@ import yaml
 from auto_research.config_paths import CONFIG_DIR_ENV
 from auto_research.models.types import RoleModelConfig
 from auto_research.store import config as store_config
+from auto_research.toolkit_contract import ToolkitContract
 
 SECRETS = {"T5_S3_KEY": "admin-key-id", "T5_S3_SECRET": "admin-secret-value", "T5_PG_PASSWORD": "pg-admin-pass"}
 
@@ -280,7 +281,11 @@ def test_an_author_the_flow_builds_keeps_its_own_variables_and_nothing_foreign(
     backend = _build_backend(
         member=member, worktree=tree, toolkit_root=tree, worktree_base=tmp_path / "authoring", system_prompt="p",
         ask_lead=ask, ask_human=ask, max_turns=1, monitor=None,
-        sdk_client_factory=lambda options: captured.setdefault("options", options), env_tools=env_tools)
+        sdk_client_factory=lambda options: captured.setdefault("options", options), env_tools=env_tools,
+        # This configuration declares no toolkit: the session's target, stated (its default
+        # environment does not resolve, so the author keeps the activation-less environment).
+        target=ToolkitContract(name="research_toolkit", root=tree, template_package="demo_utils",
+                               authoring_branch="ai", default_env="demo"))
     if harness == "claude-agent-sdk":
         child = _spawn_claude(captured["options"], fake_bwrap)
         overlay = dict(captured["options"].env)

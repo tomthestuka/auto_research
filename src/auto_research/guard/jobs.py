@@ -59,9 +59,10 @@ class UnitTurn:
     ``cycle`` the lead's; ``lookup``, ``budgets`` and ``render`` the reviewer's; ``viewable`` what a
     brief may name beyond the unit's scope (a receipt that reached it by message); ``records`` the
     unit's view of the store's records (``store.records.StoreRecords``; ``None`` with no store keys);
-    ``report_class`` the result report's class when it is not the unit's kind (a job's answer).
-    ``memo`` holds what one run of the pipeline computes once for several jobs (the citation pass),
-    cleared at each run.
+    ``report_class`` the result report's class when it is not the unit's kind (a job's answer);
+    ``pipeline_target`` the toolkit (a ``ToolkitContract``) the unit's coding pipeline authors into,
+    its definition's ``coding_pipeline`` (``None``: it holds none). ``memo`` holds what one run of the
+    pipeline computes once for several jobs (the citation pass), cleared at each run.
     """
 
     report: Any
@@ -74,6 +75,7 @@ class UnitTurn:
     #: The class of the turn's result report when it is not the unit's report kind: ``answer`` in a
     #: turn answering a job (row RC2); ``None``, the unit's own.
     report_class: str | None = None
+    pipeline_target: Any = None
     memo: dict = field(default_factory=dict, compare=False, repr=False)
 
 

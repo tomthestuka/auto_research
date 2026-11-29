@@ -1100,9 +1100,19 @@ answers only the escalation server's elicitations (accepted) and another server'
 ### `gate.run_gate` (Phase 2 step 3 — the deterministic mergeability gate)
 
 ```python
-async def run_gate(worktree: Path, tool_spec: ToolSpec, *,
+async def run_gate(worktree: Path, tool_spec: ToolSpec, *, target=None,
                    test_runner=None, config=None) -> GateReport
 ```
+
+`target` (row K1) is the toolkit the change is to (a `ToolkitContract`: its packages, manifest-key
+naming, default environment, test classes, store tools): the authoring session's
+(`AuthoringSession.target`, bound into its default gate). `None` only for a gate run by hand, which
+takes the unbound default (`gate._target` → `toolkit_contract.pipeline_toolkit`: the one declared
+toolkit; several declared, a `ValueError` naming them). Every helper the gate calls takes it
+explicitly (`_in_package`, `_gated`, `_touched_packages`, `_default_runner`, `_default_test_runner`,
+`_judged_tests`, `_run_layer_b`, `_earlier_tests`); the public ones run by hand (`collect_targets`,
+`collect_deleted`, `changeset_manifest`, `check_structural`, `check_env_definitions`,
+`_gate_test_timeout`, `run_tests_job`) default to `gate._target(None)`.
 
 The **trust boundary** (§9.4) — code, not an LLM opinion — and the toolkit's **CI pipeline**
 (Phase 3 step 0a W3, D18). `run_gate` is the one entry point; it reports **named jobs**
@@ -1348,9 +1358,9 @@ shape}}`, `manifest_paths(source)`, `manifest_roles(source) -> {key: (roles, kin
 
 ```python
 def make_review_hook(colead=None, *, author_provider: str, web_source=None,
-                     monitor=None, allow_correlated: bool = False) -> ReviewHook
+                     monitor=None, allow_correlated: bool = False, target=None) -> ReviewHook
 def select_decorrelated_member(group, author_provider: str) -> ModelHandle
-def build_diff_bundle(worktree: Path) -> str
+def build_diff_bundle(worktree: Path, target=None) -> str
 ```
 
 The **second, independent** check on a merge candidate (§9.3 step 4): the gate is the door,
@@ -1624,13 +1634,24 @@ the hook mapping a fake-model verdict — no live LLM).
   (B5c): every row an authoring session records — its own, the author harness's, the CI pipeline's,
   the co-lead's — names its link, so a compaction can fold the coding pipeline into one record per
   link.
-- `build_authoring_session(tool_spec, *, lead, toolkit_root, worktree_base, colead=None,
+- `build_authoring_session(tool_spec, *, target=None, lead, toolkit_root, worktree_base, colead=None,
   human_handler=None, coder=None, allow_correlated_review=False, run_gate=None, run_review=None,
   max_turns=None, direct_branch=None, worktree_factory=None, sdk_client_factory=None,
   approve_edit=None, monitor=None)` → `AuthoringSession` — resolves config/hooks, picks worktree vs
   direct-branch mode (§9.9), builds the seeded author harness, returns a **not-yet-connected**
   session (`await connect()` before use). Setup only — the sole git touches are the direct-branch
   clean-tree precondition and the per-attempt base-ref record.
+  `target` (row K1) is the toolkit the session authors into, kind B's target (the holder's grant;
+  the lead's chain passes its seat's, `agents.roles._ChainDriver._build_session`). The session
+  carries it (`AuthoringSession.target`) and hands it to the default gate
+  (`partial(gate.run_gate, target=)`), the coder's `run_ci` (`gate.run_tests_job(target=)`), the
+  default review (`make_review_hook(target=)`, its diff bundle), the default commit
+  (`partial(approve_edit, target=)`), the reviewed manifest, the commit's environments
+  (`committed_environments`), the structure context (`_build_structure_context(workdir, target)`,
+  `_environment_context`) and the author's environment (`_author_env(..., target=)`). `None` only
+  for a session built by hand (a test, a benchmark): `toolkit_contract.pipeline_toolkit()`.
+  `toolkit_root` stays the checkout the coder edits (`target.root` in a run, a clone in a test).
+  `propose_and_pr(tool_spec, *, target=None, ...)` passes it on.
   `coder` is the author **member** (`RoleModelConfig`), `None` meaning the one `models.yaml` names,
   which is every production caller. It carries all three author facts at once — the model id
   recorded and priced, the provider the review is routed away from, and the harness that spawns the
@@ -1641,8 +1662,8 @@ the hook mapping a fake-model verdict — no live LLM).
   caller: it permits a co-lead sharing the author's provider, which the trust boundary otherwise
   refuses (§9.3), and the launch preflight still guards the configured roles. See
   `review.make_review_hook`.
-- `approve_edit(worktree, *, message)` → `str` — Phase 2 step 6, the **only** place the
-  runtime commits (§9.9). Stages **exactly** `gate.collect_targets(worktree)`'s paths
+- `approve_edit(worktree, *, message, manifest=None, base="", target=None)` → `str` — Phase 2 step 6, the **only** place the
+  runtime commits (§9.9). Stages **exactly** `gate.collect_targets(worktree, target)`'s paths
   (explicit-path `git add -- …`, never `git add -A`, so scratch outside a `*_utils` package
   can't leak), commits with `message` on the branch the worktree is already on, and returns
   the new commit sha (`git rev-parse HEAD`). Pure git mechanics — it does not re-assert
@@ -1681,7 +1702,7 @@ the hook mapping a fake-model verdict — no live LLM).
   needs a human but no `human_handler` is wired (§9.8). Now defined in `auto_research.hitl`
   and re-exported here for back-compat; the author's `message(to="human")` builds a typed
   `HumanQuery` and routes through `hitl.router.SeatRouter` (the channel every in-graph seat uses).
-- `gate.run_gate(worktree, tool_spec, *, test_runner=None, config=None)` → `GateReport` —
+- `gate.run_gate(worktree, tool_spec, *, target=None, test_runner=None, config=None)` → `GateReport` —
   the deterministic gate (§9.4), run as the CI pipeline: `GateReport.jobs` lists every job of
   `gate.JOBS` (`change_scope`, `environments`, `no_fabrication`, `structural`, `minting`, `tests`,
   `regression`) with its status, reason and checks; `_job_of(name)` maps a check to its job,
@@ -1932,7 +1953,7 @@ the hook mapping a fake-model verdict — no live LLM).
   model-visible notes, ledger data fields are recorded whole. `merge_flow._emit`/`_cap_text` alias them.
 - `merge_flow.AuthoringSession.run_ci()` → `str` — the coder's `run_ci` (above); `merge_flow.ci_run_text(run)`
   → what the coder reads.
-- `gate.run_tests_job(worktree, tool_spec, *, runner=None)` → `gate.CiTestRun(passed, jobs, checks)` —
+- `gate.run_tests_job(worktree, tool_spec, *, runner=None, target=None)` → `gate.CiTestRun(passed, jobs, checks)` —
   the `tests` and `regression` jobs (`gate.TEST_JOBS`) by `run_gate`'s own code: `gate._default_runner`
   (the default runner, its watched tools, and `runner` bound into it) and `gate._judged_tests` (the
   test runs on the export), both extracted from `run_gate`. `checks`: every check those runs compute
@@ -1947,7 +1968,8 @@ the hook mapping a fake-model verdict — no live LLM).
 - `merge_flow._build_backend(...)` → a `CoderBackend` — the harness dispatch, on
   `coder_member().harness`. For Codex it builds the escalation endpoint; for Claude it builds the SDK options and wraps the client.
 - `review.make_review_hook(colead=None, *, author_provider, web_source=None, monitor=None,
-  allow_correlated=False)` → the default `run_review` hook (§9.3 step 4); the
+  allow_correlated=False, target=None)` → the default `run_review` hook (§9.3 step 4; `target`, the
+  session's toolkit, whose packages its diff bundle shows); the
   provider-decorrelated co-lead review. `allow_correlated` is measurement-only (above). A fault
   in setting the review up (choosing the co-lead, building its tools) raises `ReviewSetupError`. The
   co-lead's `read_file`/`list_dir` go through an opener over the worktree alone (`Opener.for_unit`),
@@ -1957,7 +1979,7 @@ the hook mapping a fake-model verdict — no live LLM).
     named as such (C3c); the lead's `submit_for_review` raises it on, ending the run.
   - `review.select_decorrelated_member(group, author_provider)` → `ModelHandle` — picks the
     `analyst_colead` member with `provider != author_provider`; raises if none exists.
-  - `review.build_diff_bundle(worktree)` → `str` — new files in full + modified files as
+  - `review.build_diff_bundle(worktree, target=None)` → `str` — new files in full + modified files as
     unified diffs (reuses `gate.collect_targets`; per-file capped).
   - `review.check_author_reviewer_decorrelation()` — launch-time preflight assertion (no LLM)
     that the `coder` author and `analyst_colead` reviewer are provider-decorrelated; raises
@@ -2181,3 +2203,4 @@ says otherwise.
   "Do not search default or .condarc channels"; `CONDA_CHANNELS` alone only adds, which is why it did not help). The
   user's conda configuration is untouched. Measured: a dry-run of an explicit conda-forge lock stops on the ToS without
   the flags and passes with them. Test: `test_a_build_and_a_replay_create_from_conda_forge_alone_...`.
+- 2026-11-28 — Phase 3 step 6 row K1: the one-target-per-process global is gone. `AuthoringSession.target` (a `ToolkitContract`), set by `build_authoring_session(target=…)` (the lead's chain passes its seat's grant), reaches every gate, CI-test, review and commit site explicitly: `gate.run_gate(target=)`, `gate.run_tests_job(target=)`, `review.make_review_hook(target=)`, `approve_edit(target=)`, `committed_environments(..., target)`, `_build_structure_context(workdir, target)`, `_author_env(target=)`, `_build_backend(target=)`; every gate helper takes it (`_in_package`, `_gated`, `_touched_packages`, ...). `toolkit_contract.pipeline_toolkit()` survives only as the unbound default of a function run by hand. Test: `tests/test_pipeline_targets.py` (two sessions on two toolkits in one process each gate and commit into their own).

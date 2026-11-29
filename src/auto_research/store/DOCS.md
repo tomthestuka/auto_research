@@ -669,7 +669,7 @@ gate process (host)                                    the CI test run (bwrap --
   tools=None)` (context manager) → `CIStore` (`.env`, `.socket_dir` the jail folder, `.calls`, `.store`
   the `LocalStore`, `.records` its `StoreRecords`, `.sweep()`); `validation_problems(mirror, records)
   -> (missing, unreachable)`, `ENV_VALIDATION`, `ENV_TOOLS`; `CIStore.start()`, `.stop()` (idempotent:
-  servers stopped, folders removed); `store_tools(root) -> StoreTools(packages, writes, entries)`; `mirror_of(config) -> store | None`;
+  servers stopped, folders removed); `store_tools(root, target=None) -> StoreTools(packages, writes, entries)` (`target`: the toolkit the tree is of, the CI pipeline's; `None` only run by hand, `toolkit_contract.pipeline_toolkit`); `mirror_of(config) -> store | None`;
   `PLUGIN_NAME`, `PLUGIN_SOURCE` (the in-jail relay, standard library); `ENV_STORE`, `ENV_SEED`,
   `READER_PREFIX`, `ENV_CALLS`, `ENV_S3_SOCKET`, `PRODUCER`, `READER`, `SEED_KIND`, `SEED_TOOL`,
   `SEED_MAX_BYTES`, `PARENT_ROOT`, `LIFE_LOCK`, `SWEEP_GRACE_S`; `ci_parent()`, `sweep_leftovers()`;
@@ -918,3 +918,4 @@ current behaviour; this list keeps each one-line.
 - 2026-11-23 — Row BR: `records`' refusal of a store-folder path names "a tool_request brief".
 - 2026-11-24 — Row RC (docs only, RC6): `records.StoreRecords.version_problem` is read by the brief-record job
   (`agents.react.brief_records`: a brief's `validation_data`, a job's `start_from`); no store code changed.
+- 2026-11-28 — Phase 3 step 6 row K1: `ci.store_tools(root, target=None)` reads the packages of the toolkit it is given (the gate's target) in place of the process-wide pipeline target.

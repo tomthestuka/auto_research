@@ -2170,18 +2170,19 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
 
 async def depends_on_tools(turn: Any, brief: BriefReport) -> list[str]:
     """Job ``resolve`` of a tool brief at ``turn_end``: each ``depends_on`` tool is a tool committed to
-    the coding pipeline's target toolkit (its authoring branch, ``toolkit_contract.committed_tools``,
-    read off the event loop)."""
+    the unit's coding pipeline's target toolkit (``turn.pipeline_target``; its authoring branch,
+    ``toolkit_contract.committed_tools``, read off the event loop). Only a unit holding a pipeline
+    files a tool brief, so a turn that names ``depends_on`` tools with no target is a wiring fault
+    of ours: raised (the unit's recorded failure), never passed as checked."""
     named = [(k, d.tool) for k, d in enumerate(getattr(brief.value, "depends_on", None) or [], 1)
              if d.tool is not None]
     if not named:
         return []
-    from auto_research.toolkit_contract import committed_tools, pipeline_toolkit
-
-    try:
-        contract = pipeline_toolkit()
-    except ValueError:
-        return []  # no pipeline target: no chain is authored in this run
+    contract = getattr(turn, "pipeline_target", None)
+    if contract is None:
+        raise RuntimeError(f"brief {brief.id}: its depends_on tools have no coding-pipeline target to be "
+                           "checked against (UnitTurn.pipeline_target unset)")
+    from auto_research.toolkit_contract import committed_tools
     committed = await asyncio.to_thread(committed_tools, contract)
     return [f'# depends_on line {k}: {{"tool": "{tool}"}} is not a tool committed to {contract.name}; name '
             'a committed tool as its manifest names it, or an earlier link of this chain as {"link": "spec<n>"}.'
@@ -2770,7 +2771,8 @@ async def _brief_unready(session: Any, cycle: "LeadCycle | None") -> ToolOutcome
     # The brief's turn-end jobs, as turn_end would run them, over the chain's briefs.
     holder = SimpleNamespace(briefs=getattr(cycle, "briefs", None) or {}, receipts=None, viewable=viewable)
     problems = await arun([(brief.id, brief, class_jobs(brief_class(brief.id)))], "turn_end",
-                          UnitTurn(report=holder, records=getattr(cycle, "records", None)))
+                          UnitTurn(report=holder, records=getattr(cycle, "records", None),
+                                   pipeline_target=getattr(session, "target", None)))
     if not problems:
         return None
     return ToolOutcome(

@@ -6,7 +6,8 @@ onto, how its fast tests are selected) is a field of :class:`ToolkitContract`. T
 from the ``toolkits:`` block of ``orchestration.yaml``, a list of one or more toolkits (CLAUDE.md
 §9.5). Code reads these facts through this module only. Each unit runs the toolkits its definition
 names (``UnitDefinition.toolkits``; an executing unit exactly one, :func:`unit_toolkit`); the first
-declared toolkit is :func:`toolkit` (the coding pipeline's target is :func:`pipeline_toolkit`).
+declared toolkit is :func:`toolkit` (the coding pipeline's target travels with its session; a
+pipeline function run by hand takes :func:`pipeline_toolkit`).
 Toolkits side by side share no name,
 root, top-level package or environment definition (refused when the contract is built and at
 launch, ``check_toolkit_contract``).
@@ -204,7 +205,7 @@ def toolkits(config: dict | None = None) -> list[ToolkitContract]:
 
 def toolkit(config: dict | None = None) -> ToolkitContract:
     """The first declared toolkit: what a reader needing one toolkit and no unit takes (a unit's own
-    is its definition's, :func:`unit_toolkit`; the coding pipeline's target, :func:`pipeline_toolkit`)."""
+    is its definition's, :func:`unit_toolkit`; the coding pipeline's target, its session's)."""
     return toolkits(config)[0]
 
 
@@ -240,11 +241,9 @@ def bind(config: dict) -> list[ToolkitContract]:
 
 def reset() -> None:
     """Unbind the process's contract; the next read binds the configured one again. For a process
-    whose configuration changed (a test pointing ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere). The coding
-    pipeline's target goes with it (:func:`unbind_pipeline`)."""
+    whose configuration changed (a test pointing ``AUTO_RESEARCH_CONFIG_DIR`` elsewhere)."""
     global _BOUND
     _BOUND = None
-    unbind_pipeline()
 
 
 def is_toolkit_producer(produced_by: str) -> bool:
@@ -597,51 +596,15 @@ def check_toolkit_contract() -> None:
 
 
 
-#: The toolkit the run's coding pipeline authors into (kind B's target, ruling 2026-11-22): the name a
-#: seat's grant gives (``coding_pipeline: <toolkit>``), bound as the run's seats are wired
-#: (``graph.runtime.wire_seat_files``); None when no seat holds a grant; :data:`_UNBOUND` outside a
-#: run. One pipeline per toolkit at a time, and one unit holds the grant until step 6 makes it a grant
-#: any unit may hold (then the target travels with the session, not the process).
-_UNBOUND = object()
-_PIPELINE: object = _UNBOUND
-
-
-def check_pipeline(name: str | None, *, shared: bool = False) -> None:
-    """Whether :func:`bind_pipeline` would bind ``name``: a declared toolkit (or None), and, when
-    ``shared`` (another run of this process holds the contract, ``graph.runtime``), the target that run
-    bound, as a run declaring another contract is refused. Raises ``ValueError``."""
-    if name is not None:
-        toolkit_named(name)
-    if shared and _PIPELINE is not _UNBOUND and _PIPELINE != name:
-        raise ValueError(f"a run of this process authors into {_PIPELINE or 'no toolkit'} and this one into "
-                         f"{name or 'no toolkit'}; start it when that run ends, or in a process of its own")
-
-
-def bind_pipeline(name: str | None, *, shared: bool = False) -> None:
-    """Bind the coding pipeline's target to the declared toolkit ``name`` (None: no seat holds a grant),
-    after :func:`check_pipeline`."""
-    global _PIPELINE
-    check_pipeline(name, shared=shared)
-    _PIPELINE = name
-
-
-def unbind_pipeline() -> None:
-    """Forget the bound target (the run that bound it ended)."""
-    global _PIPELINE
-    _PIPELINE = _UNBOUND
-
-
 def pipeline_toolkit() -> ToolkitContract:
-    """The toolkit the coding pipeline works on: the bound target (:func:`bind_pipeline`), read through
-    :func:`toolkit_named`. Unbound (outside a run, e.g. a gate run by hand): the contract's toolkit when
-    it declares one. Raises ``ValueError`` when the run's seats hold no grant, or when nothing is bound
-    and several toolkits are declared (which one is the grant's to name)."""
-    if isinstance(_PIPELINE, str):
-        return toolkit_named(_PIPELINE)
-    if _PIPELINE is None:
-        raise ValueError("no seat of this run holds a coding pipeline (coding_pipeline: <toolkit>)")
+    """The unbound default of a coding-pipeline function run by hand (a gate, a CI test run or an
+    authoring session started outside a run, e.g. from a test or a benchmark): the contract's toolkit
+    when it declares exactly one. A run never reads it: kind B's target travels with the session
+    (``merge_flow.build_authoring_session(target=…)``, ``AuthoringSession.target``), which hands it to
+    its gate, CI test runs, review and commit (row K1). Raises ``ValueError`` when several toolkits are
+    declared (which one a pipeline works on is its grant's to name: ``coding_pipeline: <toolkit>``)."""
     contracts = toolkits()
     if len(contracts) != 1:
-        raise ValueError("the toolkit contract declares several toolkits and no seat's coding_pipeline "
-                         f"names the pipeline's ({', '.join(c.name for c in contracts)})")
+        raise ValueError("the toolkit contract declares several toolkits; name the coding pipeline's "
+                         f"target toolkit ({', '.join(c.name for c in contracts)})")
     return contracts[0]

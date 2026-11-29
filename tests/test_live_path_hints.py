@@ -26,6 +26,7 @@ import pytest
 
 from auto_research.agents.prompts import load_prompt
 from auto_research.config_paths import load_orchestration_config
+from auto_research.toolkit_contract import pipeline_toolkit
 from auto_research.sandbox.merge_flow import (
     _author_env,
     _build_structure_context,
@@ -62,7 +63,7 @@ def test_live_coder_knows_the_toolkit_root(tmp_path):
     clone = _scratch_clone(tmp_path)
 
     # The exact structure context the runtime injects — built for the clone as the author's cwd.
-    structure_context = _build_structure_context(clone)
+    structure_context = _build_structure_context(clone, pipeline_toolkit())
     # The path the coder must discover from that context (NOT restated in the task below).
     toolkit_abs = str(clone)
 
@@ -84,7 +85,7 @@ def test_live_coder_knows_the_toolkit_root(tmp_path):
         system_prompt=load_prompt("coder"),
         allowed_tools=["Read", "Glob", "Grep", "Bash"],
         max_turns=16,
-        **({"env": _author_env(clone)} if _author_env(clone) else {}),
+        **({"env": env} if (env := _author_env(clone, target=pipeline_toolkit())) else {}),
     )
 
     # Record the real tool stream: tool_use (id, name, input) + its paired result (is_error).

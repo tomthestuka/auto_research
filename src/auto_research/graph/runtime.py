@@ -137,13 +137,8 @@ def bind_run_contract(orch: dict[str, Any], run_id: str) -> None:
 
 
 def release_run_contract(run_id: str) -> None:
-    """``run_id`` no longer holds the bound contract (its run ended, however it ended); the last run
-    to let go of it unbinds the coding pipeline's target (``toolkit_contract.unbind_pipeline``)."""
-    from auto_research import toolkit_contract
-
+    """``run_id`` no longer holds the bound contract (its run ended, however it ended)."""
     _CONTRACT_RUNS.discard(run_id)
-    if not _CONTRACT_RUNS:
-        toolkit_contract.unbind_pipeline()
 
 
 #: The runs of this process that hold the bound stores (``bind_run_stores``), by run id.
@@ -452,7 +447,6 @@ async def check_seat_topology(
     (``units.seats.seat_definitions``). Nothing is written. ``seats``: ``reviewer``, ``io_agent``,
     ``lead``, ``workers`` as ``run_research`` holds them. A refusal is recorded on the ledger
     (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
-    from auto_research import toolkit_contract
     from auto_research.units.seats import SeatError, pipeline_target, read_seats, seat_definitions, seats_dir
 
     try:
@@ -463,9 +457,9 @@ async def check_seat_topology(
         templates, holders = _templates(classes)
         if resume and seats_dir(run_id).is_dir():
             definitions = {name: seat.definition for name, seat in read_seats(run_id, classes).items()}
-        else:
+            pipeline_target(definitions, holders)  # holders naming two toolkits are refused
+        else:  # seat_definitions runs the launch checks, this refusal among them
             definitions = seat_definitions(templates, edits, holders=holders, classes=classes)
-        _check_target(run_id, pipeline_target(definitions, holders))
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
@@ -486,11 +480,10 @@ async def wire_seat_files(
     ``edits`` applied and checked as the template is (``seat_definitions``), or, on a ``resume`` whose
     seat files exist, read back against the run's seat record (a resume takes no edits; one whose
     launch wrote no seat files seeds them from the templates). Each file's hash is mirrored on the
-    ledger (``unit.seat``); the coding pipeline's target, the lead seat's grant, is bound
-    (``toolkit_contract.bind_pipeline``; another target while another run of this process holds the
-    contract is refused); each seat then runs from its file (``units.wiring.run_on_seat``). Raises
+    ledger (``unit.seat``); the seats holding a grant name one toolkit (``units.seats.pipeline_target``:
+    the lead seat's grant, the target its authoring sessions take, row K1); each seat then runs from
+    its file (``units.wiring.run_on_seat``). Raises
     ``units.seats.SeatError`` naming the seat and the field; returns the seats by instance."""
-    from auto_research import toolkit_contract
     from auto_research.units.seats import (
         SEAT_EVENT,
         SeatError,
@@ -510,14 +503,10 @@ async def wire_seat_files(
     classes = {name: type(unit) for name, unit in units.items()}
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
-        target = pipeline_target({n: s.definition for n, s in seats.items()}, holders)
-        _check_target(run_id, target)
+        pipeline_target({n: s.definition for n, s in seats.items()}, holders)
     else:
-        definitions = seat_definitions(templates, edits, holders=holders, classes=classes)
-        target = pipeline_target(definitions, holders)
-        _check_target(run_id, target)  # before any file is written
+        definitions = seat_definitions(templates, edits, holders=holders, classes=classes)  # before any file
         seats, how = seed(run_id, definitions), "seeded"
-    toolkit_contract.bind_pipeline(target, shared=bool(_CONTRACT_RUNS - {run_id}))
     for name, seat in seats.items():
         run_on_seat(units[name], seat)
         if monitor is not None:
@@ -528,18 +517,6 @@ async def wire_seat_files(
                       "sha256": seat.sha256, "how": how},
             )
     return seats
-
-
-def _check_target(run_id: str, target: str | None) -> None:
-    """The pipeline target this run would bind, checked against the one another run of this process
-    bound (``toolkit_contract.check_pipeline``); raises ``units.seats.SeatError``."""
-    from auto_research import toolkit_contract
-    from auto_research.units.seats import SeatError
-
-    try:
-        toolkit_contract.check_pipeline(target, shared=bool(_CONTRACT_RUNS - {run_id}))
-    except ValueError as exc:
-        raise SeatError(f"seats: {exc}") from exc
 
 
 def _resumed_pipeline(run_id: str) -> str | None:
@@ -752,7 +729,7 @@ async def wire_seats(
     A seat passed in is wired as it is; one left out is built from the configuration (the workers:
     the first ``DEFAULT_WORKER_COUNT`` members of ``analyst_worker``, each with ``human_handler``).
     In order: each seat's own file, seeded from its definition and ``seat_edits`` (on a ``resume``,
-    read back), and the coding pipeline's target bound from them (:func:`wire_seat_files`); the run's
+    read back), the seats holding a grant checked to name one toolkit (:func:`wire_seat_files`); the run's
     workspace folders; the run's context for its units (``units.wiring.RunContext``: its processes,
     store keys and bound stores, configuration, prepared environment settings, knowledge base, web
     source and quick channel); each seat wired by ``units.wiring.wire_unit`` in seat order (the

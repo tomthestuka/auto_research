@@ -75,7 +75,7 @@ from auto_research.sandbox import returns
 from auto_research.sandbox.registry import manifest_literal, manifest_rebinding
 from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport, ToolSpec
 from auto_research.schemas.merge import jobs_pass
-from auto_research.toolkit_contract import pipeline_toolkit, shared_folders, toolkits
+from auto_research.toolkit_contract import ToolkitContract, pipeline_toolkit, shared_folders, toolkits
 
 
 # ----------------------------------------------------------------------------
@@ -102,11 +102,18 @@ def _code_gate_config() -> dict:
 # Target enumeration — which .py files (and which added lines) the scan covers
 # ----------------------------------------------------------------------------
 
-def _in_package(rel: str) -> bool:
-    """Whether a toolkit-relative path is a top-level package (the toolkit contract's
+def _target(target: ToolkitContract | None) -> ToolkitContract:
+    """The toolkit a CI function judges: ``target``, the session's (``AuthoringSession.target``,
+    handed to every function here by the session and by :func:`run_gate`); ``None`` only for a
+    function run by hand, which takes the unbound default (``toolkit_contract.pipeline_toolkit``)."""
+    return target if target is not None else pipeline_toolkit()
+
+
+def _in_package(rel: str, target: ToolkitContract) -> bool:
+    """Whether a toolkit-relative path is a top-level package of ``target`` (its contract's
     ``package_glob``) or inside one. Top-level only: `tools/evil_utils/` lies inside `tools/`, which
     is no package."""
-    return pipeline_toolkit().is_package(rel.split("/", 1)[0])
+    return target.is_package(rel.split("/", 1)[0])
 
 
 #: A software-environment definition file (env plan B3c): ``envs/<name>/<one of its files>``.
@@ -117,7 +124,7 @@ _ENV_DEF_RE = re.compile(
 _ENV_PINNED_RE = re.compile(r"^envs/[^/]+/env\.(?:lock|pip)$")
 
 
-def _gated(rel: str) -> bool:
+def _gated(rel: str, target: ToolkitContract) -> bool:
     """Whether a changed path is the coder's to change: a ``*_utils`` package file or an
     environment definition file, named without glob characters (git reads ``*?[`` in a pathspec
     as a pattern; a name is only ever a name here)."""
@@ -127,7 +134,7 @@ def _gated(rel: str) -> bool:
         rel.encode("utf-8")  # a name that is not UTF-8 (surrogate-escaped) is never a judged name
     except UnicodeEncodeError:
         return False
-    return bool((_in_package(rel) or _ENV_DEF_RE.match(rel)) and not re.search(r"[*?\[\\]", rel)
+    return bool((_in_package(rel, target) or _ENV_DEF_RE.match(rel)) and not re.search(r"[*?\[\\]", rel)
                 and Path(rel).name not in (".gitattributes", ".gitmodules", ".gitignore"))
 
 
@@ -205,13 +212,15 @@ def collect_all_changes(worktree: Path) -> list[str]:
     return sorted({rel for _code, rel in _status(worktree) if rel})
 
 
-def collect_targets(worktree: Path) -> dict[Path, set[int] | None]:
+def collect_targets(worktree: Path, target: ToolkitContract | None = None) -> dict[Path, set[int] | None]:
     """Map each changed/new ``*_utils`` ``.py`` file → its added line numbers.
 
     A value of ``None`` means "scan the whole file" (a new, untracked file). For a
     modified tracked file, the value is the set of added line numbers parsed from the
-    unified diff, so AST hits on pre-existing template lines are never reported.
+    unified diff, so AST hits on pre-existing template lines are never reported. ``target``: the
+    toolkit whose packages count (:func:`_target`).
     """
+    target = _target(target)
     targets: dict[Path, set[int] | None] = {}
     # -uall lists each file inside a new untracked directory (not just the dir).
     for code, rel in _status(worktree):
@@ -219,7 +228,7 @@ def collect_targets(worktree: Path) -> dict[Path, set[int] | None]:
         # Shell reduction scripts and other text artifacts are part of the tool and must
         # be gated and staged too (§9.2). The package filter keeps scratch outside a
         # ``*_utils`` package invisible, so explicit-path staging never leaks it (§9.9).
-        if not _gated(rel):
+        if not _gated(rel, target):
             continue
         path = worktree / rel
         if not path.is_file():
@@ -231,16 +240,18 @@ def collect_targets(worktree: Path) -> dict[Path, set[int] | None]:
     return targets
 
 
-def collect_deleted(worktree: Path) -> list[str]:
+def collect_deleted(worktree: Path, target: ToolkitContract | None = None) -> list[str]:
     """Gated paths (:func:`_gated`) the changeset deletes. :func:`collect_targets` lists files that
     exist; a deletion must be staged and shown too, or the commit holds a tree the gate never saw
     (B3c-1 review: a deleted ``env.lock`` turned a validated definition into an invalid one)."""
+    target = _target(target)
     return sorted({rel for code, rel in _status(worktree)
-                   if "D" in code and _gated(rel)
+                   if "D" in code and _gated(rel, target)
                    and (not os.path.lexists(worktree / rel) or (worktree / rel).is_dir())})
 
 
-def _touched_packages(worktree: Path, targets: dict[Path, set[int] | None]) -> dict[str, Path]:
+def _touched_packages(worktree: Path, targets: dict[Path, set[int] | None],
+                      target: ToolkitContract) -> dict[str, Path]:
     """Map each touched ``*_utils`` package name → its package root under the worktree.
 
     Derived from the gate's own enumerated changeset (:func:`collect_targets`), so the
@@ -253,7 +264,7 @@ def _touched_packages(worktree: Path, targets: dict[Path, set[int] | None]) -> d
     pkgs: dict[str, Path] = {}
     for path in targets:
         for part in path.relative_to(worktree).parts:
-            if pipeline_toolkit().is_package(part):
+            if target.is_package(part):
                 pkgs.setdefault(part, worktree / part)
                 break
     return pkgs
@@ -816,7 +827,12 @@ def check_structural(
     tool_spec: ToolSpec,
     targets: dict[Path, set[int] | None],
     all_changes: list[str] | None = None,
+    *,
+    target: ToolkitContract | None = None,
 ) -> list[CheckResult]:
+    """The CI pipeline's change-scope and structural checks of the change in ``worktree`` to the
+    toolkit ``target`` (:func:`_target`)."""
+    target = _target(target)
     out: list[CheckResult] = []
     rels = [str(p.relative_to(worktree)) for p in targets]
 
@@ -840,12 +856,12 @@ def check_structural(
     # and Layer B import, files outside the worktree that are never staged.
     # A folder entry is a nested repository (git lists one as `dir/`): its files are run by the
     # tests but never scanned, shown or committed.
-    stray = [r for r in changes if not _gated(r) or r.endswith("/") or _through_link(worktree, r)]
+    stray = [r for r in changes if not _gated(r, target) or r.endswith("/") or _through_link(worktree, r)]
     stray += [r for r in untracked_ignore_files(worktree) if r not in stray]
     out.append(CheckResult(
         name="structural.changes_allowed", layer="A", passed=not stray,
         detail="" if not stray else (
-            f"changes outside a package ({pipeline_toolkit().package_glob}) or an environment definition: "
+            f"changes outside a package ({target.package_glob}) or an environment definition: "
             f"{stray}. Toolkit code lives in <package>/{{lib,skills,tests}}; an environment in "
             "envs/<name>/{env.yaml,env.lock,env.pip,activate.sh,boot.py}. Anything else — the "
             "catalog writer, repo-root files, scratch — belongs to the lead: message the lead "
@@ -855,7 +871,6 @@ def check_structural(
     # (a') toolkits_apart — no package or environment of the change takes a name another declared
     # toolkit holds: both would be one import name on a unit's PYTHONPATH, and `ar-<name>` is one
     # prefix for every toolkit (the launch refuses the same, `toolkit_contract.check_toolkit_contract`).
-    target = pipeline_toolkit()
     shared = shared_folders([target.model_copy(update={"root": worktree}),
                              *(c for c in toolkits() if c.name != target.name)])
     out.append(CheckResult(
@@ -866,7 +881,8 @@ def check_structural(
         ),
     ))
     out.extend(check_env_definitions(
-        worktree, changes, _touched_packages(worktree, targets), tool_spec.target_domain,
+        worktree, changes, _touched_packages(worktree, targets, target), tool_spec.target_domain,
+        target=target,
     ))
 
     # (b) a test file exists among the changes (untested tool is not mergeable, §9.4).
@@ -884,7 +900,7 @@ def check_structural(
     #     package, whose existing entry is found) and stays tight (a name that collides with a
     #     tool in an *untouched* package cannot false-pass).
     name = tool_spec.proposed_tool_name
-    packages = _touched_packages(worktree, targets)
+    packages = _touched_packages(worktree, targets, target)
     found = False
     key_report: list[str] = []
     for pkg_name, pkg_root in packages.items():
@@ -905,7 +921,7 @@ def check_structural(
     wrong = [why for pkg_name, pkg_root in packages.items()
              if (pkg_root / "skills" / "__init__.py").is_file()
              for key in _manifest_keys((pkg_root / "skills" / "__init__.py").read_text(encoding="utf-8"))
-             if (why := pipeline_toolkit().key_problem(key, pkg_name))]
+             if (why := target.key_problem(key, pkg_name))]
     out.append(CheckResult(
         name="structural.manifest_keys", layer="A", passed=not wrong,
         detail="" if not wrong else "manifest keys outside the toolkit's naming: " + "; ".join(wrong),
@@ -1024,15 +1040,17 @@ def untracked_ignore_files(worktree: Path) -> list[str]:
                    and ".pytest_cache" not in Path(rel).parts})
 
 
-def changeset_manifest(worktree: Path) -> dict[str, str]:
+def changeset_manifest(worktree: Path, target: ToolkitContract | None = None) -> dict[str, str]:
     """``{path: sha256 | "deleted"}`` for every gated file the changeset holds — what a commit
-    would stage. Recorded on the gate report, compared again before the commit."""
+    would stage. Recorded on the gate report, compared again before the commit. ``target``: the
+    toolkit whose packages count (:func:`_target`)."""
+    target = _target(target)
     out = {}
-    for path in collect_targets(worktree):
+    for path in collect_targets(worktree, target):
         rel = str(path.relative_to(worktree))
         if not _interpreter_cache(rel):
             out[rel] = _entry(path)
-    out.update({rel: "deleted" for rel in collect_deleted(worktree)})
+    out.update({rel: "deleted" for rel in collect_deleted(worktree, target)})
     return out
 
 
@@ -1132,20 +1150,24 @@ def _through_link(worktree: Path, rel: str) -> bool:
 
 def check_env_definitions(
     worktree: Path, changes: list[str], packages: dict[str, Path], target_domain: str | None = None,
+    *, target: ToolkitContract | None = None,
 ) -> list[CheckResult]:
     """Each environment definition the changeset touches must validate (``env_build.validate``:
     conda-forge explicit lock with checksums, hash-pinned pip wheels, a human base that exists,
     externals only from the human's declared list) and must ship with a package that runs in it:
     a touched package whose ``tool_config.yaml`` names it (``env: <name>``). One result per
-    definition; none when the changeset touches no definition."""
+    definition; none when the changeset touches no definition. ``target``: the toolkit judged
+    (:func:`_target`)."""
     from auto_research.env import declared_externals, human_environments
+
+    target = _target(target)
     from auto_research.sandbox.env_build import validate
 
     names = sorted({m.group(1) for r in changes if (m := re.match(r"^envs/([^/]+)/", r))})
     # Every package this session works on that names an environment must resolve to a
     # definition: the brief's target package, and every package the changeset touches.
     naming = dict(packages)
-    if target_domain and pipeline_toolkit().is_package(target_domain) and (worktree / target_domain).is_dir():
+    if target_domain and target.is_package(target_domain) and (worktree / target_domain).is_dir():
         naming.setdefault(target_domain, worktree / target_domain)
     from auto_research.sandbox.env_build import _NAME
 
@@ -1176,8 +1198,8 @@ def check_env_definitions(
             # unless a package anywhere in the toolkit still runs in it.
             # A package naming none runs in the toolkit's default environment, as a unit's REPL and
             # shell do: that definition stays.
-            default = pipeline_toolkit().default_env
-            still = [p for p in pipeline_toolkit().packages(worktree) if (_package_env(worktree / p) or default) == name]
+            default = target.default_env
+            still = [p for p in target.packages(worktree) if (_package_env(worktree / p) or default) == name]
             detail = "" if not still else (f"envs/{name} is deleted but {', '.join(still)} still name it "
                                            "in tool_config.yaml: point them at another env, or keep it.")
             if name == default:
@@ -1188,12 +1210,12 @@ def check_env_definitions(
             ))
             continue
         problems = validate(worktree / "envs" / name, base_envs=bases, externals=externals)
-        if name not in {env or pipeline_toolkit().default_env for env in users.values()}:
+        if name not in {env or target.default_env for env in users.values()}:
             problems.append(
                 (f"envs/{name} is the toolkit's default environment, and no touched package runs in it: "
                  "change it together with a package that runs in it (one whose tool_config.yaml names "
                  "no env), so that package's tests run in the changed definition.")
-                if name == pipeline_toolkit().default_env else
+                if name == target.default_env else
                 (f"no touched package names envs/{name}: add `env: {name}` to the tool_config.yaml "
                  "of the package whose tools run in it, so its tests run there.")
             )
@@ -1452,7 +1474,7 @@ async def _default_test_runner(
     worktree: Path, test_paths: list[str], *, timeout_s: int = 900,
     returns_tools: dict[str, tuple[str, str]] | None = None, masked: Path | None = None,
     environment: Any, regression: list[str] | tuple[str, ...] = (), validation: list | tuple = (),
-    runner: Any | None = None,
+    runner: Any | None = None, target: ToolkitContract,
 ) -> dict:
     """Run the worktree's tests twice and compare **per-test outcomes** for determinism.
 
@@ -1492,13 +1514,13 @@ async def _default_test_runner(
     from auto_research.store import ci
     from auto_research.toolkit_contract import data_variable
 
-    classes = pipeline_toolkit().test_classes
+    classes = target.test_classes
     # Each data set the host provides, named to the tests (the toolkit's root conftest reads it).
     data = _gate_data()
     data_env = {data_variable(name): str(folder) for name, folder in data.items()}
     # A store tool in the tree under test (`writes`, or a `record` argument): each run gets a
     # throwaway store of its own, mirroring the configured one (`store.ci`); the real one stays out.
-    tools = ci.store_tools(worktree)
+    tools = ci.store_tools(worktree, target)
     mirror = ci.mirror_of(cfg) if tools.packages else None
     # The brief's validation records are copied in from the real store before each run that has a
     # store (S9): a record the real store lacks fails `layer_b.validation_data` before any test runs.
@@ -1875,7 +1897,8 @@ def _outcomes_determinism(map1: dict[str, str], map2: dict[str, str]) -> tuple[b
     return False, "test outcomes differ between two runs: " + "; ".join(diffs)
 
 
-def _gate_test_timeout(worktree: Path, targets: dict[Path, set[int] | None]) -> int:
+def _gate_test_timeout(worktree: Path, targets: dict[Path, set[int] | None],
+                       target: ToolkitContract | None = None) -> int:
     """Resolve the per-pytest-invocation timeout (seconds) for the gate's Layer-B run.
 
     Value: ``max`` of ``orchestration.yaml: gate_test_timeout_s`` (default 900) and every
@@ -1884,10 +1907,11 @@ def _gate_test_timeout(worktree: Path, targets: dict[Path, set[int] | None]) -> 
     sandbox/DOCS.md); a slow tool (e.g. a real archive download, run twice by a
     reproducibility test) sets its own ceiling beside its ``call_timeout_s``. Reading the
     touched packages (not the brief's advisory ``target_domain``, [A12]) means one pytest run
-    over a whole authored chain honours the slowest package's declared ceiling.
+    over a whole authored chain honours the slowest package's declared ceiling. ``target``: the
+    toolkit whose packages count (:func:`_target`; read only when ``targets`` holds a file).
     """
     best = int(_orchestration_config().get("gate_test_timeout_s") or 900)
-    for pkg_root in _touched_packages(worktree, targets).values():
+    for pkg_root in (_touched_packages(worktree, targets, _target(target)).values() if targets else ()):
         pkg_cfg = pkg_root / "tool_config.yaml"
         try:
             with pkg_cfg.open("r", encoding="utf-8") as f:
@@ -2009,6 +2033,7 @@ async def run_gate(
     worktree: Path,
     tool_spec: ToolSpec,
     *,
+    target: ToolkitContract | None = None,
     test_runner: TestRunner | None = None,
     config: dict | None = None,
 ) -> GateReport:
@@ -2021,20 +2046,25 @@ async def run_gate(
     Tier-3 ``findings`` are recorded but never flip ``passed``. ``test_runner`` is injectable
     so the loop/structure is exercised without a live science stack; the default runs pytest
     twice with the analyst interpreter (timeout per :func:`_gate_test_timeout`).
+
+    ``target``: the toolkit the change is to (its packages, manifest-key naming, default environment,
+    test classes and store tools), the authoring session's (``AuthoringSession.target``, bound into
+    the session's default gate); ``None`` only for a gate run by hand (:func:`_target`).
     """
     worktree = Path(worktree)
     cfg = config if config is not None else _code_gate_config()
+    target = _target(target)
 
-    targets = collect_targets(worktree)
+    targets = collect_targets(worktree, target)
     # Enumerated once, here, BEFORE Layer B runs: an artifact a tool's own test writes into the
     # worktree must not be able to fail `changes_allowed` in the same gate run (F2).
     all_changes = collect_all_changes(worktree)
-    manifest = changeset_manifest(worktree)
+    manifest = changeset_manifest(worktree, target)
     base = _git(worktree, "rev-parse", "HEAD").strip()
 
     watched = None
     if test_runner is None:
-        test_runner, watched = _default_runner(worktree, targets, tool_spec)
+        test_runner, watched = _default_runner(worktree, targets, tool_spec, target=target)
 
     layer_a: list[CheckResult] = []
     findings: list[CheckResult] = []
@@ -2100,7 +2130,7 @@ async def run_gate(
             ))
 
     # A.3 structural.
-    structural = check_structural(worktree, tool_spec, targets, all_changes)
+    structural = check_structural(worktree, tool_spec, targets, all_changes, target=target)
     layer_a.extend(structural)
 
     # Summarising no-fabrication/provenance as explicit PASS checks aids the feedback msg.
@@ -2112,10 +2142,10 @@ async def run_gate(
     skipped: dict[str, str] = {}  # job -> why it did not run
     structural_ok = all(c.passed for c in structural)
     if structural_ok:
-        outcome = await _judged_tests(worktree, targets, manifest, base, test_runner, watched)
+        outcome = await _judged_tests(worktree, targets, manifest, base, test_runner, watched, target)
         # What is judged is what was scanned: a test that writes into the worktree would change
         # the changeset after the scans ([G3]).
-        after = changeset_manifest(worktree)
+        after = changeset_manifest(worktree, target)
         moved = sorted(k for k in set(manifest) | set(after) if manifest.get(k) != after.get(k))
         moved += sorted(r for r in set(collect_all_changes(worktree)) - set(all_changes) - set(moved)
                         if not _interpreter_cache(r))
@@ -2161,7 +2191,8 @@ async def run_gate(
 
 
 def _default_runner(worktree: Path, targets: dict[Path, set[int] | None],
-                    tool_spec: ToolSpec, runner: Any | None = None) -> tuple[TestRunner, dict]:
+                    tool_spec: ToolSpec, runner: Any | None = None, *,
+                    target: ToolkitContract) -> tuple[TestRunner, dict]:
     """The gate's own test runner for this changeset, and the tools its return recorder watches.
     The per-package timeout is bound into the default runner only; an injected runner keeps its
     (worktree, test_paths) signature untouched. Derived from the touched changeset (like every other
@@ -2169,14 +2200,15 @@ def _default_runner(worktree: Path, targets: dict[Path, set[int] | None],
     pytest runs go through (the coder's run_ci), so a stop kills them."""
     watched = returns.watched_tools(worktree, targets, partial(_head_file, worktree))
     return partial(
-        _default_test_runner, timeout_s=_gate_test_timeout(worktree, targets), masked=worktree,
-        returns_tools=watched, validation=list(tool_spec.validation_data),
+        _default_test_runner, timeout_s=_gate_test_timeout(worktree, targets, target), masked=worktree,
+        returns_tools=watched, validation=list(tool_spec.validation_data), target=target,
         **({"runner": runner} if runner is not None else {}),
     ), watched
 
 
 async def _judged_tests(worktree: Path, targets: dict[Path, set[int] | None], manifest: dict[str, str],
-                        base: str, test_runner: TestRunner, watched: dict | None) -> dict:
+                        base: str, test_runner: TestRunner, watched: dict | None,
+                        target: ToolkitContract) -> dict:
     """Layer B on an export of the judged files (``manifest`` at ``base``), the worktree hidden: the
     change's tests, per environment, and with the default runner the earlier fast tests."""
     test_paths = sorted(str(p.relative_to(worktree)) for p in targets if _TEST_RE.search(str(p)))
@@ -2190,7 +2222,7 @@ async def _judged_tests(worktree: Path, targets: dict[Path, set[int] | None], ma
                 name="layer_b.export", layer="B", passed=False,
                 detail=f"the judged files could not be exported for the tests: {exc}",
             )], "deterministic": True}
-        return await _run_layer_b(test_runner, export, test_paths, watched=watched)
+        return await _run_layer_b(test_runner, export, test_paths, watched=watched, target=target)
     finally:
         shutil.rmtree(export_root, ignore_errors=True)
 
@@ -2220,7 +2252,8 @@ def _computed_by_the_test_runs(name: str) -> bool:
     return _job_of(name) in TEST_JOBS or name.startswith(("layer_b.returns", "layer_b.env."))
 
 
-async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | None = None) -> CiTestRun:
+async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | None = None,
+                        target: ToolkitContract | None = None) -> CiTestRun:
     """The CI pipeline's ``tests`` and ``regression`` jobs on ``worktree``, run by the code
     :func:`run_gate` runs (:func:`_default_runner`, :func:`_judged_tests`): the change's tests twice,
     each package's in the environment it names, the data sets and the throwaway store, no network,
@@ -2231,8 +2264,12 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
 
     ``runner`` (an ``env_build.StoppableRunner``): its stop kills the pytest runs it starts, and a
     watch cancels this run so an environment build ends through the gate's own cancel handler
-    (:func:`_gate_environment`); the run then raises :class:`CiStopped`."""
+    (:func:`_gate_environment`); the run then raises :class:`CiStopped`.
+
+    ``target``: the toolkit the change is to, the authoring session's (as :func:`run_gate`'s);
+    ``None`` only for a run by hand (:func:`_target`)."""
     worktree = Path(worktree)
+    target = _target(target)
     task = asyncio.current_task()
 
     async def watch() -> None:
@@ -2242,10 +2279,11 @@ async def run_tests_job(worktree: Path, tool_spec: ToolSpec, *, runner: Any | No
 
     watcher = asyncio.ensure_future(watch()) if runner is not None else None
     try:
-        targets = collect_targets(worktree)
-        test_runner, watched = _default_runner(worktree, targets, tool_spec, runner)
-        outcome = await _judged_tests(worktree, targets, changeset_manifest(worktree),
-                                      _git(worktree, "rev-parse", "HEAD").strip(), test_runner, watched)
+        targets = collect_targets(worktree, target)
+        test_runner, watched = _default_runner(worktree, targets, tool_spec, runner, target=target)
+        outcome = await _judged_tests(worktree, targets, changeset_manifest(worktree, target),
+                                      _git(worktree, "rev-parse", "HEAD").strip(), test_runner, watched,
+                                      target)
     except (asyncio.CancelledError, Exception):
         if runner is not None and runner.stopped:
             raise CiStopped("the run was stopped") from None
@@ -2277,6 +2315,7 @@ def ci_run_limit_s(worktree: Path) -> int:
 
 async def _run_layer_b(
     test_runner: TestRunner, export: Path, test_paths: list[str], *, watched: dict | None = None,
+    target: ToolkitContract,
 ) -> dict:
     """Layer B per environment (B3c-2): each package's tests run in the environment its
     ``tool_config.yaml`` names, built from the judged definition in ``export`` into the gate's own
@@ -2293,7 +2332,7 @@ async def _run_layer_b(
     test_paths)`` call."""
     # The default runner tests a package naming no environment in the default one, judged like any
     # other; an injected runner keeps `None` for it.
-    default = pipeline_toolkit().default_env if watched is not None else None
+    default = target.default_env if watched is not None else None
 
     def runs_in(package: str) -> str | None:
         return _package_env(export / package) or default
@@ -2303,7 +2342,7 @@ async def _run_layer_b(
         groups.setdefault(runs_in(path.split("/", 1)[0]), []).append(path)
     earlier: dict[str | None, list[str]] = {}
     if watched is not None:
-        for path in _earlier_tests(export):
+        for path in _earlier_tests(export, target):
             earlier.setdefault(runs_in(path.split("/", 1)[0]), []).append(path)
             groups.setdefault(runs_in(path.split("/", 1)[0]), [])
     if list(groups) == [None] and not earlier:
@@ -2338,13 +2377,13 @@ async def _run_layer_b(
     return merged
 
 
-def _earlier_tests(export: Path) -> list[str]:
+def _earlier_tests(export: Path, target: ToolkitContract) -> list[str]:
     """The toolkit's test folders, relative to ``export``: every package's ``tests/`` (the toolkit's
     layout) and its root-level checks, the ``tests/`` of every other top-level folder (a support
     package such as the store helper, whose checks judge every tool: value boxes row 8) and a
     ``tests/`` at the root. The runner selects their fast tests (the toolkit contract's
     ``test_classes.fast``) and leaves out the change's own test files, which ran already."""
-    folders = {f"{p}/tests" for p in pipeline_toolkit().packages(export) if (export / p / "tests").is_dir()}
+    folders = {f"{p}/tests" for p in target.packages(export) if (export / p / "tests").is_dir()}
     folders |= {f"{d.name}/tests" for d in export.iterdir()
                 if d.is_dir() and not d.is_symlink() and not d.name.startswith((".", "_"))
                 and (d / "tests").is_dir() and not (d / "tests").is_symlink()}

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.models.providers import provider_for
+from auto_research.toolkit_contract import pipeline_toolkit
 from auto_research.models.providers._harness_only import HarnessOnlyProvider
 from auto_research.models.types import CHAT_PROVIDERS, RoleModelConfig
 from auto_research.sandbox.coder.backend import CoderBackend
@@ -517,6 +518,7 @@ def test_build_backend_dispatches_on_the_members_harness(tmp_path):
         max_turns=5,
         monitor=None,
         sdk_client_factory=lambda built: options.append(built) or _FakeSdkClient(),
+        target=pipeline_toolkit(),
     )
 
     claude = merge_flow._build_backend(

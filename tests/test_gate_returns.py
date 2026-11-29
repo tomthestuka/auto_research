@@ -22,6 +22,7 @@ import pytest
 
 from auto_research.sandbox import gate, returns
 from auto_research.sandbox.gate import run_gate
+from auto_research.toolkit_contract import pipeline_toolkit
 from tests.test_gate import _git, _make_repo, _spec
 
 _MANIFEST = (
@@ -370,7 +371,7 @@ def analysis_env(monkeypatch):
     if not jail.jail_available()[0]:
         pytest.skip("the OS jail is required and bwrap cannot run here")
     monkeypatch.setattr(jail, "_config", lambda: {})
-    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets: 120)
+    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets, target=None: 120)
 
 
 def _repo(tmp_path, tool: str, test: str, *, extra_files: dict[str, str] | None = None,
@@ -531,7 +532,8 @@ def test_run_ones_pytest_scratch_is_gone_before_run_two(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gate, "_orchestration_config", lambda: {})
     host = Environment(name="host", prefix=Path(sys.prefix), owner="human")
-    result = asyncio.run(gate._default_test_runner(repo, [str(pkg)], timeout_s=120, environment=host))
+    result = asyncio.run(gate._default_test_runner(repo, [str(pkg)], timeout_s=120, environment=host,
+                                                 target=pipeline_toolkit()))
     assert result["results"][0].passed, result["results"][0].detail
     assert result["deterministic"], result.get("determinism_detail")
 
@@ -673,7 +675,7 @@ def test_earlier_tests_that_run_past_the_limit_fail_as_unfinished(tmp_path, anal
     # The limit holds every run of this gate: it covers the change's own two jailed pytest runs under
     # a loaded host (`-n 4`), and the earlier test sleeps far past it (step 4a: 15 s -> 6 s).
     limit = 6
-    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets: limit)
+    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets, target=None: limit)
     slow = {"demo_utils/tests/test_sleeps.py": "import time\n\n\ndef test_sleeps():\n    time.sleep(60)\n"}
     report = _gate(_repo(tmp_path, *_CLEAN_TOOL, base_files=slow))
     bad = [c for c in report.layer_b if c.name == "layer_b.regression" and not c.passed]
@@ -690,7 +692,7 @@ def test_earlier_tests_run_in_the_environment_their_package_names(tmp_path, monk
     if not jail.jail_available()[0]:
         pytest.skip("the OS jail is required and bwrap cannot run here")
     monkeypatch.setattr(jail, "_config", lambda: {})
-    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets: 120)
+    monkeypatch.setattr(gate, "_gate_test_timeout", lambda worktree, targets, target=None: 120)
     repo = _make_repo(tmp_path)
     _derived_package(repo, monkeypatch)
     lib_test = repo / "demo_utils" / "lib" / "test_demo.py"

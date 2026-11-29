@@ -382,10 +382,9 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   spawned child's file, `add_seat`; Open items). The folder is inside the `run`/`runs` places (read-only
   to units: navigation).
 - **The coding pipeline's target** (kind B, ruling 2026-11-22): the lead seat's grant (`pipeline_target(
-  definitions, holders)`; `RunSeats.pipeline`), bound for the run (`toolkit_contract.bind_pipeline`;
-  another target while another run of the process holds the contract is refused) and read by the
-  pipeline (`pipeline_toolkit()`); the check against another run's target runs at the topology check
-  and before any file is written (`graph.runtime._check_target`, `toolkit_contract.check_pipeline`). The
+  definitions, holders)`; `RunSeats.pipeline`), which travels with each authoring session the lead
+  builds (`build_authoring_session(target=…)`, row K1; no process-wide binding); holders naming two
+  toolkits are refused at the topology check and before any file is written. The
   lead offers authoring only when its seat holds the grant (`authoring_possible`) and a worker on the
   target toolkit asks for a tool (`DebateToConverge._requested_on_target`); its turn names the target
   (a data line); a committed tool is noted on the tasks of the workers on the target only. A resume's branch heal reads the target from the
@@ -1124,8 +1123,8 @@ and documents sent with the next opening message through the sanitiser (`_media`
   `tests/test_report_jobs.py`).
 
 ## Open items for later steps
-- Step 6: the pipeline grant becomes holdable by any unit; its target then travels with the session
-  (today it is run-bound: `toolkit_contract.bind_pipeline`, one pipeline per run).
+- Step 6: the pipeline grant becomes holdable by any unit (its target already travels with the
+  session, row K1; the run still offers it on the lead seat only).
 - Step 6: a unit granted the coding pipeline whose reach has no network still drives an author
   harness whose shell has the network (`network: false` binds the unit's own processes only).
 - R2g residuals: a kill between a child's `add_seat` and its `unit.spawn` leaves a seat file the replay
@@ -1383,3 +1382,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   parent wrote printed as [ ] (`provenance.bindings.escape_reserved`): only the runtime draws a value's box.
 - 2026-11-28 — Value boxes row 9: `Unit.run_brief` and the answer turn's `your_turn` text ask the unit
   to rest every value on a citation (was "every number on a receipt").
+- 2026-11-28 — Phase 3 step 6 row K1: the pipeline target is no longer bound for the run; the lead seat's grant reaches each authoring session through its construction (`agents.roles._pipeline_target`).
