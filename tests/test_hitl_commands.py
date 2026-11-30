@@ -19,9 +19,9 @@ from auto_research.run_control import STOP_SENTINEL, RunControl
 
 def _roster():
     return [
-        ("reviewer", "reviewer", "claude-fable-5"),
-        ("analyst", "analyst_lead", "claude-opus-4-8"),
-        ("analyst", "analyst_worker_0", "claude-sonnet-5"),
+        ("reviewer", "reviewer", "claude-fable-5", "Reviews the results."),
+        ("analyst", "analyst_lead", "claude-opus-4-8", "Judges the analysts' work."),
+        ("analyst", "analyst_worker_0", "claude-sonnet-5", "Runs the analysis."),
     ]
 
 
@@ -60,6 +60,7 @@ def test_help_lists_commands_and_roster():
     out = _run(dispatch_command("/help", _ctx()))
     assert "/steer" in out and "/status" in out and "/stop" in out
     assert "analyst_worker_0" in out and "claude-sonnet-5" in out   # roster shown
+    assert "- `3` · `analyst` · `analyst_worker_0` · `claude-sonnet-5` — Runs the analysis." in out
 
 
 def test_unknown_command_falls_back_to_help():
@@ -113,7 +114,7 @@ def test_help_numbers_the_roster():
 def test_steer_all_broadcasts_to_every_role():
     ctx = _ctx()
     _run(dispatch_command("/steer all wrap up soon", ctx))
-    for _, key, _ in _roster():
+    for _, key, _, _ in _roster():
         assert ctx.run_control.drain_steer(key) == ["wrap up soon"]
 
 

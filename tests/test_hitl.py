@@ -610,8 +610,8 @@ def _cmd_ctx(rc=None):
     return CommandContext(
         run_control=rc or RunControl(),
         roster=lambda: [
-            ("analyst", "analyst_lead", "claude-opus-4-8"),
-            ("analyst", "analyst_worker_0", "claude-sonnet-5"),
+            ("analyst", "analyst_lead", "claude-opus-4-8", "Judges the analysts' work."),
+            ("analyst", "analyst_worker_0", "claude-sonnet-5", "Runs the analysis."),
         ],
     )
 

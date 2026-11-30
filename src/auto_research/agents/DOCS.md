@@ -1392,3 +1392,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-30 — Main's ruling F3: `list_peers_tool_def(spawn=)`, `wait_for_reply_tool_def(spawn=)` and
   `execute_wait_for_reply(..., spawn=)` name child units only for a seat holding `spawn` (default `True`: as before,
   byte for byte).
+- 2026-11-30 — `react.definition_summary(name)`: a definition's template `summary`; the `spawn` tool's
+  `definition` description and `list_peers` read it (`_PEER_ROLES`, a hand-written copy, retired).

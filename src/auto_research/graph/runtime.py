@@ -786,18 +786,26 @@ def command_context(
     (``models/registry.py``), so it resolves or the run never launched."""
     from auto_research.hitl.commands import CommandContext, make_status_answer
 
-    def roster() -> list[tuple[str, str, str]]:
+    def summary(seat: Any, name: str) -> str:
+        # What the seat is for: its definition's summary (its seat's file); a stand-in seat, its template's.
+        from auto_research.agents.react import definition_summary
+
+        if getattr(type(seat), "definition_name", None) is not None:
+            return seat.definition.summary
+        return definition_summary(name)
+
+    def roster() -> list[tuple[str, str, str, str]]:
         entries = [
             ("reviewer", getattr(reviewer, "agent_key", None) or "reviewer",
-             _model_label(reviewer.model) or "?"),
+             _model_label(reviewer.model) or "?", summary(reviewer, "reviewer")),
             ("analyst", getattr(lead, "agent_key", None) or "analyst_lead",
-             _model_label(lead.model) or "?"),
+             _model_label(lead.model) or "?", summary(lead, "analyst_lead")),
         ]
         for i, w in enumerate(workers):
             entries.append(("analyst", getattr(w, "agent_key", None) or f"analyst_worker_{i}",
-                            _model_label(w.model) or "?"))
+                            _model_label(w.model) or "?", summary(w, "analyst_worker")))
         entries.append(("librarian", getattr(io_agent, "agent_key", None) or "librarian_io",
-                        _model_label(io_agent.model) or "?"))
+                        _model_label(io_agent.model) or "?", summary(io_agent, "librarian_io")))
         return entries
 
     jsonl_path = getattr(monitor, "jsonl_path", None)

@@ -1,5 +1,6 @@
 # The reviewer: the sole I/O (CLAUDE.md §2b). Every value is today's (field meanings: src/auto_research/units/DOCS.md).
 name: reviewer
+summary: "Reviews the team's results against the literature, routes the work, and writes the report to the human."   # what the unit is for, one line
 source: rev                      # receipt handles rev:dN …; absent, the source is the instance name
 model: reviewer                  # models.yaml role
 prompt: reviewer.md              # prompts/; conventions.md is loaded before it

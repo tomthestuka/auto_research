@@ -1,5 +1,6 @@
 # The analyst lead: adjudicates the workers and briefs the coding pipeline. Every value is today's.
 name: analyst_lead
+summary: "Judges the analysts' work, decides whether another round is needed, and briefs new tools."   # what the unit is for, one line
 model: analyst_lead              # models.yaml role
 prompt: analyst_lead.md          # prompts/; conventions.md is loaded before it
 report: lead_report

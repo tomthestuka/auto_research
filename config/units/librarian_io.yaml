@@ -1,5 +1,6 @@
 # The librarian (librarian_io): searches and reads the literature, files a LiteratureReport. Every value is today's.
 name: librarian_io
+summary: "Searches and reads the literature, and files what the papers say with where it says it."   # what the unit is for, one line
 source: lib                      # receipt handles lib:pN, lib:wN
 model: librarian_io              # models.yaml role
 prompt: librarian_io.md          # prompts/; conventions.md is loaded before it

@@ -1,5 +1,6 @@
 # An analyst worker: runs the toolkit's tools in its jailed REPL. Every value is today's.
 name: analyst_worker
+summary: "Runs the analysis with the toolkit's tools on data, and reports the results it produced."   # what the unit is for, one line
 model: analyst_worker            # models.yaml role
 prompt: analyst_worker.md        # prompts/; conventions.md is loaded before it
 report: worker_report

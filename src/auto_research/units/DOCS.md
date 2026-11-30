@@ -27,6 +27,7 @@ definition.
 | Field | Type | Today's values differ between |
 |---|---|---|
 | `name` | identifier, = file stem | identity: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead` (each matches its model role, prompt file and channel address) |
+| `summary` | one plain line, required (user ruling 2026-11-30) | identity: what the unit is for; read by the `spawn` tool's description, `list_peers`, the overseer's team view, `/help`'s roster and the JSON Schema |
 | `source` | receipt handle prefix, optional | identity (user ruling 2026-11-19): reviewer `rev`, librarian_io `lib`; absent, the instance's name (`analyst_worker_<n>`, `analyst_lead`) |
 | `model` | `models.yaml` role | every role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`) |
 | `prompt` | file in `prompts/` (a unit role's) | every role (`conventions.md` is loaded before each) |
@@ -1135,8 +1136,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   verdict recorded with `resumed: true`; the spawn is not performed (the caller's interrupted `spawn` was
   answered from the ledger: no child was created). A new review waits for those re-issues first. A spawn
   whose verdict is recorded is never reviewed again.
-- **The prompt names today's four definitions** (`librarian_io`, `analyst_worker`, `analyst_lead`,
-  `reviewer`): its list changes when lead and worker merge into one `analyst` definition (step 6a).
+- **What each definition is for** reaches the overseer in its team view: the definitions a unit of the run
+  may spawn (`spawnable`: every grant's `spawn` over the instance table), each with its template's
+  `summary`; the prompt names none.
 
 ## Interfaces / Contracts
 - `load_definitions(directory=None) -> dict[str, UnitDefinition]`: every `*.yaml` in `directory`
@@ -1773,3 +1775,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   else `OUT_OF_TURNS_NO_SPAWN`: the user's ruled text without "spawn a subagent on this"), used by the job's answer
   and by `hitl.router` for a resumed answer; `pipeline.session_tools(..., spawn=)` gives the holder's
   `wait_for_reply` the same description as the channel's.
+- 2026-11-30 — `UnitDefinition.summary` in every template (user ruling): the overseer's team view lists the
+  definitions a unit of the run may spawn with their summaries (`overseer.spawnable`); its prompt names none.
