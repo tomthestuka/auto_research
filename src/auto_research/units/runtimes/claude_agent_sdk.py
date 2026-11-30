@@ -55,6 +55,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from auto_research.monitor.events import CURRENT_INSTANCE
 from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
 from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
 from auto_research.models.types import (
@@ -936,11 +937,19 @@ class ClaudeAgentRuntime:
         if meter is None:
             return
         total = ModelUsage(**{field: sum(getattr(u, field) for u in usages) for field in ModelUsage.model_fields})
+        token = self._booking_instance()
         try:
             await meter.record_call(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
                                     self.unit.model.config, total)
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
+        finally:
+            CURRENT_INSTANCE.reset(token)
+
+    def _booking_instance(self) -> Any:
+        """Name this unit as the instance whose spend is booked now (``cost.call``'s ``instance``):
+        a booking at the process's close, or from its reader, runs outside any turn of the unit."""
+        return CURRENT_INSTANCE.set(getattr(self.unit, "agent_key", None) or self.unit.role)
 
     async def _book_transcript(self, transcript: Path, through: str | None) -> dict[str, Any]:
         """Book the requests a dead CLI process streamed past its last booking, from the session's
@@ -981,6 +990,7 @@ class ClaudeAgentRuntime:
         if meter is None or total is None:
             return
         member = self.unit.model.config
+        token = self._booking_instance()
         try:
             await meter.record_session_total(
                 role=getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
@@ -988,6 +998,8 @@ class ClaudeAgentRuntime:
                 session_id=key or self._cost_key, cumulative_usd=float(total))
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
+        finally:
+            CURRENT_INSTANCE.reset(token)
 
     async def _blocks(self, text: str, figures: Sequence[Any], documents: Sequence[Any]) -> list[dict]:
         """A user message with media as the API's content blocks, each medium through the model-input

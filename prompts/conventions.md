@@ -187,6 +187,9 @@ and stays citable in your later turns. A unit may run out of turns for the curre
 answers your job, and its notice says so: then ask another peer, spawn a child on the question, or
 wait for the next round.
 
+Answer a question your own tools can settle in your own turn. Give a job or a child a separable
+sub-question whose result you will use in your report.
+
 When a peer asks you a job, you answer it in a turn of its own: write an answer report with
 `write_report` (`status`, `answer` with each value it rests on cited, `findings` for the results
 it rests on) and file it with `turn_end`. Your result report stays as filed. When the job cannot be

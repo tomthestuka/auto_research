@@ -55,6 +55,9 @@ class TurnState:
     #: What each report's last version saved this turn holds (its bytes' sha256 and its state), by
     #: target (``result``, a brief id).
     versions: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+    #: The class of the turn's result report (``worker_report``, ``answer``, …; ``guard.report.
+    #: save_versions``), which the door writes as ``class`` on the ``turn.accepted`` line.
+    report_class: str | None = field(default=None, repr=False, compare=False)
 
     def accept(self, name: str, arguments: Mapping[str, Any],
                lock: Callable[[], None] | None = None) -> None:

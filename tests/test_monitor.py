@@ -484,8 +484,8 @@ def test_run_research_returns_monitor_with_fake_dependencies(tmp_path: Path, mon
     assert "env.fingerprint.error" not in events
     assert "librarian.literature.report" in events
     assert "reviewer.review.verdict" in events
-    # The run closes on the derived digest, one event after the finish record.
-    assert events[-2:] == ["run.finish", "run.summary"]
+    # The run closes on the derived digest, one event after the finish record, then its counters.
+    assert events[-3:] == ["run.finish", "run.summary", "run.metrics"]
     assert "## Reviewer" in run.markdown()
     # A summary is available for the caller (and printed to the stream) — derived, never hand-built.
     summary = run.summary()

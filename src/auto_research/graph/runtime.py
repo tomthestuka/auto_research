@@ -2227,3 +2227,25 @@ async def _record_run_summary(monitor: RunMonitor) -> None:
         )
     except Exception:  # noqa: BLE001 — the digest is observability, never a run outcome
         pass
+    await _record_run_metrics(monitor)
+
+
+async def _record_run_metrics(monitor: RunMonitor) -> None:
+    """Record the run's counters (``monitor.metrics.run_metrics`` over its ledger and receipt store)
+    as one ``run.metrics`` line, after ``run.summary``; a ledger-less monitor records none. A failure
+    to compute them is recorded on that line (``{"error": …}``), never a run outcome."""
+    from auto_research.monitor.metrics import METRICS_EVENT, ledger_metrics, run_receipts
+
+    path = getattr(monitor, "jsonl_path", None)
+    if not path:
+        return
+    try:
+        metrics = ledger_metrics(path, store=run_receipts(getattr(monitor, "run_id", None)))
+        line = (f"Run metrics: {sum(metrics['reports'].values())} accepted report(s), "
+                f"{metrics['citations']['evidence']} evidence citation(s), ${metrics['cost_usd']:.4f}")
+    except Exception as exc:  # noqa: BLE001 — the counters are observability, never a run outcome
+        metrics, line = {"error": repr(exc)}, f"Run metrics could not be computed: {exc!r}"
+    try:
+        await monitor.record("run", METRICS_EVENT, level=1, summary=line, data=metrics)
+    except Exception:  # noqa: BLE001 — a ledger that cannot take the line ends the run as it was
+        pass

@@ -14,7 +14,7 @@ ports the guard to other agent SDKs (the step-1 harness plan).
 - **No eager imports.** `guard/__init__.py` imports nothing, so each submodule loads only what it
   needs. `guard.report` reads `agents.react`, and `agents` imports the guard back. The cycle stays
   safe because `agents.react` re-exports the moved executors lazily (module `__getattr__`).
-- **The turn's exit state (`turn.py`, step 3 T1).** One `TurnState` per unit turn, owned and
+- **The turn's exit state (`turn.py`, step 3 T1).** `TurnState.report_class` holds the turn's result report class (`report.result_class`), which the door writes as `class` on `turn.accepted` (2026-11-30). One `TurnState` per unit turn, owned and
   written by the guard, never by the harness: which terminal call the guard accepted (`accepted`)
   and how many guarded non-terminal calls are running (`in_flight`; a terminal call is never counted,
   so a `turn_end` refused while others are in flight never counts itself). The guard records an acceptance where it
@@ -814,3 +814,8 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-29 — Row K6 (main's ruling B1): in a resumed turn `author_chain` is answered `RESUMED_AUTHORING` ("author_chain runs in a fresh turn: a job sent to you with ask, or your next task, opens one; reply with what you need."), an error; `RESUME_CLOSED` unchanged for every unit.
 - 2026-11-29 — Row K6b: `REGRANT_TOOL` (`regrant`), declared after `spawn` to a seat holding a spawn right and run by `ChannelGuard` (`Seat.spawn.regrant(child, grant)`).
 - 2026-11-29 — Row K6b review: `Seat.withdrawn` (the unit's withdrawn tools): a kept turn still declaring a withdrawn `spawn` or `regrant` answers it "withdrawn by <parent>"; an interrupted `regrant` is answered from the ledger (`_interrupted_regrant`: the child's `unit.regrant` after the call started, else not changed).
+- 2026-11-30 — `TurnState.report_class` (the turn's result report class), set by `report.save_versions`
+  through `report.result_class(provider)` (the report holder's `report_class`, `answer` for a job's answer,
+  `literature_report` for the librarian's own editor); the door writes it as `class` on `turn.accepted`
+  (main's ruling: `monitor.metrics` reads a report's class where it was accepted, since a seat's kind can be
+  edited at launch or spawn).

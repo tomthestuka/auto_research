@@ -653,3 +653,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — Row K8 review ruling 12: `_pipeline_refusal` names git's lock files (`index.lock`, `HEAD.lock`, the authoring branch's ref lock) left by a landing cut inside its fast-forward, so a person can remove them; residual: such a kill needs that person.
 - 2026-11-30 — `position.FORMAT_CHANGES[4]`: a format-3 ledger is refused at resume, saying that since 2026-11-30
   an `author_chain` call files its chain as one list of links.
+- 2026-11-30 — `_record_run_summary` is followed by `_record_run_metrics`: one `run.metrics` line
+  (`monitor.metrics.ledger_metrics` over the run's ledger and its own receipt store; `{"error": ...}` when
+  it cannot be computed) at every place the run records its summary.

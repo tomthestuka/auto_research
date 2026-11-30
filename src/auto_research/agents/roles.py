@@ -61,6 +61,7 @@ from auto_research.harness.loop import (  # noqa: F401
     run_loop,
 )
 from auto_research.monitor import RunMonitor
+from auto_research.monitor.events import CURRENT_INSTANCE
 from auto_research.models import (
     ModelGroupHandle,
     ModelHandle,
@@ -142,11 +143,15 @@ def _one_turn_at_a_time(method):
         if held is None or held[0] is not loop:
             held = self._turn_lock = (loop, asyncio.Lock())
         async with held[1]:
+            # The instance whose turn this is, for what is priced inside it (``cost.call``'s instance).
+            token = CURRENT_INSTANCE.set(getattr(self, "agent_key", None) or getattr(self, "role", None))
             try:
                 result = await method(self, *args, **kwargs)
             except BaseException:
                 self._pending_wake = []
                 raise
+            finally:
+                CURRENT_INSTANCE.reset(token)
             wake = list(getattr(self, "_pending_wake", ()))
             self._pending_wake = []
             channel = getattr(self, "channel", None)
@@ -1561,6 +1566,22 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
     """
     from auto_research.schemas import AnswerReport, ReviewerReport
 
+    texts, named = claim_texts(report, own_source=own_source)
+    if store is not None and not isinstance(report, LiteratureReport | AnswerReport | ReviewerReport):
+        named.extend(_receipt_handles_for_figures(store, getattr(report, "figures", None) or ()))
+    cited = [b.handle for text in texts for b in parse_bindings(text, own_source=own_source)]
+    return list(dict.fromkeys([*cited, *named]))
+
+
+def claim_texts(report: Any, *, own_source: str | None = None) -> tuple[list[str], list[str]]:
+    """A filed report's claim texts (never a brief) and the handles it names outside them, by kind
+    (:func:`cited_receipts` lists what they cite; ``monitor.metrics`` counts their citations' boxes):
+    a literature report's findings' claims, summary and gaps, its findings' ``support`` (``self:``
+    read as ``own_source``); a reviewer report's prose (``reviewer_claims``) and placed figures; a
+    job's answer and findings; an analyst report's summary, uncertainty and findings (its figures'
+    receipts need the store, so :func:`cited_receipts` adds them)."""
+    from auto_research.schemas import AnswerReport, ReviewerReport
+
     texts: list[str] = []
     named: list[str] = []
     if isinstance(report, LiteratureReport):
@@ -1581,10 +1602,7 @@ def cited_receipts(report: Any, *, store: ReceiptStore | None, own_source: str |
     else:
         texts = [getattr(report, "summary", "") or "", getattr(report, "uncertainty", "") or "",
                  *(getattr(report, "findings", None) or [])]
-        if store is not None:
-            named.extend(_receipt_handles_for_figures(store, getattr(report, "figures", None) or ()))
-    cited = [b.handle for text in texts for b in parse_bindings(text, own_source=own_source)]
-    return list(dict.fromkeys([*cited, *named]))
+    return texts, named
 
 
 def _cycle_instruction(authoring: bool, tool_requests: Mapping[str, Any], rounds_left: int,

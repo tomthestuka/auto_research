@@ -339,6 +339,9 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
 - `RunView(store)` — a `ScopedLookup` that sees every receipt of the run (viewing, never citing).
 - `ReceiptStore.for_run(run_dir) -> ReceiptStore` — the one store per run in this process; every
   role gets its store here (two instances on one directory would mint duplicate handles).
+- `ReceiptStore.at(root, *, read_only=False) -> ReceiptStore` — the process's one store over the receipts
+  folder `root` (`for_run` calls it); with `read_only` and no store held, an unregistered reader that skips a
+  torn last line, never cuts it, and refuses `mint` and `put_blob` (`.read_only`).
 - `store.is_evidence(receipt) -> bool` (a toolkit result per `toolkit_contract.is_toolkit_receipt`:
   recorded toolkit declared, recorded toolkit commit; never a receipt of a listing tool,
   `store.is_navigation(receipt)`: `Receipt.returns == {"": "navigation"}`);
@@ -680,3 +683,11 @@ Rulings in force:
   as a file stays a choice; only an untracked file makes a chain unknown.
 - 2026-11-30 — Store retire row: `inputs.RetiredRecord` (a `NoSuchRecord`); `record_pins` passes its text (the
   store's: retired by the human on <date>: <reason>) to the model; every other refusal unchanged.
+- 2026-11-30 — `ReceiptStore.at(root, *, read_only=False)`: the process's one store over a receipts folder
+  (`for_run` calls it); `read_only` when this process holds none returns an unregistered store whose load
+  skips a torn last line without cutting it and which mints and stores nothing (`ReceiptStore.read_only`), so
+  `python -m auto_research.monitor metrics` over a live run's ledger never cuts a line the run is writing
+  (main's condition, CLAUDE.md §13 R2a).
+- 2026-11-30 — Run metrics review: a read-only store reads the record's whole lines as they stand
+  (`ledger_end`), skips a torn line that ends it and refuses one a whole line follows (damage), as the
+  writer refuses it.
