@@ -584,7 +584,8 @@ named validators (`worker_report_problems`, `lead_turn_problems`, `reviewer_turn
 ## Interfaces / Contracts
 Prompt loading:
 - `load_prompt(role, root=None, runtime=None, tools=()) -> str` loads `prompts/<role>.md` — for a unit role
-  (`UNIT_ROLES`: reviewer, librarian, worker, lead) `prompts/conventions.md` first, then, for a unit
+  (`UNIT_ROLES`: reviewer, librarian, worker, lead; the overseer, in `UNIT_PROMPT_ROLES` beside them, reads its
+  own file alone) `prompts/conventions.md` first, then, for a unit
   on another agent runtime than ours (`runtime`, its member's package; ruling (b) 2026-11-22), that
   runtime's tool-name note `prompts/runtime_<package>.md` when it exists (`runtime_filename`), then
   the role's file (`CONVENTIONS_FILENAME`) — strips each, and raises `ValueError` if any references
@@ -1372,3 +1373,8 @@ Rulings in force (detail in the body where it states current behaviour):
   `compaction.context_host`); the config key `structured_retry_cap` is retired (preflight `config_keys`).
 - 2026-11-30 — `StoreUnreachable` moved to `store.records` (main's layering ruling: the store owns its outage
   error); `brief_records` imports it from there.
+- 2026-11-30 — The overseer's verdict: report class `overseer_verdict` (`report_jobs.OVERSEER_CLASS`, jobs
+  `overseer_written` (parse) and `overseer_rules` (route), both required, read from `units.overseer`);
+  `react.OVERSEER_BLOCKS`/`OVERSEER_FIELDS` and their `report_blocks` branch; `prompts`: role `overseer`
+  (`overseer.md`, read alone, no conventions) and `UNIT_PROMPT_ROLES` (the prompts a unit definition may
+  name); `roles._team_for_role("overseer")` is team `overseer`.

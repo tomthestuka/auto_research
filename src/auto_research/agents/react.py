@@ -1724,17 +1724,31 @@ VERDICT_BLOCKS: tuple[Block, ...] = (
 #: The verdict's fields, its report surface's ``prose_fields``.
 VERDICT_FIELDS: tuple[str, ...] = tuple(b.field for b in VERDICT_BLOCKS)
 
+#: The overseer's verdict on a hand-out (``OverseerVerdict``) as a document: filed in its own loop and
+#: submitted with ``turn_end``, like every report.
+OVERSEER_BLOCKS: tuple[Block, ...] = (
+    Block("approved", "approved", "bool",
+          "true to let the hand-out go as written; false to return it to the unit that handed it out"),
+    Block("reasons", "reasons", "text",
+          "with false, what to change in the brief or the grant, specific enough to act on; with true, "
+          "what makes the cut sound, in a sentence or two"),
+)
+#: The overseer verdict's fields, its report surface's ``prose_fields``.
+OVERSEER_FIELDS: tuple[str, ...] = tuple(b.field for b in OVERSEER_BLOCKS)
+
 
 def report_blocks(prose_fields: Sequence[str], report_model: type | None = None) -> tuple[Block, ...]:
     """The document blocks of a report surface (A7): the analysts' (figures always), the co-lead's
     verdict's, else the reviewer's. A surface field with no block is a typo in a surface constant
     and raises."""
-    from auto_research.schemas import ToolReviewVerdict
+    from auto_research.schemas import OverseerVerdict, ToolReviewVerdict
 
     if report_model is None or _is_figured(report_model):
         blocks = blocks_for(prose_fields, ANALYST_BLOCKS, always=("cited_figures",))
     elif issubclass(report_model, ToolReviewVerdict):
         blocks = blocks_for(prose_fields, VERDICT_BLOCKS)
+    elif issubclass(report_model, OverseerVerdict):
+        blocks = blocks_for(prose_fields, OVERSEER_BLOCKS)
     elif issubclass(report_model, AnswerReport):
         blocks = blocks_for(prose_fields, ANSWER_BLOCKS)
     else:

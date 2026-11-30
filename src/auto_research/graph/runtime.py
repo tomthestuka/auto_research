@@ -9,6 +9,7 @@ import os
 import signal
 import uuid
 from collections.abc import Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -435,12 +436,18 @@ class RunLaunch:
 
 
 def _seat_classes(*, reviewer: Any = None, io_agent: Any = None, lead: Any = None,
-                  workers: Sequence[Any] | None = None) -> dict[str, type]:
+                  workers: Sequence[Any] | None = None, overseer: bool = False) -> dict[str, type]:
     """Each unit seat of the run by instance, as its role class: a seat passed in that is a unit, or one
     the run builds (``None``; workers: the first ``DEFAULT_WORKER_COUNT`` members of the worker
-    definition's model role, as :func:`default_workers` builds them). A duck-typed fake is left out."""
+    definition's model role, as :func:`default_workers` builds them). A duck-typed fake is left out.
+    ``overseer``: the run is launched with the overseer (``units.overseer``), a seat of its own."""
     from auto_research.units.definitions import definition_of
+    from auto_research.units.overseer import OVERSEER, OverseerAgent
     from auto_research.units.unit import Unit
+
+    if overseer:
+        return {**_seat_classes(reviewer=reviewer, io_agent=io_agent, lead=lead, workers=workers),
+                OVERSEER: OverseerAgent}
 
     if workers is None:
         count = len(resolve(definition_of(AnalystWorkerAgent.definition_name).model).handles[:DEFAULT_WORKER_COUNT])
@@ -499,7 +506,8 @@ async def check_seat_topology(
     takes no edits; a resume whose seat files exist reads them against the run's seat record; else
     each seat's definition with its edits passes what its template passes
     (``units.seats.seat_definitions``). Nothing is written. ``seats``: ``reviewer``, ``io_agent``,
-    ``lead``, ``workers`` as ``run_research`` holds them. A refusal is recorded on the ledger
+    ``lead``, ``workers`` as ``run_research`` holds them, and ``overseer`` (bool) when the run is launched
+    with it. A refusal is recorded on the ledger
     (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
     from auto_research.units.seats import SeatError, read_seats, seat_definitions, seats_dir
 
@@ -631,7 +639,7 @@ def _resumed_pipelines(run_id: str) -> list[str]:
         definitions = [seat.definition for seat in read_seats(run_id, instances).values()]
     named: dict[str, None] = {}
     for definition in definitions:
-        for name in definition.grant.author_tools:
+        for name in (definition.grant.author_tools if definition.grant is not None else ()):  # the overseer's: none
             named.setdefault(name, None)
     return list(named)
 
@@ -828,6 +836,9 @@ class RunSeats:
     #: The run's spawn registry (``units.spawn.Spawner``, step 5): every unit seat started in it, a
     #: granted one holding its spawn right.
     spawner: Any = None
+    #: The run's overseer seat (``units.overseer.OverseerAgent``) when the run is launched with it, else
+    #: None: no graph seat, off the channel; the spawn registry's gate holds it.
+    overseer: Any = None
 
     @property
     def all(self) -> tuple[Any, ...]:
@@ -853,6 +864,7 @@ async def wire_seats(
     retrieval: RetrievalBackend | None = None,
     seat_edits: Mapping[str, Mapping[str, Any]] | None = None,
     resume: bool = False,
+    overseer: bool = False,
 ) -> RunSeats:
     """Wire the run's graph seats as ``run_research`` runs them, into ``seats``: one function for
     the run path and for anything driving the seats outside the graph (``tests/invariants``), so
@@ -895,13 +907,18 @@ async def wire_seats(
     seats.workers = workers = list(workers)
     named = {"reviewer": reviewer, "librarian_io": io_agent, LEAD_KEY: lead,
              **{f"analyst_worker_{i}": worker for i, worker in enumerate(workers)}}
+    # The overseer (opt-in, ``units.overseer``): a seat of its own beside the graph's, no graph seat.
+    from auto_research.units.overseer import OVERSEER, Overseer, OverseerAgent
+
+    seats.overseer = OverseerAgent(monitor=monitor) if overseer else None
+    every = {**named, **({OVERSEER: seats.overseer} if overseer else {})}
 
     # Every seat runs from its own file (§9.4), before anything reads its definition below.
-    await wire_seat_files(run_id, named, edits=seat_edits, resume=resume, monitor=monitor)
+    await wire_seat_files(run_id, every, edits=seat_edits, resume=resume, monitor=monitor)
     seats.pipeline = lead.definition.author_toolkit if isinstance(lead, AnalystLeadAgent) else None
 
     # Per-agent workspace folders.
-    create_run_workspace(run_id, list(named))
+    create_run_workspace(run_id, list(every))
 
     # The units' processes (each executing unit's shell and /tmp, every unit's driver and opener),
     # closed if a later step fails, a half-started shell too; each REPL before them.
@@ -953,6 +970,12 @@ async def wire_seats(
     seats.spawner = spawner = Spawner(table, run)
     for name, seat in named.items():
         spawner.start(name, seat)
+    if seats.overseer is not None:
+        # Off the quick channel (no unit messages or asks it) and counted in no cap: wired with no
+        # router, opened on the ledger, held by the spawn registry as its gate.
+        await wire_unit(seats.overseer, OVERSEER, dataclasses.replace(run, router=None))
+        await open_unit_instances([seats.overseer], monitor)
+        spawner.overseer = Overseer(seats.overseer, spawner)
     # A stop (or a channel failure) ends the children, deepest first, before the run task's cancel
     # ends the starting units' turns (user ruling 2026-11-23: leaf to root, turns included).
     run_control.add_stop_step(spawner.close)
@@ -1241,6 +1264,7 @@ async def run_research(
     resume: bool = False,
     install_signal_handlers: bool = False,
     seats: Mapping[str, Mapping[str, Any]] | None = None,
+    overseer: bool = False,
 ) -> ResearchRun:
     """Run the graph and return the verdict, final state, and monitor.
 
@@ -1276,6 +1300,11 @@ async def run_research(
     seat runs from its own file under ``runs/<run_id>/seats/`` (:func:`wire_seat_files`); an unknown
     seat or field, or a value that does not validate or resolve, is refused at launch, before any
     model call. A resume reads the files its launch wrote and takes no ``seats``.
+
+    ``overseer=True`` launches the run with the overseer (``units.overseer``; off by default): a seat of
+    its own (``seats`` may edit it as ``overseer``) that reviews every ``spawn`` and ``ask`` before it
+    goes. Off, the run has no such seat, gate or cost. A resume runs as its launch recorded
+    (``run.start`` ``overseer``); asking for it on a run launched without it is refused.
 
     Missing agent dependencies are constructed from ``config/models.yaml``.
     Local retrieval uses ``SqliteRetrievalBackend`` by default (no LLM call).
@@ -1347,7 +1376,11 @@ async def run_research(
                 # Its seat files read, and the checkouts its seats author into hold no uncommitted edit
                 # (row K8): refused before anything is written.
                 refusal = _pipeline_refusal(run_id)
+            if launched is not None and refusal is None and overseer and not launched.get("overseer"):
+                refusal = ("the run was launched without the overseer, and a resume runs on what its launch "
+                           "recorded; start a new run to launch with it")
             if launched is not None and refusal is None:
+                overseer = bool(launched.get("overseer"))  # a resume runs as its launch recorded
                 request = ResearchRequest.model_validate(launched["request"])
                 max_iterations = launched.get("max_iterations", max_iterations)
                 report_formats = launched.get("report_formats", report_formats)
@@ -1419,7 +1452,7 @@ async def run_research(
             await _check_resumed_toolkits(run_id, run_monitor)
         # The topology (each seat's file, §9.4), before the preflight's paid checks: a refusal spends nothing.
         await check_seat_topology(run_id, seats, resume=resume, monitor=run_monitor, reviewer=reviewer,
-                                  io_agent=io_agent, lead=lead, workers=workers)
+                                  io_agent=io_agent, lead=lead, workers=workers, overseer=overseer)
         await run_preflight(human_handler=human_handler, monitor=run_monitor)
     except BaseException:
         await launch.end()
@@ -1464,6 +1497,7 @@ async def run_research(
             run_control=run_control, sandbox_settings=sandbox_settings,
             closing=setup, human_handler=human_handler, reviewer=reviewer, io_agent=io_agent,
             lead=lead, workers=workers, retrieval=retrieval, seat_edits=seats, resume=resume,
+            overseer=overseer,
         )
         reviewer, io_agent, lead, workers = wired.reviewer, wired.io_agent, wired.lead, wired.workers
         retrieval, registry = wired.retrieval, wired.registry
@@ -1496,6 +1530,8 @@ async def run_research(
                 # Each toolkit's own CI jobs (its ci.yaml at the launch commit, step 6 K3), with the
                 # file's SHA-256; a resume whose toolkit's file changed is refused.
                 "toolkit_ci": _bound_toolkit_ci(),
+                # The run was launched with the overseer (recorded only then); a resume runs as recorded.
+                **({"overseer": True} if overseer else {}),
             },
         )
         started = True

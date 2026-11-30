@@ -63,9 +63,11 @@ def test_each_definition_resolves_to_todays_folders(pinned):
         # The host /tmp, in the retired agent_fs_allow, is no place: every jailed process has a private one.
         "analyst_worker": Reach(read=(runs, t / "sw1", t / "sw2", t / "tk"), write=(runs / RUN / "analyst_worker_0",),
                                 stores=(("db", "producer"),)),
+        # The overseer (opt-in per run) reaches nothing: its view arrives in each review's task.
+        "overseer": Reach(read=(), write=(), environments=()),
     }
     instance = {"reviewer": "reviewer", "analyst_lead": "analyst_lead", "librarian_io": "librarian_io",
-                "analyst_worker": "analyst_worker_0"}
+                "analyst_worker": "analyst_worker_0", "overseer": "overseer"}
     definitions = load_definitions()
     assert {name: resolve_reach(d, run_id=RUN, instance=instance[name]) for name, d in definitions.items()} == expected
 
@@ -84,11 +86,12 @@ def test_the_definitions_place_names_are_todays():
         "analyst_lead": (("run", "papers", "toolkits"), (), {"db": "reader"}),
         "librarian_io": ((), (), {}),
         "analyst_worker": (("runs", "software"), ("own",), {"db": "producer"}),
+        "overseer": ((), (), {}),
     }
     # Step 5: every unit keeps the network; the worker keeps every environment its catalogue lists.
     assert {n: (d.reach.network, d.reach.environments) for n, d in definitions.items()} == {
         "reviewer": (True, ()), "analyst_lead": (True, ()), "librarian_io": (True, ()),
-        "analyst_worker": (True, "all"),
+        "analyst_worker": (True, "all"), "overseer": (True, ()),
     }
 
 

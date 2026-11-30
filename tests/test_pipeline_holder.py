@@ -118,6 +118,20 @@ def test_the_preflight_refuses_a_granting_template_no_pair_serves(tmp_path, monk
         check_author_reviewer_decorrelation()
 
 
+def test_the_vendor_check_refuses_definitions_that_do_not_load(tmp_path, monkeypatch):
+    """A template that does not load is refused by the check, naming it, never read as no template (a
+    swallowed load failure once let a granting template go unchecked)."""
+    from auto_research.sandbox.review import check_author_reviewer_decorrelation
+    from auto_research.units.definitions import DefinitionError
+
+    _models(tmp_path, monkeypatch)
+    template = tmp_path / "config" / "units" / "analyst_lead.yaml"
+    template.write_text(template.read_text(encoding="utf-8").replace("model: analyst_lead", "model: no_such_role"),
+                        encoding="utf-8")
+    with pytest.raises(DefinitionError, match="analyst_lead.yaml: model: unknown name 'no_such_role'"):
+        check_author_reviewer_decorrelation()
+
+
 # ── quick: the launch's seat checks ──────────────────────────────────────────────────────────────
 
 #: The definitions every shipped template may spawn.
@@ -145,9 +159,9 @@ def test_the_templates_grant_authoring_to_the_lead_alone():
     """CLAUDE.md §9.7 Grants: the lead's template authors into research_toolkit; every other template none."""
     from auto_research.units.definitions import load_definitions
 
-    authors = {name: d.grant.author_tools for name, d in load_definitions().items()}
+    authors = {name: d.grant.author_tools if d.grant is not None else None for name, d in load_definitions().items()}
     assert authors == {"analyst_lead": ("research_toolkit",), "analyst_worker": (), "librarian_io": (),
-                       "reviewer": ()}
+                       "reviewer": (), "overseer": None}
 
 
 def test_any_seat_whose_report_files_briefs_may_hold_the_grant(tmp_path, monkeypatch):

@@ -172,3 +172,18 @@ class FollowUpBrief(MessageModel):
             "build choice to the analyst team."
         ),
     )
+
+
+class OverseerVerdict(MessageModel):
+    """The overseer's verdict on one hand-out of work (a ``spawn`` or an ``ask``), filed through its
+    own ``turn_end`` (opt-in per run, user rulings 2026-11-30): ``approved`` lets the hand-out go; a
+    rejection's ``reasons`` reach the unit that handed it out as its tool's answer, so it may revise
+    and resubmit. It judges how the work is cut, never the science; it makes no claim and cites
+    nothing."""
+
+    approved: bool = Field(description="true lets the hand-out go as written; false returns it to its caller.")
+    reasons: str = Field(
+        min_length=1,
+        description=("Why: with false, what to change in the brief or the grant, specific enough to act "
+                     "on; with true, what makes the cut sound, in a sentence or two."),
+    )

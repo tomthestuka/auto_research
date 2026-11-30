@@ -30,6 +30,7 @@ from auto_research.schemas.report import ResearchReport
 from auto_research.schemas.requests import ResearchRequest
 from auto_research.schemas.review import (
     FollowUpBrief,
+    OverseerVerdict,
     ReviewerReport,
     ReviewerSection,
     ReviewerTable,
@@ -81,6 +82,7 @@ __all__ = [
     "ResearchReport",
     "ResearchRequest",
     "ReviewerReport",
+    "OverseerVerdict",
     "ReviewerSection",
     "ReviewerTable",
     "SearchRequest",

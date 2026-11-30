@@ -169,6 +169,22 @@ class Run:
         """Record the child of ``parent`` (its record or name) that its call ``call`` spawns from
         ``definition``, as ``<parent>/<call>``. Raises :class:`SpawnRefused` naming the rule it
         breaks (module docstring), ``ValueError`` for a parent this run does not hold."""
+        parent, name, held = self._spawn_rules(parent, definition, call=call)
+        if held is not None:
+            return held
+        return self._record(definition, name, parent=parent.instance, call=call, depth=parent.depth + 1,
+                            caps=(parent.max_agents, parent.max_depth))
+
+    def check_spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str) -> None:
+        """The rules :meth:`spawn` holds a spawn to, checked without recording it: raises
+        :class:`SpawnRefused` as :meth:`spawn` would now (the overseer reviews only a hand-out the
+        rules let go; ``units.overseer``). The table is unchanged."""
+        self._spawn_rules(parent, definition, call=call)
+
+    def _spawn_rules(self, parent: Instance | str, definition: UnitDefinition, *, call: str
+                     ) -> tuple[Instance, str, Instance | None]:
+        """``(parent's record, the child's name, its record when this call already spawned it)``,
+        once every rule of a spawn holds (module docstring), else :class:`SpawnRefused`."""
         _segment(call, "call")
         held_parent = self.instances.get(parent if isinstance(parent, str) else parent.instance)
         if held_parent is None or (not isinstance(parent, str) and held_parent is not parent):
@@ -177,7 +193,7 @@ class Run:
         name = f"{parent.instance}/{call}"
         held = self._held(name, definition)
         if held is not None:
-            return held
+            return parent, name, held
         grant = parent.definition.grant
         if grant is None or not grant.spawn:
             raise SpawnRefused("grant", f"{parent.instance} ({parent.definition.name}) holds no grant to spawn, "
@@ -192,8 +208,7 @@ class Run:
             raise SpawnRefused("max_depth", f"{name} would be generation {parent.depth + 1}, past the cap of "
                                             f"{parent.max_depth} {parent.instance} holds")
         self._count(parent.max_agents, name)
-        return self._record(definition, name, parent=parent.instance, call=call, depth=parent.depth + 1,
-                            caps=(parent.max_agents, parent.max_depth))
+        return parent, name, None
 
     def regrant(self, parent: str, instance: str, definition: UnitDefinition) -> Instance:
         """Check ``definition`` (the same definition with another grant) for ``instance``, a child of

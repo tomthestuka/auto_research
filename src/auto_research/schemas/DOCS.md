@@ -106,6 +106,9 @@ carried by **reference** (`FigureRef`), never embedded
 - `ProbeBrief(what_to_probe: str, min 1)` (`analysis.py`) — the lead's brief to the workers, handed
   verbatim when its report files `rework`; `FollowUpBrief(follow_up: str, min 1)` (`review.py`) — the
   reviewer's brief to the team its report assigns. Neither is a field of a result report (row BR).
+- `OverseerVerdict(approved: bool, reasons: str, min 1)` (`review.py`, 2026-11-30) — the overseer's verdict
+  on a spawn or an ask (`units.overseer`), filed through its own `turn_end`; a rejection's reasons are the
+  caller's answer. It cites nothing.
 - `JobBrief(question, wanted: str, min 1; start_from: list[JobInput] = [])` (`analysis.py`, row RC2) — the
   brief of a job one unit asks another with `ask`, judged at the ask and minted as the asked unit's input
   receipt; it grounds nothing. `JobInput` (a `TypedItem`): `{"handle": ...}` (a receipt to open) or a whole
@@ -465,3 +468,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-29 — Phase 3 step 6 row K5: `ToolSpec.depends_on`'s description says a link naming an earlier link opens once that link has ended, and one naming none opens at once.
 - 2026-11-28 — Phase 3 step 6 K9 follow-up: `MergeFlowResult.cause` (`"start_failed"` or `None`), the machine-readable cause of a link whose coding program did not start.
 - 2026-11-29 — Phase 3 step 6 row K6 (CLAUDE.md §9.7 Grants): `Grant.children` renamed `spawn` (default `()`, an empty list allowed), `UnitDefinition.coding_pipeline` folded into `Grant.author_tools` (read through the `author_toolkit` property); a seat file of the old shape is refused at its read (`units.seats.read_seat`).
+- 2026-11-30 — `OverseerVerdict` (`schemas.review`): `approved` and `reasons` (non-empty), the overseer's verdict on
+  a spawn or an ask, filed through its own `turn_end` (`units.overseer`).

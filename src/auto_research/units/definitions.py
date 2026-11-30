@@ -21,13 +21,14 @@ from auto_research.agents.librarian_tools import (
     TEXT_SEARCH_TOOL,
 )
 from auto_research.agents.paper_tools import READ_PAPER_TOOL
-from auto_research.agents.prompts import PROMPT_FILENAMES, UNIT_ROLES, prompts_dir
+from auto_research.agents.prompts import PROMPT_FILENAMES, UNIT_PROMPT_ROLES, prompts_dir
 from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
     CATALOG_QUERY_TOOL,
     LEAD_REPORT_FIELDS,
     LEAD_STATUS_VALUES,
     LIST_ENV_TOOL,
+    OVERSEER_FIELDS,
     READ_FILE_TOOL,
     RESPOND_TO_REVIEW_TOOL,
     SUBMIT_TOOL,
@@ -44,7 +45,7 @@ from auto_research.agents.reviewer_tools import (
 )
 from auto_research.config_paths import config_dir, orchestration_yaml
 from auto_research.sandbox.registry import ToolkitRegistry
-from auto_research.schemas import AnalystReport, ReviewerReport
+from auto_research.schemas import AnalystReport, OverseerVerdict, ReviewerReport
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.schemas.unit import UnitDefinition
 from auto_research.units.reach import PLACES, reach_problems
@@ -86,6 +87,8 @@ REPORTS: Mapping[str, ReportKind] = {
     ),
     "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
     "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
+    # The overseer's verdict on a hand-out (``units.overseer``): no status, no brief.
+    "overseer_verdict": ReportKind(OverseerVerdict, OVERSEER_FIELDS, (), brief_workspace=False),
 }
 
 #: The harness tool sets, by name, each the tool names it declares. A set holds tools of one
@@ -140,8 +143,12 @@ CAP_KEYS: Mapping[str, Callable[[], int]] = {
     "librarian_react_loop_cap": _cap_reader("_librarian_react_loop_cap"),
 }
 
+#: The definitions only the launch starts, one seat per run and never a child (the overseer, opt-in
+#: per run, ``units.overseer``): no grant may name one.
+RUN_ONLY_DEFINITIONS: frozenset[str] = frozenset({"overseer"})
+
 #: A unit prompt file, by name, to its prompt role (``agents.prompts``).
-UNIT_PROMPTS: Mapping[str, str] = {PROMPT_FILENAMES[role]: role for role in sorted(UNIT_ROLES)}
+UNIT_PROMPTS: Mapping[str, str] = {PROMPT_FILENAMES[role]: role for role in sorted(UNIT_PROMPT_ROLES)}
 
 
 # -- loading ----------------------------------------------------------------------------------
@@ -225,6 +232,10 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
         for name in definition.toolkits:
             if name not in declared:
                 unknown("toolkits", name, declared)
+    spawned = definition.grant.spawn if definition.grant is not None else ()
+    for name in sorted(set(spawned) & RUN_ONLY_DEFINITIONS):
+        problems.append(f"grant.spawn: {name} is the run's own unit, started by the launch; a unit spawns "
+                        "the team's definitions only")
     authored = definition.grant.author_tools if definition.grant is not None else ()
     for name in authored:
         # Kind B's target (ruling 2026-11-22): the toolkit its pipeline authors into, a declared one.
@@ -383,6 +394,7 @@ __all__ = [
     "PLACES",
     "REPORTS",
     "ReportKind",
+    "RUN_ONLY_DEFINITIONS",
     "TOOL_SETS",
     "UNIT_PROMPTS",
     "check_unit_definitions",

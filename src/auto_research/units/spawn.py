@@ -47,6 +47,11 @@ answer, the asker may cite what it cites. An answer turn that spends its caps is
 (user ruling Q1, 2026-11-24: :data:`OUT_OF_TURNS`), the run goes on; an account-wide failure is the
 run's incident. A resumed run re-issues every open job by its key (:meth:`resume_children`).
 
+**The overseer** (opt-in per run, user rulings 2026-11-30; ``units.overseer``): with
+:attr:`Spawner.overseer` set, a spawn and an ask the rules above let go (a spawn's caps checked first,
+``Run.check_spawn``) wait for its verdict; a rejection, or a review without a verdict, is the call's
+answer, and nothing is recorded as started or sent. A ``regrant`` is never reviewed.
+
 Imports: nothing of ``auto_research.graph`` or ``auto_research.consensus``; the heavier modules where
 they are used.
 """
@@ -297,6 +302,9 @@ class Spawner:
         #: run's jobs by id (row RC2).
         self.units: dict[str, Any] = {}
         self.jobs: dict[str, Job] = {}
+        #: The run's overseer (``units.overseer.Overseer``) when the run was launched with it: every
+        #: spawn and ask the rules let go waits for its verdict. ``None``: no gate.
+        self.overseer: Any = None
 
     # -- the run's starting units ---------------------------------------------------------------
 
@@ -354,6 +362,18 @@ class Spawner:
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
+            if self.overseer is not None:
+                # An overseen run (units.overseer): a hand-out the run's rules let go waits for the
+                # overseer's verdict; a rejection, or a review without one, is the call's answer.
+                self.run.check_spawn(parent, definition, call=segment)
+                review = await self.overseer.review("spawn", parent, segment, target=name, brief=brief,
+                                                    grant=definition.grant)
+                if not review.approved:
+                    return review.answer("spawn")
+                if self.closed:
+                    raise SpawnRefused("stopping", "the run is ending, so no unit is started")
+                segment = self._segment(parent, call)  # another spawn may have taken it meanwhile
+                instance = f"{parent}/{segment}"
             self.run.spawn(parent, definition, call=segment)
         except SpawnRefused as exc:
             await self._record("spawn.refused", level=2, actor=parent,
@@ -714,6 +734,20 @@ class Spawner:
         if task_problems:
             return await self._refuse_job(requester, to, segment, "brief", task_problems,
                                           head="ask was not sent: fix the job brief and call ask again.\n")
+        if self.overseer is not None:
+            # An overseen run (units.overseer): the job waits for the overseer's verdict; the waits may
+            # have changed meanwhile, so the rules that read them are checked again after it.
+            review = await self.overseer.review("ask", requester, segment, target=to, brief=document)
+            if not review.approved:
+                return review.answer("ask")
+            if self.closed:
+                return await self._refuse_job(requester, to, segment, "stopping",
+                                              "the run is ending, so no job is sent")
+            if self._waits_on(to, requester):
+                return await self._refuse_job(requester, to, segment, "cycle", (
+                    f"{to} waits on your work, so it cannot answer before you do; message(to=\"{to}\") "
+                    "reaches it with a question, or answer from what you have"))
+            segment = self._job_segment(requester, call)
         receiver = self.units[to]
         job = Job(id=f"{requester}/{segment}", requester=requester, receiver=to,
                   task_receipt=receiver.mint_brief(document))
@@ -965,6 +999,8 @@ class Spawner:
                 raise RuntimeError(f"{name} could not be wired again on the resume: {failure!r}") from failure
             restored.append(name)
         self._restore_jobs(rows)
+        if self.overseer is not None:  # its turns and its reviews (units.overseer), dormant
+            self.overseer.restore(rows)
         return restored
 
     def _restore_jobs(self, rows: Any) -> None:
@@ -989,7 +1025,10 @@ class Spawner:
         after the door's, the drivers' and the channel's restores): each child whose turn from its
         brief had not reported re-issues it under its ``spawn.task`` key (its own record answers a turn
         that ended, or its turn goes on in its own id, R2d), and its report reaches its parent once
-        (its delivery's id, R2c); a child opened but never briefed is told to its parent as failed."""
+        (its delivery's id, R2c); a child opened but never briefed is told to its parent as failed. An
+        overseen run's reviews the run stopped in are re-issued first (``units.overseer``)."""
+        if self.overseer is not None:
+            self.overseer.resume()
         for child in list(self.children.values()):
             if child.status == "unbriefed":
                 child.status = "failed"

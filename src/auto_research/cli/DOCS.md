@@ -63,3 +63,4 @@ the run, and prints the final `ReviewVerdict`.
   `result.json` at all. First it kept an existing one (a finished run's `done` had been overwritten
   with `failed`, which made the detached client read it as failed); the review found a run still
   running had none.
+- 2026-11-30 — `--overseer`: launch the run with the overseer (`run_research(overseer=True)`).

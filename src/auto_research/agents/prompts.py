@@ -20,6 +20,7 @@ PromptRole = Literal[
     "coder",
     "status_monitor",
     "session_compactor",
+    "overseer",
 ]
 
 PROMPT_FILENAMES: dict[PromptRole, str] = {
@@ -41,12 +42,18 @@ PROMPT_FILENAMES: dict[PromptRole, str] = {
     # Not a model role: the instruction appended to a seat's own conversation when it forks to
     # compact its context (``agents/compaction.py``, ``harness/context.py``).
     "session_compactor": "session_compactor.md",
+    # The opt-in unit that reviews each hand-out of work (a spawn or an ask) before it goes: a unit
+    # definition's prompt, read alone (it cites nothing and holds no channel, so no conventions).
+    "overseer": "overseer.md",
 }
 
 FORBIDDEN_RUNTIME_REFERENCES = ("CLAUDE.md", "DOCS.md", "AGENTS.md")
 
 #: The roles that are team units: each one's system prompt is the shared conventions, then its own.
 UNIT_ROLES: frozenset[PromptRole] = frozenset({"reviewer", "librarian_io", "analyst_worker", "analyst_lead"})
+#: The roles a unit definition may name as its prompt: the team units, and the overseer, a unit whose
+#: own file is its whole prompt.
+UNIT_PROMPT_ROLES: frozenset[PromptRole] = UNIT_ROLES | {"overseer"}
 
 #: What every unit follows (receipts, evidence, how to write a number, the channel, the one exit).
 CONVENTIONS_FILENAME = "conventions.md"

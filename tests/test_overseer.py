@@ -1,0 +1,393 @@
+"""The overseer: an opt-in unit reviewing every spawn and ask before it goes (user rulings 2026-11-30;
+``units.overseer``).
+
+Quick: the verdict's report class through its jobs (``agents.report_jobs``); no grant may name the
+overseer (``units.definitions``); the team view and the review's task (``units.overseer``); the
+caller's answers.
+
+Slow: production's ``run_research`` on the spawn tests' scripted run (``tests/test_spawn.py``), launched
+with ``overseer=True``, the overseer's model network scripted on its own vendor: an approved spawn
+goes, its review on the ledger; a rejected one returns the reasons and nothing spawns, and the revised
+hand-out goes; an ``ask`` is gated and a ``regrant`` is not; a review that ends without a verdict is
+the hand-out's failure; a run launched without the overseer holds no seat, gate or line of it; a run
+stopped mid-review re-issues the review at its resume, records its verdict and performs nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+APPROVE = "# approved\ntrue\n# reasons\nOne finishable review task no unit covers.\n"
+REJECT = "# approved\nfalse\n# reasons\nSplit-the-brief: name the row to review.\n"
+
+
+def _verdict(content: str) -> list:
+    return [("write_report", {"content": content}), ("turn_end", {"summary": "filed"})]
+
+
+# ── quick ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_verdict_is_judged_by_its_class_jobs():
+    from auto_research.agents.report_jobs import OVERSEER_CLASS, texts, turn_problems
+    from auto_research.guard.jobs import UnitTurn
+    from auto_research.units.overseer import OverseerDraft
+
+    def problems(report):
+        holder = SimpleNamespace(written_report=report, briefs={})
+        return texts(asyncio.run(turn_problems(OVERSEER_CLASS, UnitTurn(report=holder))))
+
+    assert problems(None) == ["Write your verdict with write_report first: approved and reasons, as the "
+                              "tool's description lays them out."]
+    assert problems(OverseerDraft()) == [
+        "# approved is empty: write true to let the hand-out go, or false to return it.",
+        "# reasons is empty: with false, write what to change in the brief or the grant; with true, what "
+        "makes the cut sound."]
+    assert problems(OverseerDraft(approved=False, reasons="Split it.")) == []
+    assert problems(OverseerDraft(approved=True, reasons="sound ⟦x⟧")), "a written box delimiter is refused"
+
+
+def test_no_grant_names_the_overseer():
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of, resolve_problems
+
+    reviewer = definition_of("reviewer")
+    granted = reviewer.model_copy(update={"grant": Grant(spawn=("reviewer", "overseer"))})
+    assert [p for p in resolve_problems(granted) if p.startswith("grant.spawn: overseer")]
+    assert not [p for p in resolve_problems(reviewer) if "overseer" in p]
+    assert definition_of("overseer").grant is None
+
+
+def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
+    from auto_research.schemas.unit import Grant
+    from auto_research.units import Run, RunScope
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.overseer import review_task, team_view
+    from auto_research.units.spawn import Child, Job, Spawner
+
+    scope = RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+                     environments=frozenset())
+    spawner = Spawner(Run(max_agents=20, max_depth=5, scope=scope), context=SimpleNamespace(run_id=None))
+    reviewer = definition_of("reviewer")
+    spawner.run.start(reviewer, instance="reviewer")
+    child = reviewer.model_copy(update={"grant": Grant()})
+    spawner.run.spawn("reviewer", child, call="c1")
+    spawner.children["reviewer/c1"] = Child(instance="reviewer/c1", parent="reviewer", definition="reviewer",
+                                            source="rev-1", status="filed")
+    spawner.jobs["reviewer/c2"] = Job(id="reviewer/c2", requester="reviewer", receiver="reviewer/c1")
+    view = team_view(spawner, [])
+    assert view.splitlines() == [
+        "Units:",
+        "- reviewer — reviewer; starting unit, depth 0; not started",
+        f"  grant: spawn [{', '.join(reviewer.grant.spawn)}], author_tools []",
+        "- reviewer/c1 — reviewer; child of reviewer, depth 1; filed its report",
+        "  grant: none (it spawns and authors nothing)",
+        "Open jobs:",
+        "- job reviewer/c2: reviewer asked reviewer/c1",
+    ]
+    task = review_task(kind="spawn", caller="reviewer", target="analyst_worker", brief="Fit ⟦row⟧ 2.",
+                       grant=Grant(), view=view)
+    assert task.startswith("Hand-out: spawn\nFrom: reviewer\nDefinition to start: analyst_worker\n"
+                           "Grant the new unit would hold: none (it spawns and authors nothing)\nBrief:\n"
+                           "    Fit [row] 2.\n\nThe team as it stands:\nUnits:")
+
+
+def test_the_callers_answer_names_the_reasons_or_the_failure():
+    from auto_research.units.overseer import Review
+
+    rejected = Review(approved=False, reasons="Name the row.").answer("spawn")
+    assert rejected.is_error and rejected.text == (
+        "spawn was not approved by the overseer, which reviews how work is cut before it is handed out. "
+        "Its reasons:\nName the row.\nRevise the brief or the grant and call spawn again.")
+    assert Review(approved=False, reasons="x").answer("ask").text.endswith("Revise the job brief and call ask again.")
+    failed = Review(approved=False, failure=RuntimeError("no verdict")).answer("ask")
+    assert failed.is_error and failed.text == (
+        "ask was not run: the overseer's review of it ended without a verdict (RuntimeError: no verdict). "
+        "Call ask again to submit it for review again.")
+
+
+# ── slow: production's run_research ───────────────────────────────────────────────────────────
+
+
+def _overseen(tmp_path: Path, monkeypatch, *, config: dict | None = None):
+    """The spawn tests' run (``tests/test_spawn._research_run``) with the overseer's network of its own:
+    its model role is on the ``google`` stand-in vendor, scripted here. Returns ``(reviewer's network,
+    children's, overseer's, run_id)``."""
+    from auto_research.models import registry
+    from tests.invariants import drivers
+    from tests.test_spawn import _research_run
+
+    reviewer_net, child_net, _product, run_id = _research_run(tmp_path, monkeypatch, config=config)
+    overseer_net = drivers.ScriptedProvider()
+    vendors = {"openai": child_net, "google": overseer_net}
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
+    return reviewer_net, child_net, overseer_net, run_id
+
+
+def _launch(reviewer_net, run_id, tmp_path, *, overseer=True, human=None, resume=False):
+    from auto_research import run_research
+    from auto_research.agents.roles import ReviewerAgent
+    from auto_research.models.types import ModelHandle, RoleModelConfig
+    from auto_research.schemas import ResearchRequest
+    from tests.invariants.drivers import QUESTION
+    from tests.seats import no_call_lead
+    from tests.test_spawn import _NeverRouted
+
+    reviewer = ReviewerAgent(model=ModelHandle(
+        role="reviewer", provider=reviewer_net,
+        config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
+    never = _NeverRouted()
+    return run_research(
+        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None, workers=[],
+        lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
+        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human, overseer=overseer,
+        resume=resume,
+    )
+
+
+def _run(coro):
+    return asyncio.run(asyncio.wait_for(coro, timeout=300))
+
+
+def _child_files() -> list:
+    from tests.invariants.drivers import CLAIM
+    from tests.test_spawn import _human_report
+
+    return [("write_report", {"content": _human_report(CLAIM)}), ("turn_end", {"summary": "filed"})]
+
+
+def _reviewer_files(seen: list[str] | None = None):
+    from tests.invariants.drivers import CLAIM
+    from tests.test_spawn import _human_report
+
+    def write(sent):
+        if seen is not None:
+            seen.append(sent.results_text())
+        return ("write_report", {"content": _human_report(CLAIM)})
+
+    return [write, ("turn_end", {"summary": "filed"})]
+
+
+@pytest.mark.slow
+def test_an_approved_spawn_goes_and_its_review_is_on_the_ledger(tmp_path, monkeypatch):
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+    overseer_net.load(_verdict(APPROVE))
+
+    result = _run(_launch(reviewer_net, run_id, tmp_path))
+
+    assert result.verdict.assign_to == "human"
+    assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
+    assert not overseer_net.script and not child_net.script
+    rows = _ledger(tmp_path)
+    (request,) = [r for r in rows if r["event"] == "overseer.request"]
+    (review,) = [r for r in rows if r["event"] == "overseer.review"]
+    assert request["actor"] == review["actor"] == "overseer"
+    assert {k: review["data"][k] for k in ("key", "kind", "from", "call", "target", "verdict")} == {
+        "key": "overseer/spawn/reviewer/c1_0", "kind": "spawn", "from": "reviewer", "call": "c1_0",
+        "target": "reviewer", "verdict": "approved"}
+    assert review["data"]["reasons"] == "One finishable review task no unit covers."
+    assert isinstance(review["data"]["cost_usd"], float)
+    assert request["data"]["task_receipt"].startswith("input:")
+    # Its task: the hand-out and the team as it stands; its tools: the report tools alone.
+    task = overseer_net.sent[0].user_text()
+    assert "Hand-out: spawn\nFrom: reviewer\nDefinition to start: reviewer" in task
+    assert "brief-alpha: review the band ratio study." in task and "- reviewer — reviewer; starting unit" in task
+    assert set(overseer_net.sent[0].tools) == {"write_report", "edit_report", "turn_end"}
+    # The review came before the child: the child spawned once, under the call's own name.
+    order = [r["event"] for r in rows if (r["event"], r["actor"]) in (
+        ("overseer.review", "overseer"), ("unit.spawn", "reviewer/c1_0"))]
+    assert order == ["overseer.review", "unit.spawn"]
+    seat = [r for r in rows if r["event"] == "unit.seat" and r["actor"] == "overseer"]
+    assert seat and seat[0]["data"]["definition"] == "overseer"
+    assert not [r for r in rows if r["event"] == "inbox.put" and r["data"].get("to") == "overseer"]
+
+
+@pytest.mark.slow
+def test_a_rejected_spawn_returns_its_reasons_and_the_revised_one_goes(tmp_path, monkeypatch):
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    seen: list[str] = []
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review everything."}),
+        lambda sent: seen.append(sent.results_text()) or (
+            "spawn", {"definition": "reviewer", "brief": "brief-alpha: review row 2 of the study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+    overseer_net.load([*_verdict(REJECT), *_verdict(APPROVE)])
+
+    _run(_launch(reviewer_net, run_id, tmp_path))
+
+    assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
+    assert ("spawn was not approved by the overseer, which reviews how work is cut before it is handed out. "
+            "Its reasons:\nSplit-the-brief: name the row to review.\nRevise the brief or the grant and call "
+            "spawn again.") in seen[0]
+    rows = _ledger(tmp_path)
+    assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["rejected", "approved"]
+    children = [r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert len(children) == 1, "the rejected hand-out started nothing"
+    assert not [r for r in rows if r["event"] == "spawn.refused"]
+    # One overseer, one conversation: its second review opens on its first.
+    second = overseer_net.sent[2].user_text()
+    assert "brief-alpha: review row 2 of the study." in second and "brief-alpha: review everything." in second
+
+
+@pytest.mark.slow
+def test_an_ask_is_gated_and_a_regrant_is_not(tmp_path, monkeypatch):
+    from tests.test_ask_reports import JOB
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    child = "reviewer/c1_0"
+    seen: list[str] = []
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        ("ask", {"to": child, "brief": JOB}),
+        ("regrant", {"child": child, "grant": {"spawn": ["reviewer"]}}),
+        *_reviewer_files(seen),
+    ])
+    child_net.load(_child_files())
+    overseer_net.load([*_verdict(APPROVE), *_verdict(REJECT)])
+
+    _run(_launch(reviewer_net, run_id, tmp_path))
+
+    assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
+    rows = _ledger(tmp_path)
+    reviews = [(r["data"]["kind"], r["data"]["verdict"]) for r in rows if r["event"] == "overseer.review"]
+    assert reviews == [("spawn", "approved"), ("ask", "rejected")]
+    assert not [r for r in rows if r["event"] in ("job.task", "job.refused")], "the rejected job was never sent"
+    assert "ask was not approved by the overseer" in seen[0]
+    assert [r for r in rows if r["event"] == "unit.regrant"], "the regrant went without a review"
+    ask_task = overseer_net.sent[2].user_text()
+    assert "Hand-out: ask\nFrom: reviewer\nUnit asked: reviewer/c1_0" in ask_task
+    assert "What band ratio does the product give?" in ask_task
+
+
+@pytest.mark.slow
+def test_a_spawn_the_caps_refuse_is_never_reviewed(tmp_path, monkeypatch):
+    """Main's ruling D4: the run's caps are checked before the overseer, so it never reviews a hand-out
+    the caps would refuse (the starting reviewer and lead fill ``max_agents: 2``)."""
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 2})
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        *_reviewer_files(),
+    ])
+
+    _run(_launch(reviewer_net, run_id, tmp_path))
+
+    assert not reviewer_net.errors and not overseer_net.sent
+    rows = _ledger(tmp_path)
+    assert [r["data"]["rule"] for r in rows if r["event"] == "spawn.refused"] == ["max_agents"]
+    assert not [r for r in rows if r["event"] in ("overseer.request", "overseer.review")]
+
+
+@pytest.mark.slow
+def test_a_review_without_a_verdict_is_the_hand_outs_failure(tmp_path, monkeypatch):
+    """The overseer's turn spends its caps and grace without filing: the spawn is answered as not run,
+    never approved, and nothing spawns; the run goes on."""
+    from tests.test_spawn import _ledger
+
+    caps = {"react_loop_cap": 2, "react_loop_absolute_cap": 6, "react_grace_rounds": 1}
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config=caps)
+    seen: list[str] = []
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        *_reviewer_files(seen),
+    ])
+    overseer_net.load([("view_receipt", {"handle": "overseer:h1"})] * 6)
+
+    result = _run(_launch(reviewer_net, run_id, tmp_path))
+
+    assert result.verdict.assign_to == "human", "the run went on"
+    assert not reviewer_net.errors and not child_net.errors
+    rows = _ledger(tmp_path)
+    (review,) = [r["data"] for r in rows if r["event"] == "overseer.review"]
+    assert review["verdict"] == "failed" and review["error"].startswith("ReactBudgetExhausted")
+    assert "spawn was not run: the overseer's review of it ended without a verdict (ReactBudgetExhausted" in seen[0]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+
+
+@pytest.mark.slow
+def test_a_run_without_the_overseer_holds_no_seat_gate_or_line_of_it(tmp_path, monkeypatch):
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+
+    _run(_launch(reviewer_net, run_id, tmp_path, overseer=False))
+
+    assert not reviewer_net.errors and not child_net.errors and not overseer_net.sent
+    rows = _ledger(tmp_path)
+    assert not [r for r in rows if r["event"].startswith("overseer.") or r["actor"] == "overseer"]
+    start = next(r for r in rows if r["event"] == "run.start")
+    assert "overseer" not in start["data"]
+    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+
+
+@pytest.mark.slow
+def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_nothing(tmp_path, monkeypatch):
+    from auto_research.hitl.commands import dispatch_command
+    from auto_research.models import registry
+    from auto_research.run_control import UserInterruptionError
+    from tests.invariants import drivers
+    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    human = _Connector()
+
+    async def stop_and_hold(sent):  # the human's /stop arrives while the overseer is in its model call
+        await dispatch_command("/stop", human.context)
+        await asyncio.Event().wait()
+
+    reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study."})])
+    overseer_net.load([stop_and_hold])
+    with pytest.raises(UserInterruptionError):
+        _run(_launch(reviewer_net, run_id, tmp_path, human=human))
+    first = _ledger(tmp_path)
+    assert [r["event"] for r in first if r["event"] in ("overseer.request", "overseer.review")] == [
+        "overseer.request"]
+    turn = next(r["data"]["turn"] for r in first if r["actor"] == "overseer" and r["event"] == "unit.turn.start")
+
+    # A new process: every object afresh, each network scripted with only what is left to do.
+    reviewer_net, child_net, overseer_net = (drivers.ScriptedProvider() for _ in range(3))
+    vendors = {"openai": child_net, "google": overseer_net}
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
+    seen: list[str] = []
+    reviewer_net.load(_reviewer_files(seen))
+    overseer_net.load(_verdict(APPROVE))
+    result = _run(_launch(reviewer_net, run_id, tmp_path, human=_Connector(), resume=True))
+
+    assert result.verdict.assign_to == "human"
+    assert not reviewer_net.errors and not overseer_net.errors and not overseer_net.script
+    rows = _ledger(tmp_path)
+    later = rows[len(first):]
+    (review,) = [r["data"] for r in later if r["event"] == "overseer.review"]
+    assert review["verdict"] == "approved" and review["resumed"] and review["key"] == "overseer/spawn/reviewer/c1_0"
+    # The overseer's turn went on in its own id; the hand-out was never performed.
+    assert not [r for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.start"]
+    assert [r["data"]["turn"] for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.end"] == [turn]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert "no child was created" in seen[0]

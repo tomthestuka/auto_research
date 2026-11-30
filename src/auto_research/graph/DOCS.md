@@ -653,3 +653,9 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — Row K8 review ruling 12: `_pipeline_refusal` names git's lock files (`index.lock`, `HEAD.lock`, the authoring branch's ref lock) left by a landing cut inside its fast-forward, so a person can remove them; residual: such a kill needs that person.
 - 2026-11-30 — `position.FORMAT_CHANGES[4]`: a format-3 ledger is refused at resume, saying that since 2026-11-30
   an `author_chain` call files its chain as one list of links.
+- 2026-11-30 — The overseer, opt-in: `run_research(overseer=False)` (recorded on `run.start` as `overseer: true`
+  only when on; a resume runs as recorded and refuses `overseer=True` for a run launched without it);
+  `wire_seats(overseer=)` builds `OverseerAgent`, seeds its seat file with the others, wires it with no
+  router, opens it on the ledger and sets `Spawner.overseer` (`RunSeats.overseer`; not in `RunSeats.all`);
+  `_seat_classes(overseer=)` and `check_seat_topology(overseer=)` check its seat; `_resumed_pipelines` reads
+  a seat holding no grant.

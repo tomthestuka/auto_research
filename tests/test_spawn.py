@@ -154,6 +154,9 @@ def _research_run(tmp_path: Path, monkeypatch, *, config: dict | None = None):
     # The lead's template grants the coding pipeline, checked by vendor at launch (row K6: coder
     # anthropic, co-lead a third vendor, never called here).
     roles_yaml["analyst_colead"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
+    # The overseer's role on a vendor of its own: called only in an overseen run (tests/test_overseer.py,
+    # which scripts the google stand-in).
+    roles_yaml["overseer"] = {"members": [{"name": "google_stand_in", "provider": "google", "model": "fake"}]}
     (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles_yaml}, sort_keys=False),
                                             encoding="utf-8")
     monkeypatch.setenv(CONFIG_DIR_ENV, str(config_dir))

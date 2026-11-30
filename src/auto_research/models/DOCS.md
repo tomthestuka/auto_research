@@ -33,7 +33,8 @@ providers by editing YAML alone
 ## Interfaces / Contracts
 - `config/models.yaml` must define the required roles (`REQUIRED_ROLES`): `reviewer`,
   `analyst_lead`, `analyst_worker`, `librarian_io`, the authoring roles `coder` and
-  `analyst_colead`, and `status_monitor`. Each role maps to `members`, a non-empty list of model
+  `analyst_colead`, `status_monitor`, and `overseer` (opt-in per run; its template loads with every
+  definition, so its role resolves in every configuration). Each role maps to `members`, a non-empty list of model
   configs. Compaction has no role: it is a fork on each seat's own model
   (`prompts/session_compactor.md` is the fork's instruction).
 - Model identifiers and per-role parameters live in YAML, not Python source.
@@ -587,7 +588,7 @@ turns on one distinction:
 - `ModelGroupHandle(role: str, handles: tuple[ModelHandle, ...])` — resolved
   model group. Method: `member(name: str) -> ModelHandle`.
 - `REQUIRED_ROLES` — required role names that must appear in config: `reviewer`,
-  `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor`.
+  `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor`, `overseer`.
 - The default `models.yaml` comes from `auto_research.config_paths.models_yaml()`, resolved per
   call (never a module-level default, which would be evaluated at import and miss an override set
   afterwards), so a process pointed at another configuration resolves its roles from that one.
@@ -684,3 +685,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   strict schema here makes every property required); the live probe sent no output schema (the fork's
   count 0 on every limit); `author_chain` holds 14 of Anthropic's 16 union-typed parameters, so two more
   nullable link fields fail the quick tier.
+- 2026-11-30 — `REQUIRED_ROLES` holds `overseer` (main's ruling D1): its template loads with every unit definition,
+  so its role resolves in every configuration, used or not.
