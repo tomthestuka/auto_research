@@ -342,7 +342,7 @@ def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_
         await monitor.record("analyst", event, level=4, summary=event, actor=actor, data=data)
 
     async def go():
-        told = [worker.landing_notices()]  # its first fresh turn: told none
+        told = [worker.landing_notices()]  # its first fresh turn: no notice written yet
         await line(CHAIN_NOTICE, "analyst_lead", toolkit="research_toolkit", holder="analyst_lead", text="N1")
         await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
         await line(CHAIN_NOTICE, "analyst_lead", toolkit="other_toolkit", holder="analyst_lead", text="other")

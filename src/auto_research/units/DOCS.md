@@ -1648,4 +1648,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   notice written after its own first `unit.spawn` line (it told none before, yet its start line marked
   them told: a starting worker idle until a peer's landing was never shown the notice). Tests compare
   the start line's `notices_through` with the text the provider received (`tests/test_toolkit_view.py`,
-  `tests/test_landing_notice.py`).
+  `tests/test_landing_notice.py`). Review LV6f-1: a fresh turn killed between its start line and its
+  first history line starts afresh at the resume (`run_turn`'s `restarted`), takes the toolkit and the
+  notices like any fresh turn, and its killed start line is no read (`landing_notices(restarted=)`).

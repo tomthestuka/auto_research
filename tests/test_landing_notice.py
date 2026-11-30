@@ -168,3 +168,39 @@ def test_a_resumed_process_restores_the_pin_its_last_turn_read(tmp_path):
     head, tip, restored, resumed = asyncio.run(go())
     assert tip != head and restored == (head, head)
     assert resumed.error is None and _commits(resumed) == [head] and not _declares(resumed, NEW_TOOL)
+
+
+def test_a_turn_killed_before_anything_of_it_ran_tells_the_notice_its_start_marked_when_it_starts_afresh(tmp_path):
+    """Review LV6f-1: a fresh turn killed between its ``unit.turn.start`` (which marked a notice told) and
+    its first history line starts afresh under its key at the resume; the restarted turn's first request
+    carries the notice, and its own start line marks it (the killed line is no read)."""
+    from auto_research.units.pipeline import CHAIN_NOTICE, chain_notice_text
+    from auto_research.units.unit import TURN_START
+    from tests.test_unit_resume import _cut, _fresh_process, _of, _onto, _rows, _task
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            worker, model = run.seats["worker"], run._model("worker")
+            text = chain_notice_text("analyst_lead", [NEW_TOOL], [NEW_TOOL])
+            await run.monitor.record("analyst", CHAIN_NOTICE, level=4, summary=text, actor="analyst_lead",
+                                     data={"toolkit": worker.toolkits_seen()[0], "holder": "analyst_lead",
+                                           "text": text})
+            model.load(run.file_script("worker"))
+            await worker.analyze(_task(), key="k")
+            rows = _rows(run.ledger)
+            index = next(i for i, r in enumerate(rows)
+                         if r["event"] == TURN_START and r["actor"] == worker.agent_key)
+            cut = _cut(run, tmp_path, index)  # killed right after the turn's start line
+            _onto(worker, run, cut)
+            _fresh_process(worker, _rows(cut))
+            mark = len(model.sent)
+            model.load(run.file_script("worker"))
+            await worker.analyze(_task(), key="k")
+            return text, model.sent[mark], _rows(cut), worker.agent_key
+
+    text, first, rows, unit = asyncio.run(go())
+    (notice,) = [r for r in rows if r["event"] == CHAIN_NOTICE]
+    starts = _of(rows, unit, TURN_START)
+    assert [s["data"]["key"] for s in starts] == ["k", "k"]
+    assert [s["data"].get("notices_through") for s in starts] == [notice["sequence"]] * 2
+    assert first.messages[-1].content.endswith("\n\n" + text), first.messages[-1].content[-300:]

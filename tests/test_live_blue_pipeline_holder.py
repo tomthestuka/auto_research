@@ -39,7 +39,7 @@ reviewer's source, and the notice read by the peer worker's next fresh turn. Run
 ``-k reviewer``; estimated ≈ $7 (the worker cell's ledger, 2026-11-30: its holder's tokens at the
 reviewer member's prices for one link, plus one link's coder and co-lead).
 
-Artifacts under ``logs/dev/lv6/<stamp>/``: ``ledger.jsonl``, ``toolkit.bundle`` (the landed branch),
+Artifacts under ``logs/dev/lv6/<stamp>-<label>/`` (``worker`` or ``reviewer``): ``ledger.jsonl``, ``toolkit.bundle`` (the landed branch),
 ``record.json`` (assertion inputs, cost), ``brief.txt`` (the holder's brief verbatim),
 ``<seat>_verbatim.txt`` (each driven seat's conversation).
 """
@@ -407,6 +407,8 @@ def run_cell(monkeypatch, *, label: str, edits: dict[str, dict[str, Any]], holde
             check_database_health()
             brief = brief_of(await resolved_links())
             (folder / "brief.txt").write_text(brief, encoding="utf-8")
+            # The brief as sent, its store records resolved, names no source or condition (no-leak rule).
+            assert not FORBIDDEN.findall(brief), FORBIDDEN.findall(brief)
             settings, env_error = await prepare_run_environments(run_id, orch, monitor)
             if env_error is not None:
                 raise env_error
@@ -476,7 +478,8 @@ def notice_read_by_the_peer(rows: list[dict[str, Any]], record: dict[str, Any], 
     assert len(notices) == 1 and set(notices[0]["data"]["succeeded"]) == names, record["notices"]
     assert notices[0]["data"]["holder"] == record["holder"]
     assert notices[0]["data"]["text"] in record["peer_first_message"]
-    (start,) = [r["data"] for r in rows if r.get("event") == "unit.turn.start" and r.get("actor") == PEER]
+    (start,) = [r["data"] for r in rows if r.get("event") == "unit.turn.start" and r.get("actor") == PEER
+                and r["data"].get("action") == "brief"]
     assert start.get("notices_through") == notices[0]["sequence"], start
 
 
