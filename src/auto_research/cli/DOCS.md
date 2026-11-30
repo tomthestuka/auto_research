@@ -65,3 +65,6 @@ the run, and prints the final `ReviewVerdict`.
   running had none.
 - 2026-11-30 — `_write_result` adds `metrics` to every `result.json`: the last `run.metrics` the run's
   ledger holds (`monitor.metrics.recorded_metrics`), `None` when none was recorded.
+- 2026-11-30 — Run metrics review: `_write_result(run_id, payload, *, ledger=None)` reads `run.metrics`
+  from the CLI's own ledger path (`--monitor-jsonl` included); a read that fails is recorded as
+  `metrics: {"error": ...}` and the marker is still written.

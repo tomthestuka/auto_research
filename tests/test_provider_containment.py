@@ -790,7 +790,7 @@ def test_the_reviewers_failed_model_call_ends_the_run_recorded(tmp_path, monkeyp
     (error,) = [e for e in events if e["event"] == "run.error"]
     assert "reviewer.review" in error["data"]["error"]
     assert names.index("reviewer.review.model_call_failed") < names.index("run.error")
-    assert names[-1] == "run.summary" and "run.finish" not in names
+    assert names[-2:] == ["run.summary", "run.metrics"] and "run.finish" not in names
 
 
 def test_a_real_workers_budget_exhaustion_still_propagates_through_the_debate(

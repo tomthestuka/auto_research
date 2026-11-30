@@ -327,3 +327,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — `/status` leads the monitor's answer with the run's counters (`monitor.metrics`, rendered by
   code from the ledger and the run's receipt store, never by the model) when the run keeps a ledger; a
   failure to compute them is said in their place.
+- 2026-11-30 — Run metrics review: `dispatch_command` computes the counters before the monitor is asked,
+  and leads the reply with them whatever the monitor answers, its failure included.

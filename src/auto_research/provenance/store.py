@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from auto_research.monitor.events import TornLine, read_rows
+from auto_research.monitor.events import TornLine, ledger_end, read_rows
 from auto_research.schemas.artifacts import KIND_LETTER, NAVIGATION, InputFile, Receipt
 from auto_research.provenance.calls import args_digest
 from auto_research.toolkit_contract import is_toolkit_receipt
@@ -332,9 +332,20 @@ class ReceiptStore:
         receipt starts on a line of its own; a torn line before the last refuses (``ValueError``):
         the record itself is damaged."""
         torn: list[TornLine] = []
-        for row in read_rows(self.ledger, torn=torn):
+        # A reader reads the record's whole lines as they stand (a line the writer is still writing is
+        # not yet one) and writes nothing.
+        end = ledger_end(self.ledger) if self.read_only else None
+        for row in read_rows(self.ledger, end=end, torn=torn):
             self._index(Receipt.model_validate(row))
-        if not torn or self.read_only:  # a reader skips a torn line: the writer may be writing it
+        if not torn:
+            return
+        if self.read_only:
+            # A torn line a whole line follows is damage, refused as the writer refuses it; one that ends
+            # the record (a lost tail) is skipped, its receipt never handed out.
+            damaged = [t for t in torn if t.offset + t.size < (end or 0)]
+            if damaged:
+                raise ValueError(f"{self.ledger} holds {len(damaged)} damaged line(s) before its end "
+                                 f"(first at byte {damaged[0].offset}); the receipt record cannot be replayed")
             return
         raw = self.ledger.read_bytes()
         last = torn[-1]

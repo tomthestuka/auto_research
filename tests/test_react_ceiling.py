@@ -733,7 +733,7 @@ def test_a_resumed_seats_exhaustion_ends_run_research(tmp_path, monkeypatch):
     (error,) = [e for e in events if e["event"] == "run.error"]
     assert "budget and grace spent" in error["data"]["error"]
     # The interrupt's kill-and-repair ran, recorded as the run's failure, not as a stop.
-    assert "run.interrupted" not in names and names[-1] == "run.summary"
+    assert "run.interrupted" not in names and names[-2:] == ["run.summary", "run.metrics"]
 
 
 def test_a_seat_exhausted_as_the_graph_ends_still_fails_the_run(tmp_path, monkeypatch):

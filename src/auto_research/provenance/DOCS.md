@@ -688,3 +688,6 @@ Rulings in force:
   skips a torn last line without cutting it and which mints and stores nothing (`ReceiptStore.read_only`), so
   `python -m auto_research.monitor metrics` over a live run's ledger never cuts a line the run is writing
   (main's condition, CLAUDE.md §13 R2a).
+- 2026-11-30 — Run metrics review: a read-only store reads the record's whole lines as they stand
+  (`ledger_end`), skips a torn line that ends it and refuses one a whole line follows (damage), as the
+  writer refuses it.

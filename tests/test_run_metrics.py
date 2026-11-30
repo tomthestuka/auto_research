@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from auto_research.models.types import ModelUsage, RoleModelConfig
+from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 — the configured toolkit
 
 PRICED = RoleModelConfig(name="priced", provider="anthropic", model="metrics-test-model",
                          priceMTk={"input": 1_000_000.0, "output": 2_000_000.0})
@@ -53,7 +54,7 @@ def _write_ledger(path: Path) -> None:
         await Seat("reviewer", meter).turn([("reviewer", 10, 1)])
         await Seat("reviewer/c1", meter).turn([("analyst_worker", 20, 2), ("coder", 100, 0)])
         await Seat("reviewer/c1/c2", meter).turn([("analyst_worker", 5, 5)])
-        await _priced_call(meter, "status_monitor", inputs=7, outputs=0)  # no turn: no instance
+        await _priced_call(meter, "reviewer", inputs=7, outputs=0)  # outside every turn: no instance
 
     asyncio.run(go())
 
@@ -75,9 +76,10 @@ def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
     assert table["reviewer"]["subtree_cost_usd"] == 12 + 124 + 15
     assert table["reviewer"]["subtree_tokens"]["input_tokens"] == 10 + 20 + 100 + 5
     assert table["reviewer/c1"]["tokens"]["output_tokens"] == 2
-    # The call outside every turn is the run's, attributed to no instance.
-    assert metrics["unattributed"] == {"status_monitor": {"cost_usd": 7.0, "calls": 1, "by_role": {
-        "status_monitor": 7.0}, "tokens": {**dict.fromkeys(table["reviewer"]["tokens"], 0), "input_tokens": 7}}}
+    # The call outside every turn is the run's, attributed to no instance, though one instance runs its
+    # role: a ledger that names instances is never read by role.
+    assert metrics["unattributed"] == {"reviewer": {"cost_usd": 7.0, "calls": 1, "by_role": {
+        "reviewer": 7.0}, "tokens": {**dict.fromkeys(table["reviewer"]["tokens"], 0), "input_tokens": 7}}}
     assert metrics["cost_usd"] == 12 + 124 + 15 + 7 and metrics["llm_calls"] == 5 and metrics["attributed_by_role"] == 0
 
 
@@ -93,9 +95,9 @@ def test_a_ledger_from_before_the_instance_stamp_attributes_a_role_one_instance_
 
     metrics = run_metrics(rows)
 
-    # One instance runs the reviewer: its call is that instance's; two run analyst_worker: unattributed.
-    assert metrics["instances"]["reviewer"]["cost_usd"] == 12 and metrics["attributed_by_role"] == 1
-    assert sorted(metrics["unattributed"]) == ["analyst_worker", "coder", "status_monitor"]
+    # One instance runs the reviewer: its calls are that instance's; two run analyst_worker: unattributed.
+    assert metrics["instances"]["reviewer"]["cost_usd"] == 12 + 7 and metrics["attributed_by_role"] == 2
+    assert sorted(metrics["unattributed"]) == ["analyst_worker", "coder"]
     assert metrics["unattributed"]["analyst_worker"]["cost_usd"] == 24 + 15
 
 
@@ -186,6 +188,26 @@ def test_the_shell_reads_a_live_runs_receipts_without_writing(tmp_path):
     assert ReceiptStore.at(tmp_path / "held") is open_receipts_held(tmp_path / "held")
 
 
+def test_a_damaged_receipt_record_is_named_and_its_boxes_read_unknown(tmp_path):
+    """A torn line before the last is damage the reader refuses, as the writer does; the counters the
+    ledger alone gives still come, the store's failure named."""
+    from auto_research.monitor.metrics import ledger_metrics, render_metrics
+    from auto_research.provenance import ReceiptStore
+
+    ledger = tmp_path / "monitor.jsonl"
+    _write_ledger(ledger)
+    writer = ReceiptStore(tmp_path / "receipts")
+    writer.mint(source="w", kind="result", produced_by="read_file", data="x", env_default=False)
+    with open(writer.ledger, "ab") as handle:
+        handle.write(b'{"torn\n')
+    writer.mint(source="w", kind="result", produced_by="read_file", data="y", env_default=False)
+
+    metrics = ledger_metrics(tmp_path)
+
+    assert "damaged line(s) before its end" in metrics["receipts_error"] and metrics["cost_usd"] == 158
+    assert "value citations count as unknown" in render_metrics(metrics)
+
+
 def open_receipts_held(root: Path):
     from auto_research.monitor.metrics import open_receipts
     from auto_research.provenance import ReceiptStore
@@ -195,11 +217,81 @@ def open_receipts_held(root: Path):
     return open_receipts(root)
 
 
+def test_a_monitor_that_fails_leaves_the_counters_in_the_status_reply(tmp_path):
+    from auto_research.hitl.commands import CommandContext, dispatch_command
+    from auto_research.run_control import RunControl
+
+    ledger = tmp_path / "monitor.jsonl"
+    _write_ledger(ledger)
+
+    async def boom(question: str) -> str:
+        raise RuntimeError("provider unavailable")
+
+    ctx = CommandContext(run_control=RunControl(), roster=lambda: [], monitor_jsonl_path=ledger, status_answer=boom)
+    reply = asyncio.run(dispatch_command("/status", ctx))
+
+    assert reply.startswith("```\nRUN METRICS\n") and "could not answer" in reply and "provider unavailable" in reply
+
+
+def test_texts_between_the_coder_and_the_human_are_counted_by_who_sent_them(tmp_path):
+    """The coder's question to the human (``coder.ask_human``) and the human's answer, recorded on the
+    coder's query (``channel.reply`` under the asker ``coder``), as ``sandbox.merge_flow`` and
+    ``hitl.router`` write them."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.metrics import ledger_metrics
+
+    ledger = tmp_path / "monitor.jsonl"
+
+    async def go():
+        monitor = RunMonitor(chatter=10, jsonl_path=ledger)
+        await monitor.record("analyst", "coder.ask_human", level=3, summary="q", actor="coder",
+                             data={"question": "Which unit?"})
+        await monitor.record("run", "channel.reply", level=3, summary="a", actor="coder",
+                             data={"query_id": "q1", "answer": "keV", "files": [], "notes": []})
+        await monitor.record("run", "channel.reply", level=3, summary="a", actor="analyst_lead",
+                             data={"query_id": "q2", "answer": "yes", "files": [], "notes": []})
+
+    asyncio.run(go())
+
+    assert ledger_metrics(ledger)["messages"] == {"coder->human": 1, "human->coder": 1, "human->unit": 1}
+
+
+def test_a_claude_sdk_session_booked_at_its_close_names_its_unit(tmp_path):
+    """A CLI process ended mid-turn books what it streamed at its close, outside any turn of the unit:
+    the booking still names the unit's instance."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import read_rows
+    from auto_research.observability.costs import install_cost_meter
+    from tests.test_unit_runtime_claude import _bare
+
+    ledger = tmp_path / "monitor.jsonl"
+
+    async def go():
+        install_cost_meter(run_id="sdk-close", monitor=RunMonitor(chatter=10, jsonl_path=ledger))
+        runtime = _bare()
+        runtime.unit.agent_key = "reviewer/c1"
+        runtime.unit.model = type("Model", (), {"config": PRICED})()
+        runtime._client = None  # the process is gone
+        runtime._unbooked = [ModelUsage(input_tokens=3, output_tokens=1)]
+        await runtime.close()
+
+    asyncio.run(go())
+
+    (call,) = [r for r in read_rows(ledger) if r["event"] == "cost.call"]
+    assert call["data"]["instance"] == "reviewer/c1" and call["data"]["total_cost_usd"] == 5
+
+
 # ── whole runs ──────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.slow
 def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypatch):
+    import os
+
+    import yaml
+
+    from auto_research.config_paths import CONFIG_DIR_ENV
+    from auto_research.models.types import ModelResponse, ToolCall
     from auto_research.monitor.metrics import ledger_metrics
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import run_dir
@@ -209,7 +301,14 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     from tests.invariants.drivers import CLAIM, handles_in, handles_shown, report_content, tool_named
 
     reviewer_net, child_net, product, run_id = _research_run(tmp_path, monkeypatch)
-    child, source = "reviewer/c2_0", "analyst_worker-1"
+    child, source = "reviewer/c3_0", "analyst_worker-1"
+    # The child's member is priced, and its first call reports its usage: the run spends $2.
+    models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
+    config = yaml.safe_load(models.read_text(encoding="utf-8"))
+    config["roles"]["analyst_worker"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
+    models.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
+        ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])
 
     def cite(sent):
         handle = handles_in(sent.user_text(), source, "r")[0]
@@ -217,17 +316,19 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
         return ("write_report", {"content": report_content("reviewer", assign_to="human", claim=claim)})
 
     reviewer_net.load([
+        ("spawn", {"definition": "analyst_worker", "brief": ""}),  # answered before the registry: not sent
         ("spawn", {"definition": "no_such_definition", "brief": "Say what the product holds."}),
         ("spawn", {"definition": "analyst_worker", "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": "human", "brief": JOB}),
+        ("ask", {"to": child, "brief": JOB, "urgency": "high"}),  # an undeclared argument: the door refuses
         ("ask", {"to": child, "brief": JOB}),
         ("wait_for_reply", {"timeout_s": 120}),
         cite,
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
-        ("write_report", {"content": report_content("worker", claim=CLAIM)}), ("turn_end", {"summary": "filed"}),
+        first, ("turn_end", {"summary": "filed"}),
         lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product), "src": dict(STORE_RECORD)}),
         lambda sent: ("write_report", {"content": (
             "# status\nsucceeded\n# answer\nThe band ratio is "
@@ -241,23 +342,29 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     rows = _ledger(tmp_path)
     (line,) = [r for r in rows if r["event"] == "run.metrics"]
     metrics = line["data"]
-    assert metrics["spawns"] == {"requested": 2, "refused": {"grant": 1}, "not_started": 0, "started": 1,
-                                 "filed": 1, "failed": 0}
-    assert metrics["jobs"] == {"requested": 2, "asked": 1, "refused": {"human": 1}, "answered": 1, "failed": 0,
-                               "open": 0}
+    assert metrics["spawns"] == {"requested": 3, "refused": {"grant": 1}, "not_started": 0, "started": 1,
+                                 "filed": 1, "failed": 0, "open": 0, "not_sent": 1}
+    assert metrics["jobs"] == {"requested": 3, "asked": 1, "refused": {"human": 1}, "answered": 1, "failed": 0,
+                               "open": 0, "not_sent": 1}
     # Both waits parked until the child's report and its answer came: time passed in each.
     assert metrics["waits"]["calls"] == 2 and metrics["waits"]["idle_s"] > 0
     # Each class as the door recorded it on the accepted turn, none read from a template.
     assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "worker_report": 1}
+    assert metrics["report_status"] == {"answer": {"succeeded": 1}, "reviewer_report": {"?": 1},
+                                        "worker_report": {"succeeded": 1}}
     assert metrics["classes_from_template"] == 0 and metrics["reports_unread"] == 0
     # The reviewer's claim stands in its rationale, abstract, section and key finding: one value and one
-    # whole cite each; the answer's one value.
+    # whole cite each; the answer's one value, the same one: five occurrences of one distinct value.
     assert {k: v for k, v in metrics["citations"].items() if v} == {"evidence": 5, "whole": 4}
-    # Every call is its instance's: the reviewer's eight, the child's five (brief turn two, job turn three).
-    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 13
-    assert metrics["instances"]["reviewer"]["calls"] == 8 and metrics["instances"][child]["calls"] == 5
+    assert {k: v for k, v in metrics["distinct_citations"].items() if v} == {"evidence": 1, "whole": 1}
+    assert metrics["citation_errors"] == []
+    # Every call is its instance's: the reviewer's ten, the child's five (brief turn two, job turn three).
+    assert metrics["unattributed"] == {} and metrics["llm_calls"] == 15
+    assert metrics["instances"]["reviewer"]["calls"] == 10 and metrics["instances"][child]["calls"] == 5
     assert metrics["instances"][child]["parent"] == "reviewer"
-    assert metrics["cost_per_evidence_citation"] == metrics["cost_usd"] / 5
+    assert metrics["cost_usd"] == 2 and metrics["instances"][child]["cost_usd"] == 2
+    assert metrics["instances"]["reviewer"]["subtree_cost_usd"] == 2
+    assert metrics["cost_per_evidence_citation"] == 2 / 1 and metrics["cost_per_result_report"] == 2 / 3
     # The line is what any later reader computes from the ledger and the receipt store.
     store = ReceiptStore.for_run(run_dir(run_id))
     assert ledger_metrics(tmp_path / "monitor.jsonl", store=store) == metrics
@@ -280,3 +387,46 @@ def test_a_seats_text_to_the_human_its_reply_and_its_wait_are_counted(tmp_path):
     assert metrics["messages"] == {"human->unit": 1, "unit->human": 1}
     assert metrics["waits"]["calls"] == 1 and metrics["reports"] == {"worker_report": 1}
     assert metrics["classes_from_template"] == 0
+
+
+def test_a_link_reopened_at_a_resume_books_its_coder_to_its_holder(tmp_path, monkeypatch, two_toolkits):
+    """Row K8: a turn the run stopped in goes on inside its holder's turn entry (a decorated one, as
+    ``Unit`` restores it), and the link it reopens books its coder's spend to the holder."""
+    from auto_research.agents.roles import _one_turn_at_a_time
+    from auto_research.observability.costs import install_cost_meter
+    from tests.invariants.drivers import coder_edit
+    from tests.test_pipeline_restore import HOLDER, _Run
+
+    root, _beta = two_toolkits
+    run = _Run(tmp_path, monkeypatch, root, "metrics-reopen")
+    install_cost_meter(run_id=run.run_id, monitor=run.monitor)
+    run.coder.load([coder_edit(), {}])
+    live = run.chain()
+
+    async def phase():
+        session = await run.file_and_open(live, "t1", "c1")
+        await run.submit(live, session, approved=False)
+
+    try:
+        asyncio.run(phase())
+        rows = run.rows()
+        mark = len(rows)
+        restored = run.chain()
+
+        class Holder:  # the holder's turn entry, as every unit's is
+            agent_key = HOLDER
+
+            @_one_turn_at_a_time
+            async def go_on(self):
+                await restored.restore(rows, HOLDER, "t1")
+                (group,) = restored.groups.values()
+                await group.session._drive_task
+                return group
+
+        group = asyncio.run(Holder().go_on())
+        run.sessions.append(group.session)
+        assert group.reopened
+        coder = [r for r in run.after(mark) if r["event"] == "cost.call" and r["data"]["role"] == "coder"]
+        assert coder and {r["data"].get("instance") for r in coder} == {HOLDER}
+    finally:
+        run.close()

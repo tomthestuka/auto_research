@@ -43,27 +43,40 @@ module imports nothing from `observability`).
 and asks, and a team with an overseer compared by accepted evidence per dollar). `run_metrics(rows,
 *, receipts)` is one pure function over ledger rows; nothing else is kept. It counts: spawns
 (`spawn` calls requested, `spawn.refused` by rule, `spawn.failed` before a start, `spawn.task`
-started, the last `spawn.report` filed or failed); jobs (`ask` calls requested, `job.task` asked,
-`job.refused` by rule, `job.answer` answered or failed, the rest open); channel texts by sender and
-receiver kind (`unit`, `human`, `coder`: `channel.message`, its `route: coder` the coder's;
-`channel.reply` and an accepted `/steer` human → unit; `coder.ask_lead` coder → unit);
+started, the last `spawn.report` filed or failed, the rest open; `not_sent`: calls answered before
+the registry recorded anything, such as an empty brief or a call the door refused); jobs (`ask` calls
+requested, `job.task` asked, `job.refused` by rule, `job.answer` answered or failed, the rest open,
+`not_sent` likewise); channel texts by sender and receiver kind (`unit`, `human`, `coder`:
+`channel.message`, its `route: coder` the coder's; `channel.reply` human → its asker's kind (a seat
+or the coder) and an accepted `/steer` human → unit; `coder.ask_lead` coder → unit,
+`coder.ask_human` coder → human);
 `wait_for_reply` calls and the seconds they parked (call line to result line, only a result that
 opens `[waited `, so an interrupted call's answer adds no downtime); tokens and cost per instance
 (`cost.call`'s `instance`) and per subtree (`unit.spawn`'s parent pointers), with `by_role` inside an
 instance (a coder's or co-lead's calls run in the holder's turn context); accepted result reports by
-class (`unit.turn.result` filed, the class from the `turn.accepted` line's `class`); accepted briefs
+class (`unit.turn.result` filed, the class from the `turn.accepted` line's `class`) and by class and
+`status` (`report_status`; a reviewer report has none, `?`); accepted briefs
 (each accepted turn's last `report.saved` per brief target, a withdrawn one dropped,
 `agents.report_jobs.brief_class`); the citations in accepted result reports' claim texts
 (`agents.roles.claim_texts`) by box (`provenance.boxes.box_of` over the receipt store: `evidence`,
-`choice`, `fixed`, `paper`, `none`; `whole` for a whole-receipt cite; `unknown` without a store); and
-`cost_per_evidence_citation` and `cost_per_result_report` (the run's whole spend over each; `None` at
-zero). Whether a spawn or ask was prompted by a brief is not knowable from the ledger and is not
-counted. **Past ledgers:** a `cost.call` without `instance` goes to the one instance running its role
-when there is exactly one (`attributed_by_role`), else to `unattributed[role]`; a result whose
+`choice`, `fixed`, `paper`, `none`; `whole` for a whole-receipt cite; `unknown` without a store;
+`error` when `box_of` raised, the first five named in `citation_errors`), counted twice: `citations`
+every occurrence, `distinct_citations` each distinct citation once per box, keyed on (handle, JSON
+pointer, quote) across every accepted result report of the run, so a value restated in several fields,
+re-cited by a higher layer or re-filed each round counts once (main's ruling R1); and
+`cost_per_evidence_citation` (the run's whole spend over the distinct evidence citations) and
+`cost_per_result_report` (over every accepted result report, whatever its status: ruling R2); `None`
+at zero. Whether a spawn or ask was prompted by a brief is not knowable from the ledger and is not
+counted. **Past ledgers:** in a ledger whose `cost.call` lines name no instance at all (written before the
+stamp), one goes to the one instance running its role when there is exactly one
+(`attributed_by_role`), else to `unattributed[role]`; in a ledger that names instances, an unstamped
+call (one booked outside every turn) is `unattributed`; a result whose
 `turn.accepted` names no class takes `answer` for a job turn, else its definition template's
 `report` (`classes_from_template` counts them: a seat's kind could have been edited at launch or
 spawn); a result field the class no longer holds (a brief before ledger format 2) is dropped before
-it is read; a report that still does not read is counted, its citations not (`reports_unread`).
+it is read; a report that still does not read is counted, its citations not (`reports_unread`); a
+receipt store that does not load (an older schema, a damaged line) is named in `receipts_error` and
+its value citations count `unknown`. The rendered block shows every one of these when present.
 **Where it shows:** the run's end records it as one `run.metrics` line (level 1, after `run.summary`;
 `graph.runtime._record_run_metrics`; a failure to compute is recorded as `{"error": ...}`); the CLI's
 `result.json` carries the last one (`metrics`, `None` when none was recorded); `/status` leads its
@@ -280,3 +293,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   `cost.call` (main's ruling; closes `cost.call`'s instance-identity gap), the result class read from
   `turn.accepted`'s `class` (main's ruling: a seat's kind can be edited, so templates are only the
   past-ledger fallback, counted).
+- 2026-11-30 — Run metrics review (stateless review; main's rulings R1, R2): distinct citations
+  (`distinct_citations`, keyed on handle, pointer and quote) and cost per distinct evidence citation;
+  `report_status`; spawns' and jobs' `not_sent`, spawns' `open`; coder ↔ human texts by asker; an
+  `error` box and `citation_errors`; `receipts_error`; the role fallback only on a ledger with no
+  stamped `cost.call`; the block shows `reports_unread`, `attributed_by_role` and every error.

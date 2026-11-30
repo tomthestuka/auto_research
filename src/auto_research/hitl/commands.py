@@ -146,11 +146,15 @@ async def dispatch_command(
     elif name == "status":
         if ack is not None:
             await _ack(ack, STATUS_ACK)
+        # The counters first (code, the ledger): they stand whatever the monitor's answer does.
+        block = _metrics_block(ctx)
         try:
             reply, accepted = await _status(arg, ctx), True
         except Exception as exc:  # noqa: BLE001 — the human was told to wait; tell them why not
             reply = f"{_REJECTED}/status could not answer: {type(exc).__name__}: {exc}"
             accepted = False
+        if block:
+            reply = f"{block}\n{reply}"
     else:
         reply, accepted = f"{_REJECTED}Unknown command `/{name}`.\n\n{_help(ctx)}", False
 
@@ -361,13 +365,12 @@ async def _status(arg: str, ctx: CommandContext) -> str:
     hand-rolled digest would report on a run that is not moving. A raise here answers with the
     error rather than a second, lesser view of the same log.
 
-    The run's counters (``monitor.metrics``) lead the answer of a run that keeps a ledger: computed
-    by code from the ledger and the run's receipt store, never by the model; when they cannot be
-    computed, the reason leads it instead.
+    The run's counters (``monitor.metrics``, :func:`_metrics_block`) lead the reply of a run that keeps
+    a ledger, the monitor's answer or its failure: computed by code from the ledger and the run's
+    receipt store before the monitor is asked, never by the model; when they cannot be computed, the
+    reason leads it instead.
     """
-    answer = await ctx.status_answer(arg)
-    block = _metrics_block(ctx)
-    return f"{block}\n{answer}" if block else answer
+    return await ctx.status_answer(arg)
 
 
 def _metrics_block(ctx: CommandContext) -> str:

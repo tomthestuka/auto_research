@@ -23,8 +23,9 @@ METRICS_EVENT = "run.metrics"
 TOKEN_CLASSES = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 #: The boxes a value citation is counted in: the four (``provenance.boxes.Box``), ``none`` (a value or
 #: quote given no box: a flagged receipt, a receipt that is no evidence), ``unknown`` (no receipt store
-#: to decide by); ``whole`` counts whole-receipt citations, which hold no value.
-BOXES = ("evidence", "choice", "fixed", "paper", "none", "unknown", "whole")
+#: to decide by), ``error`` (``box_of`` raised; named in ``citation_errors``); ``whole`` counts
+#: whole-receipt citations, which hold no value.
+BOXES = ("evidence", "choice", "fixed", "paper", "none", "unknown", "error", "whole")
 #: Who a text is from or to.
 HUMAN, CODER, UNIT = "human", "coder", "unit"
 #: The prefix of a ``wait_for_reply`` result that waited (an interrupted call's answer has none).
@@ -91,28 +92,31 @@ def _report_model(class_name: str) -> Any:
     return kind.model if kind is not None else None
 
 
-def _count_citations(report: Mapping[str, Any], class_name: str, own_source: str | None, receipts: Any,
-                     boxes: dict[str, int]) -> bool:
-    """Add the citations in ``report``'s claim texts (``agents.roles.claim_texts``, the fields the checks
-    read) to ``boxes``; ``False`` when the report does not read as its class."""
+def _parsed(report: Mapping[str, Any], class_name: str) -> Any:
+    """``report`` as its class's model, or ``None`` when it does not read as one."""
+    model = _report_model(class_name)
+    if model is None:
+        return None
+    try:  # a field the class no longer holds (a brief a ledger before format 2 kept in it) is no claim
+        return model.model_validate({k: v for k, v in report.items() if k in model.model_fields})
+    except Exception:  # noqa: BLE001 — a report an older schema wrote: counted, its citations not
+        return None
+
+
+def _citations(parsed: Any, own_source: str | None, receipts: Any,
+               errors: list[str]) -> list[tuple[str, tuple[str, str | None, str | None]]]:
+    """Each citation in ``parsed``'s claim texts (``agents.roles.claim_texts``, the fields the checks
+    read) as ``(box, (handle, pointer, quote))``; a citation ``box_of`` raised on is ``error``, its
+    exception kept in ``errors``."""
     from auto_research.agents.roles import claim_texts
     from auto_research.provenance import parse_bindings
 
-    model = _report_model(class_name)
-    if model is None:
-        return False
-    try:  # a field the class no longer holds (a brief a ledger before format 2 kept in it) is no claim
-        parsed = model.model_validate({k: v for k, v in report.items() if k in model.model_fields})
-    except Exception:  # noqa: BLE001 — a report an older schema wrote: counted, its citations not
-        return False
     texts, _named = claim_texts(parsed, own_source=own_source)
-    for text in texts:
-        for binding in parse_bindings(text or "", own_source=own_source):
-            boxes[_box(binding, receipts)] += 1
-    return True
+    return [(_box(binding, receipts, errors), (binding.handle, binding.pointer, binding.quote))
+            for text in texts for binding in parse_bindings(text or "", own_source=own_source)]
 
 
-def _box(binding: Any, receipts: Any) -> str:
+def _box(binding: Any, receipts: Any, errors: list[str]) -> str:
     if binding.pointer is None and binding.quote is None:
         return "whole"
     if receipts is None:
@@ -121,8 +125,9 @@ def _box(binding: Any, receipts: Any) -> str:
 
     try:
         decided = box_of(receipts, binding).box
-    except Exception:  # noqa: BLE001 — a citation the store cannot decide holds no box
-        return "none"
+    except Exception as exc:  # noqa: BLE001 — counted apart and named, never read as a box
+        errors.append(f"{binding.handle}: {exc!r}")
+        return "error"
     return str(decided) if decided is not None else "none"
 
 
@@ -193,8 +198,10 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         elif event == "channel.message":
             receiver = CODER if data.get("route") == "coder" else _kind(data.get("to"))
             message(_kind(data.get("from")), receiver)
-        elif event == "channel.reply":
-            message(HUMAN, UNIT)
+        elif event == "channel.reply":  # the human's answer to whoever asked (a seat or the coder)
+            message(HUMAN, _kind(actor))
+        elif event == "coder.ask_human":
+            message(CODER, HUMAN)
         elif event == "hitl.command.reply" and data.get("command") == "steer" and data.get("accepted"):
             message(HUMAN, UNIT)
         elif event == "coder.ask_lead":
@@ -219,12 +226,15 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
     for name, entry in instances.items():
         by_role_alone.setdefault(str(entry.get("definition")), []).append(name)
     attributed_by_role = 0
+    # A ledger written since cost.call named its instance leaves unstamped spend unattributed; only one
+    # from before the stamp gives a role run by one instance to that instance.
+    stamped = any(data.get("instance") for data in cost_rows)
     for data in cost_rows:
         role = str(data.get("role") or "?")
         cost = float(data.get("total_cost_usd", 0.0) or 0.0)
         _add_spend(total, role, cost, data)
         instance = data.get("instance")
-        if not instance:  # a ledger from before the stamp: a role run by one instance is that instance's
+        if not instance and not stamped:  # a role run by one instance is that instance's
             alone = by_role_alone.get(role, [])
             if len(alone) == 1:
                 instance, attributed_by_role = alone[0], attributed_by_role + 1
@@ -265,8 +275,11 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
 
     # -- accepted reports and their citations --------------------------------------------------------
     reports: dict[str, int] = {}
+    report_status: dict[str, dict[str, int]] = {}
     briefs: dict[str, int] = {}
     boxes = dict.fromkeys(BOXES, 0)
+    distinct: dict[str, set[tuple[str, str | None, str | None]]] = {box: set() for box in BOXES}
+    errors: list[str] = []
     from_template = unreadable = 0
     for (actor, turn), data in results.items():
         class_name = accepted_class.get(turn)
@@ -280,8 +293,16 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         result = _json(data.get("result"))
         report = result.get("report") if isinstance(result, Mapping) else None
         own_source = sources.get(actor) or source or actor
-        if not isinstance(report, Mapping) or not _count_citations(report, class_name, own_source, receipts, boxes):
+        parsed = _parsed(report, class_name) if isinstance(report, Mapping) else None
+        status = str(getattr(parsed, "status", None) or (report or {}).get("status") or "?")
+        held = report_status.setdefault(class_name, {})
+        held[status] = held.get(status, 0) + 1
+        if parsed is None:
             unreadable += 1
+            continue
+        for box, key in _citations(parsed, own_source, receipts, errors):
+            boxes[box] += 1
+            distinct[box].add(key)
     last: dict[tuple[str, str], dict[str, Any]] = {}
     for (turn, target), data in saved.items():
         if turn in accepted_turns and target != "result":
@@ -298,7 +319,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
     outcomes = list(spawn["outcome"].values())
     job_outcomes = list(jobs["outcome"].values())
     result_count = sum(reports.values())
-    evidence = boxes["evidence"]
+    evidence = len(distinct["evidence"])
     return {
         "spawns": {
             "requested": len(calls["spawn"]),
@@ -307,6 +328,11 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "started": len(started),
             "filed": outcomes.count("filed"),
             "failed": outcomes.count("failed"),
+            "open": len(started - set(spawn["outcome"])),
+            # Calls answered before the run's spawn registry recorded anything (an empty brief, a call
+            # the door refused): requested, and none of the outcomes above.
+            "not_sent": max(0, len(calls["spawn"]) - sum(spawn["refused"].values())
+                            - len(spawn["not_started"] - started) - len(started)),
         },
         "jobs": {
             "requested": len(calls["ask"]),
@@ -315,6 +341,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "answered": job_outcomes.count("answered"),
             "failed": job_outcomes.count("failed"),
             "open": len(jobs["asked"] - set(jobs["outcome"])),
+            "not_sent": max(0, len(calls["ask"]) - len(jobs["asked"]) - sum(jobs["refused"].values())),
         },
         "messages": dict(sorted(messages.items())),
         "waits": {"calls": len(waits), "idle_s": round(idle_s, 3)},
@@ -325,10 +352,13 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         "unattributed": unattributed,
         "attributed_by_role": attributed_by_role,
         "reports": dict(sorted(reports.items())),
+        "report_status": {k: dict(sorted(v.items())) for k, v in sorted(report_status.items())},
         "briefs": dict(sorted(briefs.items())),
         "classes_from_template": from_template,
         "reports_unread": unreadable,
         "citations": boxes,
+        "distinct_citations": {box: len(keys) for box, keys in distinct.items()},
+        "citation_errors": errors[:5],
         "cost_per_evidence_citation": total["cost_usd"] / evidence if evidence else None,
         "cost_per_result_report": total["cost_usd"] / result_count if result_count else None,
     }
@@ -371,9 +401,16 @@ def ledger_metrics(path: str | Path, *, receipts: str | Path | None = None, stor
     from auto_research.monitor.events import read_rows
 
     ledger = ledger_file(path)
+    problem = None
     if store is None:
-        store = open_receipts(receipts if receipts is not None else ledger.parent / "receipts")
-    return run_metrics(read_rows(ledger), receipts=store)
+        try:
+            store = open_receipts(receipts if receipts is not None else ledger.parent / "receipts")
+        except Exception as exc:  # noqa: BLE001 — a store an older schema wrote: boxes unknown, said why
+            problem = f"the receipt store did not load ({type(exc).__name__}: {exc})"
+    found = run_metrics(read_rows(ledger), receipts=store)
+    if problem is not None:
+        found["receipts_error"] = problem
+    return found
 
 
 def recorded_metrics(path: str | Path | None) -> dict[str, Any] | None:
@@ -407,10 +444,11 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
         "RUN METRICS",
         f"  spawns     requested {spawns.get('requested', 0)} · started {spawns.get('started', 0)} · "
         f"not started {spawns.get('not_started', 0)} · filed {spawns.get('filed', 0)} · failed "
-        f"{spawns.get('failed', 0)} · refused {_counts(spawns.get('refused', {}))}",
+        f"{spawns.get('failed', 0)} · open {spawns.get('open', 0)} · not sent {spawns.get('not_sent', 0)} · "
+        f"refused {_counts(spawns.get('refused', {}))}",
         f"  jobs       requested {jobs.get('requested', 0)} · asked {jobs.get('asked', 0)} · answered "
         f"{jobs.get('answered', 0)} · failed {jobs.get('failed', 0)} · open {jobs.get('open', 0)} · "
-        f"refused {_counts(jobs.get('refused', {}))}",
+        f"not sent {jobs.get('not_sent', 0)} · refused {_counts(jobs.get('refused', {}))}",
         f"  messages   {_counts(metrics.get('messages', {}))}",
         f"  waits      {waits.get('calls', 0)} wait_for_reply call(s), {waits.get('idle_s', 0):.0f}s idle",
         f"  spend      {_usd(metrics.get('cost_usd'))} over {metrics.get('llm_calls', 0)} call(s); tokens "
@@ -422,15 +460,26 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
                      f"subtree {_usd(entry.get('subtree_cost_usd'))}")
     for role, entry in (metrics.get("unattributed") or {}).items():
         lines.append(f"    unattributed {role}: {_usd(entry.get('cost_usd'))}")
-    template = metrics.get("classes_from_template", 0)
+    if metrics.get("attributed_by_role"):
+        lines.append(f"    {metrics['attributed_by_role']} call(s) from before the instance stamp, given to "
+                     "the one instance running their role")
+    template, unread = metrics.get("classes_from_template", 0), metrics.get("reports_unread", 0)
+    statuses = "; ".join(f"{name}: {_counts(held)}" for name, held in (metrics.get("report_status") or {}).items())
     lines += [
         f"  reports    {_counts(metrics.get('reports', {}))}"
-        + (f" ({template} class(es) from the definition templates)" if template else ""),
+        + (f" ({template} class(es) from the definition templates)" if template else "")
+        + (f" ({unread} not readable, their citations not counted)" if unread else ""),
+        f"  status     {statuses or 'none'}",
         f"  briefs     {_counts(metrics.get('briefs', {}))}",
         f"  citations  {_counts(metrics.get('citations', {}))}",
-        f"  per evidence citation {_usd(metrics.get('cost_per_evidence_citation'))} · per result report "
+        f"  distinct   {_counts(metrics.get('distinct_citations', {}))}",
+        f"  per distinct evidence citation {_usd(metrics.get('cost_per_evidence_citation'))} · per result report "
         f"{_usd(metrics.get('cost_per_result_report'))}",
     ]
+    for error in metrics.get("citation_errors") or ():
+        lines.append(f"  box error  {error}")
+    if metrics.get("receipts_error"):
+        lines.append(f"  receipts   {metrics['receipts_error']}; value citations count as unknown")
     return "\n".join(lines) + "\n"
 
 

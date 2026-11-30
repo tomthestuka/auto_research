@@ -1651,3 +1651,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   `tests/test_landing_notice.py`). Review LV6f-1: a fresh turn killed between its start line and its
   first history line starts afresh at the resume (`run_turn`'s `restarted`), takes the toolkit and the
   notices like any fresh turn, and its killed start line is no read (`landing_notices(restarted=)`).
+- 2026-11-30 — `runtimes/claude_agent_sdk.py`: a booking (`_book_unfinished`, `_cost`) names the unit's
+  instance (`monitor.events.CURRENT_INSTANCE`, `_booking_instance`), so spend booked at a process's close
+  or from its reader, outside any turn of the unit, still lands on the unit (main's ruling, run metrics).
