@@ -814,7 +814,7 @@ def scan_reach(exp: Path, setup: dict[str, Any], *, software: bool) -> list[dict
     places = json.loads(done.stdout.strip().splitlines()[-1])
     paths = [Path(p) for p in places["reads"] + places["stores"] + [places["knowledge_base"]]]
     paths.append(Path(setup["config"]))  # the prompts' sources: units, models, orchestration
-    paths.append(REPO / "prompts")
+    paths += [p for p in sorted((REPO / "prompts").glob("*.md")) if p.name != "DOCS.md"]  # what the loader reads (DOCS.md is build-time only)
     if software:
         paths += [Path(p) for p in places["software"]]
     # The toolkit clone's history, messages and every change, which a unit's shell reads with git

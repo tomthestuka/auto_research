@@ -608,3 +608,39 @@ def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant
     regranted = bare.model_copy(update={"grant": bare.grant.model_copy(update={"spawn": ("analyst_worker",)})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.v2.yaml"), regranted, "0"))
     assert worker.prompt == load_prompt("analyst_worker")
+
+
+def test_what_a_unit_without_spawn_reads_names_no_child_unit_and_no_spawn_option() -> None:
+    """Main's rulings F1, F3: the out-of-turns notice (``units.spawn.out_of_turns``), the ``list_peers``
+    and ``wait_for_reply`` descriptions and the wait's "nothing outstanding" text name child units and
+    the spawn option only for a unit holding ``spawn``; held, they read as before."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from auto_research.agents.react import execute_wait_for_reply, list_peers_tool_def, wait_for_reply_tool_def
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.spawn import OUT_OF_TURNS, out_of_turns
+
+    spawner = definition_of("analyst_worker")
+    bare = spawner.model_copy(update={"grant": spawner.grant.model_copy(update={"spawn": ()})})
+    assert out_of_turns("u", SimpleNamespace(definition=spawner)) == OUT_OF_TURNS.format(unit="u")
+    assert out_of_turns("u", SimpleNamespace(definition=bare)) == (
+        "u cannot answer this question within current round, out of turns. you may ask another peer, or "
+        "wait for next round.")
+    for spawn in (True, False):
+        described = list_peers_tool_def(spawn=spawn)["description"] + wait_for_reply_tool_def(spawn=spawn)["description"]
+        assert ("child unit" in described) == spawn and "job" in described
+    assert list_peers_tool_def() == list_peers_tool_def(spawn=True)
+    assert wait_for_reply_tool_def() == wait_for_reply_tool_def(spawn=True)
+
+    class Control:
+        def steer_event(self, key: str) -> asyncio.Event:
+            return asyncio.Event()
+
+        def has_inbox(self, key: str) -> bool:
+            return False
+
+    for spawn in (True, False):
+        waited = asyncio.run(execute_wait_for_reply(Control(), "u", {"timeout_s": 1}, outstanding=lambda: [],
+                                                    spawn=spawn))
+        assert ("child unit you started" in waited.text) == spawn and "Nothing is outstanding" in waited.text

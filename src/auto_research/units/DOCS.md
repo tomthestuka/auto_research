@@ -1762,3 +1762,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   follow); `Unit._default_prompt` renders the prompt for it (`load_prompt(..., channel=)`); `wiring.run_on_seat`
   rebuilds the prompt when it changes (a seat file or a regrant giving or withdrawing `spawn`). A spawned child
   whose grant spawns nothing no longer reads the spawn guidance.
+- 2026-11-30 — Main's ruling F1: `spawn.out_of_turns(unit, asker)` (`OUT_OF_TURNS` for an asker holding `spawn`,
+  else `OUT_OF_TURNS_NO_SPAWN`: the user's ruled text without "spawn a subagent on this"), used by the job's answer
+  and by `hitl.router` for a resumed answer; `pipeline.session_tools(..., spawn=)` gives the holder's
+  `wait_for_reply` the same description as the channel's.

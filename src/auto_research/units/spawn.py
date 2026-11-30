@@ -75,9 +75,12 @@ from auto_research.units.run import Run, SpawnRefused
 BRIEF_KEY = "brief"
 
 #: The asker's inbox text when the asked unit's answer turn spent its caps and grace (user ruling Q1,
-#: 2026-11-24), word for word, ``{unit}`` its instance name.
+#: 2026-11-24), word for word, ``{unit}`` its instance name; an asker holding no ``spawn`` reads it without
+#: the spawn option (:data:`OUT_OF_TURNS_NO_SPAWN`, main's ruling F1, 2026-11-30; :func:`out_of_turns`).
 OUT_OF_TURNS = ("{unit} cannot answer this question within current round, out of turns. you may ask another "
                 "peer, spawn a subagent on this, or wait for next round.")
+OUT_OF_TURNS_NO_SPAWN = ("{unit} cannot answer this question within current round, out of turns. you may ask "
+                         "another peer, or wait for next round.")
 #: A job's ledger lines (team ``run``): ``job.refused`` and ``job.task`` (actor the asker), ``job.answer``
 #: (actor the asked unit; the delivery's commit point).
 JOB_REFUSED = "job.refused"
@@ -239,6 +242,13 @@ def channel_tools(definition: Any) -> frozenset[str]:
     every unit holds (user ruling 2026-11-30)."""
     grant = getattr(definition, "grant", None)
     return frozenset({"spawn"}) if grant is not None and grant.spawn else frozenset()
+
+
+def out_of_turns(unit: str, asker: Any) -> str:
+    """The out-of-turns text for an asker (a unit, or anything holding a ``definition``) about ``unit``:
+    the spawn option only for an asker holding ``spawn`` (:func:`channel_tools`)."""
+    held = channel_tools(getattr(asker, "definition", None))
+    return (OUT_OF_TURNS if "spawn" in held else OUT_OF_TURNS_NO_SPAWN).format(unit=unit)
 
 
 def withdrawn_names(before: Any, after: Any) -> list[str]:
@@ -908,7 +918,7 @@ class Spawner:
                 report, failure, handles = None, exc, []
         if report is None:
             if isinstance(failure, ReactBudgetExhausted):
-                text = OUT_OF_TURNS.format(unit=job.receiver)
+                text = out_of_turns(job.receiver, self.units.get(job.requester))
             else:
                 text = (f"{job.receiver} ended without an answer ({type(failure).__name__}: "
                         f"{safe_str(failure)[:300]}). Weigh its answer as missing: ask another unit, or "
@@ -1150,5 +1160,5 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
+__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]

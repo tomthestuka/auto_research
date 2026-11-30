@@ -1387,3 +1387,6 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-30 — Main's ruling C3 (topology experiment): a prompt describes only the channel tools its unit holds.
   `prompts.CHANNEL_TOOLS`, `render_channel` and `load_prompt(..., channel=)`; with every channel tool held the
   text is byte-identical to before (checked against every role, pipeline and runtime note).
+- 2026-11-30 — Main's ruling F3: `list_peers_tool_def(spawn=)`, `wait_for_reply_tool_def(spawn=)` and
+  `execute_wait_for_reply(..., spawn=)` name child units only for a seat holding `spawn` (default `True`: as before,
+  byte for byte).
