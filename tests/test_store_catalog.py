@@ -14,6 +14,7 @@ import subprocess
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -132,6 +133,61 @@ def test_schema_is_installed_once_and_checked(server):
         with pytest.raises(catalog.CatalogError, match="no upgrade"):
             await catalog.apply_schema(d.dsn())
     asyncio.run(body())
+
+
+#: The catalog as schema version 1 shipped it (the live stores' catalogs until their upgrade).
+CATALOG_V1 = Path(__file__).parent / "fixtures" / "catalog_v1.sql"
+
+
+async def _definitions(d: Db) -> dict:
+    """Every catalog function's definition and owner, and the product table's constraints."""
+    async with await d.connect() as admin:
+        cur = await admin.execute(
+            "SELECT p.proname, pg_get_functiondef(p.oid), pg_get_userbyid(p.proowner), p.proacl::text "
+            "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'catalog' ORDER BY 1")
+        functions = {row[0]: row[1:] for row in await cur.fetchall()}
+        cur = await admin.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                                  "WHERE conrelid = 'catalog.product'::regclass ORDER BY 1")
+        return {"functions": functions, "constraints": await cur.fetchall()}
+
+
+def test_a_version_1_catalog_is_upgraded_in_place_to_what_a_fresh_install_holds(server, db):
+    """Schema 2 (a retired product): a catalog installed as version 1, holding a product, is refused by
+    the preflight check until ``apply_schema`` upgrades it in one transaction; then its functions,
+    their owners and grants, and the product's constraints equal a fresh install's, and its rows stay."""
+    name = "t" + uuid.uuid4().hex
+    with psycopg.connect(f"host={server} user=postgres dbname=postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    old = Db(server, name)
+
+    async def body():
+        await catalog.apply_schema(old.dsn(), install=False)  # a serving store's start installs nothing
+        with pytest.raises(catalog.CatalogError, match="no catalog schema"):
+            await catalog.check_schema(old.dsn())
+        async with await old.connect() as admin:
+            async with admin.transaction():
+                await admin.execute(CATALOG_V1.read_text())
+                await admin.execute("INSERT INTO catalog.schema_version (version) VALUES (1)")
+        producer = await old.agent("producer", "w")
+        h = await committed_product(old, producer)
+        await producer.close()
+        with pytest.raises(catalog.CatalogError, match="version 1; .* start the store .* to upgrade it"):
+            await catalog.check_schema(old.dsn())
+        await catalog.apply_schema(old.dsn())
+        await catalog.apply_schema(old.dsn())  # at version 2 now: nothing to do
+        await catalog.check_schema(old.dsn())
+        assert await _definitions(old) == await _definitions(db)
+        async with await old.connect() as admin:
+            assert (await catalog.product(admin, h))["state"] == "committed"
+            cur = await admin.execute("SELECT version FROM catalog.schema_version ORDER BY version")
+            assert [row[0] for row in await cur.fetchall()] == [1, 2]
+    asyncio.run(body())
+
+    async def end_all():
+        async with await old.connect() as admin:
+            for role in old.issued:
+                await catalog.end_role(admin, name=role)
+    asyncio.run(end_all())
 
 
 def test_tables_and_functions_are_owned_by_owner(db):

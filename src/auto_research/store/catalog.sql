@@ -1,8 +1,9 @@
 -- The store catalog: every mutable fact about the store's objects (products, claims, "current",
 -- credentials, events) in one Postgres schema, `catalog`. Bytes and version ids live in S3.
 --
--- Applied by `auto_research.store.catalog.apply_schema` on a superuser connection, in one
--- transaction; that function records the schema version afterwards. Roles are cluster-wide:
+-- Version 1. Applied by `auto_research.store.catalog.apply_schema` on a superuser connection, in one
+-- transaction, followed by `catalog_2.sql` (version 2: a retired product, `catalog.claim`); a version-1
+-- catalog gets `catalog_2.sql` alone. That function records the schema version afterwards. Roles are cluster-wide:
 --   owner      the human; owns the schema, every table and every function (NOLOGIN group role)
 --   reader     SELECT on every table
 --   producer   reader + claim / commit / fail
@@ -303,79 +304,7 @@ END $$;
 
 -- ---------------------------------------------------------------- producer
 
--- Claim a recipe before running it. Returns {status, recipe_hash, ...}:
---   claimed           the caller holds it until lease_until (new, renewed, taken over from an
---                     expired claim, or retried after a failure); generation names the production
---                     (1 first, +1 per takeover, retry, or restart by its owner after expiry; renewing a
---                     live lease keeps it and the claim time), and the helper writes its folder from it
---   in_progress       another agent holds a live claim: owner, lease_until, generation
---   reuse             already committed: objects lists the stored versions to read
---   failed            its stored objects failed verification; reason says why (a human decides)
---   nondeterministic  one recipe gave two different outputs; reason says what was seen
--- A lease runs on the wall clock (clock_timestamp), so a claim made late in a long transaction
--- still gets its whole lease. Call it outside an open transaction (autocommit): a claim inside one
--- holds the row until that transaction ends, and other agents wait on it.
-CREATE FUNCTION catalog.claim(recipe jsonb, lease interval DEFAULT interval '1 hour') RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = catalog, pg_temp AS $$
-DECLARE
-  problem text := catalog._recipe_problem(recipe);
-  me text := session_user;
-  h text;
-  p catalog.product;
-  action text;
-  lease_end timestamptz := clock_timestamp() + lease;
-BEGIN
-  IF problem IS NOT NULL THEN
-    RAISE EXCEPTION 'claim refused: %', problem USING ERRCODE = 'invalid_parameter_value';
-  END IF;
-  IF lease IS NULL OR lease <= interval '0' OR lease > interval '1 day' THEN
-    RAISE EXCEPTION 'claim refused: a lease lies between 0 and 1 day (renew it by claiming again)'
-      USING ERRCODE = 'invalid_parameter_value';
-  END IF;
-  h := catalog.recipe_hash(recipe);
-  INSERT INTO catalog.product (recipe_hash, kind, subject, recipe, state, owner, lease_until, claimed_at)
-  VALUES (h, recipe ->> 'kind', recipe ->> 'subject', recipe, 'claimed', me, lease_end, clock_timestamp())
-  ON CONFLICT (recipe_hash) DO NOTHING;
-  IF FOUND THEN
-    PERFORM catalog._log('claim', h, jsonb_build_object('lease_until', lease_end));
-    RETURN jsonb_build_object('status', 'claimed', 'recipe_hash', h, 'owner', me, 'lease_until', lease_end,
-                              'generation', 1);
-  END IF;
-
-  SELECT * INTO p FROM catalog.product WHERE product.recipe_hash = h FOR UPDATE;
-  IF p.state IN ('committed', 'verified') THEN
-    PERFORM catalog._log('claim.reuse', h, jsonb_build_object('state', p.state));
-    RETURN jsonb_build_object('status', 'reuse', 'recipe_hash', h, 'state', p.state, 'owner', p.owner,
-                              'generation', p.generation, 'objects', catalog._objects(h));
-  ELSIF p.state = 'nondeterministic'
-        OR (p.state = 'failed' AND EXISTS (SELECT FROM catalog.object o WHERE o.recipe_hash = h)) THEN
-    -- its objects hold the recipe's keys (written once), so no retry can store a product there
-    PERFORM catalog._log('claim.' || p.state, h, '{}');
-    RETURN jsonb_build_object('status', p.state, 'recipe_hash', h, 'reason', p.reason);
-  ELSIF p.state = 'claimed' AND p.owner <> me AND p.lease_until > clock_timestamp() THEN
-    PERFORM catalog._log('claim.in_progress', h, jsonb_build_object('owner', p.owner));
-    RETURN jsonb_build_object('status', 'in_progress', 'recipe_hash', h, 'owner', p.owner,
-                              'lease_until', p.lease_until, 'generation', p.generation);
-  END IF;
-
-  -- a renewal of a live lease continues the production; anything else starts a new one (a new
-  -- generation and claim time): a retry after a fail, a takeover, or its owner restarting after expiry
-  action := CASE WHEN p.state = 'failed' THEN 'claim.retry'
-                 WHEN p.owner = me AND p.lease_until > clock_timestamp() THEN 'claim.renew'
-                 WHEN p.owner = me THEN 'claim.restart'
-                 ELSE 'claim.takeover' END;
-  UPDATE catalog.product
-     SET state = 'claimed', owner = me, lease_until = lease_end, reason = NULL,
-         claimed_at = CASE WHEN action = 'claim.renew' THEN p.claimed_at ELSE clock_timestamp() END,
-         generation = CASE WHEN action = 'claim.renew' THEN p.generation ELSE p.generation + 1 END
-   WHERE product.recipe_hash = h;
-  PERFORM catalog._log(action, h, jsonb_build_object('previous_owner', p.owner, 'previous_state', p.state,
-                                                     'lease_until', lease_end,
-                                                     'generation', (SELECT q.generation FROM catalog.product q
-                                                                    WHERE q.recipe_hash = h)));
-  RETURN jsonb_build_object('status', 'claimed', 'recipe_hash', h, 'owner', me, 'lease_until', lease_end,
-                            'generation', (SELECT q.generation FROM catalog.product q WHERE q.recipe_hash = h));
-END $$;
+-- catalog.claim: in catalog_2.sql (schema version 2 answers a retired recipe).
 
 -- Record the objects a claimed recipe produced, in one transaction; the caller holds the claim.
 CREATE FUNCTION catalog.commit(hash text, objects jsonb, toolkit_commit text, env_fingerprint text)
@@ -745,7 +674,6 @@ GRANT USAGE ON SCHEMA catalog TO reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA catalog TO reader;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA catalog FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION catalog.recipe_hash(jsonb) TO reader;
-GRANT EXECUTE ON FUNCTION catalog.claim(jsonb, interval) TO producer;
 GRANT EXECUTE ON FUNCTION catalog.commit(text, jsonb, text, text) TO producer;
 GRANT EXECUTE ON FUNCTION catalog.fail(text, text, boolean) TO producer;
 GRANT EXECUTE ON FUNCTION catalog.verify(text, text, text) TO reconciler;

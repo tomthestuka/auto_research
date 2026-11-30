@@ -222,6 +222,25 @@ def test_a_brief_naming_a_record_the_store_lacks_is_refused_at_turn_end_by_its_l
     assert not [p for p in _run(turn_problems(None, UnitTurn(report=workspace))) if "validation_data" in p.text]
 
 
+def test_a_brief_naming_a_record_the_human_retired_reads_the_stores_words(tmp_path):
+    """A record of a product the human retired is refused with the store's own text (when and why,
+    ``StoreRecords.version_problem``'s ``RetiredText``), not as a version the store lacks."""
+    from auto_research.store.records import RetiredText
+
+    class _Retired(_Records):
+        def version_problem(self, argument, record):
+            return RetiredText(f"argument {argument}: db data/{record['key']} version v1 was retired by the "
+                               "human on 2026-11-30: superseded; read another product")
+
+    _, workspace, cycle = _lead(tmp_path)
+    cycle.briefs["spec1"] = _spec_brief(validation_data=[RECORD])
+    problems = [p for p in _run(turn_problems(None, UnitTurn(report=workspace, records=_Retired())))
+                if p.job == "resolve"]
+    assert [p.text.splitlines()[0] for p in problems] == [
+        "# validation_data line 1: db data/k/s/a.dat version v1 was retired by the human on 2026-11-30: "
+        "superseded; read another product."]
+
+
 def test_a_store_that_does_not_answer_the_record_check_is_a_run_incident(tmp_path):
     _, workspace, cycle = _lead(tmp_path)
     cycle.briefs["spec1"] = _spec_brief()

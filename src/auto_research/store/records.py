@@ -234,6 +234,11 @@ class _Ticket:
     offsets: dict[str, int]
 
 
+class RetiredText(str):
+    """A store's answer that a record belongs to a product the human retired (``StoreRecords.retired``):
+    text a caller passes on as written."""
+
+
 class StoreRecords:
     """One unit's view of the stores' records: pins records, checks named versions, and brackets
     each call (:meth:`bracket`). ``agent`` and ``run`` name the unit's keys in each store's catalog
@@ -279,8 +284,9 @@ class StoreRecords:
     def current_version(self, store: str, bucket: str, key: str) -> str:
         """The version a record without one is pinned to (``provenance.inputs.CurrentVersion``): the
         key's latest version; ``NoSuchRecord`` when the store, bucket or object is absent (a latest
-        delete marker included)."""
-        from auto_research.provenance.inputs import NoSuchRecord
+        delete marker included), ``RetiredRecord`` (its text the store's :meth:`retired` words) when
+        the key's latest version, or the key that is gone, belongs to a product the human retired."""
+        from auto_research.provenance.inputs import NoSuchRecord, RetiredRecord
 
         if not self._bucket_known(store, bucket):
             raise NoSuchRecord(f"{store} {bucket}/{key}")
@@ -288,17 +294,52 @@ class StoreRecords:
             head = self.client(store).head_object(Bucket=bucket, Key=key)
         except Exception as exc:  # noqa: BLE001 — a 404 is an absent object; anything else a store fault
             if _status(exc) == 404:
+                if retired := self.retired(store, bucket, key):
+                    raise RetiredRecord(retired) from None
                 raise NoSuchRecord(f"{store} {bucket}/{key}") from None
             raise
+        if retired := self.retired(store, bucket, key, str(head["VersionId"])):
+            raise RetiredRecord(retired)
         return str(head["VersionId"])
+
+    def retired(self, store: str, bucket: str, key: str, version_id: str | None = None) -> RetiredText | None:
+        """Why the object read here is gone on purpose: ``"<store> <bucket>/<key> version <v> was retired
+        by the human on <date>: <reason>"`` when the catalog records the version (any version of the key
+        when ``version_id`` is None) for a product the human retired (``catalog.retire``); else None.
+        Read through the catalog login this view holds (:meth:`_dsn`); a catalog that does not answer
+        raises ``ConnectionError`` (a store that did not answer, as an S3 transport failure is)."""
+        import psycopg
+
+        try:
+            with psycopg.connect(self._dsn(store), autocommit=True, connect_timeout=10,
+                                 options="-c statement_timeout=10000") as conn:
+                row = conn.execute(
+                    "SELECT o.version_id, p.reason, (SELECT e.at FROM catalog.event e WHERE e.action = 'retire'"
+                    "  AND e.recipe_hash = p.recipe_hash ORDER BY e.id DESC LIMIT 1)"
+                    " FROM catalog.object o JOIN catalog.product p USING (recipe_hash)"
+                    " WHERE p.state = 'retired' AND o.store = %s AND o.bucket = %s AND o.key = %s"
+                    " AND (%s::text IS NULL OR o.version_id = %s) ORDER BY o.id DESC LIMIT 1",
+                    (store, bucket, key, version_id, version_id)).fetchone()
+        except psycopg.OperationalError as exc:
+            raise ConnectionError(f"the catalog of store {store} did not answer: {exc}") from exc
+        if row is None:
+            return None
+        version, reason, at = row
+        when = at.astimezone(timezone.utc).strftime("%Y-%m-%d") if at is not None else "an unrecorded date"
+        return RetiredText(f"{store} {bucket}/{key} version {version} was retired by the human on {when}: "
+                           f"{reason}; read another product (the catalog lists the ones it holds)")
 
     def version_problem(self, argument: str, record: Mapping[str, str]) -> str | None:
         """Why a record naming its ``version_id`` cannot be read (coordinator ruling d), in words the
-        model acts on; ``None`` when the store holds that version."""
+        model acts on; ``None`` when the store holds that version. A version of a product the human
+        retired is answered with :meth:`retired`'s words (a :class:`RetiredText`), whether or not its
+        bytes are deleted yet."""
         store, bucket, key, version = (record["store"], record["bucket"], record["key"], record["version_id"])
         if not self._bucket_known(store, bucket):
             return (f"argument {argument}: no store {store!r} with bucket {bucket!r} is declared; name a "
                     "store and bucket the run declares")
+        if retired := self.retired(store, bucket, key, version):
+            return RetiredText(f"argument {argument}: {retired}")
         try:
             self.client(store).head_object(Bucket=bucket, Key=key, VersionId=version)
         except Exception as exc:  # noqa: BLE001
@@ -759,5 +800,5 @@ def store_location_problem(arguments: Mapping[str, Any], names: Iterable[str], c
     return None
 
 
-__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "StoreRecordError", "StoreRecords", "WRITE_OPS",
+__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "RetiredText", "StoreRecordError", "StoreRecords", "WRITE_OPS",
            "parse_access_line", "store_location_problem", "writable_area"]

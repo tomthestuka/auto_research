@@ -1034,3 +1034,408 @@ def test_the_preflight_item_names_an_edited_object_until_a_pass_fails_its_produc
     assert asyncio.run(_state(env, h))["state"] == "verified"  # the item only checks
     asyncio.run(reconcile.reconcile(env.store, run="t-preflight"))
     assert _preflight_item() is None
+
+
+# ---------------------------------------------------------------- the human retires a product
+
+
+HUMAN_SECRET = "human secret"
+
+
+def _human_file(env: Env, tmp_path: Path) -> list[str]:
+    """The human's password file (its own, mode 600), the password set through the admin role."""
+    async def set_password():
+        async with await env.admin() as admin:
+            await catalog.set_human_password(admin, HUMAN_SECRET)
+    asyncio.run(set_password())
+    secret = tmp_path / "human.pw"
+    secret.write_text(HUMAN_SECRET + "\n")
+    secret.chmod(0o600)
+    return ["--password-file", str(secret)]
+
+
+def _retire(*args: str) -> None:
+    from auto_research.store.__main__ import main
+
+    assert main(["retire", "--store", "db", *args]) == 0
+
+
+def _versions(env: Env, key: str) -> list[str]:
+    listed = env.s3().list_object_versions(Bucket=BUCKET, Prefix=key)
+    return [v["VersionId"] for v in listed.get("Versions", []) if v["Key"] == key]
+
+
+async def _events(env: Env, recipe_hash: str, action: str) -> list[dict]:
+    async with await env.admin() as conn:
+        cur = await conn.execute("SELECT actor, detail FROM catalog.event WHERE recipe_hash = %s AND action = %s "
+                                 "ORDER BY id", (recipe_hash, action))
+        return [{"actor": a, **d} for a, d in await cur.fetchall()]
+
+
+def test_a_retired_current_product_hands_its_pointer_to_the_newest_qualifying_other_and_its_bytes_go(
+        env, tmp_path, capsys):
+    """The pointer moves by the reconciler's rule (newest qualifying: a flagged product is passed over),
+    in one transaction with the retirement; every version of the product goes, an unrecorded one carrying
+    its recipe hash too; a reconciler pass after it flags nothing about it and keeps the pointer."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        subject = _subject()
+        async with Producer(env) as w:
+            older, _ = await w.product(subject, b"older", n=0)
+            flagged, _ = await w.product(subject, b"flagged", n=1)
+            newest, obj = await w.product(subject, b"newest", n=2)
+            stray = w.put(newest, b"a stray upload", name="stray.dat")  # no row records it
+        await reconcile.reconcile(env.store, run="t-retire")
+        async with reconcile.reconciler_session(env.store, run="t-retire") as conn:
+            await catalog.stamp_flags(conn, flagged, ["failed"], "run/analyst_worker_0:r9")
+        assert (await _current(env, subject))["recipe_hash"] == newest
+        return subject, older, newest, obj, stray
+    subject, older, newest, obj, stray = asyncio.run(setup())
+    async def recorded():
+        async with await env.admin() as conn:
+            return await catalog.objects(conn, newest)
+    keys = [o["key"] for o in asyncio.run(recorded())] + [stray["key"]]
+    assert all(_versions(env, k) for k in keys)
+    capsys.readouterr()
+    _retire("--recipe", newest, "--reason", "superseded; frees 3 GiB", *pw)
+    printed = capsys.readouterr().out
+    assert f"now points at {older[:12]}" in printed and "deleted 3 object version(s)" in printed
+
+    async def check():
+        assert (await _state(env, newest))[("state")] == "retired"
+        pointer = await _current(env, subject)
+        assert (pointer["recipe_hash"], pointer["moved_by"], pointer["human_override"]) == (older, "ar_human", False)
+        async with await env.admin() as conn:
+            last = (await catalog.current_history(conn, BUCKET, KIND, subject))[-1]
+        assert (last["recipe_hash"], last["previous"], last["seq"]) == (older, newest, pointer["seq"])
+        [retired] = await _events(env, newest, "retire")
+        assert retired["actor"] == "ar_human" and retired["reason"] == "superseded; frees 3 GiB"
+        assert {o["key"] for o in retired["objects"]} == set(keys) - {stray["key"]}
+        [deleted] = await _events(env, newest, "retire.deleted")
+        assert {d["key"] for d in deleted["deleted"]} == set(keys) and deleted["absent"] == []
+        report = await reconcile.reconcile(env.store, run="t-retire-after")
+        assert not _flags(report, newest) and newest not in report.failed
+        assert (await _current(env, subject))["recipe_hash"] == older
+    asyncio.run(check())
+    assert not any(_versions(env, k) for k in keys)
+
+
+def test_retiring_the_only_product_leaves_its_pointer_at_none_and_the_catalog_lists_it_as_retired(env, tmp_path):
+    from auto_research.store import query
+
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        subject = _subject()
+        async with Producer(env) as w:
+            only, _ = await w.product(subject, b"only")
+        await reconcile.reconcile(env.store, run="t-retire-only")
+        return subject, only
+    subject, only = asyncio.run(setup())
+    _retire("--recipe", only, "--reason", "not needed", *pw)
+
+    async def check():
+        assert (await _current(env, subject))["recipe_hash"] is None
+        await reconcile.reconcile(env.store, run="t-retire-only")  # nothing qualifies, nothing is flagged
+        assert (await _current(env, subject))["recipe_hash"] is None
+        asked = query.check({"view": "current", "subject": subject})
+        listed = await query.run(env.store.admin_dsn(), asked, store="db")
+        assert [row["recipe_hash"] for row in listed["rows"]] == [None]
+        asked = query.check({"view": "products", "subject": subject, "state": "retired"})
+        listed = await query.run(env.store.admin_dsn(), asked, store="db")
+        assert [(row["recipe_hash"], row["reason"]) for row in listed["rows"]] == [(only, "not needed")]
+    asyncio.run(check())
+
+
+def test_an_abandoned_claim_is_retired_and_its_partial_bytes_freed(env, tmp_path):
+    """Main's ruling Q4: an expired claim the reconciler cannot adopt (no recipe file) may be retired;
+    its partial upload goes, and its owner's late commit is refused."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        w = await Producer(env).__aenter__()
+        h = await w.claim(_subject(), lease=SHORT_LEASE)
+        partial = w.put(h, b"half an upload")
+        return w, h, partial
+    w, h, partial = asyncio.run(setup())
+    time.sleep(LEASE_WAIT_S)
+    _retire("--recipe", h, "--reason", "abandoned production", *pw)
+    assert not _versions(env, partial["key"])
+
+    async def late():
+        try:
+            with pytest.raises(errors.InvalidParameterValue, match="is retired, not claimed"):
+                await w.commit(h, [partial])
+        finally:
+            await w.__aexit__(None, None, None)
+    asyncio.run(late())
+    assert asyncio.run(_state(env, h))["state"] == "retired"
+
+
+def test_retire_is_the_humans_own_act_with_a_reason_on_a_finished_product(env, tmp_path):
+    """Refused: a blank reason, an unknown recipe, a product being made, an already retired one, and
+    every login but the human's (the runtime's superuser admin, its reconciler, a producer)."""
+    from auto_research.store.__main__ import main
+
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        async with Producer(env) as w:
+            done, _ = await w.product(_subject(), b"finished")
+            making = await w.claim(_subject())
+        return done, making
+    done, making = asyncio.run(setup())
+    with pytest.raises(SystemExit) as blank:
+        main(["retire", "--store", "db", "--recipe", done, "--reason", "   ", *pw])
+    assert blank.value.code == 2  # the parser's refusal: nothing ran
+    with pytest.raises(SystemExit, match="no product"):
+        _retire("--recipe", "0" * 64, "--reason", "x", *pw)
+    with pytest.raises(SystemExit, match="is being made"):
+        _retire("--recipe", making, "--reason", "x", *pw)
+
+    async def logins():
+        async with await env.admin() as admin:  # the runtime's superuser, also impersonating the human
+            with pytest.raises(errors.InsufficientPrivilege, match="human's own login"):
+                await catalog.retire(admin, done, "x", None, None)
+            await admin.execute("SET SESSION AUTHORIZATION ar_human")
+            with pytest.raises(errors.InsufficientPrivilege, match="human's own login"):
+                await catalog.retire(admin, done, "x", None, None)
+        async with reconcile.reconciler_session(env.store, run="t-retire-who") as conn:
+            with pytest.raises(errors.InsufficientPrivilege):
+                await catalog.retire(conn, done, "x", None, None)
+        async with Producer(env) as w:
+            with pytest.raises(errors.InsufficientPrivilege):
+                await catalog.retire(w.conn, done, "x", None, None)
+        async with await _human(env) as human:
+            with pytest.raises(errors.InvalidParameterValue, match="give the reason"):
+                await catalog.retire(human, done, " ", None, None)
+    asyncio.run(logins())
+    assert asyncio.run(_state(env, done))["state"] == "committed"
+    _retire("--recipe", done, "--reason", "x", *pw)
+    with pytest.raises(SystemExit, match="retired by the human on .*nothing is left to do"):
+        _retire("--recipe", done, "--reason", "again", *pw)
+
+    async def sql_refuses_twice():
+        async with await _human(env) as human:
+            with pytest.raises(errors.InvalidParameterValue, match="already retired"):
+                await catalog.retire(human, done, "again", None, None)
+            with pytest.raises(errors.InvalidParameterValue, match="already recorded"):
+                await catalog.retire_done(human, done, [], [])
+    asyncio.run(sql_refuses_twice())
+
+
+def test_a_retire_cut_short_leaves_nothing_flagged_or_readable_and_running_it_again_completes_it(
+        env, tmp_path, monkeypatch, capsys):
+    """A crash between the catalog's retirement and the end of the deletion: the product is retired with
+    bytes left; the reconciler flags nothing about it (left or gone), every read of it is refused with
+    the date and reason, its recipe is never claimed again, and retire run again deletes the rest."""
+    from auto_research.provenance.inputs import RetiredRecord
+    from auto_research.store.records import RetiredText, StoreRecords
+
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        subject = _subject()
+        async with Producer(env) as w:
+            h, obj = await w.product(subject, b"big data")
+            stray = w.put(h, b"an abandoned upload", name="stray.dat")  # no row records it
+        await reconcile.reconcile(env.store, run="t-retire-cut")
+        return subject, h, stray
+    subject, h, stray = asyncio.run(setup())
+    real = store_config.LocalStore.admin_client
+
+    def failing_after_one(self, service="s3"):
+        client = real(self, service)
+        if service == "s3":
+            done = []
+            delete = client.delete_object
+
+            def delete_once(**kwargs):
+                if done:
+                    raise _Killed("the runtime died mid-deletion")  # a kill: nothing in the runtime handles it
+                done.append(kwargs)
+                return delete(**kwargs)
+            client.delete_object = delete_once
+        return client
+
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", failing_after_one)
+    with pytest.raises(_Killed, match="died mid-deletion"):
+        _retire("--recipe", h, "--reason", "free space", *pw)
+    monkeypatch.setattr(store_config.LocalStore, "admin_client", real)
+    left = [o for o in asyncio.run(_objects(env, h)) if _versions(env, o["key"])]
+    gone = [o for o in asyncio.run(_objects(env, h)) if not _versions(env, o["key"])]
+    assert len(left) == 1 and len(gone) == 1 and _versions(env, stray["key"])
+    assert asyncio.run(_events(env, h, "retire.deleted")) == []
+
+    def logged():
+        return [asyncio.run(_events(env, h, f"flag.{action}")) for action in ("missing", "orphan", "edited")]
+    before = logged()  # the stray was flagged as an orphan while its product was committed
+    report = asyncio.run(reconcile.reconcile(env.store, run="t-retire-cut"))
+    assert not _flags(report, h) and asyncio.run(_state(env, h))["state"] == "retired"
+    assert logged() == before
+
+    records = StoreRecords(agent="nobody", run="t-retire-cut", stores=[env.store])
+    today = datetime.now(UTC).date().isoformat()
+    for o in left + gone:  # the version still stored and the one deleted are both refused
+        record = {k: o[k] for k in ("store", "bucket", "key", "version_id")}
+        problem = records.version_problem("data", record)
+        assert isinstance(problem, RetiredText)
+        assert problem.startswith(f"argument data: db {BUCKET}/{o['key']} version {o['version_id']} was retired "
+                                  f"by the human on {today}: free space")
+    with pytest.raises(RetiredRecord, match=f"was retired by the human on {today}: free space"):
+        records.current_version("db", BUCKET, left[0]["key"])  # its latest version is still stored
+    with pytest.raises(RetiredRecord, match="was retired by the human"):
+        records.current_version("db", BUCKET, gone[0]["key"])  # no version left at the key
+    other = {"store": "db", "bucket": BUCKET, "key": "nothing/here", "version_id": "v0"}
+    assert records.version_problem("data", other).startswith("argument data: store 'db' holds no readable")
+
+    async def claim_again():
+        async with Producer(env) as w:
+            recipe = {"kind": KIND, "subject": subject, "tool": TOOL, "algorithm_version": "1",
+                      "settings": {"n": 0}, "inputs": []}
+            cur = await w.conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),))
+            return (await cur.fetchone())[0]
+    answer = asyncio.run(claim_again())
+    assert (answer["status"], answer["recipe_hash"], answer["reason"]) == ("retired", h, "free space")
+
+    capsys.readouterr()
+    _retire("--recipe", h, "--reason", "ignored on completion", *pw)
+    printed = capsys.readouterr().out
+    assert "completing the deletion" in printed and "deleted 2 object version(s); 1 recorded" in printed
+    assert not any(_versions(env, o["key"]) for o in [*left, *gone, stray])
+    [deleted] = asyncio.run(_events(env, h, "retire.deleted"))
+    assert [d["key"] for d in deleted["deleted"]] == [left[0]["key"], stray["key"]]
+    assert [d["key"] for d in deleted["absent"]] == [gone[0]["key"]]
+    assert not _flags(asyncio.run(reconcile.reconcile(env.store, run="t-retire-cut")), h)
+
+
+def test_the_catalog_moves_a_retired_pointer_only_onto_a_verified_unflagged_other_product_at_its_seq(env):
+    """``catalog.retire`` itself, whatever its caller chose: a flagged replacement, the product itself, or
+    a pointer that moved since it was read (a mismatch) change nothing."""
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            flagged, _ = await w.product(subject, b"flagged", n=0)
+            newer, _ = await w.product(subject, b"newer", n=1)
+        await reconcile.reconcile(env.store, run="t-retire-sql")
+        async with reconcile.reconciler_session(env.store, run="t-retire-sql") as conn:
+            await catalog.stamp_flags(conn, flagged, ["unverified"], "run/analyst_worker_0:r2")
+        pointer = await _current(env, subject)
+        assert pointer["recipe_hash"] == newer
+        async with await _human(env) as human:
+            for replacement in (flagged, newer):
+                with pytest.raises(errors.InvalidParameterValue, match="not a verified, unflagged other product"):
+                    await catalog.retire(human, newer, "x", replacement, pointer["seq"])
+            moved = await catalog.retire(human, newer, "x", None, pointer["seq"] - 1)
+            assert moved["status"] == "mismatch" and moved["current"]["seq"] == pointer["seq"]
+        assert (await _state(env, newer))["state"] == "verified"
+        assert await _current(env, subject) == pointer
+    asyncio.run(go())
+
+
+def test_a_failed_product_that_recorded_nothing_has_its_stored_bytes_freed(env, tmp_path):
+    """Review finding 1: a producer that failed after its upload recorded no object; its bytes, carrying
+    its recipe hash, are found in the store's buckets and deleted."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        async with Producer(env) as w:
+            h = await w.claim(_subject())
+            left = w.put(h, b"uploaded before the fail")
+            await w.fail(h, "the tool raised after its upload")
+        return h, left
+    h, left = asyncio.run(setup())
+    assert asyncio.run(_objects(env, h)) == [] and _versions(env, left["key"])
+    _retire("--recipe", h, "--reason", "free a failed upload", *pw)
+    assert not _versions(env, left["key"])
+    [deleted] = asyncio.run(_events(env, h, "retire.deleted"))
+    assert [d["key"] for d in deleted["deleted"]] == [left["key"]]
+
+
+def test_a_version_whose_metadata_does_not_read_leaves_the_deletion_unrecorded_until_it_reads(
+        env, tmp_path, monkeypatch, capsys):
+    """Review finding 2: an unrecorded version the store does not answer for may be the product's, so
+    the deletion is named as not done and stays unrecorded; run again once it reads, it completes."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        async with Producer(env) as w:
+            h, obj = await w.product(_subject(), b"kept")
+            stray = w.put(h, b"its own stray", name="stray.dat")
+        return h, obj, stray
+    h, obj, stray = asyncio.run(setup())
+    real = reconcile._head
+
+    def unreadable(s3, bucket, key, version_id):
+        if key == stray["key"]:
+            raise RuntimeError("the gateway did not answer")
+        return real(s3, bucket, key, version_id)
+
+    monkeypatch.setattr(reconcile, "_head", unreadable)
+    with pytest.raises(SystemExit, match=f"not done: {BUCKET}/{stray['key']} version .*could not be read") as out:
+        _retire("--recipe", h, "--reason", "free it", *pw)
+    assert "run retire again" in str(out.value)
+    assert asyncio.run(_events(env, h, "retire.deleted")) == [] and _versions(env, stray["key"])
+    assert not _versions(env, obj["key"])
+    monkeypatch.setattr(reconcile, "_head", real)
+    capsys.readouterr()
+    _retire("--recipe", h, "--reason", "free it", *pw)
+    assert not _versions(env, stray["key"]) and len(asyncio.run(_events(env, h, "retire.deleted"))) == 1
+
+
+def test_a_replacement_flagged_after_it_was_chosen_is_chosen_again(env, tmp_path, monkeypatch):
+    """Review finding 8: the catalog refuses a replacement that stopped qualifying; the CLI decides again
+    by the reconciler's rule instead of giving up."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        subject = _subject()
+        async with Producer(env) as w:
+            older, _ = await w.product(subject, b"older", n=0)
+            middle, _ = await w.product(subject, b"middle", n=1)
+            newest, _ = await w.product(subject, b"newest", n=2)
+        await reconcile.reconcile(env.store, run="t-retire-again")
+        return subject, older, middle, newest
+    subject, older, middle, newest = asyncio.run(setup())
+    real = reconcile._newest_qualifying
+    chosen = []
+
+    async def flagged_after_choice(conn, group, qualifier, pointer, exclude=None):
+        best = await real(conn, group, qualifier, pointer, exclude=exclude)
+        chosen.append(best["recipe_hash"])
+        if len(chosen) == 1:  # another session stamps it between the choice and the retire
+            async with reconcile.reconciler_session(env.store, run="t-retire-again") as rc:
+                await catalog.stamp_flags(rc, best["recipe_hash"], ["unverified"], "run/analyst_worker_0:r5")
+        return best
+
+    monkeypatch.setattr(reconcile, "_newest_qualifying", flagged_after_choice)
+    _retire("--recipe", newest, "--reason", "superseded", *pw)
+    assert chosen == [middle, older]
+    assert asyncio.run(_current(env, subject))["recipe_hash"] == older
+
+
+class _Killed(BaseException):
+    """The process ending mid-step (as SIGKILL would): no ``except Exception`` in the runtime sees it."""
+
+
+async def _objects(env: Env, recipe_hash: str) -> list[dict]:
+    async with await env.admin() as conn:
+        return await catalog.objects(conn, recipe_hash)
+
+
+def test_starting_a_running_store_brings_its_catalog_to_this_codes_schema(env, monkeypatch):
+    """``launch.start`` on a set that already serves (every run's launch step) applies the schema, so a
+    catalog at an older version is upgraded without a restart (the upgrade itself:
+    ``test_store_catalog``)."""
+    applied = []
+    real = catalog.apply_schema
+
+    async def spy(dsn, **options):
+        applied.append((dsn, options))
+        await real(dsn, **options)
+
+    monkeypatch.setattr(catalog, "apply_schema", spy)
+    assert launch.start(env.store) is not None
+    # upgrade only: a catalog gone from a serving store is reported, never installed afresh (test_store_keys)
+    assert applied == [(env.store.admin_dsn(), {"install": False})]
