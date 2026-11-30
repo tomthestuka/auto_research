@@ -116,8 +116,9 @@ def _workspace(tmp_path: Path, report: AnalystReport | None, probe: str | None =
 
 def test_author_chain_files_one_strict_list_of_links_and_refuses_an_empty_one():
     """Ruling 2026-11-30: the chain is one list, ``links``, holding the link object once, so the
-    strict schema stays inside Anthropic's union-parameter cap; no provider enforces a minimum
-    length in a strict schema, so the handler refuses an empty list with what to file instead."""
+    strict schema stays inside Anthropic's union-parameter cap; it carries no ``minItems`` by ruling
+    (DeepSeek's strict mode refuses it), so the handler refuses an empty list with what to file
+    instead."""
     definition = author_chain_tool_def()
     schema = definition["input_schema"]
     # Enforcement is opt-in per tool and we ask for it: without `strict` the provider documents

@@ -306,9 +306,10 @@ cycle and differed from each other by one field the report itself carries.
 Four properties carry the design:
 
 - **An empty chain is refused, with what to file.** `author_chain` takes the chain as one list,
-  `links` (ruling 2026-11-30). Cardinality keywords are enforced on no path (a live lead filed an
-  empty `minItems: 1` array straight through, 2026-09-02), so the handler refuses an empty or
-  missing `links` ("File at least one link: …"). The earlier split (a required `first_link` plus
+  `links` (ruling 2026-11-30), with no `minItems` by ruling (DeepSeek's strict mode refuses it, and
+  any unit on any vendor may hold the tool; a live lead filed an empty `minItems: 1` array straight
+  through before strict mode, 2026-09-02), so the handler refuses an empty or missing `links`
+  ("File at least one link: …"). The earlier split (a required `first_link` plus
   an `additional_links` tail) held the link object twice in one strict schema and crossed
   Anthropic's cap of 16 union-typed parameters per request (LV6, 2026-11-30: 26).
 - **Every question carries its own description.** Each field's prose is read from the Pydantic

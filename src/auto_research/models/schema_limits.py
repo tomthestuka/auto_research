@@ -43,7 +43,8 @@ def parameters(schema: Any, *, defs: Mapping[str, Any] | None = None,
                _seen: tuple[str, ...] = ()) -> Iterator[tuple[str, dict, bool]]:
     """Every parameter of ``schema`` at any depth, as ``(path, its schema, required)``: each property of
     every object, the objects an array's ``items`` and an ``anyOf`` branch hold included, a ``$ref``
-    (``#/$defs/<name>`` or ``#/definitions/<name>``) followed at its use."""
+    (``#/$defs/<name>`` or ``#/definitions/<name>``) followed at its use (a property that is a
+    ``$ref`` is shown as its target, so a union behind it counts)."""
     if not isinstance(schema, Mapping):
         return
     defs = defs if defs is not None else {**(schema.get("definitions") or {}), **(schema.get("$defs") or {})}
@@ -58,7 +59,9 @@ def parameters(schema: Any, *, defs: Mapping[str, Any] | None = None,
         required = set(schema.get("required") or ())
         for name, sub in properties.items():
             if isinstance(sub, Mapping):
-                yield name, dict(sub), name in required
+                target = sub.get("$ref")
+                shown = defs.get(target.rsplit("/", 1)[-1]) if isinstance(target, str) else None
+                yield name, dict(shown if isinstance(shown, Mapping) else sub), name in required
                 for path, inner, need in parameters(sub, defs=defs, _seen=_seen):
                     yield f"{name}.{path}", inner, need
     items = schema.get("items")

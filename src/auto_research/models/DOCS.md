@@ -232,8 +232,8 @@ providers by editing YAML alone
   and forbids a call** — the terminal-compose shape, so a replayed trajectory's items still
   resolve against declared tools. Each tool is
   a provider-neutral dict `{"name", "description", "input_schema"}`. There is no
-  prompt-injected JSON schema; agents validate the parsed dict with Pydantic
-  (`_structured_loop`) and retry on an off-schema shape, failing loudly on cap exhaustion.
+  prompt-injected JSON schema; a caller validates the parsed dict with Pydantic (the compaction
+  fork asks once more for a missing section, `agents.compaction`).
 - **`ModelResponse` is the neutral assistant turn, in both directions** — the analogue of
   Anthropic `Message.content`, OpenAI `response.output` and Google `Content.parts`. An adapter
   returns it and `_react` appends it straight back, so the turn replayed is the turn received
@@ -672,3 +672,11 @@ Compacted 2026-11-21 (D1); detail in git history.
   counted; a reviewer seat holding the coding pipeline is covered by the test's worst case only (the
   drivers' reviewer cannot run a pipeline turn, and `author_chain_tool_def` takes no argument, so it
   declares the definition the lead and worker holders send) (main's rulings 2026-11-30).
+- 2026-11-30 — Row SL review: a property that is a `$ref` counts as its target (a union behind it counts);
+  the GUARD scan also finds `strict=`, `setdefault("strict")`, `output_config` and Gemini's
+  `response_schema`. Residuals (main's rulings): a schema handed on in `**kwargs` is not scanned; a union
+  as an array's `items` and a `$def` used twice have no documented count (counted: not as a parameter,
+  and once per use); the optional-parameter count was never checked against a live refusal (every
+  strict schema here makes every property required); the live probe sent no output schema (the fork's
+  count 0 on every limit); `author_chain` holds 14 of Anthropic's 16 union-typed parameters, so two more
+  nullable link fields fail the quick tier.

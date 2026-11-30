@@ -3414,12 +3414,12 @@ def author_chain_tool_def() -> dict:
 
     The chain is one list, ``links`` (ruling 2026-11-30). An earlier version split it into a
     required ``first_link`` and an ``additional_links`` tail so that "author, with nothing to
-    author" could not be generated, since cardinality keywords (``minItems`` beyond 0 or 1) are
-    enforced on no path. That split repeated the link object twice in one strict schema and took
+    author" could not be generated. That split repeated the link object twice in one strict schema and took
     the tool over Anthropic's documented cap of 16 union-typed parameters across a request's strict
     schemas (``models.schema_limits``; a live worker's first call refused,
-    LV6 2026-11-30). One list holds the link object once; an empty list is refused by the
-    handler with what to file instead.
+    LV6 2026-11-30). One list holds the link object once. It carries no ``minItems`` by ruling
+    (DeepSeek's strict mode refuses it, and any unit on any vendor may hold the tool); the handler
+    refuses an empty list with what to file instead.
     """
     return {
         "name": AUTHOR_CHAIN_TOOL,
@@ -3458,8 +3458,8 @@ def author_chain_tool_def() -> dict:
                 "rationale": {
                     "type": "string",
                     "description": (
-                        "Optional: why this chain, in a line or two — what you read in lib/ and "
-                        "what the analysis still needs."
+                        "Why this chain, in a line or two — what you read in lib/ and what the "
+                        "analysis still needs; an empty string when one line would add nothing."
                     ),
                 },
                 "coder_member": _nullable({
@@ -3512,8 +3512,8 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
 
     from auto_research.agents.report_jobs import TOOL_BRIEF_CLASS, write_problems
 
-    # One list (ruling 2026-11-30): its emptiness is refused here, since no provider enforces a
-    # minimum length in a strict schema.
+    # One list (ruling 2026-11-30), no minItems by ruling (DeepSeek's strict mode refuses it): the
+    # handler refuses an empty list.
     links = arguments.get("links")
     raw = list(links) if isinstance(links, list) else []
     if not raw:

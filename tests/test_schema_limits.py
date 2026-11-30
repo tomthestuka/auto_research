@@ -17,7 +17,9 @@ Two halves:
   one (a new strict tool, a new structured output) fails here, naming its file and line, until BUILD
   covers it; a listed site that is gone fails too.
 
-The live probe (``test_live_schema_limits.py``) sends a granted worker's tools to Anthropic once.
+BUILD starts each run's jailed processes (about 20 s), and sits in the quick tier by the user's
+ruling (2026-11-30): this test is the only check of the limits, so it runs on every change. The
+live probe (``test_live_schema_limits.py``) sends a granted worker's tools to Anthropic once.
 """
 
 from __future__ import annotations
@@ -100,8 +102,10 @@ def requests(tmp_path_factory) -> list[Any]:
     # Built once per session, inside the first test that asks (function scope, so the suite's autouse
     # fixtures, the runtime dir among them, hold while the runs build).
     if not _REQUESTS:
+        built: list[Any] = []
         for holder in (None, "lead", "worker"):
-            _REQUESTS.extend(asyncio.run(_run_requests(tmp_path_factory.mktemp(holder or "templates"), holder)))
+            built += asyncio.run(_run_requests(tmp_path_factory.mktemp(holder or "templates"), holder))
+        _REQUESTS[:] = built  # all three runs or none: a failed build leaves nothing half-filled
     return _REQUESTS
 
 
@@ -168,11 +172,25 @@ def test_the_count_reproduces_anthropics_own_refusal_of_the_two_field_chain():
     assert counts("anthropic", [current, turn_end_tool_def()])["parameters with union types"] == 14
 
 
+def test_a_union_behind_a_ref_counts_where_it_is_used():
+    """A property that is a ``$ref`` counts as its target: a nullable definition used twice is two
+    union-typed parameters, and its own properties count at each use."""
+    nullable = {"anyOf": [{"type": "object", "properties": {"x": {"type": ["string", "null"]}},
+                           "required": ["x"], "additionalProperties": False}, {"type": "null"}]}
+    schema = {"type": "object", "$defs": {"N": nullable},
+              "properties": {"a": {"$ref": "#/$defs/N"}, "b": {"$ref": "#/$defs/N"}},
+              "required": ["a", "b"], "additionalProperties": False}
+    assert SCHEMA_LIMITS["anthropic"][2].count([schema], []) == 4  # a, b, a.x, b.x
+
+
 # ── GUARD ──────────────────────────────────────────────────────────────────────────────────
 
-#: Dict keys and keyword arguments that mark a tool strict or carry an output schema to a provider.
-_KEYS = frozenset({"strict", "outputSchema", "output_format"})
-_KEYWORDS = frozenset({"schema", "output_format", "outputSchema"})
+#: Dict keys and keyword arguments that mark a tool strict or carry an output schema to a provider
+#: (Anthropic ``output_format`` / ``output_config``, Codex ``outputSchema``, Gemini ``response_schema``
+#: / ``response_json_schema``). A schema handed on inside ``**kwargs`` is not seen (a residual).
+_KEYS = frozenset({"strict", "outputSchema", "output_format", "output_config", "response_schema",
+                   "response_json_schema"})
+_KEYWORDS = _KEYS | {"schema"}
 #: Calls that build an output schema for a provider.
 _BUILDERS = frozenset({"_strict_json_schema_format", "to_json_output_format"})
 
@@ -197,6 +215,12 @@ SITES: dict[str, str] = {
     "models/providers/_responses.py::ResponsesProvider.call::key:strict":
         "passes on a tool's strict flag (BUILD's strict tools); no Responses vendor's limits are encoded",
     "models/providers/_responses.py::_strict_json_schema_format::key:strict": "the text.format builder above",
+    "models/providers/google.py::GoogleProvider.call::subscript:response_schema":
+        "passes on its caller's schema (Gemini); no Google limits are encoded",
+    "schemas/unit.py::ReachSpec::kw:strict": "no provider schema: a Pydantic field's strict validation",
+    "schemas/unit.py::UnitDefinition::kw:strict": "no provider schema: a Pydantic field's strict validation",
+    "schemas/unit.py::Grant::kw:strict": "no provider schema: a Pydantic field's strict validation",
+    "sandbox/jail.py::_resolver_bind::kw:strict": "no provider schema: Path.resolve(strict=True)",
     "units/runtime.py::session_context.fork::call:fork": "BUILD: the fork's record (CompactionSections)",
     "units/runtimes/claude_agent_sdk.py::ClaudeAgentRuntime.fork::kw:output_format":
         "BUILD: its caller's schema through fork_output_format, counted against Anthropic's limits",
@@ -211,8 +235,8 @@ def structured_sites(root: Path) -> list[tuple[str, int]]:
     """Every site under ``root`` (a package folder) that marks a tool strict or hands a provider an
     output schema, as ``(<path>::<function>::<kind>, line)``: a dict key or subscript assignment
     ``strict`` (a value other than a literal ``False``), ``outputSchema`` or ``output_format``; a
-    keyword ``schema``, ``output_format`` or ``outputSchema`` (other than a literal ``None``); a call
-    of an output schema builder; a runtime's ``fork(instruction, schema)``."""
+    keyword of those names or ``schema`` (other than a literal ``None``/``False``); a ``setdefault`` of
+    one; a call of an output schema builder; a runtime's ``fork(instruction, schema)``."""
     found: list[tuple[str, int]] = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
@@ -250,6 +274,9 @@ def structured_sites(root: Path) -> list[tuple[str, int]]:
                 name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
                 if name in _BUILDERS:
                     add(f"call:{name}", node.lineno)
+                if (name == "setdefault" and node.args and isinstance(node.args[0], ast.Constant)
+                        and node.args[0].value in _KEYS):
+                    add(f"setdefault:{node.args[0].value}", node.lineno)
                 if name == "fork" and isinstance(func, ast.Attribute) and len(node.args) == 2:
                     add("call:fork", node.lineno)
                 for keyword in node.keywords:
@@ -276,13 +303,20 @@ def test_every_strict_tool_and_output_schema_site_is_covered():
 
 def test_every_strict_tool_builder_is_in_builds_requests(requests):
     """A ``*_tool_def`` site that marks a tool strict builds a tool BUILD saw a seat declare."""
+    import inspect
+
     from auto_research.agents import react
 
     sent = {name for s in requests for name in (d["name"] for d in _strict(s.definitions))}
-    for site, _line in structured_sites(SRC):
-        path, function, kind = site.split("::")
-        if kind == "key:strict" and function.endswith("_tool_def"):
-            assert getattr(react, function)()["name"] in sent, site
+    builders = [site.split("::")[1] for site, _line in structured_sites(SRC)
+                if site.split("::")[2] == "key:strict" and site.split("::")[1].endswith("_tool_def")]
+    assert builders
+    for function in builders:
+        builder = getattr(react, function)
+        # A strict builder taking no argument declares one definition whatever the seat: so the worst
+        # case built from the seats' requests is every strict tool any topology can declare.
+        assert not inspect.signature(builder).parameters, function
+        assert builder()["name"] in sent, function
 
 
 def test_the_scan_finds_a_new_strict_tool_and_a_new_output_schema(tmp_path):
@@ -294,8 +328,16 @@ def test_the_scan_finds_a_new_strict_tool_and_a_new_output_schema(tmp_path):
     shutil.copytree(SRC, root, ignore=shutil.ignore_patterns("__pycache__", "*.md"))
     (root / "agents" / "planted.py").write_text(
         "def planted_tool_def():\n    return {'name': 'p', 'strict': True}\n\n\n"
-        "async def ask(model, Out):\n    return await model.call([], schema=Out)\n", encoding="utf-8")
+        "async def ask(model, Out):\n    return await model.call([], schema=Out)\n\n\n"
+        "def flagged(tool):\n    tool.setdefault('strict', True)\n    return dict(tool, strict=True)\n\n\n"
+        "def configured(params, Out):\n    params['response_schema'] = Out\n"
+        "    return dict(output_config={'format': Out})\n", encoding="utf-8")
     unlisted, gone = _uncovered(root)
-    assert unlisted == ["auto_research/agents/planted.py:2 (agents/planted.py::planted_tool_def::key:strict)",
-                        "auto_research/agents/planted.py:6 (agents/planted.py::ask::kw:schema)"]
+    at = "auto_research/agents/planted.py"
+    assert unlisted == [f"{at}:2 (agents/planted.py::planted_tool_def::key:strict)",
+                        f"{at}:6 (agents/planted.py::ask::kw:schema)",
+                        f"{at}:10 (agents/planted.py::flagged::setdefault:strict)",
+                        f"{at}:11 (agents/planted.py::flagged::kw:strict)",
+                        f"{at}:15 (agents/planted.py::configured::subscript:response_schema)",
+                        f"{at}:16 (agents/planted.py::configured::kw:output_config)"]
     assert gone == []
