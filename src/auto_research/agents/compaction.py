@@ -584,6 +584,12 @@ def seat_links(role: Any) -> list[dict[str, Any]]:
             continue
         at = _local(row.get("created_at"), place)
         if event == "coder.session_start":
+            reopened = find(data) if data.get("link") is not None else None
+            if reopened is not None and reopened["link"] == data.get("link") and reopened["status"] == "open":
+                # The same link's session built again at a resume (row K8: reopened, landed again or
+                # adopted), not a new link.
+                current = reopened
+                continue
             counter += 1
             current = {"link": data.get("link") or counter, "round": label,
                        "brief_id": data.get("brief_id") or data.get("tool_spec_id"),

@@ -76,8 +76,11 @@ def test_a_reopened_link_sits_at_its_recorded_base_with_its_last_submission_and_
 
         asyncio.run(say())
         (sent,) = client.queries
-        assert sent.startswith(session.initial_message) and "Address the reviewer's issue." in sent
-        assert sent.endswith(note)
+        # Its task, the text, then the note; the coder's turn first moves the tree onto the moved tip
+        # (row K7's refresh at a coder turn's start), and says so ahead of them.
+        assert session.initial_message in sent and "Address the reviewer's issue." in sent
+        assert sent.index(session.initial_message) < sent.index("Address the reviewer's issue.")
+        assert sent.endswith(note) and "The authoring branch moved" in sent
     finally:
         asyncio.run(session.aclose())
 
