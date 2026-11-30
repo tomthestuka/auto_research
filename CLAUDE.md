@@ -875,7 +875,14 @@ state under the data dir).
   co-lead each submission), every read recorded by version hash; the commit locks it, a link closing uncommitted locks
   it too, the commit receipt names the reviewed version; a `depends_on` link that did not commit is shown to the coder
   and co-lead as a fact (`spec1: not committed`; ruling 6, 2026-11-23), control flow unchanged. It returns a `commit`
-  receipt or an honest failure; a commit reloads the parent's registry and restarts its backend. Its members are not
+  receipt or an honest failure; a commit reloads the holder's registry, so it calls the new tool in the same turn
+  (row K7). Every executing unit runs on a **pinned toolkit view** (`sandbox/toolkit_view.py`: one read-only export per
+  commit under the data dir, bound by the jail at the toolkit's own path, pinned by owner marks under a views lock,
+  pruned at run end and for dead runs); its REPL and registry move to the new tip only at its next fresh turn, where a
+  peer on the target reads "<seat_id> has proposed addition of the toolkit: <chain>, of which <succeeded_chain> were
+  added and available now." (a job turn moves the view but leaves the notice for the next result turn); a receipt
+  stamps the view's commit; each coder turn starts on its worktree refreshed onto the tip (3-way; a conflict returned
+  at no credit). Its members are not
   units (§2b).
 - **Routing stays a graph for now** (`assign_to`, `DebateToConverge`; §9.11 q2).
 
@@ -964,8 +971,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   done 2026-11-22; left: the `mcp` 2.x migration (`FastMCP` → `MCPServer` in `sandbox/builtin_server.py` and the
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
-- **Step 6:** the grant is holdable by any unit (K6, `author_tools`); left: reload after commit (K7), crash reopen
-  (K8), LV6; regrant built (K6b).
+- **Step 6:** the grant is holdable by any unit (K6, `author_tools`); regrant (K6b) and the reload after commit (K7)
+  built; left: crash reopen (K8), LV6.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1260,6 +1267,10 @@ when closed.
   turn's result); a Codex response whose usage report never reached the meter before the kill, its calls all answered,
   is not booked; on another host with an NFS data dir the kept homes' SQLite state (Codex, WAL) would sit on NFS (this
   machine: local ext4); in a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too.
+- **Pinned toolkit views (K7):** a unit's shell (`bash_exec`) and opener (`read_file`) read the live checkout, not its
+  pinned view (navigation only); a holder moves to the toolkit's HEAD, so it may take another holder's landing mid-turn
+  (receipts stamp the right commit); each fresh turn reads the ledger once for notices; a view mount point nested
+  inside a checkout writes empty entries into a shared view (tests only).
 - **Seats and toolkits (L1g):** the pipeline target travels with its session (K1), named by the holder's `author_tools` (K6); `store produce` takes
   `--toolkit` when several are declared; the `runs` place exposes the pipeline's authoring worktrees to a worker reading
   it; a tool no declared toolkit owns is still granted (only fakes have one); the fresh-turn seat read verifies only.
