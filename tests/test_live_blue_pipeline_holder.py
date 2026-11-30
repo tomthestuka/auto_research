@@ -221,7 +221,7 @@ def test_each_link_is_a_tool_brief_today_and_names_no_source_or_condition():
         spec = ToolSpec.model_validate({**link, "validation_data": stand_in})
         assert spec.depends_on == [] and spec.arguments and spec.returns, name
         assert all(r.role for r in spec.returns), name
-        assert {p["subject"] for p in _placeholders(link)} <= {"01002901", "01250101", "02008401"}, name
+        assert {p["subject"] for p in _placeholders(link)} == {"01002901"}, name  # ruling (a): one observation
         assert not FORBIDDEN.findall(json.dumps(link)), (name, FORBIDDEN.findall(json.dumps(link)))
     brief = holder_brief({n: {**l, "validation_data": []} for n, l in links().items()})
     assert not FORBIDDEN.findall(brief)

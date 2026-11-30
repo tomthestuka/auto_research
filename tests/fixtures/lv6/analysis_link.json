@@ -23,27 +23,13 @@
      "subject": "01002901",
      "kind": "raw"
     }
-   },
-   {
-    "$store_product": {
-     "bucket": "ixpe",
-     "subject": "01250101",
-     "kind": "raw"
-    }
-   },
-   {
-    "$store_product": {
-     "bucket": "ixpe",
-     "subject": "02008401",
-     "kind": "raw"
-    }
    }
   ],
   "proposed_checks": [
    {
     "kind": "capability",
     "tolerance": null,
-    "description": "Prove the tool actually read, background-subtracted and summed the events rather than returning well-shaped metadata. On the 01002901 and 01250101 records, du='ALL': (a) with e_edges=None the returned n_bins equals the default grid's bin count; (b) merging two adjacent bins into one gives a q between the two bins' q values and a q_err strictly SMALLER than either bin's q_err (variance reduction only happens if real summation occurred); (c) records_read lists every record requested and files_read the event file of every DU of every observation requested; (d) a control computation inside the test that sums the SOURCE events only (no background subtraction) is computed, and the test MUST assert that the tool's q,u differ from the source-only sum, so a silently skipped background subtraction fails."
+    "description": "Prove the tool actually read, background-subtracted and summed the events rather than returning well-shaped metadata. On the 01002901 record, du='ALL': (a) with e_edges=None the returned n_bins equals the default grid's bin count; (b) merging two adjacent bins into one gives a q between the two bins' q values and a q_err strictly SMALLER than either bin's q_err (variance reduction only happens if real summation occurred); (c) records_read lists every record requested and files_read the event file of every DU of every observation requested; (d) a control computation inside the test that sums the SOURCE events only (no background subtraction) is computed, and the test MUST assert that the tool's q,u differ from the source-only sum, so a silently skipped background subtraction fails."
    },
    {
     "kind": "differential",
