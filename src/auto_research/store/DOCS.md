@@ -997,3 +997,5 @@ current behaviour; this list keeps each one-line.
   unrecorded for a rerun; a replacement refused meanwhile is decided again; UTC dates; the catalog read for a
   retired record carries a 10 s statement timeout.
 - 2026-11-30 — Main's ruling Q4: `catalog.retire` accepts an expired claim (an abandoned production).
+- 2026-11-30 — `tests/test_toolkit_store.py` runs the toolkit's store tests with `-m "not live"` (main's ruling): a live
+  test is deselected, never skipped; every other skip still fails it.

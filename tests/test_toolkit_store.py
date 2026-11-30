@@ -113,8 +113,10 @@ def test_the_toolkits_store_tests_pass_against_a_throwaway_store(tmp_path, archi
         env.update(made.env)
         env.update({"PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1",
                     "AR_TOOLKIT_COMMIT": "1" * 40, "AR_ENV_FINGERPRINT": "s8-test-environment"})
-        argv = [str(python), "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "--rootdir", str(root),
-                *(str(root / t) for t in STORE_TESTS)]
+        # The toolkit's live tests reach the network: deselected here (never skipped), so any skip that is
+        # left (a data set or a store the run lacks) still fails this test.
+        argv = [str(python), "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-m", "not live",
+                "--rootdir", str(root), *(str(root / t) for t in STORE_TESTS)]
         done = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=900)
         report = done.stdout + done.stderr
         assert done.returncode == 0, report[-6000:]
