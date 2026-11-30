@@ -290,13 +290,22 @@ LIST_PEERS_TOOL = "list_peers"
 CHANNEL_TOOLS: frozenset[str] = frozenset(
     {MESSAGE_TOOL, VIEW_RECEIPT_TOOL, WAIT_FOR_REPLY_TOOL, LIST_PEERS_TOOL}
 )
-#: What each seat does, for list_peers.
-_PEER_ROLES = {
-    "reviewer": "reviews the research and assigns the team's work",
-    "librarian_io": "searches and reads the literature",
-    "analyst_lead": "judges the analysts' work and authors missing tools",
-    "analyst_worker": "runs the analysis with the toolkit",
-}
+def definition_summary(name: str) -> str:
+    """What definition ``name`` is for: its template's ``summary`` (``config/units/<name>.yaml``), the one
+    source ``spawn``'s description and ``list_peers`` read (user ruling 2026-11-30)."""
+    from auto_research.units.definitions import definition_of
+
+    return definition_of(name).summary
+
+
+def _seat_summary(seat: Any, role: str) -> str:
+    """A peer's line in ``list_peers``: the summary of the definition its seat runs (a unit's own, its
+    seat's file once wired); a seat that is no unit (a test's stand-in) is named by its role."""
+    if getattr(type(seat), "definition_name", None) is None:
+        return role
+    return seat.definition.summary.rstrip(".")
+
+
 _MESSAGE_KINDS = ("clarify_science", "clarify_code", "blocked")
 #: A text receipt longer than this many characters is shown by view_receipt in numbered windows of at
 #: most this many characters, each naming the offset to continue from (B3); a shorter one, asked
@@ -459,8 +468,7 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                     "type": "string",
                     "enum": names,
                     "description": "What the child is: " + "; ".join(
-                        f"{name} {_PEER_ROLES[name]}" if name in _PEER_ROLES else name for name in names
-                    ) + ".",
+                        f"{name}: {definition_summary(name).rstrip('.')}" for name in names) + ".",
                 },
                 "brief": {
                     "type": "string",
@@ -559,7 +567,7 @@ def execute_list_peers(router: Any, sender: str | None, label: Callable[[Any], s
         model = label(getattr(seat, "model", None)) or "unknown model"
         state = router.state(address)
         lines.append(
-            f"- {address} — {_PEER_ROLES.get(role, role)} ({model}); {state}."
+            f"- {address} — {_seat_summary(seat, role)} ({model}); {state}."
         )
     body = "\n".join(lines) or "Nobody else is on this run's channel."
     return ToolOutcome(text=f"You can message:\n{body}")

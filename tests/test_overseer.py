@@ -80,7 +80,10 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
                                             source="rev-1", status="filed")
     spawner.jobs["reviewer/c2"] = Job(id="reviewer/c2", requester="reviewer", receiver="reviewer/c1")
     view = team_view(spawner, [])
+    summaries = {name: definition_of(name).summary for name in reviewer.grant.spawn}
     assert view.splitlines() == [
+        "Definitions a unit of this run may spawn:",
+        *(f"- {name}: {summaries[name]}" for name in sorted(reviewer.grant.spawn)),
         "Units:",
         "- reviewer — reviewer; starting unit, depth 0; not started",
         f"  grant: spawn [{', '.join(reviewer.grant.spawn)}], author_tools []",
@@ -93,7 +96,7 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
                        grant=Grant(), view=view)
     assert task.startswith("Spawn by: reviewer\nDefinition to start: analyst_worker\n"
                            "Grant the new unit would hold: none (it spawns and authors nothing)\nBrief:\n"
-                           "    Fit [row] 2.\n\nThe team as it stands:\nUnits:")
+                           "    Fit [row] 2.\n\nThe team as it stands:\nDefinitions a unit of this run may spawn:")
 
 
 def test_the_callers_answer_names_the_reasons_or_the_failure():

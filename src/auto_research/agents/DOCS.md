@@ -1386,3 +1386,5 @@ Rulings in force (detail in the body where it states current behaviour):
   name); `roles._team_for_role("overseer")` is team `overseer`.
 - 2026-11-30 — The overseer reviews `spawn` only (user ruling): `OVERSEER_BLOCKS` and `overseer_verdict`'s
   wording speak of the spawn.
+- 2026-11-30 — `react.definition_summary(name)`: a definition's template `summary`; the `spawn` tool's
+  `definition` description and `list_peers` read it (`_PEER_ROLES`, a hand-written copy, retired).

@@ -149,6 +149,12 @@ class UnitDefinition(BaseModel):
         pattern=NAME_PATTERN,
         description="The definition's name; the same as its file's stem.",
     )
+    summary: str = Field(
+        min_length=1,
+        pattern=r"^[^\r\n]+$",
+        description=("What the unit is for, in one plain line; shown to the units that may spawn it, to the "
+                     "overseer and in /help."),
+    )
     source: str | None = Field(
         default=None,
         pattern=SOURCE_PATTERN,

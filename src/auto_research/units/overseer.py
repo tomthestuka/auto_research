@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from auto_research.agents.react import OVERSEER_FIELDS, ReadOnlyToolProvider, ReportWorkspace
+from auto_research.agents.react import OVERSEER_FIELDS, ReadOnlyToolProvider, ReportWorkspace, definition_summary
 from auto_research.agents.report_jobs import OVERSEER_CLASS
 from auto_research.agents.roles import _one_turn_at_a_time
 from auto_research.guard.jobs import UnitTurn
@@ -236,8 +236,20 @@ def _unit_state(unit: Any) -> str:
         str(last.end.get("outcome")), str(last.end.get("outcome") or "ended"))
 
 
+def spawnable(spawner: Any) -> list[str]:
+    """The definitions some unit of the run may spawn now: every grant's ``spawn`` over the run's
+    instance table (each unit's live definition, a regrant included), sorted."""
+    names: set[str] = set()
+    for name, instance in spawner.run.instances.items():
+        definition = getattr(spawner.units.get(name), "definition", None) or instance.definition
+        grant = getattr(definition, "grant", None)
+        names.update(grant.spawn if grant is not None else ())
+    return sorted(names)
+
+
 def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
-    """The team as it stands, for a review (user rulings 2026-11-30): every unit of the run's instance
+    """The team as it stands, for a review (user rulings 2026-11-30): the definitions a unit of the run
+    may spawn (:func:`spawnable`), each with its template's ``summary``; every unit of the run's instance
     table (``spawner.run.instances``: instance, definition, parent, depth) with its grant, state
     (a child's from the registry, a starting unit's from its turns) and the brief or task it works on
     (a child's ``spawn.task`` brief, a starting unit's latest turn's task receipt, read from the run's
@@ -251,7 +263,9 @@ def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
             briefs[str(data.get("instance"))] = str(data["task_receipt"])
         elif event == "unit.turn.start" and data.get("task_receipt") and row.get("actor"):
             tasks[str(row["actor"])] = str(data["task_receipt"])
-    lines = ["Units:"]
+    lines = ["Definitions a unit of this run may spawn:"]
+    lines += [f"- {name}: {definition_summary(name)}" for name in spawnable(spawner)]
+    lines.append("Units:")
     for name, instance in spawner.run.instances.items():
         if getattr(instance, "kind", "unit") != "unit" or instance.definition is None:
             continue

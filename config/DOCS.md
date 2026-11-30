@@ -478,3 +478,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   recorded `report_jobs` lack it; main's D2).
 - 2026-11-30 — The overseer reviews `spawn` only (user ruling): the comments of `units/overseer.yaml`,
   `models.yaml` and `report_jobs.overseer_verdict` say so.
+- 2026-11-30 — Every `units/*.yaml` holds `summary:`, one plain line saying what the unit is for (user ruling).

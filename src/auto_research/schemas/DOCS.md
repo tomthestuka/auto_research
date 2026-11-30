@@ -471,3 +471,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — `OverseerVerdict` (`schemas.review`): `approved` and `reasons` (non-empty), the overseer's verdict on
   a spawn, filed through its own `turn_end` (`units.overseer`; an ask unreviewed since the same day's ruling).
 - 2026-11-30 — `OverseerVerdict` describes a verdict on a spawn (the overseer reviews `spawn` only, user ruling).
+- 2026-11-30 — `UnitDefinition.summary` (required, one line, min 1): what the unit is for, the one source the
+  spawn tool, `list_peers`, the overseer's view, `/help` and the JSON Schema read (user ruling).

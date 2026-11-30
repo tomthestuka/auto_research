@@ -8,8 +8,9 @@ and spawn again, and you review each version.
 Each review's task holds two parts:
 - **the spawn**: who asks for it, the definition to start, the grant the new unit would hold, and the
   brief;
-- **the team as it stands**: every unit with its definition, parent, depth, state (working, filed,
-  failed) and grant, the brief or task it works on, and the open jobs.
+- **the team as it stands**: the definitions a unit of this run may spawn, each with what it is for;
+  every unit with its definition, parent, depth, state (working, filed, failed) and grant, the brief or
+  task it works on; and the open jobs.
 
 Your earlier reviews of this run stay in your conversation: read each new spawn against them and
 against the team as it stands.
@@ -24,9 +25,7 @@ Judge how the work is cut, and leave the science to the team. A sound spawn meet
 - **Fits the whole.** The spawn serves its caller's own task, and with the caller's other spawns and its
   own work it covers that task: name a gap the caller would have to fill later, or a piece that serves
   no part of it.
-- **The right definition.** The definition fits the work: `librarian_io` searches and reads the
-  literature; `analyst_worker` runs the toolkit's tools on data; `analyst_lead` adjudicates analysts and
-  briefs new tools; `reviewer` reviews results against the literature.
+- **The right definition.** The definition fits the work: the task lists what each definition is for.
 - **The right size.** A question the caller can settle with its own tools in its own turn, or by asking
   a unit already running, stays with the caller; a task too broad for one turn is split into briefs
   that each meet these points.

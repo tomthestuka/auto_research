@@ -666,3 +666,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   launch passes `--overseer`; its `--resume` re-launch runs as recorded.
 - 2026-11-30 — `check_seat_topology` and `wire_seat_files` refuse an overseer seat edit other than `model`
   and `caps` (`_refuse_overseer_edits`, main's ruling C4).
+- 2026-11-30 — `command_context`'s roster carries each seat's definition summary (`/help`).

@@ -28,10 +28,11 @@ from uuid import uuid4
 
 from auto_research.run_control import STOP_SENTINEL, RunControl
 
-# Roster entry: (team, agent_key, model_id). The human addresses a role by its **id** — its
-# 1-based position in this list, printed by `/help` — so nothing has to be retyped from memory on
-# a phone keyboard; `agent_key` remains the internal steer-inbox key.
-RosterEntry = tuple[str, str, str]
+# Roster entry: (team, agent_key, model_id, summary), the summary what the seat's definition is for
+# (its ``summary``). The human addresses a role by its **id** — its 1-based position in this list,
+# printed by `/help` — so nothing has to be retyped from memory on a phone keyboard; `agent_key`
+# remains the internal steer-inbox key.
+RosterEntry = tuple[str, str, str, str]
 
 # Every reply an invalid command produces starts with this, so a human sees at a glance that
 # nothing was queued or acted on (a command either takes effect or says why, immediately).
@@ -202,21 +203,22 @@ async def _record_command(ctx: CommandContext, event: str, *, level: int, summar
 
 def _roster_rows(ctx: CommandContext) -> list[tuple[int, str, str, str]]:
     """The roster as ``(id, team, agent_key, model)``; the id is the 1-based display position."""
-    return [(i, team, key, model) for i, (team, key, model) in enumerate(_safe_roster(ctx), start=1)]
+    return [(i, team, key, model) for i, (team, key, model, _summary) in enumerate(_safe_roster(ctx), start=1)]
 
 
 def _roster_listing(ctx: CommandContext) -> str:
-    rows = _roster_rows(ctx)
-    if not rows:
+    entries = _safe_roster(ctx)
+    if not entries:
         return "- (roster unavailable)"
-    return "\n".join(f"- `{i}` · `{team}` · `{key}` · `{model}`" for i, team, key, model in rows)
+    return "\n".join(f"- `{i}` · `{team}` · `{key}` · `{model}` — {summary}"
+                     for i, (team, key, model, summary) in enumerate(entries, start=1))
 
 
 def _help(ctx: CommandContext) -> str:
     lines = ["**Commands**"]
     lines += [f"- `{name}` — {desc}" for name, desc in _known_commands()]
     lines.append("")
-    lines.append("**Roster** — id · team · role · model (address a role by its **id**):")
+    lines.append("**Roster** — id · team · role · model — what it is for (address a role by its **id**):")
     lines.append(_roster_listing(ctx))
     return "\n".join(lines)
 

@@ -235,8 +235,12 @@ def test_list_peers_names_each_address_with_its_role_model_and_state(tmp_path):
     me, peer, reviewer, turn = _run(go())
     out = turn.results_named("list_peers")[0]
     assert not out.is_error
-    assert f"{peer} — runs the analysis" in out.text and "a text resumes it" in out.text
-    assert f"{reviewer} — reviews the research" in out.text and "not started" in out.text
+    from auto_research.units.definitions import definition_of
+
+    # What each peer does: its definition's summary (user ruling 2026-11-30).
+    worker_does, reviewer_does = (definition_of(n).summary.rstrip(".") for n in ("analyst_worker", "reviewer"))
+    assert f"{peer} — {worker_does} (" in out.text and "a text resumes it" in out.text
+    assert f"{reviewer} — {reviewer_does} (" in out.text and "not started" in out.text
     assert "- human" in out.text and f"{me} —" not in out.text, "a seat does not list itself"
 
 
