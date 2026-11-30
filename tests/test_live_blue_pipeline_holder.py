@@ -25,7 +25,8 @@ configured authoring branch and its tip). Every path a model sees sits under a n
 **What it asserts**, from production's own records only: two ``pipeline.link.open`` lines on the toolkit,
 one credit each (``credits_left`` falling by one per open, no refund); both groups open before the first
 ``pipeline.land`` (they overlapped); two ``pipeline.land`` lines, the second on top of the first (its
-``base`` the first's ``sha``, its change rebased onto the moved head); two ``commit`` receipts under the
+``base`` the first's ``sha``, its change carried onto the first's commit by the queue's rebase or by its
+coder's worktree refresh, :func:`carried_onto_first`); two ``commit`` receipts under the
 holder's source; one ``pipeline.chain.notice`` naming both tools as landed, whose text the peer's next
 fresh turn carries in its first message. The holder's ``turn_end`` accepted.
 
@@ -228,6 +229,34 @@ def test_each_link_is_a_tool_brief_today_and_names_no_source_or_condition():
     assert {l["target_domain"] for l in links().values()} == {"polarimetry_utils", "plasma_theory_utils"}
 
 
+#: The landing lines of the LV6 run of 2026-11-30 (``logs/dev/lv6/20261130T083133Z/ledger.jsonl``, seqs
+#: 890, 908, 1190), trimmed to the fields :func:`carried_onto_first` reads.
+_GROUP = "analyst_worker_0/toolu_01MwyvBsn5GEdQ7UuZVHq4Xi"
+_RECORDED = [
+    {"sequence": 890, "event": "pipeline.land",
+     "data": {"group": f"{_GROUP}.2", "base": "7dac8d35", "sha": "a0c473bd"}},
+    {"sequence": 908, "event": "coder.refreshed",
+     "data": {"group": _GROUP, "from": "7dac8d35", "to": "a0c473bd", "conflicts": [], "rejected": []}},
+    {"sequence": 1190, "event": "pipeline.land", "data": {"group": _GROUP, "base": "a0c473bd", "sha": "b0c9b558"}},
+]
+
+
+def test_the_second_landing_is_carried_by_a_refresh_or_a_rebase_and_by_nothing_else():
+    assert carried_onto_first(_RECORDED)  # the recorded run: its coder refreshed onto the first landing
+    refreshed = _RECORDED[1]
+    rebased = {**refreshed, "event": "pipeline.land.rebased"}
+    assert carried_onto_first([_RECORDED[0], rebased, _RECORDED[2]])
+    neither = [_RECORDED[0], _RECORDED[2]]
+    assert not carried_onto_first(neither)
+    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "to": "7dac8d35"}},
+                                   _RECORDED[2]])  # refreshed onto another commit
+    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "conflicts": ["a.py"]}},
+                                   _RECORDED[2]])  # left in conflict
+    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "group": "other"}},
+                                   _RECORDED[2]])  # another link's refresh
+    assert not carried_onto_first([_RECORDED[0], _RECORDED[2], {**refreshed, "sequence": 1200}])  # after landing
+
+
 # ── slow: the clone holds nothing beyond the chosen commit ──────────────────────────────────
 
 
@@ -274,6 +303,32 @@ def _first_message(seat: Any) -> str:
     messages = kept.get("messages", [])
     first = next((m for m in messages if getattr(m, "role", "") == "user"), None)
     return str(getattr(first, "content", "") or "") if first is not None else ""
+
+
+def carried_onto_first(rows: list[dict[str, Any]]) -> bool:
+    """Whether the second ``pipeline.land``'s change was carried onto the first's commit before it landed:
+    a ``pipeline.land.rebased`` of its group onto that commit (the queue rebased it at landing), or a ``coder.refreshed``
+    of its group whose ``to`` is the first landing's ``sha``, with no conflicts (its coder's worktree
+    refreshed onto the new tip at its next turn, row K7, user ruling 2026-11-29), either before the
+    second landing."""
+    from auto_research.sandbox.merge_queue import LAND_EVENT
+
+    seq = lambda r: r.get("sequence", 0)  # noqa: E731
+    lands = sorted((r for r in rows if r.get("event") == LAND_EVENT), key=seq)
+    if len(lands) < 2:
+        return False
+    first, second = lands[0], lands[1]
+    group = second["data"].get("group")
+    for row in rows:
+        data = row.get("data") or {}
+        if not first["sequence"] < seq(row) < second["sequence"] or data.get("group") != group:
+            continue
+        if row.get("event") == "pipeline.land.rebased" and data.get("to") == first["data"]["sha"]:
+            return True
+        if (row.get("event") == "coder.refreshed" and data.get("to") == first["data"]["sha"]
+                and not data.get("conflicts")):
+            return True
+    return False
 
 
 @pytest.mark.live
@@ -384,10 +439,11 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
     # They overlapped: both open before either landed.
     assert len(lands) == 2, record["lands"]
     assert max(map(seq, opens)) < min(map(seq, lands))
-    # Landed through the queue, one on top of the other, the second rebased onto the moved head.
+    # Landed through the queue, one on top of the other, the second's change carried onto the first's
+    # commit (by the queue's rebase, or by its coder's worktree refresh at its next turn, row K7).
     first, second = sorted(lands, key=seq)
     assert second["data"]["base"] == first["data"]["sha"], (first["data"], second["data"])
-    assert rebased, "the second landing was not rebased onto the moved head"
+    assert carried_onto_first(rows), "the second landing's change was not carried onto the first's commit"
     # Two commit receipts under the holder's source.
     assert len(commits) == 2 and {c.source for c in commits} == {record["holder_source"]}, record["commits"]
     # The ruled notice, both tools landed, read by the peer's next fresh turn.

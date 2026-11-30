@@ -105,6 +105,11 @@ def test_a_peer_keeps_its_view_mid_turn_and_takes_the_landing_with_the_ruled_not
     assert (moved["from"], moved["commit"], moved["why"]) == (head, tip, "fresh_turn")
     # The notice is told once: the resumed turn read none.
     assert expected not in "\n".join(s.user_text() for s in resumed.sent)
+    # The ledger's consumption mark and the delivered text agree (LV6): the fresh turn's start marks
+    # told exactly the notice its first request carries.
+    (notice,) = [e for e in lead.events if e["event"] == "pipeline.chain.notice"]
+    (started,) = [e["data"] for e in fresh.events if e["event"] == "unit.turn.start"]
+    assert started["notices_through"] == notice["sequence"] and notice["data"]["text"] == expected
 
 
 def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_shares(tmp_path):
@@ -126,6 +131,10 @@ def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_sha
                 f"{NEW_TOOL} were added and available now.")
     assert own == []  # the holder is told nothing of its own chain
     assert lead.filed and lead.sent[0].messages[-1].content.endswith("\n\n" + expected)
+    # The lead's start marks told exactly the notice its first request carries (LV6).
+    (notice,) = [e for e in landed.events if e["event"] == "pipeline.chain.notice"]
+    (started,) = [e["data"] for e in lead.events if e["event"] == "unit.turn.start"]
+    assert started["notices_through"] == notice["sequence"]
     # The cycle's loop ran on its own list: every later call carries the notice in the same message.
     assert all(expected in sent.user_text() for sent in lead.sent)
 
