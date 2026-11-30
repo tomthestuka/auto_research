@@ -255,6 +255,7 @@ def _retire(store, recipe: str, reason: str, password_file: str | None) -> str:
     recorded (``catalog.retire_done``). A product retired before whose deletion is not recorded (a
     retire cut short) has its deletion completed; one whose deletion is recorded is refused."""
     import asyncio
+    from datetime import UTC
 
     from auto_research.store import catalog, reconcile
 
@@ -265,7 +266,7 @@ def _retire(store, recipe: str, reason: str, password_file: str | None) -> str:
         lines = []
         if product["state"] == "retired":
             done = await catalog.retirement(conn, recipe)
-            when = done["at"].date().isoformat() if done else "an unrecorded date"
+            when = done["at"].astimezone(UTC).date().isoformat() if done else "an unrecorded date"
             if done is not None and done["deleted_at"] is not None:
                 raise SystemExit(f"store {store.name}: product {recipe[:12]} was retired by the human on {when} "
                                  f"({product['reason']}) and its bytes are deleted; nothing is left to do")
@@ -273,11 +274,16 @@ def _retire(store, recipe: str, reason: str, password_file: str | None) -> str:
                          "completing the deletion of its bytes")
         else:
             lines.append(await _retire_in_catalog(conn, store, product, reason))
-        deleted, absent = await asyncio.to_thread(_delete_retired, store, recipe, await catalog.objects(conn, recipe),
-                                                  await reconcile._rows(conn, store.name))
-        await catalog.retire_done(conn, recipe, deleted, absent)
+        deleted, absent, left = await asyncio.to_thread(_delete_retired, store, recipe,
+                                                        await catalog.objects(conn, recipe),
+                                                        await reconcile._rows(conn, store.name))
         lines.append(f"  deleted {len(deleted)} object version(s)"
                      + (f"; {len(absent)} recorded version(s) were already gone" if absent else ""))
+        if left:
+            lines += [f"  not done: {problem}" for problem in left]
+            lines.append("  the deletion is not recorded: run retire again once the store answers for these versions")
+            raise SystemExit("\n".join(lines))
+        await catalog.retire_done(conn, recipe, deleted, absent)
         return lines
 
     return "\n".join(_as_human(store, password_file, act))
@@ -287,6 +293,8 @@ async def _retire_in_catalog(conn, store, product: dict, reason: str) -> str:
     """``catalog.retire`` with the pointer's replacement chosen by the reconciler's own rule (the newest
     qualifying other product of its (bucket, kind, subject), ``reconcile._newest_qualifying``), retried
     when the pointer moves meanwhile."""
+    from psycopg import errors
+
     from auto_research.store import catalog, reconcile
 
     recipe = product["recipe_hash"]
@@ -298,7 +306,12 @@ async def _retire_in_catalog(conn, store, product: dict, reason: str) -> str:
             best = await reconcile._newest_qualifying(conn, group, reconcile._Qualifier(conn, store), None,
                                                       exclude=recipe)
             replacement = best["recipe_hash"] if best else None
-        done = await catalog.retire(conn, recipe, reason, replacement, pointer["seq"] if pointer else None)
+        try:
+            done = await catalog.retire(conn, recipe, reason, replacement, pointer["seq"] if pointer else None)
+        except errors.InvalidParameterValue as exc:
+            if replacement is None or "unflagged other product" not in str(exc):
+                raise
+            continue  # the replacement was demoted or flagged since it was chosen: decide again
         if done["status"] == "retired":
             line = f"store {store.name}: product {recipe[:12]} retired ({reason})"
             if done["pointer"] is not None:
@@ -306,24 +319,31 @@ async def _retire_in_catalog(conn, store, product: dict, reason: str) -> str:
                 line += (f"; ({', '.join(group)}) now points at {now[:12]}" if now else
                          f"; ({', '.join(group)}) now points at no product")
             return line
-    raise SystemExit(f"store {store.name}: the pointer of ({', '.join(group)}) moved under each of "
-                     f"{RETIRE_ATTEMPTS} attempts; run retire again")
+    raise SystemExit(f"store {store.name}: the pointer of ({', '.join(group)}) or its replacement changed under "
+                     f"each of {RETIRE_ATTEMPTS} attempts; run retire again")
 
 
-def _delete_retired(store, recipe: str, objects: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Delete, with the admin key, every version of retired product ``recipe`` its bucket still holds:
-    each version its object rows record, and each version no row records whose ``recipe-hash`` metadata
-    names it (an abandoned production's). ``(deleted, absent)``: the versions deleted, and the recorded
-    ones already gone (a deletion cut short earlier)."""
+def _delete_retired(store, recipe: str, objects: list[dict],
+                    rows: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
+    """Delete, with the admin key, every version of retired product ``recipe`` the store still holds:
+    each version its object rows record, and each version no row records, in any bucket the store
+    declares, whose ``recipe-hash`` metadata names it (an abandoned production's, also of a product that
+    recorded none). ``(deleted, absent, left)``: the versions deleted, the recorded ones already gone (a
+    deletion cut short earlier), and what could not be done: an unrecorded version whose metadata could
+    not be read (it may be this product's) or a delete the store refused, each named."""
     from auto_research.store import reconcile
 
     s3 = store.admin_client("s3")
-    buckets = sorted({o["bucket"] for o in objects})
-    listed = reconcile._list_versions(s3, buckets) if buckets else {}
+    listed = reconcile._list_versions(s3, store.buckets)
     recorded = {(r["bucket"], r["key"], r["version_id"]) for r in rows}
     mine = [(o["bucket"], o["key"], o["version_id"]) for o in objects]
+    left: list[str] = []
     for where in sorted(set(listed) - recorded):
-        meta = reconcile._head(s3, *where).get("Metadata") or {}
+        try:
+            meta = reconcile._head(s3, *where).get("Metadata") or {}
+        except Exception as exc:  # noqa: BLE001 - one unreadable version is named, the rest goes on
+            left.append(f"{reconcile._name(where)}: its metadata could not be read ({exc})")
+            continue
         if meta.get(reconcile.META_RECIPE_HASH) == recipe:
             mine.append(where)
     deleted, absent = [], []
@@ -331,9 +351,13 @@ def _delete_retired(store, recipe: str, objects: list[dict], rows: list[dict]) -
         if (bucket, key, version) not in listed:
             absent.append({"bucket": bucket, "key": key, "version_id": version})
             continue
-        s3.delete_object(Bucket=bucket, Key=key, VersionId=version)
+        try:
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=version)
+        except Exception as exc:  # noqa: BLE001 - named; the deletion stays unrecorded for a rerun
+            left.append(f"{reconcile._name((bucket, key, version))}: the store refused its delete ({exc})")
+            continue
         deleted.append({"bucket": bucket, "key": key, "version_id": version})
-    return deleted, absent
+    return deleted, absent, left
 
 
 def _start(store, create_buckets: bool) -> str:

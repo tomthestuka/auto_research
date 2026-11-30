@@ -812,9 +812,12 @@ The human frees disk space while the catalog keeps the trail (user ruling 2026-1
 python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as ar_human: password typed or --password-file)
   1 catalog.retire           replacement = reconcile._newest_qualifying(..., exclude=HASH) when HASH is current
                              (the reconciler's own rule: verified, a declared toolkit's tool at a reachable commit,
-                             not synthetic, unflagged); state retired, `retire` event, pointer moved (CAS, 3 tries)
-  2 delete (admin S3 key)    every version its object rows record + every unrecorded version in its bucket whose
-                             x-amz-meta-recipe-hash names it (an abandoned production's); already gone → absent
+                             not synthetic, unflagged); state retired, `retire` event, pointer moved (CAS; a
+                             pointer moved or a replacement refused meanwhile is decided again, 3 tries)
+  2 delete (admin S3 key)    every version its object rows record + every unrecorded version in the store's
+                             buckets whose x-amz-meta-recipe-hash names it (an abandoned production's, also of a
+                             product that recorded none); already gone → absent; a version whose metadata does
+                             not read, or a delete the store refuses, is named and leaves step 3 undone
   3 catalog.retire_done      `retire.deleted` event {deleted, absent}
 ```
 - Run again on a retired product whose deletion is not recorded (a run cut short), it does steps 2–3; on
@@ -826,12 +829,19 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   lists it as `retired`; every pinned read is refused with the date and reason (`records`); the reconciler
   flags nothing about it; receipts that cite it are untouched (append-only; the lineage walk reads receipts).
 - Interfaces (`__main__`): `_retire(store, recipe, reason, password_file)`, `_retire_in_catalog(conn, store,
-  product, reason)`, `_delete_retired(store, recipe, objects, rows) -> (deleted, absent)`, `RETIRE_ATTEMPTS = 3`.
+  product, reason)`, `_delete_retired(store, recipe, objects, rows) -> (deleted, absent, left)`,
+  `RETIRE_ATTEMPTS = 3`. Dates are UTC in the CLI and in the read refusal.
 - Residuals. A remote store (no read record) gives a unit's call bracketed during a retire every removed
   version as its own (`undeclared_write`); local stores attribute by the access log. The unrecorded
   versions are found by a HEAD of each unrecorded version of the bucket (as the reconciler's sweep does).
   The pointer's replacement is chosen with this process's toolkit contract; a product the run's toolkits
   would qualify but this one does not is promoted by the next reconciler pass (the pointer is no override).
+  A claimed product is refused, an expired claim the reconciler cannot adopt included (its partial bytes
+  stay flagged orphans). A call pinned before a retire, or a coding link whose brief's records were
+  accepted before it, meets the deleted version as the store's plain 404, not the retired text. Each pin
+  and named-version check opens one catalog session per record (10 s statement timeout). A finding the
+  reconciler computed just before a retire commits can be logged once (the state read and the flag are two
+  statements). The upgrade advice of `check_schema` ("start the store") applies to local stores only.
 
 ## Dependencies
 - External: `versitygw` (1.11.0, pinned), `postgresql` (`initdb`, `pg_ctl`, `postgres`), `psycopg` 3,
@@ -982,3 +992,7 @@ current behaviour; this list keeps each one-line.
   schema 2 (`catalog_2.sql`, `UPGRADES`, an in-place upgrade under an advisory lock, also on a running set at
   `launch.start`); the reconciler logs no flag about a retired product; `records` refuses a retired product's
   object in the store's words (`retired`, `RetiredText`, `RetiredRecord`); `query.STATES` gains `retired`.
+- 2026-11-30 — Store retire review fixes: the deletion searches every declared bucket (a failed product that
+  recorded nothing has its bytes freed); an unreadable or undeletable version is named and leaves the deletion
+  unrecorded for a rerun; a replacement refused meanwhile is decided again; UTC dates; the catalog read for a
+  retired record carries a 10 s statement timeout.

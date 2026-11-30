@@ -311,7 +311,8 @@ class StoreRecords:
         import psycopg
 
         try:
-            with psycopg.connect(self._dsn(store), autocommit=True, connect_timeout=10) as conn:
+            with psycopg.connect(self._dsn(store), autocommit=True, connect_timeout=10,
+                                 options="-c statement_timeout=10000") as conn:
                 row = conn.execute(
                     "SELECT o.version_id, p.reason, (SELECT e.at FROM catalog.event e WHERE e.action = 'retire'"
                     "  AND e.recipe_hash = p.recipe_hash ORDER BY e.id DESC LIMIT 1)"
