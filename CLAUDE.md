@@ -978,6 +978,11 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
 - **Step 6:** the grant is holdable by any unit (K6, `author_tools`); regrant (K6b) and the reload after commit (K7)
   built, and crash reopen (K8); left: LV6, docs.
+- **After LV6, before step 7: the reviewer may retire** (user ruling 2026-11-30, option A): a store product, giving a
+  reason, recorded under its instance and listed in its report to the human; refused for a product any receipt of an
+  unfinished run reads or descends from, and for one not re-producible (a human `ingest`); it sees free disk space and
+  product sizes, and a download refused for space names the reviewer. A re-download after HEASARC reprocessing may not
+  match retired bytes (accepted gap). The human's own `retire` (any product) is built first.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1500,3 +1505,8 @@ ruling; detail in git history.
   session, never by the coding agent. Main's calls: resumed (message) turns stay read-only, a holder authors in a fresh
   or job turn; the oracle edits in `test_commit_and_roots.py` (a link's worktree) and `test_reach.py` (`children` →
   `spawn`) accepted.
+- 2026-11-30 — Rulings (user): `acquire` stores only IXPE level-2 events, attitude, orbit and auxiliary files (toolkit
+  `382f882`); `envs/xspec` re-locked for HEASoft 6.37.1 and xspec_utils' Cyg X-1 refusal test marked `slow`; relxill
+  blocks no live test (parked); a human-only `retire` of a store product (catalog state `retired`, its reason, an
+  append-only trail; a retired recipe is never re-produced); the reviewer may retire too, within the run's evidence and
+  re-producible products, after LV6 and before step 7.
