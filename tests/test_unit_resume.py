@@ -638,12 +638,18 @@ def test_a_key_re_issued_with_other_arguments_is_a_recorded_divergence(tmp_path)
 
 
 @pytest.mark.slow  # a coding link through the gate to its commit
-@pytest.mark.parametrize("cut_at", ["submit", "end"])
+@pytest.mark.parametrize("cut_at", ["submit", "submit_rewound", "end"])
 def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(cut_at, tmp_path):
-    """``submit``: killed with its link in flight, the cycle goes on: the link closes as interrupted,
-    its credit stays spent. ``end``: killed between its end and its result line, the cycle answered
+    """Row K8 (main's rulings). ``submit``: killed with its link in flight while the toolkit holds the
+    link's landed commit (its landing's lines lost, flush without fsync): the cycle goes on, the commit
+    is adopted by its trailers (committed once, no new credit, no coder turn). ``submit_rewound``: the
+    toolkit as a kill at that line leaves it (nothing landed): the link reopens at no credit, its coder
+    writes again and it lands. ``end``: killed between its end and its result line, the cycle answered
     from its record keeps its commit and charges its credit (N11)."""
     async def scenario() -> None:
+        from auto_research.sandbox.merge_flow import _base_ref_path
+        from auto_research.sandbox.merge_queue import link_name
+        from tests.fixtures import toolkit as fixture
         from tests.invariants.drivers import NEW_TOOL, brief_step, coder_edit, review_script, submit_step
 
         async with open_run(tmp_path, pipeline=True, config={"tool_author_submit_cap": 1}) as run:
@@ -664,29 +670,49 @@ def test_a_lead_cycle_from_its_record_keeps_its_spent_credits_and_closed_links(c
             live = turn.returned
             assert live.committed == 1 and live.authored_chain, turn.error
             name, rows = lead.agent_key, _rows(run.ledger)
-            if cut_at == "submit":
-                index = next(i for i, r in enumerate(rows) if r.get("actor") == name
-                             and r["event"].endswith(".tool_call") and r["data"]["tool"] == "submit_for_review")
-            else:
+            if cut_at == "end":
                 index = next(i for i, r in enumerate(rows) if r.get("actor") == name
                              and r["event"] == "unit.turn.end")
+            else:
+                index = next(i for i, r in enumerate(rows) if r.get("actor") == name
+                             and r["event"].endswith(".tool_call") and r["data"]["tool"] == "submit_for_review")
+            (opened,) = [r for r in rows if r["event"] == "pipeline.link.open"]
+            base = next(r["data"]["base"] for r in rows if r["event"] == "coder.session_start")
+            if cut_at == "submit_rewound":
+                # The toolkit and the link's recorded base as a kill at that line leaves them: nothing landed.
+                fixture.git(run.toolkit_root, "reset", "-q", "--hard", base)
+                from auto_research.sandbox.workspace import run_dir
+
+                authoring = run_dir(run.run_id) / "authoring"
+                _base_ref_path(authoring, opened["data"]["toolkit"], link_name(opened["data"]["group"])).write_text(
+                    base, encoding="utf-8")
+                run._load_aux(coder=[coder_edit()], colead=review_script(True),
+                              compactor=["The coder wrote the tool again and it landed."])
+            briefs_before = len(run.coder.briefs)
             cut = _cut(run, tmp_path, index)
             _onto(lead, run, cut)
             _fresh_role(lead, _rows(cut))
             args, kwargs = calls[0]
-            model.load(run.file_script("lead") if cut_at == "submit" else [])
+            model.load({"submit": run.file_script("lead"), "end": [],
+                        "submit_rewound": [submit_step(), *run.file_script("lead")]}[cut_at])
             again = await entry(*args, **kwargs)
-            assert again.author_budget == live.author_budget  # its credit stays spent
+            assert again.author_budget == live.author_budget  # its credit stays spent, none spent again
             assert again.decision is not None and len(again.authored) == 1
+            assert again.committed == 1 and again.authored[0].status == "committed"
+            later = _rows(cut)[index + 1:]
+            assert not [r for r in later if r["event"] == "pipeline.link.open"]
             if cut_at == "end":
-                assert again.committed == 1 and again.authored[0].status == "committed"
                 # Had the cycle raised there, its recorded failure would still charge the credit.
                 carried = lead._carried_by(lead.turn_of_key("cycle@1"), kwargs)
                 assert (carried.author_budget, carried.committed) == (live.author_budget, 1)
+                return
+            outcomes = [r["data"]["outcome"] for r in later if r["event"] == "pipeline.link.reopen"]
+            if cut_at == "submit":
+                assert outcomes == ["adopted"] and len(run.coder.briefs) == briefs_before  # no coder turn
+                assert again.authored[0].commit_sha == live.authored[0].commit_sha
             else:
-                assert again.committed == 0 and again.authored[0].status == "failed"
-                assert any(r["event"] == "analyst.tool.authored" and r["data"].get("interrupted")
-                           for r in _rows(cut)[index + 1:])
+                assert outcomes == ["reopened"] and len(run.coder.briefs) > briefs_before
+                assert again.authored[0].commit_sha != live.authored[0].commit_sha
 
     asyncio.run(scenario())
 

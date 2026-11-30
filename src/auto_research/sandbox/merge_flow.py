@@ -1758,7 +1758,10 @@ class AuthoringSession:
             self._monitor, "coder.session_start", level=4,
             summary=f"authoring {self.tool_spec.proposed_tool_name} on branch {self.branch}",
             data={"tool_spec_id": self.tool_spec.id, "tool": self.tool_spec.proposed_tool_name,
-                  "branch": self.branch, "disposition": self.tool_spec.disposition},
+                  "branch": self.branch, "disposition": self.tool_spec.disposition,
+                  # The base the session's tree opened on (row K8): a resume searches the authoring
+                  # branch past it for this link's landing when its landing's lines were lost.
+                  "base": self._base_ref},
         )
         if self.restored_submission:
             await _emit(

@@ -1609,11 +1609,11 @@ class Chain:
         if state != "intent" and self.worktree_base is not None:
             # A landing whose intent line was lost (flushed, never fsynced): its commit carries this run's
             # and this link's trailers (main's K8 ruling 12).
-            # Searched only past the base of this link's first submission on the ledger (a link that never
-            # submitted never landed; an earlier link of the same name landed before that base).
+            # Searched only past the base the link's first session opened on (its ``coder.session_start``
+            # line), else its first submission's: an earlier link of the same name landed before it.
             first = next((str(r["data"]["base"]) for r in own
-                          if str(r.get("event") or "").endswith("authoring.snapshot.saved") and r["data"].get("base")),
-                         None)
+                          if str(r.get("event") or "").endswith(("coder.session_start", "authoring.snapshot.saved"))
+                          and r["data"].get("base")), None)
             found = merge_queue.landed_by_trailers(
                 Path(target.root), target.authoring_branch, run=merge_queue.run_of(Path(self.worktree_base)),
                 link=merge_queue.link_name(name), since=first) if first is not None else None
