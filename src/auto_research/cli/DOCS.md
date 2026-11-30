@@ -63,4 +63,9 @@ the run, and prints the final `ReviewVerdict`.
   `result.json` at all. First it kept an existing one (a finished run's `done` had been overwritten
   with `failed`, which made the detached client read it as failed); the review found a run still
   running had none.
+- 2026-11-30 — `_write_result` adds `metrics` to every `result.json`: the last `run.metrics` the run's
+  ledger holds (`monitor.metrics.recorded_metrics`), `None` when none was recorded.
+- 2026-11-30 — Run metrics review: `_write_result(run_id, payload, *, ledger=None)` reads `run.metrics`
+  from the CLI's own ledger path (`--monitor-jsonl` included); a read that fails is recorded as
+  `metrics: {"error": ...}` and the marker is still written.
 - 2026-11-30 — `--overseer`: launch the run with the overseer (`run_research(overseer=True)`).

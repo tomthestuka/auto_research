@@ -39,6 +39,53 @@ cost ledger, so per-run attribution is intrinsic and cannot drift. The accumulat
 `observability.costs.CostMeter` and is attached as `RunMonitor.cost_meter` (duck-typed, so this
 module imports nothing from `observability`).
 
+`metrics.py` holds the **run's counters** (user ruling 2026-11-30: a fixed team, a team that spawns
+and asks, and a team with an overseer compared by accepted evidence per dollar). `run_metrics(rows,
+*, receipts)` is one pure function over ledger rows; nothing else is kept. It counts: spawns
+(`spawn` calls requested, `spawn.refused` by rule, `spawn.failed` before a start, `spawn.task`
+started, the last `spawn.report` filed or failed, the rest open; `not_sent`: calls answered before
+the registry recorded anything, such as an empty brief or a call the door refused); jobs (`ask` calls
+requested, `job.task` asked, `job.refused` by rule, `job.answer` answered or failed, the rest open,
+`not_sent` likewise); channel texts by sender and receiver kind (`unit`, `human`, `coder`:
+`channel.message`, its `route: coder` the coder's; `channel.reply` human → its asker's kind (a seat
+or the coder) and an accepted `/steer` human → unit; `coder.ask_lead` coder → unit,
+`coder.ask_human` coder → human);
+`wait_for_reply` calls and the seconds they parked (call line to result line, only a result that
+opens `[waited `, so an interrupted call's answer adds no downtime); tokens and cost per instance
+(`cost.call`'s `instance`) and per subtree (`unit.spawn`'s parent pointers), with `by_role` inside an
+instance (a coder's or co-lead's calls run in the holder's turn context); accepted result reports by
+class (`unit.turn.result` filed, the class from the `turn.accepted` line's `class`) and by class and
+`status` (`report_status`; a reviewer report has none, `?`); accepted briefs
+(each accepted turn's last `report.saved` per brief target, a withdrawn one dropped,
+`agents.report_jobs.brief_class`); the citations in accepted result reports' claim texts
+(`agents.roles.claim_texts`) by box (`provenance.boxes.box_of` over the receipt store: `evidence`,
+`choice`, `fixed`, `paper`, `none`; `whole` for a whole-receipt cite; `unknown` without a store;
+`error` when `box_of` raised, the first five named in `citation_errors`), counted twice: `citations`
+every occurrence, `distinct_citations` each distinct citation once per box, keyed on (handle, JSON
+pointer, quote) across every accepted result report of the run, so a value restated in several fields,
+re-cited by a higher layer or re-filed each round counts once (main's ruling R1); and
+`cost_per_evidence_citation` (the run's whole spend over the distinct evidence citations) and
+`cost_per_result_report` (over every accepted result report, whatever its status: ruling R2); `None`
+at zero. Whether a spawn or ask was prompted by a brief is not knowable from the ledger and is not
+counted. **Past ledgers:** in a ledger whose `cost.call` lines name no instance at all (written before the
+stamp), one goes to the one instance running its role when there is exactly one
+(`attributed_by_role`), else to `unattributed[role]`; in a ledger that names instances, an unstamped
+call (one booked outside every turn) is `unattributed`; a result whose
+`turn.accepted` names no class takes `answer` for a job turn, else its definition template's
+`report` (`classes_from_template` counts them: a seat's kind could have been edited at launch or
+spawn); a result field the class no longer holds (a brief before ledger format 2) is dropped before
+it is read; a report that still does not read is counted, its citations not (`reports_unread`); a
+receipt store that does not load (an older schema, a damaged line) is named in `receipts_error` and
+its value citations count `unknown`. The rendered block shows every one of these when present.
+**Where it shows:** the run's end records it as one `run.metrics` line (level 1, after `run.summary`;
+`graph.runtime._record_run_metrics`; a failure to compute is recorded as `{"error": ...}`); the CLI's
+`result.json` carries the last one (`metrics`, `None` when none was recorded); `/status` leads its
+answer with the rendered block (`hitl.commands`); `python -m auto_research.monitor metrics <ledger
+dir> [--receipts DIR] [--json]` computes it for any ledger. A reader inside the run's process uses
+the run's own receipt store (`run_receipts`); one in another process (the shell) a read-only store
+(`ReceiptStore.at(root, read_only=True)`), which skips a torn last line and writes nothing, so a
+live run's receipts are never cut.
+
 The monitor uses an XSPEC-style `chatter` level from 1 to 10. Higher values
 record more detail; `chatter=10` is the full-chatty mode used for live run
 inspection.
@@ -112,7 +159,7 @@ setup failed", "the run failed", "the run was stopped" (a stop's cleanup; "the r
 fatal one). A monitor built over an existing ledger rebuilds its instances (`_ledger_state`), so
 a resumed run spawns no open instance twice and reopens one that ended. Unstamped: events whose
 actor is not a unit's name — `run.*`, `preflight.*`, `store.*`, `env.*`, `cost.call` (actor = the
-model role, so per-instance cost for step 6b needs the instance on it), the coding pipeline's
+model role; its data names the instance whose turn made the call since 2026-11-30, `instance`), the coding pipeline's
 `coder.*`/`gate.*`/`review.*` rows, and any graph or strategy event naming a unit by a literal
 string that is not the seat's `agent_key`. The `unit` key is written only when set, so every other
 JSONL line is unchanged.
@@ -146,6 +193,22 @@ JSONL line is unchanged.
   dumped in JSON mode, paths become strings, and unknown objects fall back to
   `repr()`.
 
+- `CURRENT_INSTANCE` (`events.py`): a `ContextVar[str | None]`, the unit instance whose turn runs in this
+  context, set by `agents.roles._one_turn_at_a_time` (every turn entry, a message resume, the lead's
+  authoring) and read by `observability.costs.CostMeter` (`cost.call`'s `instance`).
+- `metrics.run_metrics(rows, *, receipts=None, template=...) -> dict` (above); keys `spawns`,
+  `jobs`, `messages` (`"<sender kind>-><receiver kind>"`), `waits` (`calls`, `idle_s`), `cost_usd`,
+  `llm_calls`, `tokens`, `instances` (`{definition, parent, cost_usd, calls, tokens, by_role,
+  subtree_cost_usd, subtree_tokens}`), `unattributed`, `attributed_by_role`, `reports`, `briefs`,
+  `classes_from_template`, `reports_unread`, `citations` (`BOXES`), `cost_per_evidence_citation`,
+  `cost_per_result_report`.
+- `metrics.ledger_metrics(path, *, receipts=None, store=None)`: over a ledger folder (its
+  `monitor.jsonl`) or a JSONL file; boxes by `store`, else the store at `receipts` (default
+  `receipts` beside the ledger) opened by `open_receipts` (the process's own, else read-only).
+- `metrics.run_receipts(run_id)`: the run's store as the run holds it (`ReceiptStore.for_run`).
+- `metrics.recorded_metrics(path) -> dict | None`: the last `run.metrics` payload on a ledger.
+- `metrics.render_metrics(metrics) -> str`: the plain-text block (`/status`, the CLI).
+- `python -m auto_research.monitor metrics <ledger> [--receipts DIR] [--json]` (`__main__.py`).
 - `await RunMonitor.open_instance(name, *, definition, parent=None, call=None) -> UnitIdentity`
   (`unit.spawn`; opening a name already open records nothing) and `await
   RunMonitor.close_instances(*, reason) -> list[str]` (`unit.end` for each open instance, once).
@@ -181,6 +244,10 @@ JSONL line is unchanged.
   `<parent>/<call>` for a spawned one (a starting unit with a call, or a spawned one without, raises).
 - `RunMonitor` - lock-protected event collector, Markdown/JSONL renderer, and optional
   live progress-line streamer.
+- `CURRENT_INSTANCE` - the running turn's instance (`events.py`; Interfaces).
+- `metrics.METRICS_EVENT = "run.metrics"`; `metrics.TOKEN_CLASSES`; `metrics.BOXES` (the citation
+  counters); `metrics.run_metrics`, `ledger_file`, `open_receipts`, `run_receipts`, `ledger_metrics`,
+  `recorded_metrics`, `render_metrics` (Interfaces).
 - `summary.build_run_summary(events) -> dict` - derive the end-of-run digest from monitor events
   (`MonitorEvent`s or plain JSONL dicts).
 - `summary.summarize_jsonl(path) -> dict` - same, read from a monitor JSONL (needed below
@@ -220,3 +287,14 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — `LEDGER_FORMAT = 4` (main's ruling): a recorded `author_chain` call files its chain as one list,
   `links`, and the crash reopen (row K8) files its briefs again from it, so a format-3 run is refused at
   resume as an old format.
+- 2026-11-30 — Run metrics (user ruling: compare team shapes by accepted evidence per dollar):
+  `metrics.py` (`run_metrics` over ledger rows; `run.metrics` at the run's end, in `result.json`, at the
+  head of `/status`; `python -m auto_research.monitor metrics`), `CURRENT_INSTANCE` stamped on every
+  `cost.call` (main's ruling; closes `cost.call`'s instance-identity gap), the result class read from
+  `turn.accepted`'s `class` (main's ruling: a seat's kind can be edited, so templates are only the
+  past-ledger fallback, counted).
+- 2026-11-30 — Run metrics review (stateless review; main's rulings R1, R2): distinct citations
+  (`distinct_citations`, keyed on handle, pointer and quote) and cost per distinct evidence citation;
+  `report_status`; spawns' and jobs' `not_sent`, spawns' `open`; coder ↔ human texts by asker; an
+  `error` box and `citation_errors`; `receipts_error`; the role fallback only on a ledger with no
+  stamped `cost.call`; the block shows `reports_unread`, `attributed_by_role` and every error.

@@ -1741,6 +1741,9 @@ Compacted 2026-11-21 (D1); detail in git history.
   `tests/test_landing_notice.py`). Review LV6f-1: a fresh turn killed between its start line and its
   first history line starts afresh at the resume (`run_turn`'s `restarted`), takes the toolkit and the
   notices like any fresh turn, and its killed start line is no read (`landing_notices(restarted=)`).
+- 2026-11-30 — `runtimes/claude_agent_sdk.py`: a booking (`_book_unfinished`, `_cost`) names the unit's
+  instance (`monitor.events.CURRENT_INSTANCE`, `_booking_instance`), so spend booked at a process's close
+  or from its reader, outside any turn of the unit, still lands on the unit (main's ruling, run metrics).
 - 2026-11-30 — The overseer (user rulings 2026-11-30; main's D1–D7): `units/overseer.py` (`OverseerAgent`, the
   `Overseer` gate, `team_view`, `review_task`, the `overseer_verdict` jobs), opt-in per run; the gate in
   `Spawner.spawn`/`Spawner.ask` after the run's rules (`Run.check_spawn`: the caps before a review, D4),

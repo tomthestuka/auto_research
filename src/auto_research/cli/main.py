@@ -116,12 +116,22 @@ def _result_path(run_id: str) -> Path:
     return record_beside(run_dir(run_id), "result.json")
 
 
-def _write_result(run_id: str, payload: dict) -> None:
+def _write_result(run_id: str, payload: dict, *, ledger: Path | None = None) -> None:
     """Write the detached run's terminal ``result.json`` (the marker run_research_nohup
-    tails for). ``run_id`` is auto/path-safe by the time it reaches here."""
+    tails for). ``run_id`` is auto/path-safe by the time it reaches here. ``ledger``: the run's
+    ``monitor.jsonl`` (default: beside the marker), whose last ``run.metrics`` the marker carries."""
     # Beside the ledger: the run folder is writable to the jailed shell (F22 review, 2026-10-06).
+    from auto_research.monitor.metrics import recorded_metrics
+
     target = _result_path(run_id)
     target.parent.mkdir(parents=True, exist_ok=True)
+    # The run's counters as its ledger recorded them at the end (``run.metrics``; None: none recorded).
+    # A read that fails costs the counters, never the marker the detached client waits for.
+    try:
+        metrics = recorded_metrics(ledger or target.parent / "monitor.jsonl")
+    except Exception as exc:  # noqa: BLE001
+        metrics = {"error": f"the ledger's run.metrics could not be read: {exc!r}"}
+    payload = {**payload, "metrics": metrics}
     target.write_text(json.dumps(payload, default=jsonable), encoding="utf-8")
 
 
@@ -173,7 +183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # A human stopped it. Not a crash: mark the run interrupted so a detached client reports
         # it as such, and exit non-zero without a traceback (nothing failed; someone said stop).
         if args.run_id:
-            _write_result(args.run_id, {"status": "interrupted", "error": str(exc)})
+            _write_result(args.run_id, {"status": "interrupted", "error": str(exc)}, ledger=jsonl_path)
         print(str(exc), file=sys.stderr)
         return 130  # conventional shell status for terminated-by-Ctrl-C
     except ResumeRefused:
@@ -184,7 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # A caught crash → a `failed` result.json so the detached client raises RunDied with
         # the reason (a hard kill writes nothing → the client detects a dead process instead).
         if args.run_id:
-            _write_result(args.run_id, {"status": "failed", "error": repr(exc)})
+            _write_result(args.run_id, {"status": "failed", "error": repr(exc)}, ledger=jsonl_path)
         raise
     run.monitor.write_markdown(md_path)
 
@@ -197,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "report_latex": str(run.report_latex) if run.report_latex else None,
             "report_pdf": str(run.report_pdf) if run.report_pdf else None,
             "report_html": str(run.report_html) if run.report_html else None,
-        })
+        }, ledger=jsonl_path)
 
     if args.format == "json":
         out: dict = {

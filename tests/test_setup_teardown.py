@@ -143,7 +143,7 @@ def test_a_failed_graph_build_closes_every_resource_leaf_to_root(tmp_path, monke
     assert order == ["mcp", "signals", "sandbox", "connector"]
     names = [e["event"] for e in _ledger(tmp_path)]
     # After `run.start`, the setup's failure is the run's (D1e), recorded before the closes.
-    assert "run.start" in names and names[-2:] == ["run.error", "run.summary"]
+    assert "run.start" in names and names[-3:] == ["run.error", "run.summary", "run.metrics"]
     (error,) = [e for e in _ledger(tmp_path) if e["event"] == "run.error"]
     assert "the graph did not build" in error["data"]["error"]
     _assert_each_unit_ends_last(_ledger(tmp_path), {"analyst_worker_0", "analyst_lead"})
@@ -209,7 +209,7 @@ def test_a_finished_setup_hands_its_resources_to_the_runs_own_teardown(tmp_path,
     events = _ledger(tmp_path)
     _assert_each_unit_ends_last(events, {"analyst_worker_0", "analyst_lead"})
     names = [e["event"] for e in events]
-    assert names.index("unit.end") < names.index("run.error") and names[-1] == "run.summary"
+    assert names.index("unit.end") < names.index("run.error") and names[-2:] == ["run.summary", "run.metrics"]
 
 
 def test_a_stop_during_the_setups_closes_keeps_the_setups_error(tmp_path, monkeypatch):

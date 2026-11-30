@@ -319,6 +319,11 @@ class CostMeter:
         monitor = self.monitor
         if monitor is None:
             return
+        from auto_research.monitor.events import CURRENT_INSTANCE
+
+        # The unit instance whose turn made the call (a coder's or co-lead's: its holder's), when one
+        # runs in this context; ``monitor.metrics`` sums cost and tokens per instance and subtree.
+        instance = CURRENT_INSTANCE.get()
         try:
             await monitor.record(
                 "run",
@@ -328,7 +333,7 @@ class CostMeter:
                     f"{cost.role}/{cost.member} ${cost.total_cost_usd:.4f} "
                     f"({cost.price_source})"
                 ),
-                data=cost.model_dump(mode="json"),
+                data={**cost.model_dump(mode="json"), **({"instance": instance} if instance else {})},
             )
         except Exception:  # noqa: BLE001 — cost accounting never breaks a real model call
             pass
