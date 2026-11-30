@@ -662,6 +662,18 @@ def _create_version(base: Path, data: bytes) -> tuple[int, Path]:
     return version, path
 
 
+def result_class(provider: Any) -> str | None:
+    """The class of the result report a turn over ``provider`` files: its report holder's
+    (``answer`` for a job's answer), ``literature_report`` for the librarian's own editor, ``None``
+    for a provider writing none."""
+    from auto_research.agents.librarian_tools import LibrarianToolProvider
+
+    holder = report_holder(provider)
+    if holder is not None:
+        return getattr(holder, "report_class", None)
+    return "literature_report" if isinstance(provider, LibrarianToolProvider) else None
+
+
 def save_versions(provider: Any, turn: TurnState) -> None:
     """Save each report of the turn whose bytes or state changed since its last version this turn
     as a new create-once version file beside its record (the record itself stays the current copy
@@ -670,6 +682,7 @@ def save_versions(provider: Any, turn: TurnState) -> None:
     import hashlib
     import json
 
+    turn.report_class = result_class(provider) or turn.report_class
     now = _reports_now(provider)
     for target, base, data, state in now:
         sha = hashlib.sha256(data).hexdigest()

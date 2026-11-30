@@ -281,7 +281,10 @@ class Door:
         if accepted:
             await host.record("turn.accepted", level=7,
                               summary=f"{host.label}'s {call.name} was accepted",
-                              data={"turn": turn_id, "call": call.id, "tool": call.name})
+                              data={"turn": turn_id, "call": call.id, "tool": call.name,
+                                    # The result report's class (``TurnState.report_class``), for
+                                    # ``monitor.metrics``; ``None`` for a turn writing none.
+                                    "class": self.turn.report_class})
 
     def _still_running(self, name: str) -> ToolOutcome:
         running = list(dict.fromkeys(self._running)) or ["another call"]

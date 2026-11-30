@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextvars import ContextVar
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import UTC, datetime
@@ -38,6 +39,12 @@ LEDGER_FORMAT = 4
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
 TORN_EVENT = "run.resume.torn"
+
+#: The unit instance whose turn is running in this context (set by ``agents.roles._one_turn_at_a_time``
+#: for every turn entry, a message resume and the lead's authoring included), read where a model call
+#: is priced (``observability.costs.CostMeter``: ``cost.call``'s ``instance``). A task started inside a
+#: turn (a coding session, a co-lead review) inherits it, so its spend lands in the holder's subtree.
+CURRENT_INSTANCE: ContextVar[str | None] = ContextVar("auto_research_current_instance", default=None)
 
 
 @dataclass(frozen=True)

@@ -1085,7 +1085,9 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   order, so a later turn renders each once;
   grace countdowns, coder events and compaction pins are not inbox entries and stay with their
   turn. `*.filed` records `requeued_texts`.
-- `_one_turn_at_a_time` — decorator on `analyze`, `run_cycle`, `research`, `review`, `resume` and
+- `claim_texts(report, *, own_source=None) -> (texts, named)` — a filed report's claim texts (never a
+  brief) and the handles it names outside them, by kind; `cited_receipts` and `monitor.metrics` read it.
+- `_one_turn_at_a_time` — sets `monitor.events.CURRENT_INSTANCE` to the seat's `agent_key` for the turn; decorator on `analyze`, `run_cycle`, `research`, `review`, `resume` and
   `drive_authoring`: a per-seat `asyncio.Lock` (one per event loop) runs a seat's turns one at a
   time, so a resume never runs beside the caller's cleanup or the seat's next fresh turn (they
   share tools, sandbox and report state). When a turn returns normally it schedules
@@ -1372,3 +1374,7 @@ Rulings in force (detail in the body where it states current behaviour):
   `compaction.context_host`); the config key `structured_retry_cap` is retired (preflight `config_keys`).
 - 2026-11-30 — `StoreUnreachable` moved to `store.records` (main's layering ruling: the store owns its outage
   error); `brief_records` imports it from there.
+- 2026-11-30 — `roles.claim_texts(report, *, own_source)` split out of `cited_receipts` (behaviour
+  unchanged): a filed report's claim texts and the handles it names, which `monitor.metrics` counts by box;
+  `_one_turn_at_a_time` sets `monitor.events.CURRENT_INSTANCE` to the seat's `agent_key` for the turn, so
+  each `cost.call` names its instance.

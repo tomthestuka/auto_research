@@ -304,8 +304,11 @@ def _listing(target: Path) -> bytes:
 class ReceiptStore:
     """Append-only receipts for one run, keyed by handle."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, read_only: bool = False) -> None:
         self.root = Path(root)
+        #: A reader's view of another process's store (``at(..., read_only=True)``): its load writes
+        #: nothing (a torn last line is skipped, never cut) and it mints nothing.
+        self.read_only = read_only
         #: The environment fingerprint stamped on a receipt whose minting call names none: the
         #: orchestrator's own, for in-process tools (set by the run, `run_research`).
         self.default_env: str | None = None
@@ -331,7 +334,7 @@ class ReceiptStore:
         torn: list[TornLine] = []
         for row in read_rows(self.ledger, torn=torn):
             self._index(Receipt.model_validate(row))
-        if not torn:
+        if not torn or self.read_only:  # a reader skips a torn line: the writer may be writing it
             return
         raw = self.ledger.read_bytes()
         last = torn[-1]
@@ -359,10 +362,20 @@ class ReceiptStore:
         """
         from auto_research.sandbox.workspace import record_beside
 
-        root = record_beside(Path(run_directory), "receipts", legacy_ok=False).resolve()
+        return cls.at(record_beside(Path(run_directory), "receipts", legacy_ok=False))
+
+    @classmethod
+    def at(cls, root: Path, *, read_only: bool = False) -> "ReceiptStore":
+        """The one store over the receipts folder ``root`` in this process (:meth:`for_run`'s, when the
+        run holds it): a reader of a ledger folder (``monitor.metrics``) shares the run's instance, so
+        no second load cuts a line the run is writing. ``read_only``, when this process holds none: a
+        store of its own, unregistered, that writes nothing (another process may be the run's)."""
+        root = Path(root).resolve()
         with _REGISTRY_LOCK:
             store = _STORES.get(root)
             if store is None:
+                if read_only:
+                    return cls(root, read_only=True)
                 store = _STORES[root] = cls(root)
         return store
 
@@ -397,6 +410,8 @@ class ReceiptStore:
         """
         if (data is None) == (path is None):
             raise ValueError("mint takes exactly one of data= or path=")
+        if self.read_only:
+            raise RuntimeError(f"{self.root}: a read-only receipt store mints nothing")
         if data is not None:
             stored, digest = self.put_blob(data)
         else:
@@ -440,6 +455,8 @@ class ReceiptStore:
 
     def put_blob(self, data: bytes | str) -> tuple[Path, str]:
         """Store bytes content-addressed under ``blobs/``; ``(path, sha256)``."""
+        if self.read_only:
+            raise RuntimeError(f"{self.root}: a read-only receipt store stores nothing")
         raw = data.encode("utf-8") if isinstance(data, str) else data
         digest = sha256_bytes(raw)
         stored = self.blobs / digest[:2] / digest

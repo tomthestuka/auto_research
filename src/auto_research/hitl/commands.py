@@ -360,8 +360,27 @@ async def _status(arg: str, ctx: CommandContext) -> str:
     at the model layer, and a run whose provider is genuinely down cannot advance anyway — a
     hand-rolled digest would report on a run that is not moving. A raise here answers with the
     error rather than a second, lesser view of the same log.
+
+    The run's counters (``monitor.metrics``) lead the answer of a run that keeps a ledger: computed
+    by code from the ledger and the run's receipt store, never by the model; when they cannot be
+    computed, the reason leads it instead.
     """
-    return await ctx.status_answer(arg)
+    answer = await ctx.status_answer(arg)
+    block = _metrics_block(ctx)
+    return f"{block}\n{answer}" if block else answer
+
+
+def _metrics_block(ctx: CommandContext) -> str:
+    """The run's counters as a fenced block, the reason there are none, or nothing without a ledger."""
+    from auto_research.monitor.metrics import ledger_metrics, render_metrics, run_receipts
+
+    if ctx.monitor_jsonl_path is None:
+        return ""
+    try:
+        found = ledger_metrics(ctx.monitor_jsonl_path, store=run_receipts(ctx.run_id))
+        return f"```\n{render_metrics(found)}```\n"
+    except Exception as exc:  # noqa: BLE001 — the counters never cost the human the monitor's answer
+        return f"Run metrics could not be computed: {type(exc).__name__}: {exc}\n"
 
 
 def _safe_roster(ctx: CommandContext) -> list[RosterEntry]:
