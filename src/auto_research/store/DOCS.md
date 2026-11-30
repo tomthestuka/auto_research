@@ -173,13 +173,14 @@ orchestration.yaml stores: ──► config.stores()  (bound once per process, l
   earlier revoke deleted while the catalog did not answer).
 - `keys.revoke_principal(store, name)`, `keys.live_runs(store)` → `{run: [principal, ...]}` of live keys,
   `keys.revoke_run(store, run)` → the principals revoked (every one attempted, failures raised together).
-- `python -m auto_research.store status|start|stop|revoke|human-password|clear-flag|move-current|ingest|produce|ci-sweep [options]` (`ci-sweep`: see "Life and leftovers" under CI)
+- `python -m auto_research.store status|start|stop|revoke|human-password|clear-flag|move-current|retire|ingest|produce|ci-sweep [options]` (`ci-sweep`: see "Life and leftovers" under CI)
   (`__main__.main(argv)`; `start`, `ingest`, `produce`: `## Migration and ingest` below). The human's own acts run as its own login (`catalog.HUMAN_ROLE`, `ar_human`),
   whose password is typed at a prompt (`getpass`) or read from `--password-file`, never from `.env`:
   `human-password --store NAME` sets it (through the admin role, a SCRAM verifier only; a password file
   must be its owner's only (mode 600) and its line ending is dropped); `clear-flag
   --store --recipe --flag --reason` clears a live flag (`catalog.clear_flag`); `move-current --store
-  --bucket --kind --subject --recipe --reason` is a pointer override. `revoke --run ID` revokes every key of run `ID`; without `--force` it refuses
+  --bucket --kind --subject --recipe --reason` is a pointer override; `retire --store --recipe --reason` takes a
+  product out of the store to free its space (`## Retiring a product` below). `revoke --run ID` revokes every key of run `ID`; without `--force` it refuses
   a run whose process still runs on this host and a run recorded on another host (naming host and pid),
   and goes ahead for a run with no record here.
 - Issues and revokes of one principal take turns on a Postgres advisory lock of its name (two launches
@@ -215,6 +216,8 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   - `reader` has SELECT on every table;
   - `producer` = reader + EXECUTE on claim / commit / fail;
   - `reconciler` = reader + EXECUTE on verify / adopt_orphan / move_current / flag / record_check / stamp_flags.
+  - the human's login (`ar_human`, in `owner`) runs clear_flag, retire and retire_done, which check that
+    login themselves (`_as_human`); no class holds EXECUTE on them.
 
   No class has INSERT, UPDATE or DELETE on a table. EXECUTE is revoked from PUBLIC on every catalog function, and on any function `owner` creates later (default privileges).
 - **One catalog per cluster.** The roles are cluster-wide, so `check_schema` treats a login holding a class with no live credential in this catalog as a fault.
@@ -231,6 +234,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   | `failed` with no objects | claim | `claimed` (retry; generation + 1) |
   | `committed` or `verified` | the reconciler's verify | `verified`, `failed` or `nondeterministic` |
   | `claimed` with an expired lease | adopt_orphan | `committed` |
+  | `committed`, `verified`, `failed` or `nondeterministic` | the human's retire | `retired` (final; claim answers `retired`) |
 
   - **Terminal states:** `failed` with objects and `nondeterministic`. Their objects hold the recipe's create-once keys. Claim answers with the state and its reason, and the human decides.
   - **A commit after the lease expired** is accepted as long as no other agent took the claim over.
@@ -246,6 +250,11 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   - Each input is `{store, bucket, key, version_id}`, kept in the tool's order.
   - The toolkit commit and the environment fingerprint are provenance, given at commit. They are never part of identity.
 - **Append-only:** object, current_history, event, object_check and product_flag refuse UPDATE, DELETE and TRUNCATE by trigger, for every role.
+- **Schema versions** (`catalog.sql` version 1, `catalog_2.sql` version 2: the retired product). A fresh
+  install runs both; a version-1 catalog gets `catalog_2.sql` alone, in one transaction under an advisory
+  lock (`apply_schema`; `launch.start` applies it on a set that already serves too, so the next launch
+  upgrades a running catalog). `check_schema` refuses an older catalog, naming `start` as the upgrade.
+  `catalog.claim` lives in `catalog_2.sql` only (version 2 answers a retired recipe).
 - **Locks:**
   - claim, commit and fail lock the product `FOR UPDATE`.
   - verify locks it `FOR NO KEY UPDATE`, which blocks `move_current`'s `FOR SHARE` read of the same product. It does not block a history row's foreign-key check, so the two cannot deadlock.
@@ -261,6 +270,9 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
 | `catalog.fail(hash, reason, nondeterministic boolean DEFAULT false) → jsonb` | `{status, recipe_hash}`. The caller must hold the claim (42501 otherwise), and a reason is required (22023). |
 | `catalog.recipe_hash(recipe jsonb) → text` | Callable by `reader`. |
 
+`claim` also answers `retired` (reason) for a product the human retired: never made again under that
+recipe (its object rows name deleted versions).
+
 **SQL: the reconciler.** Callable by `reconciler` (and the owner); wrapped in Python below.
 
 | Function | Returns, and refusals |
@@ -272,6 +284,13 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
 | `catalog.record_check(store, bucket, key, version_id, size, mtime, sha256) → void` | Records that the reconciler hashed this version at this size and LastModified (`object_check`, S6). |
 | `catalog.stamp_flags(hash, flags text[], receipt) → integer` | Stamps a call receipt's flags (`failed`, `synthetic`, `undeclared_write`, `unverified`) on a product that call made (`product_flag`, S5): locks the product `FOR UPDATE`, one row per new (product, flag, receipt) and one `stamp_flags` event; a current product is demoted (`_demote`, as `verify` does). Returns how many were new. Refuses an unknown product, an empty or unknown flag list, an empty receipt (22023). |
 | `catalog.clear_flag(hash, flag, reason) → {flag, receipts}` | The human's own login only (`_as_human`: the login that authenticated, `system_user`, is a non-superuser member of owner and is the session user, so `SET SESSION AUTHORIZATION` by the runtime's superuser is refused; no class holds EXECUTE, so the reconciler, producer and reader logins are refused too; 42501); the clear row records the authenticated login: appends a `cleared` row with the reason and a `clear_flag` event naming every receipt whose stamp it covers (each stamp since the last clear). Refuses a blank reason, an unknown product, and a flag not live on the product (22023). Leaves the pointer alone: the next pass may promote the product. |
+
+**SQL: the human's own login** (`ar_human`; no class holds EXECUTE).
+
+| Function | Returns, and refusals |
+|---|---|
+| `catalog.retire(hash, reason, replacement, expected_seq) → {status: retired \| mismatch, recipe_hash, previous_state, objects, pointer}` | The human's own login only (`_as_human`, 42501 otherwise). State `retired`, `product.reason` the reason, one `retire` event (reason, previous state, every object, the pointer move). When the product is current, its pointer moves in the same transaction to `replacement` (compared-and-swapped on `expected_seq`; a mismatch changes nothing), one history row and one `move_current` event, `human_override` false; `replacement` must be a verified, unflagged other product of that (bucket, kind, subject), or NULL. Refuses a blank reason, an unknown product, a claimed one, an already retired one (22023). |
+| `catalog.retire_done(hash, deleted jsonb, absent jsonb) → {status: deleted, …}` | The human's own login only. One `retire.deleted` event naming the versions deleted and those already gone. Refuses a product not retired, or whose deletion is already recorded (22023). |
 
 **Tables** (SELECT for `reader`):
 - `product` (… `generation`)
@@ -304,6 +323,8 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   - `record_credential(conn, *, key_id, agent, run)` and `revoke_credential(conn, *, key_id)`: S3 access keys.
 - The reconciler (S6), as a reconciler login: `verify`, `adopt_orphan`, `move_current`; it calls `catalog.flag` itself.
 - Reads: `product`, `products(state)`, `objects(recipe_hash)`, `current(bucket, kind, subject)`, `current_history(bucket, kind, subject)`; `move_current(conn, bucket, kind, subject, recipe_hash, expected_seq, reason)`.
+- The human's retire: `retire(conn, recipe_hash, reason, replacement, expected_seq)`, `retire_done(conn,
+  recipe_hash, deleted, absent)`, `retirement(conn, recipe_hash) -> {at, by, reason, objects, deleted_at} | None`.
 
 ### Dependencies
 - `psycopg` 3 (with `psycopg.sql`, `rows.dict_row`, `types.json.Jsonb`).
@@ -314,8 +335,9 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
 ### Dictionary-level reference
 | Symbol | Meaning |
 |---|---|
-| `SCHEMA_VERSION` | The version this code installs and reads (1). |
-| `SCHEMA_SQL` | Path of `catalog.sql`. |
+| `SCHEMA_VERSION` | The version this code installs and reads (2). |
+| `SCHEMA_SQL` | Path of `catalog.sql` (version 1). |
+| `UPGRADES` | `{2: catalog_2.sql}`: each later version's upgrade, applied in order. |
 | `ROLE_CLASSES` | The classes a login may join: `("reader", "producer", "reconciler")`. |
 | `CATALOG_ROLES` | `ROLE_CLASSES` plus `owner`. |
 | `CatalogError` | The catalog is missing, at another version, its roles are wrong, or a role request was refused. |
@@ -323,6 +345,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
 | `issue_role`, `end_role`, `record_credential`, `revoke_credential` | See Interfaces. |
 | `verify`, `adopt_orphan`, `move_current` | Each runs one SQL call in its own transaction and returns the function's jsonb as a dict. |
 | `product`, `products`, `objects`, `current`, `current_history` | Rows as dicts, read through `dict_row`. |
+| `retire`, `retire_done`, `retirement` | The human's retire (Interfaces). |
 
 ### Residuals (accepted limits)
 - **Committed keys are not tied to the recipe.** Nothing in the catalog checks that an object's key lies under the recipe's `<kind>/<subject>/<short hash>/` folder. The producer policy allows writes on every key of the store's buckets, and create-only is the toolkit helper's `If-None-Match:*`, not the policy's (ruling option A); the helper, the CI pipeline's `layer_b.returns.store` and the reconciler bound this.
@@ -358,7 +381,8 @@ run(login.dsn(), asked, store=name)   one session: default_transaction_read_only
             flags and current mark → its object rows
 → {store, view, matched, shown, rows[, product]}   times as ISO 8601 strings
 ```
-- `VIEWS = ("products", "current", "objects")`; `STATES` (the product states); `ARGUMENTS`;
+- `VIEWS = ("products", "current", "objects")`; `STATES` (the product states, `retired` included: a retired
+  product is listed with its state and reason; no pointer names one); `ARGUMENTS`;
   `DEFAULT_LIMIT = 50`, `MAX_LIMIT = 200`.
 - `check(arguments) -> dict` — the normalised query; raises `QueryError` for an unknown argument, a
   view or state outside its list, an empty string, a recipe hash that is not 8–64 hex digits (any
@@ -431,7 +455,11 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   `unverified` when one is `failed` or `nondeterministic` (the reconciler's check failed it). A lookup
   that fails marks the read `unverified`. The unit's keys are read through the same login.
 - **Before a call.** `current_version` pins a record without a version (`provenance.inputs.CurrentVersion`);
-  `version_problem` refuses a named version the store does not hold (HEAD; ruling d);
+  `version_problem` refuses a named version the store does not hold (HEAD; ruling d); both refuse an
+  object of a product the human retired, deleted yet or not, in the store's words (`retired`: "<store>
+  <bucket>/<key> version <v> was retired by the human on <date>: <reason>"; a `RetiredText`, or
+  `RetiredRecord` from `current_version`), read from the catalog first (a catalog that does not answer
+  raises `ConnectionError`, a store that did not answer);
   `store_location_problem` refuses a `path` argument inside a local store's root, state or socket
   folder (ruling a). A store that cannot be listed before a call refuses it (`StoreRecordError`);
   after the call nothing raises: what is lost marks the record `unverified`.
@@ -529,6 +557,9 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
   - `verdict_refused`;
   - `promotion_contended`;
   - `unqualified` (a toolkit's authoring branch is missing: nothing it made can become current).
+
+  None is ever logged about a retired product (`_flag` skips every finding naming one; the verify and
+  the integrity item never read it): its objects are deleted on purpose, present or gone.
 
 ### Interfaces / Contracts
 - `async reconcile(store, *, run, conn=None, s3=None) -> Report`. One pass, as described above.
@@ -775,6 +806,33 @@ produce --unit U --env E [--toolkit NAME] [--readonly DIR ...] [--timeout S] -- 
   its parts in the gateway's temporary area; the reconciler lists versions, not open uploads
   (`ListMultipartUploads` shows them; `AbortMultipartUpload` removes them).
 
+## Retiring a product
+The human frees disk space while the catalog keeps the trail (user ruling 2026-11-30; main's rulings 1–4):
+```
+python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as ar_human: password typed or --password-file)
+  1 catalog.retire           replacement = reconcile._newest_qualifying(..., exclude=HASH) when HASH is current
+                             (the reconciler's own rule: verified, a declared toolkit's tool at a reachable commit,
+                             not synthetic, unflagged); state retired, `retire` event, pointer moved (CAS, 3 tries)
+  2 delete (admin S3 key)    every version its object rows record + every unrecorded version in its bucket whose
+                             x-amz-meta-recipe-hash names it (an abandoned production's); already gone → absent
+  3 catalog.retire_done      `retire.deleted` event {deleted, absent}
+```
+- Run again on a retired product whose deletion is not recorded (a run cut short), it does steps 2–3; on
+  one whose deletion is recorded it is refused. Refused before anything changes: a blank reason, an unknown
+  recipe, a product being made (claimed). No agent role may retire (the functions check the human's own
+  login) and agents keep their `DeleteObject` deny.
+- After it: `claim` answers `retired`, so the toolkit's helper refuses the recipe ("a human decides"); the
+  toolkit's `data_catalog` lists only committed and verified products, so it drops out; `catalog_query`
+  lists it as `retired`; every pinned read is refused with the date and reason (`records`); the reconciler
+  flags nothing about it; receipts that cite it are untouched (append-only; the lineage walk reads receipts).
+- Interfaces (`__main__`): `_retire(store, recipe, reason, password_file)`, `_retire_in_catalog(conn, store,
+  product, reason)`, `_delete_retired(store, recipe, objects, rows) -> (deleted, absent)`, `RETIRE_ATTEMPTS = 3`.
+- Residuals. A remote store (no read record) gives a unit's call bracketed during a retire every removed
+  version as its own (`undeclared_write`); local stores attribute by the access log. The unrecorded
+  versions are found by a HEAD of each unrecorded version of the bucket (as the reconciler's sweep does).
+  The pointer's replacement is chosen with this process's toolkit contract; a product the run's toolkits
+  would qualify but this one does not is promoted by the next reconciler pass (the pointer is no override).
+
 ## Dependencies
 - External: `versitygw` (1.11.0, pinned), `postgresql` (`initdb`, `pg_ctl`, `postgres`), `psycopg` 3,
   `boto3`/`botocore`, `pyyaml`, `pydantic` (all conda-forge, `environment.yml`); `moto` for client tests.
@@ -919,3 +977,8 @@ current behaviour; this list keeps each one-line.
 - 2026-11-24 — Row RC (docs only, RC6): `records.StoreRecords.version_problem` is read by the brief-record job
   (`agents.react.brief_records`: a brief's `validation_data`, a job's `start_from`); no store code changed.
 - 2026-11-28 — Phase 3 step 6 row K1: `ci.store_tools(root, target=None)` reads the packages of the toolkit it is given (the gate's target) in place of the process-wide pipeline target.
+- 2026-11-30 — Store retire (user ruling 2026-11-30; main's rulings 1–4): `python -m auto_research.store retire`, the
+  human's act (`catalog.retire`, `retire_done`; product state `retired`, final, claim answers `retired`); catalog
+  schema 2 (`catalog_2.sql`, `UPGRADES`, an in-place upgrade under an advisory lock, also on a running set at
+  `launch.start`); the reconciler logs no flag about a retired product; `records` refuses a retired product's
+  object in the store's words (`retired`, `RetiredText`, `RetiredRecord`); `query.STATES` gains `retired`.

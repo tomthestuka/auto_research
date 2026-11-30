@@ -536,7 +536,8 @@ another kind). A class is a result report kind
   a receipt of the run that reads as written: absent handle, changed bytes, a reference reaching no
   single value, a quote not found, stray markup), `librarian_support`, `brief_handles`,
   `brief_records` (each `validation_data` record is a version the store holds, read through the unit's
-  `store_records` view; a unit with none reads nothing; a store that does not answer once its admin
+  `store_records` view, a record of a product the human retired refused in the store's words,
+  `store.records.RetiredText`; a unit with none reads nothing; a store that does not answer once its admin
   client's retries are spent raises `StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
   ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
   the unit's pipeline target, `turn.pipeline_target`, its seat's grant or, before a submission, the
@@ -1380,3 +1381,5 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-29 — Phase 3 step 6 row K8: the lead's `_restored_source` hands its chain to `units.pipeline.Chain.restore` (links the run stopped in are restored: adopted, landed again or reopened, never closed as interrupted); `INTERRUPTED_LINK` and the `recorded_links` re-export are gone from `roles`.
 - 2026-11-29 — Row K8 (after K7's merge): `compaction.seat_links` reads a `coder.session_start` naming an open link's number in the same round as that link's session built again at a resume (reopened, landed again or adopted), not a new link, so the holder's next compaction forks no link that is closed.
 - 2026-11-29 — Row K8 re-review ruling 2: `seat_links` reads a link a stop ended (`stopped`) and its reopened session as one link, open again.
+- 2026-11-30 — Store retire row: `brief_records` passes the store's text for a record of a retired product
+  (`store.records.RetiredText`: retired by the human on <date>: <reason>) in place of "holds no version".

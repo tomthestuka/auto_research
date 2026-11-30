@@ -354,17 +354,18 @@ def _create_database(store: LocalStore) -> None:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(store.catalog.database)))
 
 
-def _apply_schema(store: LocalStore) -> None:
-    """Install the catalog schema, or confirm it is at this code's version (``catalog.apply_schema``,
-    idempotent), as the admin superuser. Run on a thread of its own: ``start`` may be called from
-    inside an event loop (the preflight's)."""
+def _apply_schema(store: LocalStore, install: bool = True) -> None:
+    """Install the catalog schema, upgrade an older one, or confirm it is at this code's version
+    (``catalog.apply_schema``, idempotent, one transaction), as the admin superuser; ``install=False``
+    (a set that already serves) never installs a missing catalog, which the readiness check reports.
+    Run on a thread of its own: ``start`` may be called from inside an event loop (the preflight's)."""
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
 
     from auto_research.store.catalog import apply_schema
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        pool.submit(asyncio.run, apply_schema(store.admin_dsn())).result()
+        pool.submit(asyncio.run, apply_schema(store.admin_dsn(), install=install)).result()
 
 
 def _stop_postgres(store: LocalStore) -> None:
@@ -467,6 +468,7 @@ def _start_local(store: LocalStore) -> dict:
         if lock is None:
             record = _running(store)
             if record is not None:
+                _apply_schema(store, install=False)  # a running catalog at an older version is upgraded
                 return record
             lock = _try_server_lock(store)
             if lock is None:

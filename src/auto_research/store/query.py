@@ -20,7 +20,7 @@ from psycopg.rows import dict_row
 #: What a query can ask for.
 VIEWS = ("products", "current", "objects")
 #: A product's states (``catalog.product.state``).
-STATES = ("claimed", "committed", "verified", "failed", "nondeterministic")
+STATES = ("claimed", "committed", "verified", "failed", "nondeterministic", "retired")
 #: Rows answered by default, and at most.
 DEFAULT_LIMIT, MAX_LIMIT = 50, 200
 #: The arguments a query takes.

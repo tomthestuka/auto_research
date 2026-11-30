@@ -1,4 +1,4 @@
-"""``python -m auto_research.store status|start|stop|revoke|human-password|clear-flag|move-current|ingest|produce|ci-sweep``
+"""``python -m auto_research.store status|start|stop|revoke|human-password|clear-flag|move-current|retire|ingest|produce|ci-sweep``
 — the human's view of the local stores' servers and the keys runs hold (coordinator rulings A and 1,
 2026-11-10), and the human's own acts on the catalog, as its own login.
 
@@ -20,6 +20,11 @@ state, ``synthetic`` from a synthetic bucket, said in the output); the next reco
 ``move-current --store NAME --bucket B --kind K --subject S --recipe HASH --reason TEXT`` moves a
 pointer (keyed by bucket, kind and subject) as that login: a human override, held until a product
 claimed after it qualifies.
+``retire --store NAME --recipe HASH --reason TEXT`` takes a product out of the store to free its space, as
+that login (:func:`_retire`): the catalog records the retirement and moves its pointer off it, the
+runtime deletes its bytes with the admin key, the catalog records the deletion; the product's rows and
+events stay, every later read of it is refused with the date and the reason, and its recipe is never
+made again. Run again, it completes a deletion an earlier run left unfinished.
 ``start [--create-buckets]`` starts a local store's servers (``launch.start``, idempotent) and, with
 ``--create-buckets``, creates each declared bucket it lacks with versioning on; it then names what keeps
 the store from serving a run (``health.ready_problems``).
@@ -238,6 +243,99 @@ def _move_current(store, bucket: str, kind: str, subject: str, recipe: str, reas
     return f"store {store.name}: {where} now points at {recipe[:12]} ({reason})"
 
 
+#: Attempts at moving a retiring product's pointer before the pointer is called contended.
+RETIRE_ATTEMPTS = 3
+
+
+def _retire(store, recipe: str, reason: str, password_file: str | None) -> str:
+    """The human retires product ``recipe`` to free its space, as its own login: the catalog records it
+    first (``catalog.retire``: state ``retired``, a ``retire`` event naming every object, its pointer
+    moved to the newest qualifying other product by the reconciler's rule, else to none), then every
+    version of it is deleted with the admin key (:func:`_delete_retired`), then the deletion is
+    recorded (``catalog.retire_done``). A product retired before whose deletion is not recorded (a
+    retire cut short) has its deletion completed; one whose deletion is recorded is refused."""
+    import asyncio
+
+    from auto_research.store import catalog, reconcile
+
+    async def act(conn) -> list[str]:
+        product = await catalog.product(conn, recipe)
+        if product is None:
+            raise SystemExit(f"store {store.name}: retire refused: no product {recipe}")
+        lines = []
+        if product["state"] == "retired":
+            done = await catalog.retirement(conn, recipe)
+            when = done["at"].date().isoformat() if done else "an unrecorded date"
+            if done is not None and done["deleted_at"] is not None:
+                raise SystemExit(f"store {store.name}: product {recipe[:12]} was retired by the human on {when} "
+                                 f"({product['reason']}) and its bytes are deleted; nothing is left to do")
+            lines.append(f"store {store.name}: product {recipe[:12]} was retired on {when} ({product['reason']}); "
+                         "completing the deletion of its bytes")
+        else:
+            lines.append(await _retire_in_catalog(conn, store, product, reason))
+        deleted, absent = await asyncio.to_thread(_delete_retired, store, recipe, await catalog.objects(conn, recipe),
+                                                  await reconcile._rows(conn, store.name))
+        await catalog.retire_done(conn, recipe, deleted, absent)
+        lines.append(f"  deleted {len(deleted)} object version(s)"
+                     + (f"; {len(absent)} recorded version(s) were already gone" if absent else ""))
+        return lines
+
+    return "\n".join(_as_human(store, password_file, act))
+
+
+async def _retire_in_catalog(conn, store, product: dict, reason: str) -> str:
+    """``catalog.retire`` with the pointer's replacement chosen by the reconciler's own rule (the newest
+    qualifying other product of its (bucket, kind, subject), ``reconcile._newest_qualifying``), retried
+    when the pointer moves meanwhile."""
+    from auto_research.store import catalog, reconcile
+
+    recipe = product["recipe_hash"]
+    group = (product["bucket"], product["kind"], product["subject"])
+    for _ in range(RETIRE_ATTEMPTS):
+        pointer = await catalog.current(conn, *group) if product["bucket"] is not None else None
+        replacement = None
+        if pointer is not None and pointer["recipe_hash"] == recipe:
+            best = await reconcile._newest_qualifying(conn, group, reconcile._Qualifier(conn, store), None,
+                                                      exclude=recipe)
+            replacement = best["recipe_hash"] if best else None
+        done = await catalog.retire(conn, recipe, reason, replacement, pointer["seq"] if pointer else None)
+        if done["status"] == "retired":
+            line = f"store {store.name}: product {recipe[:12]} retired ({reason})"
+            if done["pointer"] is not None:
+                now = done["pointer"]["recipe_hash"]
+                line += (f"; ({', '.join(group)}) now points at {now[:12]}" if now else
+                         f"; ({', '.join(group)}) now points at no product")
+            return line
+    raise SystemExit(f"store {store.name}: the pointer of ({', '.join(group)}) moved under each of "
+                     f"{RETIRE_ATTEMPTS} attempts; run retire again")
+
+
+def _delete_retired(store, recipe: str, objects: list[dict], rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Delete, with the admin key, every version of retired product ``recipe`` its bucket still holds:
+    each version its object rows record, and each version no row records whose ``recipe-hash`` metadata
+    names it (an abandoned production's). ``(deleted, absent)``: the versions deleted, and the recorded
+    ones already gone (a deletion cut short earlier)."""
+    from auto_research.store import reconcile
+
+    s3 = store.admin_client("s3")
+    buckets = sorted({o["bucket"] for o in objects})
+    listed = reconcile._list_versions(s3, buckets) if buckets else {}
+    recorded = {(r["bucket"], r["key"], r["version_id"]) for r in rows}
+    mine = [(o["bucket"], o["key"], o["version_id"]) for o in objects]
+    for where in sorted(set(listed) - recorded):
+        meta = reconcile._head(s3, *where).get("Metadata") or {}
+        if meta.get(reconcile.META_RECIPE_HASH) == recipe:
+            mine.append(where)
+    deleted, absent = [], []
+    for bucket, key, version in mine:
+        if (bucket, key, version) not in listed:
+            absent.append({"bucket": bucket, "key": key, "version_id": version})
+            continue
+        s3.delete_object(Bucket=bucket, Key=key, VersionId=version)
+        deleted.append({"bucket": bucket, "key": key, "version_id": version})
+    return deleted, absent
+
+
 def _start(store, create_buckets: bool) -> str:
     """Start ``store``'s servers (local; idempotent), create its missing buckets with versioning on when
     asked, and name what keeps it from serving a run."""
@@ -402,20 +500,20 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="python -m auto_research.store", description=__doc__.split("\n\n")[0])
     parser.add_argument("action", choices=("status", "start", "stop", "revoke", "human-password", "clear-flag",
-                                           "move-current", "ingest", "produce", "ci-sweep"))
+                                           "move-current", "retire", "ingest", "produce", "ci-sweep"))
     parser.add_argument("--store", help="one store by name (default: every declared store)")
     parser.add_argument("--run", help="revoke: the run whose keys to revoke")
     parser.add_argument("--force", action="store_true",
                         help="stop: also a store whose catalog holds live keys; revoke: also a run still running")
-    parser.add_argument("--recipe", help="clear-flag, move-current: the product's recipe hash")
+    parser.add_argument("--recipe", help="clear-flag, move-current, retire: the product's recipe hash")
     parser.add_argument("--flag", choices=("failed", "synthetic", "undeclared_write", "unverified"),
                         help="clear-flag: the flag to clear")
     parser.add_argument("--bucket", help="move-current: the pointer's bucket")
     parser.add_argument("--kind", help="move-current: the pointer's kind")
     parser.add_argument("--subject", help="move-current: the pointer's subject")
-    parser.add_argument("--reason", help="clear-flag, move-current: why (kept in the catalog)")
-    parser.add_argument("--password-file", help="human-password, clear-flag, move-current, ingest: a file whose first "
-                                                "line is the human's catalog password (default: a prompt)")
+    parser.add_argument("--reason", help="clear-flag, move-current, retire: why (kept in the catalog)")
+    parser.add_argument("--password-file", help="human-password, clear-flag, move-current, retire, ingest: a file "
+                                                "whose first line is the human's catalog password (default: a prompt)")
     parser.add_argument("--create-buckets", action="store_true",
                         help="start: create each declared bucket the store lacks, with versioning on")
     parser.add_argument("--mapping", help="ingest: the YAML file naming each product's bucket, kind, subject, "
@@ -446,6 +544,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "move-current" and not (args.recipe and args.bucket and args.kind and args.subject and reason
                                               and args.store):
         parser.error("move-current needs --store, --bucket, --kind, --subject, --recipe and --reason")
+    if args.action == "retire" and not (args.recipe and reason and args.store):
+        parser.error("retire needs --store, --recipe and --reason")
     if args.action == "human-password" and not args.store:
         parser.error("human-password needs --store")
     if args.action == "ci-sweep":  # the CI pipeline's throwaway stores: no declared store involved
@@ -471,6 +571,8 @@ def main(argv: list[str] | None = None) -> int:
             print(_set_human_password(store, args.password_file))
         elif args.action == "clear-flag":
             print(_clear_flag(store, args.recipe, args.flag, args.reason, args.password_file))
+        elif args.action == "retire":
+            print(_retire(store, args.recipe, reason, args.password_file))
         elif args.action == "move-current":
             print(_move_current(store, args.bucket, args.kind, args.subject, args.recipe, args.reason,
                                 args.password_file))

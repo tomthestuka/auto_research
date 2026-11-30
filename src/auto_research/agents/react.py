@@ -2218,6 +2218,8 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
     client retries as configured), off the event loop. A unit holding no store keys checks nothing here
     (the CI pipeline checks every record before a test runs); a store that does not answer is
     :class:`StoreUnreachable`."""
+    from auto_research.store.records import RetiredText
+
     records = [(name, k, record) for name in ("validation_data", "start_from")
                for k, record in enumerate(getattr(brief.value, name, None) or [], 1)
                if getattr(record, "store", None) is not None]
@@ -2234,7 +2236,9 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
                 raise
             raise StoreUnreachable(f"the store did not answer the check of {record.store} {record.bucket}/"
                                    f"{record.key} ({type(exc).__name__}: {exc})") from exc
-        if missing is not None:
+        if isinstance(missing, RetiredText):  # the human retired its product: the store's own words
+            problems.append(f"# {missing.removeprefix('argument ')}.")
+        elif missing is not None:
             problems.append(
                 f"# {name} line {k}: store {record.store!r} holds no version {record.version_id!r} "
                 f"of {record.bucket}/{record.key}; name a record as the catalog query lists it.")
