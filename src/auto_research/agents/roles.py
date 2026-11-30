@@ -2678,6 +2678,8 @@ def _team_for_role(role: PromptRole) -> str:
         return "reviewer"
     if role == "librarian_io":
         return "librarian"
+    if role == "overseer":
+        return "overseer"
     return "analyst"
 
 

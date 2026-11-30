@@ -265,6 +265,7 @@ def _default_launcher(
     human_channel: str | None,
     max_iterations: int | None,
     resume: bool = False,
+    overseer: bool = False,
 ) -> int:
     """Spawn ``python -m auto_research`` detached and orphaned (``_spawn_orphaned``, so
     neither a killed kernel nor a logout's tree-walking cleanup reaches it), record
@@ -288,6 +289,8 @@ def _default_launcher(
             argv += ["--report-format", fmt]
         if max_iterations is not None:
             argv += ["--max-iterations", str(max_iterations)]
+        if overseer:  # a resume runs as its launch recorded
+            argv += ["--overseer"]
     backend_log = _record(run_directory, _BACKEND_LOG)
     pid = _spawn_orphaned(argv, backend_log)
     _record(run_directory, _PID_FILE).write_text(
@@ -332,6 +335,7 @@ async def run_research_nohup(
     run_id: str = "auto",
     overwrite: bool = False,
     resume: bool = False,
+    overseer: bool = False,
     poll_s: float = _DEFAULT_POLL_S,
     stream: Any = _STREAM_DEFAULT,
     _launcher: Callable[..., int] = _default_launcher,
@@ -344,6 +348,9 @@ async def run_research_nohup(
     if that run is still alive** (stop it first). ``human_channel='cli'`` is rejected (a
     detached child has no stdin). Returns a reconstructed `ResearchRun`; raises `RunDied`
     if the run's process died without writing a result.
+
+    ``overseer=True`` launches the run with the overseer (``--overseer``; ``units.overseer``); a
+    re-launch under ``--resume`` runs as its launch recorded.
 
     ``resume=True`` recovers a *backend that died* (host reboot / OOM / kill): instead of
     raising `RunDied`, it re-launches the backend under ``--resume`` so it continues its
@@ -424,7 +431,8 @@ async def run_research_nohup(
         _relaunch_resume()
     elif status == "absent":
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, max_iterations=max_iterations, resume=resume)
+                  human_channel=human_channel, max_iterations=max_iterations, resume=resume,
+                  **({"overseer": True} if overseer else {}))
 
     # Alive (a prior launch still running) or just launched → tail to a terminal state,
     # streaming new monitor events as they land. Follow faster than the status poll when

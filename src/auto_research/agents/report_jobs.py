@@ -4,8 +4,8 @@ report class's jobs are configuration, frozen at runtime; a unit definition name
 
 A class is a result report kind (``units.definitions.REPORTS``: ``reviewer_report``,
 ``literature_report``, ``worker_report``, ``lead_report``), a brief kind (``tool_request``,
-``what_to_probe``, ``follow_up``, and ``tool_brief`` for a chain link ``spec<n>``) or the co-lead's
-``verdict``. Every class is configured; a class lists only jobs of this registry, in pipeline order
+``what_to_probe``, ``follow_up``, and ``tool_brief`` for a chain link ``spec<n>``), the co-lead's
+``verdict`` or the overseer's ``overseer_verdict`` on a hand-out. Every class is configured; a class lists only jobs of this registry, in pipeline order
 (``guard.jobs.JOB_NAMES``). The write tools parse a document before any job runs (``parse`` at a
 write is the editor's own: blocks, lines, the report's model); the jobs here run on what parsed.
 """
@@ -26,18 +26,24 @@ TOOL_BRIEF_CLASS = "tool_brief"
 #: the report the asked unit files in a turn of its own. Each is listed under its own name in a refusal.
 JOB_CLASS = "job"
 ANSWER_CLASS = "answer"
+#: The overseer's verdict on a hand-out of work (a spawn or an ask; ``units.overseer``).
+OVERSEER_CLASS = "overseer_verdict"
 #: Every report class the runtime files, each configured.
 REPORT_CLASSES: tuple[str, ...] = (
     "reviewer_report", "literature_report", "worker_report", "lead_report",
     "tool_request", "what_to_probe", "follow_up", TOOL_BRIEF_CLASS, "verdict", JOB_CLASS, ANSWER_CLASS,
+    OVERSEER_CLASS,
 )
 
 
 def _jobs() -> dict[str, Job]:
     """The jobs by name, each bound to the check it runs (read where the check lives)."""
     from auto_research.agents import librarian_tools, react, reviewer_tools, roles
+    from auto_research.units import overseer
 
     return {
+        "overseer_written": Job("parse", "turn_end", overseer.overseer_written),
+        "overseer_rules": Job("route", "turn_end", overseer.overseer_rules),
         "report_written": Job("parse", "turn_end", react.report_written),
         "verdict_written": Job("parse", "turn_end", roles.verdict_written),
         "figures_in_catalog": Job("resolve", "write", react.figures_in_catalog),
@@ -85,6 +91,7 @@ FITS: Mapping[str, frozenset[str]] = {
     "depends_on_links": frozenset({TOOL_BRIEF_CLASS}), "depends_on_tools": frozenset({TOOL_BRIEF_CLASS}),
     "bound_name": frozenset({TOOL_BRIEF_CLASS}),
     "verdict_written": frozenset({"verdict"}), "verdict_rules": frozenset({"verdict"}),
+    "overseer_written": frozenset({OVERSEER_CLASS}), "overseer_rules": frozenset({OVERSEER_CLASS}),
 }
 
 
@@ -102,6 +109,8 @@ def required_jobs(class_name: str) -> frozenset[str]:
                           "answer_rules"})
     if class_name in BRIEF_CLASSES or class_name == JOB_CLASS:
         return frozenset({"report_written", "brief_handles"})
+    if class_name == OVERSEER_CLASS:
+        return frozenset({"overseer_written", "overseer_rules"})
     return frozenset({"verdict_written", "verdict_rules"})
 
 
@@ -259,7 +268,7 @@ def texts(problems: list[Problem]) -> list[str]:
 
 
 __all__ = [
-    "ANSWER_CLASS", "BRIEF_CLASSES", "FITS", "JOB_CLASS", "report_label", "RESULT_CLASSES", "ROLE_JOBS", "bind", "bound_classes", "release", "required_jobs",
+    "ANSWER_CLASS", "BRIEF_CLASSES", "FITS", "JOB_CLASS", "OVERSEER_CLASS", "report_label", "RESULT_CLASSES", "ROLE_JOBS", "bind", "bound_classes", "release", "required_jobs",
     "CONFIG_KEY", "REPORT_CLASSES", "ReportJobsError", "TOOL_BRIEF_CLASS", "brief_class",
     "check_report_jobs", "class_jobs", "preview_problems", "resolve_classes", "texts", "turn_problems",
     "turn_reports", "write_problems",

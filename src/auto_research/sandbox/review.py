@@ -142,15 +142,14 @@ def check_author_reviewer_decorrelation() -> None:
     validates they are present and well-formed (registry ``REQUIRED_ROLES``). Each seat's own member
     is checked with the launch's seats (``units.seats.seat_definitions``)."""
     from auto_research.models import resolve
-    from auto_research.units.definitions import DefinitionError, load_definitions, pipeline_grant_problem
+    from auto_research.units.definitions import load_definitions, pipeline_grant_problem, units_dir
 
     author_provider = resolve("coder").handles[0].config.provider
     select_decorrelated_member(resolve("analyst_colead"), author_provider)  # raises if none
-    try:
-        definitions = load_definitions()
-    except DefinitionError:
-        definitions = {}  # preflight ``unit_definitions`` refuses definitions that do not load, naming them
-    for definition in definitions.values():
+    if not any(units_dir().glob("*.yaml")):
+        return  # a configuration holding no definition grants no pipeline (preflight ``unit_definitions`` refuses it)
+    # Definitions that do not load are refused here, naming them (``DefinitionError``), never read as none.
+    for definition in load_definitions().values():
         if definition.author_toolkit and pipeline_grant_problem(definition) is None:
             select_pipeline_pair(holder_provider(definition), holder=definition.name)
 

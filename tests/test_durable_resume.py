@@ -91,6 +91,19 @@ def test_failed_result_plus_resume_recovers(rundir):
     assert calls[0].get("resume") is True
 
 
+def test_a_detached_launch_takes_the_overseer(rundir):
+    calls: list[dict] = []
+
+    def _fake_launch(request, run_id, run_directory, **kw):
+        calls.append(kw)
+        d._record(run_directory, "result.json").write_text(_done_result("overseen"))
+        return 111
+
+    rundir(resolve_run_id("q_overseen"))
+    asyncio.run(run_research_nohup("q_overseen", overseer=True, poll_s=0.01, _launcher=_fake_launch))
+    assert calls[0].get("overseer") is True
+
+
 def test_default_launcher_adds_resume_flag(rundir, monkeypatch):
     captured: dict = {}
 
@@ -109,4 +122,11 @@ def test_default_launcher_adds_resume_flag(rundir, monkeypatch):
 
     d._default_launcher("q", "rid_n", rundir("rid_n"), chatter=5, report_formats=None,
                         human_channel="none", max_iterations=None, resume=False)
-    assert "--resume" not in captured["argv"]
+    assert "--resume" not in captured["argv"] and "--overseer" not in captured["argv"]
+    # An overseen launch names it; its resume runs as the launch recorded and names it not.
+    d._default_launcher("q", "rid_o", rundir("rid_o"), chatter=5, report_formats=None,
+                        human_channel="none", max_iterations=None, resume=False, overseer=True)
+    assert "--overseer" in captured["argv"]
+    d._default_launcher("q", "rid_o", rundir("rid_o"), chatter=5, report_formats=None,
+                        human_channel="none", max_iterations=None, resume=True, overseer=True)
+    assert "--overseer" not in captured["argv"]

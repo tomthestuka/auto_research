@@ -90,7 +90,9 @@ def _scope(**over) -> RunScope:
 def test_every_shipped_definition_starts_and_spawns_each_of_the_four_up_to_the_count():
     # Ruling 2026-11-22: any unit may spawn any unit; every shipped definition grants all four.
     definitions = load_definitions()
-    assert {name: d.grant.spawn for name, d in definitions.items()} == {name: NAMES for name in NAMES}
+    # The overseer (opt-in, started by the launch, never spawned) holds no grant.
+    assert {name: d.grant.spawn if d.grant is not None else None for name, d in definitions.items()} == {
+        **{name: NAMES for name in NAMES}, "overseer": None}
     run = Run(max_agents=20, max_depth=5, scope=_scope())
     tops = [run.start(definitions[name], instance=name) for name in NAMES]
     # Each child holds the grant its parent sets (CLAUDE.md §9.7 Grants): here every definition to spawn, no toolkit.

@@ -1,0 +1,18 @@
+# The overseer: opt-in per run; reviews how each spawn and ask cuts the work before it goes (units/overseer.py).
+name: overseer
+source: overseer                 # its receipt source; it mints only its review tasks, as input:hN
+model: overseer                  # models.yaml role
+prompt: overseer.md              # prompts/; read alone (no conventions.md)
+report: overseer_verdict
+tool_sets: []                    # its view arrives in each review's task
+execution: false
+toolkits: []
+grant: null                      # it spawns, asks and authors nothing
+caps:
+  react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there
+reach:
+  read: []
+  write: []
+  stores: {}
+  network: true                  # no process of its own reaches anything
+  environments: []
