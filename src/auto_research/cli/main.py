@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--overseer",
         action="store_true",
         help=(
-            "Launch the run with the overseer: a unit that reviews how each spawn and ask cuts the work "
+            "Launch the run with the overseer: a unit that reviews how each spawn cuts the work "
             "before it goes. Off by default; a --resume runs as its launch recorded."
         ),
     )

@@ -1315,7 +1315,7 @@ async def run_research(
     model call. A resume reads the files its launch wrote and takes no ``seats``.
 
     ``overseer=True`` launches the run with the overseer (``units.overseer``; off by default): a seat of
-    its own (``seats`` may edit it as ``overseer``) that reviews every ``spawn`` and ``ask`` before it
+    its own (``seats`` may edit its model and caps as ``overseer``) that reviews every ``spawn`` before it
     goes. Off, the run has no such seat, gate or cost. A resume runs as its launch recorded
     (``run.start`` ``overseer``); asking for it on a run launched without it is refused.
 

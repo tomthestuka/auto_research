@@ -476,3 +476,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   (`claude-opus-5`, a required role); `orchestration.yaml` and `.example` `report_jobs.overseer_verdict:
   [overseer_written, overseer_rules]`. A run launched before the class is refused at resume (its
   recorded `report_jobs` lack it; main's D2).
+- 2026-11-30 — The overseer reviews `spawn` only (user ruling): the comments of `units/overseer.yaml`,
+  `models.yaml` and `report_jobs.overseer_verdict` say so.

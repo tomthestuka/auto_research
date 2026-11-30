@@ -1728,11 +1728,11 @@ VERDICT_BLOCKS: tuple[Block, ...] = (
 #: The verdict's fields, its report surface's ``prose_fields``.
 VERDICT_FIELDS: tuple[str, ...] = tuple(b.field for b in VERDICT_BLOCKS)
 
-#: The overseer's verdict on a hand-out (``OverseerVerdict``) as a document: filed in its own loop and
+#: The overseer's verdict on a spawn (``OverseerVerdict``) as a document: filed in its own loop and
 #: submitted with ``turn_end``, like every report.
 OVERSEER_BLOCKS: tuple[Block, ...] = (
     Block("approved", "approved", "bool",
-          "true to let the hand-out go as written; false to return it to the unit that handed it out"),
+          "true to let the spawn go as written; false to return it to the unit that asked for it"),
     Block("reasons", "reasons", "text",
           "with false, what to change in the brief or the grant, specific enough to act on; with true, "
           "what makes the cut sound, in a sentence or two"),

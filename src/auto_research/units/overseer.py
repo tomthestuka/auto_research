@@ -1,18 +1,18 @@
-"""The overseer: an opt-in unit that reviews each hand-out of work before it goes (user rulings
-2026-11-30).
+"""The overseer: an opt-in unit that reviews each spawn before it goes (user rulings 2026-11-30).
 
 When a run is launched with it (``run_research(overseer=True)``), every ``spawn(definition, brief,
-grant)`` and every ``ask(to, brief)`` (never a ``regrant``) is routed to it once the run's own rules let
-the hand-out go (``units.spawn.Spawner``: the grant, the caps, the job brief's jobs): the call waits for
-its verdict, goes on an approval, and on a rejection returns its reasons to the caller as the tool's
-answer, so the caller may revise and hand it out again (no cap). It judges how the work is cut, never
+grant)`` is routed to it once the run's own rules let the spawn go (``units.spawn.Spawner``: the grant,
+the caps): the call waits for its verdict, goes on an approval, and on a rejection returns its reasons
+to the caller as the tool's answer, so the caller may revise and spawn again (no cap). An ``ask`` is
+never reviewed (user ruling 2026-11-30: an ask is like a message, anywhere to anywhere, the honest path
+to a citable value), nor is a ``regrant``. It judges how the work is cut, never
 what the agents do; it shares no context with the units it reviews (its model role is its own, ruling
 C5: "the key is context isolation, not provider").
 
 :class:`OverseerAgent` is a unit of its own definition (``config/units/overseer.yaml``): one seat per
 run, started with the run (never spawnable: no grant may name it, ``units.definitions
 .RUN_ONLY_DEFINITIONS``), off the quick channel (no unit messages or asks it), counted in no cap. Each
-review is one keyed turn (:meth:`OverseerAgent.review`) whose task is the hand-out and a live view of
+review is one keyed turn (:meth:`OverseerAgent.review`) whose task is the spawn and a live view of
 the team (:func:`team_view`, from the run's instance table and ledger), minted as its input receipt;
 the turn files an ``OverseerVerdict`` through ``turn_end`` (report class ``overseer_verdict``, judged by
 :func:`overseer_written` and :func:`overseer_rules`). Its own conversation carries across reviews (the
@@ -21,17 +21,17 @@ seat's history seed: our compaction bounds it).
 :class:`Overseer` is the gate the spawn registry holds: it renders the review's task, records
 ``overseer.request`` (the key and the task's receipt) and ``overseer.review`` (the verdict, its reasons
 and the review turn's cost), and answers the caller. A review that ends without a verdict (its turn
-fails, its model errs) is that hand-out's honest failure, answered to the caller, never an approval; an
+fails, its model errs) is that spawn's honest failure, answered to the caller, never an approval; an
 account-wide failure, a turn the runtime cannot continue, or :data:`FAILURE_LIMIT` reviews failed in a
-row (the gate on every hand-out failing hits every agent; main's ruling C3) is a run incident
+row (the gate on every spawn failing hits every agent; main's ruling C3) is a run incident
 (``RunControl.fail``).
 
 Resume: a stopped keyed turn holds its seat busy until its key is re-issued, so :meth:`Overseer.resume`
 re-issues every review whose request is on the ledger without its verdict (the overseer's own record
 answers a turn that ended; one the run stopped in goes on). Its verdict is recorded (``resumed``), but
-the hand-out is not performed: the caller's interrupted call was answered from the ledger ("no child was
-created" / no job sent), and it hands the work out again if it still wants it, under a new review. A
-hand-out whose verdict is recorded is never reviewed again.
+the spawn is not performed: the caller's interrupted call was answered from the ledger ("no child was
+created"), and it spawns again if it still wants the child, under a new review. A spawn whose
+verdict is recorded is never reviewed again.
 """
 
 from __future__ import annotations
@@ -54,16 +54,16 @@ from auto_research.units.unit import TurnTask, Unit, keyed_turn
 
 #: The definition and its instance in a run (its report class: ``OVERSEER_CLASS``).
 OVERSEER = "overseer"
-#: Its ledger lines (team ``run``, actor ``overseer``): ``overseer.request {key, kind, from, call,
-#: target, grant?, task_receipt}`` before a review's turn; ``overseer.review {key, kind, from, call,
-#: target, verdict (approved | rejected | failed), reasons, cost_usd, compaction_cost_usd[, error][,
+#: Its ledger lines (team ``run``, actor ``overseer``): ``overseer.request {key, from, call,
+#: definition, grant, task_receipt}`` before a review's turn; ``overseer.review {key, from, call,
+#: definition, grant, verdict (approved | rejected | failed), reasons, cost_usd, compaction_cost_usd[, error][,
 #: resumed]}`` after it.
 REQUEST = "overseer.request"
 REVIEW = "overseer.review"
 #: A review turn's action (its lines ``overseer.hand_out.*``, apart from the gate's ``overseer.review``).
 ACTION = "hand_out"
 #: What a review's task ends with.
-YOUR_TURN = ("Review this hand-out against the team as it stands. Write your verdict with write_report "
+YOUR_TURN = ("Review this spawn against the team as it stands. Write your verdict with write_report "
              "(approved, reasons), then call turn_end.")
 #: Reviews failed in a row that end the run as a run incident (main's ruling C3, 2026-11-30).
 FAILURE_LIMIT = 3
@@ -110,7 +110,7 @@ def overseer_rules(turn: Any, verdict: Any) -> list[str]:
     """Job ``route`` of the overseer's verdict: it approves or rejects, and states its reasons."""
     problems = []
     if verdict.approved is None:
-        problems.append("# approved is empty: write true to let the hand-out go, or false to return it.")
+        problems.append("# approved is empty: write true to let the spawn go, or false to return it.")
     if not str(verdict.reasons or "").strip():
         problems.append("# reasons is empty: with false, write what to change in the brief or the grant; "
                         "with true, what makes the cut sound.")
@@ -142,7 +142,7 @@ class OverseerAgent(Unit):
     @keyed_turn
     @_one_turn_at_a_time
     async def review(self, task: str) -> OverseerVerdict:
-        """One review: ``task`` (the hand-out and the team as it stands, :func:`review_task`) minted as
+        """One review: ``task`` (the spawn and the team as it stands, :func:`review_task`) minted as
         the turn's input receipt; the turn writes the verdict and files it with ``turn_end``. Returns the
         filed verdict; raises when the turn ends without an accepted ``turn_end``."""
         from auto_research.sandbox.workspace import report_record_path
@@ -277,14 +277,12 @@ def team_view(spawner: Any, rows: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def review_task(*, kind: str, caller: str, target: str, brief: str, grant: Any, view: str) -> str:
-    """A review's task: the hand-out (its kind, caller, target, brief and, for a spawn, the grant the new
-    unit would hold), then the team as it stands (:func:`team_view`)."""
-    head = [f"Hand-out: {kind}", f"From: {caller}"]
-    head.append(f"Definition to start: {target}" if kind == "spawn" else f"Unit asked: {target}")
-    if kind == "spawn":
-        head.append(f"Grant the new unit would hold: {_grant_line(grant)}")
-    # The hand-out's own brief whole: the overseer judges what goes out (review E3 A3).
+def review_task(*, caller: str, definition: str, brief: str, grant: Any, view: str) -> str:
+    """A review's task: the spawn (its caller, the definition to start, the grant the new unit would
+    hold, the brief), then the team as it stands (:func:`team_view`)."""
+    head = [f"Spawn by: {caller}", f"Definition to start: {definition}",
+            f"Grant the new unit would hold: {_grant_line(grant)}"]
+    # The spawn's own brief whole: the overseer judges what goes out (review E3 A3).
     head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief, cut=False).splitlines()))
     return "\n".join(head) + "\n\nThe team as it stands:\n" + view
 
@@ -300,23 +298,23 @@ class Review:
     reasons: str = ""
     failure: BaseException | None = None
 
-    def answer(self, tool: str) -> ToolOutcome:
-        """The tool's answer to a hand-out that does not go."""
+    def answer(self) -> ToolOutcome:
+        """The ``spawn`` call's answer when the spawn does not go."""
         if self.failure is not None:
             from auto_research.harness.loop import safe_str
 
             return ToolOutcome(text=(
-                f"{tool} was not run: the overseer's review of it ended without a verdict "
-                f"({type(self.failure).__name__}: {safe_str(self.failure)[:300]}). Call {tool} again to "
+                "spawn was not run: the overseer's review of it ended without a verdict "
+                f"({type(self.failure).__name__}: {safe_str(self.failure)[:300]}). Call spawn again to "
                 "submit it for review again."), is_error=True)
-        what = "the brief or the grant" if tool == "spawn" else "the job brief"
         return ToolOutcome(text=(
-            f"{tool} was not approved by the overseer, which reviews how work is cut before it is handed "
-            f"out. Its reasons:\n{self.reasons.strip()}\nRevise {what} and call {tool} again."), is_error=True)
+            "spawn was not approved by the overseer, which reviews how work is cut before it is handed "
+            f"out. Its reasons:\n{self.reasons.strip()}\nRevise the brief or the grant and call spawn again."),
+            is_error=True)
 
 
 class Overseer:
-    """The run's gate on hand-outs (module docstring): ``unit`` the overseer's seat, ``spawner`` the
+    """The run's gate on spawns (module docstring): ``unit`` the overseer's seat, ``spawner`` the
     run's spawn registry (its instance table, children and jobs make the view). Built by the run's
     wiring, in the run's context (its cost meter), which every review turn runs in."""
 
@@ -334,8 +332,8 @@ class Overseer:
 
     # -- a review -----------------------------------------------------------------------------
 
-    def _key(self, kind: str, caller: str, call: str) -> str:
-        base = f"overseer/{kind}/{caller}/{call}"
+    def _key(self, caller: str, call: str) -> str:
+        base = f"overseer/{caller}/{call}"
         key, n = base, 1
         while key in self._keys or self.unit.turn_of_key(key) is not None:
             n += 1
@@ -343,26 +341,25 @@ class Overseer:
         self._keys.add(key)
         return key
 
-    async def review(self, kind: str, caller: str, call: str, *, target: str, brief: str,
-                     grant: Any = None) -> Review:
-        """Review one hand-out of ``kind`` (``spawn`` or ``ask``) by ``caller``'s call ``call`` of
-        ``target`` (the definition or the unit asked) on ``brief``: its verdict, or the review's
+    async def review(self, caller: str, call: str, *, definition: str, brief: str, grant: Any) -> Review:
+        """Review ``caller``'s spawn by its call ``call`` of ``definition`` on ``brief``, the new unit
+        holding ``grant``: its verdict, or the review's
         failure (never an approval). A run incident stops the run (``RunControl.fail``) and is answered
         as the review's failure. Waits for the reviews a resume re-issued first.
 
         One review at a time, the whole of it (review E3 A1, A4): the team view is built, the request
         recorded and the turn run under :attr:`_lock`, so a review queued behind another sees what the
-        earlier hand-out created and its cost window holds its own calls alone."""
+        earlier spawn created and its cost window holds its own calls alone."""
         for task in list(self._resumed):
             await asyncio.wait({task})
         async with self._lock:
-            key = self._key(kind, caller, call)
-            task = review_task(kind=kind, caller=caller, target=target, brief=brief, grant=grant,
+            key = self._key(caller, call)
+            task = review_task(caller=caller, definition=definition, brief=brief, grant=grant,
                                view=team_view(self.spawner, self._rows()))
             receipt = self.unit.mint_brief(task)
-            line = {"key": key, "kind": kind, "from": caller, "call": call, "target": target,
-                    **({"grant": grant.model_dump(mode="json")} if grant is not None else {})}
-            await self._record(REQUEST, f"{caller}'s {kind} of {target} sent to the overseer",
+            line = {"key": key, "from": caller, "call": call, "definition": definition,
+                    "grant": grant.model_dump(mode="json")}
+            await self._record(REQUEST, f"{caller}'s spawn of {definition} sent to the overseer",
                                {**line, "task_receipt": receipt})
             return await self._run(key, task, line)
 
@@ -383,7 +380,7 @@ class Overseer:
             turn.cancel()
             raise
         except Exception as exc:  # noqa: BLE001 — the hand-out's honest failure, answered to its caller
-            await self._record(REVIEW, f"the overseer's review of {line['from']}'s {line['kind']} failed",
+            await self._record(REVIEW, f"the overseer's review of {line['from']}'s spawn failed",
                                {**line, "verdict": "failed", "reasons": "", **self._cost(key),
                                 "error": f"{type(exc).__name__}: {safe_str(exc)[:500]}",
                                 **({"resumed": True} if resumed else {})})
@@ -404,7 +401,7 @@ class Overseer:
             return Review(approved=False, failure=exc)
         self._failures = 0
         word = "approved" if verdict.approved else "rejected"
-        await self._record(REVIEW, f"the overseer {word} {line['from']}'s {line['kind']} of {line['target']}",
+        await self._record(REVIEW, f"the overseer {word} {line['from']}'s spawn of {line['definition']}",
                            {**line, "verdict": word, "reasons": verdict.reasons, **self._cost(key),
                             **({"resumed": True} if resumed else {})})
         return Review(approved=bool(verdict.approved), reasons=verdict.reasons)
@@ -432,7 +429,7 @@ class Overseer:
         (``resumed``); the hand-out not performed."""
         control = getattr(self.spawner.context, "run_control", None)
         for key, data in list(self._pending.items()):
-            line = {k: data[k] for k in ("key", "kind", "from", "call", "target", "grant") if k in data}
+            line = {k: data[k] for k in ("key", "from", "call", "definition", "grant") if k in data}
             task = asyncio.get_running_loop().create_task(self._reissue(key, data, line),
                                                           context=self._context.copy())
             self._resumed.append(task)
