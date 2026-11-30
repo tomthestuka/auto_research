@@ -675,6 +675,7 @@ field exists only where two roles differ, plus identity.**
 | Field | Meaning | Where roles differ |
 |---|---|---|
 | `name` | = file stem (the only check); by convention also the model role, prompt file and channel address | the librarian's is `librarian_io` (ruling 2026-11-19) |
+| `summary` | one plain line on what the unit is for (user 2026-11-30), read by the `spawn` tool's description, `list_peers`, the overseer's team view, `/help` and the agent map | every role |
 | `source` | receipt handle prefix; optional, default the instance name (ruling 2026-11-19, replacing "name = receipt source") | reviewer `rev`, librarian_io `lib`; workers `analyst_worker_<n>`, lead `analyst_lead` |
 | `model` | `models.yaml` role; **load-bearing** (C3): the unit runs on its members | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
@@ -1660,3 +1661,7 @@ one clause per ruling; detail in git history.
   decorrelation, no cap on resubmissions, `ask` gated and `regrant` not; main's calls: caps checked before the review,
   3 failed reviews a run incident, seat edits only to model and caps, a definitions-load failure in the decorrelation
   check made loud).
+- 2026-11-30 — Definition summaries built (`summary` on every template; `react._PEER_ROLES` retired); prompts describe only
+  the channel tools a unit holds (the out-of-turns notice without the spawn option for a unit without `spawn`); the
+  topology experiment's harness (`scripts/experiment_topology.py`). Rulings (user): parents name their children at
+  spawn and the name is the receipt source (6a, replacing `<definition>_<k>`); the analyst merge first in 6a.
