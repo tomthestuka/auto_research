@@ -29,8 +29,11 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 #: The schema version this code reads and writes; :func:`check_schema` refuses any other.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+#: Version 1, then each later version's upgrade in order (``catalog_<n>.sql``): a fresh install runs
+#: them all, an older catalog the upgrades past its version, in one transaction.
 SCHEMA_SQL = Path(__file__).with_name("catalog.sql")
+UPGRADES = {2: Path(__file__).with_name("catalog_2.sql")}
 #: The classes a login role may join. ``owner`` is the human's and is never issued.
 ROLE_CLASSES = ("reader", "producer", "reconciler")
 CATALOG_ROLES = ("owner", *ROLE_CLASSES)
@@ -48,23 +51,34 @@ class CatalogError(RuntimeError):
     """The catalog is missing, at another schema version, or a role request was refused."""
 
 
-async def apply_schema(dsn: str) -> None:
-    """Install the catalog in ``dsn``'s database, or confirm it is already at :data:`SCHEMA_VERSION`.
+async def apply_schema(dsn: str, *, install: bool = True) -> None:
+    """Install the catalog in ``dsn``'s database, upgrade an older one, or confirm it is already at
+    :data:`SCHEMA_VERSION`.
 
     ``dsn`` connects as a superuser (the cluster's bootstrap role): it creates the four roles if
     missing and the schema owned by ``owner``, in one transaction, then runs :func:`check_schema`'s
     role checks, so roles found in the cluster that can log in, or logins holding a class without a
     credential, refuse the install. One catalog per cluster: the roles are cluster-wide. A catalog at
-    another version is refused; no older version exists to upgrade from.
+    an older version gets each upgrade past it (:data:`UPGRADES`) in one transaction; a newer one is
+    refused. ``install=False`` (a store that already serves) upgrades only: a database without the
+    catalog is left as it is, for :func:`check_schema` to report.
     """
     async with await psycopg.AsyncConnection.connect(dsn) as conn:
         async with conn.transaction():
+            # two starts at once (concurrent launches) install or upgrade one after the other
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('auto_research.catalog.apply_schema'))")
             found = await _installed_version(conn)
-            if found is not None and found != SCHEMA_VERSION:
+            if found is None and not install:
+                return
+            if found is not None and found > SCHEMA_VERSION:
                 raise CatalogError(f"catalog schema is version {found}; this code installs version "
                                    f"{SCHEMA_VERSION} and holds no upgrade from {found}")
             if found is None:
                 await conn.execute(SCHEMA_SQL.read_text())
+            for version, path in sorted(UPGRADES.items()):
+                if found is None or found < version:
+                    await conn.execute(path.read_text())
+            if found != SCHEMA_VERSION:
                 await conn.execute("INSERT INTO catalog.schema_version (version) VALUES (%s)", (SCHEMA_VERSION,))
             cur = await conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (HUMAN_ROLE,))
             if await cur.fetchone() is None:  # no password: it logs in once the human sets one
@@ -87,7 +101,10 @@ async def check_schema(dsn: str) -> None:
             raise CatalogError("no catalog schema in this database; install it with "
                                "auto_research.store.catalog.apply_schema")
         if found != SCHEMA_VERSION:
-            raise CatalogError(f"catalog schema is version {found}; this code reads version {SCHEMA_VERSION}")
+            upgrade = (" start the store (python -m auto_research.store start --store <name>) to upgrade it"
+                       if found < SCHEMA_VERSION else "")
+            raise CatalogError(f"catalog schema is version {found}; this code reads version {SCHEMA_VERSION};"
+                               + upgrade)
         if problems := await _role_problems(conn):
             raise CatalogError("catalog roles: " + "; ".join(problems))
 
@@ -285,6 +302,33 @@ async def clear_flag(conn: psycopg.AsyncConnection, recipe_hash: str, flag: str,
     """``catalog.clear_flag``: the human clears a live flag, with the reason (the owner's only);
     ``{"flag", "receipts"}``: the receipts whose stamps the clear covers."""
     return await _call(conn, "SELECT catalog.clear_flag(%s, %s, %s)", (recipe_hash, flag, reason))
+
+
+async def retire(conn: psycopg.AsyncConnection, recipe_hash: str, reason: str, replacement: str | None,
+                 expected_seq: int | None) -> dict[str, Any]:
+    """``catalog.retire``: the human retires a product (its own login only); when it is current, its
+    pointer moves to ``replacement`` (compared-and-swapped on ``expected_seq``). ``{"status": "retired" |
+    "mismatch", ...}``."""
+    return await _call(conn, "SELECT catalog.retire(%s, %s, %s, %s)", (recipe_hash, reason, replacement, expected_seq))
+
+
+async def retire_done(conn: psycopg.AsyncConnection, recipe_hash: str, deleted: list[dict[str, Any]],
+                      absent: list[dict[str, Any]]) -> dict[str, Any]:
+    """``catalog.retire_done``: records that a retired product's versions are deleted (``deleted``) or
+    were already gone (``absent``)."""
+    return await _call(conn, "SELECT catalog.retire_done(%s, %s, %s)", (recipe_hash, Jsonb(deleted), Jsonb(absent)))
+
+
+async def retirement(conn: psycopg.AsyncConnection, recipe_hash: str) -> dict[str, Any] | None:
+    """How product ``recipe_hash`` was retired: ``{at, by, reason, objects, deleted_at}`` (``deleted_at``
+    None until its bytes' deletion is recorded), or None when it is not retired."""
+    rows = await _rows(conn, """
+        SELECT r.at, r.actor AS by, r.detail->>'reason' AS reason, r.detail->'objects' AS objects,
+               (SELECT d.at FROM catalog.event d WHERE d.action = 'retire.deleted' AND d.recipe_hash = r.recipe_hash
+                 ORDER BY d.id LIMIT 1) AS deleted_at
+        FROM catalog.event r JOIN catalog.product p ON p.recipe_hash = r.recipe_hash AND p.state = 'retired'
+        WHERE r.action = 'retire' AND r.recipe_hash = %s ORDER BY r.id DESC LIMIT 1""", (recipe_hash,))
+    return rows[0] if rows else None
 
 
 async def _call(conn: psycopg.AsyncConnection, query: str, params: tuple) -> dict[str, Any]:

@@ -95,6 +95,9 @@ READ_SCHEMA = {"properties": {"obs": {"kind": "record"}, "s": {"kind": "setting"
 CURRENT = {("db", "ixpe", "01/evt.fits"): "v2", ("db", "ixpe", "02/evt.fits"): "v5"}
 
 
+#: What the store says of an object whose product the human retired.
+RETIRED_TEXT = "db ixpe/retired version v3 was retired by the human on 2026-11-30: superseded"
+
 #: Every (store, bucket, key) the fake store was asked to pin.
 ASKED: list[tuple[str, str]] = []
 
@@ -107,6 +110,10 @@ def _current(store, bucket, key):
         raise RuntimeError("the store's catalog is down")
     if key == "seam bug":
         raise KeyError("a lookup inside the seam")  # a seam bug, never read as an absent object
+    if key == "retired":  # the store's own words for a product the human retired (store.records.retired)
+        from auto_research.provenance.inputs import RetiredRecord
+
+        raise RetiredRecord(RETIRED_TEXT)
     if (store, bucket, key) not in CURRENT:
         raise NoSuchRecord(key)
     return CURRENT[(store, bucket, key)]
@@ -413,6 +420,8 @@ RECORDS = [
               {"store": "db", "bucket": "ixpe", "key": "02/evt.fits", "version_id": "v5"}]}),
     ("record: a key the store does not hold", {"obs": {"store": "db", "bucket": "ixpe", "key": "09/evt.fits"}},
      "store 'db' holds no object at key '09/evt.fits' in bucket 'ixpe'"),
+    ("record: an object the human retired", {"obs": {"store": "db", "bucket": "ixpe", "key": "retired"}},
+     f"argument obs: {RETIRED_TEXT}"),
     ("record: a store that fails", {"obs": {"store": "db", "bucket": "ixpe", "key": "fault"}}, "state the store fault in your report"),
     ("record: a fault inside the store seam", {"obs": {"store": "db", "bucket": "ixpe", "key": "seam bug"}},
      "could not name the current version of 'seam bug' in bucket 'ixpe' (KeyError)"),

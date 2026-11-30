@@ -362,7 +362,7 @@ async def _check_products(conn, s3, store: Store, listed: dict, listed_at: datet
                     await _flag(conn, report, "missing", recipe_hash, _where(_key(r), reason="not in the store"))
             continue
         if state not in ("committed", "verified"):
-            continue
+            continue  # claimed: not stored yet; retired: its bytes are deleted on purpose
         problems, unread = [], False
         for r in objs:
             if r["bucket"] not in store.buckets:
@@ -475,13 +475,14 @@ async def _promote_one(conn, group: tuple[str, str, str], qualifier: "_Qualifier
 
 
 async def _newest_qualifying(conn, group: tuple[str, str, str], qualifier: "_Qualifier",
-                             pointer: dict | None) -> dict | None:
+                             pointer: dict | None, exclude: str | None = None) -> dict | None:
     """The newest (claimed_at) verified product of ``(bucket, kind, subject)`` that qualifies
     (:class:`_Qualifier`) and is claimed after the current product (forward only: a newer current
     product stays, qualifying in this run or not). A pointer the human moved on purpose
     (``human_override``: ``move_current`` as the human's own login, ``catalog.HUMAN_ROLE``) holds until a
     product claimed after that move qualifies; a move by the admin role or any runtime login, and every
-    demotion, is the runtime's and holds nothing."""
+    demotion, is the runtime's and holds nothing. ``exclude``: a product never chosen (the one the
+    human is retiring, ``python -m auto_research.store retire``)."""
     since = None
     if pointer is not None and pointer["recipe_hash"] is not None:
         since = (await catalog.product(conn, pointer["recipe_hash"]))["claimed_at"]
@@ -491,8 +492,8 @@ async def _newest_qualifying(conn, group: tuple[str, str, str], qualifier: "_Qua
         await cur.execute(
             "SELECT recipe_hash, recipe, recipe ->> 'tool' AS tool, toolkit_commit, claimed_at FROM catalog.product "
             "WHERE bucket = %s AND kind = %s AND subject = %s AND state = 'verified' "
-            "AND (%s::timestamptz IS NULL OR claimed_at > %s::timestamptz) "
-            "ORDER BY claimed_at DESC, committed_at DESC, recipe_hash DESC", (*group, since, since))
+            "AND (%s::timestamptz IS NULL OR claimed_at > %s::timestamptz) AND recipe_hash IS DISTINCT FROM %s "
+            "ORDER BY claimed_at DESC, committed_at DESC, recipe_hash DESC", (*group, since, since, exclude))
         candidates = await cur.fetchall()
     for p in candidates:
         if await qualifier.qualifies(p):
@@ -701,6 +702,13 @@ async def _verdict(conn, report: Report, recipe_hash: str, outcome: str, reason:
 
 
 async def _flag(conn, report: Report, action: str, recipe_hash: str | None, detail: dict) -> None:
+    """Log a finding (``catalog.flag``) and add it to ``report``; none about a product the human
+    retired (its objects are deleted on purpose, present or gone)."""
+    if recipe_hash is not None:
+        cur = await conn.execute("SELECT state FROM catalog.product WHERE recipe_hash = %s", (recipe_hash,))
+        row = await cur.fetchone()
+        if row is not None and row[0] == "retired":
+            return
     async with conn.transaction():
         cur = await conn.execute("SELECT catalog.flag(%s, %s, %s)", (action, recipe_hash, Jsonb(detail)))
         logged = (await cur.fetchone())[0]

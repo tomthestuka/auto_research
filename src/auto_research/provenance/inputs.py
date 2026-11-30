@@ -110,6 +110,11 @@ CurrentVersion = Callable[[str, str, str], str]
 class NoSuchRecord(LookupError):
     """Raised by a :data:`CurrentVersion` when the store holds no object at the key."""
 
+
+class RetiredRecord(NoSuchRecord):
+    """Raised by a :data:`CurrentVersion` when the object at the key belongs to a product the human
+    retired; its text says when and why (the store's own words, passed on to the model)."""
+
 _RECORD_REPLACEMENT = (
     'declare it as kind record (a value {"store": "<name>", "bucket": "<bucket>", "key": "<key>"}; the '
     "runtime pins its version_id), and list the stores the tool writes products in under the tool's writes"
@@ -228,6 +233,8 @@ def record_pins(
             if "version_id" not in record:
                 try:
                     version = current(record["store"], record["bucket"], record["key"])
+                except RetiredRecord as exc:
+                    raise RecordPinError(f"argument {name}: {exc}") from None
                 except NoSuchRecord:
                     raise RecordPinError(
                         f"argument {name}: store {record['store']!r} holds no object at key "
@@ -556,7 +563,8 @@ def tool_values(
 __all__ = [
     "ALGORITHM_VERSION_KEY", "ARG_KINDS", "CurrentVersion", "DEFAULTED_KINDS", "ECHO", "NoSuchRecord",
     "OUTPUT_SHAPES", "OUTPUT_SHAPE_KEY", "REASON_KEY",
-    "RECORD_KEYS", "RETIRED_KINDS", "RETURNS_KEY", "RecordPinError", "RefError", "TEXT_OUTPUTS", "TEXT_ROLES",
+    "RECORD_KEYS", "RETIRED_KINDS", "RETURNS_KEY", "RecordPinError", "RetiredRecord", "RefError", "TEXT_OUTPUTS",
+    "TEXT_ROLES",
     "ToolValues", "VALUE_KEY", "VALUE_ROLES",
     "READS_KEY", "WRITES_KEY", "check_arguments", "declared_defaults", "declared_kinds", "declared_output_names",
     "declared_outputs", "declared_records", "flat_returns", "manifest_problems", "output_name", "record_pins",

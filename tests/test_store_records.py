@@ -357,8 +357,10 @@ def test_a_log_line_this_reader_cannot_read_leaves_the_call_unverified(world):
 
 def test_a_store_without_a_read_record_takes_the_pinned_records_as_reads(world):
     v0 = world.seed("k/s9/in.txt")
+    catalog = world.store  # the same catalog, reached as a remote store reaches its own (pins read it)
     remote = RemoteStore(name="db", kind="remote", endpoint=world.store.s3_endpoint, buckets=("data", "synth"),
-                         catalog_dsn="host=127.0.0.1 dbname=db user=ar_admin", admin_env=world.store.admin_env)
+                         catalog_dsn=f"host=127.0.0.1 port={catalog.ports.catalog} dbname={catalog.catalog.database} "
+                                     f"user={catalog.catalog.admin_user}", admin_env=world.store.admin_env)
     world.provider.store_records = StoreRecords(agent=UNIT, run=RUN, writable=writable_area(["db"], [remote]),
                                                 stores=[remote])
     world.provider.record_versions = world.provider.store_records.current_version

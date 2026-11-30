@@ -465,12 +465,14 @@ report renderer.
   (one record: `store`, `bucket` and `key` required, `version_id` optional, each non-blank text and
   no reference, no other key); `inputs.declared_records(schema) -> list[str]`;
   `inputs.CurrentVersion = Callable[[str, str, str], str]` (`(store, bucket, key) -> version_id`,
-  raising `inputs.NoSuchRecord` for an absent object, any other exception a store fault: the
+  raising `inputs.NoSuchRecord` for an absent object, its subclass `inputs.RetiredRecord` (its text the
+  store's: when and why the human retired the object's product) for a retired one, any other exception a store fault: the
   interface the store seam supplies, passed as `SandboxToolProvider(record_versions=)` and read by
   `guard.inputs.call_context`);
   `inputs.record_pins(arguments, schema, current) -> {argument: pinned value}` (each record argument
   holding a record without a `version_id`, the same record or list with every `version_id` set; raises `RecordPinError` — a
-  `LookupError`, its message the model's — when `current` is `None`, finds no object or fails);
+  `LookupError`, its message the model's — when `current` is `None`, finds no object or fails; a
+  `RetiredRecord` is passed on in the store's words, `argument <name>: <its text>`);
   `inputs.WRITES_KEY = "writes"`, `inputs.ALGORITHM_VERSION_KEY = "algorithm_version"`;
   `inputs.spec_problems(tool, spec) -> list[str]` (the whole manifest entry: `manifest_problems` of
   its `args_schema`, a `writes` that is not a non-empty list of distinct store names, an
@@ -677,3 +679,5 @@ Rulings in force:
 - 2026-11-28 — Value boxes row 12, main's call on review F4: a file a call read whose bytes a receipt
   of the run holds is followed like a `$ref` (`boxes._linked_file`): a chosen-only product passed on
   as a file stays a choice; only an untracked file makes a chain unknown.
+- 2026-11-30 — Store retire row: `inputs.RetiredRecord` (a `NoSuchRecord`); `record_pins` passes its text (the
+  store's: retired by the human on <date>: <reason>) to the model; every other refusal unchanged.
