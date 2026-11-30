@@ -422,6 +422,19 @@ def test_a_store_that_cannot_be_listed_before_the_call_refuses_it(world):
     assert receipt is None and world.sandbox.tool_calls == []
 
 
+def test_a_catalog_that_does_not_answer_before_the_call_refuses_it(world, monkeypatch):
+    """The call's window opens at the catalog's last event id: a catalog that does not answer then
+    refuses the call, as an unlisted store does (what the call makes could not be found afterwards)."""
+    from auto_research.store import records as records_module
+
+    real = records_module.StoreRecords._dsn
+    monkeypatch.setattr(records_module.StoreRecords, "_dsn",
+                        lambda self, store: real(self, store).replace(f"port={world.store.ports.catalog}", "port=1"))
+    out, receipt = world.call(SCRIBBLE, {"key": "k/s10b/x.txt"})
+    assert out.is_error and "This call was not run" in out.text and "catalog of store db did not answer" in out.text
+    assert receipt is None and world.sandbox.tool_calls == []
+
+
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------
 
 
@@ -509,6 +522,32 @@ def test_a_product_stored_but_never_committed_is_stamped_through_its_claim(world
     with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
         (recipe_hash, state), = conn.execute(
             "SELECT recipe_hash, state FROM catalog.product WHERE recipe->>'subject' = 's25'").fetchall()
+    assert state == "claimed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]
+
+
+def test_a_calls_claim_is_found_by_its_event_id_whatever_its_recorded_time(world, monkeypatch):
+    """The call's window in the catalog's event log is a range of event ids, never of clock times: a claim
+    recorded as made before the call (a backward clock step, user ruling 2026-11-30) still names its
+    product, so the flag of the call that stored it is stamped there."""
+    import psycopg
+
+    from auto_research.store import records as records_module
+
+    original = records_module.StoreRecords._stamp
+
+    def after_a_step_back(self, *args):
+        with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+            with conn.transaction():
+                conn.execute("SET LOCAL session_replication_role = replica")  # the event log is append-only
+                conn.execute("UPDATE catalog.event SET at = at - interval '1 hour'")
+        return original(self, *args)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_stamp", after_a_step_back)
+    _out, receipt = world.call(PRODUCE, {"subject": "s25b", "commit": False})
+    assert "failed" in receipt.flags
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        (recipe_hash, state), = conn.execute(
+            "SELECT recipe_hash, state FROM catalog.product WHERE recipe->>'subject' = 's25b'").fetchall()
     assert state == "claimed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]
 
 

@@ -857,6 +857,138 @@ def test_a_product_committed_during_the_pass_is_left_for_the_next_one(env, monke
     asyncio.run(go())
 
 
+# ---------------------------------------------------------------- recency by sequence, never by clock
+# (user ruling 2026-11-30: the host's wall clock steps backwards under load, seen 2.7 s on WSL2). The
+# catalog's clock cannot be moved, so each test writes the recorded time out of order, as a step would.
+
+
+async def _step_back(env: Env, *, product: str | None = None, objects_of: str | None = None,
+                     seconds: int = 3600) -> None:
+    """Record ``product``'s claim time, or ``objects_of``'s object rows' times, ``seconds`` earlier: what
+    a backward clock step leaves (object rows are append-only, so the admin bypasses the trigger)."""
+    async with await env.admin() as conn:
+        if product is not None:
+            await conn.execute("UPDATE catalog.product SET claimed_at = claimed_at - make_interval(secs => %s) "
+                               "WHERE recipe_hash = %s", (seconds, product))
+        if objects_of is not None:
+            async with conn.transaction():
+                await conn.execute("SET LOCAL session_replication_role = replica")
+                await conn.execute("UPDATE catalog.object SET created_at = created_at - make_interval(secs => %s) "
+                                   "WHERE recipe_hash = %s", (seconds, objects_of))
+
+
+def test_the_newest_product_is_the_latest_claim_whatever_its_recorded_claim_time(env):
+    """Promotion's "newest" and "forward only" follow the claim events' order: a product claimed later but
+    recorded as claimed earlier (a backward step) is still the newer one, and a pointer still moves to it."""
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            older, _ = await w.product(subject, b"older", n=0)
+            newer, _ = await w.product(subject, b"newer", n=1)
+        await _step_back(env, product=newer)
+        await reconcile.reconcile(env.store, run="t-seq-newest")
+        assert (await _current(env, subject))["recipe_hash"] == newer
+        async with Producer(env) as w:
+            newest, _ = await w.product(subject, b"newest", n=2)
+        await _step_back(env, product=newest, seconds=7200)  # recorded before the current product
+        await reconcile.reconcile(env.store, run="t-seq-newest")
+        assert (await _current(env, subject))["recipe_hash"] == newest
+    asyncio.run(go())
+
+
+def test_a_human_override_yields_to_a_product_claimed_after_it_whatever_its_recorded_claim_time(env):
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            old, _ = await w.product(subject, b"old", n=0)
+            new, _ = await w.product(subject, b"new", n=1)
+            await reconcile.reconcile(env.store, run="t-seq-override")
+            pointer = await _current(env, subject)
+            async with await _human(env) as human:
+                moved = await catalog.move_current(human, BUCKET, KIND, subject, old, pointer["seq"], "keep old")
+            assert moved["current"]["human_override"] is True
+            await reconcile.reconcile(env.store, run="t-seq-override")
+            assert (await _current(env, subject))["recipe_hash"] == old  # the override holds against `new`
+            later, _ = await w.product(subject, b"claimed after the move", n=2)
+        await _step_back(env, product=later)  # recorded as claimed before the human's move
+        await reconcile.reconcile(env.store, run="t-seq-override")
+        assert (await _current(env, subject))["recipe_hash"] == later
+    asyncio.run(go())
+
+
+def test_a_product_committed_during_the_pass_is_left_for_the_next_one_whatever_its_recorded_time(
+        env, monkeypatch):
+    """The pass's snapshot is an object id, not a time: a row committed after the listing began, recorded
+    as written before it (a backward step), gets no verdict this pass, never a "missing" failure."""
+    async def go():
+        subject = _subject()
+        real, committed = reconcile._rows, []
+
+        async def rows_then_commit(conn, name):
+            rows = await real(conn, name)
+            if not committed:  # after the listing, before the products are checked
+                async with Producer(env) as w:
+                    committed.append(await w.product(subject, b"late arrival, early clock"))
+                await _step_back(env, objects_of=committed[0][0])
+            return rows
+        monkeypatch.setattr(reconcile, "_rows", rows_then_commit)
+        report = await reconcile.reconcile(env.store, run="t-seq-race")
+        monkeypatch.undo()
+        h, _ = committed[0]
+        assert h not in report.failed and not _flags(report, h)
+        assert (await _state(env, h))["state"] == "committed"
+        assert h in (await reconcile.reconcile(env.store, run="t-seq-race")).verified
+    asyncio.run(go())
+
+
+def test_the_catalog_query_lists_the_latest_claim_first_whatever_its_recorded_claim_time(env):
+    from auto_research.store import query
+
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            first, _ = await w.product(subject, b"first", n=0)
+            second, _ = await w.product(subject, b"second", n=1)
+        await _step_back(env, product=second)
+        listed = await query.run(env.store.admin_dsn(), query.check({"subject": subject}), store="db")
+        assert [row["recipe_hash"] for row in listed["rows"]] == [second, first]
+    asyncio.run(go())
+
+
+def _toolkit_catalog_query() -> str:
+    """The configured toolkit's ``data_catalog`` query (``catalog_utils/lib/catalog_read.py`` ``_QUERY``),
+    read as data: the toolkit's CI store gives its tests no admin role to record a time out of order."""
+    import ast
+
+    from tests.test_toolkit_store import _toolkit_root
+
+    source = (_toolkit_root() / "catalog_utils" / "lib" / "catalog_read.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["_QUERY"]:
+            return ast.literal_eval(node.value)
+    raise AssertionError("catalog_read.py assigns no _QUERY literal")
+
+
+def test_the_toolkits_data_catalog_lists_what_was_claimed_after_current_whatever_its_recorded_time(env):
+    """The toolkit's listing follows the reconciler's recency (claim event ids): a product claimed after
+    the current one but recorded as claimed before it is listed, newest first."""
+    query = _toolkit_catalog_query()
+
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            current, _ = await w.product(subject, b"current", n=0)
+            await reconcile.reconcile(env.store, run="t-seq-toolkit")
+            assert (await _current(env, subject))["recipe_hash"] == current
+            later, _ = await w.product(subject, b"claimed later", n=1, tool=f"{fixture.TOOLKIT_NAME}.x_utils.gone")
+        await _step_back(env, product=later)  # recorded before the current product's claim
+        async with await env.admin() as conn:
+            cur = await conn.execute(query, {"bucket": BUCKET, "kind": KIND, "subject": subject})
+            listed = [row[4] for row in await cur.fetchall()]
+        assert listed == [later, current]
+    asyncio.run(go())
+
+
 def test_two_extra_versions_give_one_nondeterministic_verdict(env):
     async def go():
         async with Producer(env) as w:
