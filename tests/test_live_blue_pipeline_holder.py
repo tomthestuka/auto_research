@@ -286,8 +286,10 @@ def test_the_second_landing_is_carried_by_a_refresh_or_a_rebase_and_by_nothing_e
     assert not carried_onto_first(neither)
     assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "to": "7dac8d35"}},
                                    _RECORDED[2]])  # refreshed onto another commit
-    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "conflicts": ["a.py"]}},
-                                   _RECORDED[2]])  # left in conflict
+    assert carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "conflicts": ["a.py"]}},
+                               _RECORDED[2]])  # a conflicted refresh its coder resolved (main, 2026-11-30)
+    assert not carried_onto_first([_RECORDED[0], {**rebased, "data": {**refreshed["data"], "to": "7dac8d35"}},
+                                   _RECORDED[2]])  # rebased onto another commit
     assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "group": "other"}},
                                    _RECORDED[2]])  # another link's refresh
     assert not carried_onto_first([_RECORDED[0], _RECORDED[2], {**refreshed, "sequence": 1200}])  # after landing
@@ -343,10 +345,12 @@ def _first_message(seat: Any) -> str:
 
 def carried_onto_first(rows: list[dict[str, Any]]) -> bool:
     """Whether the second ``pipeline.land``'s change was carried onto the first's commit before it landed:
-    a ``pipeline.land.rebased`` of its group onto that commit (the queue rebased it at landing), or a ``coder.refreshed``
-    of its group whose ``to`` is the first landing's ``sha``, with no conflicts (its coder's worktree
+    a ``pipeline.land.rebased`` of its group onto that commit (the queue rebased it at landing), or a
+    ``coder.refreshed`` of its group whose ``to`` is the first landing's ``sha`` (its coder's worktree
     refreshed onto the new tip at its next turn, row K7, user ruling 2026-11-29), either before the
-    second landing."""
+    second landing. Conflicts are allowed on both (main's ruling 2026-11-30: a conflicted refresh the
+    coder resolves is the ruled path; the second landing's ``base`` being the first's ``sha`` carries
+    the proof)."""
     from auto_research.sandbox.merge_queue import LAND_EVENT
 
     seq = lambda r: r.get("sequence", 0)  # noqa: E731
@@ -359,10 +363,8 @@ def carried_onto_first(rows: list[dict[str, Any]]) -> bool:
         data = row.get("data") or {}
         if not first["sequence"] < seq(row) < second["sequence"] or data.get("group") != group:
             continue
-        if row.get("event") == "pipeline.land.rebased" and data.get("to") == first["data"]["sha"]:
-            return True
-        if (row.get("event") == "coder.refreshed" and data.get("to") == first["data"]["sha"]
-                and not data.get("conflicts")):
+        if (row.get("event") in ("pipeline.land.rebased", "coder.refreshed")
+                and data.get("to") == first["data"]["sha"]):
             return True
     return False
 
