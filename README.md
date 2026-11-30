@@ -143,6 +143,7 @@ python -m auto_research.store status                   # servers and live keys
 python -m auto_research.store stop | revoke --run ID   # stop servers / revoke one run's keys
 python -m auto_research.store human-password           # your own catalog login (ar_human)
 python -m auto_research.store clear-flag | move-current | ingest --mapping FILE | produce ...
+python -m auto_research.store retire --store NAME --recipe HASH --reason TEXT   # free a product's space; the catalog keeps why
 python -m auto_research.store ci-sweep                 # clean throwaway stores a killed gate left
 python -m auto_research.store.reconcile                # the launch's reconcile pass, by hand
 ```

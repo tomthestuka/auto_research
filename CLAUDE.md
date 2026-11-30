@@ -146,6 +146,43 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   parallel agents claim symbols on the coordination board (`tmp_coord_*.md`), edit only what they own, and keep the
   environments stream's settled decisions ([§9.6](#96-execution-sandbox-and-environments-per-unit)).
 
+**Coding subagents** (rulings 2026-11-09 → 11-30). The coordinating session (**main**) holds the plan, its build-status
+table and every ruling; a coding subagent builds one row of it. Main's brief names the row, its owned regions, exit
+criterion, scratch folder and the documents to read; this part holds what every brief would repeat.
+- **Worktree:** work in the git worktree you were started in and commit on its branch; main merges. The editable install
+  points at the main checkout, so run every test with `PYTHONPATH=<worktree>/src`.
+- **The board** (`tmp_coord_<topic>.md`, main checkout): claim your regions by symbol before editing, edit only what you
+  claim, release at the end. A board you cannot write is main's to update: send main the line.
+- **Toolkit:** edit `research_toolkit` only where your row names it, on its authoring branch; the toolkit never imports
+  `auto_research`.
+- **Secrets:** check that a secret file exists, never open it; name a variable, never print its value.
+- **Tests:** mutation-check every new test (break the code it guards, see it fail, restore). The tier commands are in
+  §10. One full suite or oracle runs at a time on this machine: take the board's "Suite running" line first, and run
+  targeted and quick tests at `-n 2` while several agents build. A failure in a region you do not own is reported, never
+  fixed; the known failures are in §13.
+- **Docs:** update your modules' `DOCS.md` (interfaces and a changelog line at the bottom). CLAUDE.md and README are
+  main's: send main the wording.
+- **Config files:** one terse line per comment; the reason goes in `DOCS.md`.
+- **Schemas:** one concept, one field (never a look-alike pair such as `first_link` + `additional_links`); a rule the
+  schema cannot express (at least one item) lives in our validator, never in a cardinality keyword; guidance lives in
+  `Field(description=...)`; a declared tool stays declared, gated by an `is_error`.
+- **Provider rules** come from each touched provider's documentation, cited beside the code, and are confirmed by a live
+  round trip; an error message names a symptom, never the rule.
+- **Inherited explanations** (a note, docstring, changelog, memory, a reviewer's claim) are hypotheses: re-derive one from
+  the code, config or ledger before repeating or acting on it.
+- **A property the system claims and lacks is a bug:** fix its root cause and verify end to end; keep the claim's wording.
+- **The review** (the clause above) is yours to spawn when your row is done: a fresh agent (opus or sonnet, never fable)
+  given your row, the review clause and the threat model, writing `tmp_review_<step>_<row>.md` in the main checkout.
+  - Threat model: honest LLM agents and coders under deadline pressure, not attackers; the bounding structure is the
+    jail, read-only `.git`, the decorrelated co-lead and the human merge; security is set aside.
+  - Fix every confirmed finding that can change a result (a wrong or lost record, a wrong verdict, lost human words, a
+    silent exit, a check or test that cannot fail, a hang), then re-run the tests.
+  - Record a hostile-actor or implausible-fault finding as a one-line residual with its justification.
+- **Main rules design:** send main each behavioural, design or tradeoff finding (one line and your recommendation) and
+  wait for the ruling. A design question the rulings leave open, or a permission denial: stop and report it.
+- **Reply** in at most 12 lines: what was built; test counts (quick, full, oracle) with each failure named; mutation
+  checks; review fixed, rejected with the reason, and awaiting a ruling; branch and commits; files changed.
+
 ## 4. `CLAUDE.md` and `DOCS.md` are build-time only
 
 No runtime model sees `CLAUDE.md` or a `DOCS.md`. Runtime agents are configured only from `prompts/` (one file per
@@ -324,7 +361,8 @@ Built 2026-09-24 (`schemas/artifacts.py`, `auto_research.provenance`; normalisat
 After Phase 3 step 5 and rows RC and VB; the module `DOCS.md` holds each interface. Phase 3 extracts this system; it does not rebuild it.
 
 **Foundation.** `schemas`; `models` over six vendors (key failover, transient retry, the sanitiser, volume limits quoted
-from vendor docs, provider tool search `defer_loading`, Anthropic context editing off); `observability` (LangSmith, cost
+from vendor docs, provider tool search `defer_loading`, Anthropic context editing off, `schema_limits`: Anthropic's
+documented strict-schema limits, checked over every structured output by the quick test `tests/test_schema_limits.py`); `observability` (LangSmith, cost
 on every ledger line); `storage` (SQLite); `config_paths` (`AUTO_RESEARCH_CONFIG_DIR`); `preflight` (every no-LLM check
 before any model call; `toolkit_returns` refuses a declared toolkit tool without `returns`, row VB); `provenance`
 (receipts, the citation grammar `citation.lark`, value boxes and the lineage walk `boxes.py`, §7).
@@ -420,8 +458,8 @@ Postgres; both outlive the run), revokes dead runs' keys and reconciles before p
 user and login for the run, with the role its definition's `reach.stores` names (workers `producer`, the lead `reader`). The catalog holds products by recipe hash, "current"
 per (bucket, kind, subject), flags and events, written by agents only through SECURITY DEFINER functions; the
 reconciler verifies by hash, adopts expired complete uploads, flags orphans and disk edits, and moves "current" to the
-newest verified, unflagged product of a declared toolkit's tool on its authoring branch. The human overrides as
-`ar_human`; the lead reads the catalog via `catalog_query` (navigation).
+newest verified, unflagged product of a declared toolkit's tool on its authoring branch. The human overrides as `ar_human` and retires a product to free its space (`retire`: state
+`retired`, its reason and the deleted objects recorded, never re-produced; catalog version 2); the lead reads the catalog via `catalog_query` (navigation).
 
 **HITL, report, entry.** `human_handler`; Telegram and CLI; `/stop` (cancellation, leaf-to-root cleanup, landing
 checklist), `/steer`, `/status`, the first two answered at once; resume from the ledger, from the shell only (above).
@@ -834,7 +872,8 @@ state under the data dir).
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
   children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
-  `LEDGER_FORMAT` is 3 since row RC0 (`run.start` records each report class's jobs; 2 since row BR): an older ledger,
+  `LEDGER_FORMAT` is 4 since 2026-11-30 (`author_chain` files one `links` list; 3 since row RC0, `run.start` recording
+  each report class's jobs; 2 since row BR): an older ledger,
   or a run whose recorded `report_jobs` this runtime cannot bind, is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
   once, nothing running a model before the start. First the refusals (each `ResumeRefused`, for which the CLI writes no
@@ -1326,6 +1365,12 @@ commands on Telegram/Slack only.
   into the next window; one store per CI run, and a nested read-only manifest call goes undetected; "current" moves only
   at launch; the remote kind has no key adapter and no read records.
 
+**Strict schemas** (2026-11-30): Anthropic's limits (20 strict tools, 24 optional and 16 union-typed parameters per
+request) are checked by the quick tier only (`tests/test_schema_limits.py`, every seat and the worst case of every strict
+tool together); `author_chain` uses 14 of the 16 union slots (`tmp_step567_K_design.md` §13); Anthropic's undocumented
+grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two orders of magnitude
+under) are unchecked; SDK runtimes send no strict flag over MCP.
+
 **Providers:** Gemini parts captured twice, `thought_signature` [I8] unverified, `epoch` object refused (Google seats no
 role that receives toolkit tools); OpenAI `phase` not replayed ("we don't change openai"); context editing
 Anthropic-only and off (B12); tool-search activation lives in the history (Anthropic hides deferred tools, BM25 expands
@@ -1510,3 +1555,9 @@ ruling; detail in git history.
   blocks no live test (parked); a human-only `retire` of a store product (catalog state `retired`, its reason, an
   append-only trail; a retired recipe is never re-produced); the reviewer may retire too, within the run's evidence and
   re-producible products, after LV6 and before step 7.
+- 2026-11-30 — Rulings (user): `author_chain` files one strict `links` list (the look-alike `first_link` +
+  `additional_links` pair retired: one concept, one field), `LEDGER_FORMAT` 4, no launch-time schema check, the quick
+  test `tests/test_schema_limits.py` collecting every structured output instead (LV6's first call refused by Anthropic's
+  16-union limit, $0); `structured_retry_cap` and the dead structured-output path removed; the human's `retire` built
+  (catalog v2) and the old 01002901 copy retired; recency by sequence, never the clock (WSL's clock stepped back under
+  load); every coding subagent follows §3 "Coding subagents" (memory and the step-6 brief merged into it).
