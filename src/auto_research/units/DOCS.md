@@ -393,8 +393,9 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   lead is offered authoring on every cycle while its seat holds the grant and the debate names the
   target's root (`authoring_possible`; any time, design §2.3, row K5); its turn names the target and
   the credits its pool has left (data lines); a committed tool is noted on the tasks of the workers on
-  the target only. A resume's branch heal reads the target from the
-  lead's seat file against the record (`graph.runtime._resumed_pipeline`).
+  the target only. A resume reads every seat file's grant against the record
+  (`graph.runtime._resumed_pipelines`) and refuses a checkout a seat authors into that holds an edit
+  nobody committed (row K8; `_pipeline_refusal`).
 
 ### The unit (`units/unit.py`, C2)
 
@@ -565,7 +566,8 @@ same-turn call, the coders follow the toolkit).
   The drive tools take an optional `coder` argument naming the group (`wait_for_reply` without it,
   while several are open, waits for the first coder with news: `execute_wait_coders`). The cut that
   drops closed links' transcripts waits until no group is open (it removes a contiguous tail), then
-  cuts from the earliest closed link's mark. Groups are not replayed at a resume (K8 reopens them).
+  cuts from the earliest closed link's mark. A group open when the run stopped is restored at the
+  resume (row K8, below).
 - **One credit pool per toolkit** (row K5, design §2.6): `ToolkitQueue(toolkit, cap, spent,
   sessions)`, kept by the run's table (`Run.queue(toolkit)`, cap `tool_author_cap` per toolkit per
   run) and handed to every holder's pipeline by `wire_unit` (a unit built outside the run's wiring
@@ -579,10 +581,39 @@ same-turn call, the coders follow the toolkit).
   credit; the lead's cycle outcome's `author_budget` is the pool as the cycle left it.
 - **The exit rule binds every holder:** `Unit.validate` refuses `turn_end` while any group is open,
   whatever the report class (it left the lead's `lead_rules`); the refusal is listed first, unheaded.
-- **What did not move (rows K6, K7, K8):** whether a turn may author is still the lead's cycle's
+- **A link the run stopped in** (row K8; ruling 7; main's K8 rulings): a holder's turn the run stopped
+  in takes back its chain from the ledger (`Chain.restore(rows, actor, turn)`, called by the lead's
+  `_restored_source` and, for every other holder, by `Unit._seat_react` right after `open_turn` on a
+  continued turn): the briefs its `author_chain` calls filed are filed again as they were
+  (`filed_chains`: an answered call, or the call the run stopped in once a link line follows it;
+  `_refile`, a brief its drafts restored kept), the links opened, the closed links' results and the
+  last rationale come back, and in a turn that has not ended (`_turn_ended`) each link it opened that
+  never closed (`stopped_links`) is restored at no new credit (`_restore_link`), by where its landing
+  stood (`_landing_state` over the link's own lines, `data.group`): its last landing line an intent
+  (or the landing after it) whose SHA the authoring branch holds (`merge_queue.on_branch`) → **adopted**
+  (the session reopened at that SHA, `AuthoringSession.adopt`: the commit tail with its environments
+  built from the commit's own diff; the link closed committed by code alone, `_close_restored`, its
+  `commit` receipt minted once, `_commit_minted`); a `pipeline.land.queue` line with nothing after it
+  (or an intent the branch does not hold) → **landed again** (`_land_again`: the tree restored from
+  its last submission, the CI pipeline run again, the co-lead's recorded verdict carried only for the
+  identical changeset, manifest hash and brief version, then `session.commit` through the queue; a
+  landing that does not go through leaves the link open); else → **reopened**
+  (`build_authoring_session(reopen=merge_flow.Reopen(base, patch, entry))`: a fresh worktree at the
+  base persisted beside the ledger, the snapshot the link's last `authoring.snapshot.saved` line names
+  applied, the coder told what its last CI run and verdict said, read off the ledger; its coder started
+  again with `reopen(brief, note)`). Each link opens with the coder and co-lead members its
+  `pipeline.link.open` line names (`_restore_layout`), its recorded number, and its mark where its
+  opening call is answered in the rebuilt conversation (`_opening_mark`). Its counters come from its
+  last `pipeline.link.counts` line (`record_counts`, written after each submit and rebuttal returns; a
+  submission in flight at the kill is not charged, main's ruling Q1). Briefs filed and never opened
+  wait again and every ready one opens. The holder learns each link's state in one runtime notice
+  (`msg_id` `pipeline.restore/<turn>/<k>`); each restored link writes `pipeline.link.reopen {group,
+  brief_id, toolkit, outcome, sha, counters}`; a drive tool's call the run stopped in is answered
+  `INTERRUPTED_DRIVE` when its holder had links open (`guard.server.answer_interrupted`). A link that
+  cannot be restored closes as a failed link (`_fail_restored`), its credit spent.
+- **What did not move (rows K6, K7):** whether a turn may author is still the lead's cycle's
   condition (grant ∧ a toolkit root, offered on every cycle); the target is the definition's grant,
-  read per link (`pipeline_target`); no holder but the lead; groups open at a crash close as
-  interrupted (K8 reopens them).
+  read per link (`pipeline_target`).
 
 ### A unit's turns by key, and its resume (`units/unit.py`, step 5 R2d; CLAUDE.md §9.7 Resume)
 
@@ -627,8 +658,8 @@ the turn's state with those versions and starts the loop with `harness.loop.repl
 crash grants no budget. The continued turn's end and result carry its key and real outcome.
 `_history_seed` returns nothing for a re-issued call (no fork); the lead's chain driver takes
 `resumed_turn_id()`, and its cycle takes back what its chain did (`roles.recorded_chain`: links
-opened = credits spent, closed links' results, the last chain's rationale; a link in flight closes as
-interrupted, `INTERRUPTED_LINK`). A driver whose `resumes` is false raises
+opened = credits spent, closed links' results, the last chain's rationale; a link in flight is
+restored, row K8, `units.pipeline.Chain.restore`). A driver whose `resumes` is false raises
 `units.runtime.TurnNotResumable` before anything is written, and no result is recorded for it (a run
 incident, not the unit's end).
 
@@ -1353,8 +1384,15 @@ and documents sent with the next opening message through the sanitiser (`_media`
   start_failed`, which `_close_current` refunds once; the link record carries `cause`; the drive
   tools' wait passes the chain so that link closes at the holder's next wait),
   `chain_decision` (moved from `agents.roles`, re-exported there under their old names);
-  `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `INTERRUPTED_LINK`, `LINK_OPEN`,
-  `LINK_REFUND`, `START_FAILED`, `CODER_ARG`.
+  `PIPELINE_TOOLS`, `CHAIN_DRIVING_TOOLS`, `OPEN_GROUP`, `LINK_OPEN`, `LINK_REFUND`, `START_FAILED`,
+  `CODER_ARG`; row K8: `Chain.restore(rows, actor, turn)` and its helpers (`_refile`, `_restore_link`,
+  `_reopen_of`, `_restore_layout`, `_opening_mark`, `_land_again`, `_close_restored`,
+  `_fail_restored`, `_open_state`), `Chain._open(..., reopen=, drive=, number=, mark=)` returning the
+  session, `stopped_links`, `filed_chains`, `filed_chain_calls`, `record_counts(session)`, `COUNTS_EVENT`
+  (`pipeline.link.counts`), `REOPEN_EVENT` (`pipeline.link.reopen`), `FILING_EVENT`
+  (`pipeline.chain.filing {call, first}`, written before each `author_chain` runs), `COUNTERS`,
+  `INTERRUPTED_DRIVE`, `Group.reopened`, `_carry_counts`, `_adopt_on_record`, `_unknown_brief`,
+  `_close_session`, `_pruned_patch`.
 - `Unit.pipeline` (set by `wire_unit`; lazily built from the definition otherwise) and
   `Unit._chain_driver` (the pipeline's running chain, under its pre-K4 name).
 - `units.reach`: `PLACES` (place name → resolver of one `ReachContext(run_id, instance)`),
@@ -1594,3 +1632,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-29 — Phase 3 step 6 row K7: the reload after a commit, the pinned view and the ruled notice. `Unit.toolkits_seen`, `move_toolkit`, `landing_notices`, `take_toolkit` (the fresh-turn hook, called from `run_turn` for a turn not answered from its record, and from the worker's `analyze` before its catalogue), `_restore_toolkit_view` (from `restore`), `_with_notices`, `TOOLKIT_VIEW`; `unit.turn.start` names the REPL's commit (`toolkit`). `pipeline.CHAIN_NOTICE`, `chain_notice_text`, `Chain.runs_target`, `_reload_holder` (the holder running the target reloads inside the landing call), `Chain.announce` (at a chain's close and the turn's), `Chain.announced`. `_wire_execution` gives each executing unit its own registry (`RunContext.registries` by instance) and its REPL `view_owner` (the run's id). The kept-turn order with row K6b: K6b's grant application first in `run_turn`, then `check_granted`, then `take_toolkit` right before `_react` (agreed with a84cbfa82a5248bcc).
 - 2026-11-29 — Row K7 review fixes: the notices join the turn's list in place (F1: the lead's cycle shares it with its chain); each fresh turn's start records `notices_through`, so a notice posted between the read and the start is told next time (F2); `Chain.result_of` by brief id for the notice (F7); the holder reloads before the committed link closes, and its record says "is callable in your own turn" only when its view moved, else "becomes callable at your next turn" (F8); a restore whose pin cannot be taken leaves the view to follow the head, whatever the error (F10).
 - 2026-11-29 — Row K7 rulings: R5, a job's answer turn moves the view and takes no notice (`take_toolkit(notices=)`, the cursor skips `job` starts); a brief turn takes them. R2, R7, R8 residuals (mount points in shared views; the shell and the opener read the live checkout; one ledger read per fresh turn); R4 the holder moves to HEAD.
+- 2026-11-29 — Phase 3 step 6 row K8 (ruling 7; main's K8 rulings Q1–Q3): a coding link the run stopped in is restored at the resume, never closed as interrupted (`INTERRUPTED_LINK` removed). `Chain.restore` (the lead's `_restored_source`; every other holder from `Unit._seat_react` after `open_turn` on a continued turn) re-files the turn's `author_chain` briefs from the ledger and restores each open link at no new credit: adopted from its landing intent when the authoring branch holds the SHA, landed again when it waited in the merge queue (the co-lead's recorded verdict carried for the identical changeset only), else reopened from its last submission at its recorded base with the members its open line names; counters from `pipeline.link.counts` (a submission in flight is not charged); one runtime notice to the holder; `pipeline.link.reopen` per link; the drive tools' interrupted answer. The resume reads every seat file's grant (`graph.runtime._resumed_pipelines`) and refuses a dirty checkout a seat authors into instead of resetting it.
+- 2026-11-29 — Row K8 review fixes and rulings (`tmp_review_step6_K8.md`): an account-wide failure or a repeated start failure during a restore is a run incident (re-raised); a reopened group's coding program failing to start refunds nothing (`Group.reopened`); `_land_again` charges the submission it lands (a landing given back refunds it); each `author_chain` writes `pipeline.chain.filing {call, first}` before it runs (`FILING_EVENT`, `filed_chain_calls`), so a kept turn's briefs are filed again under their own ids, and a stopped link whose brief is not on the record is a failed link (`_unknown_brief`); a link reads only its own lines from its open line on; adoption skips the layout check and a fault after the commit is found records it committed anyway (`_adopt_on_record`, ruling 4); a landing whose intent line was lost is adopted by its `AR-Run`/`AR-Link` trailers (`merge_queue.landed_by_trailers`, ruling 12); the links still to open take the members the last filed `author_chain` named (ruling 7); stranded briefs are not queued again (ruling 11); the mark of a link whose opening answer is gone is the last compaction record, else 0 (ruling 9); the prune's patch of a reopened link's tree is named to its coder and the holder (ruling 13); restored sessions close last, a failed close handed to `unclosed_sessions` (`_close_session`); the counters are set before an adoption; the notice id is keyed on the run's `run.resume` count. Residuals: a kill between the live `analyst.tool.authored` line and the commit receipt's mint leaves a committed link without a receipt (predates K8); a kill inside `merge --ff-only` leaves git's lock, which the resume names (graph).
+- 2026-11-29 — Row K8 re-review rulings (`tmp_review_step6_K8b.md`): a reopened link opens at the base its last snapshot was taken at (`authoring.snapshot.saved` carries `base`), and the coder's refresh (row K7) or a landing rebases it onto the tip; the patch named to a reopened link's coder and its holder is the newest of its own since it opened, a launch's prune or a stop's cleanup (`_left_patch`: `pipeline.session.pruned`, `coder.tree_reset`); a stop's link record says the link is restored at the resume, and `compaction.seat_links` reads a stopped link and its reopened session as one link; `_adopt_on_record` records a commit once (a brief already closed is skipped) with the reviewed brief version from the link's last queue line and the configured submission cap, and a link whose commit the branch holds is never recorded failed whatever faults; a trailer search runs only for a link that submitted, past its first submission's base. Tests: `tests/test_pipeline_restore.py` (a holder's chain live on the fixture toolkit, the ledger cut at a kill line, `Chain.restore` over it). Residuals: a later chain notice can name a stranded brief again (the rebuilt announced set covers closed briefs only, re-review 4); a link number recomputed at a restore can shift when a brief cannot be filed again, and `seat_links` could then merge two links (needs a ledger from before the filing line, re-review 6); a restored chain announces as soon as nothing is open or queued, earlier than the live path, which announces at its next advance or close; the holder-reload flag (`_holder_moved`) is not reset by a restored close; a chain notice is lost when the run dies between an accepted `turn_end` and the chain's close.

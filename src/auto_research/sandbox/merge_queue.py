@@ -319,6 +319,82 @@ def landing_trailers(session: Any) -> dict[str, str]:
 
 # ── landing ──────────────────────────────────────────────────────────────────────────────────
 
+#: The ledger lines of a landing (row K8 reads them at a resume): the change entered the queue
+#: accepted; the commit about to be fast-forwarded; the fast-forward done.
+QUEUE_EVENT = "pipeline.land.queue"
+#: A landing that ended without landing and without giving the change back to its coder (a refused
+#: fast-forward or commit, a fault): the change is no longer in the queue (row K8, main's ruling 8).
+FAILED_EVENT = "pipeline.land.failed"
+INTENT_EVENT = "pipeline.land.intent"
+LAND_EVENT = "pipeline.land"
+
+
+def manifest_sha256(manifest: Mapping[str, str] | None) -> str | None:
+    """The SHA-256 of a changeset manifest (``{path: identity}``) as sorted JSON; ``None`` for none."""
+    if manifest is None:
+        return None
+    import json
+
+    return hashlib.sha256(json.dumps(dict(manifest), sort_keys=True).encode()).hexdigest()
+
+
+def queued_acceptance(session: Any) -> dict[str, Any]:
+    """What a change entering the queue was accepted on (row K8): the co-lead's verdict as filed, its
+    member, the patch id and the manifest hash it is bound to, and the brief version it reviewed."""
+    review = getattr(session, "last_review", None)
+    return {
+        "verdict": review.model_dump(mode="json") if hasattr(review, "model_dump") else None,
+        "member": getattr(session, "reviewed_by", None),
+        "patch_id": getattr(session, "reviewed_patch_id", None),
+        "manifest_sha256": manifest_sha256(getattr(session, "_reviewed_manifest", None)),
+        "brief_sha256": getattr(session, "reviewed_spec_sha", None),
+    }
+
+
+def on_branch(root: Path, branch: str, sha: str) -> bool:
+    """Whether ``branch`` of ``root``'s repository holds commit ``sha`` (row K8: a landing cut between
+    its intent line and its record is adopted only then)."""
+    try:
+        tip = branch_tip(root, branch)
+    except RuntimeError:
+        return False
+    return _git(root, "merge-base", "--is-ancestor", sha, tip, check=False).returncode == 0
+
+
+def landed_by_trailers(root: Path, branch: str, *, run: str, link: str, since: str | None = None) -> str | None:
+    """The commit on ``branch`` (after ``since``, when given) whose ``AR-Run`` and ``AR-Link`` trailers
+    name ``run`` and ``link``: a landing whose intent line was lost (main's K8 ruling 12), or ``None``."""
+    try:
+        tip = branch_tip(root, branch)
+    except RuntimeError:
+        return None
+    span = f"{since}..{tip}" if since else tip
+    out = _git(root, "log", "--format=%H%x00%B%x01", span, check=False)
+    if out.returncode != 0:
+        return None
+    for entry in out.stdout.decode(errors="replace").split("\x01"):
+        sha, _, body = entry.strip().partition("\x00")
+        trailers = dict(re.findall(r"^(AR-[A-Za-z-]+):\s*(.*)$", body, flags=re.M))
+        if sha and trailers.get("AR-Run", "").strip() == run and trailers.get("AR-Link", "").strip() == link:
+            return sha.strip()
+    return None
+
+
+def commit_manifest(root: Path, sha: str) -> dict[str, str]:
+    """The files commit ``sha`` changed against its parent, each ``deleted`` or ``changed``: read from
+    the commit itself (an adopted landing's environments are built from it, row K8)."""
+    out = _text(root, "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", sha)
+    manifest: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        if parts[0].startswith("R") and len(parts) == 3:  # a rename: its old path is gone
+            manifest[parts[1]] = "deleted"
+        manifest[parts[-1]] = "deleted" if parts[0].startswith("D") else "changed"
+    return manifest
+
+
 
 async def land(session: Any, message: str) -> str:
     """Land ``session``'s accepted change on its target's authoring branch through the queue; return
@@ -328,6 +404,25 @@ async def land(session: Any, message: str) -> str:
     target, root, branch = session.target, Path(session._toolkit_root), session.branch
     monitor = session._monitor
     tags = {"toolkit": target.name, "link": session.link}
+    try:
+        return await _land(session, message, target, root, branch, monitor, tags)
+    except LandingReturned:
+        raise  # given back to its coder: the session records it (``pipeline.land.returned``)
+    except Exception as exc:
+        # Every other exit lands nothing: the change has left the queue (row K8, main's ruling 8). A stop
+        # (a cancel) writes nothing: the change is still queued when the run resumes.
+        await emit(monitor, FAILED_EVENT, level=3, summary=f"{session.link}: the landing on {target.name} failed",
+                   data={**tags, "error": f"{type(exc).__name__}: {exc}"[:600]})
+        raise
+
+
+async def _land(session: Any, message: str, target: Any, root: Path, branch: str, monitor: Any,
+                tags: dict[str, Any]) -> str:
+    """:func:`land`'s body."""
+    # The change enters the queue accepted (row K8): what it was accepted on, so a resume finding the
+    # link here lands it again on the same verdict, for the identical changeset only.
+    await emit(monitor, QUEUE_EVENT, level=5, summary=f"{session.link}: queued to land on {target.name}",
+               data={**tags, **queued_acceptance(session)})
     async with toolkit_lock(target.name):
         problem = await asyncio.to_thread(root_problem, root, branch)
         if problem is not None:
@@ -413,7 +508,7 @@ async def land(session: Any, message: str) -> str:
                                    "co-lead's verdict stands",
                            data={**tags, "patch_id": changed})
         sha = await session.commit_on_branch(message, trailers=landing_trailers(session))
-        await emit(monitor, "pipeline.land.intent", level=4,
+        await emit(monitor, INTENT_EVENT, level=4,
                    summary=f"{session.link}: landing {sha[:10]} on {target.name}",
                    data={**tags, "sha": sha})
         try:
@@ -421,7 +516,7 @@ async def land(session: Any, message: str) -> str:
         except Exception as exc:
             await asyncio.to_thread(session.uncommit)
             raise RuntimeError(f"the toolkit checkout could not fast-forward to {sha[:10]}: {exc}") from exc
-        await emit(monitor, "pipeline.land", level=3,
+        await emit(monitor, LAND_EVENT, level=3,
                    summary=f"{session.link}: {target.name} fast-forwarded to {sha[:10]}",
                    data={**tags, "sha": sha, "base": head})
     return sha

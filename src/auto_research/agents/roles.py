@@ -665,14 +665,12 @@ from auto_research.units.unit import TurnTask, Unit, UnitTurn, keyed_turn  # noq
 # in ``units.pipeline``; the old names here stay for their readers.
 from auto_research.units.pipeline import (  # noqa: E402
     CHAIN_DRIVING_TOOLS as _CHAIN_DRIVING_TOOLS,
-    INTERRUPTED_LINK,
     Chain as _ChainDriver,
     authoring_result as _authoring_result,
     chain_decision as _chain_decision,
     compact_coding_span as _compact_coding_span,
     pipeline_target as _pipeline_target,
     recorded_chain,
-    recorded_links,
     unanswered_call_ids as _unanswered_call_ids,
 )
 
@@ -1952,45 +1950,13 @@ class AnalystLeadAgent(Unit):
 
     async def _restored_source(self, source: Any, ledger: Any) -> None:
         """A cycle rebuilt for its turn from the record keeps what its chain did before the run
-        stopped (no credit regained, no closed link lost): the links opened, oldest first, are its
-        first briefs in filing order (the chain opens them in that order); the results of the
-        closed ones and the decision its last chain filed come back (their credits are the
-        toolkit pool's, replayed from the run's link lines, row K5); a link the run stopped in
-        closes as interrupted, recorded as closed links are (its work reset at the incident, its
-        patch saved by the launch's heal)."""
+        stopped (``units.pipeline.Chain.restore``): no credit regained, no closed link lost, and in a
+        turn the run stopped in every link it left open restored (row K8: adopted, landed again or
+        reopened from its last submission, at no new credit)."""
         chain = self.pipeline.chain if self.pipeline is not None else None
         if chain is None:
             return
-        rows = self._ledger_rows()
-        actor = self.agent_key or self.role
-        _opened, authored, rationale = recorded_chain(rows, actor, ledger.turn.id)
-        # Which links opened and which closed, by brief (parallel links open and close out of
-        # filing order, row K5): the turn's own link lines name each brief.
-        opened_ids, closed_ids = recorded_links(rows, actor, ledger.turn.id)
-        outcome = chain.outcome
-        chain.attempted = [b for b in opened_ids if b in chain.specs]
-        chain.queue[:] = [b for b in chain.queue if b not in chain.attempted]
-        outcome.authored = list(authored)
-        outcome.committed = sum(r.status == "committed" for r in authored)
-        outcome.author_budget = chain.credits_left()
-        closed = [b for b in closed_ids if b in chain.specs]
-        chain.closed = list(closed)
-        if rationale is not None and chain.specs:
-            chain.brief = AuthoringDecision(should_author=True, rationale=rationale,
-                                            tool_specs=[b.value for b in chain.specs.values()])
-        for brief_id in [b for b in chain.attempted if b not in closed]:
-            chain.closed.append(brief_id)
-            brief = chain.briefs[brief_id]
-            if brief.locked_by is None:
-                brief.lock("link_end")
-            result = MergeFlowResult(
-                tool_spec_id=getattr(brief.value, "id", None) or brief.value.proposed_tool_name,
-                status="failed", reason=INTERRUPTED_LINK)
-            outcome.authored.append(result)
-            await self._record("analyst.tool.authored", level=5,
-                               summary=f"Tool authoring interrupted: {brief.value.proposed_tool_name}",
-                               data={"result": result.model_dump(mode="json"), "interrupted": True,
-                                     "brief_id": brief_id})
+        await chain.restore(self._ledger_rows(), self.agent_key or self.role, ledger.turn.id)
 
     def _carried_by(self, record: Any, kwargs: Mapping[str, Any]) -> Any:
         """A cycle that raised before its result line was written: its outcome rebuilt from the

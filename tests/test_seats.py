@@ -308,20 +308,79 @@ def test_two_runs_of_the_process_hold_their_own_pipeline_targets(tmp_path):
         runtime._CONTRACT_RUNS.difference_update({"r15a", "r15b"})
 
 
-def test_a_resumes_heal_reads_the_target_from_the_leads_checked_seat_file(tmp_path):
-    """Review P7: the target a resume heals is the lead seat's, read against the run's record; a run
-    whose launch wrote no seat files heals its lead template's target."""
-    from auto_research.graph.runtime import _resumed_pipeline
+def test_a_resume_reads_every_seats_grant_and_refuses_a_changed_file(tmp_path):
+    """Row K8 (main's ruling): the toolkits a resumed run's pipelines author into are every seat's grant,
+    a spawned child's included, each file read against the run's record; the starting templates' when
+    the launch wrote no seat files; a file changed outside the runtime is refused."""
+    from auto_research.graph.runtime import _resumed_pipelines
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.seats import add_seat
 
-    assert _resumed_pipeline("never-seeded") == "research_toolkit"  # the lead's template
+    assert _resumed_pipelines("never-seeded") == ["research_toolkit"]  # the lead's template
     _wire("r16", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r16"),
           edits={"analyst_lead": _authors()})
-    assert _resumed_pipeline("r16") is None
+    assert _resumed_pipelines("r16") == []
+    child = definition_of("analyst_worker")
+    add_seat("r16", "reviewer/c1_0", child.model_copy(update={"grant": child.grant.model_copy(
+        update={"author_tools": ("research_toolkit",)})}))
+    assert _resumed_pipelines("r16") == ["research_toolkit"]  # the child's grant
     path = seats_dir("r16") / "analyst_lead.yaml"
     path.write_text(path.read_text(encoding="utf-8").replace("author_tools: []",
                                                              "author_tools: [research_toolkit]"), encoding="utf-8")
     with pytest.raises(SeatError, match="changed outside the runtime"):
-        _resumed_pipeline("r16")
+        _resumed_pipelines("r16")
+
+
+def test_a_resume_is_refused_for_a_dirty_checkout_a_seat_authors_into_and_for_a_seat_file_from_before_k6(
+        two_toolkits):
+    """Row K8 (main's ruling Q2): a resume never resets a toolkit checkout. A checkout a seat of the run
+    authors into that holds an edit nobody committed is a person's work: the resume is refused, the
+    files named; a checkout no seat authors into is left to the preflight. A seat file written before
+    row K6 (``grant.children``) is refused too, before anything is written."""
+    import subprocess
+
+    from auto_research.graph.runtime import _pipeline_refusal
+
+    a, b = two_toolkits
+    _wire("r17", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r17"),
+          edits={"analyst_worker_0": _authors("research_toolkit")})
+    assert _pipeline_refusal("r17") is None
+    (b / "notes.txt").write_text("a person's edit\n", encoding="utf-8")
+    assert _pipeline_refusal("r17") is None  # no seat authors into beta_toolkit
+    (a / "notes.txt").write_text("a person's edit\n", encoding="utf-8")
+    refusal = _pipeline_refusal("r17")
+    assert refusal is not None and "toolkit research_toolkit" in refusal and "notes.txt" in refusal
+    assert (a / "notes.txt").read_text(encoding="utf-8") == "a person's edit\n"  # never reset
+    (a / "notes.txt").unlink()
+    assert not subprocess.run(["git", "status", "--porcelain"], cwd=a, capture_output=True, text=True).stdout
+    # A seat file of the shape written before row K6, recorded under its own hash (so only its shape fails).
+    from auto_research.units.seats import record_path
+
+    path = seats_dir("r17") / "analyst_lead.yaml"
+    old = yaml.safe_load(path.read_text(encoding="utf-8"))
+    old["grant"] = {"children": old["grant"]["spawn"]}
+    old["coding_pipeline"] = "research_toolkit"
+    path.write_text(yaml.safe_dump(old), encoding="utf-8")
+    record = json.loads(record_path("r17").read_text(encoding="utf-8"))
+    record["analyst_lead"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    record_path("r17").write_text(json.dumps(record), encoding="utf-8")
+    refusal = _pipeline_refusal("r17")
+    assert refusal is not None and "before a unit's grant became its allow-list" in refusal
+
+
+
+def test_a_resume_names_the_git_lock_a_landing_cut_mid_fast_forward_left(two_toolkits):
+    """Main's K8 ruling 12: a kill inside the queue's ``merge --ff-only`` can leave git's lock; the resume
+    is refused naming the lock file, so a person can remove it."""
+    from auto_research.graph.runtime import _pipeline_refusal
+
+    a, _b = two_toolkits
+    _wire("r18", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r18"))
+    assert _pipeline_refusal("r18") is None  # the lead's template authors into research_toolkit
+    lock = a / ".git" / "index.lock"
+    lock.write_text("")
+    refusal = _pipeline_refusal("r18")
+    assert refusal is not None and str(lock) in refusal and "remove the lock" in refusal
 
 
 def test_the_store_cli_names_the_toolkits_when_several_are_declared(two_toolkits):

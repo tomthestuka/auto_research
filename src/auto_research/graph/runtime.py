@@ -608,25 +608,68 @@ def _prune_dead_views(run_id: str) -> list[Any] | str:
         return f"{type(exc).__name__}: {exc}"
 
 
-def _resumed_pipeline(run_id: str) -> str | None:
-    """The coding pipeline's target of a resumed run, for its authoring-branch heal (which runs before
-    anything is wired): the lead seat's grant as its file holds it, read against the run's seat record;
-    the lead's template when the launch wrote no seat files (the resume seeds them from it); None when
-    the run's lead was no unit (its record names no lead seat)."""
+def _resumed_pipelines(run_id: str) -> list[str]:
+    """The toolkits a resumed run's coding pipelines author into (row K8): every grant's
+    ``author_tools`` in every seat file the run wrote (its starting seats and its spawned children),
+    each read against the run's seat record; the starting templates' when the launch wrote no seat
+    files (the resume seeds them from those). Raises ``SeatError`` for a file that does not read: a
+    changed file, or one written before row K6 (``grant.children``)."""
     import json
 
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import read_seats, record_path, seats_dir
 
     if not seats_dir(run_id).is_dir():
-        return definition_of(AnalystLeadAgent.definition_name).author_toolkit
+        definitions = [definition_of(cls.definition_name) for cls in (ReviewerAgent, LibrarianIOAgent,
+                                                                      AnalystLeadAgent, AnalystWorkerAgent)]
+    else:
+        try:
+            recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            recorded = None
+        instances = sorted(recorded) if isinstance(recorded, dict) else [LEAD_KEY]  # read_seats names the record
+        definitions = [seat.definition for seat in read_seats(run_id, instances).values()]
+    named: dict[str, None] = {}
+    for definition in definitions:
+        for name in definition.grant.author_tools:
+            named.setdefault(name, None)
+    return list(named)
+
+
+def _pipeline_refusal(run_id: str) -> str | None:
+    """Why a resume cannot go on with its coding pipelines (row K8), before anything is written: a seat
+    file that does not read (``_resumed_pipelines``), or a toolkit a seat authors into whose checkout
+    holds changes nobody committed. Since row K2 the runtime moves a checkout only by the merge
+    queue's fast-forward, so such a change is a person's edit: it stays for them, named, as the launch
+    names it (``merge_flow.check_toolkit_branch_clean``)."""
+    from auto_research.sandbox.merge_flow import ToolkitBranchUnclean, check_toolkit_branch_clean
+    from auto_research.units.seats import SeatError
+
     try:
-        recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        recorded = None  # read_seats refuses it, naming the record
-    if isinstance(recorded, dict) and LEAD_KEY not in recorded:
-        return None
-    return read_seats(run_id, [LEAD_KEY])[LEAD_KEY].definition.author_toolkit
+        targets = _resumed_pipelines(run_id)
+    except SeatError as exc:
+        return str(exc)
+    for name in targets:
+        try:
+            contract = toolkit_named(name)
+        except ValueError:
+            continue  # the preflight refuses a grant naming no declared toolkit
+        git_dir = Path(contract.root) / ".git"
+        locks = [path for path in (git_dir / "index.lock", git_dir / "HEAD.lock",
+                                   git_dir / "refs" / "heads" / f"{contract.authoring_branch}.lock") if path.exists()]
+        if locks:
+            # A landing cut inside its fast-forward leaves git's lock behind (main's K8 ruling 12).
+            return (f"the toolkit {name} that a seat of this run authors into holds git lock file(s) "
+                    f"{', '.join(str(p) for p in locks)}, left by a git command that did not finish (a landing "
+                    "cut while it fast-forwarded the checkout). Once no git process runs there, remove the lock "
+                    f"file(s), check `git -C {contract.root} status` and resume.")
+        try:
+            check_toolkit_branch_clean(contract.root, contract.authoring_branch)
+        except ToolkitBranchUnclean as exc:
+            return f"the toolkit {name} that a seat of this run authors into holds uncommitted changes. {exc}"
+        except RuntimeError:
+            continue  # a wrong branch: the preflight refuses it, named
+    return None
 
 
 def stamp_run_environments(run_id: str, *, analysis: Any = None) -> str:
@@ -1260,10 +1303,6 @@ async def run_research(
     # workspace/report/JSONL land in a known, reconnectable dir; else auto-generate.
     run_id = run_id or uuid.uuid4().hex
 
-    # Resume-time branch self-heal (§12 Stage 2): a hard-kill *during authoring* can leave the
-    # `ai` branch dirty (its in-process failure reset never ran), which the preflight clean-tree
-    # check would then refuse — an unrecoverable restart loop. On resume, tidy it to the killed
-    # attempt's recorded base-ref FIRST (no-op on a clean branch), so the preflight then passes.
     # A resume's first check (step 5 R2f): a ledger recorded before it became the run's checkpoint,
     # or a finished run, is refused before anything is healed, launched or wired.
     # A resume runs on what its launch recorded (its request, caps and formats); a value the caller
@@ -1305,6 +1344,10 @@ async def run_research(
                 # The toolkits' own CI (step 6 K3): a resume runs on the ci.yaml its launch recorded.
                 refusal = _toolkit_ci_refusal(launched.get("toolkit_ci"))
             if launched is not None and refusal is None:
+                # Its seat files read, and the checkouts its seats author into hold no uncommitted edit
+                # (row K8): refused before anything is written.
+                refusal = _pipeline_refusal(run_id)
+            if launched is not None and refusal is None:
                 request = ResearchRequest.model_validate(launched["request"])
                 max_iterations = launched.get("max_iterations", max_iterations)
                 report_formats = launched.get("report_formats", report_formats)
@@ -1312,16 +1355,6 @@ async def run_research(
                 refusal = f"run {run_id} recorded no launch to resume; give its request to start it"
     if request is None and refusal is None:
         raise ValueError("run_research needs a request (only a resume takes the one its ledger recorded)")
-    heal_result = None
-    if resume and refusal is None:
-        from auto_research.sandbox.merge_flow import heal_toolkit_branch_if_dirty
-
-        # The branch the run's coding pipeline authored on: its target, as the lead's seat file names it.
-        target = _resumed_pipeline(run_id)
-        if target is not None:
-            contract = toolkit_named(target)
-            heal_result = heal_toolkit_branch_if_dirty(run_dir(run_id), root=contract.root,
-                                                       branch=contract.authoring_branch)
     pruned = _prune_dead_sessions(run_id) if refusal is None else []
     views_pruned = _prune_dead_views(run_id) if refusal is None else []
 
@@ -1347,20 +1380,6 @@ async def run_research(
         run_monitor.cost_meter = cost_meter
     if refusal is not None:
         await _refuse_resume(run_id, run_monitor, refusal, human_handler)
-    if resume and heal_result is not None and heal_result.reason not in ("clean", "not_git"):
-        # Recorded whatever the outcome: a refused heal (e.g. a base ref the branch never passed
-        # through) is a tampering signal, not only a dirty tree.
-        await run_monitor.record(
-            "run", "run.resume.heal", level=1,
-            summary=("Resume: healed a dirty authoring branch left by a prior hard-kill"
-                     if heal_result.healed else f"Resume: authoring branch NOT healed ({heal_result.reason})"),
-            data={
-                "reason": heal_result.reason,
-                "base_ref": heal_result.base_ref,
-                "patch": str(heal_result.patch_path) if heal_result.patch_path else None,
-                "note": heal_result.note,
-            },
-        )
     for toolkit_name, entry in pruned:  # row K2: what the launch removed, or why it could not
         if isinstance(entry, str):
             await run_monitor.record("run", "pipeline.session.prune_error", level=2,

@@ -236,9 +236,34 @@ def job_queued(leg: int, product: Path, human: "Human") -> dict[str, Any]:
             "human": ["done"]}
 
 
+def pipeline(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Row K8: the lead (the holder, on its own vendor) briefs one coding link; the run dies as the link
+    opens (1); the restart reopens it at no credit, its coder writes the tool, the lead submits and the
+    co-lead rejects; the run dies after that submission (2); the restart reopens it from that submission,
+    the lead submits again, the co-lead approves; the run dies with the change in the merge queue (3);
+    the restart lands it again, and the run dies right after the fast-forward, before the commit is
+    recorded (4); the restart adopts the landed commit, the lead files, the workers rerun, the lead
+    files again and the reviewer reports to the human (5). ``coder``: the author process's turns."""
+    from tests.invariants.drivers import brief_step, coder_edit, review_script, submit_step
+
+    wait = ("wait_for_reply", {"timeout_s": 300})
+    if leg == 1:
+        return {"rev": [[_write("reviewer", assign_to="analysts"), _brief("follow_up", "Tabulate the band ratios.")], END],
+                "w0": [_write("worker"), END], "lead": [brief_step()]}
+    if leg == 2:
+        return {"lead": [wait, submit_step()], "coder": [coder_edit()], "colead": review_script(False)}
+    if leg == 3:
+        return {"lead": [wait, submit_step()], "coder": [{}], "colead": review_script(True)}
+    if leg == 4:
+        return {}
+    fork = ["The earlier cycle authored band_totals.", "The earlier cycle authored band_totals."]
+    return {"lead": [_write("lead"), END, *fork, _write("lead"), END], "w0": [_write("worker"), END],
+            "rev": [_write("reviewer", assign_to="human"), END], "human": ["done"]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
     "debate": debate, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
-    "job_queued": job_queued}
+    "job_queued": job_queued, "pipeline": pipeline}
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────
@@ -353,6 +378,15 @@ def install(argv: list[str]) -> None:
     human = Human()
     scripts = SCENARIOS[os.environ["AR_RESUME_SCENARIO"]](leg, run_dir(run_id) / "inputs" / "product.csv", human)
     human.replies = list(scripts.pop("human", ()))
+    coder = scripts.pop("coder", None)
+    if coder is not None:
+        # The author process (``scenario["coder"]``): the Claude SDK client of each coding session.
+        from auto_research.sandbox import merge_flow
+        from tests.invariants.drivers import _CoderScript, _ScriptedCoderClient
+
+        author = _CoderScript()
+        author.load(coder)
+        merge_flow._default_sdk_client_factory = lambda options: _ScriptedCoderClient(options, author)
     network = Network(leg, scripts, Path(os.environ["AR_RESUME_CALLS"]))
     registry.provider_for = lambda vendor: network
     downloads.download_pdf = drivers._download

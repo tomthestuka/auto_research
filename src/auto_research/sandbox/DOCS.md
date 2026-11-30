@@ -877,7 +877,12 @@ link folder holds the session's submission snapshots (`submissions/<tool>/`), it
 environments, the patches of its uncommitted work and the Claude author's launcher and private
 folders (the backend's artifacts dir, so parallel sessions share no settings home); its base ref is
 persisted beside the ledger (`_base_ref_path(worktree_base, toolkit, link)`), and a resumed link
-restores its last snapshot onto the same base. The author's shell imports the tree it edits (first
+reopens on it (row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))`: the tree at
+that base, which the authoring branch must hold, the snapshot the ledger names applied, a patch that
+no longer applies left named in the restored note; `AuthoringSession.adopt(sha)` records a landing the
+run stopped in after its fast-forward as the session's commit, with the commit tail and the
+environments the commit's own diff concerns, `merge_queue.commit_manifest`). A program not yet started
+is handed its task with the first text that reaches it (`AuthoringSession.send`). The author's shell imports the tree it edits (first
 on its `PYTHONPATH`). `AuthoringSession.commit` lands through `merge_queue.land` (below): under the
 toolkit's lock, re-applied onto a moved base with the CI pipeline run again there and the co-lead
 asked again only when the change's patch id changed; a change the landing gives back
@@ -922,10 +927,16 @@ def landing_trailers(session) -> dict[str, str]
   (`carry_review`, event `review.carried`); different, the co-lead again (`run_review_step`; a
   rejection or a failed review is `LandingReturned("review")`, an account-wide failure raised as it
   is; a review that raised also drops the approval of the old change). Then `commit_on_branch` (the manifest and brief bindings, the bytecode purge, `approve_edit`
-  with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume),
+  with `landing_trailers`), `pipeline.land.intent {toolkit, link, sha}` (row K8 adopts it at resume when
+  the branch holds the SHA, `on_branch`),
   `fast_forward` (`merge --ff-only`, hooks off; a refusal undoes the session commit,
   `AuthoringSession.uncommit`, and raises), `pipeline.land {toolkit, link, sha, base}`. Events:
-  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`.
+  `pipeline.land.rebased`, `pipeline.land.returned` (the session's, with the refund), `review.carried`;
+  at `land`'s entry, before the lock, `pipeline.land.queue {toolkit, link, verdict, member, patch_id,
+  manifest_sha256, brief_sha256}` (`QUEUE_EVENT`, `queued_acceptance`): what the change was accepted on,
+  so a resume lands a link that waited here again on that verdict, for the identical changeset only
+  (row K8). `INTENT_EVENT`, `LAND_EVENT`, `manifest_sha256(manifest)`, `on_branch(root, branch, sha)`,
+  `commit_manifest(root, sha) -> {path: "changed" | "deleted"}` (the commit against its parent).
 - **Trailers** (CrossAudit's receipt binding, read by the human in `git log`): `AR-Run`, `AR-Link`,
   `AR-Tool`, `AR-Brief`, `AR-Brief-Version` (the version reviewed), `AR-Gate-Report` (the CI report
   hash), `AR-CI-Declared` (`none` until a toolkit declares its CI, row K3), `AR-Colead`
@@ -1996,11 +2007,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   still returns the patch, carried by `TreeResetFailed` out of `_save_diff_and_reset`, which names
   a patch only once it is written. Best-effort — any git failure is emitted as
   `coder.tree_reset.error` (with the patch) and swallowed so cleanup never masks the caller's
-  result. `heal_toolkit_branch_if_dirty` keeps a `TreeResetFailed`'s patch on its
-  `BranchHealResult.patch_path` (reason `error: …`, `base_ref` kept); a failed save before a
-  reset that worked (`PatchSaveFailed`, raised by `_save_diff_and_reset` once its reset ran) is
-  a heal: `healed=True`, reason `healed`, `base_ref`, no patch, and `BranchHealResult.note`
-  saying the patch could not be saved (recorded on `run.resume.heal`). In `_reset_direct_tree`
+  result. (`heal_toolkit_branch_if_dirty` and `BranchHealResult` retired at row K8, main's ruling
+  Q2: a dirty root checkout is refused at a resume, never reset.) In `_reset_direct_tree`
   only `PatchSaveFailed` counts as "cleared, patch missing"; any other error counts as a failed
   reset, the tree's state being unknown.
 - `TreeResetFailed(message, *, patch)` — raised by `_save_diff_and_reset` when the reset itself
@@ -2607,3 +2615,6 @@ says otherwise.
 - 2026-11-29 — Phase 3 step 6 row K7: the pinned toolkit view. New `toolkit_view.py` (a commit's tracked files exported once per data dir, owner marks, `release_views`, `prune_views`); `JailPolicy.views` and `unit_policy(views=)` bind a view at its checkout's path (`_view_mount_points` makes the mount point of an entry nested inside a viewed checkout); `PersistentSandbox.pinned_commit`, `view_owner=`, `move_to` (start reads the pin, restarts keep it, the pool takes its parent's); `ToolkitRegistry.pin`, `pinned`, `refresh` (a pinned registry reads its commit's view; an unpinned one reloads when a checkout's HEAD moved); `AuthoringSession._refresh_onto_tip` (each coder turn starts on its tree moved onto a moved authoring tip, event `coder.refreshed`, a conflict marked at no credit or submission).
 - 2026-11-29 — Row K7 review fix F3: `jail_argv` refuses a pinned view that is missing at the bind (it bound nothing there before, leaving the checkout unmounted).
 - 2026-11-29 — Row K7 ruling R1: the views' lock (`toolkit_view._views_lock`, a `flock` on `toolkit_views/.lock`) around each pin's create-and-mark and each sweep's check-and-delete.
+- 2026-11-29 — Phase 3 step 6 row K8: `build_authoring_session(reopen=Reopen(base_ref, patch, entry))` reopens a link the run stopped in at its recorded base with the submission the ledger names (a patch that no longer applies is named in `_restored_note`); `AuthoringSession.adopt(sha)` records a landing cut after its fast-forward, environments built from the commit's diff; `AuthoringSession.send` hands a program not yet started its task first. `merge_queue`: `pipeline.land.queue` at `land`'s entry (`queued_acceptance`, `manifest_sha256`), `on_branch`, `commit_manifest`, `QUEUE_EVENT`/`INTENT_EVENT`/`LAND_EVENT`. `heal_toolkit_branch_if_dirty` and `BranchHealResult` retired (main's ruling Q2); `check_toolkit_branch_clean`'s text no longer offers a resume heal.
+- 2026-11-29 — Row K8 review rulings: `merge_queue.land` writes `pipeline.land.failed` (`FAILED_EVENT`) on every exit that neither lands nor gives the change back (a cancel writes nothing: still queued); `landed_by_trailers(root, branch, *, run, link, since)` finds a landing by its `AR-Run`/`AR-Link` trailers; `_restored_note` names the prune's patch of the tree (`entry["pruned"]`, also for a link with no submission).
+- 2026-11-29 — Row K8 re-review ruling 1: `authoring.snapshot.saved` carries the base the snapshot was taken at (`base`), where a resume reopens the link.
