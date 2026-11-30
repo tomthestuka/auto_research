@@ -134,7 +134,21 @@ class _Seat:
         return await self.answers.pop(0)(key)
 
 
-def _gate(rows: list):
+class _Control:
+    """The run's stop channel as the gate reaches it: what ends the run (``fail``) is kept."""
+
+    def __init__(self) -> None:
+        self.failed: list[BaseException] = []
+
+    def register_background(self, task) -> None:
+        pass
+
+    def fail(self, exc) -> bool:
+        self.failed.append(exc)
+        return True
+
+
+def _gate(rows: list, control=None):
     from auto_research.units import Run, RunScope
     from auto_research.units.definitions import definition_of
     from auto_research.units.overseer import Overseer
@@ -147,7 +161,7 @@ def _gate(rows: list):
     scope = RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
                      environments=frozenset())
     spawner = Spawner(Run(max_agents=20, max_depth=5, scope=scope),
-                      context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor()))
+                      context=SimpleNamespace(run_id=None, run_control=control, monitor=Monitor()))
     spawner.run.start(definition_of("reviewer"), instance="reviewer")
     seat = _Seat(rows)
     return Overseer(seat, spawner), seat, spawner
@@ -165,7 +179,10 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
     release = asyncio.Event()
 
     async def first(key):
-        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 3.0}})
+        # Its seed's compaction fork, then its turn (main's ruling C6: the fork's cost named apart).
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 1.0}})
+        rows.append({"event": "unit.turn.start", "actor": "overseer", "data": {"key": key}})
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 2.0}})
         await release.wait()
         # The first hand-out went: its child is in the table before the second review is built.
         spawner.run.spawn("reviewer", definition_of("reviewer").model_copy(update={"grant": Grant()}), call="c1")
@@ -190,8 +207,56 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
     assert one.approved and not two.approved
     assert "- reviewer/c1 — reviewer; child of reviewer, depth 1" in seat.tasks[1]
     reviews = [r["data"] for r in rows if r["event"] == "overseer.review"]
-    assert [(d["key"], d["cost_usd"]) for d in reviews] == [
-        ("overseer/spawn/reviewer/c1", 3.0), ("overseer/spawn/reviewer/c2", 0.5)]
+    assert [(d["key"], d["cost_usd"], d["compaction_cost_usd"]) for d in reviews] == [
+        ("overseer/spawn/reviewer/c1", 3.0, 1.0), ("overseer/spawn/reviewer/c2", 0.5, 0.5)]
+
+
+def test_three_reviews_failed_in_a_row_are_a_run_incident():
+    """Main's ruling C3: the overseer gates every hand-out, so its failing again and again hits every
+    agent; a verdict between failures resets the count."""
+    from auto_research.harness.loop import RunIncident
+    from auto_research.schemas import OverseerVerdict
+    from auto_research.units.overseer import FAILURE_LIMIT
+
+    rows: list = []
+    control = _Control()
+    gate, seat, _spawner = _gate(rows, control)
+
+    async def fails(key):
+        raise RuntimeError("the review ended without an accepted turn_end")
+
+    async def files(key):
+        return OverseerVerdict(approved=False, reasons="Split it.")
+
+    seat.answers = [fails, fails, files, *[fails] * FAILURE_LIMIT]
+
+    async def run(n):
+        return [await gate.review("ask", "reviewer", f"c{i}", target="reviewer/c1", brief="b") for i in range(n)]
+
+    outcomes = asyncio.run(run(3))
+    assert [o.failure is not None for o in outcomes] == [True, True, False] and not control.failed
+    outcomes = asyncio.run(run(FAILURE_LIMIT))
+    assert all(o.failure is not None and not o.approved for o in outcomes)
+    (incident,) = control.failed
+    assert isinstance(incident, RunIncident) and f"failed {FAILURE_LIMIT} reviews in a row" in str(incident)
+
+
+def test_the_overseers_seat_takes_edits_to_its_model_and_caps_only():
+    """Main's ruling C4: refused at the launch's seat check, before any file."""
+    from auto_research.graph.runtime import check_seat_topology
+    from auto_research.units.seats import SeatError
+    from tests.test_seats import _units
+
+    def topology(edits):
+        units = _units(1)
+        asyncio.run(check_seat_topology(
+            "c4", edits, resume=False, monitor=None, reviewer=units["reviewer"], io_agent=units["librarian_io"],
+            lead=units["analyst_lead"], workers=[units["analyst_worker_0"]], overseer=True))
+
+    topology({"overseer": {"model": "analyst_lead", "caps": {"react_loop": "react_loop_cap"}}})
+    with pytest.raises(SeatError, match="seat overseer: reach, tool_sets: the overseer's seat takes edits to "
+                                        "caps and model only"):
+        topology({"overseer": {"tool_sets": ["web"], "reach": {"read": ["run"]}}})
 
 
 def test_the_hand_outs_brief_is_shown_whole():

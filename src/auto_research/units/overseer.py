@@ -22,7 +22,9 @@ seat's history seed: our compaction bounds it).
 ``overseer.request`` (the key and the task's receipt) and ``overseer.review`` (the verdict, its reasons
 and the review turn's cost), and answers the caller. A review that ends without a verdict (its turn
 fails, its model errs) is that hand-out's honest failure, answered to the caller, never an approval; an
-account-wide failure or a turn the runtime cannot continue is a run incident (``RunControl.fail``).
+account-wide failure, a turn the runtime cannot continue, or :data:`FAILURE_LIMIT` reviews failed in a
+row (the gate on every hand-out failing hits every agent; main's ruling C3) is a run incident
+(``RunControl.fail``).
 
 Resume: a stopped keyed turn holds its seat busy until its key is re-issued, so :meth:`Overseer.resume`
 re-issues every review whose request is on the ledger without its verdict (the overseer's own record
@@ -54,7 +56,8 @@ from auto_research.units.unit import TurnTask, Unit, keyed_turn
 OVERSEER = "overseer"
 #: Its ledger lines (team ``run``, actor ``overseer``): ``overseer.request {key, kind, from, call,
 #: target, grant?, task_receipt}`` before a review's turn; ``overseer.review {key, kind, from, call,
-#: target, verdict (approved | rejected | failed), reasons, cost_usd[, error][, resumed]}`` after it.
+#: target, verdict (approved | rejected | failed), reasons, cost_usd, compaction_cost_usd[, error][,
+#: resumed]}`` after it.
 REQUEST = "overseer.request"
 REVIEW = "overseer.review"
 #: A review turn's action (its lines ``overseer.hand_out.*``, apart from the gate's ``overseer.review``).
@@ -62,6 +65,20 @@ ACTION = "hand_out"
 #: What a review's task ends with.
 YOUR_TURN = ("Review this hand-out against the team as it stands. Write your verdict with write_report "
              "(approved, reasons), then call turn_end.")
+#: Reviews failed in a row that end the run as a run incident (main's ruling C3, 2026-11-30).
+FAILURE_LIMIT = 3
+#: The fields a launch may edit on the overseer's seat (main's ruling C4): the model it runs on and its
+#: caps; its tools, reach, execution and grant are fixed by what it is.
+SEAT_EDITS = frozenset({"model", "caps"})
+
+
+def seat_edit_problem(edits: Mapping[str, Mapping[str, Any]] | None) -> str | None:
+    """Why the launch's ``edits`` to the overseer's seat are refused, or ``None``."""
+    fields = sorted(set((edits or {}).get(OVERSEER) or ()) - SEAT_EDITS)
+    if not fields:
+        return None
+    return (f"seat {OVERSEER}: {', '.join(fields)}: the overseer's seat takes edits to "
+            f"{' and '.join(sorted(SEAT_EDITS))} only")
 #: The longest brief or task text the team view shows of one unit (characters); the rest is cut.
 VIEW_TEXT_CHARS = 4000
 
@@ -312,6 +329,8 @@ class Overseer:
         self._resumed: list[asyncio.Task] = []
         #: Held for the whole of one review (view, request line, turn, review line).
         self._lock = asyncio.Lock()
+        #: Reviews failed in a row (a verdict resets it); :data:`FAILURE_LIMIT` of them is a run incident.
+        self._failures = 0
 
     # -- a review -----------------------------------------------------------------------------
 
@@ -364,17 +383,29 @@ class Overseer:
             turn.cancel()
             raise
         except Exception as exc:  # noqa: BLE001 — the hand-out's honest failure, answered to its caller
-            if isinstance(exc, TurnNotResumable) or (isinstance(exc, UnitTurnFailed) and exc.account_wide):
-                if control is not None:
-                    control.fail(exc)  # a run incident (user ruling 2026-11-23)
             await self._record(REVIEW, f"the overseer's review of {line['from']}'s {line['kind']} failed",
-                               {**line, "verdict": "failed", "reasons": "", "cost_usd": self._cost(key),
+                               {**line, "verdict": "failed", "reasons": "", **self._cost(key),
                                 "error": f"{type(exc).__name__}: {safe_str(exc)[:500]}",
                                 **({"resumed": True} if resumed else {})})
+            self._failures += 1
+            incident: BaseException | None = None
+            if isinstance(exc, TurnNotResumable) or (isinstance(exc, UnitTurnFailed) and exc.account_wide):
+                incident = exc  # a run incident (user ruling 2026-11-23)
+            elif self._failures >= FAILURE_LIMIT:
+                # The overseer gates every hand-out, so failing again and again hits every agent: a run
+                # incident by the two-scopes ruling (main's ruling C3), resumable from the shell.
+                from auto_research.harness.loop import RunIncident
+
+                incident = RunIncident(f"the overseer failed {self._failures} reviews in a row, the last "
+                                       f"({type(exc).__name__}: {safe_str(exc)[:300]}); no hand-out can go")
+                incident.__cause__ = exc
+            if incident is not None and control is not None:
+                control.fail(incident)
             return Review(approved=False, failure=exc)
+        self._failures = 0
         word = "approved" if verdict.approved else "rejected"
         await self._record(REVIEW, f"the overseer {word} {line['from']}'s {line['kind']} of {line['target']}",
-                           {**line, "verdict": word, "reasons": verdict.reasons, "cost_usd": self._cost(key),
+                           {**line, "verdict": word, "reasons": verdict.reasons, **self._cost(key),
                             **({"resumed": True} if resumed else {})})
         return Review(approved=bool(verdict.approved), reasons=verdict.reasons)
 
@@ -415,13 +446,13 @@ class Overseer:
                 # The run stopped before the review's turn began: nothing holds the seat, and nothing
                 # would be handed out, so no turn is paid for (review E3 C1).
                 await self._record(REVIEW, f"the overseer's review {key} never began",
-                                   {**line, "verdict": "failed", "reasons": "", "cost_usd": 0.0, "resumed": True,
+                                   {**line, "verdict": "failed", "reasons": "", **self._cost(key), "resumed": True,
                                     "error": "the run stopped before its review began; nothing was handed out"})
                 return
             task = _receipt_text(getattr(self.spawner.context, "run_id", None), data.get("task_receipt"))
             if task is None:
                 await self._record(REVIEW, f"the overseer's review {key} cannot be re-issued",
-                                   {**line, "verdict": "failed", "reasons": "", "cost_usd": 0.0, "resumed": True,
+                                   {**line, "verdict": "failed", "reasons": "", **self._cost(key), "resumed": True,
                                     "error": f"its task ({data.get('task_receipt')}) cannot be read back"})
                 return
             await self._run(key, task, line, resumed=True)
@@ -437,21 +468,28 @@ class Overseer:
         except HistoryError:
             return []
 
-    def _cost(self, key: str) -> float:
-        """The review turn's cost: the ``cost.call`` lines of the overseer's model role from the
-        review's request line to the next request (reviews run one at a time under the lock, so every
-        such line is this review's)."""
+    def _cost(self, key: str) -> dict[str, float]:
+        """The review's cost, as its ``overseer.review`` line records it: ``cost_usd``, every
+        ``cost.call`` line of the overseer's model role from the review's request line to the next
+        request (reviews run one at a time under the lock, so every such line is this review's), and
+        ``compaction_cost_usd``, those of them before the review's turn started (the fork that compacts
+        its earlier reviews into the turn's seed, main's ruling C6)."""
         role = getattr(self.unit.definition, "model", OVERSEER)
-        total, seen = 0.0, False
+        total, before, seen, started = 0.0, 0.0, False, False
         for row in self._rows():
             data = row.get("data") or {}
-            if row.get("event") == REQUEST:
+            event = row.get("event")
+            if event == REQUEST:
                 if seen:
                     break
                 seen = data.get("key") == key
-            elif seen and row.get("event") == "cost.call" and data.get("role") == role:
-                total += float(data.get("total_cost_usd") or 0.0)
-        return round(total, 6)
+            elif seen and event == "unit.turn.start" and row.get("actor") == OVERSEER:
+                started = True
+            elif seen and event == "cost.call" and data.get("role") == role:
+                cost = float(data.get("total_cost_usd") or 0.0)
+                total += cost
+                before += 0.0 if started else cost
+        return {"cost_usd": round(total, 6), "compaction_cost_usd": round(before, 6)}
 
     async def _record(self, event: str, summary: str, data: Mapping[str, Any]) -> None:
         monitor = getattr(self.spawner.context, "monitor", None)

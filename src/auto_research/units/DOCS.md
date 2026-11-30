@@ -1111,10 +1111,16 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   class `overseer_verdict` (`orchestration.yaml` `report_jobs`: `overseer_written` (parse: written, no
   ⟦ ⟧), `overseer_rules` (route: approved set, reasons written)), as the co-lead's verdict is.
 - **Failure.** A review that ends without a verdict is that hand-out's honest failure, answered to the
-  caller, never an approval; an account-wide failure or `TurnNotResumable` also stops the run
-  (`RunControl.fail`, a run incident).
+  caller, never an approval; an account-wide failure, `TurnNotResumable`, or `FAILURE_LIMIT` (3) reviews
+  failed in a row (a verdict resets the count; main's ruling C3: the gate on every hand-out failing hits
+  every agent) also stops the run (`RunControl.fail`, a run incident, resumable from the shell).
 - **Cost** (`cost_usd` on `overseer.review`): the `cost.call` lines of the overseer's model role from the
-  review's request line to the next request (the lock makes each that review's alone).
+  review's request line to the next request (the lock makes each that review's alone); of them,
+  `compaction_cost_usd` those before the review's turn started: the fork compacting its earlier reviews
+  into the turn's seed (main's ruling C6).
+- **Its seat's edits** (main's ruling C4): `seats={"overseer": {...}}` takes `model` and `caps` only
+  (`SEAT_EDITS`); any other field is refused at the launch's seat check (`graph.runtime.check_seat_topology`,
+  `wire_seat_files`), before any file.
 - **Resume** (D5). A stopped keyed turn holds its seat busy until its key is re-issued, so the overseer's
   reviews are restored by the spawn registry (`Spawner.restore` → `Overseer.restore`: the unit's turns,
   every request key taken, a request without its review pending) and re-issued at the start
@@ -1275,7 +1281,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, kind, caller, target, brief, grant,
   view) -> str`; `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
-  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000).
+  (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3), `SEAT_EDITS`
+  (`model`, `caps`), `seat_edit_problem(edits) -> str | None`.
 - `units.run.Run.check_spawn(parent, definition, *, call) -> None`: the rules of `spawn` without recording
   (raises `SpawnRefused`); the overseer reviews only a hand-out they let go.
 
@@ -1743,3 +1750,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   line, turn, review line), so a queued hand-out sees what the one before it created and its cost is its
   own (A1, A4); the hand-out's own brief shown whole (A3); a request whose turn never began is closed at
   the resume with no turn (C1); `_rows` reads none only for a unit with no ledger file.
+- 2026-11-30 — Overseer, main's rulings C3, C4, C6: `FAILURE_LIMIT` (3) reviews failed in a row end the run as a
+  run incident; the overseer's seat takes edits to `model` and `caps` only (`SEAT_EDITS`, refused at the
+  launch's seat check); `overseer.review` names `compaction_cost_usd` (the seed's fork) beside `cost_usd`.

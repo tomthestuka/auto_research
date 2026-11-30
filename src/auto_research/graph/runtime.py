@@ -494,6 +494,17 @@ def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str,
     return vendors
 
 
+def _refuse_overseer_edits(edits: Mapping[str, Mapping[str, Any]] | None) -> None:
+    """The overseer's seat takes edits to its model and caps only (main's ruling C4; ``units.overseer``):
+    ``units.seats.SeatError`` naming the fields otherwise."""
+    from auto_research.units.overseer import seat_edit_problem
+    from auto_research.units.seats import SeatError
+
+    problem = seat_edit_problem(edits)
+    if problem is not None:
+        raise SeatError(problem)
+
+
 async def check_seat_topology(
     run_id: str,
     edits: Mapping[str, Mapping[str, Any]] | None,
@@ -516,6 +527,7 @@ async def check_seat_topology(
             raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch "
                             "wrote them; start a new run to change a seat")
         classes = _seat_classes(**seats)
+        _refuse_overseer_edits(edits)
         templates = _templates(classes)
         if resume and seats_dir(run_id).is_dir():
             read_seats(run_id, classes)
@@ -567,6 +579,7 @@ async def wire_seat_files(
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
     else:
+        _refuse_overseer_edits(edits)
         definitions = seat_definitions(templates, edits, classes=classes,  # before any file
                                        vendors=_seat_vendors(templates, edits, units))
         seats, how = seed(run_id, definitions), "seeded"

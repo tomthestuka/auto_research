@@ -661,3 +661,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   a seat holding no grant.
 - 2026-11-30 — `run_research_nohup(overseer=False)` and `_default_launcher(overseer=)`: an overseen detached
   launch passes `--overseer`; its `--resume` re-launch runs as recorded.
+- 2026-11-30 — `check_seat_topology` and `wire_seat_files` refuse an overseer seat edit other than `model`
+  and `caps` (`_refuse_overseer_edits`, main's ruling C4).
