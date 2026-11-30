@@ -342,7 +342,7 @@ def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
         prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
     )
-    filed = _run(lead.execute(AUTHOR_CHAIN_TOOL, {"first_link": _link(0), "additional_links": []}))
+    filed = _run(lead.execute(AUTHOR_CHAIN_TOOL, {"links": [_link(0)]}))
     assert not filed.is_error, filed.text
     brief = cycle.briefs["spec1"]
     assert brief.locked_by is None and brief.receipt is None
@@ -372,7 +372,7 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
         )
         tools = loop_hooks.tool_set(lead, free=frozenset(), terminal=frozenset())
         link = {**_link(0), "science_context": "The band totals of {{analyst_worker_0:r99}} set the scale."}
-        filed = _run(tools.get(AUTHOR_CHAIN_TOOL).execute({"first_link": link, "additional_links": []}))
+        filed = _run(tools.get(AUTHOR_CHAIN_TOOL).execute({"links": [link]}))
         assert not filed.is_error, filed.text
         return tools, cycle
 

@@ -53,7 +53,7 @@ def _opened_chain(monkeypatch, lead, status="committed"):
     async def file_and_open():
         token = CALL.set("call_7")
         try:
-            return await execute_author_chain(chain, {"first_link": GOOD_LINK, "additional_links": []})
+            return await execute_author_chain(chain, {"links": [GOOD_LINK]})
         finally:
             CALL.reset(token)
 
@@ -165,7 +165,7 @@ def test_a_pipeline_tool_called_after_its_turn_ended_is_answered_not_run():
     once the turn that held the chain is over, each is answered as an error and nothing is filed."""
     provider, chain = holder_source()
     chain.lead.pipeline.end()
-    for name, arguments in (("author_chain", {"first_link": GOOD_LINK, "additional_links": []}),
+    for name, arguments in (("author_chain", {"links": [GOOD_LINK]}),
                             ("submit_for_review", {}), ("wait_for_reply", {})):
         out = _run(provider.execute(name, arguments))
         assert out.is_error and "not enabled" in out.text, (name, out.text)

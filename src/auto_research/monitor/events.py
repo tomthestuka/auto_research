@@ -31,8 +31,9 @@ TEAM_LABELS = {
 #: target, ``unit.turn.result`` ``briefs``), and result reports no longer hold ``tool_request``,
 #: ``what_to_probe`` or ``follow_up``. 3 (row RC0, 2026-11-24): ``run.start`` records each report
 #: class's jobs (``report_jobs``), which a resume binds, and the run's seat files name no
-#: ``validators``.
-LEDGER_FORMAT = 3
+#: ``validators``. 4 (2026-11-30): a recorded ``author_chain`` call files its chain as one list,
+#: ``links`` (the K8 crash reopen files the briefs again from it).
+LEDGER_FORMAT = 4
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.

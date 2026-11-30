@@ -368,6 +368,10 @@ class Sent:
     tool_choice: str
     images: list[Any]
     documents: list[Any]
+    definitions: list[dict] = field(default_factory=list)
+    """The tool definitions declared on the call, whole, as the provider adapter received them."""
+    schema: Any = None
+    """The structured output asked for on the call (a Pydantic class), or ``None``."""
 
     def text(self) -> str:
         """Everything the model could read on this call, the system prompt included."""
@@ -421,13 +425,14 @@ class ScriptedProvider:
         if self.link_records is not None and getattr(schema, "__name__", "") == "LinkSummary":
             # The lead's fork for a closed link's record: answered by the compactor script, its
             # text item read as the record's summary.
-            answer = await self.link_records.call(messages, config, tools=tools,
+            answer = await self.link_records.call(messages, config, schema=schema, tools=tools,
                                                   tool_choice=tool_choice, cache_prefix=cache_prefix)
             return ModelResponse(stop="end_turn", parsed={"analysis": "", "summary": answer.content})
         await asyncio.sleep(0)  # a network call yields to the event loop; other seats run meanwhile
         self._calls += 1
         sent = Sent(messages=list(messages), tools=[t["name"] for t in tools or ()],
-                    tool_choice=tool_choice, images=list(images), documents=list(documents))
+                    tool_choice=tool_choice, images=list(images), documents=list(documents),
+                    definitions=[dict(t) for t in tools or ()], schema=schema)
         self.sent.append(sent)
         try:
             if not self.script:
@@ -975,7 +980,6 @@ def _clear_config_caches() -> None:
     from auto_research.agents import roles
 
     roles._react_loop_cap.cache_clear()
-    roles._structured_retry_cap.cache_clear()
 
 
 def _set_env(stack: contextlib.ExitStack | contextlib.AsyncExitStack, name: str, value: str) -> None:
@@ -2053,7 +2057,7 @@ def brief_step(tool: str = NEW_TOOL, *, package: str = "demo_utils") -> tuple[st
         "validation_data": [dict(VALIDATION_RECORD)],
         "arguments": [dict(a) for a in BRIEF_ARGUMENTS], "returns": [dict(r) for r in BRIEF_RETURNS],
     }
-    return "author_chain", {"first_link": link, "rationale": "The analysts need the band totals."}
+    return "author_chain", {"links": [link], "rationale": "The analysts need the band totals."}
 
 
 def submit_step() -> tuple[str, dict]:

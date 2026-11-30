@@ -132,6 +132,7 @@ RETIRED_KEYS: dict[str, str] = {
     "repl_init_py": "is retired; write the default environment's envs/<id>/boot.py in the toolkit",
     "analyze_probe": "is retired; write the default environment's envs/<id>/env.yaml probe",
     "gate_readonly_roots": "is retired; list the data sets under test_data",
+    "structured_retry_cap": "is retired (no role makes a structured call over a payload); delete the key",
 }
 
 

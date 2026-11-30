@@ -21,7 +21,7 @@ from auto_research.schemas import AnalysisTask
 from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link, _wire
 from tests.test_consensus_authoring import AuthoringWorker
 
-ONE = ("author_chain", {"first_link": _link(0), "additional_links": [], "rationale": "r"})
+ONE = ("author_chain", {"links": [_link(0)], "rationale": "r"})
 
 
 class _VendorError(Exception):

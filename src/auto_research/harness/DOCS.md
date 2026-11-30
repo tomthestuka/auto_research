@@ -394,7 +394,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
 - Depended on by: `agents/compaction.py` (the roles' `ContextHost`; re-exports), `agents/images.py`
   and `agents/history.py` (re-exports), `agents/loop_hooks.py` (`ContextTurn` and `Segments`
   subclass the context hooks), `units/unit.py` (`_history_seed`),
-  `agents/roles.py` (`_record_context_edit`); `agents/react.py` (re-exports `ToolOutcome`); `agents/roles.py` (`_react_loop`
+  `agents/react.py` (re-exports `ToolOutcome`); `agents/roles.py` (`_react_loop`
   runs `run_loop`; re-exports the failures and helpers under their old names);
   `agents/loop_hooks.py` (the roles' host and hooks); `graph/builder.py` and
   `consensus/strategy.py` (contain `UnitTurnFailed`); the guard and the units (step 1 groups B, C).

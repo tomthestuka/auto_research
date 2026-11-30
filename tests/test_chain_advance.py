@@ -250,7 +250,7 @@ def _link(i):
 
 # The second link builds on the first, so they run one after the other (row K5 opens independent
 # links at once).
-CHAIN = ("author_chain", {"first_link": _link(0), "additional_links": [{**_link(1), "depends_on": [{"link": "spec1"}]}],
+CHAIN = ("author_chain", {"links": [_link(0), {**_link(1), "depends_on": [{"link": "spec1"}]}],
                           "rationale": "r"})
 SUBMIT = ("submit_for_review", {})
 REBUT = ("respond_to_review", {"message": "the edge case is covered by the second test"})
@@ -397,7 +397,7 @@ def test_every_rebuttal_outcome_carries_the_coders_narration(tmp_path, monkeypat
 # ── C2b: a close that goes wrong is told, never lost ─────────────────────────
 
 
-ONE_LINK = ("author_chain", {"first_link": _link(0), "additional_links": [], "rationale": "r"})
+ONE_LINK = ("author_chain", {"links": [_link(0)], "rationale": "r"})
 
 
 def _failing_git(monkeypatch, *failing):
@@ -524,9 +524,9 @@ def test_a_spent_session_whose_disconnect_raises_still_has_its_tree_reset(tmp_pa
 
 
 # Each link builds on the one before, so they open one after the other (row K5).
-THREE_LINKS = ("author_chain", {"first_link": _link(0),
-                                "additional_links": [{**_link(1), "depends_on": [{"link": "spec1"}]},
-                                                     {**_link(2), "depends_on": [{"link": "spec2"}]}],
+THREE_LINKS = ("author_chain", {"links": [_link(0),
+                                          {**_link(1), "depends_on": [{"link": "spec1"}]},
+                                          {**_link(2), "depends_on": [{"link": "spec2"}]}],
                                 "rationale": "r"})
 
 

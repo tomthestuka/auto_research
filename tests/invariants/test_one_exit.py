@@ -168,8 +168,8 @@ def _briefs(run) -> list[str]:
 def _two_links():
     """One ``author_chain`` call briefing two links, the second a different tool."""
     tool, arguments = brief_step()
-    second = {**arguments["first_link"], "proposed_tool_name": "band_means"}
-    return tool, {**arguments, "additional_links": [second]}
+    second = {**arguments["links"][0], "proposed_tool_name": "band_means"}
+    return tool, {**arguments, "links": [*arguments["links"], second]}
 
 
 def test_turn_end_records_a_brief_no_link_closed_as_filed(tmp_path):

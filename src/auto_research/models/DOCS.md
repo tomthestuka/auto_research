@@ -232,8 +232,8 @@ providers by editing YAML alone
   and forbids a call** — the terminal-compose shape, so a replayed trajectory's items still
   resolve against declared tools. Each tool is
   a provider-neutral dict `{"name", "description", "input_schema"}`. There is no
-  prompt-injected JSON schema; agents validate the parsed dict with Pydantic
-  (`_structured_loop`) and retry on an off-schema shape, failing loudly on cap exhaustion.
+  prompt-injected JSON schema; a caller validates the parsed dict with Pydantic (the compaction
+  fork asks once more for a missing section, `agents.compaction`).
 - **`ModelResponse` is the neutral assistant turn, in both directions** — the analogue of
   Anthropic `Message.content`, OpenAI `response.output` and Google `Content.parts`. An adapter
   returns it and `_react` appends it straight back, so the turn replayed is the turn received
@@ -295,6 +295,8 @@ turns on one distinction:
 - Internal: `auto_research.env` (`provider_retry_policy` — the transient-retry knobs).
   `keys.py` depends on nothing but the standard library, so the pool is safe to read from
   any layer.
+- `schema_limits` imports `anthropic.lib._parse._transform` through the Anthropic adapter (the SDK's
+  own output-schema transform).
 - Imported by: `auto_research.agents`, `auto_research.observability`,
   `auto_research.preflight` (`check_api_key_fallbacks`), `auto_research.sandbox.merge_flow`
   (the coder's environment).
@@ -610,6 +612,24 @@ turns on one distinction:
   `ModelResponse`. The Anthropic `schema=` path uses `messages.parse(output_format=)`
   (the SDK's `transform_schema` strict-ifies the Pydantic model and the API constrains
   decoding); `tools=` uses `messages.create`.
+- `anthropic.tool_entry(tool) -> dict` — the Messages API entry `AnthropicProvider.call` sends for one
+  of our tool definitions (name, description, input schema, `strict` when the tool asks for it),
+  before its tool-search and cache marks. `anthropic.output_schema(schema) -> dict` — the JSON output
+  schema the SDK sends for a Pydantic class (`to_json_output_format`). `anthropic.request_schemas(tools,
+  schema) -> (strict input schemas, output schemas)` — one request's schemas as sent, what the limits
+  count.
+- `schema_limits` — the documented limits on the schemas one request asks a provider to compile:
+  `SCHEMA_LIMITS` (provider -> `SchemaLimit(what, cap, count, source)` rows, each from that provider's
+  own documentation), `WIRE` (provider -> how its adapter sends one request's schemas),
+  `parameters(schema)` (every parameter at any depth: an object's properties, an array item's, an
+  `anyOf` branch's, a `$ref` target's at its use, with whether `required`), `is_union`,
+  `counts(provider, tools, schema)`, `wire_problems(provider, tools, outputs)`,
+  `request_problems(provider, tools, schema) -> list[str]`. Anthropic's rows (structured-outputs page,
+  "Schema complexity limits", read 2026-11-30): 20 strict tools, 24 optional parameters and 16
+  parameters with union types (`anyOf` or a type array) per request, across its strict tools' and JSON
+  output schemas. Counting every depth reproduces Anthropic's own count twice (26 for the two-field
+  `author_chain`, LV6; 26 again for a mutated chain probed live). Checked by the quick tier only
+  (`tests/test_schema_limits.py`, user ruling 2026-11-30: no launch check).
 
 ## Changelog
 Compacted 2026-11-21 (D1); detail in git history.
@@ -640,3 +660,23 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-22 — Step 3 row CF: `HarnessName` = `auto_research | claude-agent-sdk | openai-codex` (ruling: runtimes by
   package name); `RoleModelConfig.runtime`; `media_probe` and `_doc_parse` test the runtime, not `harness is None`.
 - 2026-11-22 — docs review fixes (step 3): unit runtime pairing wording.
+- 2026-11-30 — `schema_limits` (Anthropic's documented strict-schema limits, counted over what the adapter
+  sends) and `anthropic.tool_entry` / `output_schema` / `request_schemas` (the adapter's tool entry and
+  output schema, one function each, the call and the count sharing them), after a live worker's first
+  call was refused (LV6: 26 union-typed parameters, limit 16). Residuals: OpenAI documents per-schema
+  limits (5000 properties, 10 nesting levels, 120,000 characters of names and enum values, 1000 enum
+  values) without saying how a level is counted, and our schemas sit two orders of magnitude under
+  them, so they are not encoded; DeepSeek, Z.AI and DashScope document none; Anthropic's internal
+  grammar-size limit and its 180 s compile timeout have no documented count; an SDK runtime's door
+  tools reach their model over MCP, which carries no `strict`, so only its fork's output schema is
+  counted; a reviewer seat holding the coding pipeline is covered by the test's worst case only (the
+  drivers' reviewer cannot run a pipeline turn, and `author_chain_tool_def` takes no argument, so it
+  declares the definition the lead and worker holders send) (main's rulings 2026-11-30).
+- 2026-11-30 — Row SL review: a property that is a `$ref` counts as its target (a union behind it counts);
+  the GUARD scan also finds `strict=`, `setdefault("strict")`, `output_config` and Gemini's
+  `response_schema`. Residuals (main's rulings): a schema handed on in `**kwargs` is not scanned; a union
+  as an array's `items` and a `$def` used twice have no documented count (counted: not as a parameter,
+  and once per use); the optional-parameter count was never checked against a live refusal (every
+  strict schema here makes every property required); the live probe sent no output schema (the fork's
+  count 0 on every limit); `author_chain` holds 14 of Anthropic's 16 union-typed parameters, so two more
+  nullable link fields fail the quick tier.

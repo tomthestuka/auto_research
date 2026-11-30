@@ -180,7 +180,7 @@ HOLDER, TURN = "analyst_lead", "analyst_lead#t1"
 
 def _chain_call(call: str, tool: str = "author_chain", args: dict | None = None):
     return {"actor": HOLDER, "event": f"{HOLDER}.run_cycle.tool_call",
-            "data": {"tool": tool, "tool_call_id": call, "args": json.dumps(args or {"first_link": {"n": call}})}}
+            "data": {"tool": tool, "tool_call_id": call, "args": json.dumps(args or {"links": [{"n": call}]})}}
 
 
 def _result(call: str, error: bool, tool: str = "author_chain"):
@@ -207,7 +207,7 @@ def test_a_resume_reads_the_links_left_open_and_the_chains_filed():
     )
     assert [d["group"] for d in stopped_links(rows, HOLDER, TURN)] == ["g/c2.2", "g/c3"]
     assert stopped_links(rows, HOLDER, TURN)[0]["sequence"] == 6
-    assert [a["first_link"]["n"] for a in filed_chains(rows, HOLDER, TURN)] == ["c2", "c3"]
+    assert [a["links"][0]["n"] for a in filed_chains(rows, HOLDER, TURN)] == ["c2", "c3"]
     assert not _turn_ended(rows, HOLDER, TURN)
     ended = rows + [{"sequence": 99, "actor": HOLDER, "event": "unit.turn.end", "data": {"turn": TURN}}]
     assert _turn_ended(ended, HOLDER, TURN)
@@ -253,7 +253,7 @@ def test_a_filing_line_gives_a_kept_turns_briefs_their_filed_ids():
     start = {"actor": HOLDER, "event": "unit.turn.start", "data": {"turn": TURN}}
     filing = {"actor": HOLDER, "event": FILING_EVENT, "data": {"call": "c9", "first": 3}}
     rows = _rows(start, filing, _chain_call("c9"), _open("g/c9", "spec3"))
-    assert filed_chain_calls(rows, HOLDER, TURN) == [({"first_link": {"n": "c9"}}, 3)]
+    assert filed_chain_calls(rows, HOLDER, TURN) == [({"links": [{"n": "c9"}]}, 3)]
 
 
 def test_a_landing_that_ends_without_landing_writes_its_failed_line_and_leaves_the_queue(tmp_path, monkeypatch):

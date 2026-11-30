@@ -175,8 +175,6 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.status_react_loop_cap` — cap for the `/status` reporter's ledger
   investigation. Defaults to 6, deliberately tight: a human is waiting on a phone, and the
   ledger it reads runs to thousands of events.
-- `orchestration.yaml.structured_retry_cap` — bounded off-schema structured-output retry
-  count.
 - `orchestration.yaml.coder_wait_floor_s` / `coder_wait_default_s` / `coder_wait_max_s` — the
   analyst lead's blocking `wait_coder` (defaults 60 / 300 / 1800 s, read per call via
   `env.coder_wait_limits_s`, kept ordered floor ≤ default ≤ max). A requested timeout below the
@@ -473,3 +471,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-28 — Value boxes row 6: `report_jobs` lists `citations_lineage` after `citations_evidence` for every result class and `answer` (both `orchestration.yaml` and `.example`); it is required, so a run launched before it is refused at resume.
 - 2026-11-29 — Phase 3 step 6 row K5: `tool_author_cap` reads per toolkit per run (one pool every holder draws from), no longer per analysis.
 - 2026-11-29 — Phase 3 step 6 row K6 (design §12): `units/*.yaml` `coding_pipeline` folded into `grant.author_tools` and `grant.children` renamed `grant.spawn`; the lead's template authors into `[research_toolkit]`, the other three `[]`.
+- 2026-11-30 — `structured_retry_cap` retired (its only reader, `AgentRole._call`, had no caller); preflight
+  `config_keys` names it with "delete the key".
