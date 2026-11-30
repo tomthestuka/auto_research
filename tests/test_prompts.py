@@ -565,6 +565,8 @@ def test_a_channel_span_is_kept_when_its_condition_holds_and_dropped_otherwise()
     assert render_channel("multi<?spawn \nline\n?>end", ()) == "multiend"
     with pytest.raises(ValueError, match="no channel tool"):
         render_channel("<?ask x?>")  # every unit holds ask (user ruling 2026-11-30)
+    with pytest.raises(ValueError, match="no channel tool"):
+        render_channel("<?!!spawn x?>")
     with pytest.raises(ValueError, match="does not close"):
         render_channel("<?spawn x")
 

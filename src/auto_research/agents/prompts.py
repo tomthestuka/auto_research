@@ -119,7 +119,7 @@ def render_channel(text: str, held: Iterable[str] | None = None) -> str:
 
     def keep(condition: str) -> bool:
         terms = [term for alternative in condition.split("|") for term in alternative.split("&")]
-        unknown = sorted({term.lstrip("!") for term in terms} - CHANNEL_TOOLS)
+        unknown = sorted({term[1:] if term.startswith("!") else term for term in terms} - CHANNEL_TOOLS)
         if unknown:
             raise ValueError(f"a prompt span names {', '.join(unknown)}, which is no channel tool "
                              f"({', '.join(sorted(CHANNEL_TOOLS))})")
