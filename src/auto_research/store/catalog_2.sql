@@ -95,7 +95,9 @@ END $$;
 
 -- The human retires a product (its own login only, as clear_flag): state 'retired', its reason kept,
 -- one `retire` event naming every object it recorded and the state it left. A product being made
--- (claimed) is refused, as are an unknown or already retired one and a blank reason. When the
+-- (a live claim) is refused, as are an unknown or already retired one and a blank reason; an expired
+-- claim (a production abandoned, its partial bytes unadopted) may be retired: its owner's late commit
+-- or fail, and the reconciler's adopt_orphan, all need the claimed state, so none lands after it. When the
 -- product is current for its (bucket, kind, subject), the pointer moves in the same transaction to
 -- `replacement` (the newest qualifying other product, chosen by the reconciler's rule; NULL for
 -- none), compared-and-swapped on `expected_seq`: on a mismatch nothing changes and
@@ -127,8 +129,8 @@ BEGIN
     RAISE EXCEPTION 'retire refused: product % is already retired', retire.hash
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
-  IF p.state = 'claimed' THEN
-    RAISE EXCEPTION 'retire refused: product % is being made (claimed by % until %); retire it once it is committed or failed',
+  IF p.state = 'claimed' AND p.lease_until > clock_timestamp() THEN
+    RAISE EXCEPTION 'retire refused: product % is being made (claimed by % until %); retire it once it is committed, failed or its claim has expired',
       retire.hash, p.owner, p.lease_until USING ERRCODE = 'invalid_parameter_value';
   END IF;
   SELECT * INTO c FROM catalog.current cur WHERE cur.recipe_hash = retire.hash FOR UPDATE;

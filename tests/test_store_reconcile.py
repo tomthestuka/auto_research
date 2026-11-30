@@ -1148,6 +1148,31 @@ def test_retiring_the_only_product_leaves_its_pointer_at_none_and_the_catalog_li
     asyncio.run(check())
 
 
+def test_an_abandoned_claim_is_retired_and_its_partial_bytes_freed(env, tmp_path):
+    """Main's ruling Q4: an expired claim the reconciler cannot adopt (no recipe file) may be retired;
+    its partial upload goes, and its owner's late commit is refused."""
+    pw = _human_file(env, tmp_path)
+
+    async def setup():
+        w = await Producer(env).__aenter__()
+        h = await w.claim(_subject(), lease=SHORT_LEASE)
+        partial = w.put(h, b"half an upload")
+        return w, h, partial
+    w, h, partial = asyncio.run(setup())
+    time.sleep(LEASE_WAIT_S)
+    _retire("--recipe", h, "--reason", "abandoned production", *pw)
+    assert not _versions(env, partial["key"])
+
+    async def late():
+        try:
+            with pytest.raises(errors.InvalidParameterValue, match="is retired, not claimed"):
+                await w.commit(h, [partial])
+        finally:
+            await w.__aexit__(None, None, None)
+    asyncio.run(late())
+    assert asyncio.run(_state(env, h))["state"] == "retired"
+
+
 def test_retire_is_the_humans_own_act_with_a_reason_on_a_finished_product(env, tmp_path):
     """Refused: a blank reason, an unknown recipe, a product being made, an already retired one, and
     every login but the human's (the runtime's superuser admin, its reconciler, a producer)."""

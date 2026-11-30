@@ -234,7 +234,7 @@ human (bootstrap superuser, or a login in `owner`): owns the schema; rolls back 
   | `failed` with no objects | claim | `claimed` (retry; generation + 1) |
   | `committed` or `verified` | the reconciler's verify | `verified`, `failed` or `nondeterministic` |
   | `claimed` with an expired lease | adopt_orphan | `committed` |
-  | `committed`, `verified`, `failed` or `nondeterministic` | the human's retire | `retired` (final; claim answers `retired`) |
+  | `committed`, `verified`, `failed`, `nondeterministic`, or `claimed` with an expired lease | the human's retire | `retired` (final; claim answers `retired`) |
 
   - **Terminal states:** `failed` with objects and `nondeterministic`. Their objects hold the recipe's create-once keys. Claim answers with the state and its reason, and the human decides.
   - **A commit after the lease expired** is accepted as long as no other agent took the claim over.
@@ -289,7 +289,7 @@ recipe (its object rows name deleted versions).
 
 | Function | Returns, and refusals |
 |---|---|
-| `catalog.retire(hash, reason, replacement, expected_seq) → {status: retired \| mismatch, recipe_hash, previous_state, objects, pointer}` | The human's own login only (`_as_human`, 42501 otherwise). State `retired`, `product.reason` the reason, one `retire` event (reason, previous state, every object, the pointer move). When the product is current, its pointer moves in the same transaction to `replacement` (compared-and-swapped on `expected_seq`; a mismatch changes nothing), one history row and one `move_current` event, `human_override` false; `replacement` must be a verified, unflagged other product of that (bucket, kind, subject), or NULL. Refuses a blank reason, an unknown product, a claimed one, an already retired one (22023). |
+| `catalog.retire(hash, reason, replacement, expected_seq) → {status: retired \| mismatch, recipe_hash, previous_state, objects, pointer}` | The human's own login only (`_as_human`, 42501 otherwise). State `retired`, `product.reason` the reason, one `retire` event (reason, previous state, every object, the pointer move). When the product is current, its pointer moves in the same transaction to `replacement` (compared-and-swapped on `expected_seq`; a mismatch changes nothing), one history row and one `move_current` event, `human_override` false; `replacement` must be a verified, unflagged other product of that (bucket, kind, subject), or NULL. Refuses a blank reason, an unknown product, a live claim (an expired one may be retired: a late commit, fail or adopt needs `claimed`), an already retired one (22023). |
 | `catalog.retire_done(hash, deleted jsonb, absent jsonb) → {status: deleted, …}` | The human's own login only. One `retire.deleted` event naming the versions deleted and those already gone. Refuses a product not retired, or whose deletion is already recorded (22023). |
 
 **Tables** (SELECT for `reader`):
@@ -822,7 +822,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 ```
 - Run again on a retired product whose deletion is not recorded (a run cut short), it does steps 2–3; on
   one whose deletion is recorded it is refused. Refused before anything changes: a blank reason, an unknown
-  recipe, a product being made (claimed). No agent role may retire (the functions check the human's own
+  recipe, a product being made (a live claim; an abandoned, expired claim is retired, main's ruling Q4). No agent role may retire (the functions check the human's own
   login) and agents keep their `DeleteObject` deny.
 - After it: `claim` answers `retired`, so the toolkit's helper refuses the recipe ("a human decides"); the
   toolkit's `data_catalog` lists only committed and verified products, so it drops out; `catalog_query`
@@ -836,8 +836,8 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   versions are found by a HEAD of each unrecorded version of the bucket (as the reconciler's sweep does).
   The pointer's replacement is chosen with this process's toolkit contract; a product the run's toolkits
   would qualify but this one does not is promoted by the next reconciler pass (the pointer is no override).
-  A claimed product is refused, an expired claim the reconciler cannot adopt included (its partial bytes
-  stay flagged orphans). A call pinned before a retire, or a coding link whose brief's records were
+  A producer still uploading after its lease expired and the retire completed leaves versions no rerun
+  deletes and no pass flags (the retire is recorded done). A call pinned before a retire, or a coding link whose brief's records were
   accepted before it, meets the deleted version as the store's plain 404, not the retired text. Each pin
   and named-version check opens one catalog session per record (10 s statement timeout). A finding the
   reconciler computed just before a retire commits can be logged once (the state read and the flag are two
@@ -996,3 +996,4 @@ current behaviour; this list keeps each one-line.
   recorded nothing has its bytes freed); an unreadable or undeletable version is named and leaves the deletion
   unrecorded for a rerun; a replacement refused meanwhile is decided again; UTC dates; the catalog read for a
   retired record carries a 10 s statement timeout.
+- 2026-11-30 — Main's ruling Q4: `catalog.retire` accepts an expired claim (an abandoned production).
