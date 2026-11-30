@@ -1,0 +1,224 @@
+{
+ "source": {
+  "ledger": "32814459eaa5f38a748ae2b879da0569",
+  "file": "monitor.jsonl",
+  "line": 5785,
+  "event": "analyst_lead.run_cycle.tool_call",
+  "tool": "author_chain",
+  "field": "first_link",
+  "tool_spec_id": "toolspec-7b11e05d27af"
+ },
+ "link": {
+  "request_kind": "new_capability",
+  "science_context": "Converting IXPE PA(E) Faraday rotation bounds to line-of-sight n_e*B_parallel integrals with the pure Bessel-ratio hot-plasma suppression S = K0(1/Theta_e)/K2(1/Theta_e) (energy-independent) omits a term: the relativistic thermal rotativity of Marszewski et al. 2021 (Eqs. 36-37, following Dexter 2016 / Shcherbakov 2008) carries an additional finite-frequency term DeltaJ5(X) that subtracts from K0. Nothing in the toolkit evaluates that term, and nothing verifies symbolically that the DeltaJ5 -> 0 limit of the relativistic formula is exactly the cold-plasma RM law times K0/K2. We need a general, tested capability that (a) emits the symbolic reduction as a receipt and (b) tabulates the correction size over an energy grid, electron temperature and magnetic-field range, so any future rotativity-based limit can state how far it sits from the exact relativistic expression.",
+  "expected_behavior": "Add a NEW package `plasma_theory_utils`, laid out like the template package, whose module `lib/pol_theory.py` exposes ONE public function, and surface it as one new `skills/TOOL_MANIFEST` entry `research_toolkit.plasma_theory_utils.faraday_rotativity_grid` pointing at `plasma_theory_utils.lib.pol_theory.faraday_rotativity_grid`. No files are written; the result is a JSON-serialisable dict whose printed text repeats the full payload.\n\nSIGNATURE\n```python\ndef faraday_rotativity_grid(\n    theta_e: float,\n    b_gauss: float | list[float],\n    energies_kev: list[float] = (2.0, 3.0, 4.0, 5.0, 6.0, 8.0),\n    pitch_angle_deg: float = 90.0,\n    shcherbakov_x_max: float = 200.0,\n    nu_over_nu_c_min: float = 100.0,\n    include_symbolic: bool = True,\n) -> dict\n```\nAll of theta_e, b_gauss, energies_kev, pitch_angle_deg are caller-set axes; the listed values are DEFAULTS, not fixed choices.\n\nPHYSICS AND UNITS (Gaussian CGS; this is the part you must not improvise)\n- Photon frequency: `nu = E_keV * 1e3 * e_SI / h_SI` in Hz (use scipy.constants; 2 keV -> ~4.836e17 Hz).\n- Electron cyclotron frequency: `nu_c = e_esu * B / (2*pi*m_e*c)` in Hz with Gaussian-CGS constants derived from scipy.constants (e_esu = 4.80320471e-10 statC, m_e in g, c in cm/s); numerically nu_c ~= 2.799e6 * B[G] Hz.\n- `nu_s = (2/9) * nu_c * sin(theta) * theta_e**2`, `X = nu / nu_s`, with theta = pitch_angle_deg.\n- `DeltaJ5(X) = 0.4379 * log(1.0 + 1.3414 * X**(-0.7515))`.\n- Relativistic thermal rotativity: `rho_V = (2*n_e*e_esu**2*nu_c/(m_e*c*nu**2)) * (K0(1/theta_e) - DeltaJ5(X))/K2(1/theta_e) * cos(theta)`.\n- Rotation-angle convention: the position angle rotates at HALF the rotativity, `chi = 0.5 * integral(rho_V dl)`. State this explicitly in the docstring and in `assumptions`; it is the factor that makes the cold limit come out right.\n- Bessel ratio: compute `K0/K2` from `scipy.special.kve` (exponentially scaled) so rho = 1/theta_e = 100 does not underflow; the ratio must reproduce the receipted anchors K0(5)/K2(5) = 0.6952604009615145 and K0(100)/K2(100) = 0.980296287286391 to 1e-12.\n- Because K0(1/theta_e) itself underflows for small theta_e, report the correction ratio in log space too: `delta_j5_over_k0` and `log10_delta_j5_over_k0` (computed as log10(DeltaJ5) - (log10(kve(0,rho)) - rho/ln(10))).\n- Shcherbakov alternative: `g(X) = 1 - 0.11*log(1 + 0.035*X)`, reported for comparison only.\n\nPROCEDURE\n1. Validate inputs: theta_e finite and > 0; every B finite and > 0; every energy finite and > 0; at least one of each; 0 < pitch_angle_deg <= 180 and sin(theta) > 0; shcherbakov_x_max > 0; nu_over_nu_c_min > 0. Raise ValueError naming the offending argument. Accept a scalar or a list for b_gauss; normalise to a list.\n2. Compute the temperature-only block once: `rho = 1/theta_e`, `k0_scaled = kve(0,rho)`, `k2_scaled = kve(2,rho)`, `bessel_ratio = k0_scaled/k2_scaled`, `k0 = k0_scaled*exp(-rho)` (may be 0.0 on underflow; then flag and use log space only).\n3. For every (B, E) pair in B-major order produce one row dict with keys: `b_gauss`, `e_kev`, `nu_hz`, `nu_c_hz`, `nu_s_hz`, `x`, `nu_over_nu_c`, `delta_j5`, `delta_j5_over_k0`, `log10_delta_j5_over_k0`, `suppression_pure` (= bessel_ratio), `suppression_corrected` (= (k0 - delta_j5)/k2 computed in a way that stays finite; when k0 underflows set it to None and flag), `relative_correction` (= suppression_corrected/suppression_pure - 1, i.e. -delta_j5/k0; report in log space when k0 underflows), `g_shcherbakov`, `g_shcherbakov_valid` (bool), `corrected_valid` (bool), `flags` (list of strings).\n4. Flags and edge cases, each ALSO appended once to the top-level `warnings` list with the row identified: `'delta_j5_exceeds_k0'` when DeltaJ5 >= K0 (then `corrected_valid=False`; say in the warning that the Marszewski DeltaJ5 fit is calibrated for relativistic thermal distributions and that for theta_e small enough that K0(1/theta_e) is exponentially tiny the subtraction gives a negative, unphysical rotativity, so the pure Bessel-ratio value must be used there); `'shcherbakov_out_of_domain'` when X > shcherbakov_x_max OR g(X) < 0 (then `g_shcherbakov_valid=False`); `'nu_not_much_greater_than_nu_c'` when nu/nu_c < nu_over_nu_c_min (the formula's stated validity is nu/nu_c >> 1). Never silently clamp or drop a row — always return the number with its flag.\n5. Symbolic block when `include_symbolic` is true. Using sympy, with positive real symbols (n_e, e, m, c, nu, nu_c, B, lam, Theta, theta, K0, K2), build rho_V as above, set DeltaJ5 -> 0, substitute nu_c = e*B/(2*pi*m*c) and nu = c/lam, multiply by 1/2 (the chi = rho_V/2 convention), substitute B*cos(theta) -> B_par, and verify with `sympy.simplify` that the ratio of that expression to `C_rot * lam**2 * (K0/K2) * n_e * B_par` with `C_rot = e**3/(2*pi*m**2*c**4)` simplifies EXACTLY to 1. Also verify symbolically that `3*sigma_T/(16*pi**2*e)` equals `e**3/(2*pi*m**2*c**4)` after substituting `sigma_T = (8*pi/3)*(e**2/(m*c**2))**2`. Return `derivation` as an ordered list of `{'step': int, 'label': str, 'expression': str}` (str(expr) is enough; add `latex` via sympy.latex), and `derivation_checks` as a dict of named booleans plus the simplified residuals as strings. Set `derivation_mode='sympy'`.\n   SYMPY IS IN NO ENVIRONMENT OF THE TOOLKIT: create a built environment that holds it (envs/<name>/, named after its stack, with its env.lock), name it in the package's tool_config.yaml, and let the runtime build it, so the package's tests and tools run with it. If and only if the environment cannot be built, fall back to `derivation_mode='numeric_identity_check'`: emit the same ordered step strings and verify each identity numerically at 10 fixed-seed pseudo-random parameter points to 1e-12 relative, recording the max residual. Never claim a symbolic check that was not run.\n6. Top-level keys: `theta_e`, `rho`, `bessel_ratio`, `k0`, `k2`, `pitch_angle_deg`, `sin_theta`, `cos_theta`, `energies_kev`, `b_gauss_list`, `rows`, `derivation`, `derivation_checks`, `derivation_mode`, `assumptions` (units, the chi = rho_V/2 convention, both fit formulae with their stated domains, the constants used), `warnings`, `exit_code`.\n7. The printed text = a few summary lines (`faraday_rotativity_grid: theta_e=... n_rows=... bessel_ratio=...`, then one line per row with e_kev, b_gauss, x, relative_correction) followed by `json.dumps(payload, sort_keys=True)`.\n\nDOCUMENT the new function in the package's `README.md`, including the validity domains of both fit formulae.",
+  "proposed_tool_name": "faraday_rotativity_grid",
+  "observed_issue": null,
+  "target_domain": "plasma_theory_utils",
+  "disposition": "new_package",
+  "validation_data": [
+   {
+    "$store_product": {
+     "bucket": "ixpe",
+     "subject": "01002901",
+     "kind": "raw"
+    }
+   }
+  ],
+  "proposed_checks": [
+   {
+    "kind": "differential",
+    "tolerance": 1e-12,
+    "description": "For theta_e = 0.2 and theta_e = 0.01 the tool's `bessel_ratio` must equal the receipted anchors K0(5)/K2(5) = 0.6952604009615145 and K0(100)/K2(100) = 0.980296287286391, and equal scipy.special.kv(0, 1/theta_e)/scipy.special.kv(2, 1/theta_e) computed inline in the test, to 1e-12 relative. This is the trusted-code differential and must NOT be rewritten with the new module's own Bessel helper."
+   },
+   {
+    "kind": "capability",
+    "tolerance": null,
+    "description": "Prove the finite-frequency term is actually computed and is not a stub: on the default 2-8 keV grid at theta_e=0.2, (a) X > 1e3 at every grid point for B in [4.3e6, 4.3e7] G, (b) |relative_correction| at 2 keV and B=4.3e7 G is strictly between 1e-4 and 5e-2 (non-zero but small), (c) |relative_correction| decreases strictly with photon energy at fixed B, and (d) increases strictly with B at fixed energy. A tool returning zero, constant or energy-independent corrections fails."
+   },
+   {
+    "kind": "known-input",
+    "tolerance": 1e-12,
+    "description": "DeltaJ5 and g must match hand-written independent formulas: at X=1000, delta_j5 == 0.4379*log(1+1.3414*1000**-0.7515) and g == 1-0.11*log(1+0.035*1000), each to 1e-12 relative, recomputed inline in the test rather than by calling the module's helper."
+   },
+   {
+    "kind": "domain-guard",
+    "tolerance": null,
+    "description": "At keV energies the Shcherbakov form must be flagged, never silently applied: every default-grid row has X > shcherbakov_x_max, `g_shcherbakov_valid is False`, and at least one row has g_shcherbakov < 0 with a matching top-level warning. Separately, a theta_e=0.01 call must set `delta_j5_exceeds_k0` with `corrected_valid is False` on its rows and emit the warning explaining that the pure Bessel-ratio value is the one to use there."
+   },
+   {
+    "kind": "symbolic",
+    "tolerance": null,
+    "description": "`derivation_checks` must report the cold-limit reduction as verified: the sympy-simplified ratio of the DeltaJ5->0 rotativity (with chi = rho_V/2, nu_c = eB/(2 pi m c), nu = c/lam) to C_rot*lam**2*(K0/K2)*n_e*B_par equals exactly 1, and 3*sigma_T/(16 pi**2 e) equals e**3/(2 pi m**2 c**4). The test asserts the booleans are True AND that `derivation` carries at least five ordered, non-empty steps, and asserts `derivation_mode` is consistent with whether sympy imported."
+   },
+   {
+    "kind": "reproducibility",
+    "tolerance": 1e-12,
+    "description": "test_repro…: two identical calls return numerically identical payloads (all floats equal to 1e-12, flags and warnings identical)."
+   }
+  ],
+  "arguments": [
+   {
+    "name": "theta_e",
+    "kind": "parameter",
+    "type": "float",
+    "description": "Dimensionless electron temperature kT_e/(m_e c^2)."
+   },
+   {
+    "name": "b_gauss",
+    "kind": "parameter",
+    "type": "float | list[float]",
+    "description": "Magnetic field strength(s), G."
+   },
+   {
+    "name": "energies_kev",
+    "kind": "parameter",
+    "type": "list[float]",
+    "default": [
+     2.0,
+     3.0,
+     4.0,
+     5.0,
+     6.0,
+     8.0
+    ],
+    "description": "Photon energies, keV."
+   },
+   {
+    "name": "pitch_angle_deg",
+    "kind": "parameter",
+    "type": "float",
+    "default": 90.0,
+    "description": "Angle between field and line of sight, deg."
+   },
+   {
+    "name": "shcherbakov_x_max",
+    "kind": "setting",
+    "type": "float",
+    "default": 200.0,
+    "description": "Upper X of the Shcherbakov fit's domain."
+   },
+   {
+    "name": "nu_over_nu_c_min",
+    "kind": "setting",
+    "type": "float",
+    "default": 100.0,
+    "description": "Smallest nu/nu_c counted as nu >> nu_c."
+   },
+   {
+    "name": "include_symbolic",
+    "kind": "setting",
+    "type": "bool",
+    "default": true,
+    "description": "Build and verify the symbolic block."
+   }
+  ],
+  "returns": [
+   {
+    "key": "theta_e",
+    "type": "float",
+    "role": "echo",
+    "description": "The temperature passed in."
+   },
+   {
+    "key": "rho",
+    "type": "float",
+    "role": "echo",
+    "description": "1/theta_e."
+   },
+   {
+    "key": "bessel_ratio",
+    "type": "float",
+    "role": "echo",
+    "description": "K0(1/theta_e)/K2(1/theta_e)."
+   },
+   {
+    "key": "k0",
+    "type": "float",
+    "role": "echo",
+    "description": "K0(1/theta_e), 0.0 on underflow."
+   },
+   {
+    "key": "k2",
+    "type": "float",
+    "role": "echo",
+    "description": "K2(1/theta_e)."
+   },
+   {
+    "key": "pitch_angle_deg",
+    "type": "float",
+    "role": "echo",
+    "description": "The pitch angle, deg."
+   },
+   {
+    "key": "sin_theta",
+    "type": "float",
+    "role": "echo",
+    "description": "sin of the pitch angle."
+   },
+   {
+    "key": "cos_theta",
+    "type": "float",
+    "role": "echo",
+    "description": "cos of the pitch angle."
+   },
+   {
+    "key": "energies_kev",
+    "type": "list[float]",
+    "role": "echo",
+    "description": "The energy grid, keV."
+   },
+   {
+    "key": "b_gauss_list",
+    "type": "list[float]",
+    "role": "echo",
+    "description": "The field values, G."
+   },
+   {
+    "key": "rows",
+    "type": "list[dict]",
+    "role": "echo",
+    "description": "One row per (B, E) pair, B-major (keys in PROCEDURE 3)."
+   },
+   {
+    "key": "derivation",
+    "type": "list[dict]",
+    "role": "constant",
+    "description": "The ordered symbolic steps."
+   },
+   {
+    "key": "derivation_checks",
+    "type": "dict",
+    "role": "constant",
+    "description": "Named booleans and residuals of the symbolic checks."
+   },
+   {
+    "key": "derivation_mode",
+    "type": "str",
+    "role": "constant",
+    "description": "'sympy' or 'numeric_identity_check'."
+   },
+   {
+    "key": "assumptions",
+    "type": "dict",
+    "role": "constant",
+    "description": "Units, conventions, fit domains, constants."
+   },
+   {
+    "key": "warnings",
+    "type": "list[str]",
+    "role": "echo",
+    "description": "Flags raised, by row."
+   },
+   {
+    "key": "exit_code",
+    "type": "int",
+    "role": "constant",
+    "description": "0 on success."
+   }
+  ],
+  "depends_on": [],
+  "replication_tolerance": 1e-09,
+  "notes": "Keep every error-prone choice inside lib/ (constants, the chi = rho_V/2 convention, the kve-based Bessel ratio, the log-space correction ratio), not as per-call arguments. Derive the Gaussian-CGS constants from scipy.constants rather than typing digits. The tool must never write a file. Receipted anchors it must reproduce: K0(5)/K2(5) = 0.6952604009615145 and K0(100)/K2(100) = 0.980296287286391."
+ }
+}

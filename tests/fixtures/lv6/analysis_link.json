@@ -1,0 +1,169 @@
+{
+ "source": {
+  "ledger": "32814459eaa5f38a748ae2b879da0569",
+  "file": "monitor.jsonl",
+  "line": 3479,
+  "event": "analyst_lead.run_cycle.tool_call",
+  "tool": "author_chain",
+  "field": "first_link",
+  "tool_spec_id": "toolspec-720803d2089c"
+ },
+ "link": {
+  "request_kind": "new_capability",
+  "science_context": "Measuring the energy dependence of the IXPE polarization angle (a Faraday-rotation lambda^2 test) needs, per source/state/epoch, a table of per-energy-bin normalized Stokes q(E), u(E) with 1-sigma errors and the q-u covariance. Nothing in the toolkit builds that table from an observation, so the analysis cannot be run for any epoch. The tool must READ and COMBINE the observation's level-2 event lists and write nothing into the store.",
+  "expected_behavior": "Add ONE capability: `extract_pol_energy_bins`, a read-only tool that builds the per-energy-bin normalized-Stokes table a Faraday-rotation analysis consumes, from the IXPE level-2 event lists of one or more observations held in the data store, combining them over detector units, observations and energy.\n\nPLACEMENT: a new package `polarimetry_utils`, laid out like the template package: the science in its human-half lib (e.g. `polarimetry_utils/lib/pol_extract.py`), one manifest entry `research_toolkit.polarimetry_utils.extract_pol_energy_bins` in `polarimetry_utils/skills/__init__.py` pointing at it (module `polarimetry_utils.lib.<module>`, fn `extract_pol_energy_bins`), written in the plan-mode style of the existing entries (UNITS / PROCEDURE / RETURNS / FAILURES sections), and a `tool_config.yaml` naming the environment `analysis`.\n\nSIGNATURE:\n`extract_pol_energy_bins(records, e_edges: list[float] | None = None, du: str = 'ALL', state: str | None = None, output: str | None = None) -> dict`\n\nINPUT SEMANTICS:\n- `records`: the record of one observation's raw product, as the toolkit's acquire tool returns it under 'record', or a list of such records; several observations are summed (same source/state epoch group).\n- `du`: 'ALL' (default, sum DU1+DU2+DU3) or 'DU1'/'DU2'/'DU3' (single detector unit, for the per-DU systematics cross-check).\n- `e_edges`: strictly increasing keV edges. Default None = the 2-8 keV band in 0.5 keV bins up to 7 keV and one 7-8 keV bin. An edge outside the energy range the event lists cover raises ValueError that PRINTS that range.\n- `state`: free-text label copied into the output provenance (e.g. 'Cyg X-1 hard state 2022').\n- `output`: the call's folder (kind output). Default None writes NOTHING AT ALL.\n\nREADING: read each observation's full-exposure level-2 event files through the toolkit's store helper by record, one per detector unit, selected by the `_det1_` / `_det2_` / `_det3_` token in the file name. A missing detector-unit event file raises FileNotFoundError naming the record and the key; a locked (GPG-encrypted, proprietary-period) observation raises ValueError saying the observation is unusable. The method (source and background regions, per-event Stokes weighting, the modulation response) is yours to choose; state every choice in the returned `assumptions`.\n\nPROCEDURE (all sums on the unnormalized Stokes parameters first, normalize last):\n1. For every (observation, DU) pair: form source and background per-bin unnormalized Stokes I, Q, U with their variances and the Q-U covariance; `scale` = the source-to-background area ratio; net `I_net = I_src - scale*I_bkg`, likewise `Q_net`, `U_net`; variances add: `varI = varI_src + scale**2*varI_bkg`, likewise varQ, varU, and `covQU_net = covQU_src + scale**2*covQU_bkg`; counts `COUNTS_net = COUNTS_src - scale*COUNTS_bkg` (kept only for the counts-weighted mean energy, floored at 0).\n2. Sum over DUs and over observations by plain addition of I_net, Q_net, U_net, COUNTS_net and of the variances/covariances (independent datasets).\n3. Normalize ONCE at the end, per target bin: `q = Q/I`, `u = U/I`, `q_err = sqrt(varQ)/I`, `u_err = sqrt(varU)/I`, `qu_cov = covQU/I**2`. (Normalizing before summing would be wrong; the tool must sum the unnormalized Stokes parameters.) `e_mean` is the COUNTS-weighted mean event energy in the bin, falling back to the edge midpoint when counts are non-positive (append a warning naming the bin).\n4. Derived per-bin quantities, computed from the merged q,u only: `pd = hypot(q,u)`; `pd_err = sqrt(q**2*q_err**2 + u**2*u_err**2 + 2*q*u*qu_cov)/pd`; `pa_deg = degrees(0.5*atan2(u,q))`; `pa_err_deg = degrees(sqrt(q**2*u_err**2 + u**2*q_err**2 - 2*q*u*qu_cov)/(2*pd**2))`. When pd == 0 exactly, set pd_err/pa_deg/pa_err_deg to None and warn.\n5. Edge cases: a bin with `I <= 0`, a non-finite q/u, or a zero/non-finite q_err or u_err raises ValueError naming the bin and its edges (a downstream fitter requires positive errors and a positive-definite covariance). A bin with COUNTS_net <= 0 in one (observation, DU) pair only appends a warning. A record that names no IXPE raw product, or a du string outside {'ALL','DU1','DU2','DU3'}, or fewer than 2 resulting bins, raises ValueError naming the offending input.\n\nOUTPUT CONTRACT:\n`{'obsids': [str], 'du': str, 'state': str|None, 'e_edges': [float], 'n_bins': int, 'bins': [{'e_lo','e_hi','e_mean','q','u','q_err','u_err','qu_cov','pd','pd_err','pa_deg','pa_err_deg','counts','i_net'}], 'records_read': [records], 'files_read': [keys], 'exposure_s': float|None, 'assumptions': {...}, 'warnings': [str], 'exit_code': 0}`.\n`exposure_s` is the summed source exposure of the event files read when their headers state it, else None. Energies keV, angles degrees, q/u/pd dimensionless fractions.\n\nRECEIPTS: the tool writes NO file by default. Its printed text carries (a) one line per file read, naming its record and key, (b) a one-line summary `extract_pol_energy_bins: obsids=... du=... n_bins=... e_edges=...`, and (c) the complete result payload as `json.dumps(payload, sort_keys=True)` so every number is citable. When `output` is given, write one CSV there (columns e_lo,e_hi,e_mean,q,q_err,u,u_err,qu_cov,pd,pd_err,pa_deg,pa_err_deg,counts, with a leading `# provenance: {json}` comment line) and print `Wrote: <absolute path>`. The tool must create no other file anywhere and write nothing to the store.\n\nDETERMINISM: pure arithmetic over file contents, no randomness, no reliance on dict ordering; two calls with the same arguments return bit-identical numbers.",
+  "proposed_tool_name": "extract_pol_energy_bins",
+  "observed_issue": null,
+  "target_domain": "polarimetry_utils",
+  "disposition": "new_package",
+  "validation_data": [
+   {
+    "$store_product": {
+     "bucket": "ixpe",
+     "subject": "01002901",
+     "kind": "raw"
+    }
+   }
+  ],
+  "proposed_checks": [
+   {
+    "kind": "capability",
+    "tolerance": null,
+    "description": "Prove the tool actually read, background-subtracted and summed the events rather than returning well-shaped metadata. On the 01002901 record, du='ALL': (a) with e_edges=None the returned n_bins equals the default grid's bin count; (b) merging two adjacent bins into one gives a q between the two bins' q values and a q_err strictly SMALLER than either bin's q_err (variance reduction only happens if real summation occurred); (c) records_read lists every record requested and files_read the event file of every DU of every observation requested; (d) a control computation inside the test that sums the SOURCE events only (no background subtraction) is computed, and the test MUST assert that the tool's q,u differ from the source-only sum, so a silently skipped background subtraction fails."
+   },
+   {
+    "kind": "differential",
+    "tolerance": 1e-06,
+    "description": "Independent recombination differential: run the tool three times with du='DU1','DU2','DU3' and once with du='ALL' on the same records and e_edges, then recombine the three per-DU results in the test by summing the unnormalized Stokes (reconstructed as q*I and its variance from the returned i_net and errors) and assert the recombined q,u agree with the du='ALL' output within 1e-6 relative. This checks the DU combination against an independent computation written in the test, not against the tool's own helper."
+   },
+   {
+    "kind": "repro",
+    "tolerance": 0.0,
+    "description": "test_repro...: call the tool twice with identical arguments and assert every returned number is exactly equal (bit-identical), and that the second call wrote no new files."
+   },
+   {
+    "kind": "read-only guarantee",
+    "tolerance": null,
+    "description": "With output=None, assert the call created no file and wrote nothing to the store. Repeat with output pointing at a tmp_path folder and assert exactly that one CSV was created there, that its absolute path appears in the printed text after 'Wrote: ', and that the store is still unchanged."
+   },
+   {
+    "kind": "error-path",
+    "tolerance": null,
+    "description": "ValueError/FileNotFoundError paths: e_edges with an edge outside the covered energy range raises ValueError whose message states the range; an unknown du string raises; a record naming no IXPE raw product raises naming it; and a detector-unit event file absent from the product raises FileNotFoundError naming the key."
+   }
+  ],
+  "arguments": [
+   {
+    "name": "records",
+    "kind": "record",
+    "type": "record | list[record]",
+    "description": "The raw product record(s) of the observation(s), as acquire returns them under 'record'; several are summed."
+   },
+   {
+    "name": "e_edges",
+    "kind": "parameter",
+    "type": "list[float] | None",
+    "default": null,
+    "description": "Strictly increasing keV edges; None = 2-8 keV in 0.5 keV bins up to 7 keV and one 7-8 keV bin."
+   },
+   {
+    "name": "du",
+    "kind": "setting",
+    "type": "str",
+    "default": "ALL",
+    "description": "'ALL' (sum DU1+DU2+DU3) or 'DU1'/'DU2'/'DU3'."
+   },
+   {
+    "name": "state",
+    "kind": "setting",
+    "type": "str | None",
+    "default": null,
+    "description": "Free-text label copied into the output provenance."
+   },
+   {
+    "name": "output",
+    "kind": "output",
+    "type": "str | None",
+    "default": null,
+    "description": "The call's folder; None writes nothing."
+   }
+  ],
+  "returns": [
+   {
+    "key": "obsids",
+    "type": "list[str]",
+    "role": "measured",
+    "description": "The ObsIDs of the records read."
+   },
+   {
+    "key": "du",
+    "type": "str",
+    "role": "echo",
+    "description": "The detector-unit selection."
+   },
+   {
+    "key": "state",
+    "type": "str | None",
+    "role": "echo",
+    "description": "The label passed in."
+   },
+   {
+    "key": "e_edges",
+    "type": "list[float]",
+    "role": "echo",
+    "description": "The bin edges used, keV."
+   },
+   {
+    "key": "n_bins",
+    "type": "int",
+    "role": "echo",
+    "description": "Number of bins."
+   },
+   {
+    "key": "bins",
+    "type": "list[dict]",
+    "role": "measured",
+    "description": "Per bin: e_lo, e_hi, e_mean (keV), q, u, q_err, u_err, qu_cov, pd, pd_err, pa_deg, pa_err_deg (deg), counts, i_net."
+   },
+   {
+    "key": "records_read",
+    "type": "list[record]",
+    "role": "echo",
+    "description": "The records read."
+   },
+   {
+    "key": "files_read",
+    "type": "list[str]",
+    "role": "measured",
+    "description": "The event-file keys read."
+   },
+   {
+    "key": "exposure_s",
+    "type": "float | None",
+    "role": "measured",
+    "description": "Summed source exposure, s."
+   },
+   {
+    "key": "assumptions",
+    "type": "dict",
+    "role": "constant",
+    "description": "Every method choice made."
+   },
+   {
+    "key": "warnings",
+    "type": "list[str]",
+    "role": "measured",
+    "description": "Warnings raised by bin."
+   },
+   {
+    "key": "exit_code",
+    "type": "int",
+    "role": "constant",
+    "description": "0 on success."
+   }
+  ],
+  "depends_on": [],
+  "replication_tolerance": 0.02,
+  "notes": null
+ }
+}
