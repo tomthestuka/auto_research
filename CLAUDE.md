@@ -1268,8 +1268,8 @@ when closed.
   call that raised are not rebuilt; a compaction drops tool-search discovery; media pressure fires at 80% of a provider's
   image count or 70% of its request bytes, so the adapter's mid-turn eviction is a backstop; an enforcing 5.1/5.5 Claude
   seat strips refused thinking and retries once; the librarian's turn start names no task receipt.
-- **Instance identity debt (§9.7):** unstamped classes: `run.*`, `preflight.*`, `store.*`, `env.*`, `cost.call` (actor =
-  model role; 6b's per-instance cost needs it), the pipeline's `coder.*`/`gate.*`/`review.*`, events naming a unit by a
+- **Instance identity debt (§9.7):** unstamped classes: `run.*`, `preflight.*`, `store.*`, `env.*` (`cost.call` names its
+  instance in `data.instance` since 2026-11-30, the holder's for a coder or co-lead call), the pipeline's `coder.*`/`gate.*`/`review.*`, events naming a unit by a
   literal other than its `agent_key`; the starting units' `unit.spawn` lines precede `run.start`.
 - **Seen in old ledgers (C2 readers, 2026-11-20), unruled:** a resumed turn can end without answering its sender;
   `view_receipt` on a `lib:` paper is a dead end; the reviewer's draft starts empty each turn; the table rule is caught
@@ -1633,3 +1633,7 @@ one clause per ruling; detail in git history.
   importable by tests (tracked code); F7 closed by the 11-28 ruling. Rulings (user): tests import production code only
   (`tests/test_suite_imports.py`), dev tools in tracked `scripts/`; tmp files kept only for the handoffs and unbuilt
   research; co-lead improvement deferred to the alternative-pipeline work; push both repositories.
+- 2026-11-30 — Per-run counters built (`monitor/metrics.py`: `run.metrics` at run end, `result.json`, `/status`, the
+  `metrics` CLI; cost per distinct evidence citation, reports by class and status); `cost.call` names its instance;
+  `turn.accepted` names its report class; an effort-scaling line in `conventions.md` (user rulings: measure before
+  building more dynamic features; the overseer, opt-in, is the one exception).

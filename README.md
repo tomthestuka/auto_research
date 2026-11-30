@@ -239,12 +239,16 @@ run = await run_research_nohup("...", human_channel="telegram", resume=True)  # 
 Over **Telegram** (recommended) or Slack, from your phone:
 
 - `/help`: the commands and the numbered list of agents and their models.
-- `/status [question]`: a reporter agent reads the run's record and answers.
+- `/status [question]`: opens with the run's counters (helper agents started, questions between agents, messages,
+  time spent waiting, spend per agent and per group, accepted reports and their citations by box, cost per accepted
+  evidence citation); then a reporter agent reads the run's record and answers.
 - `/steer <id> <message>`: a nudge to one agent at its next step (`all` for every agent).
 - `/stop`: stops the run at once, like Ctrl-C for a run with no terminal. It cleans up from the
   newest helper agents back to the starting ones (agents, sandboxes, the coding work in progress,
   saved as a patch, store keys, the connector), posts a checklist of what landed, and composes no
   report.
+
+`python -m auto_research.monitor metrics <ledger folder>` prints the same counters for any run, finished or live.
 
 Questions an agent asks you, and the reports the reviewer sends, arrive on the same channel; reply
 in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
