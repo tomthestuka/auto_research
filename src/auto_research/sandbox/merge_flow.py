@@ -2247,7 +2247,9 @@ class AuthoringSession:
                         self._monitor, "authoring.snapshot.saved", level=5,
                         summary=f"submission {entry['index']} of "
                                 f"{self.tool_spec.proposed_tool_name} checkpointed",
-                        data={"tool": self.tool_spec.proposed_tool_name, "index": entry["index"]},
+                        data={"tool": self.tool_spec.proposed_tool_name, "index": entry["index"],
+                              # The base the patch was taken at (row K8): a resume reopens the link there.
+                              "base": self._base_ref},
                     )
             except Exception as exc:  # noqa: BLE001 — the submit matters more than its snapshot
                 await _emit(

@@ -839,8 +839,8 @@ class Chain:
                     state += f"; work left uncommitted was saved as a patch at {patch}"
             elif brief_id in self.attempted:
                 # Opened, never closed by the chain: the run ended with it (a stop), and the
-                # stop's cleanup resets its work.
-                state = "its coding session ended with the run; the stop's cleanup resets its work"
+                # link is restored at the resume (row K8).
+                state = "its coding session ended with the run; it is restored at the resume"
             elif brief.stranded:
                 state = "never attempted: no link can open it"
             elif brief_id in self.queue:
@@ -1609,13 +1609,18 @@ class Chain:
         if state != "intent" and self.worktree_base is not None:
             # A landing whose intent line was lost (flushed, never fsynced): its commit carries this run's
             # and this link's trailers (main's K8 ruling 12).
+            # Searched only past the base of this link's first submission on the ledger (a link that never
+            # submitted never landed; an earlier link of the same name landed before that base).
+            first = next((str(r["data"]["base"]) for r in own
+                          if str(r.get("event") or "").endswith("authoring.snapshot.saved") and r["data"].get("base")),
+                         None)
             found = merge_queue.landed_by_trailers(
                 Path(target.root), target.authoring_branch, run=merge_queue.run_of(Path(self.worktree_base)),
-                link=merge_queue.link_name(name), since=base)
+                link=merge_queue.link_name(name), since=first) if first is not None else None
             if found is not None:
                 state, sha = "intent", found
         outcome, text = "reopened", ""
-        pruned = self._pruned_patch(rows, name)
+        pruned = self._left_patch(rows, name, opened_at)
         adopted = (f"Coding link {name} ('{tool}', brief {brief_id}) had landed {sha[:10]} on {target.name} "
                    f"when the run stopped; the restart recorded it, so '{tool}' is committed.") if sha else ""
         try:
@@ -1631,7 +1636,7 @@ class Chain:
                 except Exception as exc:  # noqa: BLE001 — the commit stands; the fault is a note
                     if getattr(exc, "account_wide", False):
                         raise
-                    text = await self._adopt_on_record(name, brief, sha, counts,
+                    text = await self._adopt_on_record(name, brief, sha, counts, queued,
                                                        f"{adopted} Recording it hit a fault ({type(exc).__name__}: "
                                                        f"{exc}); its environments were not built by this restart.")
                 outcome = "adopted"
@@ -1664,8 +1669,22 @@ class Chain:
 
             if getattr(exc, "account_wide", False) or isinstance(exc, CodingProgramDoesNotStart):
                 raise  # what hits every agent is a run incident, never one link's failure (review K8-1)
-            outcome = "failed"
-            text = await self._fail_restored(name, brief, f"{type(exc).__name__}: {exc}")
+            if state == "intent":
+                # The commit is on the authoring branch: a landed commit is never recorded failed (main's
+                # ruling on re-review 3); what its record could not write is said.
+                outcome = "adopted"
+                if brief.id not in self.closed:
+                    result = MergeFlowResult(tool_spec_id=getattr(spec, "id", None) or tool, status="committed",
+                                             branch=target.authoring_branch, commit_sha=sha,
+                                             reason="adopted at the restart")
+                    self.outcome.authored.append(result)
+                    self.outcome.committed += 1
+                    self.closed.append(brief.id)
+                    self.result_of[brief.id] = result
+                text = text or f"{adopted} Recording it hit a fault ({type(exc).__name__}: {exc})."
+            else:
+                outcome = "failed"
+                text = await self._fail_restored(name, brief, f"{type(exc).__name__}: {exc}")
         await self.lead._record(REOPEN_EVENT, level=3, summary=f"Coding link {name} restored: {outcome}",
                                 data={"group": name, "brief_id": brief_id, "toolkit": target.name,
                                       "outcome": outcome, "sha": sha if outcome == "adopted" else None,
@@ -1681,7 +1700,8 @@ class Chain:
         for counter in COUNTERS:
             setattr(session, counter, int(counts.get(counter, 0) or 0))
 
-    async def _adopt_on_record(self, name: str, brief: Any, sha: str, counts: Mapping[str, Any], fact: str) -> str:
+    async def _adopt_on_record(self, name: str, brief: Any, sha: str, counts: Mapping[str, Any],
+                               queued: Mapping[str, Any] | None, fact: str) -> str:
         """A landed commit whose session could not be rebuilt at the restart (main's K8 ruling 4): recorded
         committed from the ledger and git facts alone (its group closed if it opened, its brief locked by
         the commit, its result and link record written, its commit receipt minted once)."""
@@ -1692,15 +1712,24 @@ class Chain:
         group = self.groups.pop(name, None)
         if group is not None:
             await self._close_session(group)
+        if brief.id in self.closed:
+            # Its close already ran before the fault (main's ruling on re-review 3): recorded once.
+            return fact
         spec = brief.value
         brief.bound = False
         if brief.locked_by is None:
             brief.lock("commit")
         self._mint_brief(brief)
         target = pipeline_target(self.lead)
+        # The version the co-lead reviewed (the link's last queue line) and the configured cap (main's
+        # ruling on re-review 5).
+        from auto_research.sandbox.merge_flow import _cap
+
         record = SimpleNamespace(tool_spec=spec, last_commit_sha=sha, branch=target.authoring_branch, brief=brief,
-                                 reviewed_spec_sha=brief.sha256, submits_used=int(counts.get("submits_used", 0) or 0),
-                                 submit_cap=None, link_tags={"brief_id": brief.id, "group": name},
+                                 reviewed_spec_sha=(queued or {}).get("brief_sha256") or brief.sha256,
+                                 submits_used=int(counts.get("submits_used", 0) or 0),
+                                 submit_cap=_cap("tool_author_submit_cap", 5),
+                                 link_tags={"brief_id": brief.id, "group": name},
                                  last_gate=None, last_review=None, start_failed=None)
         result = MergeFlowResult(tool_spec_id=getattr(spec, "id", None) or spec.proposed_tool_name, status="committed",
                                  branch=target.authoring_branch, commit_sha=sha, reason="adopted at the restart")
@@ -1755,16 +1784,23 @@ class Chain:
                 f"{cap}.")
 
     @staticmethod
-    def _pruned_patch(rows: Sequence[Mapping[str, Any]], name: str) -> str | None:
-        """The patch this launch saved of the link's tree before removing it (its last
-        ``pipeline.session.pruned`` line naming the link's branch; main's K8 ruling 13), or ``None``."""
+    def _left_patch(rows: Sequence[Mapping[str, Any]], name: str, opened_at: int) -> str | None:
+        """The newest patch saved of the link's tree since it opened (main's K8 ruling 13; re-review 2):
+        the launch's prune of a crashed run's tree (``pipeline.session.pruned`` naming the link's
+        branch) or a stop's cleanup (the link's own ``coder.tree_reset``), or ``None``."""
         from auto_research.sandbox.merge_queue import link_name
 
         suffix = "/" + link_name(name)
         for row in reversed(rows):
+            if int(row.get("sequence") or 0) < opened_at:
+                break
             data = row.get("data") or {}
+            if not isinstance(data, Mapping) or not data.get("patch"):
+                continue
             if row.get("event") == "pipeline.session.pruned" and str(data.get("branch") or "").endswith(suffix):
-                return data.get("patch") or None
+                return str(data["patch"])
+            if str(row.get("event") or "").endswith("coder.tree_reset") and data.get("group") == name:
+                return str(data["patch"])
         return None
 
     @staticmethod
@@ -1779,6 +1815,9 @@ class Chain:
         patch, entry = None, None
         if saved is not None and link_dir is not None:
             index = int(saved["data"].get("index") or 0)
+            # The tree reopens at the base the snapshot was taken at (main's ruling on re-review 1): a
+            # base the coder's refresh (row K7) or a landing moved since is rebased by them again.
+            base = str(saved["data"].get("base") or base)
             patch = Path(_submissions_dir(Path(link_dir), spec.proposed_tool_name)) / f"submit_{index:02d}.patch"
             after = [r for r in own if int(r.get("sequence") or 0) > int(saved.get("sequence") or 0)]
             gate = next((r["data"] for r in reversed(after) if r.get("event", "").endswith("gate.result")), None)
@@ -1959,8 +1998,8 @@ class Chain:
                     data={"link": tags.get("link", group.number), "group": group.name,
                           "brief_id": tags.get("brief_id"),
                           "tool": getattr(group.spec, "proposed_tool_name", None), "status": "stopped",
-                          "reason": "the run was stopped while the link was open; the stop's cleanup "
-                                    "resets its work",
+                          "reason": "the run was stopped while the link was open; its work is saved "
+                                    "and the link is restored at the resume",
                           "submissions_used": used, "submission_cap": cap},
                 )
                 if group.brief is not None:
