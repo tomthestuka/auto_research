@@ -10,40 +10,46 @@ Arms (same task, same seats and models; one launch option apart):
 - ``D``  dynamic: the templates as they are (spawn and ask offered, not prompted);
 - ``DC`` D plus ``run_research(overseer=True)`` (row E3).
 
-Every trial starts from the same empty state, outside both repositories: its own copy of ``config/``
-(``AUTO_RESEARCH_CONFIG_DIR``) naming a fresh runtime dir, papers dir, local data store (own ports,
-buckets made by ``python -m auto_research.store start --create-buckets``) and a fresh two-hop clone of
-the toolkit at the experiment's one base commit (no reflog, no remote). Built ``ar-*`` environments are
-built per trial in its runtime dir (production refuses a linked conda folder), from the same definitions;
-the bytecode cache (``<runtime>/pycache``) links to the configured runtime dir's. The two ``test_data`` sets absent on this machine
-point at empty folders (preflight ``toolkit_test_data`` needs them declared).
+Every trial starts from the same empty state, outside both repositories, in a neutral folder
+``<runtime_dir>/../ar-<hex>/`` (the record maps it to its trial; no path an agent sees names the
+experiment or the arm): its own copy of ``config/`` (``AUTO_RESEARCH_CONFIG_DIR``) naming a fresh runtime
+dir (runs, knowledge base, built environments, bytecode cache: production refuses a linked conda folder),
+papers dir, local data store (own ports, buckets made by ``python -m auto_research.store start
+--create-buckets``) and a two-hop clone of the toolkit at the experiment's one base commit (no reflog, no
+remote). The two ``test_data`` sets absent on this machine point at empty folders (preflight
+``toolkit_test_data`` needs them declared). Every trial runs on the code, config and prompts ``init``
+recorded (refused otherwise, unless ``--accept-drift REASON``).
 
 Each run is a child process of this script (``_launch``) calling ``run_research`` with
-``human_channel="none"`` (no human is addressable; the report is published and the run ends) and
-``install_signal_handlers=True``; the stop is SIGTERM, which production's signal handler turns into
-the interrupt ``/stop`` uses (``RunControl.interrupt``), recorded ``by: signal``.
+``human_channel="none"`` (no human is addressable; the published report ends the run) and
+``install_signal_handlers=True``. The stop lives in that process (:func:`watch_cost`): past the limit
+it sends itself SIGTERM, which production's signal handler turns into the interrupt ``/stop`` uses
+(``RunControl.interrupt``), recorded ``by: signal``; the harness ending sends it too.
 
 Usage (repository root, the auto_research conda environment)::
 
-    python scripts/experiment_topology.py init [--base-commit SHA] [--limit 14]
+    python scripts/experiment_topology.py init [--base-commit SHA] [--limit 14] [--plan PATH]
     python scripts/experiment_topology.py dry   --exp DIR [--arm F --arm D --arm DC]
-    python scripts/experiment_topology.py run   --exp DIR --arm D [--trial N]
+    python scripts/experiment_topology.py run   --exp DIR --arm D [--trial NAME] [--accept-drift REASON]
+    python scripts/experiment_topology.py invalidate --exp DIR --trial NAME --reason TEXT
     python scripts/experiment_topology.py score --exp DIR
+    python scripts/experiment_topology.py blind --exp DIR
     python scripts/experiment_topology.py leak-check --exp DIR [--software]
     python scripts/experiment_topology.py self-check
 
 ``init`` makes the experiment record folder ``logs/dev/experiment-topology/<stamp>/`` (``record.jsonl``,
-``experiment.json``); each trial's data lies in a neutral folder ``<runtime_dir>/../ar-<hex>/`` (the
-record maps it to its trial), so no path an agent sees names the experiment or the arm. ``dry`` launches
-each arm with the providers' network faked (``ANTHROPIC_BASE_URL``/``OPENAI_BASE_URL`` at a local
-capture server: preflight's media probes answered, the first request carrying tools, the reviewer's
-first turn, recorded verbatim and answered 400, which ends the run; no paid call) and writes
-``dry/<arm>/requests.jsonl`` (every request body, never a header) and ``dry/<arm>/first_turn.md``, with
-every seat's static system prompt and the seat files the launch wrote. ``run`` runs one trial, stops
-it past the limit, scores it (``python -m auto_research.monitor metrics --json``), exports its final
-report blind (``blind/<code>/``; the arm in ``blind-key/key.json`` only) and stops its store. ``score``
-rewrites ``summary.md``. ``leak-check`` scans what the agents can read (each trial's reach, the
-knowledge base, the store root; ``--software`` the analysis software too, once) for the plan's text.
+``experiment.json``: brief, base commit, limit, code state, variable names). ``dry`` launches each arm
+with the providers' network faked (``ANTHROPIC_BASE_URL``/``OPENAI_BASE_URL`` at a local capture server:
+preflight's media probes answered, the first request carrying tools, the reviewer's first turn, recorded
+verbatim and answered 400, which ends the run; no paid call) and writes ``dry/<arm>/requests.jsonl``
+(every request body, never a header) and ``dry/<arm>/first_turn.md`` (that request, every starting
+seat's static system prompt, the seat files the launch wrote). ``run`` runs one trial and scores it
+(``python -m auto_research.monitor metrics --json``, its outcome, duration and the overseer's reviews,
+in ``trials/<trial>/score.json``), then stops its store. ``score`` rewrites ``summary.md``. ``blind``,
+once after the last trial, exports every valid trial's final report blinded, in a shuffled order, to
+``logs/dev/experiment-topology-blind/<stamp>/<code>/`` (mtimes fixed), the key in ``blind-key/key.json``.
+``leak-check`` scans what the agents can read (each trial's reach, the knowledge base, the store root,
+the toolkit's history; ``--software`` the analysis software too) for runs of the plan's words.
 """
 
 from __future__ import annotations
@@ -104,10 +110,11 @@ def record(exp: Path, event: str, **data: Any) -> None:
         out.write(json.dumps({"at": now(), "event": event, **data}, default=str) + "\n")
 
 
-def tree_sha(folder: Path) -> str:
-    """SHA-256 over every file of ``folder`` (relative path and bytes), in path order."""
+def tree_sha(folder: Path, *, skip: str | None = None) -> str:
+    """SHA-256 over every file of ``folder`` (relative path and bytes), in path order; a file whose name
+    starts with ``skip`` left out."""
     digest = hashlib.sha256()
-    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+    for path in sorted(p for p in folder.rglob("*") if p.is_file() and not (skip and p.name.startswith(skip))):
         digest.update(str(path.relative_to(folder)).encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()
 
@@ -165,13 +172,14 @@ def ledger_cost(ledger: Path) -> float:
 
 # ── blinding ──────────────────────────────────────────────────────────────────────────────────
 
-#: Arm-revealing words and their neutral stand-ins (no marker, so a count of markers reveals nothing).
+#: Arm-revealing words, an article before them absorbed, and their neutral stand-ins (no marker, so a
+#: count of markers reveals nothing; the case of a sentence start kept).
 BLIND_WORDS: list[tuple[str, str]] = [
-    (r"\b[Oo]verseer(?:'s|s)?\b", "the team"),
-    (r"\bCOO\b", "the team"),
-    (r"\b[Ss]ub-?agents?\b", "team members"),
-    (r"\b[Cc]hild units?\b", "team members"),
-    (r"\b[Cc]hildren units\b", "team members"),
+    (r"\b(?:(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]his)\s+)?[Oo]verseer's\b", "the team's"),
+    (r"\b(?:(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]his)\s+)?[Oo]verseers?\b", "the team"),
+    (r"\b(?:(?:[Tt]he|[Aa]n?|[Oo]ur|[Tt]his)\s+)?COO\b", "the team"),
+    (r"\b(?:(?:[Aa]n?|[Oo]ne)\s+)?(?:[Ss]ub-?agent|[Cc]hild unit|[Cc]hild agent)\b", "a team member"),
+    (r"\b(?:[Ss]ub-?agents|[Cc]hild units|[Cc]hild agents|[Cc]hildren)\b", "team members"),
     (r"\b[Ss]pawning\b", "assigning"),
     (r"\b[Ss]pawned\b", "assigned"),
     (r"\b[Ss]pawns\b", "assigns"),
@@ -183,38 +191,50 @@ BLIND_WORDS: list[tuple[str, str]] = [
 ]
 #: A receipt handle: its source (a starting unit's, ``input``, or a spawned instance's) then ``:<letter><n>``.
 _HANDLE = re.compile(
-    r"\b((?:rev|lib|input|reviewer|librarian_io|analyst_lead|analyst_worker|overseer)"
-    r"(?:_\d+)?(?:-\d+)?(?:/[\w.-]+)*):([a-z]\d+)\b"
+    r"\b(?:rev|lib|input|reviewer|librarian_io|analyst_lead|analyst_worker|overseer)"
+    r"(?:_\d+)?(?:-\d+)?(?:/[\w.-]+)*:[a-z]\d+\b"
 )
 #: A unit instance named by path (a spawned one: ``<parent>/<call>``).
 _INSTANCE = re.compile(r"\b(?:reviewer|librarian_io|analyst_lead|analyst_worker(?:_\d+)?|overseer)(?:/[\w.-]+)+")
+#: An HTML id (the page's popover ids carry the handle they explain, ``report.html._anchor``).
+_ID = re.compile(r'\bid="([^"]+)"')
 
 
-def blind(text: str, *, run_id: str, code: str, counts: dict[str, int] | None = None,
-          sources: dict[str, str] | None = None) -> str:
-    """``text`` with every arm-revealing string replaced: the run id by ``code``, each receipt handle's
-    source by a neutral ``s<k>`` (first appearance first, ``sources`` keeps the map across files), an
-    instance path by "a team member", and :data:`BLIND_WORDS`. ``counts`` tallies each replacement."""
+def _cased(stand_in: str):
+    def replace(match: re.Match) -> str:
+        return stand_in[:1].upper() + stand_in[1:] if match.group(0)[:1].isupper() else stand_in
+    return replace
+
+
+def blind(text: str, *, run_id: str, code: str, counts: dict[str, int] | None = None) -> str:
+    """``text`` with every arm-revealing string replaced: each HTML id (and every reference to it) by a
+    sequential ``b<k>``, the run id by ``code``, each distinct receipt handle by a sequential ``h<k>``
+    (no source left, so the team's size shows nowhere), an instance path by "a team member", and
+    :data:`BLIND_WORDS` (case kept). ``counts`` tallies each replacement."""
     counts = {} if counts is None else counts
-    sources = {} if sources is None else sources
 
     def tally(key: str, n: int) -> None:
         if n:
             counts[key] = counts.get(key, 0) + n
 
+    ids = list(dict.fromkeys(_ID.findall(text)))
+    tokens = {ident: f"b{k}" for k, ident in enumerate(ids, 1)}
+    for ident in sorted(ids, key=len, reverse=True):  # a longer id first: none is cut by a prefix
+        text, n = re.subn(rf'(?<=["#]){re.escape(ident)}(?=")', tokens[ident], text)
+        tally("html_id", n)
     text, n = re.subn(re.escape(run_id), code, text) if run_id else (text, 0)
     tally("run_id", n)
+    handles: dict[str, str] = {}
 
     def handle(match: re.Match) -> str:
-        source = sources.setdefault(match.group(1), f"s{len(sources) + 1}")
-        return f"{source}:{match.group(2)}"
+        return handles.setdefault(match.group(0), f"h{len(handles) + 1}")
 
     text, n = _HANDLE.subn(handle, text)
-    tally("handle_source", n)
+    tally("handle", n)
     text, n = _INSTANCE.subn("a team member", text)
     tally("instance_path", n)
     for pattern, stand_in in BLIND_WORDS:
-        text, n = re.subn(pattern, stand_in, text)
+        text, n = re.subn(pattern, _cased(stand_in), text)
         tally(pattern, n)
     return text
 
@@ -262,31 +282,47 @@ def latest_report(ledger_dir: Path) -> Path | None:
     return max(found)[1] if found else None
 
 
-def export_blind(exp: Path, trial: str, arm: str, run_id: str, ledger_dir: Path) -> None:
-    """The trial's final report, blinded, as ``blind/<code>/report.html`` (figures beside it) and
-    ``report.txt``; the code's arm, trial and replacement counts in ``blind-key/key.json`` only."""
-    code = f"R-{secrets.token_hex(3)}"
-    report = latest_report(ledger_dir)
-    out = exp / "blind" / code
-    out.mkdir(parents=True)
-    counts: dict[str, int] = {}
-    sources: dict[str, str] = {}
-    if report is None:
-        (out / "report.txt").write_text("No report was rendered before the run ended.\n", encoding="utf-8")
-    else:
-        page = blind((report / "report.html").read_text(encoding="utf-8"), run_id=run_id, code=code,
-                     counts=counts, sources=sources)
-        (out / "report.html").write_text(page, encoding="utf-8")
-        (out / "report.txt").write_text(html_text(page), encoding="utf-8")
-        if (report / "figures").is_dir():
-            shutil.copytree(report / "figures", out / "figures")
+#: Every exported file's modification time (2000-01-01 UTC): no time orders the codes by trial.
+_FIXED_MTIME = 946_684_800
+
+
+def export_blind(exp: Path) -> Path:
+    """Every valid scored trial's final report, blinded, in a shuffled order, into a folder apart from the
+    experiment record (``logs/dev/experiment-topology-blind/<stamp>/<code>/``: ``report.html``, its
+    figures, ``report.txt``; every mtime fixed); the codes' arms, trials and replacement counts in
+    ``<exp>/blind-key/key.json`` only. Run once, after the last trial."""
+    out_root = RECORDS.parent / "experiment-topology-blind" / exp.name
+    if out_root.exists():
+        raise SystemExit(f"{out_root} exists: the blind export runs once per experiment")
+    invalid = invalid_trials(exp)
+    scores = [json.loads(p.read_text(encoding="utf-8")) for p in (exp / "trials").glob("*/score.json")]
+    scores = [s for s in scores if s["trial"] not in invalid and not s["trial"].startswith("dry-")]
+    secrets.SystemRandom().shuffle(scores)
+    key = {}
+    for score in scores:
+        code = f"R-{secrets.token_hex(3)}"
+        out = out_root / code
+        out.mkdir(parents=True)
+        report = latest_report(Path(score["ledger"]).parent) if score.get("ledger") else None
+        counts: dict[str, int] = {}
+        if report is None:
+            (out / "report.txt").write_text("No report was rendered before the run ended.\n", encoding="utf-8")
+        else:
+            page = blind((report / "report.html").read_text(encoding="utf-8"), run_id=score["run_id"], code=code,
+                         counts=counts)
+            (out / "report.html").write_text(page, encoding="utf-8")
+            (out / "report.txt").write_text(html_text(page), encoding="utf-8")
+            if (report / "figures").is_dir():
+                shutil.copytree(report / "figures", out / "figures")
+        key[code] = {"trial": score["trial"], "arm": score["arm"], "run_id": score["run_id"],
+                     "report": str(report) if report else None, "replacements": counts}
+    for path in sorted(out_root.rglob("*"), reverse=True) + [out_root]:
+        os.utime(path, (_FIXED_MTIME, _FIXED_MTIME), follow_symlinks=False)
     keys = exp / "blind-key"
     keys.mkdir(exist_ok=True)
-    key_file = keys / "key.json"
-    key = json.loads(key_file.read_text(encoding="utf-8")) if key_file.is_file() else {}
-    key[code] = {"trial": trial, "arm": arm, "run_id": run_id,
-                 "report": str(report) if report else None, "replacements": counts}
-    key_file.write_text(json.dumps(key, indent=1), encoding="utf-8")
+    (keys / "key.json").write_text(json.dumps(key, indent=1), encoding="utf-8")
+    record(exp, "blind.export", folder=str(out_root), reports=len(key), invalid=sorted(invalid))
+    return out_root
 
 
 # ── trial setup: a fresh state per trial ──────────────────────────────────────────────────────
@@ -306,6 +342,25 @@ def fresh_clone(source: Path, branch: str, commit: str, dest: Path) -> str:
     return git(dest, "rev-parse", "HEAD")
 
 
+def code_state() -> dict[str, str]:
+    """What every trial must run on alike: this checkout's commit, its uncommitted tracked changes, and
+    the hashes of ``config/`` (``.env*`` left out) and ``prompts/`` before any per-trial rewrite."""
+    return {"head": git(REPO, "rev-parse", "HEAD"),
+            "dirty": git(REPO, "status", "--porcelain", "--untracked-files=no"),
+            "config_sha256": tree_sha(REPO / "config", skip=".env"),
+            "prompts_sha256": tree_sha(REPO / "prompts")}
+
+
+#: The environment variables whose NAMES (never values) are recorded per trial: what decides keys,
+#: endpoints, tracing and the runtime's switches.
+_ENV_NAMES = re.compile(r"^(AUTO_RESEARCH_|LANGSMITH_|LANGCHAIN_|ANTHROPIC_|OPENAI_|DEEPSEEK_|ZAI_|DASHSCOPE_|"
+                        r"GOOGLE_|GEMINI_|TAVILY_|AR_)")
+
+
+def env_names() -> list[str]:
+    return sorted(name for name in os.environ if _ENV_NAMES.match(name))
+
+
 def setup_trial(exp: Path, trial: str) -> dict[str, Any]:
     """Make trial ``trial``'s fresh state under the experiment's data folder; returns its description
     (also written to ``trials/<trial>/setup.json`` and recorded)."""
@@ -320,15 +375,10 @@ def setup_trial(exp: Path, trial: str) -> dict[str, Any]:
     (contract,) = [t for t in orch["toolkits"] if t["name"] == TOOLKIT]
     clone = base / "toolkit"
     head = fresh_clone(Path(meta["toolkit_source"]), contract["authoring_branch"], meta["base_commit"], clone)
-    shared_runtime = Path(orch["runtime_dir"]).expanduser()
+    # Everything under the runtime dir is the trial's own: built environments (production refuses a
+    # linked conda folder) and the bytecode cache too, built before run.start (outside the duration).
     runtime = base / "runtime"
     runtime.mkdir()
-    # The bytecode cache is shared (keyed by environment fingerprint, as the oracle's drivers share it);
-    # built environments are not: production refuses a linked conda folder, so each trial builds its
-    # own from the toolkit's definitions at the base commit (before run.start, outside the duration).
-    (shared_runtime / "pycache").mkdir(parents=True, exist_ok=True)
-    (runtime / "pycache").symlink_to(shared_runtime / "pycache")
-    shared = [str(shared_runtime / "pycache")]
     changes: dict[str, Any] = {}
 
     def change(key: str, old: Any, new: Any) -> Any:
@@ -366,14 +416,13 @@ def setup_trial(exp: Path, trial: str) -> dict[str, Any]:
     shutil.copytree(REPO / "config", config, ignore=shutil.ignore_patterns(".env*"))
     (config / "orchestration.yaml").write_text(yaml.safe_dump(orch, sort_keys=False), encoding="utf-8")
     setup = {"trial": trial, "data_dir": str(base), "config": str(config), "config_sha256": tree_sha(config),
+             "code": code_state(), "env_names": env_names(),
              "toolkit_clone": str(clone), "toolkit_head": head, "base_commit": meta["base_commit"],
              "runtime_dir": str(runtime), "papers_dir": str(base / "papers"),
              "store": {k: changes[f"stores.db.{k}"]["to"] for k in ("root", "state_dir", "socket_dir", "ports")
                        if f"stores.db.{k}" in changes},
-             "shared": {"bytecode_cache": shared,
-                        "note": "the bytecode cache is shared (per environment fingerprint); built ar-* "
-                                "environments are built per trial in its runtime dir from the toolkit's "
-                                "definitions at the base commit (fingerprinted on every receipt)"},
+             "fresh": "runtime dir (runs, knowledge base, built environments, bytecode cache), papers dir, "
+                      "store, toolkit clone at the base commit",
              "config_changes": changes}
     folder = exp / "trials" / trial
     folder.mkdir(parents=True, exist_ok=True)
@@ -391,6 +440,11 @@ def trial_env(setup: dict[str, Any], extra: dict[str, str] | None = None) -> dic
         env.pop(name, None)
     env.update(extra or {})
     return env
+
+
+def trial_ledger(setup: dict[str, Any], run_id: str) -> Path:
+    """Where a new run's ledger lies (``sandbox.workspace.ledger_dir``: ``<runtime>/ledgers/<run id>``)."""
+    return Path(setup["runtime_dir"]) / "ledgers" / run_id / "monitor.jsonl"
 
 
 def start_store(exp: Path, setup: dict[str, Any]) -> None:
@@ -431,9 +485,30 @@ def arm_seats(arm: str) -> tuple[dict[str, Any] | None, str | None]:
     return edits, missing
 
 
+def watch_cost(ledger: Path, limit: float, stop_file: Path) -> None:
+    """The stop, inside the run's own process so it holds whatever happens to the harness: every
+    :data:`POLL_S` the ledger's cost; past ``limit``, ``stop.json`` written and SIGTERM sent to this
+    process, which production's signal handler turns into ``RunControl.interrupt`` (what ``/stop`` calls)."""
+    while True:
+        time.sleep(POLL_S)
+        try:
+            cost = ledger_cost(ledger)
+        except Exception as exc:  # noqa: BLE001 — a read that fails is retried, and said
+            print(f"[experiment] cost read failed: {exc!r}", file=sys.stderr, flush=True)
+            continue
+        if past_limit(cost, limit):
+            stop_file.write_text(json.dumps({"cost_usd": cost, "limit_usd": limit, "at": now(),
+                                             "by": "signal SIGTERM (production's signal handler: "
+                                                   "RunControl.interrupt, the interrupt /stop uses)"}),
+                                 encoding="utf-8")
+            os.kill(os.getpid(), signal.SIGTERM)
+            return
+
+
 def child_launch(spec_path: Path) -> int:
     """Run one arm (the ``_launch`` subcommand, in its own process): ``run_research`` with the arm's
-    launch arguments, written to ``launch_args.json`` before the call; the outcome to ``outcome.json``."""
+    launch arguments, written to ``launch_args.json`` before the call, with the cost watcher
+    (:func:`watch_cost`) beside it when the spec names a limit; the outcome to ``outcome.json``."""
     from auto_research.graph import run_research
     from auto_research.monitor import RunMonitor
     from auto_research.run_control import UserInterruptionError
@@ -454,7 +529,10 @@ def child_launch(spec_path: Path) -> int:
     ledger = resolve_record(run_id, "monitor.jsonl")
     (folder / "launch_args.json").write_text(json.dumps(
         {"request": request.model_dump(mode="json"), **kwargs, "not_withheld": missing,
-         "ledger": str(ledger)}, indent=1), encoding="utf-8")
+         "ledger": str(ledger), "limit_usd": spec.get("limit_usd")}, indent=1), encoding="utf-8")
+    if spec.get("limit_usd") is not None:
+        threading.Thread(target=watch_cost, args=(ledger, float(spec["limit_usd"]), folder / "stop.json"),
+                         daemon=True).start()
     monitor = RunMonitor(chatter=10, jsonl_path=ledger, stream=sys.stderr)
     outcome: dict[str, Any]
     try:
@@ -468,17 +546,17 @@ def child_launch(spec_path: Path) -> int:
     return 0 if outcome["status"] == "done" else 1
 
 
-def launch(exp: Path, setup: dict[str, Any], arm: str, run_id: str, extra_env: dict[str, str] | None = None
-           ) -> tuple[subprocess.Popen, Path]:
+def launch(exp: Path, setup: dict[str, Any], arm: str, run_id: str, *, limit: float | None,
+           extra_env: dict[str, str] | None = None) -> tuple[subprocess.Popen, Path]:
     folder = exp / "trials" / setup["trial"]
     spec = folder / "spec.json"
-    spec.write_text(json.dumps({"arm": arm, "run_id": run_id}), encoding="utf-8")
+    spec.write_text(json.dumps({"arm": arm, "run_id": run_id, "limit_usd": limit}), encoding="utf-8")
     log = (folder / "child.log").open("w", encoding="utf-8")
     child = subprocess.Popen([python(), str(Path(__file__).resolve()), "_launch", str(spec)],
                              env=trial_env(setup, extra_env), stdout=log, stderr=subprocess.STDOUT,
                              cwd=str(REPO), start_new_session=True)
     record(exp, "trial.launch", trial=setup["trial"], arm=arm, run_id=run_id, pid=child.pid,
-           argv=["_launch", str(spec)], dry=bool(extra_env))
+           argv=["_launch", str(spec)], limit_usd=limit, dry=bool(extra_env))
     return child, folder
 
 
@@ -494,13 +572,19 @@ def wait_launch_args(folder: Path, child: subprocess.Popen) -> dict[str, Any] | 
 
 # ── run: launch, watch, stop, score ───────────────────────────────────────────────────────────
 
-def run_trial(exp: Path, arm: str, trial: str | None) -> None:
+def run_trial(exp: Path, arm: str, trial: str | None, *, accept_drift: str | None) -> None:
     meta = load_exp(exp)
     if arm == "F":
         from auto_research.schemas.unit import Grant
 
         if "ask" not in Grant.model_fields:
             raise SystemExit("arm F needs ask withheld (grant.ask, awaiting the user's ruling); not launched")
+    drift = {k: (v, meta["code"].get(k)) for k, v in code_state().items() if v != meta["code"].get(k)}
+    if drift and not accept_drift:
+        raise SystemExit(f"the code, config or prompts differ from the experiment's init: {sorted(drift)}; "
+                         "every trial runs on the same code (start a new experiment, or --accept-drift REASON)")
+    if drift:
+        record(exp, "trial.drift_accepted", reason=accept_drift, drift=drift)
     trial = trial or next_trial(exp, arm)
     setup = setup_trial(exp, trial)
     leaks = scan_reach(exp, setup, software=False)
@@ -508,29 +592,38 @@ def run_trial(exp: Path, arm: str, trial: str | None) -> None:
         raise SystemExit(f"leak check found the plan's text where agents read: {leaks[:5]}")
     start_store(exp, setup)
     run_id = uuid.uuid4().hex  # as run_research names a run: nothing of the arm or the trial
-    child, folder = launch(exp, setup, arm, run_id)
-    args = wait_launch_args(folder, child)
-    record(exp, "trial.launch_args", trial=trial, arm=arm, run_id=run_id, launch_args=args)
-    ledger = Path(args["ledger"]) if args else None
+    ledger = trial_ledger(setup, run_id)
     limit = float(meta["limit_usd"])
-    stopped = None
-    warned = False
-    while child.poll() is None:
-        time.sleep(POLL_S)
-        cost = ledger_cost(ledger) if ledger else 0.0
-        if stopped is None and past_limit(cost, limit):
+    child, folder = launch(exp, setup, arm, run_id, limit=limit)
+    try:
+        args = wait_launch_args(folder, child)
+        record(exp, "trial.launch_args", trial=trial, arm=arm, run_id=run_id, launch_args=args)
+        if args is not None and Path(args["ledger"]) != ledger:
+            record(exp, "trial.ledger_mismatch", trial=trial, expected=str(ledger), child=args["ledger"])
+            ledger = Path(args["ledger"])
+        ended_at = None
+        while child.poll() is None:
+            time.sleep(POLL_S)
+            if (folder / "outcome.json").is_file():  # the run has ended; its process should follow
+                ended_at = ended_at or time.monotonic()
+                if time.monotonic() - ended_at > 600:
+                    record(exp, "trial.exit_slow", trial=trial, note="the run's process outlives its outcome "
+                           "by 10 min; scored as it stands, the process left alone")
+                    break
+    except BaseException:
+        # The harness is going away (an error, Ctrl-C): the run is stopped as /stop would, never left
+        # spending unwatched (its own watcher holds the limit regardless).
+        if child.poll() is None:
             os.kill(child.pid, signal.SIGTERM)
-            stopped = {"cost_usd": cost, "limit_usd": limit, "by": "signal SIGTERM (production's signal "
-                       "handler: RunControl.interrupt, the interrupt /stop uses)", "at": now()}
-            record(exp, "trial.stop", trial=trial, run_id=run_id, **stopped)
-        if stopped and not warned and _since(stopped["at"]) > 900:
-            record(exp, "trial.stop.slow", trial=trial, note="the run has not exited 15 min after SIGTERM; "
-                   "left running (never SIGKILL); this script keeps waiting")
-            warned = True
+            record(exp, "trial.stop", trial=trial, run_id=run_id, by="the harness ended (SIGTERM)", at=now())
+        raise
+    stopped = _read_json(folder / "stop.json")
+    if stopped:
+        record(exp, "trial.stop", trial=trial, run_id=run_id, **stopped)
     outcome = _read_json(folder / "outcome.json")
     record(exp, "trial.end", trial=trial, arm=arm, run_id=run_id, returncode=child.returncode,
-           stopped=stopped is not None, outcome=outcome)
-    score_trial(exp, setup, arm, run_id, ledger, stopped=stopped is not None)
+           stopped=bool(stopped), outcome=outcome)
+    score_trial(exp, setup, arm, run_id, ledger, stopped=bool(stopped), outcome=outcome)
     stop_store(exp, setup)
     write_summary(exp)
 
@@ -542,10 +635,6 @@ def next_trial(exp: Path, prefix: str) -> str:
     return next(f"{prefix}-{n}" for n in range(1, 10_000) if f"{prefix}-{n}" not in taken)
 
 
-def _since(at: str) -> float:
-    return (datetime.now(UTC) - datetime.fromisoformat(at)).total_seconds()
-
-
 def _read_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -553,32 +642,38 @@ def _read_json(path: Path) -> Any:
         return None
 
 
-def score_trial(exp: Path, setup: dict[str, Any], arm: str, run_id: str, ledger: Path | None, *,
-                stopped: bool) -> None:
+def score_trial(exp: Path, setup: dict[str, Any], arm: str, run_id: str, ledger: Path, *,
+                stopped: bool, outcome: Any) -> None:
     folder = exp / "trials" / setup["trial"]
     metrics = None
-    if ledger is not None and ledger.is_file():
+    metrics_error = None
+    if ledger.is_file():
         done = subprocess.run([python(), "-m", "auto_research.monitor", "metrics", str(ledger.parent), "--json"],
                               env=trial_env(setup), capture_output=True, text=True)
         metrics = json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
         if metrics is None:
-            record(exp, "trial.metrics.error", trial=setup["trial"], err=done.stderr[-2000:])
-    overseer = overseer_counts(ledger) if ledger is not None else {}
-    duration = run_duration(ledger) if ledger is not None else None
-    score = {"trial": setup["trial"], "arm": arm, "run_id": run_id, "stopped": stopped,
-             "duration_s": duration, "overseer": overseer, "metrics": metrics}
+            metrics_error = done.stderr[-2000:] or f"exit {done.returncode}"
+    else:
+        metrics_error = f"no ledger at {ledger}"
+    score = {"trial": setup["trial"], "arm": arm, "run_id": run_id, "ledger": str(ledger), "stopped": stopped,
+             "status": (outcome or {}).get("status", "no outcome"), "duration_s": run_duration(ledger),
+             "overseer": overseer_counts(ledger), "metrics": metrics, "metrics_error": metrics_error}
     (folder / "score.json").write_text(json.dumps(score, indent=1), encoding="utf-8")
     record(exp, "trial.score", **score)
-    if ledger is not None:
-        export_blind(exp, setup["trial"], arm, run_id, ledger.parent)
 
 
-def overseer_counts(ledger: Path) -> dict[str, int]:
+def invalid_trials(exp: Path) -> dict[str, str]:
+    """The trials marked invalid (``invalidate``), each with its reason."""
+    return {row["trial"]: row["reason"] for row in map(json.loads, (exp / "record.jsonl").read_text().splitlines())
+            if row.get("event") == "trial.invalid"}
+
+
+def overseer_counts(ledger: Path) -> dict[str, Any]:
     """The overseer's reviews (row E3: ``overseer.review``, verdict approved | rejected | failed), by
-    verdict, and their cost."""
+    verdict, and their cost (the line's ``cost_usd``, which holds its compaction's)."""
     from auto_research.monitor.events import read_rows
 
-    counts = {"reviews": 0, "approved": 0, "rejected": 0, "failed": 0, "other": 0}
+    counts: dict[str, Any] = {"reviews": 0, "approved": 0, "rejected": 0, "failed": 0, "other": 0}
     cost = 0.0
     for row in read_rows(ledger, needles=('"overseer.review"',)):
         if row.get("event") != "overseer.review":
@@ -587,7 +682,7 @@ def overseer_counts(ledger: Path) -> dict[str, int]:
         verdict = str(data.get("verdict") or "")
         counts["reviews"] += 1
         counts[verdict if verdict in counts else "other"] += 1
-        cost += float(data.get("cost_usd") or 0.0) + float(data.get("compaction_cost_usd") or 0.0)
+        cost += float(data.get("cost_usd") or 0.0)
     return {**counts, "cost_usd": round(cost, 4)}
 
 
@@ -608,30 +703,42 @@ def run_duration(ledger: Path) -> float | None:
     return (datetime.fromisoformat(last) - datetime.fromisoformat(start)).total_seconds()
 
 
+def summary_row(score: dict[str, Any], invalid: str | None) -> list[str]:
+    """One trial's cells of ``summary.md``."""
+    m = score.get("metrics")
+    end = "stopped" if score.get("stopped") else {"done": "finished"}.get(score.get("status"), score.get("status"))
+    head = [score["trial"] + (f" (INVALID: {invalid})" if invalid else ""), score["arm"], end]
+    if m is None:
+        return head + [f"metrics error: {score.get('metrics_error') or '?'}"] + [""] * 10
+    hours = (score.get("duration_s") or 0) / 3600
+    evidence = (m.get("distinct_citations") or {}).get("evidence", 0)
+    per = m.get("cost_per_evidence_citation")
+    spawns, jobs, ov = m.get("spawns") or {}, m.get("jobs") or {}, score.get("overseer") or {}
+    status = "; ".join(f"{k}: " + ", ".join(f"{s} {n}" for s, n in v.items())
+                       for k, v in (m.get("report_status") or {}).items()) or "-"
+    refused = sum((spawns.get("refused") or {}).values()) + sum((jobs.get("refused") or {}).values())
+    return head + [
+        f"${m.get('cost_usd', 0):.2f}", "-" if not hours else f"{hours * 60:.0f} min", str(evidence),
+        "-" if per is None else f"${per:.2f}", "-" if not hours else f"{evidence / hours:.1f}",
+        str(sum((m.get("reports") or {}).values())), status,
+        f"{spawns.get('started', 0)}/{jobs.get('asked', 0)}/{sum((m.get('messages') or {}).values())}",
+        f"{refused}/{spawns.get('failed', 0) + jobs.get('failed', 0)}",
+        f"{ov.get('reviews', 0)}/{ov.get('rejected', 0)}",
+    ]
+
+
 def write_summary(exp: Path) -> None:
-    """``summary.md`` over every scored trial: arm, cost, duration, stop or finish, distinct evidence
-    citations, cost per distinct evidence citation, reports by status, spawns/asks/messages,
-    overseer reviews and rejections."""
+    """``summary.md`` over every scored trial (dry ones left out; an invalid one marked)."""
+    invalid = invalid_trials(exp)
     rows = []
     for path in sorted((exp / "trials").glob("*/score.json")):
         score = json.loads(path.read_text(encoding="utf-8"))
-        m = score.get("metrics") or {}
-        status = "; ".join(f"{k}: " + ", ".join(f"{s} {n}" for s, n in v.items())
-                           for k, v in (m.get("report_status") or {}).items()) or "-"
-        per = m.get("cost_per_evidence_citation")
-        rows.append("| " + " | ".join([
-            score["trial"], score["arm"], f"${m.get('cost_usd', 0):.2f}",
-            "-" if score.get("duration_s") is None else f"{score['duration_s'] / 60:.0f} min",
-            "stopped" if score.get("stopped") else "finished",
-            str((m.get("distinct_citations") or {}).get("evidence", 0)),
-            "-" if per is None else f"${per:.2f}", status,
-            str((m.get("spawns") or {}).get("started", 0)), str((m.get("jobs") or {}).get("asked", 0)),
-            str(sum((m.get("messages") or {}).values())),
-            f"{score['overseer'].get('reviews', 0)}/{score['overseer'].get('rejected', 0)}",
-        ]) + " |")
-    head = ("| trial | arm | cost | duration | end | distinct evidence citations | $ per distinct evidence "
-            "citation | reports by status | spawns started | asks | messages | overseer reviews/rejections |\n"
-            "|" + "---|" * 12)
+        rows.append("| " + " | ".join(summary_row(score, invalid.get(score["trial"]))) + " |")
+    columns = ["trial", "arm", "end", "cost", "duration", "distinct evidence citations",
+               "$ per distinct evidence citation", "distinct evidence citations per hour",
+               "accepted result reports", "reports by status", "spawns started/asks/messages",
+               "refusals/spawn and job failures", "overseer reviews/rejections"]
+    head = "| " + " | ".join(columns) + " |\n|" + "---|" * len(columns)
     (exp / "summary.md").write_text("# Topology experiment\n\n" + head + "\n" + "\n".join(rows) + "\n",
                                     encoding="utf-8")
 
@@ -718,9 +825,10 @@ def scan_reach(exp: Path, setup: dict[str, Any], *, software: bool) -> list[dict
     paths.append(REPO / "prompts")
     if software:
         paths += [Path(p) for p in places["software"]]
-    # The toolkit clone's history, which a unit's shell reads with git log (objects are compressed on disk).
+    # The toolkit clone's history, messages and every change, which a unit's shell reads with git
+    # (objects are compressed on disk, so the scan reads them through git).
     history = exp / "trials" / setup["trial"] / "toolkit-history.txt"  # in the record, out of every reach
-    history.write_text(git(Path(setup["toolkit_clone"]), "log", "--all", "--format=%H%n%an %ae%n%B"),
+    history.write_text(git(Path(setup["toolkit_clone"]), "log", "--all", "-p", "--format=%H%n%an %ae%n%B"),
                        encoding="utf-8")
     paths.append(history)
     hits = scan(paths, needles(Path(meta["plan"])))
@@ -845,7 +953,9 @@ def child_prompts(arm: str) -> int:
 
     out = {}
     for name, definition in _templates(_seat_classes(overseer=ARMS[arm]["overseer"])).items():
-        runtime = resolve(definition.model).handles[0].config.runtime
+        # A worker seat runs on its own member of the role (``graph.runtime.default_workers``), every other on the first.
+        index = int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") else 0
+        runtime = resolve(definition.model).handles[index].config.runtime
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
                                 pipeline=bool(definition.author_toolkit))
     print(json.dumps(out))
@@ -868,8 +978,8 @@ def dry(exp: Path, arms: list[str]) -> None:
         url = f"http://127.0.0.1:{server.server_address[1]}"
         run_id = uuid.uuid4().hex
         try:
-            child, folder = launch(exp, setup, arm, run_id,
-                                   {"ANTHROPIC_BASE_URL": url, "OPENAI_BASE_URL": f"{url}/v1"})
+            child, folder = launch(exp, setup, arm, run_id, limit=None,
+                                   extra_env={"ANTHROPIC_BASE_URL": url, "OPENAI_BASE_URL": f"{url}/v1"})
             args = wait_launch_args(folder, child)
             child.wait()
         finally:
@@ -919,7 +1029,7 @@ def init(base_commit: str | None, limit: float, plan: Path) -> Path:
     data_dir = Path(orch["runtime_dir"]).expanduser().parent  # each trial: a neutral ar-<hex> folder in it
     meta = {"stamp": stamp, "brief": BRIEF, "arms": ARMS, "limit_usd": limit, "toolkit_source": str(source),
             "authoring_branch": contract["authoring_branch"], "base_commit": commit, "data_dir": str(data_dir),
-            "plan": str(plan), "auto_research_commit": git(REPO, "rev-parse", "HEAD"),
+            "plan": str(plan), "code": code_state(), "env_names": env_names(),
             "human_channel": "none: no human is addressable (message to human refused, 'no human is attending "
                              "this run'); the published report ends the run (run.human.unattended)"}
     (exp / "experiment.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
@@ -931,15 +1041,22 @@ def init(base_commit: str | None, limit: float, plan: Path) -> Path:
 def self_check() -> int:
     """The harness's own logic on fixed inputs: the stop threshold, the blinding, the needles."""
     assert not past_limit(13.99, 14.0) and past_limit(14.0, 14.0) and past_limit(15.2, 14.0)
-    page = ("<p>Run abc123: the overseer rejected one spawn; analyst_lead/toolu_9 found "
-            "{{analyst_lead/toolu_9-1:r3#/x}} and rev:d1, analyst_worker_0:r2, analyst_worker_0:r5. "
-            "Sub-agents were spawned; Spawning helped. COO approved.</p><script>spawn()</script>")
+    page = ('<p>Run abc123: The overseer rejected one spawn; an overseer agreed; the overseer\'s note; '
+            'analyst_lead/toolu_9 found {{analyst_lead/toolu_9-1:r3#/x}} and rev:d1, analyst_worker_0:r2, '
+            'analyst_worker_0:r2 again. A subagent helped; Sub-agents were spawned. Spawning helped. COO approved.'
+            '<button popovertarget="chain-analyst-lead-1-r3-1a2b3c4d">x</button>'
+            '<a href="#chain-analyst-lead-1-r3-1a2b3c4d">y</a></p>'
+            '<div id="chain-analyst-lead-1-r3-1a2b3c4d">z</div><script>spawn()</script>')
     counts: dict[str, int] = {}
     out = blind(page, run_id="abc123", code="R-x", counts=counts)
     lowered = out.lower()
-    for word in ("overseer", "spawn", "sub-agent", "coo ", "abc123", "analyst_lead/", "toolu_9"):
+    for word in ("overseer", "spawn", "sub-agent", "subagent", "coo ", "abc123", "analyst", "toolu_9", "lead-1",
+                 "the the", "an the", "a team members", "rev:"):
         assert word not in lowered, (word, out)
-    assert "s1:r3" in out and "s2:d1" in out and "s3:r2" in out and "s3:r5" in out, out
+    assert "{{h1#/x}} and h2, h3, h3 again" in out and "h4" not in out, out
+    assert "The team rejected" in out and "the team agreed" in out and "the team's note" in out, out
+    assert "A team member helped" in out and "Team members were assigned" in out and "Assigning helped" in out, out
+    assert 'popovertarget="b1"' in out and 'href="#b1"' in out and 'id="b1"' in out, out
     assert "R-x" in out and counts["run_id"] == 1, counts
     assert "spawn" not in html_text(out) and "found" in html_text(out)
     plan_text = "Arms: three. The arms differ only in the grants they hold at launch.\nNothing of main's scoping discussion (semi-analytic vs wrapping or writing a GRMHD code) may reach.\n"
@@ -973,6 +1090,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--exp", type=Path, required=True)
     p.add_argument("--arm", required=True, choices=sorted(ARMS))
     p.add_argument("--trial")
+    p.add_argument("--accept-drift", metavar="REASON")
+    p = sub.add_parser("invalidate")
+    p.add_argument("--exp", type=Path, required=True)
+    p.add_argument("--trial", required=True)
+    p.add_argument("--reason", required=True)
+    p = sub.add_parser("blind")
+    p.add_argument("--exp", type=Path, required=True)
     p = sub.add_parser("score")
     p.add_argument("--exp", type=Path, required=True)
     p = sub.add_parser("leak-check")
@@ -990,7 +1114,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "dry":
         dry(args.exp, args.arm or ["F", "D", "DC"])
     elif args.command == "run":
-        run_trial(args.exp, args.arm, args.trial)
+        run_trial(args.exp, args.arm, args.trial, accept_drift=args.accept_drift)
+    elif args.command == "invalidate":
+        record(args.exp, "trial.invalid", trial=args.trial, reason=args.reason)
+        write_summary(args.exp)
+    elif args.command == "blind":
+        print(export_blind(args.exp))
     elif args.command == "score":
         write_summary(args.exp)
     elif args.command == "leak-check":

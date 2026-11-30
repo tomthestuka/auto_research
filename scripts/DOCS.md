@@ -15,7 +15,7 @@ production code), and none is tested by the suite. Each writes only under `logs/
 | `check_qwen_entitlement.py` | Asks whether the configured DashScope key can make an inference call yet (CLAUDE.md §13 "Coder seats"); prints the answer, never the key. |
 | `compaction_replay.py` | Replays the compactor (`harness.context.compact`) over recorded run ledgers at chosen points, each ledger read bounded at its point; `--live CAP` makes paid fork calls only on the user's go. Its `LEDGERS` constant names the ledger folder (repoint it when the old ledgers arrive). |
 | `compaction_audit.py` | A block-level account of every replay point through the compactor's accounting seam (`harness.context.Seams`); reads `compaction_replay.py`'s points. |
-| `experiment_topology.py` | The topology experiment's harness (plan row E4): arms F (spawn and ask withheld by seat edits), D (templates) and DC (D + `overseer=True`) launched through `run_research` in a child process each, unattended (`human_channel="none"`); every trial on a fresh state (its own config copy, runtime and papers dirs, local store, toolkit clone at one base commit; built environments shared); a stop past the limit by SIGTERM (production's signal handler, the interrupt `/stop` uses); scoring by `python -m auto_research.monitor metrics`; a blind export of the final report with a key file apart; `summary.md`; a dry mode capturing the first requests through a local fake provider network (no paid call); a leak audit of what agents can read. |
+| `experiment_topology.py` | The topology experiment's harness (plan row E4): arms F (spawn withheld by seat edits; ask once the grant carries it), D (templates) and DC (D + `overseer=True`) launched through `run_research` in a child process each, unattended (`human_channel="none"`); every trial on a fresh state in a neutral folder (its own config copy, runtime dir with its environments, papers dir, local store, toolkit clone at one base commit) and on the code `init` recorded; a stop past the limit inside the run's process by SIGTERM (production's signal handler, the interrupt `/stop` uses); scoring by `python -m auto_research.monitor metrics`; `summary.md`; a blind export of the final reports, shuffled, with the key apart; a dry mode capturing the first requests through a local fake provider network (no paid call); a leak audit of what agents can read; `self-check` for its own logic. |
 
 ## How to run
 
@@ -27,7 +27,7 @@ python3 scripts/trial_heartbeat.py <run_dir> <notes_file> [interval_s] [<ledger_
 python scripts/check_qwen_entitlement.py
 python scripts/compaction_replay.py [--preview DIR | --plan | --live CAP]
 python scripts/compaction_audit.py [--slices]
-python scripts/experiment_topology.py init|dry|run|score|leak-check|self-check [...]
+python scripts/experiment_topology.py init|dry|run|invalidate|score|blind|leak-check|self-check [...]
 ```
 
 Each script's docstring holds its full usage and outputs.
@@ -42,6 +42,7 @@ Each script's docstring holds its full usage and outputs.
   SIGTERM through production's signal handler (no command context reaches a headless `run_research`), recorded
   `by: signal`; per-trial config copy under `AUTO_RESEARCH_CONFIG_DIR`, never the tracked `config/`; the two
   absent `test_data` sets pointed at empty folders; fresh runtime dir, papers dir, store and toolkit clone per
-  trial (every trial from the same empty state), built environments too (production refuses a linked conda
-  folder), the bytecode cache shared; dry mode answers the first unit
-  request 400 (the reviewer's), no scripted reviewer.
+  trial (every trial from the same empty state; built environments too, production refusing a linked conda
+  folder); dry mode answers the first unit request 400 (the reviewer's), no scripted reviewer. Review fixes: the
+  stop inside the run's process, code pinned per experiment, neutral folders and run ids, blind export shuffled
+  apart with ids and handles tokenized, invalid trials marked, the overseer's cost counted once.
