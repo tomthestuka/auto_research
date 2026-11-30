@@ -1065,25 +1065,28 @@ and documents sent with the next opening message through the sanitiser (`_media`
   A `Request` carries its response's own usage, so no `Usage` event follows it.
 
 ### The overseer (`units/overseer.py`; user rulings 2026-11-30, main's rulings D1–D7)
-An opt-in unit that judges how work is cut, never what agents do. Off by default; on through the launch
+An opt-in unit that judges how work is cut, never what agents do. It reviews `spawn` only: an `ask` is
+like a message, anywhere to anywhere, the honest path to a citable value (user ruling 2026-11-30), and a
+`regrant` is never reviewed. Off by default; on through the launch
 (`run_research(overseer=True)`, CLI `--overseer`), recorded on `run.start` (`overseer: true`, only when
 on; a resume runs as recorded and refuses `overseer=True` for a run launched without it). Off, the run
 has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 
 ```
- spawn(definition, brief, grant) / ask(to, brief)          (regrant: never reviewed)
-   │ the run's rules first: grant, grant_problem, the caps (Run.check_spawn, D4) / self, unknown, cycle, the job brief's jobs
+ spawn(definition, brief, grant)                    (ask, regrant: never reviewed)
+   │ the run's rules first: grant, grant_problem, the caps (Run.check_spawn, D4)
    ▼
- Overseer.review(kind, caller, call, target, brief, grant)  ── Spawner.overseer (None: no gate)
-   task = review_task(hand-out) + team_view(spawner, ledger rows)   minted as the overseer's input receipt
-   overseer.request {key, kind, from, call, target, grant?, task_receipt}
-   OverseerAgent.review(task, key=overseer/<kind>/<caller>/<call>)   keyed turn, own task, the run's context
+ Overseer.review(caller, call, definition, brief, grant)  ── Spawner.overseer (None: no gate)
+   task = review_task(the spawn) + team_view(spawner, ledger rows)   minted as the overseer's input receipt
+   overseer.request {key, from, call, definition, grant, task_receipt}
+   OverseerAgent.review(task, key=overseer/<caller>/<call>)   keyed turn, own task, the run's context
      └ write_report / edit_report / turn_end over an OverseerVerdict draft (class overseer_verdict)
-   overseer.review {key, kind, from, call, target, verdict approved|rejected|failed, reasons, cost_usd[, error][, resumed]}
+   overseer.review {key, from, call, definition, grant, verdict approved|rejected|failed, reasons, cost_usd,
+                    compaction_cost_usd[, error][, resumed]}
    ▼
- approved → the hand-out goes (caps checked again at creation; the call's tool answer unchanged)
- rejected → Review.answer: "<tool> was not approved by the overseer … Its reasons: … Revise … and call <tool> again."
- no verdict (its turn failed, its model erred) → "<tool> was not run: the overseer's review of it ended without a verdict (…)"
+ approved → the spawn goes (caps checked again at creation; the call's tool answer unchanged)
+ rejected → Review.answer(): "spawn was not approved by the overseer … Its reasons: … Revise the brief or the grant and call spawn again."
+ no verdict (its turn failed, its model erred) → "spawn was not run: the overseer's review of it ended without a verdict (…)"
 ```
 
 - **The seat.** `OverseerAgent` (a `Unit`, definition `config/units/overseer.yaml`, model role `overseer`,
@@ -1091,28 +1094,28 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   per run, built and wired by `graph.runtime.wire_seats(overseer=True)`: its seat file seeded with the
   others (`seats={"overseer": {...}}` edits it; refused as an unknown seat when off), wired by `wire_unit`
   with no router (off the quick channel: no unit messages or asks it), opened on the ledger, never started
-  in the spawn registry (counted in no cap, holds no spawn or ask right), held as `Spawner.overseer`
+  in the spawn registry (counted in no cap, holds no spawn right, asks and is asked nothing), held as `Spawner.overseer`
   (`Overseer`). Never spawnable: no grant may name it (`definitions.RUN_ONLY_DEFINITIONS`, refused by
   `resolve_problems`, so at launch, at a seat file and at a spawn). Its member runs on our own loop (the
   shipped member; an SDK member is untested).
 - **A review** is one keyed turn (`OverseerAgent.review(task, key=)`, action `hand_out`, its lines
   `overseer.hand_out.*` apart from the gate's `overseer.review`): no tools but the report tools (its
-  source declares none); its task is plain text, the hand-out then the team as it stands
+  source declares none); its task is plain text, the spawn then the team as it stands
   (`team_view`: every unit of the run's instance table, i.e. instance, definition, parent and depth,
   its grant, its state (a child's from the registry: working, filed its report, failed; a starting
   unit's from its turns), the brief or task it works on (a child's `spawn.task` brief, a starting unit's
   latest turn's task receipt, read from the ledger, each cut at `VIEW_TEXT_CHARS`), then the open jobs
-  with their briefs; ⟦ ⟧ printed as brackets; the hand-out's own brief is shown whole). Its conversation
+  with their briefs; ⟦ ⟧ printed as brackets; the spawn's own brief is shown whole). Its conversation
   carries across reviews through the seat's history seed (our compaction bounds it). The turn runs in a
   task of its own, in the run's context captured at wiring (its cost meter), cancelled with its caller.
   One review at a time, the whole of it (`Overseer._lock`: the view, the request line, the turn and the
-  review line), so a queued hand-out is judged on the team the one before it left (review E3 A4).
+  review line), so a queued spawn is judged on the team the one before it left (review E3 A4).
 - **Its verdict** is an `OverseerVerdict` (`approved`, `reasons`) filed through its own `turn_end`, report
   class `overseer_verdict` (`orchestration.yaml` `report_jobs`: `overseer_written` (parse: written, no
   ⟦ ⟧), `overseer_rules` (route: approved set, reasons written)), as the co-lead's verdict is.
-- **Failure.** A review that ends without a verdict is that hand-out's honest failure, answered to the
+- **Failure.** A review that ends without a verdict is that spawn's honest failure, answered to the
   caller, never an approval; an account-wide failure, `TurnNotResumable`, or `FAILURE_LIMIT` (3) reviews
-  failed in a row (a verdict resets the count; main's ruling C3: the gate on every hand-out failing hits
+  failed in a row (a verdict resets the count; main's ruling C3: the gate on every spawn failing hits
   every agent) also stops the run (`RunControl.fail`, a run incident, resumable from the shell).
 - **Cost** (`cost_usd` on `overseer.review`): the `cost.call` lines of the overseer's model role from the
   review's request line to the next request (the lock makes each that review's alone); of them,
@@ -1127,9 +1130,9 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   (`Spawner.resume_children` → `Overseer.resume`): the task read back from its receipt, the overseer's
   record answering a turn that ended or its turn going on in its own id; a request whose turn never
   began is closed with no turn (`failed`, "the run stopped before its review began"; review E3 C1); the
-  verdict recorded with `resumed: true`; the hand-out is not performed (the caller's interrupted `spawn`/`ask` was answered from
-  the ledger: none was created). A new review waits for those re-issues first. A hand-out whose verdict
-  is recorded is never reviewed again.
+  verdict recorded with `resumed: true`; the spawn is not performed (the caller's interrupted `spawn` was
+  answered from the ledger: no child was created). A new review waits for those re-issues first. A spawn
+  whose verdict is recorded is never reviewed again.
 - **The prompt names today's four definitions** (`librarian_io`, `analyst_worker`, `analyst_lead`,
   `reviewer`): its list changes when lead and worker merge into one `analyst` definition (step 6a).
 
@@ -1276,15 +1279,15 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   documents, outcome)` — how it ended (`filed`: an accepted `turn_end`, D4).
 - `units.overseer`: `OverseerAgent` (`Unit`; `role`/`definition_name` `"overseer"`, `report_models
   (OverseerVerdict,)`; keyed `review(task: str, *, key=None) -> OverseerVerdict`, raising when unfiled);
-  `Overseer(unit, spawner)` (`review(kind, caller, call, *, target, brief, grant=None) -> Review`,
-  `restore(rows)`, `resume()`); `Review(approved, reasons="", failure=None)` with `answer(tool) ->
-  ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, kind, caller, target, brief, grant,
+  `Overseer(unit, spawner)` (`review(caller, call, *, definition, brief, grant) -> Review`,
+  `restore(rows)`, `resume()`); `Review(approved, reasons="", failure=None)` with `answer() ->
+  ToolOutcome`; `team_view(spawner, rows) -> str`; `review_task(*, caller, definition, brief, grant,
   view) -> str`; `OverseerDraft`; jobs `overseer_written(turn, verdict)`, `overseer_rules(turn, verdict)`;
   `OVERSEER` (`"overseer"`), `REQUEST` (`"overseer.request"`), `REVIEW` (`"overseer.review"`), `ACTION`
   (`"hand_out"`), `YOUR_TURN`, `VIEW_TEXT_CHARS` (4000), `FAILURE_LIMIT` (3), `SEAT_EDITS`
   (`model`, `caps`), `seat_edit_problem(edits) -> str | None`.
 - `units.run.Run.check_spawn(parent, definition, *, call) -> None`: the rules of `spawn` without recording
-  (raises `SpawnRefused`); the overseer reviews only a hand-out they let go.
+  (raises `SpawnRefused`); the overseer reviews only a spawn they let go.
 
 ## Residuals (accepted)
 - (R2e) A kept turn whose resume died mid-way is reseeded (its session holds more than the ledger);
@@ -1756,3 +1759,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Overseer, main's rulings C3, C4, C6: `FAILURE_LIMIT` (3) reviews failed in a row end the run as a
   run incident; the overseer's seat takes edits to `model` and `caps` only (`SEAT_EDITS`, refused at the
   launch's seat check); `overseer.review` names `compaction_cost_usd` (the seed's fork) beside `cost_usd`.
+- 2026-11-30 — User ruling: the overseer reviews `spawn` only; `ask` is ungated (like a message, anywhere to
+  anywhere, the honest path to a citable value). The ask gate removed from `Spawner.ask`; `Overseer.review(caller,
+  call, *, definition, brief, grant)`, key `overseer/<caller>/<call>`, lines without `kind` (`definition` in
+  place of `target`); `Review.answer()` and `review_task` speak of the spawn; the prompt speaks of spawns only.

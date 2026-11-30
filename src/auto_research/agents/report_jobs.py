@@ -26,7 +26,7 @@ TOOL_BRIEF_CLASS = "tool_brief"
 #: the report the asked unit files in a turn of its own. Each is listed under its own name in a refusal.
 JOB_CLASS = "job"
 ANSWER_CLASS = "answer"
-#: The overseer's verdict on a hand-out of work (a spawn or an ask; ``units.overseer``).
+#: The overseer's verdict on a spawn (``units.overseer``).
 OVERSEER_CLASS = "overseer_verdict"
 #: Every report class the runtime files, each configured.
 REPORT_CLASSES: tuple[str, ...] = (

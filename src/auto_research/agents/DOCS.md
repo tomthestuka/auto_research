@@ -1384,3 +1384,5 @@ Rulings in force (detail in the body where it states current behaviour):
   `react.OVERSEER_BLOCKS`/`OVERSEER_FIELDS` and their `report_blocks` branch; `prompts`: role `overseer`
   (`overseer.md`, read alone, no conventions) and `UNIT_PROMPT_ROLES` (the prompts a unit definition may
   name); `roles._team_for_role("overseer")` is team `overseer`.
+- 2026-11-30 — The overseer reviews `spawn` only (user ruling): `OVERSEER_BLOCKS` and `overseer_verdict`'s
+  wording speak of the spawn.

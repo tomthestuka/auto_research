@@ -1,4 +1,4 @@
-"""The overseer: an opt-in unit reviewing every spawn and ask before it goes (user rulings 2026-11-30;
+"""The overseer: an opt-in unit reviewing every spawn before it goes (user rulings 2026-11-30;
 ``units.overseer``).
 
 Quick: the verdict's report class through its jobs (``agents.report_jobs``); no grant may name the
@@ -8,7 +8,7 @@ caller's answers.
 Slow: production's ``run_research`` on the spawn tests' scripted run (``tests/test_spawn.py``), launched
 with ``overseer=True``, the overseer's model network scripted on its own vendor: an approved spawn
 goes, its review on the ledger; a rejected one returns the reasons and nothing spawns, and the revised
-hand-out goes; an ``ask`` is gated and a ``regrant`` is not; a review that ends without a verdict is
+hand-out goes; an ``ask`` and a ``regrant`` go unreviewed (user ruling 2026-11-30); a review that ends without a verdict is
 the hand-out's failure; a run launched without the overseer holds no seat, gate or line of it; a run
 stopped mid-review re-issues the review at its resume, records its verdict and performs nothing.
 """
@@ -44,7 +44,7 @@ def test_the_verdict_is_judged_by_its_class_jobs():
     assert problems(None) == ["Write your verdict with write_report first: approved and reasons, as the "
                               "tool's description lays them out."]
     assert problems(OverseerDraft()) == [
-        "# approved is empty: write true to let the hand-out go, or false to return it.",
+        "# approved is empty: write true to let the spawn go, or false to return it.",
         "# reasons is empty: with false, write what to change in the brief or the grant; with true, what "
         "makes the cut sound."]
     assert problems(OverseerDraft(approved=False, reasons="Split it.")) == []
@@ -89,9 +89,9 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
         "Open jobs:",
         "- job reviewer/c2: reviewer asked reviewer/c1",
     ]
-    task = review_task(kind="spawn", caller="reviewer", target="analyst_worker", brief="Fit ⟦row⟧ 2.",
+    task = review_task(caller="reviewer", definition="analyst_worker", brief="Fit ⟦row⟧ 2.",
                        grant=Grant(), view=view)
-    assert task.startswith("Hand-out: spawn\nFrom: reviewer\nDefinition to start: analyst_worker\n"
+    assert task.startswith("Spawn by: reviewer\nDefinition to start: analyst_worker\n"
                            "Grant the new unit would hold: none (it spawns and authors nothing)\nBrief:\n"
                            "    Fit [row] 2.\n\nThe team as it stands:\nUnits:")
 
@@ -99,15 +99,14 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
 def test_the_callers_answer_names_the_reasons_or_the_failure():
     from auto_research.units.overseer import Review
 
-    rejected = Review(approved=False, reasons="Name the row.").answer("spawn")
+    rejected = Review(approved=False, reasons="Name the row.").answer()
     assert rejected.is_error and rejected.text == (
         "spawn was not approved by the overseer, which reviews how work is cut before it is handed out. "
         "Its reasons:\nName the row.\nRevise the brief or the grant and call spawn again.")
-    assert Review(approved=False, reasons="x").answer("ask").text.endswith("Revise the job brief and call ask again.")
-    failed = Review(approved=False, failure=RuntimeError("no verdict")).answer("ask")
+    failed = Review(approved=False, failure=RuntimeError("no verdict")).answer()
     assert failed.is_error and failed.text == (
-        "ask was not run: the overseer's review of it ended without a verdict (RuntimeError: no verdict). "
-        "Call ask again to submit it for review again.")
+        "spawn was not run: the overseer's review of it ended without a verdict (RuntimeError: no verdict). "
+        "Call spawn again to submit it for review again.")
 
 
 class _Seat:
@@ -196,8 +195,9 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
     seat.answers = [first, second]
 
     async def both():
-        one = asyncio.create_task(gate.review("spawn", "reviewer", "c1", target="reviewer", brief="row 1"))
-        two = asyncio.create_task(gate.review("spawn", "reviewer", "c2", target="reviewer", brief="row 1 again"))
+        one = asyncio.create_task(gate.review("reviewer", "c1", definition="reviewer", brief="row 1", grant=Grant()))
+        two = asyncio.create_task(gate.review("reviewer", "c2", definition="reviewer", brief="row 1 again",
+                                              grant=Grant()))
         await asyncio.sleep(0.05)
         assert len(seat.tasks) == 1, "the second review waits for the first, view included"
         release.set()
@@ -208,7 +208,7 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
     assert "- reviewer/c1 — reviewer; child of reviewer, depth 1" in seat.tasks[1]
     reviews = [r["data"] for r in rows if r["event"] == "overseer.review"]
     assert [(d["key"], d["cost_usd"], d["compaction_cost_usd"]) for d in reviews] == [
-        ("overseer/spawn/reviewer/c1", 3.0, 1.0), ("overseer/spawn/reviewer/c2", 0.5, 0.5)]
+        ("overseer/reviewer/c1", 3.0, 1.0), ("overseer/reviewer/c2", 0.5, 0.5)]
 
 
 def test_three_reviews_failed_in_a_row_are_a_run_incident():
@@ -216,6 +216,7 @@ def test_three_reviews_failed_in_a_row_are_a_run_incident():
     agent; a verdict between failures resets the count."""
     from auto_research.harness.loop import RunIncident
     from auto_research.schemas import OverseerVerdict
+    from auto_research.schemas.unit import Grant
     from auto_research.units.overseer import FAILURE_LIMIT
 
     rows: list = []
@@ -231,7 +232,8 @@ def test_three_reviews_failed_in_a_row_are_a_run_incident():
     seat.answers = [fails, fails, files, *[fails] * FAILURE_LIMIT]
 
     async def run(n):
-        return [await gate.review("ask", "reviewer", f"c{i}", target="reviewer/c1", brief="b") for i in range(n)]
+        return [await gate.review("reviewer", f"c{i}", definition="reviewer", brief="b", grant=Grant())
+                for i in range(n)]
 
     outcomes = asyncio.run(run(3))
     assert [o.failure is not None for o in outcomes] == [True, True, False] and not control.failed
@@ -264,7 +266,7 @@ def test_the_hand_outs_brief_is_shown_whole():
     from auto_research.units.overseer import VIEW_TEXT_CHARS, review_task
 
     brief = "x" * (VIEW_TEXT_CHARS + 50) + " the tail"
-    task = review_task(kind="ask", caller="reviewer", target="reviewer/c1", brief=brief, grant=None, view="")
+    task = review_task(caller="reviewer", definition="reviewer", brief=brief, grant=None, view="")
     assert "the tail" in task and "cut at" not in task
 
 
@@ -352,15 +354,15 @@ def test_an_approved_spawn_goes_and_its_review_is_on_the_ledger(tmp_path, monkey
     (request,) = [r for r in rows if r["event"] == "overseer.request"]
     (review,) = [r for r in rows if r["event"] == "overseer.review"]
     assert request["actor"] == review["actor"] == "overseer"
-    assert {k: review["data"][k] for k in ("key", "kind", "from", "call", "target", "verdict")} == {
-        "key": "overseer/spawn/reviewer/c1_0", "kind": "spawn", "from": "reviewer", "call": "c1_0",
-        "target": "reviewer", "verdict": "approved"}
+    assert {k: review["data"][k] for k in ("key", "from", "call", "definition", "grant", "verdict")} == {
+        "key": "overseer/reviewer/c1_0", "from": "reviewer", "call": "c1_0", "definition": "reviewer",
+        "grant": {"spawn": [], "author_tools": [], "max_agents": None, "max_depth": None}, "verdict": "approved"}
     assert review["data"]["reasons"] == "One finishable review task no unit covers."
     assert isinstance(review["data"]["cost_usd"], float)
     assert request["data"]["task_receipt"].startswith("input:")
     # Its task: the hand-out and the team as it stands; its tools: the report tools alone.
     task = overseer_net.sent[0].user_text()
-    assert "Hand-out: spawn\nFrom: reviewer\nDefinition to start: reviewer" in task
+    assert "Spawn by: reviewer\nDefinition to start: reviewer" in task
     assert "brief-alpha: review the band ratio study." in task and "- reviewer — reviewer; starting unit" in task
     assert set(overseer_net.sent[0].tools) == {"write_report", "edit_report", "turn_end"}
     # The review came before the child: the child spawned once, under the call's own name.
@@ -405,35 +407,35 @@ def test_a_rejected_spawn_returns_its_reasons_and_the_revised_one_goes(tmp_path,
 
 
 @pytest.mark.slow
-def test_an_ask_is_gated_and_a_regrant_is_not(tmp_path, monkeypatch):
+def test_an_ask_and_a_regrant_go_unreviewed(tmp_path, monkeypatch):
+    """User ruling 2026-11-30: the overseer reviews spawn only; an ask is like a message, anywhere to
+    anywhere, the honest path to a citable value."""
     from tests.test_ask_reports import JOB
     from tests.test_spawn import _ledger
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
     child = "reviewer/c1_0"
-    seen: list[str] = []
     reviewer_net.load([
         ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": child, "brief": JOB}),
         ("regrant", {"child": child, "grant": {"spawn": ["reviewer"]}}),
-        *_reviewer_files(seen),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
     ])
-    child_net.load(_child_files())
-    overseer_net.load([*_verdict(APPROVE), *_verdict(REJECT)])
+    child_net.load([*_child_files(), ("write_report", {"content": "# status\nfailed\n# answer\nNo product.\n"}),
+                    ("turn_end", {"summary": "answered"})])
+    overseer_net.load(_verdict(APPROVE))
 
     _run(_launch(reviewer_net, run_id, tmp_path))
 
     assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
+    assert not overseer_net.script and len(overseer_net.sent) == 2, "one review: the spawn's"
     rows = _ledger(tmp_path)
-    reviews = [(r["data"]["kind"], r["data"]["verdict"]) for r in rows if r["event"] == "overseer.review"]
-    assert reviews == [("spawn", "approved"), ("ask", "rejected")]
-    assert not [r for r in rows if r["event"] in ("job.task", "job.refused")], "the rejected job was never sent"
-    assert "ask was not approved by the overseer" in seen[0]
-    assert [r for r in rows if r["event"] == "unit.regrant"], "the regrant went without a review"
-    ask_task = overseer_net.sent[2].user_text()
-    assert "Hand-out: ask\nFrom: reviewer\nUnit asked: reviewer/c1_0" in ask_task
-    assert "What band ratio does the product give?" in ask_task
+    assert [r["data"]["definition"] for r in rows if r["event"] == "overseer.review"] == ["reviewer"]
+    assert [r["data"]["to"] for r in rows if r["event"] == "job.task"] == [child], "the ask went unreviewed"
+    assert [r for r in rows if r["event"] == "job.answer"]
+    assert [r for r in rows if r["event"] == "unit.regrant"], "the regrant went unreviewed"
 
 
 @pytest.mark.slow
@@ -543,7 +545,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     rows = _ledger(tmp_path)
     later = rows[len(first):]
     (review,) = [r["data"] for r in later if r["event"] == "overseer.review"]
-    assert review["verdict"] == "approved" and review["resumed"] and review["key"] == "overseer/spawn/reviewer/c1_0"
+    assert review["verdict"] == "approved" and review["resumed"] and review["key"] == "overseer/reviewer/c1_0"
     # The overseer's turn went on in its own id; the hand-out was never performed.
     assert not [r for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.start"]
     assert [r["data"]["turn"] for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.end"] == [turn]

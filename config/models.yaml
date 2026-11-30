@@ -103,7 +103,7 @@ roles:
           max_output_tokens: 2048
           reasoning:
             effort: low
-  # The overseer: opt-in per run (run_research(overseer=True)); reviews each spawn and ask before it goes.
+  # The overseer: opt-in per run (run_research(overseer=True)); reviews each spawn before it goes.
   overseer:
     members:
       - name: claude_opus_5
