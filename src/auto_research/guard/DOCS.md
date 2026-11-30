@@ -704,7 +704,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   run's channel (`router.directory`) or the human's `notify`.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-18 -> 2026-11-19 — Phase 3 step 1: the package opened. B1: the exit guard (`exit.py`) and
   the report tool set (`report.py`) moved out of the loop and the providers, definitions
   byte-identical per role; `turn_end` fails closed without a validator (ruling by main). B4: the
@@ -717,55 +717,36 @@ Compacted 2026-11-21 (D1); detail in git history.
   its definition; no role installs state on a configured provider; each seat's declared set pinned by
   sha256. `exit.NOT_RUN`: the same-batch refusal's fixed phrase as a constant (wording unchanged), read
   by the live red cells' verdict (`tests/live_red.py`).
-- 2026-11-22 — Phase 3 step 3, T1: `guard/turn.py` `TurnState`, the guard's own record of a unit turn
-  (the accepted terminal call, calls in flight), written where `turn_end` is accepted
-  (`execute_turn_end`, `ChannelGuard` for a resumed turn) with the lock inside `accept`; `exit.refusal`
-  and `exit.stop_answer` read it with no loop object (the door's and the driver's rules); the hooks
-  `SameBatchRefusal(turn)`, `TerminalRequired(turn)`, `Filing(..., turn)` are thin adapters; one state
-  per `_react_loop`, passed through `loop_hooks.tool_set`/`role_hooks`. Refusal texts, definitions and
-  the B23 parity unchanged.
-- 2026-11-22 — T1 review fixes: `in_flight` excludes terminal calls; a failed end after the guard
-  accepted carries `guard_accepted: true` in the fault record (`Filing`, also through `RoleEnd`); `turn`
-  optional only for test helpers (TS/DR pass one); import footprint of `guard.exit` stated.
-- 2026-11-22 — Phase 3 step 3, TS: `guard/server.py`, the tool server's door (`Door`: the exit
-  refusal, `turn_end` serialised against calls in flight, the call's record, the channel's rules, the
-  harness's answers, its own `tool_call`/`tool_result` lines) and its transports (`DoorHook`
-  in-process; `sdk_mcp_server` for claude-agent-sdk; `DoorHttpServer`, Streamable HTTP with a bearer
-  token, for openai-codex; media through the sanitiser). The B23 ledger-sink residual closed:
-  `receipts.call_record`, written by `ReceiptLedger` and the door. Door parity on the B23 scenario
-  for both hostings (`tests/test_guard_door.py`).
-- 2026-11-22 — TS (main's ruling): a `turn_end` arriving while another guarded call is in flight is
-  refused at once (`STILL_RUNNING`, naming the running calls) instead of waiting; door residuals
-  recorded (the line-shape copy for DR1, call ids, `iteration`, refusal outside `wraps`, faults by
-  type, MCP media, the `mcp__guard__` names for AC).
-- 2026-11-22 — Phase 3 step 3, DR2: `TurnState.close(reason)` / `closed` (the driver's decided end;
-  `refusal` answers every call of a closed turn with `exit.CLOSED`, `accept` raises), and
-  `ParentNotice(role, turn)` reads `TurnState.accepted` (T1 residual 1 closed: a fault on the way out
-  of an accepted `turn_end` now tells the parent it had been accepted). Oracle, B23 and B1 parity
-  unchanged.
-- 2026-11-22 — TS review fixes: `mcp_content` runs in a worker thread and reuses the adapters' media
-  handling (`_media`: receipted hash, decode check, type correction, limits); `Door.call` takes the
-  runtime's call id and iteration from a driver's `call_ids` resolver, minting (and saying so) only
-  without an answer; the MCP servers read the current turn's door at each request; `store` and
-  `session` required; `FAULT_TEXT` neutral on whether the call ran; door tests for the channel's
-  rules, the pins, the MCP path's parity, media checks, a door per turn, the 401; AO's
-  `tool_timeout_sec` requirement and the review's residuals recorded.
-- 2026-11-22 — DR review fixes and DR3: `TurnState.close` returns whether it decided the turn and
-  changes nothing on an accepted one; `TurnState.on_accept`; the `CLOSED` refusal names no reason;
-  `Inbox.requeue` marks `in_conversation`/`noted`. A unit's loop runs its calls through the door
-  (`agents/DOCS.md`).
-- 2026-11-22 — TS re-review fixes: the parity tests swap production's `DoorHook` (DR3) for a door
-  writing its own lines and fail when a unit has none (they had compared production with itself),
-  and compare the texts the model reads from the MCP content; `Door.call` returns `(call_id,
-  outcome)`; the resolver contract (ordered pre-call events, identical calls in order, one
-  answer per id, `CALL_ID_WAIT_S`, a raising resolver or a repeated id a fault); the codex timeout
-  bound includes `mcp_content`.
-- 2026-11-22 — Step 3 L1d: `Scope.opener` (the unit's opener): `hash_inputs` and the products'
-  reachability in `guard_toolkit_call` go through it; `ReportSurface.end_after` and `file_edit`'s place
-  removed with the dead tool (placement unchanged: nothing declared it); `RESUME_CLOSED` drops
-  `file_edit`.
-- 2026-11-22 — L1d review fixes: `guard_toolkit_call` runs `backend.refused` in a worker thread (a
-  backend may ask its unit's opener).
+- 2026-11-22 — Phase 3 step 3 (T1, TS, DR2, DR3, L1d and their reviews). T1: `guard/turn.py`
+  `TurnState`, the guard's own record of a unit turn (the accepted terminal call, calls in flight but
+  never terminal ones), written where `turn_end` is accepted (`execute_turn_end`, `ChannelGuard` for a resumed turn) with the
+  lock inside `accept`;
+  `exit.refusal` and `exit.stop_answer` read it with no loop object; the exit hooks thin adapters over
+  it; a failed end after the guard accepted carries `guard_accepted: true`. TS: `guard/server.py`, the
+  door (`Door`: the exit refusal, `turn_end` against calls in flight, the call's record, the channel's
+  rules, the harness's answers, its own lines; `Door.call` takes the runtime's call id from a driver's
+  resolver, minting and saying so only without an answer, and returns `(call_id, outcome)`) and its
+  transports (`DoorHook` in-process; `sdk_mcp_server` for claude-agent-sdk; `DoorHttpServer`,
+  Streamable HTTP behind a bearer token, for openai-codex; `mcp_content` in a worker thread through the
+  adapters' media checks; the MCP servers read the current turn's door at each request; `store` and
+  `session` required; `FAULT_TEXT` neutral on whether the call ran; the resolver contract with
+  `CALL_ID_WAIT_S`; the Codex timeout bound including `mcp_content`); the B23
+  ledger-sink residual closed (`receipts.call_record`, written by `ReceiptLedger` and the door); door
+  parity on the B23 scenario for both hostings; the re-review found the parity tests had compared
+  production with itself, so they now swap production's `DoorHook` for a door writing its own lines,
+  fail when a unit has none, and compare the texts the model reads; door residuals recorded.
+  DR2/DR3: `TurnState.close(reason)` / `closed` / `on_accept` (the driver's decided end, every call of a
+  closed turn answered `exit.CLOSED`, naming no reason, and `accept` raising; `close` returns whether it
+  decided the turn and changes nothing on an accepted one);
+  `ParentNotice` reads `TurnState.accepted` (T1 residual 1 closed: a fault on the way out of an
+  accepted `turn_end` tells the parent it had been accepted); `Inbox.requeue` marks
+  `in_conversation`/`noted`; a unit's loop runs its calls through the door. L1d: `Scope.opener` (input
+  hashing and product reachability through the unit's opener; `backend.refused` in a worker thread);
+  `ReportSurface.end_after` and `file_edit`'s place removed with the dead tool, `RESUME_CLOSED` dropping
+  `file_edit`. T1 left refusal texts, definitions and the B23 parity unchanged; DR2 the oracle and the
+  B23 and B1 parity.
+- 2026-11-22 — Ruling (main, TS): a `turn_end` arriving while another guarded call is in flight is
+  refused at once (`STILL_RUNNING`, naming the running calls) instead of waiting.
 - 2026-11-23 — S1 (step 5): `spawn` in the quick channel (declared with `Seat.spawn`, run by
   `ChannelGuard` with the call id), the children table in `list_peers`, working children outstanding for
   `wait_for_reply`; `_parent_of(seat)` reads the instance's parent pointer first.

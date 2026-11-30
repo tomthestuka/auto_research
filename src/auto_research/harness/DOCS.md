@@ -594,7 +594,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `SILENT_TURN_EVENT` (`data.stop` names the stop, e.g. `refusal`).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history. The rulings behind current behaviour are stated in
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. The rulings behind current behaviour are stated in
 the body (fault routing and the cancel rule, compaction).
 - 2026-11-18 -> 2026-11-19 — Phase 3 step 1: package created. A1: `Tool`, `ToolSet` (live parts,
   one snapshot per model call), `ToolOutcome` moved from `agents/react.py`; the import boundary and
@@ -615,69 +615,50 @@ the body (fault routing and the cancel rule, compaction).
   loop's ledger event names are module constants (`UNFILED_EVENTS`, `TOOL_CALL_EVENT`,
   `SILENT_TURN_EVENT`, ...), used at their call sites and read by the live red cells' verdict
   (`tests/live_red.py`); names unchanged.
-- 2026-11-22 — T1 review (docs only): the context hook in `agents/loop_hooks.py` is now `ContextTurn`.
-- 2026-11-22 — Phase 3 step 3, DR1: `TurnRun` and `Budget` extracted from `_Loop` (pure moves: the
-  oracle, the B23 and B1 parity and the loop tests unchanged); `runtime.py` (the runtime contract,
-  its events, the `runtime_tool_*` kinds, ruling R3) and `driven.py` (`DrivenTurn`: the turn on
-  another runtime's events; rulings C1–C10 of the DR design, C6 as changed by main: interrupt at
-  acceptance); `Injection.in_conversation` (E13). No shared tool-line builder extracted (the loop
-  keeps its lines through `DoorHook`; the door keeps its copy, a TS residual).
-- 2026-11-22 — DR review fixes (F1-F6) and DR3: the acceptance fixes its request once and
-  interrupts at once (`accepted_now`, the guard's `TurnState.on_accept`); a request after it is
-  `after_accept` only; the door's results arrive through `door_result` (never on the stream); the
-  caps check runs when the next request arrives and the countdown is the loop's for each request;
-  an exhaustion yields to an acceptance that came first; an unfiled end closes the guard's turn;
-  texts recorded before they are sent, acceptance re-checked per text; E13 hand-back as a pointer
-  whenever the text is in the runtime's history, `Injection.shown`; a resumed turn opens on its
-  first text; the contract's `requests`, door results and interrupt rules; residuals listed.
-- 2026-11-22 — DR3 review F5: a steer is recorded shown only once the runtime took it;
-  `injection_unsent` removed (no reader knew it); residuals added.
-- 2026-11-22 — DR3 re-review: `DrivenTurn(prepare=)` (a session's start is inside the turn's fault
-  routing); a resume's opening text leaves the queue only once sent.
-- 2026-11-22 — OR (main's ruling: a gap is a bug): the owed caps check runs as soon as the counted
-  request's last result (door or runtime-own) is in, the door's last result held back
-  (`DrivenTurn.result_held`, awaited in `SessionDoor.call`; released after the check, at
-  `_interrupt` and at the turn's end), so a session makes no request past a spent window after a
-  door result (a runtime-own result answering last: see the next OR entry); tests
-  `tests/test_unit_driver.py::test_no_request_after_a_spent_window` (mutation-checked) and the four
-  budget clauses of the oracle's session leg (their xfails removed).
-- 2026-11-22 — Row AO review (items 2, 8, 9): both drains after an interrupt end on `Failed` as on
-  `Stopped`; a request's own runtime calls are logged before the caps check owed on it can end the
-  turn; `door_result`'s fallback by name serves only an id no counted request of the turn issued
-  (`_issued`). Tests appended to `tests/test_harness_driven.py` (each mutation-checked).
-- 2026-11-22 — Row CX (our compaction for SDK units, ruling R2): `context.compaction_due` (the
-  trigger lines of `compact_turn`, which takes `due=`; our loop unchanged); `DrivenTurn(context=)`,
-  `_compact`, `_to_stop`, `compacting`, `stop_decision` silent while compacting,
-  `door_result(receipt=)`; `Runtime.fork(instruction, schema)` (a Pydantic model) and
-  `reseed(history)`, `transcript` removed (the record is built from the shadow transcript),
-  optional `compacts_at`. Tests: `tests/test_session_compaction.py` (scripted runtime, Claude's
-  faked CLI, Codex's real app-server).
-- 2026-11-22 — OR review fixes: the runtime's own tool's result is held through
-  `DrivenTurn.native_checked` (`SessionSpec.checked`, awaited by a post-tool hook; openai-codex has
-  none, a residual); `_interrupt` issues the interrupt, releases every held result, then awaits the
-  acknowledgement bounded by `INTERRUPT_TIMEOUT_S` (no circular wait with a runtime that
-  acknowledges only after its call in flight returned); a grace notice is steered before the held
-  result is released. `test_no_request_after_a_spent_window` gains native-last, native-first and
-  slow-interrupt cases (mutation-checked).
-- 2026-11-22 — Row CX review fixes: the trigger reads the round the next request carries (flushed
-  first; the offered definitions); the runtime's own compaction recorded and followed by ours;
-  `_to_stop` bounded (`compaction_stop_timeout`: code-only record), a dropped request and a refused
-  call recorded; `Runtime.fork` returns `None` for no answer (asked once more), `FORK_TIMEOUT_S`.
-  Claude fork measured live (`logs/dev/cx/fork_cache_probe.md`): neither `tools=[]` nor the
-  session's tools kept reads the session's cache (`StructuredOutput` changes the tools block); the
-  API accepts history `tool_use` for undeclared tools; `tools=[]` kept.
-- 2026-11-22 — Row CX joint SDK re-review: the driver re-bases its request count after a reseed
-  (requests an ended turn made and nobody read no longer shift an acceptance); a turn that stops
-  calling tools is checked for compaction at its stop (its stop hook's nudge gives way to the
-  record); `Usage` (a request's usage reported after it: recorded as `request_usage`, the prompt
-  size the trigger reads with the conversation as it stood); `after_accept` carries each call's
-  arguments and the request's text (`_calls_of`, shared with `compaction_dropped`).
-- 2026-11-22 — LV2 ruling 2 (subagent up): `DrivenTurn._compact` hands back the counted request's
-  held results and awaits the runtime's optional `settle(call_ids)` before its interrupt (Codex).
-- 2026-11-22 — LV2 review (subagent up): `DrivenTurn.interrupt_sent()` (resolved once the turn sent
-  its interrupt, or has none to send, or ended); `compaction_dropped` and `after_accept` lines say the
-  door ran none of the request's calls and the runtime's own may have run, each logged
-  (`_runtime_calls`; its results as they arrive).
+- 2026-11-22 — Phase 3 step 3 (DR1–DR3, OR, CX, rows AO and LV2, and their reviews): the context hook in
+  `agents/loop_hooks.py` renamed `ContextTurn` (T1, docs); `TurnRun` and `Budget` extracted from `_Loop`
+  (pure moves); `runtime.py` (the runtime contract, its events, the `runtime_tool_*` kinds) and
+  `driven.py` (`DrivenTurn`, the turn on another runtime's events); `Injection.in_conversation` /
+  `shown` (E13: a text in the runtime's history handed back as a pointer); no shared tool-line builder
+  extracted (the door keeps its copy, a TS residual). The driven turn: the acceptance fixes its request
+  once and interrupts at once (`accepted_now`, `TurnState.on_accept`); a request after it is
+  `after_accept` only, carrying each call's arguments and the request's text, and its line (like
+  `compaction_dropped`) says the door ran none of the request's calls and the runtime's own may have
+  run, each logged; door results through `door_result`, never on the stream (its fallback by name only for an id no
+  counted request issued); the caps check runs when the next request arrives, the countdown the loop's
+  for each request; an exhaustion yields to an earlier acceptance; an unfiled end closes the guard's
+  turn; texts recorded before they are sent, acceptance re-checked per text, a steer recorded shown only once the runtime took it
+  (`injection_unsent` removed); a resumed turn opens on its first text, which leaves the queue only
+  once sent; a session's start inside the turn's fault routing (`DrivenTurn(prepare=)`); both drains
+  after an interrupt end on `Failed` as on `Stopped`; a request's own runtime calls logged before the
+  caps check owed on it can end the turn. OR: the owed caps check runs as soon as the counted request's
+  last result is in, the door's last result held (`result_held`; released after the check, at `_interrupt` and at
+  the turn's end) and the runtime's own through
+  `native_checked` (a post-tool hook; openai-codex has none, a residual), so a session makes no request
+  past a spent window (`test_no_request_after_a_spent_window`, mutation-checked, and the oracle's four
+  session-leg budget clauses, xfails removed); `_interrupt` sends, releases every held result, then
+  awaits the acknowledgement within `INTERRUPT_TIMEOUT_S` (no circular wait with a runtime that
+  acknowledges only after its call in flight returned); a grace notice steered before the held
+  result is released. CX (our compaction for SDK units): `context.compaction_due`, `compact_turn(due=)`
+  (our loop unchanged); `DrivenTurn(context=)`, `_compact`, `_to_stop` (bounded by
+  `compaction_stop_timeout`, then a code-only record), `stop_decision` silent while compacting;
+  `Runtime.fork(instruction, schema)` (`None` for no answer, asked once more; `FORK_TIMEOUT_S`) and
+  `reseed(history)`, `transcript` removed (the record built from the shadow transcript), optional
+  `compacts_at`; the trigger reads the round the next request carries; the runtime's own compaction
+  recorded and followed by ours; a dropped request and a refused call recorded; the driver re-bases its request count after a reseed (requests an ended turn made and
+  nobody read no longer shift an acceptance); a turn that
+  stops calling tools is checked for compaction at its stop (its stop hook's nudge giving way to the
+  record); `Usage` recorded as `request_usage` (the prompt size the trigger reads, with the
+  conversation as it stood).
+  Claude fork measured live (`logs/dev/cx/fork_cache_probe.md`): neither `tools=[]` nor the session's
+  tools kept reads the session's cache, the API accepts history `tool_use` for undeclared tools,
+  `tools=[]` kept. `DrivenTurn.interrupt_sent()`. DR1's moves left the oracle, the B23 and B1 parity and the loop
+  tests unchanged; residuals listed.
+- 2026-11-22 — Rulings: R3 (the runtime contract, its events, the `runtime_tool_*` kinds); DR design C1–C10, C6 as
+  changed by main (interrupt at acceptance); OR (main's: a gap is a bug), no request past a spent
+  window after any result; R2 (CX), our compaction for SDK units; LV2 ruling 2 (subagent up),
+  `DrivenTurn._compact` hands back the counted request's held results and awaits the runtime's
+  optional `settle(call_ids)` before its interrupt (Codex).
 - 2026-11-23 — Step 5 R2d: `TurnCounters`, `replay_counters`, `run_loop(counters=)`: a turn the run
   stopped in goes on with the counters its record left (no budget granted by a crash).
 - 2026-11-23 — Step 5 R2e: `Runtime.resume` (optional) and `SessionNotResumable`; `close` keeps the

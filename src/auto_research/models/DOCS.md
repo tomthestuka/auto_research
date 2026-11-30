@@ -632,7 +632,7 @@ turns on one distinction:
   (`tests/test_schema_limits.py`, user ruling 2026-11-30: no launch check).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the provider abstraction over six vendors (native OpenAI / Anthropic /
   Google; DeepSeek, Z.AI, Alibaba over the Responses dialect), structured output, function calling,
   native image blocks, usage token classes, Anthropic context editing, the response as the assistant
@@ -657,9 +657,9 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-21 — D1: the required roles listed as the registry holds them; `compactor` removed from
   `REQUIRED_ROLES`, and the `compactor` / `session_compactor` roles from `models.yaml` (user ruling
   2026-11-21): compaction is a fork on each seat's own model.
-- 2026-11-22 — Step 3 row CF: `HarnessName` = `auto_research | claude-agent-sdk | openai-codex` (ruling: runtimes by
-  package name); `RoleModelConfig.runtime`; `media_probe` and `_doc_parse` test the runtime, not `harness is None`.
-- 2026-11-22 — docs review fixes (step 3): unit runtime pairing wording.
+- 2026-11-22 — Phase 3 step 3 (row CF, docs review): `HarnessName` = `auto_research | claude-agent-sdk |
+  openai-codex` (ruling: runtimes by package name); `RoleModelConfig.runtime`; `media_probe` and
+  `_doc_parse` test the runtime, not `harness is None`; the unit runtime pairing worded.
 - 2026-11-30 — `schema_limits` (Anthropic's documented strict-schema limits, counted over what the adapter
   sends) and `anthropic.tool_entry` / `output_schema` / `request_schemas` (the adapter's tool entry and
   output schema, one function each, the call and the count sharing them), after a live worker's first

@@ -388,7 +388,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   definitions are in scope).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — Phase 1 complete; Phase 2: `check_required_env` (model keys derived from
   `models.yaml`), `preflight.py`, `hitl`, the installer (increments 0–4), `ProviderRetryPolicy`,
   `/stop` and Ctrl-C as one interrupt (`UserInterruptionError`), `RunControl` inboxes [E12].
@@ -404,25 +404,23 @@ Compacted 2026-11-21 (D1); detail in git history.
   notice (main's ruling 1).
 - 2026-11-21 — Phase 3 step 1: preflight `unit_definitions` (C2); the module table gains `harness`,
   `guard`, `units`, `provenance`, `report`, `toolkit_contract`, `run_control` (D1).
-- 2026-11-22 — Phase 3 step 2 (S2): preflight `toolkit_grants` (`check_toolkit_grants`); the
-  evidence predicate reads the receipt's recorded toolkit and requires a recorded toolkit commit
-  (`owner`, `is_toolkit_receipt`); `check_resumed_toolkits` refuses a resume under a renamed toolkit
-  (main's rulings: run-wide check, single-toolkit limit kept, multi-toolkit wiring moved to step 3).
-- 2026-11-22 — Step 3 DR3: `InboxEntry.in_conversation` / `noted` and `add_steer(in_conversation=,
-  noted=)` (E13: a text an agent runtime holds unanswered comes back as a pointer to it).
-- 2026-11-22 — Step 3 L1d: `check_config_keys` no longer checks `agent_fs_allow` (retired); the runs folder follows `runtime_dir`.
-- 2026-11-22 — Step 3 L1g-b: `toolkit_contract.bind_pipeline` / `unbind_pipeline` / `pipeline_toolkit`
-  (the coding pipeline's target, named by a seat's `coding_pipeline` grant; `reset()` unbinds it).
-- 2026-11-22 — Step 3 L1g-a: several toolkits per run, per unit: `toolkits:` holds one or more
-  (refused: a name twice, shared or nested roots; at launch a top-level package or `envs/<name>` in two
-  toolkits, a model-facing tool-name clash); `toolkit_named`, `unit_toolkit`, `environment_names`,
-  `check_toolkits_clean`, `check_toolkits_git_identity`; `toolkit_grants` covers every declared
-  toolkit and an executing unit names exactly one; `env.default_definition`/`analysis_environment`/
-  `env_catalogue` take a toolkit (the catalogue leaves out another declared toolkit's environments);
-  `check_human_envs` and the probe loop over the toolkits.
-- 2026-11-22 — Step 3 L1g-a (review): `check_private_variables` loops over the toolkits;
-  `toolkit_contract.shared_folders` public (the gate's `structural.toolkits_apart` reads it).
-- 2026-11-22 — L1g-b review: `bind_pipeline(shared=)` refuses another target while another run holds the contract.
+- 2026-11-22 — Phase 3 steps 2–3 (S2, DR3, L1d, L1g-a, L1g-b and their reviews): preflight
+  `toolkit_grants`; the evidence predicate reads the receipt's recorded toolkit and requires a recorded
+  toolkit commit;
+  `check_resumed_toolkits` refuses a resume under a renamed toolkit (main's rulings: run-wide check,
+  single-toolkit limit kept, multi-toolkit wiring moved to step 3) (S2). `InboxEntry.in_conversation` /
+  `noted` (E13: a text an agent runtime holds unanswered comes back as a pointer to it; DR3);
+  `check_config_keys` no longer checks the retired `agent_fs_allow`, the runs folder following
+  `runtime_dir` (L1d); `toolkit_contract.bind_pipeline` / `unbind_pipeline` / `pipeline_toolkit`, the
+  coding pipeline's target named by a seat's `coding_pipeline` grant (`reset()` unbinds it), another target refused while
+  another run holds the contract (L1g-b); several toolkits per run, per unit (`toolkit_named`,
+  `unit_toolkit`, `environment_names`, `check_toolkits_clean`, `check_toolkits_git_identity`; refused: a
+  name twice, shared or nested roots; at launch a top-level package or `envs/<name>` in two toolkits, a
+  model-facing tool-name clash; `toolkit_grants` over every toolkit, an executing unit naming exactly
+  one; `env.default_definition`/`analysis_environment`/`env_catalogue` take a toolkit (the catalogue
+  leaves out another declared toolkit's environments), `check_human_envs`, `check_private_variables` and
+  the probe loop over the toolkits; `shared_folders` public for the gate's
+  `structural.toolkits_apart`; L1g-a).
 - 2026-11-22 — Phase 3 step 5 row W1 (review): `load_orchestration_config` moved from `graph.runtime` to
   `config_paths`; the package's run entry points load `graph` lazily (PEP 562), so a unit's packages import no pipeline.
 - 2026-11-23 — Preflight `pdf_pager` (row AC; user ruling: the host's `poppler-utils`): refused when a unit
@@ -438,8 +436,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — R2c review: the run binds its ledger where it builds its run control
   (`RunControl(ledger=)`, strict `bind_ledger`, `ledger`); `requeue(key, entries)` hands back the
   drained objects (a hand-back is never detected by id); a cleared id is forgotten; ids are per
-  delivery.
-- 2026-11-23 — R2c review: residuals recorded (replayed hand-back order; the inbox is event-loop-thread only).
+  delivery; residuals recorded (replayed hand-back order; the inbox is event-loop-thread only).
 - 2026-11-23 — R2g: preflight `shell_server` (`units.wiring.check_shell_servers`), an environment check
   after `analysis_probe`.
 - 2026-11-23 — Row BR: `run_control` inbox kind `brief` (a spawned unit's brief to its parent, CLAUDE.md

@@ -561,7 +561,7 @@ Nothing depends on this package.
   under the declared ceilings.
 
 ## 6. Changelog
-Compacted 2026-09-24 and 2026-10-19 (every entry); detail in git history.
+Compacted 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git history.
 
 - 2026-09-01 — Created (steps 1, 2b-5): seat levels, two pinned seats, three axes, block 1's
   eleven-slot array, block 0, `confirm_block`, opaque run identity, vendor ceilings; `environment`,
@@ -584,11 +584,10 @@ Compacted 2026-09-24 and 2026-10-19 (every entry); detail in git history.
   corrected.
 - 2026-10-06 — **[F25] A trial's allow-list names `<runtime_dir>/runs`, not the whole runtime dir,
   and the trial's papers are read-only** (`environment.orchestration_config`), as in production.
-- 2026-11-04 — A1: `Seat.vision`/`documents` retired; `Seat.capability()` reads the adapter's
-  declaration, and a written member carries no capability key.
-- 2026-11-04 — Z1b: `PRICES_UNREAD` is empty (`glm-5.3-flash` is priced by litellm at the vendor's
-  rates); `test_prices_are_read_or_declared_unread_never_invented` reads each seat's rate through
-  `observability.costs.token_rates_for`.
-- 2026-11-04 — Z1d: a trial's config dir carries `model_capabilities.yaml` byte for byte
-  (`environment.py`); `Seat.capability` reads it through `media_capability`.
+- 2026-11-04 — Media capability as config (A1, Z1b, Z1d): `Seat.vision`/`documents` retired;
+  `Seat.capability()` read the adapter's declaration (A1), then through `media_capability` (Z1d) over
+  the trial's config dir, which carries `model_capabilities.yaml` byte for byte (`environment.py`); a written
+  member carries no capability key. `PRICES_UNREAD` is empty (`glm-5.3-flash` is priced by litellm at
+  the vendor's rates); `test_prices_are_read_or_declared_unread_never_invented` reads each seat's
+  rate through `observability.costs.token_rates_for`.
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).

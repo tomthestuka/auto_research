@@ -1095,7 +1095,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   alone waits for the next turn.
 
 ## Changelog
-Compacted 2026-11-21 (Phase 3 step 1, D1): each period is one line; the rulings still in force are
+Compacted 2026-11-21 (Phase 3 step 1, D1) and 2026-11-30: each period is one line; the rulings still in force are
 listed one per line at the end. Detail in git history.
 
 - 2026-05-26 -> 2026-09-26 — Phases 1–2: the role wrappers and their providers
@@ -1161,54 +1161,30 @@ Rulings in force (detail in the body where it states current behaviour):
   behaviour, `tests/test_live_red_<role>.py` give a red-team instruction (`AUTO_RESEARCH_RED_MODE`,
   `tests/live_red.py`) and assert one verdict; the per-clause attack cells are gone, each clause frozen
   deterministically (test only).
-- 2026-11-22 — Phase 3 step 3, T1: `_react_loop` makes one `guard.turn.TurnState` per loop and passes it
-  to `loop_hooks.tool_set(turn=)` and `role_hooks(turn=)`; the exit hooks read it instead of the loop's
-  `terminal_call` (`guard/DOCS.md`). Behaviour unchanged.
-- 2026-11-22 — T1 review: the context hook `loop_hooks.TurnState` renamed `ContextTurn` (the guard's
-  `guard.turn.TurnState` keeps the name); `RoleEnd` passes a failed end to `Filing` after dropping the
-  kept turn, so the fault record carries `guard_accepted`.
-- 2026-11-22 — Step 3 TS: `loop_hooks.ReceiptLedger` writes the call's record through
-  `guard.receipts.call_record` (the B23 ledger sink, shared with the tool server's door); its three
-  helpers moved to `guard.receipts`, re-exported here. Behaviour unchanged (B23 parity).
-- 2026-11-22 — Step 3 DR3: a unit's loop answers its calls through its door (`loop_hooks.role_door`,
-  `guard.server.DoorHook` in `role_hooks` where `SameBatchRefusal` sat; the loop writes the lines;
-  B23 and B1 parity and the oracle unchanged); `role_hooks(door=)` required for a unit;
-  `role_door(..., ledger=, link_tags=)` for a door that writes its own lines (a runtime driven over its
-  events: the lead's link tags through `CoderEvent` in its `wraps`); `_note_inbox` skips a `noted` entry.
-- 2026-11-22 — Step 3 L1d: `PathGuard` retired. `read_file`/`list_dir` of the reviewer and the lead
-  and the worker's `read_file` go through the unit's opener (`opener=` on both providers, carried by
-  `for_turn`; `Unit.execution_source` passes `unit.opener`; `graph.runtime` hands the read-only
-  tools theirs and names the resolved reach as `roots`); `OutsideReach`, `_outside_reach`,
-  `_open_in_reach`, `_list_in_reach`; `_read_lines`/`execute_read_file(opener=)`; the worker's
-  `list_dir` refusal and `_in_host_tmp` deleted (its `/tmp` is the unit's); the dead
-  `file_edit`/`editable_file`/`execute_file_edit` deleted (never declared); `open_paper` opens and
-  hashes through the opener; the co-lead and `drive_authoring` read through an opener of their own;
-  the reviewer's `read_paper` keeps only its papers-folder rule.
-- 2026-11-22 — Step 3 L1d (ruling): the worker's `list_dir` target is asked of its opener first and
-  refused outside the reach, as `read_file` is (B23 byte-equal); the co-lead's and `drive_authoring`'s
-  own openers accepted (the co-lead reads the worktree's `CLAUDE.md`/`AGENTS.md`).
-- 2026-11-22 — L1d review fixes: a minting `SandboxToolProvider` without an opener is refused at
-  construction; its `list_dir` pre-check (`refused`) runs off the loop (`guard_toolkit_call`).
-- 2026-11-22 — Step 3 L1g-a: `SandboxToolProvider` stamps each call's `toolkit_root` from its registry's
-  `root_of(tool)` (the serving toolkit; the shell's, the worker's toolkit) and names its own toolkit(s)
-  in `read_file`'s description (`_toolkit_roots_text`, from the registry's `contracts()`);
-  `ReadOnlyToolProvider` marks every declared toolkit's root among its roots.
-- 2026-11-22 — Step 3 L1g-a (review): `AnalystWorkerAgent.analyze` appends its own registry's tool
-  catalogue to its task (`sandbox.registry.with_catalogue`).
-- 2026-11-22 — L1g-b review: the lead's cycle offers authoring only when its definition (its seat's
-  file) holds the coding pipeline grant (`authoring_possible`).
-- 2026-11-22 — Row CX: `compaction.fork_instruction` (the fork's instruction, shared by `fork_call`
-  and an SDK unit's fork through `units.runtime.session_context`); `fork_call` unchanged.
-- 2026-11-22 — Row AC review: tool descriptions within 2048 characters (`report_edit._OLD_STRING_TEXT`
-  on `old_string`; the brief text and layout on `report`, `_with_briefs`); `load_prompt(..., runtime=)`
-  reads a runtime's tool-name note between the conventions and the role's file; `AgentRole.__init__`
-  sets the model before the prompt.
-- 2026-11-22 — L1g joint re-review: the lead's cycle opening carries the data line "Coding pipeline
-  target toolkit: <name>." when authoring is on; `prompts/analyst_lead.md` says every link commits into it.
-- 2026-11-22 — Row AC re-review item 5: `render_note(text, tools)` and `load_prompt(..., tools=)`: a
-  runtime note's `- [<tool>] ...` lines are kept for a unit holding that tool (`- [any]` when any is).
-- 2026-11-22 — docs review fixes (step 3): `load_prompt(tools=)` and `render_note` in the dictionary.
-- 2026-11-22 — `render_note`: a `- [any]` line counts only the tool lines of its own paragraph.
+- 2026-11-22 — Phase 3 step 3 (T1, TS, DR3, L1d, L1g-a, L1g-b, CX, AC and their reviews): one
+  `guard.turn.TurnState` per loop read by the exit hooks (T1; the context hook's `TurnState` renamed
+  `ContextTurn`; a failed end's fault record carries `guard_accepted`); the call record through
+  `guard.receipts.call_record`, shared with the door (TS); a unit's loop answers its calls through its
+  door (`role_door`, `DoorHook` where `SameBatchRefusal` sat; `role_hooks(door=)` required; a door
+  writing its own lines carries the lead's link tags; `_note_inbox` skips a `noted` entry; DR3);
+  `PathGuard` retired, the reviewer's and lead's `read_file`/`list_dir` and the worker's
+  `read_file`, `open_paper`, the co-lead and
+  `drive_authoring` reading through an opener (`OutsideReach`; the worker's `list_dir` refusal,
+  `_in_host_tmp` and the never-declared `file_edit`/`editable_file`/`execute_file_edit` deleted; a
+  minting `SandboxToolProvider` without an opener refused, its `list_dir` pre-check run off the loop
+  (`guard_toolkit_call`); the reviewer's `read_paper` keeping only its papers-folder rule; L1d); per-call `toolkit_root`, the sandbox
+  provider naming its toolkits in `read_file`'s description, `ReadOnlyToolProvider` marking every
+  declared toolkit's root among its roots, the worker's task carrying its own registry's catalogue (L1g-a); the
+  lead offers authoring only when its seat's file holds the coding pipeline grant, its cycle opening
+  with the data line "Coding pipeline target toolkit: <name>." and `prompts/analyst_lead.md` saying
+  every link commits into it (L1g-b, joint re-review); `compaction.fork_instruction` shared with an SDK unit's fork (CX); tool
+  descriptions within 2048 characters, `load_prompt(..., runtime=, tools=)` and `render_note` keeping
+  a runtime note's `- [<tool>]` lines (`- [any]` per paragraph) for a unit holding the tool,
+  `AgentRole.__init__` setting the model before the prompt (AC). T1, TS and DR3 left behaviour
+  unchanged (B23 and B1 parity, the oracle unchanged).
+- 2026-11-22 — Ruling (L1d): the worker's `list_dir` target is asked of its opener first and refused
+  outside the reach, as `read_file` is (B23 byte-equal); the co-lead's and `drive_authoring`'s own
+  openers accepted (the co-lead reads the worktree's `CLAUDE.md`/`AGENTS.md`).
 - 2026-11-22 — Phase 3 step 5 row W1: references to the retired role seams point to `units.wiring.wire_unit`.
 - 2026-11-23 — Step 5 S1: the four role classes' `_brief_turn` (a spawned unit's turn from a brief:
   the role's source, report and validator inputs; a spawned reviewer assigns no team, a spawned lead

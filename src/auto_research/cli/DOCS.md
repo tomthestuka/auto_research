@@ -59,6 +59,7 @@ the run, and prints the final `ReviewVerdict`.
   route through `RunControl.interrupt` (`install_signal_handlers=True`); `UserInterruptionError`
   writes `result.json` status `interrupted` and exits 130.
 - 2026-09-25 — [R1] Text output prints `Assigned to:` in place of the two removed verdict flags.
-- 2026-11-23 — R2h (step 5): a refused resume (`ResumeRefused`) keeps an existing `result.json` (a
-  finished run's `done` was overwritten with `failed`, which made the detached client read it as failed).
-- 2026-11-23 — R2h review: a refused resume writes no `result.json` at all (a run still running had none).
+- 2026-11-23 — R2h (step 5) and its review: a refused resume (`ResumeRefused`) writes no
+  `result.json` at all. First it kept an existing one (a finished run's `done` had been overwritten
+  with `failed`, which made the detached client read it as failed); the review found a run still
+  running had none.

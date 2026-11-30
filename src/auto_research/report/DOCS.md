@@ -147,7 +147,7 @@ The graph's `compose_report` node calls `publish_report`; the `.tex`/PDF already
   `JSONL_NAME` (`report.jsonl`).
 
 ## Changelog
-Compacted 2026-10-19 (every entry); detail in git history.
+Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git history.
 
 - 2026-06-03 -> 2026-08-10 — pdflatex report: references, figure staging, JSONL/LaTeX writers, compile
   loop, `\href` paper links, [D1] `_sanitize_href_display`, `_errors_with_context`, [D6] preamble.
@@ -161,54 +161,53 @@ Compacted 2026-10-19 (every entry); detail in git history.
 - 2026-10-17 — Provenance replay step 3 (+ two review rounds): `html.py`, `report.html` with per-number
   popovers, `publish_report(html_path=)`, `check_page`, `check_table` (both formats), `_unbalanced`.
   User ruling: a table receipt must be evidence. Figures embedded as `data:image/…;base64`, SVG linked.
-- 2026-10-26 — `reproduce_code(lookup=)`: arguments passed by `$ref` stay references in the JSON and
-  a `_ref` resolver in the notebook lines reads each from the run's receipt store, so the rerun
-  receives the values the call did (driven by `tests/test_refs.py`).
-- 2026-10-26 — Review round 1: the chain's data column shows each result a step took by `$ref`
-  (`_ref_html`, "passed by $ref, step n"); the reproduce resolver reads the returned-value blob
-  and asserts its sha256 before use.
-- 2026-10-26 — Review round 2: `check_page` reads the two reproduce shapes as exact alternatives, and a
-  call with references must use the `_ref(...)` shape.
-- 2026-10-27 — Value references render at their display value with a value-first popover (HTML)
-  and typeset in TeX; chain steps show arguments as values and fold hashes into **verify**; the
-  reproduce code runs the toolkit at the result's commit and imports an in-process call through
-  its manifest (run faraday-refs-20261026: 218 of 249 blocks ran the live checkout; the lead's
-  `data_catalog` block raised `NameError`). `_unbalanced` reads value references.
-- 2026-10-27 — Stateless review (confirmed, fixed): the reproduce code evicts the toolkit package from
-  `sys.modules` (a second block ran the first block's commit), extracts the commit when the checkout
-  is dirty, names git's reason when a commit cannot be read, and falls back for a Python without
-  extraction filters; only a float value is typeset as ×10ⁿ (`source1` read as `sourc×10¹`); a
-  nested `$ref` argument shows its value; one `_Resolved` per page.
-- 2026-11-03 — Chosen values on the page (plan `tmp_plan_handles_only.md`, build item 6): a value
-  reference `{{h#/$args/<name>}}` renders the argument a call was given, and its popover says who
-  chose it and why (`refs.argument_source`, following a `$args` chain to the reason at its end);
-  `_arguments_html` shows a typed parameter as its value and its reason; `reproduce_code` hands
-  the tool what it received (typed parameters unwrapped, `$args` references inlined, a file
-  reference as its path, hash-checked; a `$args` value that could not be read when the page was
-  made raises in the notebook). Stateless review (6 findings): fixed — the popover names the
-  reference at the pointer and follows `$args` chains, the notebook fails loudly, a large returned
-  value no longer bars citing the arguments, tests for each new path
-  (`tests/test_report_chosen_values.py`; each of four mutations fails a test). Accepted:
-  `check_page`'s reproduce-block check compares `data-args` with the literal it was built from,
-  so it guards escaping only.
-- 2026-11-03 — One citing syntax: `{{handle}}` renders as `[handle]` did (the binding is the same);
-  table-cell and page refusals name the `{{ }}` forms. The page's "scoped" number rendering is
-  now a backstop the check never reaches (every number is bound before rendering).
-- 2026-11-03 — A whole-receipt citation in a table cell reads as one binding (`_unbalanced` strips
-  `CITE_RE`); a table citing a flagged receipt is refused (`check_table`); the page refuses any
-  number the check left unbound instead of rendering it "scoped" (the `_held` popover and the
-  `scoped` class are gone).
-- 2026-11-04 — `reproduce_code` points placed outputs and figure paths (`call.context`
-  `output_args`, `figure_args`) at a fresh folder (plan item B2).
-- 2026-11-04 — Review of B2: the reproduce code's warning names only the other output-like arguments.
-- 2026-11-04 — H2: an `obsdb` input reads `observation <mission> <obsid>` under either layout (`observations.obsid_mission`), so HEASARC's tree names the mission, not the prefix folder.
-- 2026-11-09 — Phase 3 step 0a W2: a toolkit result is told by `toolkit_contract.is_toolkit_producer` (the declared toolkit name), not a `research_toolkit.` prefix: `render.check_table`, the HTML tool name and environment label, and `reproduce_code`, whose package is the producer's second segment (B4).
-- 2026-11-10 — Phase 3 step 0b S9 follow-up (main ruling 4): `reproduce_code`'s in-process branch (import through the package's `TOOL_MANIFEST`) is deleted with the lead's in-process catalog read, its only source; a call with no recorded module and function gets a comment saying so. Test: `tests/test_report_html.py::test_a_call_whose_ledger_names_no_module_gets_no_reproduce_code` (replaces the in-process pin).
-- 2026-11-10 — Step 0b S5 (harness env): `compile_report` runs the LaTeX compiler without the store admin secrets (`store.config.without_admin_secrets`), since it typesets model-written text.
-- 2026-11-22 — Phase 3 step 2 (S2): the HTML tool name marks a toolkit tool by the toolkit its receipt
-  recorded (`Receipt.toolkit`), so a page rendered under another contract keeps the mark; an
-  unrecorded (older) receipt by `is_toolkit_producer` as before.
-- 2026-11-22 — Phase 3 step 2 (S2 review): `render.check_table` asks `toolkit_contract.is_toolkit_receipt` (toolkit result at a recorded commit), so the table rule and the evidence rule's toolkit half are one predicate; a commit-less (pre-step-2) receipt backs no table.
+- 2026-10-26 -> 2026-10-27 — Receipt and value references on the page (two review rounds and a
+  stateless review): `reproduce_code(lookup=)` keeps arguments passed by `$ref` as references, a `_ref`
+  resolver in the notebook reading each from the run's receipt store and asserting its sha256, so the
+  rerun receives the values the call did (`tests/test_refs.py`); the chain's data column shows each
+  result a step took by `$ref` (`_ref_html`); `check_page` reads the two reproduce shapes as exact
+  alternatives, a call with references using the `_ref(...)` shape. Value references render at their
+  display value with a value-first popover (HTML) and typeset in TeX; chain steps show arguments as
+  values and fold hashes into **verify**; the reproduce code runs the toolkit at the result's commit
+  and imports an in-process call through its manifest (run faraday-refs-20261026: 218 of 249 blocks
+  ran the live checkout; the lead's `data_catalog` block raised `NameError`); `_unbalanced` reads value
+  references. Stateless review (confirmed, fixed): the reproduce code evicts the toolkit package from
+  `sys.modules`, extracts the commit when the checkout is dirty, names git's reason when a commit
+  cannot be read, falls back for a Python without extraction filters; only a float value typeset as
+  ×10ⁿ; a nested `$ref` argument shows its value; one `_Resolved` per page.
+- 2026-11-03 -> 2026-11-04 — Chosen values and one citing syntax (plan `tmp_plan_handles_only.md` item
+  6; B2; H2): a `{{h#/$args/<name>}}` reference renders the argument a call was given, its popover
+  saying who chose it and why (`refs.argument_source`, following a `$args` chain to its reason);
+  `_arguments_html` shows a typed parameter as its value and its reason; `reproduce_code` hands the tool what it
+  received (typed parameters unwrapped, `$args` inlined, a file reference as its hash-checked path, an
+  unreadable `$args` value raising in the notebook) and points placed outputs and figure paths
+  (`output_args`, `figure_args`) at a fresh folder, its warning naming only the other output-like
+  arguments (B2 review). Stateless review (6 findings) fixed with tests
+  (`tests/test_report_chosen_values.py`, four mutations each failing a test): the popover names the
+  reference at the pointer and follows `$args` chains, the notebook fails loudly, a large returned value
+  no longer bars citing the arguments; accepted: `check_page`'s
+  reproduce-block check compares `data-args` with the literal it was built from, so it guards escaping
+  only. `{{handle}}` renders as `[handle]` did; table-cell and page refusals name the `{{ }}` forms; a
+  whole-receipt citation in a table cell reads as one binding (`_unbalanced` strips `CITE_RE`); a table
+  citing a flagged receipt is refused (`check_table`); the page refuses any number the check left
+  unbound instead of rendering it "scoped" (the `_held` popover and the `scoped` class gone). H2: an
+  `obsdb` input reads `observation <mission> <obsid>` under either layout
+  (`observations.obsid_mission`), so HEASARC's tree names the mission, not the prefix folder.
+- 2026-11-09 -> 2026-11-10 — Phase 3 steps 0a/0b (W2, S9, S5): a toolkit result is told by
+  `toolkit_contract.is_toolkit_producer` (the declared toolkit name), not a `research_toolkit.` prefix,
+  in `render.check_table`, the HTML tool name and environment label and `reproduce_code` (package = the
+  producer's second segment, B4); `reproduce_code`'s in-process branch deleted with the lead's
+  in-process catalog read, its only source (main ruling 4), a call with no recorded module and function
+  getting a comment saying so
+  (`tests/test_report_html.py::test_a_call_whose_ledger_names_no_module_gets_no_reproduce_code`);
+  `compile_report` runs the LaTeX compiler without the store admin secrets
+  (`store.config.without_admin_secrets`), since it typesets model-written text.
+- 2026-11-22 — Phase 3 step 2 (S2 and its review): the HTML tool name marks a toolkit tool by the
+  toolkit its receipt recorded (`Receipt.toolkit`), so a page rendered under another contract keeps the mark, an older receipt by
+  `is_toolkit_producer`;
+  `render.check_table` asks `toolkit_contract.is_toolkit_receipt` (toolkit result at a recorded commit),
+  so the table rule and the evidence rule's toolkit half are one predicate; a commit-less (pre-step-2)
+  receipt backs no table.
 - 2026-11-23 — Row RC0 (ruling 4): a `{{h#/$args/<name>}}` value, any argument kind, renders labelled as
   given to call h: in the LaTeX the value, then "(given to call [ref])" (`render._value_latex`); on the
   page its popover opens "Given to call [h]: argument …" and says it describes the call and no result

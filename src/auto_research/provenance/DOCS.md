@@ -520,7 +520,7 @@ report renderer.
   `ReceiptStore.blob_path(sha256)`; `receipt_call(returned=)` sets `returned_sha256`.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history. Rulings in force are listed one per line.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Rulings in force are listed one per line.
 - 2026-09-24 -> 2026-10-07 — created: `Receipt`, the run store, grounding (normalisation, boundary
   rule, exemptions); `is_evidence` [R7]; only allow-listed, non-link files receipted [F22][F26];
   `Receipt.env` and environment stamps (env plan B1–B3b); input hashing never ends a call.
@@ -555,19 +555,18 @@ Rulings in force:
 - 2026-11-10 — no shim for the removed observation-path fill (human ruling); one record shape for the
   catalog and the toolkit helper (coordinator); manifest `reads` (main ruling 2).
 - 2026-11-11 — no domain name in `src/` (domain-neutral ruling).
-- 2026-11-22 — Phase 3 step 2 (S2): `is_evidence` reads the recorded toolkit and requires a recorded
-  toolkit commit; `receipt_call` records `Receipt.toolkit` and marks a commit-less toolkit result
-  `unverified`; `toolkit_commit` accepts SHA-256 object names (main's ruling: close every commit gap
-  at its root, then require the commit).
-- 2026-11-22 — S2 review fixes: documented that `Receipt.toolkit` decides no evidence status (resume check and display only).
-- 2026-11-22 — Step 3 L1d: input hashing and the products-reachability check go through the unit's
-  opener (`inputs_before(opener=)`, `receipt_call(opener=)`, `ReceiptStore.hash_input(path, opener)`);
-  `capture._allow_listed` and `_stat` replaced by `_reachable(opener)` (regular, not a link, inside
-  the reach; nothing without an opener); receipts spell `/tmp` paths as the unit's jail does [F29].
-- 2026-11-22 — L1d review fixes: the input cache keyed by the unit's view (F1); an input the opener
-  could not answer marks the call `unverified` with a note (`CallInputs.unhashed`, F8); the product
-  note reads "could not be read inside your reach"; the listing change for a link leaving the reach
-  recorded as a ruled diff (F4); residuals recorded.
+- 2026-11-22 — Phase 3 steps 2–3 (S2, L1d and their reviews): `is_evidence` reads the recorded toolkit
+  and requires a recorded toolkit commit; `receipt_call` records `Receipt.toolkit` (which decides no
+  evidence status: resume check and display only) and marks a commit-less toolkit result `unverified`;
+  `toolkit_commit` accepts SHA-256 object names (S2). Input hashing and the products-reachability check
+  go through the unit's opener (`inputs_before(opener=)`, `receipt_call(opener=)`,
+  `ReceiptStore.hash_input(path, opener)`); `capture._allow_listed` and `_stat` replaced by
+  `_reachable(opener)` (regular, not a link, inside the reach; nothing without an opener); receipts
+  spell `/tmp` paths as the unit's jail does [F29]; the input cache keyed by the unit's view (F1); an
+  input the opener could not answer marks the call `unverified` with a note (`CallInputs.unhashed`,
+  F8); the product note reads "could not be read inside your reach"; the listing change for a link
+  leaving the reach recorded as a ruled diff (F4); residuals recorded (L1d).
+- 2026-11-22 — Ruling (main, S2): close every commit gap at its root, then require the commit.
 - 2026-11-22 — Phase 3 step 5 R2a: the load reads through `monitor.events.read_rows`; a torn last
   line goes to `receipts.torn` and is cut off (`ReceiptStore.torn`, recorded on resume), a damaged
   earlier line refuses; no fsync (measured, residual in `monitor/DOCS.md`); `calls.ledger_calls`

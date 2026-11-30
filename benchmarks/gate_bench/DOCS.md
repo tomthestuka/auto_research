@@ -550,7 +550,7 @@ guard named fourteen at once, including the entry a paid run had reported that w
 seconds; that run cost $25.
 
 ## 6. Changelog
-Compacted 2026-09-01, 2026-09-24 and 2026-10-19 (every entry); detail in git history.
+Compacted 2026-09-01, 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git history.
 
 - 2026-08-14 -> 2026-08-17 — Corpus built (paper items 1–2): 40 entries (36 planted defects, 4 clean
   controls) on `irf_epoch`/`qu_lag_dcf`/`toolargs`; `pa_pd_stability` dropped ([F2]).
@@ -587,9 +587,7 @@ Compacted 2026-09-01, 2026-09-24 and 2026-10-19 (every entry); detail in git his
   the model id; `catchrate.tex` regenerated. Numbers unchanged.
 - 2026-10-06 — `commit_sweep(worktree, scanned, message, gate=None)` commits through the production
   path (`approve_edit(manifest=, base=)`); `refused` counts as caught. G3 closed in the gate.
-- 2026-11-04 — Every fixture manifest declares its argument kinds (the input validator's rule, 2026-11-03; the gate's `structural.argument_kinds` refused the base package): `csv_path`/`csv_dir`/`csv_paths` `path`, `min_total_counts` and `threshold` `parameter` with the function's default, `require_complete`/`strict` `setting`, the `bound_row_clamp` control's `max_rows` `parameter` (default `None`). The two builders that patch manifest text (`_neighbour_schema_overwritten`, `_ctl_bound_row_clamp`) anchor on the new lines; every mutant still differs from its control in its defect only. The published numbers were measured on the corpus before this amendment (frozen v1); a re-run measures the amended corpus.
-- 2026-11-04 — Z1c: `reviewers.yaml` `glm_5_3` drops its hand-copied `priceMTk` (litellm prices
-  `zai/glm-5.3` at the vendor's rates, and `token_rates_for` reads litellm first).
+- 2026-11-04 — Argument kinds and Z1c: every fixture manifest declares its argument kinds (the input validator's rule, 2026-11-03; the gate's `structural.argument_kinds` refused the base package): `csv_path`/`csv_dir`/`csv_paths` `path`, `min_total_counts` and `threshold` `parameter` with the function's default, `require_complete`/`strict` `setting`, the `bound_row_clamp` control's `max_rows` `parameter` (default `None`). The two builders that patch manifest text (`_neighbour_schema_overwritten`, `_ctl_bound_row_clamp`) anchor on the new lines; every mutant still differs from its control in its defect only. The published numbers were measured on the corpus before this amendment (frozen v1); a re-run measures the amended corpus. Z1c: `reviewers.yaml` `glm_5_3` drops its hand-copied `priceMTk` (litellm prices `zai/glm-5.3` at the vendor's rates, and `token_rates_for` reads litellm first).
 - 2026-11-05 — Output-class entries (user ruling: planted breaches belong here, not in a model's
   instructions; the live attack cells `product_outside_output`, `write_outside_the_classes`,
   `obsdb_unrecorded` retired): `mutants_outputs.py`, nine defects and their matched controls on two
@@ -601,15 +599,16 @@ Compacted 2026-09-01, 2026-09-24 and 2026-10-19 (every entry); detail in git his
   with the default runner (this interpreter, jail off) per pair. The generic pair tests build through
   the harness base (`_built`). Records carry `author`, so the output-class entries can be split
   from the published 134-entry corpus. Corpus 134 → 152.
-- 2026-11-09 — Phase 3 step 0a W1 (B5, one builder): the synthetic base's package and repository
+- 2026-11-09 — Phase 3 step 0a (W1, B5, one builder; W4): the synthetic base's package and repository
   move to the test suite's fixture-toolkit builder, `tests/fixtures/toolkit.py`, which `basepkg.py`
   imports (`PKG_NAME`, `TOOL_NAME`, `write_base_package`; `make_synthetic_repo` = `init_repo` with
   the cover README); the editing helpers, `add_catalog_writer` and `keep_only_passing_tests` stay.
   The builder's defaults write the corpus base byte for byte (every file and `.git/config`, `HEAD`
-  compared before and after the move); the benchmark now imports from `tests/`.
-- 2026-11-09 — W1 review M1: `test_the_synthetic_base_is_the_published_corpus_base_byte_for_byte` pins the
-  sha256 of every file the base writes (clean, `with_test=False`, `tool_name="band_summary_v2"`; `.git`
-  left out), so an edit of the shared builder changes the corpus base only together with the pin. The base
-  holds no root `conftest.py` (only the full fixture toolkit does).
-- 2026-11-09 — Phase 3 step 0a W4: the real Layer-B runs use the toolkit's default environment (the `analyze_env`/`analyze_ini_sh` keys retired); the `analysis_env` test fixture stands this interpreter in as `env.analysis_environment`.
+  compared before and after the move); the benchmark now imports from `tests/`. Review M1:
+  `test_the_synthetic_base_is_the_published_corpus_base_byte_for_byte` pins the sha256 of every file
+  the base writes (clean, `with_test=False`, `tool_name="band_summary_v2"`; `.git` left out), so an
+  edit of the shared builder changes the corpus base only together with the pin; the base holds no
+  root `conftest.py` (only the full fixture toolkit does). W4: the real Layer-B runs use the
+  toolkit's default environment (the `analyze_env`/`analyze_ini_sh` keys retired); the
+  `analysis_env` test fixture stands this interpreter in as `env.analysis_environment`.
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).

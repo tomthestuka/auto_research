@@ -962,7 +962,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   role and a server that does not answer are named apart) and `catalog.check_schema(dsn)` passes.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history. The rulings are stated in the body where they set
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. The rulings are stated in the body where they set
 current behaviour; this list keeps each one-line.
 - 2026-11-10 -> 2026-11-12 — Phase 3 step 0b, S1–S13: the package (the `stores:` block, the local
   server set under one `server.lock`, versitygw + IAM + Postgres), the catalog (`catalog.sql`,
@@ -988,26 +988,20 @@ current behaviour; this list keeps each one-line.
   taken (a flake under load), and a Postgres that misses its stop bound leaves no other server
   running; tests copy the repository's unit definitions and `models.yaml` into a store's
   configuration (`tests.fixtures.toolkit.copy_repo_config`).
-- 2026-11-22 — Phase 3 step 3 (L1a): a unit's store role comes from its definition's `reach.stores`;
-  `StoreRoles`, the `roles:` key and `role_of` are removed (a store block naming `roles:` is refused,
-  `extra="forbid"`); `RunKeys.issue` takes the role.
-- 2026-11-22 — Phase 3 step 3 (L1b): the admin-secret entry names `jail.launcher` (drops each) and
-  `jail.command` (refuses one), replacing `jail.write_launcher`.
-- 2026-11-22 — Step 3 L1c: `produce` no longer refuses a `--readonly` folder inside a configured root: the
-  job's jail writes none of them (it reads the runs folder too).
-- 2026-11-22 — Step 3 L1d: `health._jail_mounts` reads the place resolver (`units.reach.standing_roots`:
-  runs, papers, software) in place of `agent_fs_allow`; the papers folder is now among them (the
-  reviewer's and the lead's openers bind it).
-- 2026-11-22 — Step 3 L1g-b: `ci.store_tools` and `produce` read `toolkit_contract.pipeline_toolkit()`
-  (the coding pipeline's target; outside a run the contract's one toolkit, refused when several are
-  declared) in place of `toolkit()`.
-- 2026-11-22 — Step 3 L1g-a: `reconcile._registered_tools` builds each toolkit's registry from its
-  contract (`ToolkitRegistry(contract)`), so a second toolkit's keys read under its own name and glob.
-- 2026-11-22 — Step 3 L1g-a (review): `python -m auto_research.store produce` reads the environments of
-  the coding pipeline's toolkit (`env_catalogue(contract=pipeline_toolkit())`).
-- 2026-11-22 — L1g-b review: `produce --toolkit NAME` (default the only declared toolkit; several and
-  none named exits naming them); `produce` no longer reads the pipeline's target.
-- 2026-11-22 — docs review fixes (step 3): `produce` synopsis gains `--toolkit`.
+- 2026-11-22 — Phase 3 step 3 (L1a, L1b, L1c, L1d, L1g-a, L1g-b and their reviews): a unit's store role
+  comes from its definition's `reach.stores` (`StoreRoles`, the `roles:` key and `role_of` removed, a
+  store block naming `roles:` refused by `extra="forbid"`; `RunKeys.issue` takes the role); the
+  admin-secret entry names `jail.launcher` (drops each) and `jail.command` (refuses one), replacing
+  `jail.write_launcher`; `produce` no longer refuses a `--readonly` folder inside a configured root (the
+  job's jail writes none of them and reads the runs folder too); `health._jail_mounts` reads the place
+  resolver (`units.reach.standing_roots`: runs, papers, software) in place of `agent_fs_allow`, the
+  papers folder now among them; `reconcile._registered_tools` builds each toolkit's registry from its
+  contract, so a second toolkit's keys read under its own name and glob. `ci.store_tools` and `produce`
+  read `toolkit_contract.pipeline_toolkit()` (L1g-b; outside a run the contract's one toolkit, refused
+  when several are declared), `produce` also reading the coding pipeline toolkit's environments (L1g-a
+  review); the L1g-b review settled `produce --toolkit NAME` (default the
+  only declared toolkit; several and none named exits naming them), `produce` no longer reading the
+  pipeline's target; the docs review added `--toolkit` to its synopsis.
 - 2026-11-22 — Phase 3 step 5 row W1: a unit's keys are issued by `units.wiring.wire_unit`
   (`issue_unit_keys(..., stores=)`, `store_records`, `run_reconciler` moved from `graph.runtime`).
 - 2026-11-23 — Row BR: `records`' refusal of a store-folder path names "a tool_request brief".

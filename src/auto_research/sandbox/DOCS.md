@@ -2387,7 +2387,7 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     via `select_decorrelated_member`. Registered in `auto_research.preflight`.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history. Every ruling below is still in force unless it
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Every ruling below is still in force unless it
 says otherwise.
 - 2026-05-26 -> 2026-09-25 — Phases 1–2: the tool registry, the persistent per-worker sandbox and
   the run workspace; the authoring flow (`propose_and_pr`, `AuthoringSession`, `approve_edit`), the
@@ -2422,70 +2422,68 @@ says otherwise.
   ruling R1) with a writable prefix for `bash_exec` commands (`COMMAND_PYCACHE`); the fingerprint
   cache key names every input by identity (`envs._cache_key`, 4a-8: a derived environment had taken
   its base's fingerprint).
-- 2026-11-22 — Step 3 row CF: harness selector values renamed `claude-agent-sdk` / `openai-codex` (table, `jail.harness_binary`,
-  `_build_backend`, check messages); backend `harness` ledger labels, `price_source="claude_sdk"` and jail labels unchanged.
-- 2026-11-22 — Phase 3 step 2 (S2): `PersistentSandbox.start` refuses to boot when the toolkit commit
-  does not read (main's ruling: a toolkit receipt never lacks a commit).
-- 2026-11-22 — Step 3 row L1b (the one launcher): `jail.command` (argv + the child's whole environment,
-  an admin secret refused) and `jail.launcher` (an isolated-Python script keeping only `pass_env`'s
-  names, never a value; `None` = all but an admin secret until L1e) replace `wrap`/`write_launcher`;
-  `jail.unit_policy` (kinds opener, repl, shell, agent) and `jail.configured_roots` replace
-  `analysis_policy`/`policy_from_config`. Every spawn site goes through them (REPL, shell server,
-  `run_in_environment`, `gate._jailed_pytest` now takes and returns the env, `env_build`'s build,
-  solve, pin and replay, the bytecode seed, both coder launchers, the harness binary check); mounts
-  unchanged per process. Networked jails bind `/etc/resolv.conf`'s target outside `/etc` (WSL DNS).
-- 2026-11-22 — Step 3 row L1f (handoff [F33], [H13]): the coder's `run_ci` escalation tool on both
-  harnesses (`EscalationServer(ci_run=)`, `_make_escalation_server(ci_run=)`, Claude
-  `allowed_tools`): `AuthoringSession.run_ci` runs the pipeline's `tests` and `regression` jobs
-  (`gate.run_tests_job`, `CiTestRun`; `_default_runner` and `_judged_tests` extracted from `run_gate`)
-  on the working tree, in a worker thread, serialised, at no cost to the submissions and minting nothing;
-  `ci_run_text`; ledger `coder.ci.start`/`coder.ci.result`; `prompts/coder.md` asks for a passing run
-  before the coder reports done.
-- 2026-11-22 — Step 3 row L1e (credentials, DESIGN §5): new `agent_env.agent_env_names(member, sets)`,
-  the pass-list of an SDK process; both author launchers take `pass_env` and pass it, so the CLI keeps
-  only identity, locale, proxy, `PATH`, `HOME`, `SHELL`, the member's key and base-URL variables, the
-  harness switches and the variables the backend set itself (every other `.env` key and every store
-  admin secret unset before `bwrap`). `_build_options` takes `member` (was `coder_model`);
-  `_without_store_secrets` and Codex's blanked admin names removed (the pass-list drops them);
-  `_with_live_anthropic_key`, `CodexBackend.connect`/`_build_client` and `_author_env`'s fallback no
-  longer copy `os.environ` (`_author_env` falls back to `PATH` only; its `CLAUDE`/`COPILOT`/`VSCODE`
-  filter stays on the activation's names). Tests: `tests/test_coder_env_secrets.py` (the SDKs' real
-  spawn with a recording `bwrap`; a slow real-jail test that the binary sees exactly the pass-list).
-- 2026-11-22 — L1b review: `jail.command` documents the MCP client's default variables; recorded the
-  `configured_roots` host-`/tmp` drop as deliberate and the one-hop resolver bind as a residual.
-- 2026-11-22 — L1e review fixes: CA-bundle variables on the pass-list (Codex's `CODEX_CA_CERTIFICATE`
-  included); `_with_live_anthropic_key(env, key_env)` copies a claude-agent-sdk member's own `key_env`
-  into `ANTHROPIC_API_KEY`. Tests: an author built by `merge_flow._build_backend` (Codex through
-  `connect` with a real escalation server) keeps its key, its escalation token and every variable the
-  SDK itself set for its child (read from the SDK's own spawn call), and nothing foreign; a
-  `key_env` member authenticates; the live coder matrix builds the author's env with its jail home.
-- 2026-11-22 — Step 3 row L1f, review fixes (main's rulings): `run_ci` reports the return checks of
-  its own test runs (`gate._computed_by_the_test_runs`); stops through an `env_build.StoppableRunner`
-  per run (`_default_test_runner(runner=)`, `gate.CiStopped`, `AuthoringSession._stop_ci` in
-  `aclose`), a `coder.ci.result` row for every run with its `outcome`; the Codex escalation
-  `tool_timeout_sec` from `gate.ci_run_limit_s`; `ci_run_text` ends with the honest exit and the
-  no-fabrication line (`merge_flow._NO_FABRICATION_LINE`).
-- 2026-11-22 — **Per-unit processes (step 3, L1c).** New `opener.py` (`Opener`, `Opened`, `Stat`,
-  `check_opener_available`, launch check `opener_available`): a unit's in-process reads answered in
-  its jail, the file passed back as a descriptor; nothing reads through it yet (L1d). One shell server
-  per executing unit (`graph.runtime.worker_mcp_client` → `UnitProcesses`), over the unit's reach;
-  `_builtin_server_config(readable=, tmp=)`. `PersistentSandbox(reach=, tmp=)`: the REPL over the
-  unit's reach and its shared `/tmp` (not wiped at a REPL restart); a human environment's prefix bound
-  like a pipeline one's; the store-key file and the bytecode fallback moved into the REPL's home (the
-  shell now shares its `/tmp`). `jail.jail_argv`: a read-only `/tmp` is bound then remounted read-only
-  after every bind. `runner.run_in_environment`: the probe policy writes no runs root (main's ruling).
-- 2026-11-22 — Step 3 TS: `escalation_server.LoopbackServer` and `with_bearer_auth` extracted from
-  `EscalationServer` (its API unchanged) and shared with the unit tool server's Streamable-HTTP
-  transport (`guard.server.DoorHttpServer`).
-- 2026-11-22 — **L1c review fixes.** `UnitProcesses.shutdown` cancel-safe; each worker's opener and
-  `/tmp` owned by the `UnitProcesses` `attach_worker_runtime` is given (now required); the reviewer's
-  and the lead's openers keep an empty `/tmp` of their own; `opener_available` opens a file through a
-  passed descriptor and lists a folder; the runtime's reach folders made before a unit's processes
-  start (`units.make_runtime_roots`); the opener answers only the reach ([F35] inside it); a shell
-  home per unit; the shell's and its commands' bytecode fallback in its home (`COMMAND_PYCACHE`);
-  `reach` required by `PersistentSandbox` and `_builtin_server_config`; the probe policy reads every
-  configured root (the runs folder too) and writes none, so `store produce` no longer refuses a
-  `--readonly` folder under one; `Opener.close` never waits for a call in flight. Residuals below.
+- 2026-11-22 — Phase 3 steps 2–3 (S2; rows CF, L1b–L1g, TS, DR3, AC, AO, the upgrade, LV2 and their
+  reviews). `PersistentSandbox.start` refuses to boot when the toolkit commit does not read (S2). The
+  harness selector values renamed `claude-agent-sdk` / `openai-codex` (`backend` ledger labels,
+  `price_source="claude_sdk"` and jail labels unchanged; CF). One launcher (L1b): `jail.command` (argv
+  + the child's whole environment, an admin secret refused) and `jail.launcher` (keeping only
+  `pass_env`'s names) replace `wrap`/`write_launcher`; `jail.unit_policy` (opener, repl, shell, agent)
+  and `jail.configured_roots` replace `analysis_policy`/`policy_from_config`; every spawn site goes
+  through them, mounts unchanged; networked jails bind `/etc/resolv.conf`'s target outside `/etc`
+  (WSL DNS); review: `jail.command` documents the MCP client's default variables, the
+  `configured_roots` host-`/tmp` drop recorded as deliberate and the one-hop resolver bind as a
+  residual. The coder's `run_ci` escalation tool on both harnesses (L1f, [F33], [H13]; `EscalationServer(ci_run=)`,
+  Claude `allowed_tools`): `AuthoringSession.run_ci` runs the pipeline's
+  `tests` and `regression` jobs (`gate.run_tests_job`, `CiTestRun`) on the working tree, serialised, at
+  no cost to the submissions and minting nothing, reporting the return checks of its own runs,
+  stoppable per run (`StoppableRunner`, `CiStopped`, `AuthoringSession._stop_ci` in `aclose`), ledger `coder.ci.start` and one `coder.ci.result` row per run with its
+  `outcome`, Codex's `tool_timeout_sec` from `gate.ci_run_limit_s`, `ci_run_text` ending with the honest
+  exit and the no-fabrication line; `prompts/coder.md` asks for a passing run before done. Credentials
+  (L1e): `agent_env.agent_env_names(member, sets)`, an SDK process's pass-list (identity, locale,
+  proxy, CA bundles incl. `CODEX_CA_CERTIFICATE`, `PATH`, `HOME`, `SHELL`, the member's key and base
+  URL, the harness switches, what the backend set; every other `.env` key and store admin secret unset
+  before `bwrap`); `_build_options(member)`; `_without_store_secrets` and Codex's blanked admin names
+  removed; `_with_live_anthropic_key`, `CodexBackend.connect`/`_build_client` and `_author_env`'s
+  fallback no longer copy `os.environ` (`_author_env` falls back to `PATH` only, its
+  `CLAUDE`/`COPILOT`/`VSCODE` filter staying on the activation's names);
+  `_with_live_anthropic_key(env, key_env)` copies a claude-agent-sdk member's own `key_env` into
+  `ANTHROPIC_API_KEY`
+  (`tests/test_coder_env_secrets.py`). Per-unit processes (L1c): `opener.py` (`Opener`, `Opened`,
+  `Stat`, `check_opener_available`, launch check `opener_available`), one shell server per executing
+  unit over its reach (`UnitProcesses`), the REPL over the unit's reach and its shared `/tmp` (not wiped at a REPL restart), a human
+  environment's prefix bound like a pipeline one's, the reviewer's and the lead's openers keeping an
+  empty `/tmp` of their own, the opener answering only the reach ([F35] inside it), the
+  REPL's home holding the store-key file, a shell home per unit, each home its bytecode fallbacks
+  (`COMMAND_PYCACHE`), `opener_available` opening a file through a passed descriptor and listing a
+  folder, a read-only
+  `/tmp` remounted after every bind, the runtime's reach folders made first
+  (`units.make_runtime_roots`), the probe policy reading every configured root and writing none, so
+  `store produce` no longer refuses a `--readonly` folder under one; `reach` required;
+  `UnitProcesses.shutdown` cancel-safe, `Opener.close` never waiting for a call in flight.
+  `escalation_server.LoopbackServer` and `with_bearer_auth` shared with the door's HTTP transport
+  (TS). `PathGuard` retired (L1d): `fs_guard.py` deleted (`PathGuard`, `load_fs_allowlist`,
+  `GOVERNANCE_BASENAMES`), every in-process read through the unit's opener, `jail.configured_roots`
+  from the places, no longer reading `agent_fs_allow`, the co-lead reading through an opener over the
+  worktree; openers spawned from one long-lived thread (`_SPAWNER`, bwrap's `--die-with-parent`
+  following the spawning thread), the worker's `list_dir` pre-check off the loop. Several toolkits (L1g-a/b): the pipeline side (`gate`, `merge_flow`)
+  reads `toolkit_contract.pipeline_toolkit()`, the target a seat's grant names; `ToolkitRegistry`
+  serves a set of toolkits (`contracts`, `root_of`; a `Path` is the first declared toolkit at that
+  checkout), the catalogue grouped per toolkit,
+  `registry.with_catalogue(task, registry)` putting a reader's tool catalogue last in its task (a
+  worker's own toolkit's at its turn, the lead's every toolkit's), the coder's environment context
+  naming other toolkits' environments, `check_toolkit_manifests` over every toolkit refusing a provider
+  function-name clash, the analysis probe per toolkit, gate `structural.toolkits_apart`;
+  `coder.harness.check_unit_runtimes` extracted; `runner.analysis_activation_env(contract=)`;
+  `merge_flow._author_env` on the target. Unit runtimes (DR3, AC, AO): `check_coder_harness_supported`
+  admits a registered unit runtime on a unit not granted the coding pipeline and refuses a unit member
+  pairing a provider with no endpoint (`HARNESS_ENDPOINTS`), a documented endpoint without `base_url`,
+  or an unset key variable, raising the cautions on pairings never exercised live
+  (`UNVERIFIED_PAIRINGS`) with the coder's as one `PreflightWarning`. Upgrade: claude-agent-sdk 0.2.99
+  → 0.2.187 (CLI 2.1.175 → 2.1.330), openai-codex/openai-codex-cli-bin 0.147.0 → 0.171.0;
+  `agent_env_names` passes `CLAUDE_CODE_SDK_READS_SESSION_STATE`; the coder backends unchanged (parallel
+  calls on in Codex 0.148+, #38499; the Claude SDK's in-process MCP over mcp's in-memory transport
+  needs the client's `initialize`, 0.2.140, #1218); `mcp` stays 1.x. `JailPolicy.etc_files`, added for
+  Codex's managed requirements, removed with them at LV2.
 
 **L1c residuals** (step 3; each latent or bounded):
 - An opener stuck in an uninterruptible read (a hung mount) cannot be reaped: `close` and a timeout
@@ -2510,59 +2508,22 @@ says otherwise.
 - An environment's externals (CALDB) reach a jail only through the reach's `software` place: an
   executing unit without `software` would run the analysis environment without them.
 - The test seams leave `unit-*`/`shell-home-*` folders of a session under the host temp root.
-- 2026-11-22 — Step 3 DR3: `check_coder_harness_supported` admits a registered unit runtime
-  (`units.runtime.RUNTIMES`) on a unit not granted the coding pipeline; refusal texts name the case.
-- 2026-11-22 — **`PathGuard` retired (step 3, L1d).** `fs_guard.py` deleted (`PathGuard`,
-  `load_fs_allowlist`, `GOVERNANCE_BASENAMES`); every in-process read for a unit goes through its
-  opener (see `opener.py` Readers); `jail.configured_roots` derives from the places (software,
-  toolkit checkouts, runs folder) and no longer reads `agent_fs_allow`; the co-lead's reads go
-  through an opener over the worktree (`review.make_review_hook`); `runner.check_analysis_probe`'s
-  hint names `agent_fs_readonly`.
-- 2026-11-22 — L1d rulings: the worker's builtin `list_dir` target is asked of its opener before the
-  shell runs it (a path outside the reach refused; `read_file` and `list_dir` answer one reach); the
-  co-lead's and `drive_authoring`'s openers accepted.
-- 2026-11-22 — L1d review fixes: openers spawned from one long-lived thread (`_SPAWNER`; bwrap's
-  `--die-with-parent` follows the spawning thread, F2, docstring corrected); the worker's `list_dir`
-  pre-check runs off the loop; residuals recorded.
-- 2026-11-22 — Step 3 L1g-b: the pipeline side (`gate`, `merge_flow`: package glob, template package,
-  default environment, test classes, key rules, the authoring root and branch) reads
-  `toolkit_contract.pipeline_toolkit()`, the toolkit the run's seats' grant names (kind B's target),
-  in place of `toolkit()`.
-- 2026-11-22 — Step 3 L1g-a: `ToolkitRegistry` serves a set of toolkits (`contracts`, `root_of`;
-  a `Path` is the first declared toolkit at that checkout); the catalogue groups tools per toolkit;
-  `check_toolkit_manifests` covers every declared toolkit and refuses a provider function-name clash;
-  `runner.check_analysis_probe` probes each toolkit's default environment.
-- 2026-11-22 — Step 3 row AC: `check_coder_harness_supported` refuses a unit member pairing a provider
-  with a runtime that has no endpoint for it (`HARNESS_ENDPOINTS`), as the coder's pairing is refused.
-- 2026-11-22 — Step 3 row AO: `check_coder_harness_supported` refuses a unit member on a pairing with a
-  documented endpoint (e.g. `deepseek` + `openai-codex`) that names no `base_url`, as for the coder.
-- 2026-11-22 — Step 3 L1g-a (review): `registry.with_catalogue(task, registry)` (a reader's tool
-  catalogue as its task's last part: a worker's own toolkit's at its turn, the lead's every toolkit's);
-  gate `structural.toolkits_apart`; the coder's environment context names other toolkits' environments.
-- 2026-11-22 — L1g-b review: `coder.harness.check_unit_runtimes(definitions=None)` (the unit half of
-  `check_coder_harness_supported`, extracted; run over a run's seats by `units.seats.seat_definitions`);
-  `runner.analysis_activation_env(contract=)`; `merge_flow._author_env` on the pipeline's target.
-- 2026-11-22 — Row AO review (minor): `check_unit_runtimes` refuses a unit member whose named key
-  variable is unset and returns the cautions on pairings never exercised live (`UNVERIFIED_PAIRINGS`);
-  `check_coder_harness_supported` raises them with the coder's as one `PreflightWarning`.
-- 2026-11-22 — Upgrade (subagent up): claude-agent-sdk 0.2.99 → 0.2.187 (bundled CLI 2.1.175 →
-  2.1.330), openai-codex/openai-codex-cli-bin 0.147.0 → 0.171.0. `agent_env_names` passes the SDK's
-  `CLAUDE_CODE_SDK_READS_SESSION_STATE`; `JailPolicy.etc_files` (Codex's managed requirements). The
-  coder backends need no code change: both now run with parallel calls on (Codex 0.148+, #38499) and
-  the Claude SDK's in-process MCP servers over mcp's own in-memory transport, which needs the
-  client's `initialize` handshake (the real CLI sends it; 0.2.140, #1218); `mcp` stays 1.x.
-- 2026-11-22 — LV2 (subagent up): `JailPolicy.etc_files` removed with the Codex managed requirements
-  it carried (user ruling S2: unified exec as Codex ships it). The coder's Codex sessions keep
-  `danger-full-access` and their network (the units' network-off permission profile is not applied
-  to the coder; open question).
-- 2026-11-22 — Step 5 row G1: `jail.unit_policy(network=True)`: a unit's REPL and shell jailed without the
-  network when its reach says so (`--unshare-net`); an agent process keeps it (its model API); the
-  opener never has it. `PersistentSandbox` jails its REPL (and its pool REPLs) with `reach.network` and
-  filters its environment catalogue to `reach.environments`. Open (row W1): the shell server's
-  `unit_policy(kind="shell")` call passes `network=reach.network`.
-- 2026-11-22 — Phase 3 step 5 row W1: the unit's shell server config (`_builtin_server_config`), the per-unit
-  processes (`UnitProcesses`, `unit_tmp`) and `SandboxSettings` moved from `graph.runtime` to
-  `units.wiring`; the shell's `unit_policy(kind="shell")` passes `network=reach.network` (G1's open item).
+- 2026-11-22 — Rulings (step 3): a toolkit receipt never lacks a commit (main, S2); the probe policy
+  writes no runs root (main, L1c); main's rulings on the L1f review: `run_ci`'s return
+  checks, its stop per run, the `coder.ci.result` outcome, Codex's `tool_timeout_sec` and `ci_run_text`'s
+  ending; the worker's builtin `list_dir` target
+  is asked of its opener before the shell runs it, a path outside the reach refused (`read_file` and
+  `list_dir` answer one reach), the co-lead's and `drive_authoring`'s openers accepted (L1d); unified
+  exec as Codex ships it (user ruling S2, LV2). Not ruled (LV2, open question): the coder's Codex sessions
+  keep `danger-full-access` and their network (the units' network-off permission profile is not applied
+  to the coder).
+- 2026-11-22 — Phase 3 step 5 rows G1 and W1: `jail.unit_policy(network=True)`, a unit's REPL and shell
+  jailed without the network when its reach says so (`--unshare-net`), an agent process keeping it (its
+  model API), the opener never having it; `PersistentSandbox` jails its REPL (and pool REPLs) with
+  `reach.network` and filters its environment catalogue to `reach.environments`. W1:
+  `_builtin_server_config`, `UnitProcesses`, `unit_tmp` and `SandboxSettings` moved from `graph.runtime`
+  to `units.wiring`, the shell's `unit_policy(kind="shell")` passing `network=reach.network` (G1's open
+  item).
 - 2026-11-23 — G1b: the shell server binds only the environments its unit's reach names
   (`units.wiring.environment_binds`; `_builtin_server_config(catalogue=)`), `all` the whole build
   folders as before; `PersistentSandbox.reach` (read-only property).

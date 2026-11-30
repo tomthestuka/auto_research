@@ -395,7 +395,7 @@ the author's vendor alone. `Leg.lead_correlated` now reports the second axis alo
 the measurement, not for this DOCS.
 
 ## 6. Changelog
-Compacted 2026-09-01, 2026-09-24 and 2026-10-19 (every entry); detail in git history.
+Compacted 2026-09-01, 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git history.
 
 - 2026-08-18 — Instrument built (paper item 4): `drive_authoring` trial unit, the frozen #2 brief,
   base `fa99ef8`, per-trial clone/ledger/cost meter, unattended (`human_channel: none`); `--only`,
@@ -412,15 +412,14 @@ Compacted 2026-09-01, 2026-09-24 and 2026-10-19 (every entry); detail in git his
 - 2026-09-21 -> 2026-09-22 — `plot_sweep_cost.py` promoted from `tmp_scripts/` (manuscript figure);
   it and `table_grid.py` use manuscript role names ("LLM reviewer", "coder"); Claude arm at full
   K=10; same-provider Claude arm no longer drawn.
-- 2026-11-04 — A1: `GridMember.vision`, `Leg.lead_vision`/`colead_vision` retired; the grid tests read
-  `media_capability`. `glm-5.3` is text-only by its vendor page, so its grid-lead test is a strict
-  xfail pending a ruling on the Z.AI lead.
-- 2026-11-04 — Z1: the grid's Z.AI lead is `glm-5.3-flash` (image input by docs.z.ai); the Z.AI
-  co-lead stays `glm-5.3` (`GRID_COLEADS` names it); the strict xfail on the Z.AI grid lead is
-  removed. The 2026-08-26 batch's Z.AI-lead cells ran with the text-only `glm-5.3` (Axes).
-- 2026-11-04 — Z1b: the Axes paragraph records that no figure reached the batch's text-only Z.AI lead
-  (682 `drive_authoring.tool_result` events over 25 trials, all `figure_count` 0; recounted).
-- 2026-11-04 — Z1d: the grid axes live in `grid.yaml` (`legs._grid_axis`); Z.AI's co-lead is
-  `glm-5.3-flash`, so the lead-correlated diagonal is same-model again (tested); a member's
-  capability is its `config/model_capabilities.yaml` entry.
+- 2026-11-04 — Media capability as config (A1, Z1, Z1b, Z1d): `GridMember.vision`,
+  `Leg.lead_vision`/`colead_vision` retired, the grid tests read `media_capability` (a member's
+  capability is its `config/model_capabilities.yaml` entry); `glm-5.3` is text-only by its vendor
+  page, so its grid-lead test was a strict xfail pending a ruling on the Z.AI lead, removed when the
+  grid's Z.AI lead became `glm-5.3-flash` (image input by docs.z.ai; Z1). The Axes paragraph records
+  that the 2026-08-26 batch's Z.AI-lead cells ran with the text-only `glm-5.3` and that no figure
+  reached it (682 `drive_authoring.tool_result` events over 25 trials, all `figure_count` 0;
+  recounted). The grid axes live in `grid.yaml` (`legs._grid_axis`); the Z.AI co-lead, first
+  `glm-5.3` (`GRID_COLEADS`), is `glm-5.3-flash` from Z1d, so the lead-correlated diagonal is
+  same-model again (tested).
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).

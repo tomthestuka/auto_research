@@ -125,7 +125,7 @@ the run's table (`units.run.Run.restore`), so a resume never refills them ([A30]
   progress (`worker_key`, `lead_key`, `notice_id`, `issue`, `close`).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — Phases 1–2: `DebateToConverge` (cap 3, lead adjudication, figure
   propagation); lead authoring and one rerun per chain (A8), rerun on ≥1 commit (A11); `LeadLike` →
   `run_cycle`, the lead's report as its decision; `IODebateToConverge` deleted. Rulings: N11
@@ -139,14 +139,13 @@ Compacted 2026-11-21 (D1); detail in git history.
   lead of a worker round's missing workers once (A3); C3: `author_budget`, `lead_cycle`,
   `revision_task` as methods the run and the invariant drivers share; worker events name the worker
   by its `agent_key`. Body rewritten for the forms retired in 2026-09 (D1).
-- 2026-11-22 — Phase 3 step 3 (L1g-a): `_reload_toolkit` reloads the run's registry and each
-  registry serving the committed toolkit once (load errors gathered across them), restarting only the
-  workers on that toolkit (`_serves_target`).
-- 2026-11-22 — Step 3 L1g-a (review): `lead_cycle` hands the lead its task with the run's tool
-  catalogue (`sandbox.registry.with_catalogue`).
-- 2026-11-22 — L1g joint re-review: the lead is offered the coding pipeline (`toolkit_root`) only when a
-  worker on the target toolkit files a tool request (`_requested_on_target`); a committed tool is noted
-  only on the rerun tasks of the workers on the target (`_initial_reports(authored=)`).
+- 2026-11-22 — Phase 3 step 3 (L1g-a, its review and the L1g joint re-review): `_reload_toolkit`
+  reloads the run's registry and each registry serving the committed toolkit once (load errors gathered
+  across them), restarting only the workers on that toolkit (`_serves_target`); `lead_cycle` hands the
+  lead its task with the run's tool catalogue (`sandbox.registry.with_catalogue`); the lead is offered
+  the coding pipeline (`toolkit_root`) only when a worker on the target toolkit files a tool request
+  (`_requested_on_target`), and a committed tool is noted only on the rerun tasks of the workers on the
+  target (`_initial_reports(authored=)`).
 - 2026-11-23 — Step 5 R2f: the pass is re-executed on a resume: `run(step=, credits=)` keys every
   worker and lead turn (`analysis@<step>/r<w>/<worker>/<phase>`, `analysis@<step>/lead/<n>`), takes
   each worker's tool results as its call returns, puts the lead's notice as `notice/<step>/<w>`, refuses

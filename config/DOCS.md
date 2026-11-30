@@ -416,7 +416,7 @@ native PDF input; a Responses vendor whose dialect takes no inline document (`ac
 | dashscope / qwen3.7-plus | yes | no | alibabacloud.com/help/en/model-studio/qwen3-7-plus: "Input Modality: Image, Text, Video"; not in the `input_file` list above |
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the configuration surface: model groups and prices, `runtime_dir`,
   caps, report formats, the `coder` and co-lead members, adaptive thinking on Anthropic members,
   `*.example` templates, `context_mgmt_*`, `tool_search_enabled`, the coder wait limits.
@@ -444,18 +444,16 @@ Compacted 2026-11-21 (D1); detail in git history.
   heasoft stamp is `BUILD_DIR/config.status`, the conda build ships no `build.txt`/`config.txt`); CALDB
   `~/astro-software/CALDB`; the allow-lists follow; `stores[0]` is local under `ar_runtime/store{,.d,.run}`. relxill
   and `test_data` still name the old host's `/data/fzhou` (absent here).
-- 2026-11-22 — Step 3 row CF: `coder.harness` values renamed `claude-agent-sdk` / `openai-codex`; a unit role naming one is refused at launch.
-- 2026-11-22 — Phase 3 step 3 (L1a): `stores[].roles` removed (a unit's store role is its definition's
-  `reach.stores`); every `units/<name>.yaml` gains `reach` (`read`, `write`, `stores`; field meanings in
-  `src/auto_research/units/DOCS.md`).
-- 2026-11-22 — Phase 3 step 3 (L1d): `agent_fs_allow` retired (read by nothing; the frozen installer
-  still writes it); `agent_fs_readonly` is the `software` place; the store's placement check reads the
-  places (runs folder, papers, software).
-- 2026-11-22 — Step 3 L1g-b: `units/*.yaml` `coding_pipeline` is a `toolkits:` name or null (the lead's
-  `research_toolkit`: the toolkit its coding pipeline authors into); a run's live per-seat files are
-  written under `<DATA_DIR>/runs/<run_id>/seats/` from these templates (`units/seats.py`).
-- 2026-11-22 — Step 3 L1g-a: `orchestration.yaml{,.example}` `toolkits:` comment: one or more toolkits,
-  each unit runs the ones its definition names.
+- 2026-11-22 — Phase 3 step 3 (rows CF, L1a, L1d, L1g-a, L1g-b): `coder.harness` values renamed
+  `claude-agent-sdk` / `openai-codex` (a unit role naming one is refused at launch); `stores[].roles`
+  removed (a unit's store role is its definition's `reach.stores`) and every `units/<name>.yaml` gains
+  `reach` (`read`, `write`, `stores`; field meanings in `src/auto_research/units/DOCS.md`);
+  `agent_fs_allow` retired (read by nothing; the frozen installer still writes it), `agent_fs_readonly`
+  is the `software` place and the store's placement check reads the places (runs folder, papers,
+  software); the `orchestration.yaml{,.example}` `toolkits:` comment says one or more toolkits, each unit
+  running the ones its definition names; `units/*.yaml` `coding_pipeline` is a `toolkits:` name or null (the
+  lead's `research_toolkit`: the toolkit its coding pipeline authors into); a run's live per-seat
+  files are written under `<DATA_DIR>/runs/<run_id>/seats/` from these templates (`units/seats.py`).
 - 2026-11-22 — Step 5 row G1: `orchestration.yaml{,.example}` `max_agents: 20`, `max_depth: 5`; every
   `units/*.yaml` gains `grant` (all four definitions) and `reach.network` (true), `reach.environments`
   (the worker `all`, the others `[]`), today's behaviour.

@@ -174,7 +174,7 @@ logic here.
 - `session_compactor.md` — the compaction fork's instruction (a prompt, not a model role).
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the prompt set (reviewer, librarian, worker, lead, `coder`,
   `analyst_colead`, `status_monitor`); §9.6 failure classification; the librarian's research loop
   with paper values attributed; a receipt for every number; `coder.md`'s return contract [G15]; the
@@ -198,14 +198,13 @@ Compacted 2026-11-21 (D1); detail in git history.
   instruction, read by each unit's own model as a fork (B5b), then describing the record code writes
   (B5c, user rulings 2026-11-20); `compactor.md` deleted with the `compactor` / `session_compactor`
   model roles (user ruling 2026-11-21); `session_compactor.md` stays, the fork's instruction.
-- 2026-11-22 — Ruling (b): `runtime_claude-agent-sdk.md` and `runtime_openai-codex.md` (the Codex note
-  drafted by row AC from row AO's mapping, for AO to correct).
-- 2026-11-22 — The runtime notes are tagged per tool: `- [<our tool name>] text` lines (`read_file`,
-  `list_dir`, `mcp_builtin_list_dir`, `mcp_builtin_bash_exec`, `web_search`, `web_fetch`, `use_env`;
-  `any`: when any is kept) are kept only for a unit holding that tool (`agents.prompts.render_note`,
-  `units.runtimes.note_tools`); untagged lines always.
-- 2026-11-22 — `runtime_claude-agent-sdk.md`: a `[read_paper]` line (its own paragraph): the paper's
-  PDF in the unit's `/tmp`, read with `Read`, cited by its handle (LV2 item 1).
+- 2026-11-22 — Phase 3 step 3, the runtime notes (ruling (b)): `runtime_claude-agent-sdk.md` and
+  `runtime_openai-codex.md` (the Codex note drafted by row AC from row AO's mapping, for AO to
+  correct); tagged per tool, `- [<our tool name>] text` lines (`read_file`, `list_dir`,
+  `mcp_builtin_list_dir`, `mcp_builtin_bash_exec`, `web_search`, `web_fetch`, `use_env`; `any`: when
+  any is kept) kept only for a unit holding that tool (`agents.prompts.render_note`,
+  `units.runtimes.note_tools`), untagged lines always; the Claude note's `[read_paper]` line (its own
+  paragraph): the paper's PDF in the unit's `/tmp`, read with `Read`, cited by its handle (LV2 item 1).
 - 2026-11-23 — Row BR (briefs on edges, CLAUDE.md §9.8): the worker's `tool_request`, the lead's
   `what_to_probe` and the reviewer's `follow_up` are briefs of their own (`write_report` with `report`
   set to the brief's id), in `analyst_worker.md`, `analyst_lead.md` (tool requests arrive as

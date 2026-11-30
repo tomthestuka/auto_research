@@ -404,7 +404,7 @@ carried by **reference** (`FigureRef`), never embedded
   dumped as a mapping, and described as an object in the JSON Schema.
 
 ## Changelog
-Compacted 2026-11-21 (D1); detail in git history.
+Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-05-26 -> 2026-09-25 — the Pydantic v2 protocol (messages, `FigureRef`/`DocumentRef`, tool
   envelopes, sandbox results); Phase 2's `ToolSpec`, `GateReport`, `ToolReviewVerdict`,
   `MergeFlowResult`, `HumanQuery`/`HumanResponse`; `Field(description=...)` on every model-filled
@@ -421,12 +421,11 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-19 — Phase 3 step 1 C1: `unit.py` (`UnitDefinition`, `UnitCaps`, `NAME_PATTERN`,
   `SOURCE_PATTERN`), exported from the package; `UnitDefinition.source` (user identity ruling,
   option A).
-- 2026-11-22 — Phase 3 step 2 (S2): `Receipt.toolkit` (the producing toolkit's declared name,
-  recorded at mint time); `unverified` also marks a toolkit call whose commit could not be read.
-- 2026-11-22 — Phase 3 step 3 (L1a): `ReachSpec` and `UnitDefinition.reach` (required), exported from
-  the package.
-- 2026-11-22 — Step 3 L1g-b: `UnitDefinition.coding_pipeline` is the toolkit the unit's coding pipeline
-  authors into (`str | None`, kind B's target, ruling 2026-11-22), replacing the bool.
+- 2026-11-22 — Phase 3 steps 2–3 (S2, L1a, L1g-b): `Receipt.toolkit` (the producing toolkit's declared
+  name, recorded at mint time), `unverified` also marking a toolkit call whose commit could not be read;
+  `ReachSpec` and `UnitDefinition.reach` (required), exported; `UnitDefinition.coding_pipeline` is the
+  toolkit the unit's coding pipeline authors into (`str | None`, kind B's target, ruling 2026-11-22),
+  replacing the bool.
 - 2026-11-22 — Step 5 row G1: `ReachSpec.network` and `ReachSpec.environments` (user rulings 2026-11-22:
   role config items on the reach), `Grant` and `UnitDefinition.grant` (any unit may spawn any unit),
   `ENVIRONMENT_PATTERN`; a non-empty `environments` requires `execution`.

@@ -1416,8 +1416,8 @@ leak stands as ruled.
 
 ## Changelog
 
-Phases 1–2: `CLAUDE_p1.md`, `CLAUDE_p2.md` (last entry 2026-09-25). Compacted 2026-11-21: periods, one clause per
-ruling; detail in git history.
+Phases 1–2: `CLAUDE_p1.md`, `CLAUDE_p2.md` (last entry 2026-09-25). Compacted 2026-11-21 and 2026-11-30: periods,
+one clause per ruling; detail in git history.
 
 - 2026-09-27 → 10-06 — **Phase 3 opened, rescoped** (ruling 10-06: generalize the unit, no SDK); build order 0–7.
 - 2026-10-06 — Rulings: stateless review after every module; every test drives the module API.
@@ -1475,35 +1475,36 @@ ruling; detail in git history.
   unified exec as shipped); upgrade now; oracle ≤ 3:00 (two legs). Rulings (main, unobjected): an SDK unit's process
   in its default environment, a runtime tool-name note per runtime, no edit tool on either SDK, the Claude shell
   without the model key.
-- 2026-11-22 — **Steps 5–7 scoped** (plan `tmp_step567.md`). Rulings (user): §9.1's 2026-10-06 scope retired, an MTA
-  unit = any agent harness + the membrane, usable under any orchestrator, mechanisms decoupled; network and environments
-  are definition (reach) fields; any unit may spawn any unit; spawned reach ≤ the run's global scope (§9.3.5 replaced);
-  a child starts from its parent's brief through one shared entry; spawn returns at once; the agent count is the only
-  spawn cap besides depth; children live for the run; every seat's `assign_to` names its children (6a); the ledger is
-  the checkpoint (LangGraph's checkpointer retired, not backwards compatible), children restored, a run killed mid-turn
-  resumes mid-turn with in-flight calls answered as interrupted, a crashed agent stays a recorded failure; no `/resume`
-  over HITL; order 5 → 6 → 6a → 6b → 7; step 7 asks the Faraday rotation question, its IXPE data re-downloaded by the
-  agents, stopping before the live run for the user to place the data.
-- 2026-11-22 → 11-23 — **Step 5 Done** (kind A; live cells pending LV5). Built: G1 grants, reach `network` and
-  `environments`, `units.Run` (caps 20/5, the run's scope, the flat instance table); W1 `units.wiring.wire_unit` (the
-  four `attach_*_runtime` deleted, `auto_research/__init__` lazy, `load_orchestration_config` in `config_paths`); S1
-  `spawn`, `Unit.run_brief`, delivery to the parent's inbox and citable scope, instance sources, the parent pointer,
-  tree teardown; P12 live probes of SDK resume; R2a torn lines and `ledger_format`; R2b the door's open calls and
-  versioned report drafts; R2c the inbox on the ledger; R2d keyed unit turns and mid-turn continuation; R2e SDK
-  sessions resumed or reseeded (closing step 3's gap: SDK turns' ledger rebuild dropped their tool results); R2f
-  `graph/position.py`, LangGraph's checkpointer and `graph/checkpoint.py` deleted; R2g spawn restore and lazy start
-  (`start_seat_backends` deleted, preflight `shell_server`); R2h one resume sequence and kill-point tests through the
-  CLI. Rulings (user, 11-23): two failure scopes by blast radius (an agent crash is its recorded failure, never
-  salvaged, its parent may re-spawn; a run incident, anything hitting every agent, stops the run for a shell resume; an account-wide failure is one, its turn re-run at the resume, Q1);
-  an interrupted `spawn` answered with what was done (Q8); flush, no fsync (Q5); a `/stop`ped run resumable, a finished
-  one refused (Q4); a message sent while the run is down reaches nothing and a resumed run drops held Telegram updates
-  (Q3, reversing the earlier proposal); a coding session in flight at an incident reset to its base until step 6 (Q6);
-  one lazy start for every unit, starting units included (Q7); SDK session homes kept in the run folder (Q2); teardown
-  leaf to root by the runtime's topology, not creation order; the host's `poppler-utils` for Claude's paged PDF reads
-  (row AC). Rulings (main, unobjected): results callers read come from the record (a partial peer summary changes a
-  result); a restored unit answers out of turn; a runtime that cannot continue a turn is a run incident; Codex resumes as a new thread carrying the old rollout (it takes raw events only on `thread/start`);
-  `network: false` holds on both SDKs (Claude's shell commands through `unshare --net`, Codex's hosted search by the
-  `web` set). Not built: a running seat's file edited by the runtime (§9.4, §9.10 notes).
+- 2026-11-22 → 11-23 — **Steps 5–7 scoped, step 5 Done** (plan `tmp_step567.md`; kind A; live cells pending LV5).
+  Rulings at scoping (user, 11-22): §9.1's 2026-10-06 scope retired, an MTA unit = any agent harness + the membrane,
+  usable under any orchestrator, mechanisms decoupled; network and environments are definition (reach) fields; any
+  unit may spawn any unit; spawned reach ≤ the run's global scope (§9.3.5 replaced); a child starts from its parent's
+  brief through one shared entry; spawn returns at once; the agent count is the only spawn cap besides depth; children
+  live for the run; every seat's `assign_to` names its children (6a); the ledger is the checkpoint (LangGraph's
+  checkpointer retired, not backwards compatible), children restored, a run killed mid-turn resumes mid-turn with
+  in-flight calls answered as interrupted, a crashed agent stays a recorded failure; no `/resume` over HITL; order 5 →
+  6 → 6a → 6b → 7; step 7 asks the Faraday rotation question, its IXPE data re-downloaded by the agents, stopping before
+  the live run for the user to place the data. Built: G1 grants, reach `network` and `environments`, `units.Run` (caps
+  20/5, the run's scope, the flat instance table); W1 `units.wiring.wire_unit` (the four `attach_*_runtime` deleted,
+  `auto_research/__init__` lazy, `load_orchestration_config` in `config_paths`); S1 `spawn`, `Unit.run_brief`, delivery
+  to the parent's inbox and citable scope, instance sources, the parent pointer, tree teardown; P12 live probes of SDK
+  resume; R2a torn lines and `ledger_format`; R2b the door's open calls and versioned report drafts; R2c the inbox on
+  the ledger; R2d keyed unit turns and mid-turn continuation; R2e SDK sessions resumed or reseeded (closing step 3's
+  gap: SDK turns' ledger rebuild dropped their tool results); R2f `graph/position.py`, LangGraph's checkpointer and
+  `graph/checkpoint.py` deleted; R2g spawn restore and lazy start (`start_seat_backends` deleted, preflight
+  `shell_server`); R2h one resume sequence and kill-point tests through the CLI. Rulings (user, 11-23): two failure
+  scopes by blast radius (an agent crash is its recorded failure, never salvaged, its parent may re-spawn; a run
+  incident, anything hitting every agent, stops the run for a shell resume; an account-wide failure is one, its turn
+  re-run at the resume, Q1); an interrupted `spawn` answered with what was done (Q8); flush, no fsync (Q5); a
+  `/stop`ped run resumable, a finished one refused (Q4); a message sent while the run is down reaches nothing and a
+  resumed run drops held Telegram updates (Q3, reversing the earlier proposal); a coding session in flight at an
+  incident reset to its base until step 6 (Q6); one lazy start for every unit, starting units included (Q7); SDK session
+  homes kept in the run folder (Q2); teardown leaf to root by the runtime's topology, not creation order; the host's
+  `poppler-utils` for Claude's paged PDF reads (row AC). Rulings (main, unobjected): results callers read come from the
+  record (a partial peer summary changes a result); a restored unit answers out of turn; a runtime that cannot continue
+  a turn is a run incident; Codex resumes as a new thread carrying the old rollout (it takes raw events only on
+  `thread/start`); `network: false` holds on both SDKs (Claude's shell commands through `unshare --net`, Codex's hosted
+  search by the `web` set). Not built: a running seat's file edited by the runtime (§9.4, §9.10 notes).
 - 2026-11-23 → 11-24 — **Row RC (report categories) built** (RC0–RC5). Rulings (user): categories result / brief /
   job + answer / review verdict; typed JSON-line blocks validated at write; first typed fields records, checks,
   arguments, returns, depends_on, `arguments` and `returns` required on every tool brief (`[]` for none, F9a);
@@ -1513,44 +1514,40 @@ ruling; detail in git history.
   then a run incident; a failed dependency a fact in the dependent brief; `ask` with the ruled out-of-turns text (Q1);
   the asker may end its turn with a job open (Q2); units prompted on every channel. Value boxes (measured, chosen,
   fixed, paper) and the lineage job decided, not built (row VB).
-- 2026-11-28 — Rulings (user): build-time coding agents may use git read-write in both repos, never destructively
-  (§3); value boxes: plain numbers are accepted as text, `turn_end` no longer refuses an uncited number, boxes
-  ([evidence], [choice], [fixed], [paper]) drawn only by the runtime and visible to agents and humans, box syntax in
-  written text refused, a number quoted from a declared log refused, the toolkit's store access formalised (plan
-  `tmp_value_boxes.md` §5–§6; built at row VB's close); step 6: kind B wraps any agentic coding pipeline, one credit
-  pool per toolkit, a merge queue per toolkit (a session per worktree, landing under a lock, a conflict sent back to
-  its coder at no credit), vendors coder ≠ holder ≠ co-lead checked at spawn, any holder starts a pipeline at any
-  time, lead and worker merge into one analyst definition at step 6a (plan `tmp_step567_K_design.md` §7–§8).
 - 2026-11-24 → 11-28 — **Row VB (value boxes and lineage) built** (rows 0–10, plan `tmp_value_boxes.md`; toolkit
   `9b4dd6f`, `0a28df8`; live cells pending). Built: the citing syntax as one `lark` grammar (`citation.lark`) read by
   every check and view; roles and defaults on receipts; `boxes.py` (`box_of`, `store_end`); boxes for agents, HTML and
   LaTeX; the lineage job; the CI pipeline's `structural.return_roles`, `layer_b.returns.roles` and the toolkit's
   root-level checks; preflight `toolkit_returns`; prompts rewritten. Rulings (user, 11-24): four boxes decided by code
   from the manifest's declared roles, visible to agents and humans; constants that shape a result become declared
-  defaults; XSPEC fit tools take the `load_data` result by `$ref`. Rulings (user, 11-28): a number quoted from a
-  declared log refused; the request's words a choice, a commit record's values fixed, neither lineage-checked; the XSPEC
-  load mark; launch and the CI pipeline refuse a tool without roles (a preflight item too); `group_pha` takes a store
-  record; plain numbers are text, the uncited-number refusal, exemptions and hints retired; only the runtime draws a
-  box, written box syntax refused; peers reject work resting on plain numbers or only non-evidence boxes (prompted as
-  unsupported until shown);
-  the toolkit's store access formalised; tests by tier (the store-records stand-in quick, the real CI store slow); the
-  parser in `lark` with ⟦ ⟧ reserved. Main's calls (unobjected): equal-depth literal beside `*` refused (D1); `$args` on
-  a listing call citable, a `$ref` to a listing refused (D2, D3); channel texts escaped, not refused (F2); ⟦ ⟧ allowed
-  inside a quote's span (F5); every refusal names its line:col; every toolkit call's arguments stored and a flagged
-  receipt cited for nothing, its `$args` included (F1); a `$ref` echo takes its origin's box (C1); quotes only from a
-  declared text output (C2/C5); every log quote refused (C3); a store write ends the walk (C4); an echo of an argument
-  the call was not given is fixed (C6); a quote typeset as coloured text with its box letter, every box lettered, a
-  receipt table or figure boxed and lineage-checked (row 7 F2, D1, D2); the evidence box only with a store end (row 6
-  F5); boxes kept inside briefs (N2); the compaction record no longer notes typed numbers (N1); `check_table` admits
-  only toolkit evidence (row 7); a returned value equal to a defaulted argument is fixed (row 3). Awaiting the user: the model mark (R-1), roles of non-number values (R-2), the fit
-  tools' `$stdout` as a log, catalog access by identifier (SR1), a read's store check (SR2), a value computed only from
-  typed inputs (F7).
-- 2026-11-28 — Ruling (user): the README describes what the codebase does and holds, never what agents should do; its
-  contributor-rules section removed (those rules live in §3).
-- 2026-11-28 — Rulings (user): XSPEC kept as it is (no model mark; a move to a stateless fit tool or Sherpa deferred, §13);
-  the builder uses conda-forge only; a value computed only from chosen inputs is a choice; only `acquire` and
-  `data_catalog` turn an identifier into a store record; a read refuses a record naming a store its toolkit does not
-  declare.
+  defaults; XSPEC fit tools take the `load_data` result by `$ref`. Rulings (user, 11-28; plan §5–§6): a number quoted
+  from a declared log refused; the request's words a choice, a commit record's values fixed, neither lineage-checked;
+  the XSPEC load mark; launch and the CI pipeline refuse a tool without roles (a preflight item too); `group_pha` takes
+  a store record; plain numbers are accepted as text, `turn_end` no longer refusing an uncited number (the
+  uncited-number refusal, exemptions and hints retired); boxes ([evidence], [choice], [fixed], [paper]) drawn only by
+  the runtime, written box syntax refused; peers reject work resting on plain numbers or only non-evidence boxes
+  (prompted as unsupported until shown); the toolkit's store access formalised; tests by tier (the store-records
+  stand-in quick, the real CI store slow); the parser in `lark` with ⟦ ⟧ reserved. Main's calls (unobjected):
+  equal-depth literal beside `*` refused (D1); `$args` on a listing call citable, a `$ref` to a listing refused (D2,
+  D3); channel texts escaped, not refused (F2); ⟦ ⟧ allowed inside a quote's span (F5); every refusal names its
+  line:col; every toolkit call's arguments stored and a flagged receipt cited for nothing, its `$args` included (F1);
+  a `$ref` echo takes its origin's box (C1); quotes only from a declared text output (C2/C5); every log quote refused
+  (C3); a store write ends the walk (C4); an echo of an argument the call was not given is fixed (C6); a quote typeset
+  as coloured text with its box letter, every box lettered, a receipt table or figure boxed and lineage-checked (row 7
+  F2, D1, D2); the evidence box only with a store end (row 6 F5); boxes kept inside briefs (N2); the compaction record
+  no longer notes typed numbers (N1); `check_table` admits only toolkit evidence (row 7); a returned value equal to a
+  defaulted argument is fixed (row 3). Awaiting the user: the model mark (R-1), roles of non-number values (R-2),
+  the fit tools' `$stdout` as a log, catalog access by identifier (SR1), a read's store check (SR2), a value computed
+  only from typed inputs (F7). Further rulings (user, 11-28): XSPEC kept as it is (no model mark; a move to a
+  stateless fit tool or Sherpa deferred, §13); the builder uses conda-forge only; a value computed only from chosen
+  inputs is a choice; only `acquire` and `data_catalog` turn an identifier into a store record; a read refuses a record
+  naming a store its toolkit does not declare.
+- 2026-11-28 — Rulings (user): build-time coding agents may use git read-write in both repos, never destructively
+  (§3); the README describes what the codebase does and holds, never what agents should do, its contributor-rules
+  section removed (those rules live in §3); step 6 design: kind B wraps any agentic coding pipeline, one credit pool
+  per toolkit, a merge queue per toolkit (a session per worktree, landing under a lock, a conflict sent back to its
+  coder at no credit), vendors coder ≠ holder ≠ co-lead checked at spawn, any holder starts a pipeline at any time,
+  lead and worker merge into one analyst definition at step 6a (plan `tmp_step567_K_design.md` §7–§8).
 - 2026-11-29 — Step 6 rows K3f, K9f, K6 merged. Rulings (user): links of a chain open in parallel, the holder
   coordinating them by message (a coder told to wait ends its turn; a released link's worktree is refreshed onto the
   new tip at its next turn, K7); the grant is an allow-list (`spawn`, `author_tools`, caps) the parent sets at spawn,
@@ -1559,16 +1556,16 @@ ruling; detail in git history.
   session, never by the coding agent. Main's calls: resumed (message) turns stay read-only, a holder authors in a fresh
   or job turn; the oracle edits in `test_commit_and_roots.py` (a link's worktree) and `test_reach.py` (`children` →
   `spawn`) accepted.
-- 2026-11-30 — Rulings (user): `acquire` stores only IXPE level-2 events, attitude, orbit and auxiliary files (toolkit
-  `382f882`); `envs/xspec` re-locked for HEASoft 6.37.1 and xspec_utils' Cyg X-1 refusal test marked `slow`; relxill
-  blocks no live test (parked); a human-only `retire` of a store product (catalog state `retired`, its reason, an
-  append-only trail; a retired recipe is never re-produced); the reviewer may retire too, within the run's evidence and
-  re-producible products, after LV6 and before step 7.
-- 2026-11-30 — Rulings (user): `author_chain` files one strict `links` list (the look-alike `first_link` +
+- 2026-11-30 — Rulings (user): `acquire` stores only IXPE level-2 events, attitude,
+  orbit and auxiliary files (toolkit `382f882`); `envs/xspec` re-locked for HEASoft 6.37.1 and xspec_utils' Cyg X-1
+  refusal test marked `slow`; relxill blocks no live test (parked); a human-only `retire` of a store product (catalog
+  state `retired`, its reason, an append-only trail; a retired recipe is never re-produced), built (catalog v2) and the
+  old 01002901 copy retired; the reviewer may retire too, within the run's evidence and re-producible products, after
+  LV6 and before step 7; `author_chain` files one strict `links` list (the look-alike `first_link` +
   `additional_links` pair retired: one concept, one field), `LEDGER_FORMAT` 4, no launch-time schema check, the quick
-  test `tests/test_schema_limits.py` collecting every structured output instead (LV6's first call refused by Anthropic's
-  16-union limit, $0); `structured_retry_cap` and the dead structured-output path removed; the human's `retire` built
-  (catalog v2) and the old 01002901 copy retired; recency by sequence, never the clock (WSL's clock stepped back under
-  load); every coding subagent follows §3 "Coding subagents" (memory and the step-6 brief merged into it).
-- 2026-11-30 — Ruling (user): the README is for users (what the system does, install, configure, run, what works
-  today); no dev material (step codes, test tiers, roadmap, agent rules), which lives here and in module `DOCS.md`.
+  test `tests/test_schema_limits.py` collecting every structured output instead (LV6's first call refused by
+  Anthropic's 16-union limit, $0); `structured_retry_cap` and the dead structured-output path removed; recency by
+  sequence, never the clock (WSL's clock stepped back under load); every coding subagent follows §3 "Coding
+  subagents" (memory and the step-6 brief merged into it); the README is for users (what the system does, install,
+  configure, run, what works today), no dev material (step codes, test tiers, roadmap, agent rules), which lives here
+  and in module `DOCS.md`; every changelog compacted by period before step 6 closes.
