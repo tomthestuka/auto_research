@@ -540,7 +540,7 @@ another kind). A class is a result report kind
   `brief_records` (each `validation_data` record is a version the store holds, read through the unit's
   `store_records` view, a record of a product the human retired refused in the store's words,
   `store.records.RetiredText`; a unit with none reads nothing; a store that does not answer once its admin
-  client's retries are spent raises `StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
+  client's retries are spent raises `store.records.StoreUnreachable`, a `harness.loop.RunIncident`: the run stops,
   ruling 5), `depends_on_links` (write), `depends_on_tools` (a `{"tool": …}` names a tool committed to
   the unit's pipeline target, `turn.pipeline_target`, its seat's grant or, before a submission, the
   session's; `toolkit_contract.committed_tools`; a tool named with no target raises).
@@ -1394,3 +1394,5 @@ Rulings in force (detail in the body where it states current behaviour):
   and `_record_context_edit` (no production caller; the loop records context edits through
   `harness.context.record_context_edits`, which the context-editing tests now drive through
   `compaction.context_host`); the config key `structured_retry_cap` is retired (preflight `config_keys`).
+- 2026-11-30 — `StoreUnreachable` moved to `store.records` (main's layering ruling: the store owns its outage
+  error); `brief_records` imports it from there.

@@ -38,13 +38,15 @@ import hashlib
 import os
 import re
 import threading
+import time
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
+from auto_research.harness.loop import RunIncident
 from auto_research.schemas.artifacts import InputFile, StoreObject
 
 #: Operations that create a version or a delete marker (the access log's names).
@@ -65,6 +67,13 @@ _HEADER = re.compile(r"^log starts \d{4}-\d\d-\d\d ")
 
 class StoreRecordError(RuntimeError):
     """The store's records could not be read before a call (its message is the model's)."""
+
+
+class StoreUnreachable(RunIncident):
+    """The store did not answer once its client's own retries were spent (user ruling 5, 2026-11-23,
+    row RC0: a brief's record check; main's ruling 2026-11-30: a call window's opening read): a run
+    incident, never the unit's refusal. A refusal the store answered stays what it is. The store owns its
+    outage error; ``agents`` imports it from here."""
 
 
 @dataclass(frozen=True)
@@ -198,8 +207,9 @@ class CallIO:
     #: its receipt, never stamped on its own products (ruling 11-10: derived through ancestry instead)
     carried: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
-    #: when the bracket opened and closed (UTC): the call's window in the catalog's event log
-    window: tuple[datetime, datetime] | None = None
+    #: the call's window in each store's catalog event log: ``({store: last event id at open},
+    #: {store: last event id at close})`` (ids, never clock times: a clock can step backwards)
+    window: tuple[dict[str, int], dict[str, int]] | None = None
 
     def unverified(self, note: str) -> None:
         self.flags.add("unverified")
@@ -232,6 +242,18 @@ class _Window:
 class _Ticket:
     listings: dict[Area, dict[tuple[str, str], _Version]]
     offsets: dict[str, int]
+    #: the last catalog event id of each store the unit writes, read before the call
+    events: dict[str, int]
+
+
+#: Attempts at reading a catalog before a call, and the pause between them (as the store's S3 client
+#: retries: ``config.LocalStore.admin_client``, two attempts); then the store is unreachable.
+CATALOG_ATTEMPTS, CATALOG_RETRY_S = 2, 1.0
+
+#: The catalog events by which a call's own products are found in its window: every claim (a new one, a
+#: retry, a takeover, a restart, a renew), a commit, a fail; a product stored and never committed is
+#: named by its claim.
+WINDOW_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart", "claim.renew", "commit", "fail")
 
 
 class RetiredText(str):
@@ -365,12 +387,43 @@ class StoreRecords:
         async with self._lock:  # one call of a unit at a time: the window is that call's alone
             ticket = await asyncio.to_thread(self._begin)
             io = CallIO()
-            opened = datetime.now(timezone.utc)
             try:
                 yield io
             finally:
-                io.window = (opened, datetime.now(timezone.utc))
+                closed = await asyncio.to_thread(self._last_events, io)
+                io.window = (ticket.events, closed)
                 await asyncio.to_thread(self._end, ticket, io, frozenset(declared), list(given))
+
+    def _last_events(self, io: CallIO | None = None) -> dict[str, int]:
+        """The largest event id each store's catalog holds now (the call's window bounds).
+
+        At the bracket's open a catalog that does not answer is tried :data:`CATALOG_ATTEMPTS` times (as
+        the store's S3 client retries), then raised as :class:`StoreUnreachable`, a run incident
+        (main's ruling, the store outage rule of row RC0). At its close it marks the call ``unverified``
+        and that store's products are found by their objects only (an open-ended window would reach the
+        next call). Read at the close, after the call returned: the call's own claim, commit and fail
+        each commit before its SQL call returns, so their events lie at or below this id."""
+        import psycopg
+
+        found: dict[str, int] = {}
+        for name in sorted({area.store for area in self.writable}):  # where the unit's login can claim
+            for attempt in range(1, CATALOG_ATTEMPTS + 1):
+                try:
+                    with psycopg.connect(self._dsn(name), autocommit=True, connect_timeout=10,
+                                         options="-c statement_timeout=10000") as conn:
+                        found[name] = conn.execute("SELECT coalesce(max(id), 0) FROM catalog.event").fetchone()[0]
+                    break
+                except psycopg.OperationalError as exc:  # no answer: a refusal it answered stays what it is
+                    if io is not None:
+                        io.unverified(f"the catalog of store {name} did not answer after the call; the products "
+                                      "it made there are found by their objects only")
+                        break
+                    if attempt < CATALOG_ATTEMPTS:
+                        time.sleep(CATALOG_RETRY_S)
+                        continue
+                    raise StoreUnreachable(f"the catalog of store {name} did not answer before a call, "
+                                           f"{CATALOG_ATTEMPTS} attempts ({type(exc).__name__}: {exc})") from exc
+        return found
 
     def _log_stores(self) -> list[Any]:
         return [s for s in self.stores.values() if s.adapters.get("reads") == "access_log"]
@@ -394,7 +447,7 @@ class StoreRecords:
             except OSError as exc:
                 raise StoreRecordError(f"the store {s.name}'s access log could not be read before the call "
                                        f"({exc.strerror or exc}); state the store fault in your report") from exc
-        return _Ticket(listings, offsets)
+        return _Ticket(listings, offsets, self._last_events())
 
     def _end(self, ticket: _Ticket, io: CallIO, declared: frozenset[str], given: list[Mapping[str, str]]) -> None:
         try:
@@ -413,7 +466,8 @@ class StoreRecords:
     # -- flags across runs (the catalog's product_flag) ----------------------------------------------
 
     def stamp_flags(self, writes: Sequence[StoreObject], own: Iterable[str], receipt: str,
-                    window: tuple[datetime, datetime] | None = None, carried: Iterable[str] = ()) -> list[str]:
+                    window: tuple[dict[str, int], dict[str, int]] | None = None,
+                    carried: Iterable[str] = ()) -> list[str]:
         """Stamp a call's flags on every product it made (``catalog.stamp_flags``, the receipt named
         ``<run>/<handle>``), so a later run reading it carries them and the reconciler never promotes
         it: the products recording its ``writes`` (catalog ``object`` rows), and every product this
@@ -446,18 +500,20 @@ class StoreRecords:
         return notes
 
     def _stamp(self, store: str, objects: list[StoreObject], own: list[str], carried: list[str], named: str,
-               window: tuple[datetime, datetime] | None) -> None:
+               window: tuple[dict[str, int], dict[str, int]] | None) -> None:
         import psycopg
 
         with psycopg.connect(self._dsn(store), autocommit=True, connect_timeout=10) as conn:
             hashes = {row[0] for o in objects for row in conn.execute(
                 "SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
-            if window is not None:
+            if window is not None and store in window[0] and store in window[1]:
+                # a window the catalog did not close (it did not answer after the call) is searched for
+                # nothing: open-ended, it would reach the next call's events; the objects still name products
                 hashes |= {row[0] for row in conn.execute(
                     "SELECT DISTINCT recipe_hash FROM catalog.event WHERE actor = %s AND recipe_hash IS NOT NULL "
-                    "AND action IN ('claim', 'commit', 'fail') AND at BETWEEN %s AND %s",
-                    (self.agent, *window)).fetchall()}
+                    "AND action = ANY(%s) AND id > %s AND id <= %s",
+                    (self.agent, list(WINDOW_ACTIONS), window[0][store], window[1][store])).fetchall()}
             recipes = {h: (conn.execute("SELECT recipe FROM catalog.product WHERE recipe_hash = %s",
                                         (h,)).fetchone() or [{}])[0] for h in hashes}
         for recipe_hash in sorted(hashes):
@@ -800,5 +856,6 @@ def store_location_problem(arguments: Mapping[str, Any], names: Iterable[str], c
     return None
 
 
-__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "RetiredText", "StoreRecordError", "StoreRecords", "WRITE_OPS",
+__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "RetiredText", "StoreRecordError", "StoreRecords",
+           "StoreUnreachable", "WRITE_OPS",
            "parse_access_line", "store_location_problem", "writable_area"]

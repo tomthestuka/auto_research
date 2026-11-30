@@ -322,7 +322,18 @@ recipe (its object rows name deleted versions).
   - `end_role(conn, *, name)`: commits NOLOGIN and the revoke, then terminates the role's sessions, and raises if any remain.
   - `record_credential(conn, *, key_id, agent, run)` and `revoke_credential(conn, *, key_id)`: S3 access keys.
 - The reconciler (S6), as a reconciler login: `verify`, `adopt_orphan`, `move_current`; it calls `catalog.flag` itself.
-- Reads: `product`, `products(state)`, `objects(recipe_hash)`, `current(bucket, kind, subject)`, `current_history(bucket, kind, subject)`; `move_current(conn, bucket, kind, subject, recipe_hash, expected_seq, reason)`.
+- Reads: `product`, `objects(recipe_hash)`, `current(bucket, kind, subject)`, `current_history(bucket, kind, subject)`; `move_current(conn, bucket, kind, subject, recipe_hash, expected_seq, reason)`.
+- **Recency is a sequence, never a clock** (user ruling 2026-11-30: the host's wall clock steps backwards
+  under load, seen 2.7 s on WSL2). Every "newest", "after" and "during" the catalog's readers judge compares
+  ids of one identity sequence; `claimed_at`, `moved_at`, `created_at` and `event.at` stay readable records
+  only. A product's recency is the id of its latest production-starting claim event
+  (`PRODUCTION_ACTIONS`: `claim`, `claim.retry`, `claim.takeover`, `claim.restart`; a renew continues a
+  production and adoption keeps it, as `claimed_at` did): `claim_seq_sql(alias)` (SQL),
+  `claim_seq(conn, hash)`. A pointer move's recency is the id of its `move_current` event (every move,
+  demotion and retirement logs one naming bucket, kind, subject and seq): `move_seq(conn, pointer)`, which
+  raises `CatalogError` naming the pointer when no event records it (never a silent 0). No
+  schema change: the event and object ids already exist. Leases stay on the wall clock (a duration, not
+  an order).
 - The human's retire: `retire(conn, recipe_hash, reason, replacement, expected_seq)`, `retire_done(conn,
   recipe_hash, deleted, absent)`, `retirement(conn, recipe_hash) -> {at, by, reason, objects, deleted_at} | None`.
 
@@ -344,7 +355,8 @@ recipe (its object rows name deleted versions).
 | `apply_schema`, `check_schema` | See Interfaces. |
 | `issue_role`, `end_role`, `record_credential`, `revoke_credential` | See Interfaces. |
 | `verify`, `adopt_orphan`, `move_current` | Each runs one SQL call in its own transaction and returns the function's jsonb as a dict. |
-| `product`, `products`, `objects`, `current`, `current_history` | Rows as dicts, read through `dict_row`. |
+| `product`, `objects`, `current`, `current_history` | Rows as dicts, read through `dict_row`. |
+| `PRODUCTION_ACTIONS`, `claim_seq_sql`, `claim_seq`, `move_seq` | Recency by event id (Interfaces). |
 | `retire`, `retire_done`, `retirement` | The human's retire (Interfaces). |
 
 ### Residuals (accepted limits)
@@ -375,7 +387,7 @@ toolkit's strings.
 check(arguments) ─► {view, store?, bucket?, kind?, subject?, state?, recipe_hash?, limit}   (QueryError: what to write)
 run(login.dsn(), asked, store=name)   one session: default_transaction_read_only, statement_timeout 10 s
   products  catalog.product: tool, algorithm version, settings, input count, state, flags
-            (product_flag), current mark, object count; newest claim first
+            (product_flag), current mark, object count; newest claim first (claim event id)
   current   catalog.current per (bucket, kind, subject)
   objects   one product (recipe hash or a prefix of >= 8 hex, unique), in full with its recipe inputs,
             flags and current mark → its object rows
@@ -445,7 +457,8 @@ StoreRecords(agent=<principal>, run, writable=writable_area([...]))   one per un
   catalog), so a flag derivable upstream stays derived and a clear there reaches every descendant. They
   go (`stamp_flags` → `catalog.stamp_flags`,
   receipt `<run>/<handle>`): those recording its writes (catalog `object` rows) and every product the
-  unit's catalog login claimed, committed or failed in the bracket's window (`catalog.event`), so a
+  unit's catalog login claimed, committed or failed in the bracket's window (`catalog.event` ids above
+  the last id read before the call, up to the last id read after it; never clock times), so a
   product stored but never committed (adopted later) and writes the bracket could not attribute are
   stamped too. A stamp that fails is retried with the next call's. Stamped through the
   runtime's reconciler login (`reconciler=`, `units.wiring.run_reconciler`; the admin role when none,
@@ -511,15 +524,15 @@ reconcile(store, run=…, conn=reconciler login)            the runtime: each ru
              verified: the cheap check (listed · size · size+LastModified of the last object_check;
                a disagreement is hashed again and recorded)
                → verify(verified | failed, reason); a failed current product moves its pointer back (catalog)
-  3 promote  per (bucket, kind, subject), in the declared buckets: newest qualifying (claimed_at) → move_current(CAS on seq), forward only
+  3 promote  per (bucket, kind, subject), in the declared buckets: newest qualifying (claim event id) → move_current(CAS on seq), forward only
 check_store_integrity()   preflight store_integrity: the cheap check only, admin credentials, no writes
 ```
 - **Login.** The runtime's launch step passes its own `reconciler` login (S4 `keys.issue(store, "reconciler", "reconciler")`).
   - Without one, `reconciler_session` issues `ar_reconciler_<run>` through `catalog.issue_role` and ends it with `end_role`.
   - Sessions of one login are serialised within a process.
   - The S3 side signs with the reconciler's own keys when the runtime passes them (`s3=`, S4's `keys.issue(store, "reconciler", "reconciler")`, a reader-class policy: list and pinned `GetObjectVersion`; least privilege, main's ruling). The admin key signs only for the CLI and the preflight item. boto3's checksum handling is off: the pass compares and hashes the bytes itself.
-- **Snapshot discipline.** The DB clock is read before the listing.
-  - A row missing from the listing but written after the listing began is skipped. It is never judged "missing", so a producer committing during the pass is left for the next pass.
+- **Snapshot discipline.** The largest object row id is read before the listing (`_last_object`; an id, never a clock).
+  - A row missing from the listing whose id is larger (recorded after the listing began) is skipped. It is never judged "missing", so a producer committing during the pass is left for the next pass, whatever time its row records. A row inserted earlier but committed later may carry a smaller id; its bytes were stored before its commit began, so before the listing.
   - In the sweep, a committed product's rows are read again before a version is called an orphan.
   - A verdict refused because the product changed meanwhile (another reconciler, the human) is flagged as `verdict_refused`; it is never raised.
 - **Every product is hashed once by the runtime** (ruling 11-10), at its first verify, so an edit before that verify is found whatever its size and mtime. The hash, with the size and LastModified listed, is recorded in `object_check`.
@@ -540,8 +553,8 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
 
   "Failed" is excluded because only verified products are candidates.
 - **Promotion rules** (approved by main, 11-10):
-  - "Newest" is the product's `claimed_at`, the start of its production. It stays stable under adoption, unlike `committed_at`.
-  - A pointer the human's own login (`catalog.HUMAN_ROLE`, `ar_human`) moved with `move_current` is a human override: `current.human_override`, set from `catalog._as_human()` (the authenticated login, never an impersonation). It holds until a product claimed after that move qualifies. A move by the admin role or any runtime login, and every demotion (`_demote`, whoever's session ran it), is the runtime's and holds nothing (main's ruling 11-10).
+  - "Newest" is the product's claim event id (`catalog.claim_seq_sql`), the start of its production. It stays stable under adoption, unlike `committed_at`; `claimed_at` is only a record (user ruling 2026-11-30).
+  - A pointer the human's own login (`catalog.HUMAN_ROLE`, `ar_human`) moved with `move_current` is a human override: `current.human_override`, set from `catalog._as_human()` (the authenticated login, never an impersonation). It holds until a product claimed after that move (its claim event id above the move's, `catalog.move_seq`) qualifies. A move by the admin role or any runtime login, and every demotion (`_demote`, whoever's session ran it), is the runtime's and holds nothing (main's ruling 11-10).
   - The pointer only moves forward: candidates are claimed after the current product (and after a human's move). A current product newer than every qualifying one stays, even when this run's toolkits do not qualify it, so runs with different toolkits never flip pointers back; the query is bounded by it.
   - On a CAS mismatch, or a refusal because the chosen product was demoted meanwhile, the pass re-reads the pointer and decides again, at most `PROMOTE_ATTEMPTS` (3) times; then it flags `promotion_contended`.
   - Every move is logged by `move_current` with its reason.
@@ -610,6 +623,11 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
 | `reconcile`, `reconciler_session`, `integrity_problems`, `check_store_integrity`, `main` | See Interfaces. |
 
 ### Residuals (accepted limits)
+- **Recency by sequence (2026-11-30).** The toolkit's `data_catalog` spells the claim actions a second
+  time (it imports nothing from the runtime); the runtime test of its query exercises a first claim only
+  and runs the query as the admin role, not as a unit's login. Each call costs two catalog connections
+  (the window's bounds). `move_seq`'s lookup reads the event log without its index (fine at today's size).
+  The edited-vs-mismatch label compares S3's LastModified with a row's time (both fail the product).
 - **An edit after the first verify that keeps both the size and the LastModified recorded at the last hash is not seen.** LastModified has 1 s precision, so this means an edit in the same second as the version's last write, or one that restores the old mtime (`cp -p`, `rsync -t`). A `GET` through boto3's checksum validation (the toolkit helper's read) still refuses it.
 - **Every unrecorded version is read back (HEAD) at every pass.** Abandoned folders and stray uploads stay, so this grows with them; their flags are written once.
 - **A producer still uploading after its lease expired** has its versions flagged as orphans ("no recipe.json") until it commits; the flags stay as history.
@@ -883,7 +901,16 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   `records.WRITE_OPS`, `records.READ_OPS`; `records.StoreRecordError`.
 - `records.store_location_problem(arguments, names, cwd, stores=None) -> str | None`.
 - `records.StoreRecords(..., reconciler=None)`; `.stamp_flags(writes, flags, receipt, window=None) -> [note]`;
-  `CallIO.window` (the bracket's open and close, UTC).
+  `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
+  the unit writes). Read before the call, a catalog that does not answer is tried `CATALOG_ATTEMPTS` (2)
+  times, `CATALOG_RETRY_S` (1 s) apart, as the store's S3 client retries, then raised as
+  `records.StoreUnreachable`, a run incident (row RC0's outage rule; a refusal it answered stays what
+  it is); read after it, the call is marked `unverified` and that
+  store's products are found by their objects only (an open-ended window would reach the next call). The
+  window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
+  taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
+  fail: each is one autocommit SQL call that commits before it returns, and the read follows the call's
+  return.
 - `catalog.stamp_flags(conn, recipe_hash, flags, receipt) -> int`; `catalog.product_flags(conn, recipe_hash)` (the
   history); `catalog.live_flags(conn, recipe_hash) -> set[str]`; `catalog.clear_flag(conn, recipe_hash, flag, reason)`.
 - `reconcile.BLOCKING_FLAGS = {"failed", "synthetic", "undeclared_write", "unverified"}`.
@@ -999,3 +1026,18 @@ current behaviour; this list keeps each one-line.
 - 2026-11-30 — Main's ruling Q4: `catalog.retire` accepts an expired claim (an abandoned production).
 - 2026-11-30 — `tests/test_toolkit_store.py` runs the toolkit's store tests with `-m "not live"` (main's ruling): a live
   test is deselected, never skipped; every other skip still fails it.
+- 2026-11-30 — Recency by sequence (user ruling 2026-11-30, main approving the sites and the mechanism):
+  promotion's newest qualifying product, forward-only and the human override compare claim and move event
+  ids (`catalog.claim_seq_sql`, `claim_seq`, `move_seq`, `PRODUCTION_ACTIONS`); the reconciler's and the
+  integrity item's snapshot is an object id (`_last_object`, `_clock` removed); a call's window is a range
+  of event ids (`CallIO.window`; a catalog silent before the call refuses it); `query`'s products view
+  lists by claim event id; `catalog.products(state)` removed (no caller). No schema change.
+- 2026-11-30 — Recency review fixes: a window the catalog did not close is searched for nothing (objects
+  only); the window finds every claim kind (`records.WINDOW_ACTIONS`), not only a first claim; `move_seq`
+  compares the event's seq as JSON.
+- 2026-11-30 — Main's rulings on the recency review: `catalog.move_seq` raises naming the pointer when no
+  event records it; a catalog silent before a call is retried (`records.CATALOG_ATTEMPTS`) then a run
+  incident (`StoreUnreachable`), no longer the call's refusal.
+- 2026-11-30 — Main's layering ruling: `StoreUnreachable` (a `harness.loop.RunIncident`) lives in
+  `store.records`, the store owning its outage error; `agents.react` imports it, and `store` imports
+  nothing from `agents`.

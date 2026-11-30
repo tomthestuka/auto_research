@@ -17,6 +17,8 @@ from typing import Any, Mapping
 import psycopg
 from psycopg.rows import dict_row
 
+from auto_research.store.catalog import claim_seq_sql
+
 #: What a query can ask for.
 VIEWS = ("products", "current", "objects")
 #: A product's states (``catalog.product.state``).
@@ -130,7 +132,7 @@ async def _products(conn: psycopg.AsyncConnection, arguments: Mapping[str, Any],
                count(*) OVER () AS matched
         FROM {_PRODUCT_FROM}
         {where}
-        ORDER BY p.claimed_at DESC, p.recipe_hash
+        ORDER BY {claim_seq_sql('p')} DESC, p.recipe_hash
         LIMIT %(limit)s""", {**params, "limit": arguments["limit"]})
     return _answer(store, "products", rows)
 

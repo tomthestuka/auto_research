@@ -17,7 +17,7 @@ One pass, :func:`reconcile`, runs as a ``reconciler`` login the runtime issues f
    LastModified the last hash recorded (``catalog.object_check``); a disagreement is hashed again. A
    version gone or changed on disk (an edit outside the gateway keeps its version id and stored
    checksum, probe P9) fails its product.
-3. **Promote.** For each (bucket, kind, subject), ``current`` moves forward to the newest (``claimed_at``)
+3. **Promote.** For each (bucket, kind, subject), ``current`` moves forward to the newest (by claim event id)
    qualifying product: verified, made by a manifest key of a declared toolkit at a commit reachable
    from that toolkit's authoring branch, not synthetic, its committing call not flagged failed,
    undeclared_write or unverified (``catalog.product_flag``) (``catalog.move_current``, compare-and-swap on ``seq``; on
@@ -189,10 +189,10 @@ async def reconcile(store: Store, *, run: str, conn: psycopg.AsyncConnection | N
             return await reconcile(store, run=run, conn=session, s3=s3)
     report = Report(store=store.name)
     s3 = _client(store, s3)
-    listed_at = await _clock(conn)
+    listed_upto = await _last_object(conn)  # rows past this id were recorded after the listing began
     listed = await asyncio.to_thread(_list_versions, s3, store.buckets)
     await _sweep_orphans(conn, s3, store, listed, await _rows(conn, store.name), report)
-    await _check_products(conn, s3, store, listed, listed_at, await _rows(conn, store.name), report)
+    await _check_products(conn, s3, store, listed, listed_upto, await _rows(conn, store.name), report)
     await _promote(conn, store, _Qualifier(conn, store), report)
     return report
 
@@ -345,11 +345,11 @@ async def _extra_versions(conn, s3, store: Store, p: dict, versions: list, repor
         await _verdict(conn, report, recipe_hash, "nondeterministic", reason)
 
 
-async def _check_products(conn, s3, store: Store, listed: dict, listed_at: datetime, rows: list[dict],
+async def _check_products(conn, s3, store: Store, listed: dict, listed_upto: int, rows: list[dict],
                           report: Report) -> None:
     """Verify each committed product (the runtime's hash, then HEAD); the cheap check on each verified
-    one. A row written after the listing began, or in a bucket the store does not declare, gets no
-    verdict."""
+    one. A row recorded after the listing began (its id past ``listed_upto``, :func:`_last_object`), or
+    in a bucket the store does not declare, gets no verdict."""
     checks = await _checks(conn, store.name)
     by_product: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -358,7 +358,7 @@ async def _check_products(conn, s3, store: Store, listed: dict, listed_at: datet
         state = objs[0]["state"]
         if state in ("failed", "nondeterministic"):
             for r in objs:  # terminal already: a missing object is only recorded
-                if r["bucket"] in store.buckets and _key(r) not in listed and r["created_at"] < listed_at:
+                if r["bucket"] in store.buckets and _key(r) not in listed and r["id"] <= listed_upto:
                     await _flag(conn, report, "missing", recipe_hash, _where(_key(r), reason="not in the store"))
             continue
         if state not in ("committed", "verified"):
@@ -370,7 +370,7 @@ async def _check_products(conn, s3, store: Store, listed: dict, listed_at: datet
                             _where(_key(r), reason=f"bucket {r['bucket']} is not one the store declares"))
                 unread = True
                 continue
-            if _key(r) not in listed and r["created_at"] >= listed_at:
+            if _key(r) not in listed and r["id"] > listed_upto:
                 unread = True  # committed while the pass ran: the next pass checks it
                 continue
             try:
@@ -476,24 +476,30 @@ async def _promote_one(conn, group: tuple[str, str, str], qualifier: "_Qualifier
 
 async def _newest_qualifying(conn, group: tuple[str, str, str], qualifier: "_Qualifier",
                              pointer: dict | None, exclude: str | None = None) -> dict | None:
-    """The newest (claimed_at) verified product of ``(bucket, kind, subject)`` that qualifies
+    """The newest verified product of ``(bucket, kind, subject)`` that qualifies
     (:class:`_Qualifier`) and is claimed after the current product (forward only: a newer current
     product stays, qualifying in this run or not). A pointer the human moved on purpose
     (``human_override``: ``move_current`` as the human's own login, ``catalog.HUMAN_ROLE``) holds until a
     product claimed after that move qualifies; a move by the admin role or any runtime login, and every
     demotion, is the runtime's and holds nothing. ``exclude``: a product never chosen (the one the
-    human is retiring, ``python -m auto_research.store retire``)."""
-    since = None
+    human is retiring, ``python -m auto_research.store retire``).
+
+    "Newest" and "after" compare event ids, never wall-clock times (user ruling 2026-11-30: the clock can
+    step backwards): a product's recency is its latest production-starting claim event
+    (``catalog.claim_seq_sql``), a pointer move's the id of its ``move_current`` event
+    (``catalog.move_seq``)."""
+    since = 0
     if pointer is not None and pointer["recipe_hash"] is not None:
-        since = (await catalog.product(conn, pointer["recipe_hash"]))["claimed_at"]
+        since = await catalog.claim_seq(conn, pointer["recipe_hash"])
     if pointer is not None and pointer["human_override"]:
-        since = max(since, pointer["moved_at"]) if since is not None else pointer["moved_at"]
+        since = max(since, await catalog.move_seq(conn, pointer))
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            "SELECT recipe_hash, recipe, recipe ->> 'tool' AS tool, toolkit_commit, claimed_at FROM catalog.product "
-            "WHERE bucket = %s AND kind = %s AND subject = %s AND state = 'verified' "
-            "AND (%s::timestamptz IS NULL OR claimed_at > %s::timestamptz) AND recipe_hash IS DISTINCT FROM %s "
-            "ORDER BY claimed_at DESC, committed_at DESC, recipe_hash DESC", (*group, since, since, exclude))
+            "SELECT * FROM (SELECT p.recipe_hash, p.recipe, p.recipe ->> 'tool' AS tool, p.toolkit_commit, "
+            f"p.claimed_at, {catalog.claim_seq_sql('p')} AS claim_seq FROM catalog.product p "
+            "WHERE p.bucket = %s AND p.kind = %s AND p.subject = %s AND p.state = 'verified' "
+            "AND p.recipe_hash IS DISTINCT FROM %s) c WHERE c.claim_seq > %s "
+            "ORDER BY c.claim_seq DESC, c.recipe_hash DESC", (*group, exclude, since))
         candidates = await cur.fetchall()
     for p in candidates:
         if await qualifier.qualifies(p):
@@ -616,10 +622,10 @@ async def integrity_problems(store: Store) -> list[str]:
     last recorded hash (else hashed, nothing recorded). Returns one line per object that disagrees."""
     s3 = _client(store)
     async with await psycopg.AsyncConnection.connect(store.admin_dsn(), autocommit=True) as conn:
-        listed_at = await _clock(conn)
+        listed_upto = await _last_object(conn)
         listed = await asyncio.to_thread(_list_versions, s3, store.buckets)
         rows = [r for r in await _rows(conn, store.name) if r["state"] in ("committed", "verified")
-                and r["bucket"] in store.buckets and (_key(r) in listed or r["created_at"] < listed_at)]
+                and r["bucket"] in store.buckets and (_key(r) in listed or r["id"] <= listed_upto)]
         checks = await _checks(conn, store.name)
     problems = []
     for r in rows:
@@ -673,8 +679,13 @@ async def _record_check(conn, store_name: str, where: tuple[str, str, str], size
                            (store_name, *where, size, mtime, sha256))
 
 
-async def _clock(conn) -> datetime:
-    cur = await conn.execute("SELECT clock_timestamp()")
+async def _last_object(conn) -> int:
+    """The largest object row id now visible, read before a listing: a row with a larger id was
+    inserted after this read, so its bytes may postdate the listing (no verdict on it this pass). An id
+    sequence, never a clock: a wall clock can step backwards. A row inserted earlier but committed later
+    can carry a smaller id than this; its bytes were stored before its commit began, so before the
+    listing."""
+    cur = await conn.execute("SELECT coalesce(max(id), 0) FROM catalog.object")
     return (await cur.fetchone())[0]
 
 

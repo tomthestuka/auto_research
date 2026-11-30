@@ -331,6 +331,47 @@ async def retirement(conn: psycopg.AsyncConnection, recipe_hash: str) -> dict[st
     return rows[0] if rows else None
 
 
+#: The event actions that start a production of a recipe (a new claim, a retry after a fail, a takeover,
+#: its owner restarting after expiry); a renew continues one (``catalog.claim``).
+PRODUCTION_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart")
+
+
+def claim_seq_sql(alias: str = "p") -> str:
+    """SQL for product ``alias``'s **recency**: the event id of its latest production-starting claim
+    (:data:`PRODUCTION_ACTIONS`). Event ids come from one identity sequence, so they order claims as
+    they happened whatever the wall clock did (it can step backwards under load); ``claimed_at`` stays
+    a readable record only. Every "newest" in the catalog's readers compares this."""
+    actions = ", ".join(f"'{a}'" for a in PRODUCTION_ACTIONS)
+    return (f"(SELECT coalesce(max(e.id), 0) FROM catalog.event e WHERE e.recipe_hash = {alias}.recipe_hash "
+            f"AND e.action IN ({actions}))")
+
+
+async def move_seq(conn: psycopg.AsyncConnection, pointer: dict[str, Any]) -> int:
+    """A pointer row's **recency**: the id of the ``move_current`` event that set it (every move logs one
+    naming bucket, kind, subject and seq: ``move_current``, a demotion, a retirement). Comparable with
+    :func:`claim_seq_sql` (one event sequence). Raises :class:`CatalogError` naming the pointer when no
+    such event is found (main's ruling: never a silent 0, which would drop a human override)."""
+    cur = await conn.execute(
+        "SELECT max(e.id) FROM catalog.event e WHERE e.action = 'move_current' "
+        "AND e.recipe_hash IS NOT DISTINCT FROM %s AND e.detail->>'bucket' = %s AND e.detail->>'kind' = %s "
+        "AND e.detail->>'subject' = %s AND e.detail->'seq' = to_jsonb(%s::bigint)",
+        (pointer["recipe_hash"], pointer["bucket"], pointer["kind"], pointer["subject"], pointer["seq"]))
+    found = (await cur.fetchone())[0]
+    if found is None:
+        raise CatalogError(f"no move_current event records the pointer of ({pointer['bucket']}, {pointer['kind']}, "
+                           f"{pointer['subject']}) at seq {pointer['seq']} (onto {pointer['recipe_hash']}); its "
+                           "recency is unknown, so nothing is promoted past it")
+    return found
+
+
+async def claim_seq(conn: psycopg.AsyncConnection, recipe_hash: str) -> int:
+    """Product ``recipe_hash``'s recency (:func:`claim_seq_sql`)."""
+    cur = await conn.execute(f"SELECT {claim_seq_sql('p')} FROM catalog.product p WHERE p.recipe_hash = %s",
+                             (recipe_hash,))
+    row = await cur.fetchone()
+    return row[0] if row else 0
+
+
 async def _call(conn: psycopg.AsyncConnection, query: str, params: tuple) -> dict[str, Any]:
     async with conn.transaction():
         cur = await conn.execute(query, params)
@@ -344,11 +385,6 @@ async def product(conn: psycopg.AsyncConnection, recipe_hash: str) -> dict[str, 
     """The product row named ``recipe_hash``, or None."""
     rows = await _rows(conn, "SELECT * FROM catalog.product WHERE recipe_hash = %s", (recipe_hash,))
     return rows[0] if rows else None
-
-
-async def products(conn: psycopg.AsyncConnection, state: str) -> list[dict[str, Any]]:
-    """Every product in ``state``, oldest claim first."""
-    return await _rows(conn, "SELECT * FROM catalog.product WHERE state = %s ORDER BY claimed_at", (state,))
 
 
 async def objects(conn: psycopg.AsyncConnection, recipe_hash: str) -> list[dict[str, Any]]:

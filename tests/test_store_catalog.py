@@ -465,7 +465,6 @@ def test_verify_paths(db):
             assert (await catalog.verify(r, h, "failed", "sha256 differs on disk"))["status"] == "failed"
             row = await catalog.product(r, h)
             assert (row["state"], row["reason"]) == ("failed", "sha256 differs on disk")
-            assert [x["recipe_hash"] for x in await catalog.products(r, "failed")] == [h]
             # its objects hold the recipe's keys: no retry, no adoption
             assert await claim(p, recipe()) == {"status": "failed", "recipe_hash": h, "reason": "sha256 differs on disk"}
             with pytest.raises(errors.InvalidParameterValue, match="only an expired claim adopts"):
