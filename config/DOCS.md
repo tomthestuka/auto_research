@@ -471,3 +471,8 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-29 — Phase 3 step 6 row K6 (CLAUDE.md §9.7 Grants): `units/*.yaml` `coding_pipeline` folded into `grant.author_tools` and `grant.children` renamed `grant.spawn`; the lead's template authors into `[research_toolkit]`, the other three `[]`.
 - 2026-11-30 — `structured_retry_cap` retired (its only reader, `AgentRole._call`, had no caller); preflight
   `config_keys` names it with "delete the key".
+- 2026-11-30 — The overseer: `units/overseer.yaml` (model `overseer`, prompt `overseer.md`, report
+  `overseer_verdict`, no tool sets, no grant, an empty reach); `models.yaml` role `overseer`
+  (`claude-opus-5`, a required role); `orchestration.yaml` and `.example` `report_jobs.overseer_verdict:
+  [overseer_written, overseer_rules]`. A run launched before the class is refused at resume (its
+  recorded `report_jobs` lack it; main's D2).

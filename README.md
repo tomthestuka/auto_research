@@ -254,6 +254,12 @@ Questions an agent asks you, and the reports the reviewer sends, arrive on the s
 in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
+### The overseer (optional)
+
+Add `--overseer` (or `run_research(..., overseer=True)`) to have an extra agent review every piece of work an agent
+hands to another (a new helper agent or a question to a teammate) before it goes; a rejected hand-out returns to its
+author with the reasons. Off by default; it uses the `overseer` model role in `config/models.yaml`.
+
 ### Resuming
 
 A stopped or crashed run resumes from its record (`--run-id ID --resume`, or `resume=True`): every

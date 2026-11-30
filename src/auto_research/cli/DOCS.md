@@ -68,3 +68,4 @@ the run, and prints the final `ReviewVerdict`.
 - 2026-11-30 — Run metrics review: `_write_result(run_id, payload, *, ledger=None)` reads `run.metrics`
   from the CLI's own ledger path (`--monitor-jsonl` included); a read that fails is recorded as
   `metrics: {"error": ...}` and the marker is still written.
+- 2026-11-30 — `--overseer`: launch the run with the overseer (`run_research(overseer=True)`).

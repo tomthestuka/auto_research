@@ -223,7 +223,8 @@ All model selection lives in `config/models.yaml`: **role → members**, each a 
 runs its first member unless one is named. No model id appears in source; a thin provider abstraction backs any role
 with any provider (no routing framework).
 - **Required roles** (`models/registry.py` `REQUIRED_ROLES`): `reviewer`, `analyst_lead`, `analyst_worker`,
-  `librarian_io`, `coder`, `analyst_colead`, `status_monitor`. **Compaction has no model role:** its fork runs on each
+  `librarian_io`, `coder`, `analyst_colead`, `status_monitor`, `overseer` (opt-in per run; its template loads with every
+  definition). **Compaction has no model role:** its fork runs on each
   unit's own model (§9.12).
 - **What a model takes is configuration** (ruling 2026-11-04): `config/model_capabilities.yaml`,
   `provider → model → {images, documents}`, from each vendor's model page (citations in `config/DOCS.md`); adapters keep
@@ -247,7 +248,8 @@ with any provider (no routing framework).
   variable set); legal pairings are a table (`sandbox/coder/harness.py`). Architectural choices stay with the lead.
 - **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`), lead `claude-opus-5`, worker
   `claude-sonnet-5` (+ `gpt-5.6-terra`), `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
-  `gpt-5.6-sol`, status monitor `gpt-5.6-luna`; embeddings deferred (§12).
+  `gpt-5.6-sol`, status monitor `gpt-5.6-luna`, overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
+  context isolation, user 2026-11-30); embeddings deferred (§12).
 - **Phase 3:** a unit's model is its definition's `model` role; a new definition adds a role entry. The decorrelation
   rule is checked for every unit granted the pipeline (§9.7).
 
@@ -257,7 +259,7 @@ All inter-agent messages are **Pydantic v2** models in `schemas`, failing loudly
 `SearchRequest`/`SearchResult`, `LiteratureReport`, `AnalysisTask`/`AnalystReport`, `ReviewerReport` (`assign_to`,
 title, abstract, sections, key findings, figure handles, tables), `ResearchReport` (the published JSONL envelope),
 `Receipt`, `ToolSpec`, `JobBrief`/`AnswerReport` (a job and its answer, §9.7), `HumanQuery`/`HumanResponse`,
-`UnitDefinition`. Keep the set minimal.
+`UnitDefinition`, `OverseerVerdict`. Keep the set minimal.
 
 **One report class, two surfaces** (2026-09-12): `AnalystReport` carries the lead's decision fields (`rework`,
 `rationale`); each role's `edit_report` declares only its own (the worker's omits the decision fields and
@@ -667,7 +669,7 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 
 One data-only YAML per definition, `config/units/<name>.yaml` (ruling 2026-11-18), validated by
 `schemas.unit.UnitDefinition` (frozen, `extra="forbid"`); every choice is a name resolved by `units.definitions`; its
-JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. **A
+JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`, and `overseer` (opt-in, run-only: no grant names it). **A
 field exists only where two roles differ, plus identity.**
 
 | Field | Meaning | Where roles differ |
@@ -936,6 +938,17 @@ state under the data dir).
   stamps the view's commit; each coder turn starts on its worktree refreshed onto the tip (3-way; a conflict returned
   at no credit). Its members are not
   units (§2b).
+- **The overseer** (opt-in, user rulings 2026-11-30; `units/overseer.py`): launched with `run_research(overseer=True)` /
+  `--overseer`, recorded on `run.start`; one seat per run, off the channel, counted in no cap, never spawnable. Every
+  `spawn` and `ask` (never `regrant`) the run's rules let go (grant, caps, the job brief's jobs, checked first) waits for
+  its verdict, a keyed turn filing an `OverseerVerdict` through its own `turn_end` (class `overseer_verdict`): approval
+  lets it go, a rejection's reasons are the caller's answer (resubmission uncapped), a review without a verdict is the
+  hand-out's failure, never an approval; 3 failed reviews in a row are a run incident. It judges how work is cut (one
+  finishable task, new work, receiver, size, grant, proportion, fit to the caller's whole task), never the science; its
+  task holds the hand-out and a view of the team from the instance table and the ledger; its conversation carries
+  across reviews. Lines `overseer.request`, `overseer.review` (verdict, reasons, `cost_usd`, `compaction_cost_usd`). A
+  resume re-issues a stopped review by key and records its verdict, performing nothing. Built for the topology
+  experiment; deleted with its template if the experiment shows no gain (user).
 - **Routing stays a graph for now** (`assign_to`, `DebateToConverge`; §9.11 q2).
 
 ### 9.8 Reports and validators
@@ -1284,6 +1297,11 @@ when closed.
   lock); a wait bounded only by `wait_for_reply`'s timeout (X ends its turn, Y asks X, X is resumed and waits on Y);
   a tool brief's `arguments` and `returns`, and what it expects of a `depends_on` tool, are not yet compared with the
   toolkit's manifest.
+- **Overseer (2026-11-30; `units/DOCS.md`):** the caps race between the check before a review and the one at creation;
+  a review re-issued at a resume performs nothing; reviews are serial, so hand-outs queue; an SDK-runtime caller waiting
+  on a long queue can exceed Codex's MCP tool timeout (`door_timeout_s`, revisit with K10); an SDK member for the
+  overseer untested; runs launched before `overseer_verdict` are refused at resume; the decorrelation check returns early
+  on a config whose `units/` holds no template (preflight `unit_definitions` refuses such a launch).
 - **Spawning (step 5, S1, R2g; `units/DOCS.md`):** a starting unit reaches its parent by the graph's role routes, a
   spawned one by its instance's pointer (one rule from 6a); a spawned reviewer is still held to `assign_to` and told it
   is the sole I/O, and `history.team_of` labels a child's lines by its role's team (both to 6a); the run's scope is
@@ -1637,3 +1655,7 @@ one clause per ruling; detail in git history.
   `metrics` CLI; cost per distinct evidence citation, reports by class and status); `cost.call` names its instance;
   `turn.accepted` names its report class; an effort-scaling line in `conventions.md` (user rulings: measure before
   building more dynamic features; the overseer, opt-in, is the one exception).
+- 2026-11-30 — The overseer built (opt-in gate on every spawn and ask; named by the user, its own model role, no vendor
+  decorrelation, no cap on resubmissions, `ask` gated and `regrant` not; main's calls: caps checked before the review,
+  3 failed reviews a run incident, seat edits only to model and caps, a definitions-load failure in the decorrelation
+  check made loud).

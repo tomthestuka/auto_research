@@ -656,3 +656,13 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — `_record_run_summary` is followed by `_record_run_metrics`: one `run.metrics` line
   (`monitor.metrics.ledger_metrics` over the run's ledger and its own receipt store; `{"error": ...}` when
   it cannot be computed) at every place the run records its summary.
+- 2026-11-30 — The overseer, opt-in: `run_research(overseer=False)` (recorded on `run.start` as `overseer: true`
+  only when on; a resume runs as recorded and refuses `overseer=True` for a run launched without it);
+  `wire_seats(overseer=)` builds `OverseerAgent`, seeds its seat file with the others, wires it with no
+  router, opens it on the ledger and sets `Spawner.overseer` (`RunSeats.overseer`; not in `RunSeats.all`);
+  `_seat_classes(overseer=)` and `check_seat_topology(overseer=)` check its seat; `_resumed_pipelines` reads
+  a seat holding no grant.
+- 2026-11-30 — `run_research_nohup(overseer=False)` and `_default_launcher(overseer=)`: an overseen detached
+  launch passes `--overseer`; its `--resume` re-launch runs as recorded.
+- 2026-11-30 — `check_seat_topology` and `wire_seat_files` refuse an overseer seat edit other than `model`
+  and `caps` (`_refuse_overseer_edits`, main's ruling C4).

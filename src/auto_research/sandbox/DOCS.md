@@ -2580,3 +2580,5 @@ says otherwise.
 - 2026-11-29 — Row K8 review rulings: `merge_queue.land` writes `pipeline.land.failed` (`FAILED_EVENT`) on every exit that neither lands nor gives the change back (a cancel writes nothing: still queued); `landed_by_trailers(root, branch, *, run, link, since)` finds a landing by its `AR-Run`/`AR-Link` trailers; `_restored_note` names the prune's patch of the tree (`entry["pruned"]`, also for a link with no submission).
 - 2026-11-29 — Row K8 re-review ruling 1: `authoring.snapshot.saved` carries the base the snapshot was taken at (`base`), where a resume reopens the link.
 - 2026-11-29 — Row K8: `coder.session_start` carries the base the session's tree opened on (`base`), which a resume searches the authoring branch past.
+- 2026-11-30 — `review.check_author_reviewer_decorrelation` raises the `DefinitionError` of definitions that do not
+  load (it had read them as none, so a granting template went unchecked; main's ruling).
