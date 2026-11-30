@@ -1,4 +1,4 @@
-# The overseer: opt-in per run; reviews how each spawn and ask cuts the work before it goes (units/overseer.py).
+# The overseer: opt-in per run; reviews how each spawn cuts the work before it goes (units/overseer.py).
 name: overseer
 source: overseer                 # its receipt source; it mints only its review tasks, as input:hN
 model: overseer                  # models.yaml role

@@ -42,7 +42,7 @@ PROMPT_FILENAMES: dict[PromptRole, str] = {
     # Not a model role: the instruction appended to a seat's own conversation when it forks to
     # compact its context (``agents/compaction.py``, ``harness/context.py``).
     "session_compactor": "session_compactor.md",
-    # The opt-in unit that reviews each hand-out of work (a spawn or an ask) before it goes: a unit
+    # The opt-in unit that reviews each spawn before it goes: a unit
     # definition's prompt, read alone (it cites nothing and holds no channel, so no conventions).
     "overseer": "overseer.md",
 }

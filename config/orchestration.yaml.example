@@ -109,7 +109,7 @@ report_jobs:
   verdict: [verdict_written, verdict_rules]             # the co-lead's verdict on a tool
   job: [report_written, brief_handles, brief_records]                   # a job one unit asks another (ask), judged at the ask
   answer: [report_written, citations_resolve, citations_evidence, citations_lineage, answer_rules]  # the asked unit's answer to a job
-  overseer_verdict: [overseer_written, overseer_rules]  # the overseer's verdict on a spawn or an ask (opt-in run)
+  overseer_verdict: [overseer_written, overseer_rules]  # the overseer's verdict on a spawn (opt-in run)
 
 # ── Tool discovery ──
 disabled_tools: []   # tool names to hide from the catalogue regardless of what the toolkit exposes
