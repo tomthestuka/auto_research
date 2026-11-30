@@ -80,8 +80,8 @@ def runtime_factory(name: str) -> Callable[[Any], Any]:
 
 def driver_for(unit: Any) -> Driver:
     """The unit's driver, by its member's runtime. A unit holding the coding pipeline runs on
-    ``auto_research``: the pipeline's own rule (its link cut edits the holder's message list, design
-    §2.10; row K10 lifts it), checked at launch and at spawn too."""
+    ``auto_research``: the pipeline's own rule (its link cut edits the holder's message list;
+    row K10 lifts it), checked at launch and at spawn too."""
     name = runtime_name(unit)
     if name == OWN_RUNTIME:
         return LoopDriver(unit)

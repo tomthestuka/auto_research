@@ -1607,7 +1607,7 @@ def _cycle_instruction(authoring: bool, tool_requests: Mapping[str, Any], rounds
     ]
     if authoring:
         raised = [request.proposed_tool_name for request in tool_requests.values()]
-        # Any time for a holder (design §2.3): offered whether or not a worker asked.
+        # Any time for a holder (CLAUDE.md §9.7 Kind B): offered whether or not a worker asked.
         opening = (
             "A worker reports the toolkit lacks capability the analysis needs "
             f"({', '.join(raised)}). Read" if raised
@@ -1920,7 +1920,7 @@ class AnalystLeadAgent(Unit):
         ``tool_requests``: the ``tool_request`` brief each worker filed with its report, by worker key
         (the debate's edge from the workers, CLAUDE.md §9.8); handed in the cycle's task with each
         one's version hash. Authoring is offered on every cycle of a holder whose debate names a
-        toolkit root (any time, design §2.3); its credits are the target toolkit's pool
+        toolkit root (any time, CLAUDE.md §9.7 Kind B); its credits are the target toolkit's pool
         (``units.pipeline.ToolkitQueue``, row K5), shared by every holder on it.
 
         This is the lead's whole turn, and it has no stages. The lead investigates, briefs a coder

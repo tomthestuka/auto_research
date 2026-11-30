@@ -23,7 +23,7 @@ its next fresh turn (`units.unit.Unit.take_toolkit`, row K7), never through the 
 - **Briefs on the debate's edges** (row BR, CLAUDE.md §9.8): the strategy reads each unit's filed
   briefs (`Unit.filed_briefs`), never a report field: each filing worker's `tool_request` brief goes to
   the lead's cycle by worker key (`run_cycle(..., tool_requests=)`, `_tool_requests`); authoring is
-  offered on every cycle of a run with a pipeline target (any time for a holder, design §2.3, row K5;
+  offered on every cycle of a run with a pipeline target (any time for a holder, CLAUDE.md §9.7 Kind B, row K5;
   the old offer gate `_requested_on_target` is retired); the lead's
   `what_to_probe` brief (`_probe`) goes to every worker verbatim (`_augment_with_probe(task, report,
   probe)`). A graph edge hands the filed brief in the receiver's task as before; a spawn edge puts it
@@ -164,6 +164,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-24 — Row RC0 review (F3): a worker's account-wide failure (a run incident: the account, or a
   store that does not answer a brief's record check) is re-raised by the debate, never carried on as
   that worker's failure; the run stops.
-- 2026-11-29 — Phase 3 step 6 row K5: the strategy counts no author credit: `AuthorCredits`, `author_budget`, `run(credits=)`, `_Pass.credits`, `tool_author_cap` and `lead_cycle`'s charge lines removed (each toolkit's pool, `units.pipeline.ToolkitQueue` on the run's table, is drawn as links open and replayed from the ledger); the offer gate `_requested_on_target` retired (authoring offered on every cycle of a run with a pipeline target, design §2.3).
+- 2026-11-29 — Phase 3 step 6 row K5: the strategy counts no author credit: `AuthorCredits`, `author_budget`, `run(credits=)`, `_Pass.credits`, `tool_author_cap` and `lead_cycle`'s charge lines removed (each toolkit's pool, `units.pipeline.ToolkitQueue` on the run's table, is drawn as links open and replayed from the ledger); the offer gate `_requested_on_target` retired (authoring offered on every cycle of a run with a pipeline target, CLAUDE.md §9.7 Kind B).
 - 2026-11-29 — Phase 3 step 6 row K7: the debate reloads nothing. `_reload_toolkit`, `_serves_target`, the failure-path reload after a lead's failed cycle (with its `analyst.toolkit.reload_error`) and `_augment_with_authored_tool` retired; `_initial_reports` lost `authored=`. A landed tool reaches each reran worker at its fresh turn (its pinned view moved, the chain's ruled notice in its first message; `units.unit.Unit.take_toolkit`); `lead_cycle` refreshes the run's registry (`ToolkitRegistry.refresh`) before the lead's catalogue. The rerun after a commit is unchanged.
 - 2026-11-29 — Row K7 (K8's finding, main's ruling): a lead cycle re-issued under a key the lead ran reads the catalogue its record holds (`_lead_catalogue`: each fresh key's catalogue text recorded `analyst.lead.catalogue {key, catalogue}`, read back by `_recorded_catalogue`), so a tool landed since never changes the re-executed cycle's arguments (KeyDiverged); a fresh key reads the run's registry, refreshed when a checkout moved.

@@ -93,7 +93,7 @@ def test_every_shipped_definition_starts_and_spawns_each_of_the_four_up_to_the_c
     assert {name: d.grant.spawn for name, d in definitions.items()} == {name: NAMES for name in NAMES}
     run = Run(max_agents=20, max_depth=5, scope=_scope())
     tops = [run.start(definitions[name], instance=name) for name in NAMES]
-    # Each child holds the grant its parent sets (design §12): here every definition to spawn, no toolkit.
+    # Each child holds the grant its parent sets (CLAUDE.md §9.7 Grants): here every definition to spawn, no toolkit.
     children = [run.spawn(top, definitions[child].model_copy(update={"grant": Grant(spawn=tuple(NAMES))}),
                           call=f"c{i}")
                 for top in tops for i, child in enumerate(NAMES)]

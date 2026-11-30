@@ -1,4 +1,4 @@
-"""Pinned toolkit views (Phase 3 step 6, row K7; design §2.7, ruling Q1 2026-11-28).
+"""Pinned toolkit views (Phase 3 step 6, row K7; CLAUDE.md §9.7 Kind B, ruling Q1 2026-11-28).
 
 An executing unit reads its toolkit at one commit from the start of a fresh turn to the start of the
 next: the toolkit's tracked files at that commit, exported once (``git archive``) into

@@ -326,14 +326,14 @@ observation database. Nothing depends on this package.
 - **`summarise_ledger`** — tolerant of a truncated final line, so a batch that is still running
   can be read live.
 - **`plot_sweep_cost`** — the generator for the manuscript's sweep-cost figure
-  (`papers/FANGZ/figures/fig_coder_sweep_cost.png`), promoted here from `tmp_scripts/` on
+  (`papers/FANGZ/figures/fig_coder_sweep_cost.png`), promoted here from untracked scratch on
   2026-09-21 so a published figure is regenerable from the package that produced its data. Reads
   each reported trial's `monitor.jsonl` through `timeline.load_corpus` and colours by vendor via
   `legs.BRAND_COLOURS`; colour carries the vendor and shape carries the event, so neither
   encoding depends on the other. Run as `python -m benchmarks.author_bench.plot_sweep_cost
   [out.png]`, defaulting to the manuscript's figure path.
 
-- **`stress` (in `tmp_scripts/author_bench_heartbeat.py`)** — cap proximity plus rejection
+- **`stress` (read at each heartbeat of a batch)** — cap proximity plus rejection
   density, reported at every heartbeat while a batch runs, because pressure is the leading
   indicator of fabrication.
 
@@ -409,7 +409,7 @@ Compacted 2026-09-01, 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by pe
   five vendors, per-member preflight probe; `--detach`, `--status DIR`, `--resume DIR`.
 - 2026-08-27 — Leak fixed: trial paths and branch named the campaign and the leg's vendors; now an
   opaque per-trial token. The 2026-08-26 100-trial grid is re-run, not reported.
-- 2026-09-21 -> 2026-09-22 — `plot_sweep_cost.py` promoted from `tmp_scripts/` (manuscript figure);
+- 2026-09-21 -> 2026-09-22 — `plot_sweep_cost.py` promoted from untracked scratch (manuscript figure);
   it and `table_grid.py` use manuscript role names ("LLM reviewer", "coder"); Claude arm at full
   K=10; same-provider Claude arm no longer drawn.
 - 2026-11-04 — Media capability as config (A1, Z1, Z1b, Z1d): `GridMember.vision`,

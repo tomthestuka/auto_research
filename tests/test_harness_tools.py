@@ -368,7 +368,7 @@ def test_the_channel_tool_set_composes_beside_a_provider_tool_set(tmp_path, monk
 
 # ── import boundary ─────────────────────────────────────────────────────────────
 
-#: What the harness's own source may import from this repository (plan §3; ruling 2026-11-18 adds
+#: What the harness's own source may import from this repository (the step-1 harness plan; ruling 2026-11-18 adds
 #: `env` and `config_paths` for the loop's caps). Everything else, including provenance/, agents/,
 #: sandbox/, graph/ and the future guard/ and units/, is outside it; so is any third-party package.
 _ALLOWED = {"harness", "models", "monitor", "schemas", "env", "config_paths"}

@@ -1,5 +1,5 @@
 """The tool server: the door through which every call into the unit's own tools passes, whatever
-agent runtime drives the unit (CLAUDE.md §9.2, §9.3; Phase 3 step 3, row TS of ``tmp_step23.md``).
+agent runtime drives the unit (CLAUDE.md §9.2, §9.3; Phase 3 step 3, row TS).
 
 The unit's own tools are the report tools, ``turn_end``, the channel, ``view_receipt``, toolkit
 tools, papers and literature, the catalog, the REPL environment tools and the coding pipeline; a

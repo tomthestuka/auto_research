@@ -5,7 +5,7 @@ The guard is the set of rules that make a harness loop a Minimal Trustable Agent
 §9.3): one exit, a validated report, receipts, the quick channel. Step 1 of Phase 3 moves these
 rules out of the loop body and the providers into this package, as hook implementations
 (`harness.loop.Hook`) and tool sets (`harness.tools.ToolSet`), with behaviour unchanged. Step 3 then
-ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
+ports the guard to other agent SDKs (the step-1 harness plan).
 
 ## Architecture
 - **Beside the harness, never inside it.** The harness (`auto_research.harness`) knows nothing of
@@ -25,7 +25,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   turn, the lead's authoring loop, has its own) and passes it to `loop_hooks.tool_set` (the report
   tool set and the channel record into it) and `loop_hooks.role_hooks` (the exit hooks read it).
   This is what lets the exit rules hold behind the tool server's door with no loop object
-  (`tmp_step23.md` rows TS, DR). The harness still keeps its own `ctx.terminal_call` to end its
+  (rows TS, DR). The harness still keeps its own `ctx.terminal_call` to end its
   loop; the harness's fault record reads that one. It is set only once the whole
   wrap chain has returned, so a fault raised on the way out of an accepted call records
   `accepted_then_faulted: false`; the same record then carries the guard's view, `guard_accepted:
@@ -130,7 +130,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
   `units.spawn.SpawnRight`, given when its definition's grant names any definition to spawn) declares
   `spawn(definition, brief, grant?)` last (the child's allow-list, chosen from the seat's own grant;
-  omitted, nothing: design §12.2), from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
+  omitted, nothing: CLAUDE.md §9.7 Grants), from the start of its conversation; `ChannelGuard` runs it with the call's id (a child
   is `<parent>/<call id>`), answered at once with the child's address or the refusal as an error;
   `list_peers` adds the children table (`SpawnRight.table()`), and `wait_for_reply` counts working
   children as outstanding. **Ask (row RC2):** a seat holding an ask right (`Seat.ask`, the run's
@@ -161,7 +161,7 @@ ports the guard to other agent SDKs (plan `tmp_step1_harness.md` §2).
   `tool_result` line (`link_tags(provider)`: the link open before the call, else the one it opened).
 - **The tool-boundary guard (`inputs.py`, `receipts.py`, B23).** Every guarded tool's executor runs
   through one wrapper, written against `(tool name, arguments, the unit's Scope, call id) ->
-  ToolOutcome` with no loop object (plan §2: minting lives in our own tool handler, so step 3 runs
+  ToolOutcome` with no loop object (the step-1 harness plan: minting lives in our own tool handler, so step 3 runs
   the same functions inside an MCP tool handler).
   - *Tool inputs* (`inputs.py`, §9.3.9): the call's context (`call_context`: the shell's folder and
     environment, record pins with the store's bound, the manifest's defaults, figure and `output`

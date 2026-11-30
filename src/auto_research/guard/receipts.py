@@ -1,6 +1,6 @@
 """The runtime's receipts at the tool boundary, for any tool set (Phase 3 step 1, B23).
 
-Every guarded tool's executor runs through one wrapper (plan ``tmp_step1_harness.md`` §2: receipt
+Every guarded tool's executor runs through one wrapper (the step-1 harness plan: receipt
 minting lives in our own tool handler, never in a host's post-hook):
 
 - :func:`guard_call` — an in-process tool (a read, a search, the web, an environment listing): the

@@ -85,7 +85,7 @@ class _Run:
                                     if role in MEMBERS else {**repo[role]["members"][0], "name": f"unused_{role}"}]}
                  for role in sorted(registry.REQUIRED_ROLES)}
         if pipeline:
-            # Three vendors (design §2.8): the coder (the scripted Claude SDK client), the holder, the co-lead.
+            # Three vendors (CLAUDE.md §9.7 Kind B): the coder (the scripted Claude SDK client), holder, co-lead.
             roles["coder"] = {"members": [{"name": "coder", "provider": "anthropic", "model": "claude-sonnet-5",
                                            "harness": "claude-agent-sdk"}]}
             roles["analyst_lead"] = {"members": [{"name": "lead", "provider": "deepseek", "model": "deepseek-flash"}]}

@@ -370,7 +370,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `committed_tools(contract) -> frozenset[str]` — the tools the toolkit's authoring branch holds at its
   tip (each manifest key, `<package>.<tool>` and `<tool>`), read from git as data, so a running coding
   session's uncommitted work is not counted (row RC0: a tool brief's `depends_on {"tool"}` names one).
-- **The toolkit's own CI jobs** (step 6 K3, design §2.4): `CI_FILE = "ci.yaml"` at the toolkit root,
+- **The toolkit's own CI jobs** (step 6 K3, CLAUDE.md §9.5): `CI_FILE = "ci.yaml"` at the toolkit root,
   one key `jobs:`, a list of `CiJob {name ([a-z][a-z0-9_]*), tests (paths below the root, '/'-written,
   no '..'), marks (pytest -m; default the contract's fast class), env (envs/<name>; default
   default_env)}`, names unique; `CiJob.report_name` is `toolkit.<name>` (`CI_JOB_PREFIX`).

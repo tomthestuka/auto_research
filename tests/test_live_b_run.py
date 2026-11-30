@@ -11,7 +11,7 @@ reaches authoring quickly (it needs DCF capability `xspec_utils` lacks) and it i
 history already produced the **partial-chain commit** that [A11] exists to survive, which is the one
 condition B5 cannot fake.
 
-**What this clears** (checklist in `tmp_remaining_livetest.md`):
+**What this clears** (the live-test checklist of that period):
 
 ===  ==================================================================================
 B1   [I5] cost accounting on live rows — nonzero cache_read/cache_write, reasoning tokens

@@ -1080,8 +1080,8 @@ def test_the_gate_runs_the_declaration_the_launch_bound_never_the_trees(tmp_path
 
 
 def test_a_declared_jobs_test_file_runs_from_the_base_whatever_the_tree_holds(tmp_path, analysis_env):
-    """Design §2.4 wall 3: a declared job's test file rewritten in the tree (outside the judged set)
-    runs as the base holds it, so the job still fails the new tool."""
+    """The toolkit's CI runs the base's files (CLAUDE.md §9.5): a declared job's test file rewritten
+    in the tree (outside the judged set) runs as the base holds it, so the job still fails the new tool."""
     repo = _repo(tmp_path, *_CLEAN_TOOL, base_files=_ROOT_CHECK)
     _bind_repo(repo)
     (repo / "support" / "tests" / "test_every_tool.py").write_text(

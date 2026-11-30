@@ -224,7 +224,7 @@ def test_a_link_whose_coding_program_never_started_spends_no_credit(tmp_path, mo
 
 
 def test_author_chain_at_an_empty_pool_files_nothing(tmp_path, monkeypatch):
-    """Design §2.3: with the toolkit's credits spent, ``author_chain`` is answered "the credits for
+    """CLAUDE.md §9.7 Kind B: with the toolkit's credits spent, ``author_chain`` is answered "the credits for
     <toolkit> are spent", files no brief and leaves the turn's decision as it was, so the debate
     reads no chain from the cycle (a filed chain at an empty pool once looped the debate)."""
     from auto_research.units.pipeline import chain_decision

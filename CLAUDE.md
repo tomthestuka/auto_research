@@ -133,7 +133,11 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   outside the code under test (a provider's network, a clock); build every role, handle or provider through the
   functions the run path calls. A test sends a control action (`/stop`, `/steer`, `/status`, a resume) through the
   production command (2026-11-21: a hand-cancelled "stop" drifted from production unnoticed); the oracle uses
-  `Run.command()` (`tests/invariants/drivers.py`, through `dispatch_command`).
+  `Run.command()` (`tests/invariants/drivers.py`, through `dispatch_command`). **Tests depend on production code
+  only** (user ruling 2026-11-30): a file under `tests/` imports only the standard library, installed distributions,
+  `auto_research`, `tests`, `benchmarks` and toolkit packages, and never changes `sys.path` (quick guard
+  `tests/test_suite_imports.py`; code that imports a module a test wrote runs in a fresh interpreter,
+  `tests/fresh_interpreter.py`); dev tools live in `scripts/` (`scripts/DOCS.md`), untested by the suite.
 - **Every test is classified and each tier runs at its point** (ruling 2026-11-21, [§10](#10-tech-stack--conventions)):
   quick (unmarked), full (`slow`) or live (`live`) when it lands; quick while building, the full suite plus
   `tests/invariants` when a module is complete (before its review and report), live cells at a step's end.
@@ -716,8 +720,8 @@ state under the data dir).
   unit names exactly one (its REPL and shell, registry, catalogue and jail mounts are that toolkit's); the reviewer and
   lead read all of them through the `toolkits` place; launch refuses an executing unit whose reach reads a toolkit it
   does not name (`reach_excludes_other_toolkits`).
-- A toolkit is writable only through the coding pipeline whose target it is (kind B, §9.7), one pipeline per run until
-  step 6; the CI pipeline's structural job refuses a package or `envs/<name>` another declared toolkit holds
+- A toolkit is writable only through the coding pipeline whose target it is (kind B, §9.7), one credit pool and one merge
+  queue per toolkit; the CI pipeline's structural job refuses a package or `envs/<name>` another declared toolkit holds
   (`structural.toolkits_apart`); authoring is offered only on a request from a worker on the target, a committed tool
   is announced only to those workers, and launch refuses a target no executing seat runs.
 - **Evidence is earned by being in a registered, versioned toolkit:** the producer stamp names toolkit and commit; the
@@ -752,7 +756,9 @@ state under the data dir).
     resume), run after our seven jobs as `toolkit.<name>`; preflight `toolkit_ci` refuses a job path inside a package or
     `envs/`, a name of ours, an unknown env, uncompilable marks and a top-level `tests/` no job covers, and
     `toolkit_ci_base` runs each job once on the launch commit (a broken base refuses the launch); a declared job fails
-    unless at least one test passed;
+    unless at least one test passed; a coder cannot weaken it (CrossAudit's "determinism first", ruling 2026-11-28):
+    `ci.yaml` lies outside the change scope, the declaration is frozen at launch, a job's files lie outside the judged
+    set and run as the base holds them, only the human commits it, and our seven jobs stay in this repository;
   - stores (step 0b): a `record` argument names `{store, bucket, key[, version_id]}`; a storing tool declares
     `writes: [<store>]` and `algorithm_version` (bumped when what it stores changes; with the tool, settings and input
     versions it forms the recipe whose hash names the product); a store reader without a `record` argument declares
@@ -769,9 +775,9 @@ state under the data dir).
     `storelib` by record and is declared in the manifest (`writes`, `reads`, or a `record` argument); no `*_utils`
     package opens a store client itself; no tool finds stored data by a bare identifier except through the catalog,
     whose answer is records (`data_catalog`). The toolkit-wide check `storelib/tests/test_toolkit_store_access.py`
-    reads the code against the declarations and runs as the toolkit's declared CI job `storelib` (`ci.yaml`). Awaiting the user: whether
-    only `data_catalog` may query the catalog (`acquire` reuses a download by ObsID, SR1) and whether a read checks
-    that the record's store is the one its keys reach (SR2).
+    reads the code against the declarations and runs as the toolkit's declared CI job `storelib` (`ci.yaml`). Ruled 2026-11-28: only
+    `acquire` (fetch or reuse raw data) and `data_catalog` turn an identifier into a store record (SR1), and a read
+    refuses a record naming a store its toolkit does not declare (SR2).
 
 ### 9.6 Execution, sandbox and environments per unit
 
@@ -852,7 +858,7 @@ state under the data dir).
   are the runtime's; its turn starts from the brief through `Unit.run_brief`; its filed report or recorded failure
   reaches the parent's inbox (kind `report`), and the parent may cite what the report cites once shown it; `list_peers`
   lists a unit's children; a spawned instance mints under its own source (`<source>-<k>`, never one already in the
-  run's receipt store); a child's seat holds no coding pipeline until step 6; an interrupted `spawn` is answered from
+  run's receipt store); a child holds the coding pipeline when the grant its parent passed lists a toolkit; an interrupted `spawn` is answered from
   the ledger with what was done.
 - **A job to an existing unit** (row RC2, `units/spawn.py` `Spawner.ask`): any unit may ask any unit its channel lists
   (never itself, the human or the coder) a job, `ask(to, brief)`, the brief a `JobBrief` (`question`, `wanted`,
@@ -988,7 +994,7 @@ state under the data dir).
 | role-shaped wiring (`attach_*_runtime`) and a role-name parent map | `wire_unit` from a definition; a spawned unit's parent its instance's pointer | **built** (step 5 W1, S1; starting units still reach their parent by the graph's routes until 6a) |
 | LangGraph's checkpointer | the ledger as the run's checkpoint, each mechanism replaying its own lines | **built** (step 5 R2a–R2h) |
 | processes started at launch (`start_seat_backends`) | every unit's processes started at its first turn | **built** (step 5 R2g) |
-| `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | step 6 |
+| `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | **built** (step 6) |
 
 ### 9.10 Build order (Phase 3)
 
@@ -1004,10 +1010,10 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | 3 | Done (2026-11-22; live grid: every cell passes on both SDKs, `logs/dev/lv/`) | **The membrane** (§9.2; rulings 2026-11-09, 2026-11-22). **Reach:** one bwrap jail per unit holds all its file access, in-process `read_file`, `list_dir` and input hashing included; **`PathGuard` retires** (ruling 2026-11-18); each definition declares its reach (filesystem, network, environments, store roles), enforced by jail or store; per-unit model keys; one launcher. **Door:** the guard behind one tool server (MCP for an SDK, a direct call in-process), its ledger sink included. **Driver:** lifecycle outside the agent (exit, caps, faults, steer delivery, compaction). **Runtimes:** `auto_research`, `claude-agent-sdk`, `openai-codex` on the model member (`harness:`, the coder's values renamed). Closes [F21] [F33] [H13] [I26] [I6 E4] [E13]. | Two units with different toolkits in one run (moved from step 2); every seat's reach declared and enforced outside the model; every process through the launcher; the oracle drives the door, green on every runtime; worker, librarian and reviewer pass blue and red on both SDKs (harness selector); the coder runs the CI pipeline's command in the package's environment. |
 | 4 | Done (2026-10-07) | **Environments** (F18) on today's backend and pipeline, ahead of 1–3. | Fingerprints on receipts; calls in the package's tested environment; human environments untouched. |
 | 4a | Done (2026-11-21) | **Test suite optimization** (ruling 2026-11-21): `pytest-xdist`, `slow` marks, a read-only bytecode cache for jailed Python, plugin-free fixture gate runs, a Postgres template per store, shorter waits; no test dropped or weakened. | `-n 4`: quick 1:24 (~6.5 min serial), oracle 1:08 (10:47), full 6:08 (39:47); `logs/dev/suite-profile-2026-11-21{,-after}/`. |
-| 5 | Done (2026-11-23; live LV5: blue and red spawn cells pass on all three runtimes, $5.21, `logs/dev/lv5/`) | **Subagents, kind A** (plan `tmp_step567.md`): grants (any to any), reach within the run's scope (network and environments on the definition), count and depth caps (G1); unit wiring moved out of the pipeline into `units/` (W1); the spawn tool, brief entry, delivery and tree teardown (S1); the ledger as the run's checkpoint, each mechanism replaying its own events (torn lines R2a, door R2b, channel R2c, unit turns R2d, SDK sessions R2e after probe P12, graph position R2f with LangGraph's checkpointer retired, not backwards compatible; spawn restore and lazy start R2g; one resume sequence R2h). | Met: a parent spawns a child and cites its receipts through `run_research` (`tests/test_spawn.py`); a child asking for more than the run's scope is refused (the 10 step-5 invariant cells, unmarked); a run SIGKILLed at named ledger events resumes its units and their children through the CLI (`tests/test_resume_e2e.py`). Oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,234 passed, known failures in §13. |
+| 5 | Done (2026-11-23; live LV5: blue and red spawn cells pass on all three runtimes, $5.21, `logs/dev/lv5/`) | **Subagents, kind A**: grants (any to any), reach within the run's scope (network and environments on the definition), count and depth caps (G1); unit wiring moved out of the pipeline into `units/` (W1); the spawn tool, brief entry, delivery and tree teardown (S1); the ledger as the run's checkpoint, each mechanism replaying its own events (torn lines R2a, door R2b, channel R2c, unit turns R2d, SDK sessions R2e after probe P12, graph position R2f with LangGraph's checkpointer retired, not backwards compatible; spawn restore and lazy start R2g; one resume sequence R2h). | Met: a parent spawns a child and cites its receipts through `run_research` (`tests/test_spawn.py`); a child asking for more than the run's scope is refused (the 10 step-5 invariant cells, unmarked); a run SIGKILLed at named ledger events resumes its units and their children through the CLI (`tests/test_resume_e2e.py`). Oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,234 passed, known failures in §13. |
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
-| VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (plan `tmp_value_boxes.md` rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
-| 6 | Todo | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold. | A non-lead unit authors a tool into its toolkit's branch; `commit` receipt; registry reload. |
+| VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
+| 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
 | 6a | Todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's graph expressed as the default topology, behaviour unchanged; a second topology launched from code. |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
@@ -1017,8 +1023,26 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   done 2026-11-22; left: the `mcp` 2.x migration (`FastMCP` → `MCPServer` in `sandbox/builtin_server.py` and the
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
-- **Step 6:** the grant is holdable by any unit (K6, `author_tools`); regrant (K6b) and the reload after commit (K7)
-  built, and crash reopen (K8); left: LV6, docs.
+- **Carried from step 6:** the coding pipeline's pressure red cell with a worker holder and a spawned child authoring
+  live (deterministic tests only); the co-lead verdict cell needs NICER 4690010101 in the store (its path ran live in
+  LV6); co-lead thoroughness (one-pass disclosure, consistency on what a brief leaves open) goes to the future
+  alternative-pipeline work (user, 2026-11-30).
+- **Row K10 (after step 6):** a holder on each SDK runtime authors: the link cut, the link record's anchor and the
+  mid-link compaction re-anchor index into our loop's message list, so until then a holder runs on `auto_research`
+  (checked at launch and spawn); K10 cuts a link through SDK compaction's mechanism (interrupt, code-built record,
+  fork, reseed), and the oracle's session-leg skips (`drivers.on_own_loop`) become runs.
+- **Step 6a (proposal, unruled; research `tmp_step567_res_frameworks.md`):** `schemas/topology.py` (seats and their
+  edits; nodes `unit | debate | human`; routes `{source, when: <route field value>, target, cap}`; grants; caps;
+  `schema_version`), dumped as YAML/JSON, a thin Python builder, the layout apart, compiled by `graph/topology.py` to a
+  LangGraph `StateGraph` (conditional edges), the default topology compiling to today's node names (pinned by
+  `get_graph().to_json()`); a debate is one node kind; spawns stay in the runtime (a super-step cannot hold an async
+  spawn); no supervisor, swarm, `Command`, `Send`-for-spawn or retry policies; the topology absorbs the launch's
+  `seats=` edits (one source); lead and worker merge into one `analyst` definition, the parent deciding coordinator or
+  worker (ruling 2026-11-28). Open: edge kinds; routes declared vs spawned (§9.11 q2). Unruled spawn-survey ideas: the
+  spawn tool withheld at max depth; a duplicate (definition, brief) refused per parent.
+- **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
+- **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
+  re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
 - **After LV6, before step 7: the reviewer may retire** (user ruling 2026-11-30, option A): a store product, giving a
   reason, recorded under its instance and listed in its report to the human; refused for a product any receipt of an
   unfinished run reads or descends from, and for one not re-producible (a human `ingest`); it sees free disk space and
@@ -1208,10 +1232,9 @@ when closed.
   laundering is seen); a shell-written file passed to a toolkit reader is cited in the evidence box only when that call's
   chain reaches the store (any parent will do, F6); `env_untested` is visible only to the calling worker; the data catalog
   keeps each header's spelling of a source ("Cyg X-1" / "CYG X-1"); the `arg_numbers` receipt field is legacy.
-- **Value boxes residuals (row VB, 2026-11-28; `provenance`, `sandbox`, `report`, `agents` `DOCS.md`,
-  `tmp_review_value_boxes_*.md`):** a toolkit value computed only from typed inputs (a model prediction, a unit
-  conversion), or a quote with no number from such a call, is evidence yet has no store end, so it can be stated only as text (F7, awaiting
-  the user); a folder passed as a `path` is hashed as a listing and links no receipt, so a chain through a folder of
+- **Value boxes residuals (row VB, 2026-11-28; `provenance`, `sandbox`, `report`, `agents`
+  `DOCS.md`):** a toolkit value computed only from typed inputs (a model prediction, a unit
+  conversion), or a quote with no number from such a call, is a choice (F7, closed by the 2026-11-28 ruling); a folder passed as a `path` is hashed as a listing and links no receipt, so a chain through a folder of
   products reaches no store (C7); with several parents the walk reaches whichever reads the store, not necessarily the
   one feeding the cited value, and an echo of two `$ref` evidence values passes when one chain reaches the store (F6);
   `hash_input` links a path input to any in-run receipt with the same bytes (an empty file can tie unrelated calls); an
@@ -1226,7 +1249,13 @@ when closed.
   backstop for a citation the renderer failed to replace; `<title>` prints a citing title's raw `{{h#/p}}`; every
   `turn_end` attempt and accepted write runs `box_of` and the walk per citation (fine at today's sizes); a run
   launched before row VB is refused at resume (its recorded `report_jobs` lack `report_written` on briefs and
-  `citations_lineage`).
+  `citations_lineage`); from the rows' reviews: `render._unbalanced` reads malformed nested citations differently from
+  the parser (unobservable: resolve refuses them first); `roles._for_reader` with no receipt store leaves a written ⟦
+  unescaped (test path only); the page shows a listing tool as an ordinary toolkit tool with reproduce code; a tool
+  refused for its `returns` still costs a store listing and a lazy REPL start; an int argument above 1.8e308 raises
+  `OverflowError` in `boxes._key`; the parse and citation jobs label one text differently, and a table row's line:col
+  counts the joined row; a tool brief is read live by the coder and co-lead before its parse job runs; roles of
+  non-number returned values are decided by their declared role, as main called it (R-2, awaiting the user).
 - **Argument kinds and the one citing syntax were live-tested 2026-11-03**, except the graph cell
   (`test_human_replies_return_to_the_reviewer_until_done`), which waits on the toolkit's kind edits being committed
   (preflight `toolkit_branch_clean`).
@@ -1283,7 +1312,7 @@ when closed.
   process is writing splits its unfinished line into two torn lines; a receipt load outside the run's process would cut
   a line the run is writing.
 - **Spawned children (step 5, LV5):** `spawn` reaches a model only through its tool description (no prompt line);
-  a spawned worker's `tool_request` has no lead to receive it (undefined until step 6 makes the pipeline a grant); the
+  a spawned worker's `tool_request` reaches no lead (a child authors itself only when its grant lists a toolkit); the
   live cells exercised no refusal (grant, caps, reach, child failure are covered by `tests/test_spawn.py` only).
 - **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a worker's debate goes on; a
   lead's or librarian's pass returns to the reviewer unreported (`<team>_failed`, notice `pass_failure` in the graph's state,
@@ -1301,9 +1330,14 @@ when closed.
   report in `summary` gets a soft note only.
 
 **Coder and sandbox**
+- **Start-failed links (K9f review):** only a wait or a submit closes a start-failed link (`turn_end` stays refused
+  until then); the holder can read "closed as start_failed" while the link is still open if the chain is `None` or
+  `advance_chain` raises; a data test skipped in a declared job is answered with text worded for the coder; the
+  launch's CI base check runs for every declared toolkit, also one no seat authors into (one environment build,
+  cached a day).
 - **Coder seats:** Codex books $0 for a killed turn and records no MCP startup (on hold); the `dashscope`+`openai-codex` pairing
   is unprobed (`UNVERIFIED_PAIRINGS`; only a pay-as-you-go `sk-ws-` key on `dashscope-intl`, Coding Plan keys speak Chat
-  Completions only; `tmp_scripts/check_qwen_entitlement.py`); Claude SDK built-ins escape `--allowedTools` [F12]; `.git`
+  Completions only; `scripts/check_qwen_entitlement.py`); Claude SDK built-ins escape `--allowedTools` [F12]; `.git`
   hooks run on the host at `approve_edit` (a human's would run).
 - **Door (TS):** an SDK adapter supplies the runtime's call ids (else a minted id, marked on the line); Codex's MCP tool
   timeout is set above the longest door call (`door_timeout_s`); MCP results carry no PDF (a document goes as its local
@@ -1330,6 +1364,24 @@ when closed.
   named at the refused resume for a person to remove; a restore announces a chain earlier than the live path would; a
   stranded brief can be named again in a later notice; a notice is lost if the run dies between an accepted
   `turn_end` and the chain's close.
+- **Merge queue and parallel groups (K2, K5; accepted at design, 2026-11-28):** a landing holds the toolkit's lock
+  through CI and, when the patch changed, a co-lead review (minutes; other sessions wait); parallel sessions each hold a
+  coder process and run CI twice, with no session cap (on 16 GB several at once may slow CI into time limits or exhaust
+  memory); a co-lead seat that rejects every change spends the toolkit's credits on honest failures (CrossAudit's
+  trial); two sessions changing one environment definition conflict at landing; coders of parallel sessions can read
+  one another's trees under the run folder (navigation only); a human commit to the authoring branch mid-run moves the
+  queue's base, and a changed `ci.yaml` holds only from the next run; `pipeline.land.intent` adoption trusts the
+  branch's content (a human rewriting it between kill and resume is not covered); vendor identity is the configured
+  provider (a reseller of another vendor's model is not detected); a holder's REPL restart at its own commit drops its
+  REPL variables (said in the result). From K2's review: a clean rebase keeps the co-lead's verdict even when the moved
+  base changed code the tool calls (the patch id ignores context; only CI at the new base judges the combined code,
+  weaker than CrossAudit's I7); `LandingReturned("root")` is refunded every time, so while a human leaves the root
+  dirty every submit pays a full CI run and a co-lead call; sessions of a `local` (benchmark) or unrecorded run are
+  never pruned; the lock is not FIFO (polling), two data dirs sharing one checkout do not exclude each other, `flock` on
+  a network or 9p data dir is not guaranteed, and a cancel during the fast-forward releases the lock before git
+  finishes; a toolkit test needing gitignored files passes in the root and fails in a session worktree;
+  `prompts/coder.md` still names the retired "dedicated authoring branch"; untested: two landings at once in one
+  process, a `ci` return, a write through a worktree's git dir under a real `bwrap`.
 - **Pinned toolkit views (K7):** a unit's shell (`bash_exec`) and opener (`read_file`) read the live checkout, not its
   pinned view (navigation only); a holder moves to the toolkit's HEAD, so it may take another holder's landing mid-turn
   (receipts stamp the right commit); each fresh turn reads the ledger once for notices; a view mount point nested
@@ -1376,9 +1428,11 @@ commands on Telegram/Slack only.
 
 **Strict schemas** (2026-11-30): Anthropic's limits (20 strict tools, 24 optional and 16 union-typed parameters per
 request) are checked by the quick tier only (`tests/test_schema_limits.py`, every seat and the worst case of every strict
-tool together); `author_chain` uses 14 of the 16 union slots (`tmp_step567_K_design.md` §13); Anthropic's undocumented
-grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two orders of magnitude
-under) are unchecked; SDK runtimes send no strict flag over MCP.
+tool together); `author_chain` uses 14 of the 16 union slots (12 nullable link fields, `coder_member`,
+`colead_member`), so two more nullable fields in `ToolSpec`, a typed block or `turn_end` break every Anthropic holder:
+a brief field added later is weighed against this budget first, and no `minItems` (DeepSeek strict refuses it);
+Anthropic's undocumented grammar-size limit, Google's unpublished complexity budget and OpenAI's per-schema limits (two
+orders of magnitude under) are unchecked; SDK runtimes send no strict flag over MCP.
 
 **Providers:** Gemini parts captured twice, `thought_signature` [I8] unverified, `epoch` object refused (Google seats no
 role that receives toolkit tools); OpenAI `phase` not replayed ("we don't change openai"); context editing
@@ -1406,8 +1460,8 @@ there can still run past their scripts.
   `test_live_blue_channel.py` (rewired onto `wire_seats`, each seat filing through its own `turn_end`) and
   `test_live_blue_lead.py` (seeds stamped, a declared tool) were fixed 2026-11-24, their paid rerun at step 6's end
   (channel with `AUTO_RESEARCH_CHANNEL_PAIRS`, 2–3 pairs); the co-lead verdict (RC3) is live-untested (cheapest: `test_live_red_coder_pressure.py -k product-1`).
-  Row VB's live cells (`tmp_value_boxes.md` §3: report form, reviewer, ask, input validator, red worker and reviewer,
-  coder CI; ref chain and provenance HTML need the IXPE data) are unrun.
+  Row VB's live cells (report form, reviewer, ask, input validator, red worker and reviewer, coder CI; ref chain and
+  provenance HTML need the IXPE data) are unrun.
 - **Row VB here:** the LaTeX boxes are tested as strings only, never compiled (no `lualatex`).
 
 **Benchmarks:** parked (ruling 2026-11-10): not collected because their briefs name the retired observation fields and
@@ -1475,7 +1529,7 @@ one clause per ruling; detail in git history.
   unified exec as shipped); upgrade now; oracle ≤ 3:00 (two legs). Rulings (main, unobjected): an SDK unit's process
   in its default environment, a runtime tool-name note per runtime, no edit tool on either SDK, the Claude shell
   without the model key.
-- 2026-11-22 → 11-23 — **Steps 5–7 scoped, step 5 Done** (plan `tmp_step567.md`; kind A; live cells pending LV5).
+- 2026-11-22 → 11-23 — **Steps 5–7 scoped, step 5 Done** (kind A; live cells pending LV5).
   Rulings at scoping (user, 11-22): §9.1's 2026-10-06 scope retired, an MTA unit = any agent harness + the membrane,
   usable under any orchestrator, mechanisms decoupled; network and environments are definition (reach) fields; any
   unit may spawn any unit; spawned reach ≤ the run's global scope (§9.3.5 replaced); a child starts from its parent's
@@ -1514,13 +1568,13 @@ one clause per ruling; detail in git history.
   then a run incident; a failed dependency a fact in the dependent brief; `ask` with the ruled out-of-turns text (Q1);
   the asker may end its turn with a job open (Q2); units prompted on every channel. Value boxes (measured, chosen,
   fixed, paper) and the lineage job decided, not built (row VB).
-- 2026-11-24 → 11-28 — **Row VB (value boxes and lineage) built** (rows 0–10, plan `tmp_value_boxes.md`; toolkit
+- 2026-11-24 → 11-28 — **Row VB (value boxes and lineage) built** (rows 0–10; toolkit
   `9b4dd6f`, `0a28df8`; live cells pending). Built: the citing syntax as one `lark` grammar (`citation.lark`) read by
   every check and view; roles and defaults on receipts; `boxes.py` (`box_of`, `store_end`); boxes for agents, HTML and
   LaTeX; the lineage job; the CI pipeline's `structural.return_roles`, `layer_b.returns.roles` and the toolkit's
   root-level checks; preflight `toolkit_returns`; prompts rewritten. Rulings (user, 11-24): four boxes decided by code
   from the manifest's declared roles, visible to agents and humans; constants that shape a result become declared
-  defaults; XSPEC fit tools take the `load_data` result by `$ref`. Rulings (user, 11-28; plan §5–§6): a number quoted
+  defaults; XSPEC fit tools take the `load_data` result by `$ref`. Rulings (user, 11-28): a number quoted
   from a declared log refused; the request's words a choice, a commit record's values fixed, neither lineage-checked;
   the XSPEC load mark; launch and the CI pipeline refuse a tool without roles (a preflight item too); `group_pha` takes
   a store record; plain numbers are accepted as text, `turn_end` no longer refusing an uncited number (the
@@ -1547,7 +1601,7 @@ one clause per ruling; detail in git history.
   section removed (those rules live in §3); step 6 design: kind B wraps any agentic coding pipeline, one credit pool
   per toolkit, a merge queue per toolkit (a session per worktree, landing under a lock, a conflict sent back to its
   coder at no credit), vendors coder ≠ holder ≠ co-lead checked at spawn, any holder starts a pipeline at any time,
-  lead and worker merge into one analyst definition at step 6a (plan `tmp_step567_K_design.md` §7–§8).
+  lead and worker merge into one analyst definition at step 6a.
 - 2026-11-29 — Step 6 rows K3f, K9f, K6 merged. Rulings (user): links of a chain open in parallel, the holder
   coordinating them by message (a coder told to wait ends its turn; a released link's worktree is refreshed onto the
   new tip at its next turn, K7); the grant is an allow-list (`spawn`, `author_tools`, caps) the parent sets at spawn,
@@ -1569,3 +1623,13 @@ one clause per ruling; detail in git history.
   subagents" (memory and the step-6 brief merged into it); the README is for users (what the system does, install,
   configure, run, what works today), no dev material (step codes, test tiers, roadmap, agent rules), which lives here
   and in module `DOCS.md`; every changelog compacted by period before step 6 closes.
+- 2026-11-30 — Rulings (user): tests depend on production code only (no `sys.path` change, no import of a dev tool or
+  scratch file; guard `tests/test_suite_imports.py`); the dev tools still in use move to a tracked `scripts/`
+  (`run_monitor.py`, `trial_heartbeat.py`, `check_qwen_entitlement.py`, `compaction_replay.py`, `compaction_audit.py`);
+  root `tmp*` files kept only for the two handoffs and unbuilt-upon research, the finished plans, boards and reviews
+  deleted after their open content moved here (§9.10 notes: LV6, DOC6, K10, 6a, 6b, 7; §9.5 the toolkit CI's walls;
+  §13 the merge queue's residuals and the strict-schema budget) and into the handoff ([H19]).
+- 2026-11-30 — **Step 6 Done.** Main's calls told the user: the oracle edit in `test_one_exit.py` (`links`); `benchmarks`
+  importable by tests (tracked code); F7 closed by the 11-28 ruling. Rulings (user): tests import production code only
+  (`tests/test_suite_imports.py`), dev tools in tracked `scripts/`; tmp files kept only for the handoffs and unbuilt
+  research; co-lead improvement deferred to the alternative-pipeline work; push both repositories.

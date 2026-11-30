@@ -976,7 +976,7 @@ they land; delete when closed. Distinct from §12 (unbuilt features).
   recorded.
 - **Qwen coder pairing** (`dashscope`+`codex`) unprobed since account activation, flagged in
   `UNVERIFIED_PAIRINGS`. Only a pay-as-you-go `sk-ws-` key on `dashscope-intl` serves; Coding Plan
-  keys speak Chat Completions only. Re-check: `tmp_scripts/check_qwen_entitlement.py`.
+  keys speak Chat Completions only. Re-check: `scripts/check_qwen_entitlement.py`.
 - **Shell commands are best-effort confined** — `PathGuard` sees only paths named in a command, and
   its token extractor false-denies (`1/2`, URLs) [F3]; with `agent_os_jail` off there is no kernel
   layer. Toolkit-tool path arguments are not allow-listed.

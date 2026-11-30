@@ -358,7 +358,7 @@ class DebateToConverge:
         ``workers``. With ``notify`` (once per worker round) the lead is first told which workers
         filed nothing and what ended each (``failures``, :meth:`_notify_lead`). The cycle gets the
         rounds the cap still allows after this one (what ``rework`` is measured against) and the
-        coding pipeline's target, offered on every cycle (any time for a holder, design §2.3); its
+        coding pipeline's target, offered on every cycle (any time for a holder, CLAUDE.md §9.7 Kind B); its
         credits are the toolkit's pool, drawn by the lead's pipeline (row K5). ``pass_`` (inside
         :meth:`run`): the cycle's key and the notice's id."""
         if notify:

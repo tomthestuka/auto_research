@@ -485,7 +485,7 @@ def test_a_tools_echo_of_a_chosen_value_is_accepted_and_read_as_a_choice(tmp_pat
 # -- what a tool returns: its manifest's roles (value boxes, row 3) --------------------------------
 
 
-#: Every shape a ``returns`` mapping may take (tmp_value_boxes.md §2.1), on a tool with an output.
+#: Every shape a ``returns`` mapping may take (CLAUDE.md §9.5 "return roles"), on a tool with an output.
 _ALL_ROLES = {
     "$stdout": "measured", "$products": "log", "/fit_stat": "measured", "/free": "measured",
     "/*/store": "constant", "/*/bucket": {"role": "echo", "of": "label"},

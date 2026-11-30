@@ -502,36 +502,6 @@ def test_a_text_shown_twice_takes_the_showing_before_it_and_tags_have_one_shape(
     assert not context.TAG_PATTERN.fullmatch("[reviewer note @14:05]")
 
 
-def test_the_replay_reads_every_ledger_at_its_point(tmp_path, monkeypatch):
-    """The replay's point wiring (``at_point``): the role's exchange, its earlier chain lines and
-    its ledger bound come from the rows up to the point only."""
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tmp_scripts"))
-    import compaction_replay as cr
-
-    run = tmp_path / "ledgers" / "run1"
-    run.mkdir(parents=True)
-    rows = [
-        {"sequence": 1, "run_id": "r", "event": "channel.message", "actor": "analyst_lead",
-         "data": {"from": "analyst_lead", "to": "human", "text": "early question"}},
-        {"sequence": 2, "run_id": "r", "event": "analyst.lead.chain_state", "actor": "analyst_lead",
-         "data": {"lines": ["brief spec1: committed aaaa"]}},
-        {"sequence": 3, "run_id": "r", "event": "channel.message", "actor": "analyst_lead",
-         "data": {"from": "analyst_lead", "to": "human", "text": "later question"}},
-        {"sequence": 4, "run_id": "r", "event": "analyst.lead.chain_state", "actor": "analyst_lead",
-         "data": {"lines": ["brief spec2: committed bbbb"]}},
-    ]
-    (run / "monitor.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    monkeypatch.setattr(cr, "LEDGERS", tmp_path / "ledgers")
-    lead = AnalystLeadAgent(model=None, prompt="lead", monitor=None)
-    point = cr.Point("run1", "analyst_lead", "in turn", "test", "t", 0, until=2)
-    cr.at_point(point, lead)
-    assert lead._ledger_until == 2
-    assert lead._human_exchange == [("to", "early question")]
-    assert lead._earlier_chain == ["brief spec1: committed aaaa"]
-
-
 # ── prerequisite 2: the report copies the seat reads with read_file ─────────────────────────
 
 

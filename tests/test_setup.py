@@ -9,7 +9,6 @@ from __future__ import annotations
 import pytest
 
 import subprocess
-import sys
 
 from auto_research.setup import (
     Answers,
@@ -25,6 +24,7 @@ from auto_research.setup import (
     scaffold_toolkit_package,
     stage_raw_code,
 )
+from tests.fresh_interpreter import run_blocks
 
 
 def test_derive_fs_allow_from_paths():
@@ -137,17 +137,10 @@ def test_scaffold_toolkit_package_mirrors_layout_and_imports(tmp_path):
     assert (pkg / "skills" / "__init__.py").exists()  # pure-data TOOL_MANIFEST
     assert (pkg / "skills" / "session.py").exists()
     assert (pkg / "tests" / "test_demo.py").exists()
-    # The pure-data ai-half imports in a bare env (no science stack) and exposes a dict manifest.
-    sys.path.insert(0, str(tmp_path))
-    try:
-        import importlib
-
-        mod = importlib.import_module("demo_utils")
-        assert isinstance(mod.TOOL_MANIFEST, dict) and mod.TOOL_MANIFEST == {}
-    finally:
-        sys.path.remove(str(tmp_path))
-        for m in [k for k in list(sys.modules) if k.startswith("demo_utils")]:
-            del sys.modules[m]
+    # The pure-data ai-half imports in a bare env (no science stack) and exposes a dict manifest
+    # (a fresh interpreter beside the scaffold, as the toolkit's own users import it).
+    assert run_blocks(["import demo_utils\nout = [type(demo_utils.TOOL_MANIFEST).__name__, "
+                       "demo_utils.TOOL_MANIFEST]"], cwd=tmp_path) == [["dict", {}]]
 
 
 def test_init_toolkit_git_creates_ai_branch(tmp_path):

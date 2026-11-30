@@ -1,6 +1,6 @@
 """Figure: reviewer-model sensitivity (papers/FANGZ Sect. 5.2, Fig. 4).
 
-Lives beside the benchmark it reads rather than in `tmp_scripts/`: a retrieval or
+Lives beside the benchmark it reads rather than among untracked scratch scripts: a retrieval or
 plotting script for a benchmark is part of that instrument, and a paper figure must not
 depend on scratch code (user, 2026-08-27).
 
@@ -47,8 +47,8 @@ def _roster() -> dict:
     """
     import yaml
 
-    # The harness's own constant, not a path rebuilt here: this module used to live in
-    # `tmp_scripts/` and carried its own `parents[1] / "benchmarks" / "gate_bench" / ...`, which
+    # The harness's own constant, not a path rebuilt here: this module used to live in an
+    # untracked scratch folder and carried its own `parents[1] / "benchmarks" / "gate_bench" / ...`, which
     # became `benchmarks/benchmarks/gate_bench/` the moment the file moved into the package. One
     # definition, in the module that owns the file.
     data = yaml.safe_load(REVIEWERS_CONFIG.read_text(encoding="utf-8"))

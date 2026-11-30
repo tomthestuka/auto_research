@@ -1,4 +1,4 @@
-"""The toolkit's own CI jobs (Phase 3 step 6 row K3, design §2.4).
+"""The toolkit's own CI jobs (Phase 3 step 6 row K3, CLAUDE.md §9.5).
 
 A toolkit declares extra CI jobs in ``<root>/ci.yaml`` (``jobs: [{name, tests, marks, env}]``, pytest
 only). ``toolkit_contract`` reads it from the checkout's HEAD when the launch binds the contract,

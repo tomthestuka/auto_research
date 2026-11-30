@@ -451,7 +451,7 @@ class _OnToolkit:
 
 
 def test_the_pipeline_is_offered_on_every_cycle_of_its_holder(tmp_path, two_toolkits):
-    """The pipeline is offered on every cycle of its holder (any time, design §2.3, row K5: the
+    """The pipeline is offered on every cycle of its holder (any time, CLAUDE.md §9.7 Kind B, row K5: the
     re-review fix 1 offer gate retired). A committed tool reaches the units that see its toolkit at
     their next fresh turn (row K7, ``tests/test_landing_notice.py``), never through the debate's task."""
     from types import SimpleNamespace

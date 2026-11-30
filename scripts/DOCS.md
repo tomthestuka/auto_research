@@ -1,0 +1,38 @@
+# scripts/ — development tools
+
+## Purpose
+
+Tools a person or a coding agent runs by hand while building and watching `auto_research`. None is part of the
+runtime, none is imported by `src/` or by any test under `tests/` (a quick guard test refuses an import outside
+production code), and none is tested by the suite. Each writes only under `logs/dev/` or the file it is given.
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `run_monitor.py` | Tails a live run's `monitor.jsonl` and prints one line per significant event (level ≤ 4 and `human.query`) plus a heartbeat; stops on `run.finish`/`run.error`. Meant for the harness `Monitor` tool. |
+| `trial_heartbeat.py` | Appends a mechanical heartbeat (phase, counts, cost, cap proximity, errors) for one live run to a notes file, with `ALERT:` lines as the wake signal; no model call. |
+| `check_qwen_entitlement.py` | Asks whether the configured DashScope key can make an inference call yet (CLAUDE.md §13 "Coder seats"); prints the answer, never the key. |
+| `compaction_replay.py` | Replays the compactor (`harness.context.compact`) over recorded run ledgers at chosen points, each ledger read bounded at its point; `--live CAP` makes paid fork calls only on the user's go. Its `LEDGERS` constant names the ledger folder (repoint it when the old ledgers arrive). |
+| `compaction_audit.py` | A block-level account of every replay point through the compactor's accounting seam (`harness.context.Seams`); reads `compaction_replay.py`'s points. |
+
+## How to run
+
+From the repository root, in the `auto_research` conda environment:
+
+```
+python3 scripts/run_monitor.py [logdir] [level_max] [heartbeat_s] [--attach-newest] [--from-end]
+python3 scripts/trial_heartbeat.py <run_dir> <notes_file> [interval_s] [<ledger_dir>]
+python scripts/check_qwen_entitlement.py
+python scripts/compaction_replay.py [--preview DIR | --plan | --live CAP]
+python scripts/compaction_audit.py [--slices]
+```
+
+Each script's docstring holds its full usage and outputs.
+
+## Changelog
+
+- 2026-11-30 — Folder created (user ruling A/B: tests depend on production code only; the dev tools still in use
+  move from the untracked `tmp_scripts/` into this tracked folder). Moved: `run_monitor.py`, `trial_heartbeat.py`,
+  `check_qwen_entitlement.py`, `compaction_replay.py`, `compaction_audit.py`; `snapshot_pytest.sh` (an old host's
+  paths) dropped.

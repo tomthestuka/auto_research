@@ -1022,7 +1022,7 @@ class Run:
     ``holder``: the role whose seat holds the coding pipeline grant (default the lead's, as its
     template grants it; another role's seat is given the grant by a launch edit, and the lead's is
     then withdrawn, row K6). Its member is a ``deepseek`` stand-in, so the three vendor rules pass
-    (coder ``anthropic`` ≠ holder ≠ co-lead ``openai``, design §2.8).
+    (coder ``anthropic`` ≠ holder ≠ co-lead ``openai``, CLAUDE.md §9.7 Kind B).
 
     ``pipeline_colead``: the vendors of the co-lead group's members, in order (default: one
     ``openai`` member). The co-lead's script serves ``openai``; a call to any other member's vendor
@@ -1375,8 +1375,8 @@ class Run:
         roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
         roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
         roles["analyst_colead"] = {"members": [member(vendor) for vendor in self.pipeline_colead]}
-        # Every template granting the pipeline and the holder's role on a vendor of their own (design
-        # §2.8: coder ≠ holder ≠ co-lead), as the launch's preflight checks them.
+        # Every template granting the pipeline and the holder's role on a vendor of their own (CLAUDE.md
+        # §9.7 Kind B: coder ≠ holder ≠ co-lead), as the launch's preflight checks them.
         for role in {"analyst_lead", {"reviewer": "reviewer", "librarian": "librarian_io",
                                       "worker": "analyst_worker", "lead": "analyst_lead"}[self.holder]}:
             roles[role] = {"members": [member(HOLDER_VENDOR)]}

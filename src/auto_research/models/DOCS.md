@@ -629,7 +629,11 @@ turns on one distinction:
   parameters with union types (`anyOf` or a type array) per request, across its strict tools' and JSON
   output schemas. Counting every depth reproduces Anthropic's own count twice (26 for the two-field
   `author_chain`, LV6; 26 again for a mutated chain probed live). Checked by the quick tier only
-  (`tests/test_schema_limits.py`, user ruling 2026-11-30: no launch check).
+  (`tests/test_schema_limits.py`, user ruling 2026-11-30: no launch check). Unverified readings (row SL
+  review): an array whose `items` is a union is not counted; a `$def` used N times counts N times (Anthropic may
+  count it once); unused `$defs` are not counted; the optional-parameter rule is not calibrated live (every strict
+  schema counts 0, all properties required); a strict site the test's `SITES` list names in free text is not
+  verified.
 
 ## Changelog
 Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.

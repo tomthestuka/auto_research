@@ -12,7 +12,7 @@ its own table of the children it started. A unit whose definition holds a grant 
    run (a runtime reusing an id across turns, or none, still starts a new child);
 2. the child's own run task, which owns its life: its seat file (``units.seats.add_seat``: its
    definition's template holding the grant its parent set at the spawn, within its own: the spawn's
-   ``grant`` argument, omitted holding nothing, design §12), hashed on the run's seat record and the
+   ``grant`` argument, omitted holding nothing, CLAUDE.md §9.7 Grants), hashed on the run's seat record and the
    ledger (``unit.seat``); its role class (``agents.roles.UNIT_CLASSES``, the one lookup), parent
    pointer and receipt source (:meth:`Spawner._source`); its wiring (``units.wiring.wire_unit`` over
    processes of its own, started in this task so they close in it); ``unit.spawn`` with parent and
@@ -210,7 +210,7 @@ class SpawnRight:
             for c in mine)
 
 
-#: A child's grant changed by its parent (design §12.5, row K6b): ``{instance, parent, grant, sha256,
+#: A child's grant changed by its parent (CLAUDE.md §9.7 Grants, row K6b): ``{instance, parent, grant, sha256,
 #: withdrawn}``, actor the child; ``regrant.refused`` a refusal, actor the parent.
 REGRANT = "unit.regrant"
 REGRANT_REFUSED = "regrant.refused"
@@ -242,7 +242,7 @@ def withdrawn_names(before: Any, after: Any) -> list[str]:
 
 
 def child_grant(requested: Any) -> Any:
-    """The grant a spawn's ``grant`` argument sets on the child (design §12.2): a ``schemas.unit.Grant``
+    """The grant a spawn's ``grant`` argument sets on the child (CLAUDE.md §9.7 Grants): a ``schemas.unit.Grant``
     from its object; omitted (``None``), the empty grant (it spawns none and authors none). Raises
     :class:`SpawnRefused` (rule ``grant``) naming the field for one that does not validate."""
     from pydantic import ValidationError
@@ -262,7 +262,7 @@ def child_grant(requested: Any) -> Any:
 
 
 def grant_problem(definition: Any) -> str | None:
-    """Why ``definition``'s grant cannot work for a unit of it, or ``None`` (design §12.4, row K6): its
+    """Why ``definition``'s grant cannot work for a unit of it, or ``None`` (CLAUDE.md §9.7 Grants, row K6): its
     ``author_tools`` need a report filing briefs and at most one toolkit
     (``units.definitions.pipeline_grant_problem``), a model member on our loop (the pipeline's own
     rule, ``sandbox.coder.harness.pipeline_runtime_problem``) and a (coder, co-lead) pair passing the
@@ -327,7 +327,7 @@ class Spawner:
 
     async def spawn(self, parent: str, name: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
         """Start a child of ``parent`` from definition ``name`` on ``brief`` (module docstring) holding
-        ``grant`` (design §12.2: the allow-list its parent sets, within the parent's own; omitted, it
+        ``grant`` (CLAUDE.md §9.7 Grants: the allow-list its parent sets, within the parent's own; omitted, it
         holds nothing); the answer the parent reads: the child's address once it is wired, or why it
         did not start."""
         from auto_research.units.definitions import DefinitionError, definition_of
@@ -349,7 +349,7 @@ class Spawner:
                 definition = definition_of(name).model_copy(update={"grant": child_grant(grant)})
             except DefinitionError as exc:
                 raise SpawnRefused("grant", str(exc)) from exc
-            # A grant that cannot work is refused here as at launch (design §12.4), before the run's
+            # A grant that cannot work is refused here as at launch (CLAUDE.md §9.7 Grants), before the run's
             # table records anything.
             problem = grant_problem(definition)
             if problem is not None:
@@ -409,7 +409,7 @@ class Spawner:
         self._sources.add(source)
         return source
 
-    # -- a regrant (design §12.5, row K6b) -------------------------------------------------------
+    # -- a regrant (CLAUDE.md §9.7 Grants, row K6b) -------------------------------------------------------
 
     async def regrant(self, parent: str, child: str, grant: Any = None) -> ToolOutcome:
         """Change ``child``'s grant to ``grant`` (the whole allow-list, as at a spawn: omitted fields

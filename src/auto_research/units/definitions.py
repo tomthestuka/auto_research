@@ -263,7 +263,7 @@ def resolve_problems(definition: UnitDefinition, toolkit_names: Callable[[], fro
 
 
 def pipeline_grant_problem(definition: UnitDefinition) -> str | None:
-    """Why ``definition`` cannot hold its ``grant.author_tools``, or ``None`` (row K6, design §12.4): at
+    """Why ``definition`` cannot hold its ``grant.author_tools``, or ``None`` (row K6, CLAUDE.md §9.7 Grants): at
     most one toolkit (one holder drives one target today), and a report kind written on a brief
     workspace (:attr:`ReportKind.brief_workspace`), where the tool briefs ``author_chain`` files are
     judged at ``turn_end``, locked and minted."""

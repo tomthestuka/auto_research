@@ -835,7 +835,7 @@ def test_a_listing_tools_result_is_navigation_refused_by_its_name_when_cited(tmp
 
 def test_a_receipt_minted_before_roles_loads_with_none_declared(tmp_path):
     """A receipts line written before ``returns``/``defaulted`` existed replays: no roles declared,
-    nothing defaulted, still evidence, and a citation of it checks as before (tmp_value_boxes §2.7:
+    nothing defaulted, still evidence, and a citation of it checks as before (receipts minted before 2026-11-28:
     read by value)."""
     from auto_research.provenance.store import is_evidence
 

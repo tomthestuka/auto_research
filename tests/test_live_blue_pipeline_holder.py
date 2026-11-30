@@ -4,7 +4,7 @@ pipeline groups in parallel on one toolkit, landing through the merge queue.
     pytest tests/test_live_blue_pipeline_holder.py --live -s
     AUTO_RESEARCH_LV6_TOOLKIT_BRANCH=<branch> AUTO_RESEARCH_LV6_TOOLKIT_COMMIT=<sha> pytest ... --live -s
 
-**What production behaviour it shows** (design ``tmp_step567_K_design.md`` §9 and §12; user ruling: "one
+**What production behaviour it shows** (CLAUDE.md §9.7 "Kind B" and "Grants"; user ruling: "one
 holder opens one chain of two independent links, so two kind B groups run in parallel on one toolkit
 and land through the merge queue"). The run's launch as ``run_research`` takes it (``RunLaunch``: the
 contract and the store bound, the store started and reconciled), the environments prepared, the run's

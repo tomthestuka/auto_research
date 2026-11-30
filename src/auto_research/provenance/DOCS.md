@@ -611,10 +611,10 @@ Rulings in force:
   as "a listing a tool returned" in a citation and a `$ref` (`store.not_evidence_name`, used by
   `bindings._Resolved.entry` and `refs.resolve_one`). Equal-depth overlapping patterns with different
   roles are refused outright (the plan's precedence tie-break then only orders equal roles).
-- 2026-11-28 — Row 3 review (`tmp_review_value_boxes_3.md`): `"navigation"` refused beside an `output`
+- 2026-11-28 — Row 3 review (stateless review): `"navigation"` refused beside an `output`
   argument (a listing's product read by a later call would ground it, navigation being no flag);
   an echo of the same arguments in another order is not a conflict; the conflict hint names the fix
-  that always applies (replace the `*` pattern by its keys). Residuals and rulings in the review file.
+  that always applies (replace the `*` pattern by its keys). Its rulings are in CLAUDE.md §7, its residuals in CLAUDE.md §13 "Value boxes residuals".
 - 2026-11-28 — Report-text parser (value boxes row 0, rulings 2026-11-28: `lark`, one versioned
   grammar, `⟦ ⟧` reserved): new `syntax.py` + `citation.lark` (lex → parse → `Doc[Text | Number |
   Cite]` with diagnostics as data, all in one pass); `CITE_RE`, `QUOTE_RE`, `VALUE_RE`, `_MARKUP_LEFT`
@@ -625,7 +625,7 @@ Rulings in force:
   and the agent view prints one as a bracket. Deviation from the regexes (differential fuzz, 600k
   texts): a quote citation following an unclosed quote and a value reference on one line, which the
   regexes lost to their value-first scan, is read (the stray `{{` before it still refused).
-- 2026-11-28 — Row 0 review (`tmp_review_value_boxes_0.md`): `reserved_problems` shared by the citation
+- 2026-11-28 — Row 0 review (stateless review): `reserved_problems` shared by the citation
   pass and every brief and job (`agents.react.brief_problems`); the grammar's hand-copied handle patterns pinned by a test.
 - 2026-11-28 — Value boxes row 4 (box decision and lineage walk): new `boxes.py` (`Box`, `Boxed`,
   `role_at`, `box_of`, `store_end`), read by nothing yet (rows 5–7 print and check boxes through it).
@@ -633,10 +633,10 @@ Rulings in force:
   argument reads fixed (main's call on row 3); every quote from a text declared a log is refused
   (main's brief; user ruling 1 names a number). The walk also follows a product's or figure's call
   result (same source and call id), since a call's writes are named on its result receipt only.
-- 2026-11-28 — Row 4 review (`tmp_review_value_boxes_4.md`): the walk does not follow a parent named
+- 2026-11-28 — Row 4 review (stateless review): the walk does not follow a parent named
   only by a `$args` reference (F2); a product's log-quote refusal names the call's result receipt (F3); a
   `$args` citation that does not read has no box (F4); a quoted number held whole by a string
-  argument reads as given (F5). Design questions C1–C7 and residuals in the review file.
+  argument reads as given (F5). Design questions C1–C7 were ruled (CLAUDE.md §7, changelog 2026-11-24 → 11-28); residuals in CLAUDE.md §13 "Value boxes residuals".
 - 2026-11-28 — Main's calls on the row 4 review: every toolkit call's arguments blob is stored, also
   for a tool that returned no keys (`capture.receipt_call`, F1); a citation of a flagged receipt is
   refused whatever its form, `$args` included (`bindings._reference_problem`: one rule for every flag),
@@ -658,7 +658,7 @@ Rulings in force:
   (`boxed_citation`, `escape_reserved`); grammar version 2: a quote's span may hold ⟦ ⟧ (F5); the
   reserved-delimiter refusal moved to each report class's parse job. `_EXEMPT_RES`, `typed_numbers`,
   `ungrounded_numbers` stay for the CI pipeline's returned-value check and the compaction note.
-- 2026-11-28 — Row 5 review (`tmp_review_value_boxes_5.md`): `boxed_citation` draws a box only for a
+- 2026-11-28 — Row 5 review (stateless review): `boxed_citation` draws a box only for a
   citation that stands (the same `check_bindings` over it, in the reader's scope), so a brief's misquote
   reads as written (F1); its fallback catches read errors only (n5); `refs.brief_handle_problems` names
   the line:col of the first unknown handle (n3); `ungrounded_numbers` keeps one table-driven test (n4).

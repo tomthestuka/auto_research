@@ -175,7 +175,7 @@ Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git his
   `sys.modules`, extracts the commit when the checkout is dirty, names git's reason when a commit
   cannot be read, falls back for a Python without extraction filters; only a float value typeset as
   ×10ⁿ; a nested `$ref` argument shows its value; one `_Resolved` per page.
-- 2026-11-03 -> 2026-11-04 — Chosen values and one citing syntax (plan `tmp_plan_handles_only.md` item
+- 2026-11-03 -> 2026-11-04 — Chosen values and one citing syntax (plan item
   6; B2; H2): a `{{h#/$args/<name>}}` reference renders the argument a call was given, its popover
   saying who chose it and why (`refs.argument_source`, following a `$args` chain to its reason);
   `_arguments_html` shows a typed parameter as its value and its reason; `reproduce_code` hands the tool what it
@@ -216,7 +216,7 @@ Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git his
   `html._Prose.segments`/`_render_range` read the parsed tree (`provenance.syntax.parse`), each view
   printing through `syntax.print_text` with its own escape; the citation regexes and the NUL slot
   markers are gone. Output byte-identical on the suites' reports.
-- 2026-11-28 — Value boxes row 7 (`tmp_value_boxes.md` §2.5, rulings §5–§7): every value and quote
+- 2026-11-28 — Value boxes row 7 (rulings 2026-11-28): every value and quote
   printed in its box (`provenance.boxes.box_of`) in both views — HTML `class="num box box-<box>"`
   with `data-box`, `aria-label`, a popover naming the box and why, a legend, colour tokens for
   light and both dark selectors, a border style per box; LaTeX one `xcolor` macro per box and a
@@ -225,7 +225,7 @@ Compacted 2026-10-19 (every entry) and 2026-11-30 (by period); detail in git his
   refuses a box the renderer never draws); a quote of a declared log refused in both views;
   `check_table` asks `is_evidence` and `is_toolkit_receipt` (main's call on row 3's residual 1).
   `agents/reviewer_tools.ReviewerRender.__call__` takes `(report, lookup)` (no scope or numbers).
-  Stateless review (`tmp_review_value_boxes_7.md`): fixed — a table cited by a declared log refused
+  Stateless review: fixed — a table cited by a declared log refused
   (F1), the legend names the prose only (F3), the box meanings cover the request, commit records and
   an unverified paper value (F4), the skipped compile cell holds boxes in the title, a heading, a
   table caption and cell (F5), reference chips and unboxed values drawn neutral so no reference

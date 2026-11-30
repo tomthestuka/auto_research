@@ -195,7 +195,7 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
 
 def pipeline_runtime_problem(definition: Any) -> str | None:
     """Why a unit of ``definition`` cannot hold its coding pipeline grant on its model role's members,
-    or ``None``: the pipeline's own rule (design §2.10, row K6) that its holder runs on our loop
+    or ``None``: the pipeline's own rule (row K6; row K10 lifts it, CLAUDE.md §9.10) that its holder runs on our loop
     (``auto_research``), since the chain cuts each closed link out of the holder's message list, which
     an SDK session does not expose (row K10 lifts it). Checked at launch (:func:`check_unit_runtimes`)
     and at spawn (``units.spawn``)."""

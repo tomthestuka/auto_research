@@ -1,4 +1,4 @@
-"""A parent changes a child's grant (Phase 3 step 6, row K6b; design §12.5; rulings 2026-11-29).
+"""A parent changes a child's grant (Phase 3 step 6, row K6b; CLAUDE.md §9.7 Grants; rulings 2026-11-29).
 
 Quick: the seat file's new version (``units.seats.regrant_seat``: the grant only, the old bytes kept,
 the record's hash moved), the run's table (``units.run.Run.regrant``: a child only, within the
@@ -210,7 +210,7 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
 
 @pytest.mark.slow
 def test_a_widened_grant_is_declared_in_the_childs_next_turn_a_text_resumes(tmp_path, monkeypatch):
-    """Design §12.5: a widened grant applies at the child's next turn start, a kept turn a text resumes
+    """CLAUDE.md §9.7 Grants: a widened grant applies at the child's next turn start, a kept turn a text resumes
     included: its declared set grows by ``spawn`` (and ``regrant``); the turn the child was in before
     declared neither."""
     from tests.invariants.drivers import report_content

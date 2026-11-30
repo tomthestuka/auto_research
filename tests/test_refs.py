@@ -7,7 +7,6 @@ are fakes.
 
 import asyncio
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -23,6 +22,7 @@ from auto_research.sandbox.runner import normalize_tool_raw
 from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
+from tests.fresh_interpreter import run_blocks
 
 EXTRACT = "research_toolkit.tk.extract"
 FIT = "research_toolkit.tk.fit"
@@ -230,7 +230,7 @@ def test_a_text_names_its_handles_bracketed_or_bare_once_each():
     assert handles_named(text) == ["analyst_worker_0:r1", "analyst_worker_0:r2", "lib:p3"]
 
 
-def test_the_reproduce_code_feeds_the_tool_the_values_the_call_received(tmp_path, monkeypatch):
+def test_the_reproduce_code_feeds_the_tool_the_values_the_call_received(tmp_path):
     from auto_research.report.html import reproduce_code
 
     store = ReceiptStore(tmp_path / "receipts")
@@ -242,11 +242,8 @@ def test_the_reproduce_code_feeds_the_tool_the_values_the_call_received(tmp_path
     code, _ = reproduce_code(r2, call, store)
 
     (tmp_path / "mod.py").write_text("def fn(**kwargs):\n    return kwargs\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.delitem(sys.modules, "mod", raising=False)
-    namespace: dict = {}
-    exec(code, namespace)  # noqa: S102 — the generated notebook lines, run as a human would
-    assert namespace["out"] == tools.sandbox.tool_calls[1][2] == {"bins": BINS[0]}
+    (out,) = run_blocks([code], cwd=tmp_path)  # the generated notebook lines, run as a human would
+    assert out == tools.sandbox.tool_calls[1][2] == {"bins": BINS[0]}
 
 
 def test_a_reference_reads_the_returned_value_and_refuses_it_once_tampered(tmp_path):
@@ -265,7 +262,7 @@ def test_a_reference_reads_the_returned_value_and_refuses_it_once_tampered(tmp_p
     assert tools.sandbox.tool_calls[1:] == []
 
 
-def test_a_reference_written_as_a_json_string_resolves_and_reproduces(tmp_path, monkeypatch):
+def test_a_reference_written_as_a_json_string_resolves_and_reproduces(tmp_path):
     """Measured live 2026-10-26: a model filled a number-typed argument with the reference as text."""
     from auto_research.report.html import reproduce_code
 
@@ -280,11 +277,8 @@ def test_a_reference_written_as_a_json_string_resolves_and_reproduces(tmp_path, 
 
     code, _ = reproduce_code(r2, calls_by_receipt(ledger_calls(ledger), [r2])[r2.handle], store)
     (tmp_path / "mod.py").write_text("def fn(**kwargs):\n    return kwargs\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.delitem(sys.modules, "mod", raising=False)
-    namespace: dict = {}
-    exec(code, namespace)  # noqa: S102
-    assert namespace["out"] == tools.sandbox.tool_calls[1][2]
+    (out,) = run_blocks([code], cwd=tmp_path)  # the notebook lines in a fresh interpreter
+    assert out == tools.sandbox.tool_calls[1][2]
 
 
 def test_the_page_check_accepts_reproduce_code_that_resolves_references(tmp_path):

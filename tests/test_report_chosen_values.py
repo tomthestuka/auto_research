@@ -10,7 +10,6 @@ sandbox's tool process are fakes.
 import asyncio
 import json
 import re
-import sys
 from html import escape
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
+from tests.fresh_interpreter import run_blocks
 
 MAKE, FIT = "research_toolkit.tk.make", "research_toolkit.tk.fit"
 ME = "analyst_worker_0"
@@ -113,7 +113,7 @@ def test_a_chosen_value_on_the_page_says_who_chose_it_and_why(tmp_path, run):
     assert f'<code>0.99</code> <span class="muted">chosen: {escape(REASON)}</span>' in page
 
 
-def test_the_reproduce_code_feeds_each_call_what_its_tool_received(tmp_path, run, monkeypatch):
+def test_the_reproduce_code_feeds_each_call_what_its_tool_received(tmp_path, run):
     store, ledger, received = run
     _, render = _render(tmp_path, store, ledger, _report(
         abstract=f"Used {{{{{ME}:r2#/$args/cl}}}} and {{{{{ME}:r3#/$args/cl}}}}."), admitted=(f"{ME}:r2", f"{ME}:r3"))
@@ -122,17 +122,13 @@ def test_the_reproduce_code_feeds_each_call_what_its_tool_received(tmp_path, run
     by_receipt = {c.splitlines()[0]: c for c in scan.codes}  # a call's block appears in each chain holding it
     fits = [by_receipt[f"# Reproduce {ME}:{r}: {FIT}"] for r in ("r2", "r3")]
     (tmp_path / "mod.py").write_text("def fn(**kwargs):\n    return kwargs\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    import tempfile
-
     rerun = tmp_path / "rerun"
     rerun.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(rerun))  # the reproduce code's fresh folders land here
-    for code, want in zip(fits, (received[1], received[2])):
-        monkeypatch.delitem(sys.modules, "mod", raising=False)
-        namespace: dict = {}
-        exec(code, namespace)  # noqa: S102 — the generated notebook lines, run as a human would
-        out = dict(namespace["out"])
+    # The generated notebook lines, run as a human would: a fresh interpreter beside `mod.py`, its
+    # temporary folders (the reproduce code's fresh output folders) under `rerun`.
+    outs = run_blocks(fits, cwd=tmp_path, env={"TMPDIR": str(rerun)})
+    for out, code, want in zip(outs, fits, (received[1], received[2])):
+        out = dict(out)
         # The output folder is a fresh one, so the rerun leaves the run's products as they are (B2).
         rerun_folder = Path(out.pop("o"))
         assert rerun_folder.is_dir() and rerun_folder.parent == rerun
@@ -143,7 +139,7 @@ def test_the_reproduce_code_feeds_each_call_what_its_tool_received(tmp_path, run
         assert "reason" not in args_line and "$args" not in args_line  # a parameter arrives as its value
 
 
-def test_a_choice_whose_record_changed_fails_the_notebook_loudly(tmp_path, run, monkeypatch):
+def test_a_choice_whose_record_changed_fails_the_notebook_loudly(tmp_path, run):
     from auto_research.provenance.calls import calls_by_receipt, ledger_calls
     from auto_research.report.html import reproduce_code
 
@@ -154,10 +150,8 @@ def test_a_choice_whose_record_changed_fails_the_notebook_loudly(tmp_path, run, 
     blob.write_text(blob.read_text().replace("0.99", "0.5"))  # r2's recorded arguments tampered
     code, _ = reproduce_code(r3, calls_by_receipt(ledger_calls(ledger), [r3])[r3.handle], store)
     (tmp_path / "mod.py").write_text("def fn(**kwargs):\n    return kwargs\n")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.delitem(sys.modules, "mod", raising=False)
     with pytest.raises(RuntimeError, match=re.escape("recorded arguments could not be read")):
-        exec(code, {})  # noqa: S102
+        run_blocks([code], cwd=tmp_path)  # the notebook lines in a fresh interpreter
 
 
 def test_a_chosen_value_is_typeset_in_the_choice_box_then_its_call(tmp_path, run):

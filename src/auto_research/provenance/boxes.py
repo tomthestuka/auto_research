@@ -1,6 +1,6 @@
 """Value boxes: what a cited value is, decided by code from the receipt it points at.
 
-Every value a report cites is shown in one of four boxes (value boxes plan §2.3; rulings
+Every value a report cites is shown in one of four boxes (CLAUDE.md §7 "Value boxes"; rulings
 2026-11-24 and 2026-11-28), never chosen by the writer:
 
 * **evidence**: a value a tool computed from data (the manifest declares the returned key
@@ -298,7 +298,7 @@ _MAX_DEPTH = 16
 
 
 def box_of(lookup: Any, citation: Citation) -> Boxed:
-    """The box of one citation, decided from the receipt it names (plan §2.3, main's calls on the
+    """The box of one citation, decided from the receipt it names (CLAUDE.md §7 "Value boxes", main's calls on the
     row 4 review; ``lookup``: the run's store, or a lookup over it):
 
     * a receipt carrying a flag: no box, whatever the form (a flagged receipt describes, never

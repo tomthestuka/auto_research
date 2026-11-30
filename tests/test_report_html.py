@@ -27,6 +27,7 @@ from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 from tests.fixtures.store_records import RECORD, RECORD_SCHEMA, StoreRecordsStandIn, store_read
 from tests.fixtures.toolkit import RECORDED_COMMIT
 from tests.fixtures.reach import close_openers, opener_for
+from tests.fresh_interpreter import run_blocks
 
 LOAD, FIT = "research_toolkit.tk.load", "research_toolkit.tk.fit"
 
@@ -422,9 +423,8 @@ def test_reproduce_blocks_run_their_own_commit_in_one_interpreter_and_ignore_unc
     tmp_path, monkeypatch
 ):
     """Review 2026-10-27: a second block reused the first block's cached module, and a dirty
-    checkout at the stamped commit ran the uncommitted code."""
-    import sys
-
+    checkout at the stamped commit ran the uncommitted code. Both blocks run in one fresh
+    interpreter, as a person runs the page's notebook cells."""
     from auto_research.provenance.calls import LedgerCall
     from auto_research.report.html import reproduce_code
 
@@ -446,19 +446,14 @@ def test_reproduce_blocks_run_their_own_commit_in_one_interpreter_and_ignore_unc
     call = LedgerCall(actor="analyst_worker_0", tool="t", tool_call_id="t", call_id="c",
                       model_args={}, context={"module": "eta_utils.impl", "fn": "tag"},
                       ran_args={"x": "a"}, args_sha256="0")
-    outs = []
-    try:
-        for commit in commits:
-            receipt = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.eta_utils.tag",
-                                 data="x", toolkit_root=str(root), toolkit_commit=commit)
-            scope: dict = {}
-            exec(reproduce_code(receipt, call, store)[0], scope)  # noqa: S102 — our own generated lines
-            outs.append(scope["out"])
-    finally:
-        for name in [m for m in sys.modules if m.startswith("eta_utils")]:
-            del sys.modules[name]
-        sys.path[:] = [p for p in sys.path if "toolkit" not in p]
-    assert outs == ["v1:a", "v2:a"]
+    blocks = []
+    for commit in commits:
+        receipt = store.mint(source="analyst_worker_0", kind="result", produced_by="research_toolkit.eta_utils.tag",
+                             data="x", toolkit_root=str(root), toolkit_commit=commit)
+        blocks.append(reproduce_code(receipt, call, store)[0])
+    rerun = tmp_path / "rerun"
+    rerun.mkdir()
+    assert run_blocks(blocks, cwd=rerun) == ["v1:a", "v2:a"]
 
 
 def test_a_text_value_is_shown_as_written_and_rounding_keeps_three_digits(tmp_path, run):

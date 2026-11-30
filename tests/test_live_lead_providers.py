@@ -21,7 +21,7 @@ measured 2026-08-24 as the exact position **Qwen refuses** (0/5 draws) while Dee
 case, each needing opposite treatment. That measurement was taken on **output** schemas, and a
 tool's `input_schema` travels a different path through each adapter, so it did not settle this.
 
-It was settled by probing before the forms were written (`tmp_scripts/probe_nested_form.py`, for
+It was settled by probing before the forms were written (a one-off probe of every vendor, for
 cents, the way `tool_choice="none"` was established before that change was made): all five vendors
 accept the nested object array and fill it. This is that probe promoted into the suite, so the
 measurement is re-runnable rather than a note in a changelog — and upgraded, because it sends the

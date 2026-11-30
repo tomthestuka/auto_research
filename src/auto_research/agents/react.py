@@ -411,7 +411,7 @@ SPAWN_TOOL = "spawn"
 
 
 def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict[str, Any]:
-    """The fields of a grant a unit gives a child (``schemas.unit.Grant``, design §12), each chosen from
+    """The fields of a grant a unit gives a child (``schemas.unit.Grant``, CLAUDE.md §9.7 Grants), each chosen from
     the unit's own: the definitions it may spawn, the toolkits it may author into, lower caps."""
     grant: dict[str, Any] = {
         "spawn": {
@@ -440,7 +440,7 @@ def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ())
 def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
     """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant's
     ``spawn``) on a brief, holding the grant the unit sets for it within its own (``children`` and
-    ``author_tools``, design §12); it returns at once with the child's address, and its report arrives
+    ``author_tools``, CLAUDE.md §9.7 Grants); it returns at once with the child's address, and its report arrives
     in the inbox."""
     names = list(children)
     grant = _grant_properties(children, author_tools)
@@ -486,7 +486,7 @@ REGRANT_TOOL = "regrant"
 
 
 def regrant_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
-    """Definition of ``regrant`` — change one of the unit's children's grant (design §12.5), within the
+    """Definition of ``regrant`` — change one of the unit's children's grant (CLAUDE.md §9.7 Grants), within the
     unit's own grant (``children``, ``author_tools``)."""
     return {
         "name": REGRANT_TOOL,
@@ -3558,13 +3558,13 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
     refused = choose(arguments.get("coder_member") or None, arguments.get("colead_member") or None) \
         if choose is not None else None
     if refused is not None:
-        # The pipeline's layout is checked when the chain opens (design §2.8, row K6): nothing is filed.
+        # The pipeline's layout is checked when the chain opens (CLAUDE.md §9.7 Kind B, row K6): nothing is filed.
         return ToolOutcome(text=f"author_chain was not run, and nothing was filed: {refused}. File the "
                                 "chain again naming a pair that passes, or leave both members null.",
                            is_error=True)
     pool = getattr(chain, "pool", None)
     if pool is not None and pool.left() <= 0:
-        # No link could open (design §2.3): nothing is filed, so the turn's decision stays as it was.
+        # No link could open (CLAUDE.md §9.7 Kind B): nothing is filed, so the turn's decision stays as it was.
         return ToolOutcome(
             text=(
                 f"The author credits for {pool.toolkit} are spent for this run, so no coding session "

@@ -53,7 +53,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   mapping joins the end's record. Ending runs each hook's `requeue` and `on_end` in its own try, so
   one failing skips no later hook (the parent's notice runs last); the first exception is raised
   after all of them, a `ModelCallFailed` or `ReactBudgetExhausted` as itself (as a tool's passes),
-  any other as an end fault. The shapes mirror the external SDKs' seams (plan §2), so the
+  any other as an end fault. The shapes mirror the external SDKs' seams (the step-1 harness plan), so the
   guard can port to them.
 - **Harness-native rules.** Inside the innermost `proceed`, in order: a name the snapshot does not
   declare is answered `"<name>: no such tool found. …"`; garbled arguments are answered; an
@@ -179,7 +179,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   model calls; `driven.DrivenTurn` runs one on another runtime. `TurnRun._decided(reason)` is told
   when an end is decided (a failure, a spent window) before anything is recorded: a no-op for the
   loop, the guard's `close` for a driven turn.
-- **The driven turn (`runtime.py`, `driven.py`, DR1; design `tmp_step23.md` row DR; review fixes
+- **The driven turn (`runtime.py`, `driven.py`, DR1; review fixes
   F1-F6).** An agent SDK runs its own loop and model calls; the unit's tools are served by the door
   (`guard.server`), which this package never imports. The runtime contract (`Runtime`: `send`,
   `steer`, `interrupt`, a cancel-safe `next_event`, the flags `stop_hook` and `keeps_unsampled`,

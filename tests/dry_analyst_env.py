@@ -39,8 +39,9 @@ print(f"\n--- import phase: {len(manifest) - fails}/{len(manifest)} ok ---\n")
 
 # Phase 2 — exercise the heavy ixpeobssim + xspec path: real IXPE load + status.
 try:
-    import xspec_help
+    from xspec_utils.skills import session
 
+    xspec_help = session.xspec_help  # the lib module the session tools use (xspec_utils puts lib/ on the path)
     print("Calling load_data(IXPE 02008401, HSS)...")
     indices = xspec_help.load_data(
         epoch={"IXPE": ["02008401"], "STATE": "HSS"},
@@ -49,8 +50,6 @@ try:
         chatter=False,
     )
     print("load_data OK; indices keys:", list(indices.keys()))
-    from xspec_utils.skills import session
-
     print("xspec_status:", session.xspec_status().get("stdout"))
 except Exception:
     print("LOAD/STATUS FAIL")

@@ -338,8 +338,6 @@ accept images, since figures are sent to them.
 - Team layouts other than the reviewer / librarian / analysts graph (you can edit each agent's
   configuration at launch, not the routing).
 - The reviewer freeing store space by retiring products (only you can, with `store retire`).
-- Granting coding work to an agent other than the analyst lead has not yet been through a live
-  end-to-end run.
 - A remote S3 store (the configuration is accepted; issuing per-agent keys on it is not built).
 - macOS, containers or remote execution backends (only local `bwrap`).
 - Vector retrieval over the literature, network egress control for jailed processes, figures

@@ -3,7 +3,7 @@
 The exit rules read this record, never a loop object: which terminal call the guard accepted, and
 how many guarded calls are running. The guard writes it where ``turn_end`` is accepted
 (``guard.report.execute_turn_end``; ``guard.channel.ChannelGuard`` for a resumed turn), so the same
-rules hold behind the tool server's door with no harness loop (rows TS, DR of ``tmp_step23.md``).
+rules hold behind the tool server's door with no harness loop (rows TS, DR).
 
 - ``accept`` runs the turn's lock and records the accepted call: the lock and the acceptance are one
   step, so a report is locked exactly when its turn is accepted;

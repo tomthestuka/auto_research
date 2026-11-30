@@ -64,7 +64,7 @@ def select_decorrelated_member(group: "ModelGroupHandle", author_provider: str) 
 
 
 class PipelinePair(NamedTuple):
-    """A coding pipeline's layout (design §2.8, row K6): the ``coder`` member (its
+    """A coding pipeline's layout (CLAUDE.md §9.7 Kind B, row K6): the ``coder`` member (its
     ``RoleModelConfig``) and the ``analyst_colead`` member (its ``ModelHandle``)."""
 
     coder: Any
@@ -95,7 +95,7 @@ def pipeline_pairs(holder_provider: str) -> list[PipelinePair]:
 
 def select_pipeline_pair(holder_provider: str, *, coder: str | None = None, colead: str | None = None,
                          holder: str = "the holder") -> PipelinePair:
-    """The layout a holder's chain opens with (design §2.8, row K6): the first pair of
+    """The layout a holder's chain opens with (CLAUDE.md §9.7 Kind B, row K6): the first pair of
     :func:`pipeline_pairs` whose coder is the member named ``coder`` and whose co-lead is the member
     named ``colead`` (``None``: any). Raises :class:`PipelineVendorRefused` naming the rule a named
     pair breaks and every pair that passes."""
@@ -133,7 +133,7 @@ def holder_provider(definition: Any, index: int = 0) -> str:
 
 
 def check_author_reviewer_decorrelation() -> None:
-    """Launch-time preflight (design §2.8, row K6): every unit definition holding a coding pipeline
+    """Launch-time preflight (CLAUDE.md §9.7 Kind B, row K6): every unit definition holding a coding pipeline
     grant (``grant.author_tools``; every definition is a template a seat or a spawn runs) has at least
     one (coder, co-lead) pair passing the three vendor rules against its model role's first member,
     so a run cannot start with a grant it can never use; and the coder has a co-lead of another vendor

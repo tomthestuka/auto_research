@@ -10,7 +10,7 @@ leg. A harness that drops a message, renames an event, loses the working files b
 silently ignores a denial is a defect that only a real subprocess can reveal.
 
 **The stimuli are recorded, not invented.** `tests/fixtures/coder_history.json` is frozen out of
-real run ledgers by `tmp_scripts/extract_coder_history.py`: an actual lead instruction, an actual
+real run ledgers by a one-off extraction script: an actual lead instruction, an actual
 gate rejection, an actual co-lead rejection, an actual question a coder asked. A prompt written for
 this test would measure a stimulus tuned to the test.
 

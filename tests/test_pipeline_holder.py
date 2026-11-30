@@ -1,6 +1,6 @@
-"""Any holder (Phase 3 step 6, row K6; design §2.3, §2.8; rulings 2026-11-28/29).
+"""Any holder (Phase 3 step 6, row K6; CLAUDE.md §9.7 Kind B; rulings 2026-11-28/29).
 
-The coding pipeline grant (``grant.author_tools: [<toolkit>]``, design §12) is held by any seat whose
+The coding pipeline grant (``grant.author_tools: [<toolkit>]``, CLAUDE.md §9.7 Grants) is held by any seat whose
 report files briefs, not only the lead's; a spawned child holds the grant its parent sets, within the
 parent's own.
 
@@ -62,7 +62,7 @@ def _models(tmp_path: Path, monkeypatch, *, coder: str = "deepseek", coleads: tu
     drivers._clear_config_caches()
 
 
-# ── quick: the vendor pair (design §2.8) ─────────────────────────────────────────────────────────
+# ── quick: the vendor pair (CLAUDE.md §9.7 Kind B) ─────────────────────────────────────────────────────────
 
 
 def test_the_first_pair_passing_the_three_vendor_rules_is_the_default(tmp_path, monkeypatch):
@@ -142,7 +142,7 @@ def _seats(edits, *, vendors=None, workers: int = 1):
 
 
 def test_the_templates_grant_authoring_to_the_lead_alone():
-    """Design §12.3: the lead's template authors into research_toolkit; every other template none."""
+    """CLAUDE.md §9.7 Grants: the lead's template authors into research_toolkit; every other template none."""
     from auto_research.units.definitions import load_definitions
 
     authors = {name: d.grant.author_tools for name, d in load_definitions().items()}
@@ -208,7 +208,7 @@ def test_a_seat_file_written_before_the_allow_list_is_refused_naming_the_change(
         read_seat(path)
 
 
-# ── quick: the grant a parent sets at a spawn (design §12.2, §12.4) ─────────────────────────────
+# ── quick: the grant a parent sets at a spawn (CLAUDE.md §9.7 Grants) ─────────────────────────────
 
 
 def _spawner(parent_grant):
@@ -270,7 +270,7 @@ def test_a_child_grant_that_cannot_work_is_refused_at_the_spawn(holders, says, t
 
 
 def test_a_unit_whose_grant_spawns_nothing_declares_no_spawn_tool():
-    """An empty ``spawn`` list declares no spawn tool (least privilege, design §12.2)."""
+    """An empty ``spawn`` list declares no spawn tool (least privilege, CLAUDE.md §9.7 Grants)."""
     from auto_research.schemas.unit import Grant
     from auto_research.units.definitions import definition_of
     from auto_research.units.spawn import SpawnRight
@@ -487,7 +487,7 @@ def test_the_reviewer_seat_holding_the_grant_commits_a_small_tool_through_run_re
 
 @pytest.mark.slow
 def test_a_spawned_child_keeps_the_grant_its_parent_sets_and_authors_under_its_own_source(tmp_path, monkeypatch):
-    """Design §12.2: the reviewer, holding the grant, spawns a worker child with ``author_tools`` from
+    """CLAUDE.md §9.7 Grants: the reviewer, holding the grant, spawns a worker child with ``author_tools`` from
     its own; the child's seat file holds that grant, its turn declares the pipeline, and it commits a
     tool under its own receipt source."""
     from auto_research.provenance import ReceiptStore

@@ -58,7 +58,7 @@ LATEX_COMPILER = "lualatex"
 #: Rows typeset from one table receipt; the rest are counted in a note naming the receipt.
 MAX_TABLE_ROWS = 60
 
-#: What each box means, in the words both views print (``provenance.boxes.Box``; plan §2.5).
+#: What each box means, in the words both views print (``provenance.boxes.Box``; CLAUDE.md §7 "Value boxes").
 BOX_MEANING = {
     Box.EVIDENCE: "a value a toolkit tool computed from data",
     Box.CHOICE: "not from data: a value someone chose (what a call was given, the request's words), or one "

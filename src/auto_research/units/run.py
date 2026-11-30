@@ -14,7 +14,7 @@ record, so a caller replaying the run's ``unit.spawn`` lines rebuilds the same t
 The rules of a spawn by ``parent`` of ``definition``:
 
 * **grant**: the parent's grant names ``definition`` in its ``spawn`` list (no general-purpose child),
-  and the child's own grant (the one its parent set, design §12) names only definitions and toolkits
+  and the child's own grant (the one its parent set, CLAUDE.md §9.7 Grants) names only definitions and toolkits
   the parent's names (``spawn``, ``author_tools``);
 * **caps of the child's grant**: each at most what the parent holds (a grant lowers, never raises);
 * **reach**: the child's reach lies within the run's scope, not within its parent's (ruling
@@ -26,7 +26,7 @@ A unit's caps are the run's, lowered by its own grant and every ancestor's (a gr
 what its parent holds, so each instance's record carries the lowest).
 
 The run also keeps **one toolkit queue per toolkit** a coding pipeline targets (Phase 3 step 6, row K5;
-design §2.2, §2.6): :meth:`Run.queue` returns the toolkit's ``units.pipeline.ToolkitQueue`` (its credit
+CLAUDE.md §9.7 Kind B): :meth:`Run.queue` returns the toolkit's ``units.pipeline.ToolkitQueue`` (its credit
 pool of ``tool_author_cap`` for the run, the sessions open on it, its landing lock), one object shared
 by every holder on that toolkit; :meth:`Run.restore` replays each pool from the ledger's link lines.
 Each open kind B group is an instance of the table too (:meth:`Run.open_group`, ``<holder>/<call>``,
@@ -96,7 +96,7 @@ class Run:
     scope: RunScope
     #: Every instance the run has created, by name, in creation order.
     instances: dict[str, Instance] = field(default_factory=dict)
-    #: Each toolkit's author credits for the run (``tool_author_cap``, design §2.6).
+    #: Each toolkit's author credits for the run (``tool_author_cap``, CLAUDE.md §9.7 Kind B).
     author_cap: int = DEFAULT_AUTHOR_CAP
     #: One queue per targeted toolkit, by toolkit name (:meth:`queue`).
     queues: dict[str, Any] = field(default_factory=dict)
@@ -197,7 +197,7 @@ class Run:
 
     def regrant(self, parent: str, instance: str, definition: UnitDefinition) -> Instance:
         """Check ``definition`` (the same definition with another grant) for ``instance``, a child of
-        ``parent`` (design §12.5, row K6b): the new grant lies within the parent's grant and caps, as at
+        ``parent`` (CLAUDE.md §9.7 Grants, row K6b): the new grant lies within the parent's grant and caps, as at
         a spawn. Returns the instance's record under it (its caps again the parent's, lowered by the new
         grant), for the caller to put in :attr:`instances` when the grant applies (the child's next turn
         start); the table is unchanged here. Raises :class:`SpawnRefused` (rule ``grant``) for an
@@ -217,7 +217,7 @@ class Run:
 
     @staticmethod
     def _within(parent: Instance, definition: UnitDefinition) -> None:
-        """The child's allow-list lies within its parent's (design §12.2): what it may spawn and the
+        """The child's allow-list lies within its parent's (CLAUDE.md §9.7 Grants): what it may spawn and the
         toolkits it may author into."""
         from auto_research.schemas.unit import Grant
 

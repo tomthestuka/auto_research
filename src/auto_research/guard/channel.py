@@ -343,7 +343,7 @@ class Channel:
 
     async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
         """Start a child unit of the seat's grant on a brief (step 5), holding the grant the seat sets
-        for it within its own (design §12; omitted: nothing): answered at once with its address, or
+        for it within its own (CLAUDE.md §9.7 Grants; omitted: nothing): answered at once with its address, or
         with the run's refusal as an error."""
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")

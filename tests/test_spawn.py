@@ -265,7 +265,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     assert verdict.assign_to == "human" and cited[0] in " ".join(verdict.key_findings)
     seat = next(r for r in rows if r["event"] == "unit.seat" and r["actor"] == child)
     assert seat["data"]["how"] == "spawned" and seat["data"]["path"].endswith(f"seats/{child}.yaml")
-    # The child holds the grant its parent set: none was given, so it spawns and authors nothing (design §12).
+    # The child holds the grant its parent set: none was given: it spawns and authors nothing (CLAUDE.md §9.7 Grants).
     assert yaml.safe_load(Path(seat["data"]["path"]).read_text())["grant"] == {
         "spawn": [], "author_tools": [], "max_agents": None, "max_depth": None}
     ends = [r for r in rows if r["event"] == "unit.end" and r["actor"] == child]
@@ -486,7 +486,7 @@ def test_stop_tears_the_tree_down_leaf_to_root(tmp_path, monkeypatch):
     async def parent_holds(sent):
         await hold("reviewer")
 
-    # The child may spawn a reviewer in turn: its parent grants it (design §12.2: omitted, nothing).
+    # The child may spawn a reviewer in turn: its parent grants it (CLAUDE.md §9.7 Grants: omitted, nothing).
     reviewer_net.load([("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the study.",
                                   "grant": {"spawn": ["reviewer"]}}),
                        parent_holds])

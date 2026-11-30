@@ -1,4 +1,4 @@
-"""The pinned toolkit view (Phase 3 step 6, row K7; design §2.7, ruling Q1 2026-11-28).
+"""The pinned toolkit view (Phase 3 step 6, row K7; CLAUDE.md §9.7 Kind B, ruling Q1 2026-11-28).
 
 Quick: a view holds a commit's tracked files and is shared; its owners' marks are dropped at a run's
 end and for owners no longer running, and a view nobody holds is deleted; a registry pinned at a

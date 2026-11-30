@@ -136,7 +136,7 @@ def pipeline_target(unit: Any) -> Any:
 
 @dataclass(eq=False)
 class ToolkitQueue:
-    """One toolkit's queue for the run (row K5; design §2.2, §2.6), kept by ``units.run.Run.queue``
+    """One toolkit's queue for the run (row K5; CLAUDE.md §9.7 Kind B), kept by ``units.run.Run.queue``
     and shared by every holder whose grant targets the toolkit: ``cap`` author credits
     (``tool_author_cap``, per toolkit per run, never refilled), ``spent`` of them, the coding sessions
     open on it (by group instance) and its landing lock (:attr:`lock_path`, ``sandbox.merge_queue``'s
@@ -678,7 +678,7 @@ class Chain:
         self.blocked: str | None = None
         #: Every closed link's record of this turn, one per link (B5b), stacked in the cut's answer.
         self.link_records: list[str] = []
-        #: The pipeline's layout the holder's ``author_chain`` chose (design §2.8, row K6): a
+        #: The pipeline's layout the holder's ``author_chain`` chose (CLAUDE.md §9.7 Kind B, row K6): a
         #: ``sandbox.review.PipelinePair`` (coder and co-lead members) passing the three vendor rules
         #: against the holder; ``None`` until a chain is filed (a link then opens on the default pair).
         self.layout: Any = None
@@ -692,8 +692,8 @@ class Chain:
     # ── the pipeline's layout (row K6) ──────────────────────────────────────────────────────────
 
     def choose_layout(self, coder: str | None = None, colead: str | None = None) -> str | None:
-        """Choose the pipeline's coder and co-lead members for the links this chain opens (design
-        §2.8; ruling Q3: the holder names them, default the first pair that passes): the pair is
+        """Choose the pipeline's coder and co-lead members for the links this chain opens (CLAUDE.md
+        §9.7 Kind B; ruling Q3: the holder names them, default the first pair that passes): the pair is
         checked by vendor against the holder's own model member (coder ≠ holder, co-lead ≠ holder,
         coder ≠ co-lead, ``sandbox.review.select_pipeline_pair``). Returns ``None`` once chosen, else
         the refusal naming the pairs that pass (nothing opens). A chain built with an injected author
@@ -977,7 +977,7 @@ class Chain:
         return True
 
     def _layout_names(self) -> dict[str, str | None]:
-        """The coder and co-lead members the chain's links open with (design §2.8; main's ruling B5,
+        """The coder and co-lead members the chain's links open with (CLAUDE.md §9.7 Kind B; main's ruling B5,
         recorded on each ``pipeline.link.open`` so a reopened link can read them): the chosen layout's,
         else the default pair's (``None`` for a chain given an injected author or co-lead)."""
         if self.layout is None:
@@ -2110,7 +2110,7 @@ class Pipeline:
         self.chain = None
 
     def open_turn(self, source: Any, report: Any, messages: list) -> Chain:
-        """Hold the pipeline for a turn of any holder (row K6; design §2.3: every turn of a holder
+        """Hold the pipeline for a turn of any holder (row K6; CLAUDE.md §9.7 Kind B: every turn of a holder
         declares the pipeline's tools for the whole turn) that its role did not open itself (the
         lead's cycle opens its own, with the debate's links): a chain begun on ``messages`` (the
         turn's own list, so a closed link's cut edits the live conversation), its links built from

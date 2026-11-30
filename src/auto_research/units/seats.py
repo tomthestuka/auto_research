@@ -213,7 +213,7 @@ def add_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
 
 
 def regrant_seat(run_id: str, instance: str, definition: UnitDefinition) -> Seat:
-    """Write a new version of seat ``instance``'s file holding ``definition`` (a regrant, design §12.5,
+    """Write a new version of seat ``instance``'s file holding ``definition`` (a regrant, CLAUDE.md §9.7 Grants,
     row K6b: "a seat's file is written once" relaxes for the grant only): refused (:class:`SeatError`)
     for a seat the run's record does not hold, a file that differs from its recorded hash, or a
     definition that differs from the current one in any field but ``grant``. The current file's bytes

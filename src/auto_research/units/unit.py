@@ -490,7 +490,7 @@ class Unit(AgentRole):
 
     @property
     def withdrawn(self) -> dict[str, str]:
-        """The tools the unit's parent withdrew by a regrant (row K6b, design §12.5), each by the parent
+        """The tools the unit's parent withdrew by a regrant (row K6b, CLAUDE.md §9.7 Grants), each by the parent
         that withdrew it: every call of one is refused "withdrawn by <parent>" from the regrant on, while
         work started before it keeps running; a fresh turn after it declares none of them."""
         return self.__dict__.setdefault("_withdrawn", {})
@@ -509,7 +509,7 @@ class Unit(AgentRole):
 
     def _take_regrant(self) -> None:
         """Apply a regrant waiting for this turn's start (``units.spawn.Spawner._apply_grant``): the
-        grant changes at a turn's start, never mid-turn (design §12.5)."""
+        grant changes at a turn's start, never mid-turn (CLAUDE.md §9.7 Grants)."""
         apply = self.__dict__.pop("_apply_regrant", None)
         if apply is not None:
             self.__dict__.pop("_regrant_seat", None)
@@ -927,7 +927,7 @@ class Unit(AgentRole):
     # ── the toolkit a unit sees: its pinned view, and the landings it is told (row K7) ─────────
 
     def toolkits_seen(self) -> list[str]:
-        """The toolkits this unit sees (design §2.7): those its definition runs (``toolkits``), the one
+        """The toolkits this unit sees (CLAUDE.md §9.7 Kind B): those its definition runs (``toolkits``), the one
         its grant authors into (``author_tools``), and every declared one when its reach reads the
         ``toolkits`` place. A unit with no definition to read sees none."""
         definable = "_definition" in self.__dict__ or getattr(type(self), "definition_name", None) is not None
@@ -983,7 +983,7 @@ class Unit(AgentRole):
         return head
 
     def landing_notices(self, *, restarted: str | None = None) -> list[str]:
-        """The ruled notices (design §2.7) of every chain that landed a tool into a toolkit this unit
+        """The ruled notices (CLAUDE.md §9.7 Kind B) of every chain that landed a tool into a toolkit this unit
         sees (:meth:`toolkits_seen`), posted by another holder since this unit's last fresh turn
         started: each chain's ``pipeline.chain.notice`` line past what its latest ``unit.turn.start``
         of a fresh turn (a resumed turn is no fresh turn) says it was told (``notices_through``, the
@@ -1109,7 +1109,7 @@ class Unit(AgentRole):
             # No grant, or a turn whose role holds the chain itself (the lead's cycle, with the
             # debate's links: a residual, folded at step 6a when lead and worker become one analyst).
             return await self._channel_react(tools=tools, resumed=resumed, declared=declared, **kwargs)
-        # Every other turn of a holder, whatever its entry (row K6; design §2.3; main's ruling B1): a
+        # Every other turn of a holder, whatever its entry (row K6; CLAUDE.md §9.7 Kind B; main's ruling B1): a
         # fresh turn, a brief, a job's answer, a kept turn a text resumes, a turn continued after a
         # stop. The pipeline is held for the whole turn, its tools declared, its chain editing the
         # loop's own conversation and naming this turn on its ledger lines.

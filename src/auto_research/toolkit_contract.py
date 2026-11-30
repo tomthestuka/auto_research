@@ -253,7 +253,7 @@ def reset() -> None:
 
 
 # ----------------------------------------------------------------------------
-# The toolkit's own CI jobs (step 6 K3, design §2.4)
+# The toolkit's own CI jobs (step 6 K3, CLAUDE.md §9.5)
 # ----------------------------------------------------------------------------
 
 #: The toolkit's CI declaration, at its root: the jobs the CI pipeline runs after its own required

@@ -105,7 +105,7 @@ class ReachSpec(BaseModel):
 
 
 class Grant(BaseModel):
-    """A unit's allow-list (CLAUDE.md §9.7; user rulings 2026-11-29, design §12): the definitions it
+    """A unit's allow-list (CLAUDE.md §9.7 Grants; user rulings 2026-11-29): the definitions it
     may spawn as child units, the toolkits it may author tools into through the coding pipeline
     (kind B), and run-wide caps lower than the run's for the spawns it and its descendants make. A
     starting unit's comes from its template (edited at launch); a spawned unit's is the one its parent

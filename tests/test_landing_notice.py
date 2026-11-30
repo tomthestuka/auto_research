@@ -1,4 +1,4 @@
-"""After a landing (Phase 3 step 6, row K7; design §2.7; rulings 2026-11-28 Q1 and 5, 2026-11-29).
+"""After a landing (Phase 3 step 6, row K7; CLAUDE.md §9.7 Kind B; rulings 2026-11-28 Q1 and 5, 2026-11-29).
 
 Slow: production's wiring and turns on the fixture toolkit (``tests/invariants/drivers``: the seats
 wired by ``wire_seats``, the provider network, the author process and the co-lead's network
