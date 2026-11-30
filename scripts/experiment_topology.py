@@ -833,9 +833,10 @@ def render_request(body: dict) -> str:
     return "\n".join(lines)
 
 
-def child_prompts() -> int:
-    """Print (JSON) each starting seat's static system prompt as the unit builds it
-    (``Unit.system_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline)."""
+def child_prompts(arm: str) -> int:
+    """Print (JSON) each starting seat's static system prompt for ``arm`` as the unit builds it
+    (``Unit.system_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline), the
+    overseer's seat included when the arm launches it."""
     from auto_research.agents.roles import load_prompt
     from auto_research.graph.runtime import _seat_classes, _templates
     from auto_research.models.registry import resolve
@@ -843,7 +844,7 @@ def child_prompts() -> int:
     from auto_research.units.runtimes import note_tools
 
     out = {}
-    for name, definition in _templates(_seat_classes()).items():
+    for name, definition in _templates(_seat_classes(overseer=ARMS[arm]["overseer"])).items():
         runtime = resolve(definition.model).handles[0].config.runtime
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
                                 pipeline=bool(definition.author_toolkit))
@@ -877,7 +878,7 @@ def dry(exp: Path, arms: list[str]) -> None:
                outcome=_read_json(folder / "outcome.json"), returncode=child.returncode)
         captured = [json.loads(line) for line in requests.read_text().splitlines()] if requests.is_file() else []
         first = next((c for c in captured if c["tools"]), None)
-        prompts = json.loads(subprocess.run([python(), str(Path(__file__).resolve()), "_prompts"],
+        prompts = json.loads(subprocess.run([python(), str(Path(__file__).resolve()), "_prompts", arm],
                                             env=trial_env(setup), capture_output=True, text=True,
                                             check=True).stdout.strip().splitlines()[-1])
         seat_files = {}
@@ -981,7 +982,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("_launch")
     p.add_argument("spec", type=Path)
     sub.add_parser("_reach")
-    sub.add_parser("_prompts")
+    p = sub.add_parser("_prompts")
+    p.add_argument("arm", choices=sorted(ARMS))
     args = parser.parse_args(argv)
     if args.command == "init":
         init(args.base_commit, args.limit, args.plan)
@@ -1002,7 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "_reach":
         return child_reach()
     elif args.command == "_prompts":
-        return child_prompts()
+        return child_prompts(args.arm)
     return 0
 
 
