@@ -853,7 +853,12 @@ state under the data dir).
   (anything that hits every agent: the runtime itself, the host, a shared account's key or credit, a store that does
   not answer a check once its client's retries are spent: transport failure, timeout or 5xx, `StoreUnreachable`, RC0;
   a refusal it answered is not one) stops the run; a shell resume restarts it from the ledger (§above). A `/stop`ped run is resumable, a finished one is not; a coding
-  session in flight at an incident is reset to its base (patch saved, link closed as interrupted) until step 6; every
+  link open at an incident or a stop is restored at the resume (step 6 row K8): reopened from its last submission at
+  that submission's base, with its recorded coder and co-lead, at no credit (a submission in flight is not charged),
+  the newest patch of later work named to coder and holder; a link in the queue lands again on the recorded verdict
+  for the identical change; a commit that landed first is adopted (from `pipeline.land.intent`, else by its trailers),
+  its environments built from its diff, never landed twice; a resume is refused, naming the files, for a dirty toolkit
+  checkout or a git lock file (a person's work is never reset); every
   unit starts its processes lazily at its first turn (built R2g: the shell in a host task of its own and
   the REPL inside the turn, a start failure being the turn's recorded end and permanent for that unit; a shell's
   tools listed by a launch probe of each toolkit's real server, preflight `shell_server`). **Spawn restore (built
@@ -972,7 +977,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
   escalation server, `guard/server.py`'s streamable-HTTP import, `sandbox/mcp_client.py`), not forced (the SDK allows
   `mcp<3`); recheck docling's `huggingface_hub<2` / `typer<0.28` caps.
 - **Step 6:** the grant is holdable by any unit (K6, `author_tools`); regrant (K6b) and the reload after commit (K7)
-  built; left: crash reopen (K8), LV6.
+  built, and crash reopen (K8); left: LV6, docs.
 - **Installer:** `render_orchestration` cannot write `toolkits[0].root`; `discover_toolkit` reads `toolkit_root`; frozen
   until Phase 3 ends.
 
@@ -1267,6 +1272,11 @@ when closed.
   turn's result); a Codex response whose usage report never reached the meter before the kill, its calls all answered,
   is not booked; on another host with an NFS data dir the kept homes' SQLite state (Codex, WAL) would sit on NFS (this
   machine: local ext4); in a grace window a rebuilt SDK batch carries the countdown on the runtime's own results too.
+- **Crash reopen (K8; `units`, `sandbox` `DOCS.md`):** a kill between the live `analyst.tool.authored` line and the
+  commit receipt's mint leaves a committed link without its receipt; a kill inside `merge --ff-only` leaves git's lock,
+  named at the refused resume for a person to remove; a restore announces a chain earlier than the live path would; a
+  stranded brief can be named again in a later notice; a notice is lost if the run dies between an accepted
+  `turn_end` and the chain's close.
 - **Pinned toolkit views (K7):** a unit's shell (`bash_exec`) and opener (`read_file`) read the live checkout, not its
   pinned view (navigation only); a holder moves to the toolkit's HEAD, so it may take another holder's landing mid-turn
   (receipts stamp the right commit); each fresh turn reads the ledger once for notices; a view mount point nested
