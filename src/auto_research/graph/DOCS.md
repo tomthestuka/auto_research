@@ -659,3 +659,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   router, opens it on the ledger and sets `Spawner.overseer` (`RunSeats.overseer`; not in `RunSeats.all`);
   `_seat_classes(overseer=)` and `check_seat_topology(overseer=)` check its seat; `_resumed_pipelines` reads
   a seat holding no grant.
+- 2026-11-30 — `run_research_nohup(overseer=False)` and `_default_launcher(overseer=)`: an overseen detached
+  launch passes `--overseer`; its `--resume` re-launch runs as recorded.

@@ -180,13 +180,13 @@ def _grant_line(grant: Any) -> str:
     return ", ".join(parts)
 
 
-def _shown(text: str) -> str:
-    """A brief or task as the view shows it: ⟦ ⟧ printed as brackets (only the runtime draws a box),
-    cut at :data:`VIEW_TEXT_CHARS`."""
+def _shown(text: str, *, cut: bool = True) -> str:
+    """A brief or task as a review shows it: ⟦ ⟧ printed as brackets (only the runtime draws a box);
+    in the team view (``cut``), cut at :data:`VIEW_TEXT_CHARS`."""
     from auto_research.provenance.bindings import escape_reserved
 
     text = escape_reserved(str(text or "").strip())
-    if len(text) > VIEW_TEXT_CHARS:
+    if cut and len(text) > VIEW_TEXT_CHARS:
         text = text[:VIEW_TEXT_CHARS] + f" … (cut at {VIEW_TEXT_CHARS} characters)"
     return text
 
@@ -267,7 +267,8 @@ def review_task(*, kind: str, caller: str, target: str, brief: str, grant: Any, 
     head.append(f"Definition to start: {target}" if kind == "spawn" else f"Unit asked: {target}")
     if kind == "spawn":
         head.append(f"Grant the new unit would hold: {_grant_line(grant)}")
-    head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief).splitlines()))
+    # The hand-out's own brief whole: the overseer judges what goes out (review E3 A3).
+    head.append("Brief:\n" + "\n".join(f"    {line}" for line in _shown(brief, cut=False).splitlines()))
     return "\n".join(head) + "\n\nThe team as it stands:\n" + view
 
 
@@ -309,6 +310,8 @@ class Overseer:
         self._keys: set[str] = set()
         self._pending: dict[str, Mapping[str, Any]] = {}
         self._resumed: list[asyncio.Task] = []
+        #: Held for the whole of one review (view, request line, turn, review line).
+        self._lock = asyncio.Lock()
 
     # -- a review -----------------------------------------------------------------------------
 
@@ -326,18 +329,23 @@ class Overseer:
         """Review one hand-out of ``kind`` (``spawn`` or ``ask``) by ``caller``'s call ``call`` of
         ``target`` (the definition or the unit asked) on ``brief``: its verdict, or the review's
         failure (never an approval). A run incident stops the run (``RunControl.fail``) and is answered
-        as the review's failure. Waits for the reviews a resume re-issued first."""
+        as the review's failure. Waits for the reviews a resume re-issued first.
+
+        One review at a time, the whole of it (review E3 A1, A4): the team view is built, the request
+        recorded and the turn run under :attr:`_lock`, so a review queued behind another sees what the
+        earlier hand-out created and its cost window holds its own calls alone."""
         for task in list(self._resumed):
             await asyncio.wait({task})
-        key = self._key(kind, caller, call)
-        task = review_task(kind=kind, caller=caller, target=target, brief=brief, grant=grant,
-                           view=team_view(self.spawner, self._rows()))
-        receipt = self.unit.mint_brief(task)
-        line = {"key": key, "kind": kind, "from": caller, "call": call, "target": target,
-                **({"grant": grant.model_dump(mode="json")} if grant is not None else {})}
-        await self._record(REQUEST, f"{caller}'s {kind} of {target} sent to the overseer",
-                           {**line, "task_receipt": receipt})
-        return await self._run(key, task, line)
+        async with self._lock:
+            key = self._key(kind, caller, call)
+            task = review_task(kind=kind, caller=caller, target=target, brief=brief, grant=grant,
+                               view=team_view(self.spawner, self._rows()))
+            receipt = self.unit.mint_brief(task)
+            line = {"key": key, "kind": kind, "from": caller, "call": call, "target": target,
+                    **({"grant": grant.model_dump(mode="json")} if grant is not None else {})}
+            await self._record(REQUEST, f"{caller}'s {kind} of {target} sent to the overseer",
+                               {**line, "task_receipt": receipt})
+            return await self._run(key, task, line)
 
     async def _run(self, key: str, task: str, line: Mapping[str, Any], *, resumed: bool = False) -> Review:
         """The review's turn in a task of its own, in the run's context (cancelled with its caller),
@@ -402,31 +410,45 @@ class Overseer:
         self._pending.clear()
 
     async def _reissue(self, key: str, data: Mapping[str, Any], line: Mapping[str, Any]) -> None:
-        task = _receipt_text(getattr(self.spawner.context, "run_id", None), data.get("task_receipt"))
-        if task is None:
-            await self._record(REVIEW, f"the overseer's review {key} cannot be re-issued",
-                               {**line, "verdict": "failed", "reasons": "", "cost_usd": 0.0, "resumed": True,
-                                "error": f"its task ({data.get('task_receipt')}) cannot be read back"})
-            return
-        await self._run(key, task, line, resumed=True)
+        async with self._lock:
+            if self.unit.turn_of_key(key) is None:
+                # The run stopped before the review's turn began: nothing holds the seat, and nothing
+                # would be handed out, so no turn is paid for (review E3 C1).
+                await self._record(REVIEW, f"the overseer's review {key} never began",
+                                   {**line, "verdict": "failed", "reasons": "", "cost_usd": 0.0, "resumed": True,
+                                    "error": "the run stopped before its review began; nothing was handed out"})
+                return
+            task = _receipt_text(getattr(self.spawner.context, "run_id", None), data.get("task_receipt"))
+            if task is None:
+                await self._record(REVIEW, f"the overseer's review {key} cannot be re-issued",
+                                   {**line, "verdict": "failed", "reasons": "", "cost_usd": 0.0, "resumed": True,
+                                    "error": f"its task ({data.get('task_receipt')}) cannot be read back"})
+                return
+            await self._run(key, task, line, resumed=True)
 
     # -- records ----------------------------------------------------------------------------------
 
     def _rows(self) -> list[dict[str, Any]]:
+        """The run's ledger rows; none for a unit wired without a ledger file (the table alone)."""
+        from auto_research.agents.history import HistoryError
+
         try:
             return self.unit._ledger_rows()
-        except Exception:  # noqa: BLE001 — no ledger (a run without one): the table alone
+        except HistoryError:
             return []
 
     def _cost(self, key: str) -> float:
-        """The review turn's cost: the ``cost.call`` lines of the overseer's model role after the
-        review's request line (reviews run one at a time, so every such line is this review's)."""
+        """The review turn's cost: the ``cost.call`` lines of the overseer's model role from the
+        review's request line to the next request (reviews run one at a time under the lock, so every
+        such line is this review's)."""
         role = getattr(self.unit.definition, "model", OVERSEER)
         total, seen = 0.0, False
         for row in self._rows():
             data = row.get("data") or {}
-            if row.get("event") == REQUEST and data.get("key") == key:
-                seen, total = True, 0.0
+            if row.get("event") == REQUEST:
+                if seen:
+                    break
+                seen = data.get("key") == key
             elif seen and row.get("event") == "cost.call" and data.get("role") == role:
                 total += float(data.get("total_cost_usd") or 0.0)
         return round(total, 6)

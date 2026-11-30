@@ -1102,23 +1102,26 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   its grant, its state (a child's from the registry: working, filed its report, failed; a starting
   unit's from its turns), the brief or task it works on (a child's `spawn.task` brief, a starting unit's
   latest turn's task receipt, read from the ledger, each cut at `VIEW_TEXT_CHARS`), then the open jobs
-  with their briefs; ⟦ ⟧ printed as brackets). Its conversation carries across reviews through the
-  seat's history seed (our compaction bounds it). The turn runs in a task of its own, in the run's
-  context captured at wiring (its cost meter), cancelled with its caller. Reviews run one at a time.
+  with their briefs; ⟦ ⟧ printed as brackets; the hand-out's own brief is shown whole). Its conversation
+  carries across reviews through the seat's history seed (our compaction bounds it). The turn runs in a
+  task of its own, in the run's context captured at wiring (its cost meter), cancelled with its caller.
+  One review at a time, the whole of it (`Overseer._lock`: the view, the request line, the turn and the
+  review line), so a queued hand-out is judged on the team the one before it left (review E3 A4).
 - **Its verdict** is an `OverseerVerdict` (`approved`, `reasons`) filed through its own `turn_end`, report
   class `overseer_verdict` (`orchestration.yaml` `report_jobs`: `overseer_written` (parse: written, no
   ⟦ ⟧), `overseer_rules` (route: approved set, reasons written)), as the co-lead's verdict is.
 - **Failure.** A review that ends without a verdict is that hand-out's honest failure, answered to the
   caller, never an approval; an account-wide failure or `TurnNotResumable` also stops the run
   (`RunControl.fail`, a run incident).
-- **Cost** (`cost_usd` on `overseer.review`): the `cost.call` lines of the overseer's model role after the
-  review's request line (reviews are serial, so each is that review's).
+- **Cost** (`cost_usd` on `overseer.review`): the `cost.call` lines of the overseer's model role from the
+  review's request line to the next request (the lock makes each that review's alone).
 - **Resume** (D5). A stopped keyed turn holds its seat busy until its key is re-issued, so the overseer's
   reviews are restored by the spawn registry (`Spawner.restore` → `Overseer.restore`: the unit's turns,
   every request key taken, a request without its review pending) and re-issued at the start
   (`Spawner.resume_children` → `Overseer.resume`): the task read back from its receipt, the overseer's
-  record answering a turn that ended or its turn going on in its own id; the verdict recorded with
-  `resumed: true`; the hand-out is not performed (the caller's interrupted `spawn`/`ask` was answered from
+  record answering a turn that ended or its turn going on in its own id; a request whose turn never
+  began is closed with no turn (`failed`, "the run stopped before its review began"; review E3 C1); the
+  verdict recorded with `resumed: true`; the hand-out is not performed (the caller's interrupted `spawn`/`ask` was answered from
   the ledger: none was created). A new review waits for those re-issues first. A hand-out whose verdict
   is recorded is never reviewed again.
 - **The prompt names today's four definitions** (`librarian_io`, `analyst_worker`, `analyst_lead`,
@@ -1396,9 +1399,13 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - **The overseer (2026-11-30).** The caps are checked before a review and again at creation, so another
   spawn landing during a review can still refuse an approved one (main's D4: a race, kept); a review
   re-issued at a resume records its verdict but hands nothing out (D5: the caller was told none was
-  created); the team view cuts a long brief at 4000 characters; reviews are serial, so a busy run's
-  hand-outs queue behind one another; an SDK member for the overseer is untested; a stopped review whose
-  re-issue fails to read its task back is recorded `failed` (`resumed`).
+  created); the team view cuts another unit's long brief at 4000 characters; reviews are serial, so a busy
+  run's hand-outs queue behind one another (an SDK-runtime caller's MCP call can outlast Codex's
+  `door_timeout_s`, which counts no review time); an SDK member for the overseer is untested; a stopped
+  review whose re-issue fails to read its task back is recorded `failed` (`resumed`); a caller cancelled
+  mid-review leaves its request open until a resume; the `call` on a review line can differ from the
+  segment the approved child takes when another spawn took it meanwhile; each review reads the ledger
+  twice on the event loop; once its turns pass the compaction floor, each review's seed runs a fork.
 
 ## Open items for later steps
 - Step 6: the pipeline grant becomes holdable by any unit (its target already travels with the
@@ -1732,3 +1739,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   `Spawner.spawn`/`Spawner.ask` after the run's rules (`Run.check_spawn`: the caps before a review, D4),
   restored and re-issued with the registry (`Spawner.restore`, `resume_children`); `RUN_ONLY_DEFINITIONS`
   (no grant names the overseer); `REPORTS["overseer_verdict"]`; `UNIT_PROMPTS` from `UNIT_PROMPT_ROLES`.
+- 2026-11-30 — Overseer review E3 fixes: one review at a time, the whole of it (`Overseer._lock`: view, request
+  line, turn, review line), so a queued hand-out sees what the one before it created and its cost is its
+  own (A1, A4); the hand-out's own brief shown whole (A3); a request whose turn never began is closed at
+  the resume with no turn (C1); `_rows` reads none only for a unit with no ledger file.

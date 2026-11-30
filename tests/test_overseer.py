@@ -110,6 +110,99 @@ def test_the_callers_answer_names_the_reasons_or_the_failure():
         "Call ask again to submit it for review again.")
 
 
+class _Seat:
+    """The overseer's seat as the gate reaches it: each review answered by the test (``answers``), the
+    ledger rows the gate reads (``rows``); everything a review records lands in ``rows`` too."""
+
+    def __init__(self, rows: list) -> None:
+        from auto_research.units.definitions import definition_of
+
+        self.rows, self.tasks, self.answers = rows, [], []
+        self.definition = definition_of("overseer")
+
+    def mint_brief(self, task):
+        return f"input:h{len(self.tasks) + 1}"
+
+    def turn_of_key(self, key):
+        return None
+
+    def _ledger_rows(self):
+        return list(self.rows)
+
+    async def review(self, task, *, key):
+        self.tasks.append(task)
+        return await self.answers.pop(0)(key)
+
+
+def _gate(rows: list):
+    from auto_research.units import Run, RunScope
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.overseer import Overseer
+    from auto_research.units.spawn import Spawner
+
+    class Monitor:
+        async def record(self, team, event, *, level, actor, summary, data):
+            rows.append({"event": event, "actor": actor, "data": data})
+
+    scope = RunScope(read=frozenset({"run", "papers", "toolkits"}), write=frozenset({"own"}), network=True,
+                     environments=frozenset())
+    spawner = Spawner(Run(max_agents=20, max_depth=5, scope=scope),
+                      context=SimpleNamespace(run_id=None, run_control=None, monitor=Monitor()))
+    spawner.run.start(definition_of("reviewer"), instance="reviewer")
+    seat = _Seat(rows)
+    return Overseer(seat, spawner), seat, spawner
+
+
+def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_own_calls():
+    """Review E3 A1, A4: one review at a time, the whole of it: a hand-out queued behind another is
+    judged on the team the first one left, and its cost is its own calls alone."""
+    from auto_research.schemas import OverseerVerdict
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.definitions import definition_of
+
+    rows: list = []
+    gate, seat, spawner = _gate(rows)
+    release = asyncio.Event()
+
+    async def first(key):
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 3.0}})
+        await release.wait()
+        # The first hand-out went: its child is in the table before the second review is built.
+        spawner.run.spawn("reviewer", definition_of("reviewer").model_copy(update={"grant": Grant()}), call="c1")
+        return OverseerVerdict(approved=True, reasons="sound")
+
+    async def second(key):
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 0.5}})
+        rows.append({"event": "cost.call", "data": {"role": "reviewer", "total_cost_usd": 9.0}})
+        return OverseerVerdict(approved=False, reasons="covered by reviewer/c1")
+
+    seat.answers = [first, second]
+
+    async def both():
+        one = asyncio.create_task(gate.review("spawn", "reviewer", "c1", target="reviewer", brief="row 1"))
+        two = asyncio.create_task(gate.review("spawn", "reviewer", "c2", target="reviewer", brief="row 1 again"))
+        await asyncio.sleep(0.05)
+        assert len(seat.tasks) == 1, "the second review waits for the first, view included"
+        release.set()
+        return await one, await two
+
+    one, two = asyncio.run(both())
+    assert one.approved and not two.approved
+    assert "- reviewer/c1 — reviewer; child of reviewer, depth 1" in seat.tasks[1]
+    reviews = [r["data"] for r in rows if r["event"] == "overseer.review"]
+    assert [(d["key"], d["cost_usd"]) for d in reviews] == [
+        ("overseer/spawn/reviewer/c1", 3.0), ("overseer/spawn/reviewer/c2", 0.5)]
+
+
+def test_the_hand_outs_brief_is_shown_whole():
+    """Review E3 A3: the team view cuts a long brief; the hand-out's own brief goes to review whole."""
+    from auto_research.units.overseer import VIEW_TEXT_CHARS, review_task
+
+    brief = "x" * (VIEW_TEXT_CHARS + 50) + " the tail"
+    task = review_task(kind="ask", caller="reviewer", target="reviewer/c1", brief=brief, grant=None, view="")
+    assert "the tail" in task and "cut at" not in task
+
+
 # ── slow: production's run_research ───────────────────────────────────────────────────────────
 
 
@@ -390,4 +483,40 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     assert not [r for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.start"]
     assert [r["data"]["turn"] for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.end"] == [turn]
     assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert "no child was created" in seen[0]
+
+
+@pytest.mark.slow
+def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model_call(tmp_path, monkeypatch):
+    """Review E3 C1: a kill between a review's request line and its turn: the resume records the review
+    as never begun, pays for no turn, and hands nothing out."""
+    from auto_research.models import registry
+    from tests.invariants import drivers
+    from tests.test_spawn import _ledger
+    from tests.test_spawn_resume import _cut_ledger
+
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
+    reviewer_net.load([
+        ("spawn", {"definition": "reviewer", "brief": "brief-alpha: review the band ratio study."}),
+        ("wait_for_reply", {"timeout_s": 120}),
+        *_reviewer_files(),
+    ])
+    child_net.load(_child_files())
+    overseer_net.load(_verdict(APPROVE))
+    _run(_launch(reviewer_net, run_id, tmp_path))
+    first = _cut_ledger(tmp_path, lambda rows: next(i for i, r in enumerate(rows) if r["event"] == "overseer.request"))
+
+    reviewer_net, child_net, overseer_net = (drivers.ScriptedProvider() for _ in range(3))
+    vendors = {"openai": child_net, "google": overseer_net}
+    monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
+    seen: list[str] = []
+    reviewer_net.load(_reviewer_files(seen))
+    result = _run(_launch(reviewer_net, run_id, tmp_path, resume=True))
+
+    assert result.verdict.assign_to == "human"
+    assert not reviewer_net.errors and not overseer_net.sent, "the overseer was never called"
+    later = _ledger(tmp_path)[len(first):]
+    (review,) = [r["data"] for r in later if r["event"] == "overseer.review"]
+    assert review["verdict"] == "failed" and review["resumed"] and "before its review began" in review["error"]
+    assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
     assert "no child was created" in seen[0]
