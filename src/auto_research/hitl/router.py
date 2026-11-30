@@ -458,9 +458,9 @@ class SeatRouter:
                 )
                 outcome = f"{key}'s resumed turn failed ({type(exc).__name__}: {exc})."
                 if exhausted and answering:
-                    from auto_research.units.spawn import OUT_OF_TURNS
+                    from auto_research.units.spawn import out_of_turns
 
-                    outcome = OUT_OF_TURNS.format(unit=key)
+                    outcome = out_of_turns(key, self._seats.get(sender))
                 failure = exc
             else:
                 await self._record(

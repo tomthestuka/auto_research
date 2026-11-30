@@ -303,6 +303,32 @@ def test_a_notice_to_a_parent_off_the_channel_is_recorded_as_untold():
     assert asyncio.run(guard_channel._tell(role, "analyst_lead", "analyst_worker_0", "x"))
 
 
+def test_a_seat_without_a_spawn_right_is_told_of_no_child_unit():
+    """Main's ruling F3: the channel's ``list_peers`` and ``wait_for_reply`` descriptions, and its wait's
+    "nothing outstanding" text, name child units only to a seat holding a spawn right."""
+    from auto_research.harness.tools import ToolSet
+    from auto_research.hitl.router import SeatRouter
+    from auto_research.run_control import RunControl
+
+    control = RunControl()
+    router = SeatRouter(control)
+    router.register("u", SimpleNamespace())
+    right = SimpleNamespace(children=["analyst_worker"], grant=SimpleNamespace(author_tools=()), working=lambda: [])
+    for spawn in (right, None):
+        seat = guard_channel.Seat(agent_key="u", name="u", router=router, run_control=control, spawn=spawn)
+        channel = guard_channel.Channel(seat)
+
+        async def nothing(name, arguments):
+            raise AssertionError(name)
+
+        channel.tool_set(ToolSet.live(lambda: [], nothing), provider=SimpleNamespace(execute=nothing))
+        described = " ".join(d["description"] for d in channel.definitions()
+                             if d["name"] in (react.LIST_PEERS_TOOL, react.WAIT_FOR_REPLY_TOOL))
+        waited = asyncio.run(channel.wait_for_reply({"timeout_s": 1}))
+        assert ("child unit" in described) == (spawn is not None), described
+        assert ("child unit" in waited.text) == (spawn is not None), waited.text
+
+
 # ── the human, and the lead's coder ──────────────────────────────────────────────────────────
 
 

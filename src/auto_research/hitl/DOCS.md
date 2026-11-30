@@ -329,3 +329,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   failure to compute them is said in their place.
 - 2026-11-30 — Run metrics review: `dispatch_command` computes the counters before the monitor is asked,
   and leads the reply with them whatever the monitor answers, its failure included.
+- 2026-11-30 — Main's ruling F1: a resumed answer turn out of turns tells its asker `units.spawn.out_of_turns`
+  (the spawn option only for an asker holding `spawn`).

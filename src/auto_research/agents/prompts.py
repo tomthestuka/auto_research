@@ -102,6 +102,36 @@ def render_note(text: str, tools: Iterable[str]) -> str:
     return "\n\n".join(out).strip()
 
 
+#: The channel tools a unit may hold or not (``units.spawn.channel_tools``; ``ask`` and ``message`` every
+#: unit holds, user ruling 2026-11-30): a prompt describes one only inside a span ``<?<condition> <text>?>``
+#: (:func:`render_channel`).
+CHANNEL_TOOLS: frozenset[str] = frozenset({"spawn"})
+#: A span's condition (``|`` any of, ``&`` all of, ``!`` not held) and its text, after one space.
+_SPAN = re.compile(r"<\?([a-z_!&|]+) (.*?)\?>", re.DOTALL)
+
+
+def render_channel(text: str, held: Iterable[str] | None = None) -> str:
+    """``text`` for a unit holding the channel tools ``held`` (``None``: every one of
+    :data:`CHANNEL_TOOLS`): each span ``<?<condition> <text>?>`` replaced by its text when the condition
+    holds, else by nothing, so a prompt describes only the tools the unit declares. A condition naming
+    another tool, or a span left unclosed, raises ``ValueError``."""
+    holds = CHANNEL_TOOLS if held is None else frozenset(held) & CHANNEL_TOOLS
+
+    def keep(condition: str) -> bool:
+        terms = [term for alternative in condition.split("|") for term in alternative.split("&")]
+        unknown = sorted({term[1:] if term.startswith("!") else term for term in terms} - CHANNEL_TOOLS)
+        if unknown:
+            raise ValueError(f"a prompt span names {', '.join(unknown)}, which is no channel tool "
+                             f"({', '.join(sorted(CHANNEL_TOOLS))})")
+        return any(all((term[1:] not in holds) if term.startswith("!") else (term in holds)
+                       for term in alternative.split("&")) for alternative in condition.split("|"))
+
+    rendered = _SPAN.sub(lambda match: match.group(2) if keep(match.group(1)) else "", text)
+    if "<?" in rendered or "?>" in rendered:
+        raise ValueError("a prompt holds a channel span that does not close (<?<condition> <text>?>)")
+    return rendered
+
+
 def _once(lines: list[str]) -> list[str]:
     """``lines`` with a repeated list item dropped (two of our tools mapped to one of the runtime's)."""
     seen: set[str] = set()
@@ -115,7 +145,7 @@ def _once(lines: list[str]) -> list[str]:
 
 
 def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | None = None,
-                tools: Iterable[str] = (), pipeline: bool = False) -> str:
+                tools: Iterable[str] = (), pipeline: bool = False, channel: Iterable[str] | None = None) -> str:
     """Load one runtime prompt and reject build-time governance references.
 
     A unit role's prompt is ``conventions.md`` followed by the role's own file: what every unit
@@ -124,7 +154,8 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     (``runtime_<package>.md``: the runtime's own tools for the tool names the prompts use), when the
     runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`). A unit
     granted the coding pipeline (``pipeline``, its definition's ``grant.author_tools``) reads
-    ``coding_pipeline.md`` after its role's file.
+    ``coding_pipeline.md`` after its role's file. Every file is rendered for the channel tools the unit
+    holds (``channel``, ``units.spawn.channel_tools``; ``None``: all of them, :func:`render_channel`).
     """
 
     note = [runtime_filename(runtime)] if role in UNIT_ROLES and runtime not in (None, OWN_RUNTIME) else []
@@ -136,7 +167,10 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     parts = []
     for name in names:
         prompt_path = prompts_dir(root) / name
-        content = prompt_path.read_text(encoding="utf-8").strip()
+        try:
+            content = render_channel(prompt_path.read_text(encoding="utf-8"), channel).strip()
+        except ValueError as exc:
+            raise ValueError(f"Runtime prompt {prompt_path}: {exc}") from None
         if name in note:
             content = render_note(content, tools)
         forbidden = [ref for ref in FORBIDDEN_RUNTIME_REFERENCES if ref in content]

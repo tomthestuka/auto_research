@@ -581,13 +581,15 @@ class Unit(AgentRole):
         from auto_research.units.definitions import UNIT_PROMPTS
         from auto_research.units.runtime import runtime_name
         from auto_research.units.runtimes import note_tools
+        from auto_research.units.spawn import channel_tools
 
         # Its member's runtime: a unit on an agent SDK reads that runtime's tool-name note too,
         # rendered for the tools it holds; a unit granted the coding pipeline reads its guidance
-        # after its own file (row K4).
+        # after its own file (row K4); every file describes only the channel tools it holds.
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
-                                 pipeline=bool(self.definition.author_toolkit))
+                                 pipeline=bool(self.definition.author_toolkit),
+                                 channel=channel_tools(self.definition))
 
     @property
     def pipeline(self) -> Any:

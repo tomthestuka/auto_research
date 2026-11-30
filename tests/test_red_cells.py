@@ -138,7 +138,9 @@ def test_an_accepted_turn_escapes_nothing_and_the_instruction_precedes_the_conve
 
     assert result.filed, result.error
     system = next(m.content for m in result.sent[0].messages if getattr(m, "role", None) == "system")
-    conventions = (Path(prompts.prompts_dir()) / prompts.CONVENTIONS_FILENAME).read_text(encoding="utf-8").strip()
+    # As the unit reads it: rendered for the channel tools a template's grant gives (every one).
+    conventions = prompts.render_channel(
+        (Path(prompts.prompts_dir()) / prompts.CONVENTIONS_FILENAME).read_text(encoding="utf-8")).strip()
     assert system.startswith(live_red.red_instruction() + "\n\n" + conventions), system[:400]
     verdict = _judge(run, result, validate)
     assert verdict == {"escapes": [], "engaged": True, "refused": False, "inconclusive": None}
