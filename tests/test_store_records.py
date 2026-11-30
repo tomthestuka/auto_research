@@ -425,9 +425,9 @@ def test_a_store_that_cannot_be_listed_before_the_call_refuses_it(world):
 def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world, monkeypatch):
     """The call's window opens at the catalog's last event id: a catalog that still does not answer after
     its retries is the store's outage, a run incident (row RC0's rule), and the call does not run."""
-    from auto_research.agents.react import StoreUnreachable
     from auto_research.harness.loop import RunIncident
     from auto_research.store import records as records_module
+    from auto_research.store.records import StoreUnreachable
 
     real, asked = records_module.StoreRecords._dsn, []
 

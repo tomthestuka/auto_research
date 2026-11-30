@@ -2187,11 +2187,6 @@ def bound_name(turn: Any, brief: BriefReport) -> list[str]:
     ]
 
 
-class StoreUnreachable(RunIncident):
-    """The store did not answer a brief's record check once the store client's own retries were
-    spent (user ruling 5, 2026-11-23): a run incident, never the unit's refusal."""
-
-
 class CodingProgramDoesNotStart(RunIncident):
     """A coder member's coding program did not start for the second time in the run (ruling C3,
     follow-ups review): every link would fail the same way, so it is the run's incident
@@ -2218,7 +2213,7 @@ async def brief_records(turn: Any, brief: BriefReport) -> list[str]:
     client retries as configured), off the event loop. A unit holding no store keys checks nothing here
     (the CI pipeline checks every record before a test runs); a store that does not answer is
     :class:`StoreUnreachable`."""
-    from auto_research.store.records import RetiredText
+    from auto_research.store.records import RetiredText, StoreUnreachable
 
     records = [(name, k, record) for name in ("validation_data", "start_from")
                for k, record in enumerate(getattr(brief.value, name, None) or [], 1)

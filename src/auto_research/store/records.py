@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
+from auto_research.harness.loop import RunIncident
 from auto_research.schemas.artifacts import InputFile, StoreObject
 
 #: Operations that create a version or a delete marker (the access log's names).
@@ -66,6 +67,13 @@ _HEADER = re.compile(r"^log starts \d{4}-\d\d-\d\d ")
 
 class StoreRecordError(RuntimeError):
     """The store's records could not be read before a call (its message is the model's)."""
+
+
+class StoreUnreachable(RunIncident):
+    """The store did not answer once its client's own retries were spent (user ruling 5, 2026-11-23,
+    row RC0: a brief's record check; main's ruling 2026-11-30: a call window's opening read): a run
+    incident, never the unit's refusal. A refusal the store answered stays what it is. The store owns its
+    outage error; ``agents`` imports it from here."""
 
 
 @dataclass(frozen=True)
@@ -390,7 +398,7 @@ class StoreRecords:
         """The largest event id each store's catalog holds now (the call's window bounds).
 
         At the bracket's open a catalog that does not answer is tried :data:`CATALOG_ATTEMPTS` times (as
-        the store's S3 client retries), then raised as ``agents.react.StoreUnreachable``, a run incident
+        the store's S3 client retries), then raised as :class:`StoreUnreachable`, a run incident
         (main's ruling, the store outage rule of row RC0). At its close it marks the call ``unverified``
         and that store's products are found by their objects only (an open-ended window would reach the
         next call). Read at the close, after the call returned: the call's own claim, commit and fail
@@ -413,8 +421,6 @@ class StoreRecords:
                     if attempt < CATALOG_ATTEMPTS:
                         time.sleep(CATALOG_RETRY_S)
                         continue
-                    from auto_research.agents.react import StoreUnreachable
-
                     raise StoreUnreachable(f"the catalog of store {name} did not answer before a call, "
                                            f"{CATALOG_ATTEMPTS} attempts ({type(exc).__name__}: {exc})") from exc
         return found
@@ -850,5 +856,6 @@ def store_location_problem(arguments: Mapping[str, Any], names: Iterable[str], c
     return None
 
 
-__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "RetiredText", "StoreRecordError", "StoreRecords", "WRITE_OPS",
+__all__ = ["Area", "CallIO", "LogLine", "READ_OPS", "RetiredText", "StoreRecordError", "StoreRecords",
+           "StoreUnreachable", "WRITE_OPS",
            "parse_access_line", "store_location_problem", "writable_area"]

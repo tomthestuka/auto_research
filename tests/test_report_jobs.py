@@ -19,8 +19,9 @@ from pydantic import ValidationError
 
 from auto_research.agents.react import (
     LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, BriefReport, LeadCycle, ReadOnlyToolProvider, ReportWorkspace,
-    StoreUnreachable, dependency_states,
+    dependency_states,
 )
+from auto_research.store.records import StoreUnreachable
 from auto_research.agents.report_edit import WRITE_REPORT_TOOL
 from auto_research.agents.report_jobs import ReportJobsError, class_jobs, resolve_classes, turn_problems
 from auto_research.guard.jobs import Job, Problem, UnitTurn, grouped, run

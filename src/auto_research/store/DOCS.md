@@ -904,7 +904,7 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
   the unit writes). Read before the call, a catalog that does not answer is tried `CATALOG_ATTEMPTS` (2)
   times, `CATALOG_RETRY_S` (1 s) apart, as the store's S3 client retries, then raised as
-  `agents.react.StoreUnreachable`, a run incident (row RC0's outage rule; a refusal it answered stays what
+  `records.StoreUnreachable`, a run incident (row RC0's outage rule; a refusal it answered stays what
   it is); read after it, the call is marked `unverified` and that
   store's products are found by their objects only (an open-ended window would reach the next call). The
   window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
@@ -1038,3 +1038,6 @@ current behaviour; this list keeps each one-line.
 - 2026-11-30 — Main's rulings on the recency review: `catalog.move_seq` raises naming the pointer when no
   event records it; a catalog silent before a call is retried (`records.CATALOG_ATTEMPTS`) then a run
   incident (`StoreUnreachable`), no longer the call's refusal.
+- 2026-11-30 — Main's layering ruling: `StoreUnreachable` (a `harness.loop.RunIncident`) lives in
+  `store.records`, the store owning its outage error; `agents.react` imports it, and `store` imports
+  nothing from `agents`.
