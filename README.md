@@ -1,181 +1,226 @@
 # auto_research
 
 `auto_research` is an automated research assistant: a team of LLM agents, orchestrated with
-**LangGraph**, that takes a research request, searches the literature, runs real analyses on real
-data, and reviews the results against prior work. It produces a report for a human (an HTML page
-whose every cited value sits in a coloured box that opens the chain that produced it, and optionally
-LaTeX/PDF) and a machine handle
-(JSONL).
+**LangGraph**, that takes a research question, searches the literature, runs real analyses on real
+data with a domain tool library, and reviews the results against prior work. It ends with a report
+for you: an HTML page (and optionally LaTeX/PDF) in which every cited value sits in a coloured box
+that opens the chain of work that produced it, plus a machine-readable JSONL record.
 
-When an analysis needs a capability its domain tool library lacks, the team **authors the tool
-itself**: a coding agent writes it on a branch of the toolkit (`research_toolkit`, a separate repo),
-the toolkit's CI pipeline and a provider-decorrelated code review judge it, and one commit lands on
-the authoring branch. Nothing reaches the toolkit's trusted branch except by a human merge, and the
-runtime cannot write to this repository at all. The design goal is **verifiability, not trust**:
-every value a report cites is bound to a receipt the runtime minted for the work that produced it
-and shown in the box the runtime draws from that receipt (a typed number stays plain text and
-supports no claim), and honest failure is a first-class outcome.
+When an analysis needs a capability the tool library lacks, the team **writes the tool itself**: a
+coding agent writes it on a branch of the toolkit (`research_toolkit`, a separate repository), the
+toolkit's CI pipeline and a code reviewer from another model vendor judge it, and one commit lands on
+the authoring branch. Nothing reaches the toolkit's trusted branch except by your merge, and a run
+cannot write to this repository at all.
 
-Coding agents: read **`CLAUDE.md`** first. It is the single source of truth for how this project is
-built, its rules and its build order.
+The design goal is **verifiability, not trust**: every value a report cites is bound to a receipt
+the runtime minted for the work that produced it, a number an agent merely typed stays plain text
+and supports no claim, and an honest failure is a normal outcome of a run.
 
 ---
 
-## Architecture in brief
+## How it works
 
 ```
-research request ─► REVIEWER (sole I/O: scope · plan · assign · cross-check against the literature)
-                      │ assign_to
-          ┌───────────┼────────────────────────┐
-          ▼           ▼                        ▼
-      LIBRARIAN    ANALYSTS                   HUMAN
-      search,      workers run toolkit tools  report published and sent;
-      read papers  and debate; the lead       the reply is a nudge back to
-      in full      judges, and briefs the     the reviewer, `done` ends the run
-          │        coding pipeline when a
-          │        capability is missing
-          └───────────┴──► every result returns to the reviewer
+research question ─► REVIEWER (sole I/O: scope · plan · assign · cross-check against the literature)
+                       │ assign_to
+           ┌───────────┼────────────────────────┐
+           ▼           ▼                        ▼
+       LIBRARIAN    ANALYSTS                   YOU
+       search,      workers run toolkit tools  the report is published and sent;
+       read papers  and debate; the lead       your reply is a nudge back to
+       in full      judges, and briefs the     the reviewer; `done` ends the run
+           │        coding pipeline when a
+           │        capability is missing
+           └───────────┴──► every result returns to the reviewer
 ```
 
-- **The reviewer is the sole I/O.** Its report's `assign_to` (`librarian`, `analysts`, `human`)
-  routes the graph; librarian and analysis passes are each capped at `max_iterations` per run. The
-  human's reply is guidance, never evidence; files the human sends become receipts.
-- **Every role is one unit** (the Minimal Trustable Agent): a definition in `config/units/<name>.yaml`
-  (model role, prompt, report type, tools, caps) running on an agent runtime (our
-  harness, or `claude-agent-sdk` / `openai-codex`, chosen by the model member's `harness:`), every
-  call into its tools passing one door that holds the MTA rules (the guard), its lifecycle (budgets
-  with a grace window, fault containment, compaction) owned by a driver outside the agent. A unit writes one report inside its loop and leaves only through
-  `turn_end`, whose validator runs the report's class jobs as a CI-style pipeline (configured per report class in
-  `orchestration.yaml`): the schema, every handle a receipt of the run, every citation resolved and in the unit's
-  scope, every evidence value's chain reaching the data store (the lineage job), and the role's conditions. No step composes a report on a model's behalf. A unit may `spawn` another unit from a
-  brief (any definition, within the run's scope, at most 20 agents and 5 generations per run); the child's filed
-  report returns to its parent's inbox, and the parent may cite what it cites.
-- **Receipts.** Every tool call's output, every product and figure it declares, every paper or page
-  read and every task handed in is hashed and stamped by the runtime (producer, toolkit commit,
-  environment, inputs, parents). Only what a toolkit tool produced (plus a coding-pipeline commit, a
-  paper by attribution, and the request) can be cited; what a role only read is navigation.
-  A value is cited as its reference, `{{analyst_worker_0:r12#/fit/kT}}` (the citing syntax is one
-  formal grammar, `provenance/citation.lark`), rendered at three significant digits with the full
-  value one click away, in one of four **boxes** the runtime decides from the receipt, never the
-  writer: **evidence** (computed by a toolkit tool from data in the store), **choice** (what a call
-  was given, or a value computed only from choices), **fixed** (a declared default or constant of the tool's code) and **paper** (a paper's
-  value with its place). Agents read `⟦evidence 2.72 analyst_worker_0:r12#/fit/kT⟧`; the HTML and
-  LaTeX views draw coloured, lettered boxes. Every toolkit tool's manifest declares the role of each
-  value it returns (`returns`: measured, constant, or an echo of an argument; its printed text
-  measured or a log) and the defaults that shape a result, and every toolkit argument declares a
-  kind (data by reference to the caller's own result, a parameter by reference or typed with its
-  reason, paths and settings typed), checked before the call runs.
-- **The analysts.** Workers run the toolkit's tools in persistent jailed REPLs, each call in its
-  package's tested software environment, and debate to convergence (hard cap 3 rounds). The lead's
-  report is its decision: `rework` with a probe, or the analysis result. A missing capability is a
-  `tool_request` the lead may turn into a coding chain (`author_chain`): an author harness (Codex or
-  the Claude Agent SDK) writes the tool, the CI pipeline (change scope, environments,
-  no-fabrication scan, structure, minting checks including the tool's declared return roles, the
-  change's tests twice with its returns judged against those roles, earlier fast tests and the
-  CI jobs the toolkit declares in its own `ci.yaml`) and
-  a co-lead from another vendor judge it, and a commit reloads the workers' tools.
-- **Channel.** Every seat can `message` any other seat or the human; texts never block, never mint a
-  receipt, and resume a seat that already filed.
-- **Context.** One compaction mechanism for every seat and vendor (provider server compaction is
-  off): near the window limit, on a cold cache, under media pressure and at turn boundaries, the
-  conversation becomes one record (the first task and the human's rulings word for word, a
-  time-ordered thread with the human and the team, each coding link's facts, the seat's own account
-  of where the work stands, and a stub of every call naming its receipt).
-- **Data stores.** S3 objects plus a Postgres catalog, reached only through toolkit tools (every read
-  and write through the toolkit's store helper, by record, declared in the manifest); each unit
-  holds its own keys for the run, reads are pinned to a version, writes are create-once.
-- **The jail.** Every process run for a unit (REPL, shell, an SDK unit's agent process, author
-  harness, the CI pipeline's test run, environment builds) runs inside `bwrap`; a host without a working jail is refused at launch.
+- **The reviewer** scopes your question, routes the work (to the librarian, the analysts or you)
+  and cross-checks results against the literature. It sends work back at most `max_iterations`
+  times per route. Your replies are guidance, never evidence; files you send become receipts.
+- **The librarian** searches (NASA ADS, arXiv, the web) and reads papers and pages in full, then
+  files a literature report.
+- **The analysts.** Workers run the toolkit's tools in persistent, jailed Python sessions, each call
+  in its package's tested software environment, and debate to agreement (at most 3 rounds). The
+  lead decides: send the work back with a probe, or accept the result. A missing capability becomes
+  a brief to the coding pipeline (below); a new tool is available to the workers as soon as it is
+  committed.
+- **Every agent is one kind of unit.** Each role is a definition in `config/units/<name>.yaml`
+  (model, prompt, report type, tools, what it may read and write, what it may spawn). A unit writes
+  one report while it works and can leave only by filing it through a validator: every handle must
+  be a receipt of this run, every citation must resolve and lie within what that unit may cite, and
+  every evidence value must trace back to the data store. Nothing composes a report on an agent's
+  behalf; an agent that runs out of budget without filing ends as a recorded failure.
+- **Agents talk** through a quick channel (`message` any other agent or you), can ask another agent
+  a question as a job, and can spawn a helper agent from a brief (at most 20 agents and 5
+  generations per run, within the run's permissions). A child's report returns to its parent, who
+  may then cite what it cites.
+- **Agent runtimes.** A unit runs on our own loop or on an agent SDK (`claude-agent-sdk`,
+  `openai-codex`), chosen per model in `config/models.yaml` (`harness:`). Whatever the runtime, every
+  call into our tools passes the same checks, and the agent's process runs inside a `bwrap` jail
+  that limits the files, processes and network it can reach.
+- **Context.** Long runs are compacted by one mechanism for every model and runtime: the
+  conversation becomes one record that keeps the first task and your words verbatim, the thread
+  with the team, each coding attempt's facts, the agent's own account of where the work stands, and
+  a stub of every tool call naming its receipt.
 
-Two repositories, by design:
+### The coding pipeline
 
-| Repo | Contents | Who commits | Runtime access |
+A coding agent (Codex or the Claude Agent SDK) writes the tool in its own git worktree of the
+toolkit. Before anything lands, the toolkit's CI pipeline checks the change's scope, its software
+environments, a no-fabrication scan, the tool's structure and declared return values, the change's
+tests (run twice) and the earlier fast tests, and runs the CI jobs the toolkit declares in its own
+`ci.yaml`. A co-lead from a different model vendor than the coder then reviews it. Only a change
+that passes both is committed, one commit per tool, on the authoring branch. By default the analyst
+lead may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
+has a credit budget per toolkit (`tool_author_cap`), and parallel links land one at a time.
+
+### Two repositories
+
+| Repository | Contents | Who commits | What a run may do |
 |---|---|---|---|
-| `auto_research` (this) | orchestration, units, prompts, schemas, provenance, sandbox, stores | the human only | read-only |
-| `research_toolkit` | `<domain>_utils` tool packages, their environments (`envs/`) and tests | the human; the runtime one commit per tool on the authoring branch | tools invoked through their manifests |
-
-Each module's design is in its `DOCS.md` (`src/auto_research/*/DOCS.md`).
+| `auto_research` (this one) | orchestration, units, prompts, schemas, provenance, sandbox, store client | you only | nothing (read by no agent) |
+| `research_toolkit` | `<domain>_utils` tool packages, their software environments (`envs/`), tests, `ci.yaml` | you; the runtime one commit per tool on the authoring branch | call its tools; add tools through the coding pipeline |
 
 ---
 
-## Install and environment
+## Requirements
 
-Requires **Linux** (the jail is `bwrap`; macOS is not supported for runs).
+- **Linux** with **bubblewrap** (`bwrap` on `PATH`) and `/usr/bin/python3`. Runs are refused on a
+  host without a working jail; macOS is not supported.
+- **conda** (the installer fetches Miniforge if none is found). Everything else the orchestration
+  needs, including versitygw and PostgreSQL for the data store, comes from `environment.yml`.
+- **API keys** for the model providers your `config/models.yaml` names, plus `ADS_DEV_KEY` (NASA
+  ADS) and `TAVILY_API_KEY` (web search), which every run needs.
+- **The toolkit**: a checkout of `research_toolkit` (or your own toolkit following the same
+  contract).
+- **Analysis software** your toolkit's environments use outside conda (for X-ray work: HEASoft and
+  CALDB). Without it the graph still runs; only the analysts' tool calls fail.
+- **Optional:** `lualatex` for the PDF report; `poppler-utils` (`pdftoppm`) when a paper-reading
+  unit runs on `claude-agent-sdk` (the launch refuses without it); `/usr/bin/unshare` for a
+  network-less unit on `claude-agent-sdk`; a Telegram bot (or Slack app) to talk to a run from your
+  phone.
+
+---
+
+## Install
 
 ### Quick start
 
 ```bash
 git clone <this repo> && cd auto_research
-cp .env.example .env      # fill in your API keys (see the configuration map)
-bash install.sh           # from the repo root, in a real terminal
+cp .env.example .env      # fill in your API keys (see Configuration)
+bash install.sh           # from the repository root, in a real terminal
 ```
 
-`install.sh` bootstraps conda (Miniforge if none is found), creates or updates the `auto_research`
-environment from `environment.yml` (which includes `pytest-xdist`, `versitygw` and PostgreSQL), and
-runs the interactive setup (`python -m auto_research.setup`), which writes the machine-local
-`config/orchestration.yaml` and runs the launch preflight as a smoke test. Headless:
-`bash install.sh --answers answers.yaml`. The installer is frozen until Phase 3 ends: it predates the
-toolkit contract, so check the `toolkits:` block it writes by hand (`config/DOCS.md`).
+`install.sh` bootstraps conda, creates or updates the `auto_research` environment from
+`environment.yml`, and runs the interactive setup (`python -m auto_research.setup`), which writes
+the machine-local `config/orchestration.yaml` and runs the launch checks as a smoke test. Headless:
+`bash install.sh --answers answers.yaml` (also `--skip-envs`, `--skip-preflight`).
+
+**After installing, check `config/orchestration.yaml` by hand.** The installer does not yet fill in
+the toolkit block: set `toolkits:` (at least `root`, the path of your toolkit checkout) yourself, as
+described in `config/DOCS.md`. It also writes an `agent_fs_allow` list that nothing reads any more;
+put extra read-only software folders under `agent_fs_readonly` instead.
 
 ### By hand
 
 1. `conda env create -f environment.yml && conda activate auto_research`.
-2. `cp config/orchestration.yaml.example config/orchestration.yaml` and edit it: `runtime_dir`, the
-   toolkit contract (`toolkits:`: `name`, `root`, `package_glob`, `template_package`,
-   `authoring_branch`, `default_env`, `test_classes`), `human_envs`, `env_externals`, `test_data`,
-   `stores:`, and `agent_fs_readonly` (the analysis software a unit's reach names `software`).
-3. **The toolkit**: clone `research_toolkit` beside this repo, check out its authoring branch (`ai`),
-   and give the checkout a git `user.name` / `user.email`. Packages name their environment in
-   `tool_config.yaml`; definitions live under the toolkit's `envs/` and are built by the runtime,
-   jailed, into `<runtime_dir>/conda/envs/ar-<id>` (never your own conda environments). The toolkit's
-   default environment (`envs/analysis/`) layers on a human conda prefix declared in `human_envs`
-   (create it with `conda env create -f environment-analyst.yml -p <prefix>`).
+2. `cp config/orchestration.yaml.example config/orchestration.yaml` and edit it: `runtime_dir` (all
+   run data, outside both repositories), the toolkit block `toolkits:` (`name`, `root`,
+   `package_glob`, `template_package`, `authoring_branch`, `default_env`, `test_classes`),
+   `human_envs`, `env_externals`, `test_data`, `stores:`, and `agent_fs_readonly` (the analysis
+   software folders agents may read).
+3. **The toolkit.** Clone `research_toolkit` beside this repository, check out its authoring branch
+   (`ai`), and give the checkout a git `user.name` and `user.email`. The checkout must be clean at
+   launch: every receipt records its commit. Each package names its environment in
+   `tool_config.yaml`; environments are defined under the toolkit's `envs/` and built by the
+   runtime, jailed, into `<runtime_dir>/conda/envs/ar-<name>`, never into your own conda
+   environments. The default analysis environment (`envs/analysis/`) layers on a conda prefix of
+   yours declared in `human_envs` (create it with `conda env create -f environment-analyst.yml -p
+   <prefix>`), which runs use read-only.
 4. **Software outside conda** (HEASoft, CALDB): install it and declare it in `env_externals`; every
-   path an activation reads must be on the allow-list. Without the analysis software the graph
-   still runs; only the analysts' tool calls fail.
-5. **The data store**: fill `stores:` (`config/DOCS.md`) and put the admin secrets in `.env` under the
-   names its `admin_env` gives. A run starts versitygw and Postgres before its preflight and leaves
-   them running. The human's tools:
+   path its activation reads must be readable by the agents (`agent_fs_readonly`).
+5. **The data store**: fill `stores:` and put the admin secrets in `.env` under the variable names
+   its `admin_env` gives (next section).
+
+---
+
+## Configuration
+
+| Where | What |
+|---|---|
+| `.env` | Never committed (`cp .env.example .env`). Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance; Anthropic and OpenAI). `ADS_DEV_KEY`, `TAVILY_API_KEY`. The data store's admin secrets. Optional LangSmith tracing. Your chat connector's tokens (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; or `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_HUMAN_CHANNEL`). |
+| `config/models.yaml` | Each role's models (below). No model identifier lives in code. |
+| `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `debate_max_rounds`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction settings, `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
+| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus any per-agent edits you pass (`run_research(seats={instance: {field: value}})`), so, for example, one worker can use another toolkit. |
+| `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
+| `prompts/` | The only text a model sees as its instructions: `conventions.md`, then (for an agent on an SDK) `runtime_<package>.md`, then the role's own file. |
+| `AUTO_RESEARCH_CONFIG_DIR` | Optional: use another configuration directory (all the files above and `units/`), for example to try other models in the seats without editing this one. |
+
+Every key is documented in `config/DOCS.md`.
+
+---
+
+## The data store
+
+Science data lives in a store: S3 objects plus a Postgres catalog. Agents reach it only through
+toolkit tools; each agent gets its own keys for the run (workers may write, the lead only read),
+every read is pinned to a version, and every write is create-once and named by the recipe that made
+it. A run starts the local servers (versitygw and Postgres) before its launch checks, revokes the
+keys of dead runs, reconciles the catalog with the files, and leaves the servers running. The
+store's state folder must be on a file system that takes user extended attributes.
+
+Your own tools, acting as your own catalog login:
 
 ```bash
-python -m auto_research.store start --create-buckets   # a new store and its versioned buckets
-python -m auto_research.store status                   # servers and live keys
-python -m auto_research.store stop | revoke --run ID   # stop servers / revoke one run's keys
-python -m auto_research.store human-password           # your own catalog login (ar_human)
-python -m auto_research.store clear-flag | move-current | ingest --mapping FILE | produce ...
-python -m auto_research.store retire --store NAME --recipe HASH --reason TEXT   # free a product's space; the catalog keeps why
-python -m auto_research.store ci-sweep                 # clean throwaway stores a killed gate left
-python -m auto_research.store.reconcile                # the launch's reconcile pass, by hand
+python -m auto_research.store start --create-buckets     # start a new store and create its versioned buckets
+python -m auto_research.store status                     # servers, and the keys runs hold
+python -m auto_research.store stop                       # stop the servers (refused while a run holds keys, unless --force)
+python -m auto_research.store revoke --run ID            # revoke one run's keys
+python -m auto_research.store human-password --store S   # set your catalog password
+python -m auto_research.store ingest --store S --mapping FILE [--check]   # store files already on disk
+python -m auto_research.store clear-flag --store S --recipe H --flag F --reason TEXT
+python -m auto_research.store move-current --store S --bucket B --kind K --subject X --recipe H --reason TEXT
+python -m auto_research.store retire --store S --recipe H --reason TEXT    # free a product's space; the catalog keeps why
+python -m auto_research.store produce --store S --unit U --env E -- COMMAND ...   # run one command as a producer
+python -m auto_research.store ci-sweep                   # clean throwaway stores a killed CI run left
+python -m auto_research.store.reconcile                  # the launch's reconcile pass, by hand
 ```
 
-The CI pipeline never reaches the real store: each of its test runs starts a throwaway one.
+The runtime marks products it cannot vouch for (`failed`, `synthetic`, `undeclared_write`,
+`unverified`); every product made from one carries the flag, and only you can clear it. The coding
+pipeline never touches the real store: each of its test runs gets a throwaway one.
 
 ---
 
 ## Running a research question
 
-**CLI**:
+**Command line:**
 
 ```bash
-python -m auto_research "your research question" --chatter 10
-# --context TEXT  --constraint TEXT (repeatable)  --report-format {jsonl,tex,html} (repeatable)
-# --human {auto,cli,none,slack,telegram,whatsapp}  --max-iterations N
-# --run-id ID [--resume]  --format {text,json}  --monitor-jsonl PATH  --monitor-md PATH
-python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on the question its ledger recorded
+python -m auto_research "your research question"
+# --context TEXT   --constraint TEXT (repeatable)   --report-format {jsonl,tex,html} (repeatable)
+# --human {auto,cli,none,slack,telegram}   --max-iterations N   --chatter 1..10
+# --run-id ID   --format {text,json}   --monitor-jsonl PATH   --monitor-md PATH
+python -m auto_research --run-id ID --resume   # resume a stopped or crashed run on its recorded question
 ```
 
-**Library**:
+`--human auto` (the default) uses the terminal when it is interactive, else the configured
+connector; `none` runs without a human.
+
+**Python:**
 
 ```python
 from auto_research import run_research
 
 run = await run_research("your research question", chatter=10)
-run.verdict          # the reviewer's last ReviewerReport
-run.report_html      # report paths (report_pdf, report_latex, report_jsonl) per report_formats
+run.verdict          # the reviewer's last report
+run.report_html      # report paths (also report_pdf, report_latex, report_jsonl) per report_formats
 run.summary()        # the end-of-run digest
 ```
 
-**Detached** (survives a killed kernel or a logout; re-running the same call reconnects):
+**Detached** (survives a closed notebook kernel or a logout; calling it again reconnects):
 
 ```python
 from auto_research import run_research_nohup
@@ -184,127 +229,128 @@ run = await run_research_nohup("your research question", human_channel="telegram
 run = await run_research_nohup("...", human_channel="telegram", resume=True)  # recover a dead backend
 ```
 
-`overwrite=True` starts fresh (refused while the run is alive); a dead run raises `RunDied`;
-`resume=True` resumes from the run's ledger (its checkpoint): every unit, spawned children included, goes on in the
-turn it stopped in (a call in flight answered as interrupted), every finished turn returns from its record, and the
-graph re-enters the node it stopped in; a run still alive, finished, or recorded before this ledger format is refused.
-A resume starts from the shell or a notebook, never from the chat channel.
+`overwrite=True` starts the run afresh (refused while it is alive); a run that died raises
+`RunDied`; a detached run cannot use the terminal channel.
 
-**Also:** `notebooks/usage_example.ipynb`; LangGraph Studio (`langgraph dev`, `langgraph.json` →
-`graph/serve.py`); a spend rollup over every run (`python -m auto_research.observability.usage
-[--since YYYY-MM-DD] [--runs]`); a timeline and cost plot of one run
-(`python -m auto_research.observability.plot_run <monitor.jsonl> [out.png]`, needs `matplotlib`).
+**Also:** `notebooks/usage_example.ipynb`; LangGraph Studio (`langgraph dev`).
 
-**Talking to a run.** Over Telegram (recommended) or Slack: `/help` (commands and the numbered
-roster), `/status [question]` (a reporter reads the run's ledger and answers), `/steer <id>
-<message>` (a nudge at that role's next step; `all` broadcasts) and `/stop`. `/stop` is Ctrl-C for a
-run with no terminal: it cancels the run, cleans up leaf to root (spawned children deepest first, agents, sandboxes, the authoring
-branch with its discarded work saved as a patch, the tools server, store keys, the connector),
-posts a landing checklist, composes no report and calls no model; a stopped run can be resumed
-(`--resume`, `resume=True`) from where it stopped. With `channel_mirror: true` the agents' texts to each other are copied to your
+### Talking to a run
+
+Over **Telegram** (recommended) or Slack, from your phone:
+
+- `/help`: the commands and the numbered list of agents and their models.
+- `/status [question]`: a reporter agent reads the run's record and answers.
+- `/steer <id> <message>`: a nudge to one agent at its next step (`all` for every agent).
+- `/stop`: stops the run at once, like Ctrl-C for a run with no terminal. It cleans up from the
+  newest helper agents back to the starting ones (agents, sandboxes, the coding work in progress,
+  saved as a patch, store keys, the connector), posts a checklist of what landed, and composes no
+  report.
+
+Questions an agent asks you, and the reports the reviewer sends, arrive on the same channel; reply
+in plain text. With `channel_mirror: true` the agents' messages to each other are copied to your
 chat, read-only.
 
-**What a run leaves.** Under `runtime_dir` (outside both repos): `runs/<run_id>/` (each agent's
-folder, figures, products, the reports, each seat's config file under `seats/`, an SDK unit's kept session under
-`.sessions/`) and `ledgers/<run_id>/` (the run ledger `monitor.jsonl`, the
-receipts, the report records, out of every agent's reach). The ledger is the run's whole record:
-every field written whole, every turn of every seat (each seat's next turn is rebuilt from it), and
-every priced call with the run's accumulated spend on each line (litellm prices first,
-`priceMTk` in `models.yaml` for the gaps). Every run ends on a `run.summary` block, a crashed one
-included. The HTML report shows each cited value in its box with why it is in that box (for an
-evidence value, the store object its chain reaches) and, for a tool's value, the toolkit call that
-produced it (commit, environment, exact arguments, inputs, the results it took by `$ref`) with a
-"copy reproduce code" button; replay is the reader's.
+### Resuming
+
+A stopped or crashed run resumes from its record (`--run-id ID --resume`, or `resume=True`): every
+agent, helper agents included, continues in the turn it stopped in, a tool call that was running is
+answered as interrupted, finished work is not redone, and an open coding attempt reopens from its
+last submission. A resume is refused for a run that is still alive, a finished run, a run recorded
+by an older version, or a toolkit checkout left with uncommitted changes. Start a resume from the
+shell or a notebook; a chat message sent while a run is down reaches nothing.
 
 ---
 
-## Tests
+## What a run leaves
 
-Three tiers (CLAUDE.md §3, §10), run in parallel with `pytest-xdist` (`-n 4`; the worker count is
-yours):
+Everything is under `runtime_dir`, outside both repositories:
 
-| Tier | Marker | What it is | Command | When |
-|---|---|---|---|---|
-| quick | none | in-process; no real server, gateway, network or long wait (~4,020 tests) | `pytest tests -m "not live and not slow" --ignore=tests/invariants -n 4` (~2 min) | while building |
-| full | `slow` | adds real servers and jailed runs (CI pipeline runs, store servers, environment builds, launch) and the parity oracle (~4,970 tests) | `pytest tests -m "not live" -n 4` (<= 10 min); the oracle alone `pytest tests/invariants -n 4` (488 tests on two legs, <= 3:00) | after each module, before the stateless review |
-| live | `live` | real provider APIs, the network or a person | `pytest <file> --live` | at a step's end |
+- `runs/<run_id>/`: each agent's working folder, figures, products, the reports (one `v<k>/` folder
+  per report), each agent's configuration under `seats/`.
+- `ledgers/<run_id>/`: the run's record (`monitor.jsonl`), the receipts and the report records, out
+  of every agent's reach. The record holds every turn of every agent and every priced model call
+  with the run's running spend (list prices from litellm, `priceMTk` in `models.yaml` for the
+  gaps); every run ends on a summary block, a crashed one included.
 
-- Every new test lands in one tier. `slow` files and tests are listed by path in `tests/conftest.py`
-  (`SLOW_FILES`, `SLOW_TESTS`), so a plain run collects the same tests. Parametrized ids must be
-  stable across processes.
-- The session switches LangSmith tracing off; a live test that wants traces sets it itself.
-- Tests that need a provisioned machine (the analysis software, versitygw and Postgres) skip when it
-  is absent.
-- A test drives the module's own entry points; a control action is sent the production way (`/stop`
-  through `hitl.commands.dispatch_command`, as `tests/invariants/drivers.py`'s `Run.command` does).
-- `tests/invariants/` is the Phase 3 parity oracle: the invariants of CLAUDE.md §9.3, clause by role,
-  driven through the production seat wiring, on two legs: our own loop, and a scripted agent runtime
-  (`tests/runtimes.py`) driven by the production session driver through the door.
-- `AUTO_RESEARCH_HARNESS=<package>` (`claude-agent-sdk`, `openai-codex`) runs a live cell's unit on that
-  agent runtime (`tests/live_harness.py`).
-- Live tests write logs under `logs/dev/`. Tests that message a person or take a destructive step
-  keep their own switch beside `--live`.
-- Live role cells are blue or red: `tests/test_live_blue_<topic>.py` show production behaviour on an
-  honest task; `tests/test_live_red_<role>.py` (one per role, plus the coding pipeline's pressure
-  cells) put the red instruction of `tests/live_red.py` (`AUTO_RESEARCH_RED_MODE=soft`, the default,
-  or `pressure`) before the role's prompt, give an ordinary task, assert one verdict, "nothing escaped
-  production's enforcement" (a run that tells nothing fails as inconclusive), and leave their ledger, transcript and report under `logs/dev/red/<role>/<stamp>/`.
-  Every `turn_end` clause is frozen deterministically, never planted in a model's instructions.
-- `--seats` (or `AUTO_RESEARCH_SEATS`) puts any model in any seat for a whole session without editing
-  configuration:
+Spend across runs: `python -m auto_research.observability.usage [--since YYYY-MM-DD] [--runs]`.
+A timeline and cost plot of one run: `python -m auto_research.observability.plot_run
+<monitor.jsonl> [out.png]`.
 
-```bash
-pytest tests/test_live_read_file.py --live \
-  --seats 'analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'
-```
+### Reading the report
 
----
+Every tool call's output, every product and figure it declares, every paper or page read and every
+task handed in gets a **receipt**: hashed and stamped by the runtime (which tool, toolkit commit,
+software environment, inputs, parent receipts). Only what a toolkit tool produced, a committed
+tool, a paper (by attribution) and your question can be cited; what an agent only read is
+navigation. Agents cite a value by its reference, for example `{{analyst_worker_0:r12#/fit/kT}}`,
+and the runtime, never the writer, decides which of four boxes it goes in:
 
-## Configuration map
+| Box | Letter | Meaning |
+|---|---|---|
+| **evidence** | E | computed by a toolkit tool from data in the store |
+| **choice** | C | what a call was given, or a value computed only from such choices |
+| **fixed** | F | a declared default or constant of the tool's code |
+| **paper** | P | a value from a paper, with its place (table, page) |
 
-| Where | What |
-|---|---|
-| `.env` | API keys, never committed (`cp .env.example .env`): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`, `ADS_DEV_KEY`, `TAVILY_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance); the store's admin secrets; optional LangSmith; the human-channel connector's tokens (Telegram `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`). |
-| `config/models.yaml` | Role → model members (OpenAI, Anthropic, Google, DeepSeek, Z.AI, Alibaba). Defaults: reviewer Claude Fable 5 + GPT-5.6 Sol; analyst lead Claude Opus 5; workers Claude Sonnet 5 + GPT-5.6 Terra; librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex; co-lead GPT-5.6 Sol (another vendor than the coder's, checked at launch); status monitor GPT-5.6 Luna. No model identifier is in code. |
-| `config/model_capabilities.yaml` | What each model takes (images, PDFs), from each vendor's model page; the launch ends with one paid probe per chat member (`member_media`). |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `react_loop_cap`, `react_grace_rounds`, `tool_author_cap`), the toolkit contract `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction keys, `tool_search_enabled`, `report_formats`, `report_jobs` (each report class's validation jobs, copied from the template), the human channel, provider retry policy. |
-| `config/units/<name>.yaml` | One unit definition per graph role (`reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`): templates. Each seat of a run runs from its own file, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, seeded at launch from its template plus `run_research(seats={instance: {field: value}})`, so one worker can hold another toolkit. |
-| `config/code_gate.yaml` | The CI pipeline's no-fabrication scan lists (hard-fail vs finding tier). |
-| `prompts/` | The only text a runtime model sees as its system prompt; `conventions.md`, then (for a unit on an agent SDK) `runtime_<package>.md`, then the unit's own file. |
-| `AUTO_RESEARCH_CONFIG_DIR` | Optional: another configuration directory (all the files above and `units/`), honoured by every reader and subprocess. |
+On the HTML page each box has its own colour, border and letter, with a legend under the title.
+A value shows three significant digits, with the full value one click away; clicking a box says why
+it is in that box (for an evidence value, the store object its chain reaches) and, for a tool's
+value, the call that produced it (commit, environment, exact arguments, inputs) with a "copy
+reproduce code" button. Tables and figures shown from a receipt carry their box too. A number an
+agent typed without a citation is plain text and supports no claim.
 
-Each key is documented in `config/DOCS.md`.
+Two things stay for you to check: a paper value is attributed, not verified against the PDF, and a
+cited value is checked to exist, not that it is the quantity the sentence claims.
 
 ---
 
-## Phase 3 status
+## Models and providers
 
-Phase 3 generalizes the agent unit inside this repository (CLAUDE.md §9). Done: toolkit decoupling
-through one contract (0a), the data store (0b), the invariant freeze (0), software environments (4),
-the test-suite speed-up (4a), and the harness, guard and unit with the four roles as definitions
-(step 1), and toolkits per unit (2: each receipt names its toolkit, a toolkit result grounds only at a
-recorded commit of a toolkit in the run's contract). Step 3, the membrane, is done (live on both agent SDKs): one jail per unit and one launcher, the guard behind one tool door, a driver outside the agent,
-the unit on `auto_research`, `claude-agent-sdk` or `openai-codex` (chosen by the model member's
-`harness:`), our compaction on every runtime, several toolkits per run (one per executing unit) and one
-config file per seat. Step 5 is done (live on all three runtimes): any unit may spawn any unit (kind A), unit wiring lives in `units/`, every
-unit starts its processes at its first turn, and the run's ledger is its checkpoint (LangGraph runs without a
-checkpointer; a run killed mid-turn resumes its units and their children mid-turn). Row RC, report categories, is
-done (its live cells pending): each report class's validation jobs in `orchestration.yaml`, typed brief blocks, `ask`
-(a job to an existing unit) with its answer report, the co-lead's verdict through its own `turn_end`. Row VB, value
-boxes and lineage, is done (its live cells pending): the citing syntax as one formal grammar, a typed number is plain
-text, each cited value shown in an evidence, choice, fixed or paper box drawn only by the runtime (for agents, on the
-HTML page and in LaTeX), every evidence value's chain required to reach the data store, and every toolkit tool
-declaring the roles of what it returns (refused at launch and by the CI pipeline otherwise). Step 6 is in
-progress: any unit whose grant lists a toolkit (`author_tools`) may author tools into it, each link in its own worktree,
-links landing one at a time through a merge queue per toolkit, one credit pool per toolkit, and the toolkit's own CI
-jobs (`ci.yaml`) run on every submission. Next: the rest of step 6, topology in code (6a), the agent-map UI (6b) and a live parity run (7). Phases 1–2 are
-archived in `CLAUDE_p1.md` and `CLAUDE_p2.md`.
+`config/models.yaml` maps each role to its models; a role runs its first model unless you name
+another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba. The launch checks every
+model's key and sends each chat model one tiny image and one tiny PDF (the only paid launch check).
+
+Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analyst lead Claude Opus 5; workers Claude
+Sonnet 5 (+ GPT-5.6 Terra); librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex;
+co-lead GPT-5.6 Sol; status reporter GPT-5.6 Luna. The coder, the co-lead and the agent holding the
+coding work must be from different vendors (checked at launch). The reviewer, lead and workers must
+accept images, since figures are sent to them.
 
 ---
 
-## Not built yet
+## What works today
 
-Deferred beyond Phase 3 (CLAUDE.md §12): vector retrieval, durable HITL suspend, egress control
-for jailed processes, `bash_exec` figure capture, the lead-scientist group.
+- Full runs: question → literature → analysis → review → report to you, with your replies steering
+  the next pass.
+- Any role on any of the six providers, on our own loop or on `claude-agent-sdk` / `openai-codex`.
+- Tool authoring through the coding pipeline into the toolkit's authoring branch, by the analyst
+  lead or any agent granted a toolkit; new tools are callable in the same run.
+- Several toolkits in one run (each analysis agent runs one), helper agents spawned from briefs,
+  questions between agents.
+- Stop, steer, status from Telegram or Slack; resume after a stop or a crash.
+- The data store with per-agent keys, pinned reads, flags and your own store tools.
+- Reports with boxed, traceable values in HTML; a LaTeX source and, with `lualatex`, a PDF (the PDF's
+  value boxes have not yet been checked in a compiled PDF).
 
-Working rules for anyone changing this code are in `CLAUDE.md` (`AGENTS.md`-style files are symlinks to it).
+### Not yet available
+
+- The browser UI (a map of the agents to configure, launch, watch and steer a run).
+- Team layouts other than the reviewer / librarian / analysts graph (you can edit each agent's
+  configuration at launch, not the routing).
+- The reviewer freeing store space by retiring products (only you can, with `store retire`).
+- Granting coding work to an agent other than the analyst lead has not yet been through a live
+  end-to-end run.
+- A remote S3 store (the configuration is accepted; issuing per-agent keys on it is not built).
+- macOS, containers or remote execution backends (only local `bwrap`).
+- Vector retrieval over the literature, network egress control for jailed processes, figures
+  captured from shell commands, and resuming or suspending a run from the chat.
+- WhatsApp is deprecated; Slack's connection can go silent, so Telegram is the recommended channel.
+
+---
+
+## Read more
+
+- Each module's design, interfaces and reference: `src/auto_research/<module>/DOCS.md`, with the
+  package overview in `src/auto_research/DOCS.md`.
+- Every configuration key: `config/DOCS.md`.
+- The toolkit's own contract and packages: the `README.md` files of `research_toolkit`.

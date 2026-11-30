@@ -110,9 +110,11 @@ in one or two sentences what you will change and which `DOCS.md` files you will 
   discards work. Stage explicit paths (never a secret); push only when the human asks; summarise what changed in
   which files. (The runtime's git workflow, P2 §9.9, is application code.)
 - **Keep every `DOCS.md` synced** in the same session, with a changelog entry (out-of-sync docs are a bug), and
-  **`README.md`** whenever a change touches what it describes (build status, architecture, model defaults, getting
-  started, environment); a change is not complete until the README reflects it (a precise edit). The README says what
-  the codebase does and holds; how agents work on it lives here only (user, 2026-11-28).
+  **`README.md`** whenever a change touches what it describes; a change is not complete until the README reflects it
+  (a precise edit). The README is for users (rulings 2026-11-28, 2026-11-30): what the system does and how to install,
+  configure and run it, what works today and what is not yet available, in user terms; never dev material (test
+  tiers and conventions, step numbers, row codes, rulings, plan files, a roadmap, how agents work on the code: those
+  live here and in the module `DOCS.md`).
   **No model identifiers in code** ([§6](#6-config-driven-model-registry)); **no secrets committed** (`.env` +
   `.env.example`); **minimal code**.
 - **Never leak governance files into runtime:** this repository's `CLAUDE.md` and `DOCS.md` files never enter a runtime
@@ -1103,10 +1105,17 @@ User rulings 2026-11-19/20; built step 1 (B5b/B5c, `harness/context.py`; record 
     is `pytest tests -m "not live" -n 4` (≤ 10 min) and the oracle `pytest tests/invariants -n 4` (≤ 3:00, two legs; user 2026-11-22);
   - **live** — `live`: real provider APIs, the network or a person, opt-in with `--live`.
 
-  A quick test that grows a server or a long wait moves to `slow` (by path or test, `tests/conftest.py`). Expensive
-  production pieces are shared only where no test mutates what another reads; a test never gets faster by dropping an
-  assertion or using a stand-in. Tests switch LangSmith tracing off; keep plugins such as pytest-randomly out of the
-  orchestration environment (they leak into fixture gate runs).
+  A quick test that grows a server or a long wait moves to `slow` (by path or test: `SLOW_FILES`, `SLOW_TESTS` in
+  `tests/conftest.py`, so a plain run collects the same tests). Parametrized ids are stable across processes (xdist).
+  Expensive production pieces are shared only where no test mutates what another reads; a test never gets faster by
+  dropping an assertion or using a stand-in. Tests switch LangSmith tracing off (a live test wanting traces turns it on
+  itself); a test needing a provisioned machine (analysis software, `bwrap`, versitygw and Postgres) skips when it is
+  absent; keep plugins such as pytest-randomly out of the orchestration environment (they leak into fixture gate runs).
+  The oracle's two legs: our own loop, and a scripted agent runtime (`tests/runtimes.py`) driven by the production
+  session driver through the door. `--seats` (or `AUTO_RESEARCH_SEATS`, e.g.
+  `'analyst_worker=anthropic:claude-sonnet-5|dashscope:qwen3.7-plus'`) puts any model in any seat for a session without
+  editing configuration; `AUTO_RESEARCH_HARNESS=<package>` (`tests/live_harness.py`, the harness selector) runs a live
+  cell's unit on that agent runtime.
 - **Live API tests:** every module wrapping an external API keeps an opt-in `live` test, run only with `--live`; spend
   by path and `-k`; a test that messages a person or takes a destructive step keeps its own switch. Run the relevant
   live test when working on an integration unless the human says otherwise, credentials are missing, or spend is
@@ -1561,3 +1570,5 @@ ruling; detail in git history.
   16-union limit, $0); `structured_retry_cap` and the dead structured-output path removed; the human's `retire` built
   (catalog v2) and the old 01002901 copy retired; recency by sequence, never the clock (WSL's clock stepped back under
   load); every coding subagent follows §3 "Coding subagents" (memory and the step-6 brief merged into it).
+- 2026-11-30 — Ruling (user): the README is for users (what the system does, install, configure, run, what works
+  today); no dev material (step codes, test tiers, roadmap, agent rules), which lives here and in module `DOCS.md`.
