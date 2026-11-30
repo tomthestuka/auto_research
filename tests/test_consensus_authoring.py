@@ -256,7 +256,9 @@ class AuthoringLead:
         )
 
 
-def test_committed_authoring_reloads_restarts_and_reruns():
+def test_committed_authoring_reruns_the_workers_and_reloads_nothing_itself():
+    """Row K7: the debate reruns the workers after a commit and reloads nothing itself; each
+    worker's fresh turn moves its own view of the toolkit (``Unit.take_toolkit``)."""
     state = {"authored": 0}
     calls: list = []
     workers = [AuthoringWorker("w1", state, stop_after=1), AuthoringWorker("w2", state, stop_after=1)]
@@ -272,12 +274,11 @@ def test_committed_authoring_reloads_restarts_and_reruns():
     assert final.summary == "final"
     assert len(calls) == 1  # one tool authored
     assert calls[0]["direct_branch"] == "ai"
-    assert registry.reloads == 1  # registry refreshed after commit
-    assert all(w.sandbox.restarts == 1 for w in workers)  # sandboxes restarted
+    assert registry.reloads == 0 and all(w.sandbox.restarts == 0 for w in workers)
     assert lead.decided == 1
     # The resume did NOT consume a debate round — converge_on=1 ⇒ exactly one judge call.
     assert lead.judged == [1]
-    # provenance landed in the task instructions reran workers saw it (worker called twice).
+    # The workers reran on the commit (each called twice).
     assert all(w.calls == 2 for w in workers)
 
 
@@ -296,7 +297,6 @@ def test_should_author_false_falls_through_to_debate():
 
     assert final.summary == "final"
     assert calls == []  # never authored
-    assert registry.reloads == 0
     assert lead.judged == [1, 2]  # ordinary debate, capped at max_rounds
 
 
@@ -316,7 +316,6 @@ def test_author_cap_bounds_attempts():
 
     assert final.summary == "final"  # honest finish, no fabrication
     assert len(calls) == 2  # exactly tool_author_cap attempts
-    assert registry.reloads == 2
 
 
 def test_uncommittable_tool_recovers_then_finalizes_at_exhaustion(monkeypatch):
@@ -345,8 +344,6 @@ def test_uncommittable_tool_recovers_then_finalizes_at_exhaustion(monkeypatch):
     assert lead.decided == 3  # re-decided each retry (fed the failure note back)
     assert lead.judged == []  # never entered the debate phase (nothing to adjudicate)
     assert workers[0].calls == 3  # initial report + a rerun after each of the first two misses
-    assert registry.reloads == 0  # nothing ever committed → no reload
-    assert workers[0].sandbox.restarts == 0  # nothing committed → no restart
 
 
 def test_chain_authored_sequentially_reruns_once():
@@ -370,16 +367,14 @@ def test_chain_authored_sequentially_reruns_once():
     assert final.summary == "final"
     assert len(calls) == 2  # both chain tools authored, in order, on one decision
     assert lead.decided == 1  # ONE authoring decision for the whole chain (not one per tool)
-    assert registry.reloads == 1  # a single rerun after the chain, not one reload per tool
-    assert all(w.sandbox.restarts == 1 for w in workers)
     assert all(w.calls == 2 for w in workers)  # initial report + exactly one rerun
     assert lead.judged == [1]
 
 
-def test_partial_chain_commit_reloads_and_reruns():
+def test_partial_chain_commit_reruns():
     """A11: when a chain tool cannot commit, authoring stops at that tool but the committed prefix
-    is a complete, dependency-satisfied set — so it IS loaded (reload + restart) and the workers
-    rerun on it. The run does NOT choke into an honest terminal (that fires only when NOTHING ever
+    is a complete, dependency-satisfied set — so the workers rerun on it (each takes it at its fresh
+    turn, row K7). The run does NOT choke into an honest terminal (that fires only when NOTHING ever
     committed — see test_uncommittable_tool_recovers_then_finalizes_at_exhaustion)."""
     state = {"authored": 0}
     calls: list = []
@@ -404,8 +399,6 @@ def test_partial_chain_commit_reloads_and_reruns():
     assert final.summary == "final"  # resumed + converged, not a finalize-terminal
     assert lead.finalized == 0  # the run did NOT choke on the one failed session
     assert len(calls) == 2  # tool 1 committed, tool 2 attempted+failed → chain stopped there
-    assert registry.reloads == 1  # committed prefix loaded (A11: was 0 before the fix)
-    assert all(w.sandbox.restarts == 1 for w in workers)
     assert all(w.calls == 2 for w in workers)  # initial report + one rerun on the committed prefix
     assert lead.judged == [1]
 
@@ -432,7 +425,6 @@ def test_committed_zero_recovers_on_retry():
     assert lead.finalized == 0  # never finalized honestly — it succeeded on retry
     assert len(calls) == 2  # first attempt failed, second committed
     assert lead.decided == 2  # re-decided after the first miss (fed the failure note back)
-    assert registry.reloads == 1  # reload once the retry committed
     assert workers[0].calls == 3  # initial + rerun after the miss + rerun after the commit
 
 
@@ -453,7 +445,6 @@ def test_chain_budget_caps_total_tools():
 
     assert final.summary == "final"  # honest finish
     assert len(calls) == 2  # cap=2 stops the 3-tool chain at 2
-    assert registry.reloads == 1  # a single rerun on the partial chain (budget then exhausted)
 
 
 def test_no_authoring_when_toolkit_unwired():
@@ -498,7 +489,6 @@ def test_mid_run_unclean_branch_degrades_to_honest_terminal():
 
     assert lead.finalized == 1        # degraded to the honest terminal, not a crash
     assert final.status == "failed"   # honest failure report
-    assert registry.reloads == 0      # nothing committed → no registry reload
 
 
 def test_stop_flag_no_longer_gates_authoring():
@@ -555,13 +545,12 @@ class TerminalMidChainLead(AuthoringLead):
         return outcome
 
 
-def test_terminal_filed_mid_chain_still_reloads_restarts_and_reruns():
+def test_terminal_filed_mid_chain_still_reruns():
     """A terminal filed from the authoring stage ends the CHAIN, never the analysis (A11).
 
-    Whatever committed still has to become callable: without the registry reload and a sandbox
-    restart the freshly committed tools are not registered, and the reran workers get
-    ``exit 127 Tool not registered`` on the capability the run just built — which is what the
-    reviewer's send-back actually received in attempt 5.
+    Whatever committed still has to become callable, so the workers rerun on it (each takes the
+    landing at its fresh turn, row K7): without the rerun the reviewer's send-back received
+    ``exit 127 Tool not registered`` on the capability the run just built (attempt 5).
     """
     state = {"authored": 0}
     calls: list = []
@@ -580,8 +569,6 @@ def test_terminal_filed_mid_chain_still_reloads_restarts_and_reruns():
 
     assert len(calls) == 3               # three links attempted, as the ledger shows
     assert lead._committed_total == 2    # links 1-2 landed, link 3 did not
-    assert registry.reloads == 1         # discovery refreshed despite the terminal form
-    assert all(w.sandbox.restarts == 1 for w in workers)
     assert all(w.calls == 2 for w in workers)  # the workers reran on the committed prefix
     # The analysis continued to a judged report rather than shipping the mid-chain terminal.
     assert final.summary == "final"
@@ -606,7 +593,6 @@ def test_terminal_with_nothing_committed_still_ends_the_analysis():
         ).run(workers, lead, AnalysisTask(question="q"))
     )
 
-    assert registry.reloads == 0
     assert final.status == "failed"
     assert lead.finalized == 1
 
@@ -752,29 +738,52 @@ def test_f9_the_unclean_error_names_the_dirty_paths(tmp_path):
     assert "obsdb_catalog/neutral.py" in str(exc.value)
 
 
-def test_a_reloaded_tool_whose_arguments_declare_no_kind_is_said_loudly(tmp_path):
-    """Input validator (2026-11-03): a committed tool the validator cannot check refuses every call,
-    so the reload says so on the ledger at level 2."""
-    import json
+def test_a_lead_cycle_re_issued_under_a_key_it_ran_reads_the_catalogue_it_was_given(tmp_path):
+    """Row K7 (K8's finding): a tool landed after a cycle started changes the run's catalogue; the same
+    cycle re-executed on a resume (its key ran) reads the catalogue its record holds, so its arguments
+    hash as they did; a fresh key reads the refreshed registry."""
+    from types import SimpleNamespace
 
+    from auto_research.consensus.strategy import _Pass
     from auto_research.monitor.events import RunMonitor
 
-    class KindlessAfterReload(FakeRegistry):
-        manifest_errors: list = []
+    class Registry:
+        text = "Available: fit"
 
-        def reload(self) -> None:
-            super().reload()
-            self.manifest_errors = ["research_toolkit.demo_utils.fit: argument x declares no kind"]
+        def refresh(self) -> bool:
+            return False
 
-    state = {"authored": 0}
-    workers = [AuthoringWorker("w1", state, stop_after=1)]
-    lead = AuthoringLead(cap=3, should_author=True, converge_on=1, state=state, calls=[])
-    ledger = tmp_path / "monitor.jsonl"
-    asyncio.run(DebateToConverge(
-        max_rounds=3, registry=KindlessAfterReload(), toolkit_root=TOOLKIT,
-        direct_branch="ai", monitor=RunMonitor(chatter=10, jsonl_path=ledger),
-    ).run(workers, lead, AnalysisTask(question="q")))
-    events = [json.loads(line) for line in ledger.read_text().splitlines()]
-    [loud] = [e for e in events if e["event"] == "analyst.toolkit.load_error"]
-    assert loud["level"] == 2 and loud["data"]["manifest_errors"] == [
-        "research_toolkit.demo_utils.fit: argument x declares no kind"]
+        def tool_catalogue(self) -> str:
+            return self.text
+
+    class Lead:
+        agent_key = "analyst_lead"
+
+        def __init__(self) -> None:
+            self.ran: set[str] = set()
+            self.tasks: list = []
+
+        def turn_of_key(self, key):
+            return SimpleNamespace(key=key) if key in self.ran else None
+
+        async def run_cycle(self, task, reports, *, key=None, **kwargs):
+            self.ran.add(key)
+            self.tasks.append(task.instructions)
+            return SimpleNamespace(author_budget=0)
+
+    registry, lead = Registry(), Lead()
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
+    debate = DebateToConverge(registry=registry, monitor=monitor)
+    task = AnalysisTask(question="q")
+
+    async def cycle():
+        await debate.lead_cycle(lead, [], [], task, debate_round=0, notify=False,
+                                pass_=_Pass(step=1, results=[]))
+
+    asyncio.run(cycle())
+    registry.text = "Available: fit, band_totals"  # a tool landed in that cycle
+    asyncio.run(cycle())  # the pass re-executed on a resume: the same key, which the lead ran
+    lead.ran.clear()
+    asyncio.run(cycle())  # a key the lead never ran reads the registry as it is now
+    assert ["band_totals" in t for t in lead.tasks] == [False, False, True]
+    assert lead.tasks[0] == lead.tasks[1]

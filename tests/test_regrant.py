@@ -116,7 +116,16 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
     reviewer_net, compactor = drivers.ScriptedProvider(), drivers.ScriptedProvider()
     child_net.link_records = compactor
     compactor.load(["The coder added the tool and its test."])
-    coder.load([coder_edit()])
+    coded = asyncio.Event()
+    edit = coder_edit()
+
+    def edit_then_tell(message, worktree):
+        try:
+            return edit(message, worktree)
+        finally:
+            coded.set()
+
+    coder.load([edit_then_tell])
     colead_net.load(review_script(True))
     link_open, regranted = asyncio.Event(), asyncio.Event()
     seen: dict = {}
@@ -124,6 +133,11 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
     async def submit_once_regranted(sent):
         link_open.set()
         await regranted.wait()
+        # The coder's turn has ended before the submission (its edit made, its answer drained), so the
+        # submit's wait for it never meets the regrant's notice first (row K7: each coder turn starts
+        # with a read of the authoring tip, which moved this race).
+        await coded.wait()
+        await asyncio.sleep(0.5)
         return submit_step()
 
     def job_turn(sent):

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -335,7 +336,7 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.config_paths import load_orchestration_config
     from auto_research.graph.runtime import (
-        RunSeats, default_consensus, prepare_run_environments, wire_seats,
+        RunSeats, prepare_run_environments, wire_seats,
     )
     from auto_research.monitor import RunMonitor
     from auto_research.provenance import ReceiptStore
@@ -408,18 +409,31 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
             # A commit into B: B's registry and REPL reload, A's stay.
             booted_a, pid_a = worker_a.sandbox.booted_commit, worker_a.sandbox._proc.pid
             manifest = b / BETA_PKG / "skills" / "__init__.py"
+            kindless = _entry(BETA, BETA_PKG, "count_bad").replace('"kind": "path", ', "")
             manifest.write_text("TOOL_MANIFEST: dict = {\n" + _entry(BETA, BETA_PKG, "count_words")
-                                + _entry(BETA, BETA_PKG, "count_lines", "count_lines") + "}\n", encoding="utf-8")
+                                + _entry(BETA, BETA_PKG, "count_lines", "count_lines") + kindless + "}\n",
+                                encoding="utf-8")
             fixture.git(b, "commit", "-qam", "count_lines")
-            consensus = default_consensus(orch, run_id=run_id, monitor=monitor, registry=seats.registry,
-                                          pipeline=BETA)
-            await consensus._reload_toolkit(seats.workers)
+            # The chain's notice, as a holder's closed chain posts it (row K7), for B's toolkit only.
+            from auto_research.units.pipeline import CHAIN_NOTICE
+
+            await monitor.record("analyst", CHAIN_NOTICE, level=4, summary="notice", actor="analyst_lead",
+                                 data={"toolkit": BETA, "holder": "analyst_lead", "text": "landed on beta"})
+            # Each worker's next fresh turn takes it (row K7): its view moves to its own toolkit's head.
+            told = [await worker.take_toolkit() for worker in seats.workers]
+            seats.registry.refresh()  # the run's catalogue, as the lead's next cycle reads it
             reloaded = (worker_a.registry.list_tools(), worker_b.registry.list_tools(), seats.registry.list_tools(),
                         worker_a.sandbox.booted_commit, worker_b.sandbox.booted_commit,
                         worker_a.sandbox._proc.pid == pid_a)
-        return reports, booted_a, reloaded
+        return reports, booted_a, reloaded, told
 
-    reports, booted_a, (tools_a, tools_b, tools_run, after_a, after_b, same_repl_a) = asyncio.run(go())
+    reports, booted_a, (tools_a, tools_b, tools_run, after_a, after_b, same_repl_a), told = asyncio.run(go())
+    # The notice reaches the worker that sees beta only; beta's new commit leaves a tool unserved, said loudly.
+    assert told == [[], ["landed on beta"]]
+    ledger = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    (loud,) = [e for e in ledger if e["event"] == "analyst.toolkit.load_error"]
+    assert loud["actor"] == "analyst_worker_1" and loud["level"] == 2
+    assert any("count_bad" in problem for problem in loud["data"]["manifest_errors"]), loud
     assert [r.status for r in reports] == ["succeeded", "succeeded"], reports
     # Each model was offered its own toolkit's tools, and told where its own toolkit lives.
     offered_a, offered_b = models[0].offered, models[1].offered
@@ -437,7 +451,7 @@ def test_two_workers_on_two_toolkits_each_run_their_own(two_toolkits, tmp_path, 
         assert minted.toolkit_root == root.resolve() and is_evidence(minted)
         assert minted.toolkit_commit == (booted_a if name == fixture.TOOLKIT_NAME else
                                          fixture.git(b, "rev-parse", "HEAD~1").strip())
-    # The commit into B reloaded B's registry and the run's, restarted B's REPL at the new commit, and
+    # The commit into B moved B's view (registry and REPL) at its fresh turn and the run's catalogue, and
     # left A's registry and REPL as they were.
     assert f"{BETA}.{BETA_PKG}.count_lines" in tools_b and f"{BETA}.{BETA_PKG}.count_lines" in tools_run
     assert not any(t.startswith(f"{BETA}.") for t in tools_a)

@@ -104,6 +104,10 @@ class JailPolicy:
     only needs *a* ``/tmp`` gets its own, on disk rather than in RAM."""
     tmp_readonly: bool = False
     """``tmp`` bound read-only (a unit's opener reads its unit's ``/tmp`` and writes nothing)."""
+    views: tuple[tuple[str, str], ...] = field(default=())
+    """``(checkout, view)`` pairs: a read-only root (a toolkit checkout in ``ro``) bound from another
+    folder, its pinned view (``sandbox.toolkit_view``, row K7), at the checkout's own path, so the
+    process reads the toolkit at one commit whatever the checkout moves to."""
 
 
 def _config() -> dict:
@@ -221,7 +225,7 @@ UnitKind = Literal["opener", "repl", "shell", "agent"]
 def unit_policy(
     *, kind: UnitKind, read: Iterable[str], write: Iterable[str] = (), toolkits: Iterable[str] = (),
     tmp: Path | str, home: Path | str | None, extra_ro: Iterable[str] = (), extra_rw: Iterable[str] = (),
-    label: str = "", network: bool = True,
+    label: str = "", network: bool = True, views: Mapping[str, str | Path] | None = None,
 ) -> JailPolicy:
     """The jail for one process a unit starts: ``read`` and ``write`` are the unit's reach, ``toolkits``
     the checkouts it declares, ``extra_ro``/``extra_rw`` what this process needs beyond its reach (an
@@ -244,7 +248,9 @@ def unit_policy(
     * the network is ``network``: the unit's ``reach.network`` for its REPL and shell (on by default:
       acquisition tools download; off, ``--unshare-net``, step 5); always on for an **agent** process
       (it talks to its model API), always off for the **opener**, which reads only: every bind
-      read-only (``tmp`` too), no network, no home.
+      read-only (``tmp`` too), no network, no home;
+    * ``views`` maps a toolkit checkout to its pinned view (row K7): the view is bound read-only at the
+      checkout's path (``JailPolicy.views``); a checkout it does not name is bound as itself.
     """
     write, extra_rw, toolkits = tuple(map(str, write)), tuple(map(str, extra_rw)), tuple(map(str, toolkits))
     if (kind == "opener") != (home is None):
@@ -263,8 +269,9 @@ def unit_policy(
         return JailPolicy(ro=tuple(dict.fromkeys((*ro, *rw))), network=False, label=label or kind,
                           tmp=str(tmp), tmp_readonly=True)
     Path(home).mkdir(parents=True, exist_ok=True)
+    pinned = tuple((str(checkout), str(view)) for checkout, view in (views or {}).items())
     return JailPolicy(ro=ro, rw=(*rw, *homes), network=network, home=str(home), label=label or kind,
-                      tmp=str(tmp), home_at=JAIL_HOME_AT)
+                      tmp=str(tmp), home_at=JAIL_HOME_AT, views=pinned)
 
 
 #: Where an analysis or gate process sees its home: outside /tmp, on bwrap's own root.
@@ -326,6 +333,27 @@ def _resolver_bind() -> list[str]:
     return ["--ro-bind", str(target), str(target)]
 
 
+def _view_mount_points(views: Mapping[str, str], entries: Iterable[str]) -> None:
+    """Every entry bound inside a viewed checkout (a work folder, a file a process needs) needs its
+    mount point inside the view, which is bound read-only: one the commit does not hold is made there,
+    an empty folder or file the live entry is bound over (row K7). Production binds nothing inside a
+    toolkit checkout but its environment files, which the commit holds; a test's work folder may
+    lie inside one."""
+    for entry in entries:
+        resolved = Path(entry).resolve()
+        for checkout, view in views.items():
+            if resolved == Path(checkout) or not resolved.is_relative_to(checkout):
+                continue
+            point = Path(view) / resolved.relative_to(checkout)
+            if os.path.lexists(point) or not resolved.exists():
+                continue
+            if resolved.is_dir():
+                point.mkdir(parents=True, exist_ok=True)
+            else:
+                point.parent.mkdir(parents=True, exist_ok=True)
+                point.touch()
+
+
 def jail_argv(policy: JailPolicy) -> list[str]:
     """The ``bwrap`` prefix for one process. Raises when ``bwrap`` is absent: nothing runs unjailed
     (the launch check :func:`check_os_jail_available` refuses such a host before any process starts).
@@ -364,10 +392,18 @@ def jail_argv(policy: JailPolicy) -> list[str]:
     # the reverse) stays meaningful rather than being silently shadowed by declaration order.
     roots = [(entry, "--ro-bind") for entry in policy.ro]
     roots += [(entry, "--bind") for entry in policy.rw]
+    # A pinned toolkit view is bound in its checkout's place, at the checkout's depth (row K7).
+    views = {str(Path(checkout).resolve()): str(Path(view).resolve()) for checkout, view in policy.views}
+    _view_mount_points(views, [*policy.ro, *policy.rw, *policy.ro_files, *policy.masked])
     for entry, mode in sorted(roots, key=lambda pair: len(Path(pair[0]).resolve().parts)):
         resolved = str(Path(entry).resolve())
-        if Path(resolved).exists():
-            argv += [mode, resolved, resolved]
+        source = views.get(resolved, resolved) if mode == "--ro-bind" else resolved
+        if source != resolved and not Path(source).is_dir():
+            # Never the checkout's moving tree in a pinned view's place, never an unbound checkout.
+            raise RuntimeError(f"the pinned view of {resolved} is missing ({source}); the process starts "
+                               "on its pinned commit only")
+        if Path(source).exists():
+            argv += [mode, source, resolved]
     for entry in policy.ro_files:
         resolved = str(Path(entry).resolve())
         if Path(resolved).is_file():
