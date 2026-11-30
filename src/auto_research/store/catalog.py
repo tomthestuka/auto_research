@@ -348,14 +348,20 @@ def claim_seq_sql(alias: str = "p") -> str:
 
 async def move_seq(conn: psycopg.AsyncConnection, pointer: dict[str, Any]) -> int:
     """A pointer row's **recency**: the id of the ``move_current`` event that set it (every move logs one
-    naming bucket, kind, subject and seq: ``move_current``, a demotion, a retirement); 0 when none is
-    found. Comparable with :func:`claim_seq_sql` (one event sequence)."""
+    naming bucket, kind, subject and seq: ``move_current``, a demotion, a retirement). Comparable with
+    :func:`claim_seq_sql` (one event sequence). Raises :class:`CatalogError` naming the pointer when no
+    such event is found (main's ruling: never a silent 0, which would drop a human override)."""
     cur = await conn.execute(
-        "SELECT coalesce(max(e.id), 0) FROM catalog.event e WHERE e.action = 'move_current' "
+        "SELECT max(e.id) FROM catalog.event e WHERE e.action = 'move_current' "
         "AND e.recipe_hash IS NOT DISTINCT FROM %s AND e.detail->>'bucket' = %s AND e.detail->>'kind' = %s "
         "AND e.detail->>'subject' = %s AND e.detail->'seq' = to_jsonb(%s::bigint)",
         (pointer["recipe_hash"], pointer["bucket"], pointer["kind"], pointer["subject"], pointer["seq"]))
-    return (await cur.fetchone())[0]
+    found = (await cur.fetchone())[0]
+    if found is None:
+        raise CatalogError(f"no move_current event records the pointer of ({pointer['bucket']}, {pointer['kind']}, "
+                           f"{pointer['subject']}) at seq {pointer['seq']} (onto {pointer['recipe_hash']}); its "
+                           "recency is unknown, so nothing is promoted past it")
+    return found
 
 
 async def claim_seq(conn: psycopg.AsyncConnection, recipe_hash: str) -> int:

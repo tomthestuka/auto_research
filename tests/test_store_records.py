@@ -422,17 +422,41 @@ def test_a_store_that_cannot_be_listed_before_the_call_refuses_it(world):
     assert receipt is None and world.sandbox.tool_calls == []
 
 
-def test_a_catalog_that_does_not_answer_before_the_call_refuses_it(world, monkeypatch):
-    """The call's window opens at the catalog's last event id: a catalog that does not answer then
-    refuses the call, as an unlisted store does (what the call makes could not be found afterwards)."""
+def test_a_catalog_that_does_not_answer_before_the_call_is_a_run_incident(world, monkeypatch):
+    """The call's window opens at the catalog's last event id: a catalog that still does not answer after
+    its retries is the store's outage, a run incident (row RC0's rule), and the call does not run."""
+    from auto_research.agents.react import StoreUnreachable
+    from auto_research.harness.loop import RunIncident
     from auto_research.store import records as records_module
 
-    real = records_module.StoreRecords._dsn
-    monkeypatch.setattr(records_module.StoreRecords, "_dsn",
-                        lambda self, store: real(self, store).replace(f"port={world.store.ports.catalog}", "port=1"))
-    out, receipt = world.call(SCRIBBLE, {"key": "k/s10b/x.txt"})
-    assert out.is_error and "This call was not run" in out.text and "catalog of store db did not answer" in out.text
-    assert receipt is None and world.sandbox.tool_calls == []
+    real, asked = records_module.StoreRecords._dsn, []
+
+    def silent(self, store):
+        asked.append(store)
+        return real(self, store).replace(f"port={world.store.ports.catalog}", "port=1")
+
+    monkeypatch.setattr(records_module.StoreRecords, "_dsn", silent)
+    monkeypatch.setattr(records_module, "CATALOG_RETRY_S", 0.0)
+    with pytest.raises(StoreUnreachable, match="catalog of store db did not answer before a call, 2 attempts"):
+        world.call(SCRIBBLE, {"key": "k/s10b/x.txt"})
+    assert issubclass(StoreUnreachable, RunIncident) and asked == ["db", "db"]
+    assert world.sandbox.tool_calls == []
+
+
+def test_a_catalog_that_answers_on_its_second_attempt_lets_the_call_run(world, monkeypatch):
+    from auto_research.store import records as records_module
+
+    real, asked = records_module.StoreRecords._dsn, []
+
+    def silent_once(self, store):
+        asked.append(store)
+        return real(self, store).replace(f"port={world.store.ports.catalog}", "port=1") if len(asked) == 1 \
+            else real(self, store)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_dsn", silent_once)
+    monkeypatch.setattr(records_module, "CATALOG_RETRY_S", 0.0)
+    out, receipt = world.call(SCRIBBLE, {"key": "k/s10c/x.txt"})
+    assert not out.is_error and receipt is not None and len(asked) >= 2
 
 
 # -- flags across runs (the catalog's product_flag) -------------------------------------------------

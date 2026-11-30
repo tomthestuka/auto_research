@@ -38,6 +38,7 @@ import hashlib
 import os
 import re
 import threading
+import time
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timezone
@@ -237,6 +238,10 @@ class _Ticket:
     events: dict[str, int]
 
 
+#: Attempts at reading a catalog before a call, and the pause between them (as the store's S3 client
+#: retries: ``config.LocalStore.admin_client``, two attempts); then the store is unreachable.
+CATALOG_ATTEMPTS, CATALOG_RETRY_S = 2, 1.0
+
 #: The catalog events by which a call's own products are found in its window: every claim (a new one, a
 #: retry, a takeover, a restart, a renew), a commit, a fail; a product stored and never committed is
 #: named by its claim.
@@ -382,26 +387,36 @@ class StoreRecords:
                 await asyncio.to_thread(self._end, ticket, io, frozenset(declared), list(given))
 
     def _last_events(self, io: CallIO | None = None) -> dict[str, int]:
-        """The largest event id each store's catalog holds now (the call's window bounds). At the
-        bracket's open a catalog that does not answer refuses the call (``StoreRecordError``, as an
-        unlisted store does); at its close it marks the call ``unverified`` and that store's products
-        are found by their objects only (an open-ended window would reach the next call). Read at the close, after the call returned: the call's own claim, commit and
-        fail each commit before its SQL call returns, so their events lie at or below this id."""
+        """The largest event id each store's catalog holds now (the call's window bounds).
+
+        At the bracket's open a catalog that does not answer is tried :data:`CATALOG_ATTEMPTS` times (as
+        the store's S3 client retries), then raised as ``agents.react.StoreUnreachable``, a run incident
+        (main's ruling, the store outage rule of row RC0). At its close it marks the call ``unverified``
+        and that store's products are found by their objects only (an open-ended window would reach the
+        next call). Read at the close, after the call returned: the call's own claim, commit and fail
+        each commit before its SQL call returns, so their events lie at or below this id."""
         import psycopg
 
         found: dict[str, int] = {}
         for name in sorted({area.store for area in self.writable}):  # where the unit's login can claim
-            try:
-                with psycopg.connect(self._dsn(name), autocommit=True, connect_timeout=10,
-                                     options="-c statement_timeout=10000") as conn:
-                    found[name] = conn.execute("SELECT coalesce(max(id), 0) FROM catalog.event").fetchone()[0]
-            except Exception as exc:  # noqa: BLE001
-                if io is None:
-                    raise StoreRecordError(f"the catalog of store {name} did not answer before the call "
-                                           f"({type(exc).__name__}), so what the call makes there could not "
-                                           "be recorded; state the store fault in your report") from exc
-                io.unverified(f"the catalog of store {name} did not answer after the call; the products it "
-                              "made there are found by their objects only")
+            for attempt in range(1, CATALOG_ATTEMPTS + 1):
+                try:
+                    with psycopg.connect(self._dsn(name), autocommit=True, connect_timeout=10,
+                                         options="-c statement_timeout=10000") as conn:
+                        found[name] = conn.execute("SELECT coalesce(max(id), 0) FROM catalog.event").fetchone()[0]
+                    break
+                except psycopg.OperationalError as exc:  # no answer: a refusal it answered stays what it is
+                    if io is not None:
+                        io.unverified(f"the catalog of store {name} did not answer after the call; the products "
+                                      "it made there are found by their objects only")
+                        break
+                    if attempt < CATALOG_ATTEMPTS:
+                        time.sleep(CATALOG_RETRY_S)
+                        continue
+                    from auto_research.agents.react import StoreUnreachable
+
+                    raise StoreUnreachable(f"the catalog of store {name} did not answer before a call, "
+                                           f"{CATALOG_ATTEMPTS} attempts ({type(exc).__name__}: {exc})") from exc
         return found
 
     def _log_stores(self) -> list[Any]:

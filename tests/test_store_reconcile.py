@@ -916,6 +916,32 @@ def test_a_human_override_yields_to_a_product_claimed_after_it_whatever_its_reco
     asyncio.run(go())
 
 
+def test_a_pointer_whose_move_no_event_records_stops_the_pass_naming_it(env):
+    """Main's ruling: a human override whose recency cannot be read raises, naming the pointer, never a
+    silent 0 that would drop the override."""
+    async def go():
+        subject = _subject()
+        async with Producer(env) as w:
+            old, _ = await w.product(subject, b"old", n=0)
+            await w.product(subject, b"new", n=1)
+        await reconcile.reconcile(env.store, run="t-seq-lost")
+        pointer = await _current(env, subject)
+        async with await _human(env) as human:
+            await catalog.move_current(human, BUCKET, KIND, subject, old, pointer["seq"], "keep old")
+        async with await env.admin() as conn:  # a pointer row no move event records
+            await conn.execute("UPDATE catalog.current SET seq = seq + 100 WHERE bucket = %s AND kind = %s "
+                               "AND subject = %s", (BUCKET, KIND, subject))
+        try:
+            with pytest.raises(catalog.CatalogError, match=f"pointer of .{BUCKET}, {KIND}, {subject}. at seq"):
+                await reconcile.reconcile(env.store, run="t-seq-lost")
+        finally:  # the module's store is shared: later passes read every pointer
+            async with await env.admin() as conn:
+                await conn.execute("UPDATE catalog.current SET seq = seq - 100 WHERE bucket = %s AND kind = %s "
+                                   "AND subject = %s", (BUCKET, KIND, subject))
+        assert (await _current(env, subject))["recipe_hash"] == old
+    asyncio.run(go())
+
+
 def test_a_product_committed_during_the_pass_is_left_for_the_next_one_whatever_its_recorded_time(
         env, monkeypatch):
     """The pass's snapshot is an object id, not a time: a row committed after the listing began, recorded

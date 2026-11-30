@@ -330,7 +330,8 @@ recipe (its object rows name deleted versions).
   (`PRODUCTION_ACTIONS`: `claim`, `claim.retry`, `claim.takeover`, `claim.restart`; a renew continues a
   production and adoption keeps it, as `claimed_at` did): `claim_seq_sql(alias)` (SQL),
   `claim_seq(conn, hash)`. A pointer move's recency is the id of its `move_current` event (every move,
-  demotion and retirement logs one naming bucket, kind, subject and seq): `move_seq(conn, pointer)`. No
+  demotion and retirement logs one naming bucket, kind, subject and seq): `move_seq(conn, pointer)`, which
+  raises `CatalogError` naming the pointer when no event records it (never a silent 0). No
   schema change: the event and object ids already exist. Leases stay on the wall clock (a duration, not
   an order).
 - The human's retire: `retire(conn, recipe_hash, reason, replacement, expected_seq)`, `retire_done(conn,
@@ -622,6 +623,11 @@ check_store_integrity()   preflight store_integrity: the cheap check only, admin
 | `reconcile`, `reconciler_session`, `integrity_problems`, `check_store_integrity`, `main` | See Interfaces. |
 
 ### Residuals (accepted limits)
+- **Recency by sequence (2026-11-30).** The toolkit's `data_catalog` spells the claim actions a second
+  time (it imports nothing from the runtime); the runtime test of its query exercises a first claim only
+  and runs the query as the admin role, not as a unit's login. Each call costs two catalog connections
+  (the window's bounds). `move_seq`'s lookup reads the event log without its index (fine at today's size).
+  The edited-vs-mismatch label compares S3's LastModified with a row's time (both fail the product).
 - **An edit after the first verify that keeps both the size and the LastModified recorded at the last hash is not seen.** LastModified has 1 s precision, so this means an edit in the same second as the version's last write, or one that restores the old mtime (`cp -p`, `rsync -t`). A `GET` through boto3's checksum validation (the toolkit helper's read) still refuses it.
 - **Every unrecorded version is read back (HEAD) at every pass.** Abandoned folders and stray uploads stay, so this grows with them; their flags are written once.
 - **A producer still uploading after its lease expired** has its versions flagged as orphans ("no recipe.json") until it commits; the flags stay as history.
@@ -896,8 +902,10 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
 - `records.store_location_problem(arguments, names, cwd, stores=None) -> str | None`.
 - `records.StoreRecords(..., reconciler=None)`; `.stamp_flags(writes, flags, receipt, window=None) -> [note]`;
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
-  the unit writes). Read before the call, a catalog that does not answer refuses the call
-  (`StoreRecordError`, as an unlisted store does); read after it, the call is marked `unverified` and that
+  the unit writes). Read before the call, a catalog that does not answer is tried `CATALOG_ATTEMPTS` (2)
+  times, `CATALOG_RETRY_S` (1 s) apart, as the store's S3 client retries, then raised as
+  `agents.react.StoreUnreachable`, a run incident (row RC0's outage rule; a refusal it answered stays what
+  it is); read after it, the call is marked `unverified` and that
   store's products are found by their objects only (an open-ended window would reach the next call). The
   window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
   taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
@@ -1027,3 +1035,6 @@ current behaviour; this list keeps each one-line.
 - 2026-11-30 — Recency review fixes: a window the catalog did not close is searched for nothing (objects
   only); the window finds every claim kind (`records.WINDOW_ACTIONS`), not only a first claim; `move_seq`
   compares the event's seq as JSON.
+- 2026-11-30 — Main's rulings on the recency review: `catalog.move_seq` raises naming the pointer when no
+  event records it; a catalog silent before a call is retried (`records.CATALOG_ATTEMPTS`) then a run
+  incident (`StoreUnreachable`), no longer the call's refusal.
