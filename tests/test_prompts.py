@@ -551,3 +551,58 @@ def test_the_conventions_teach_the_boxes_the_runtime_draws(tmp_path) -> None:
     assert {b.split(" ", 1)[0][1:] for b in taught} == {box.value for box in Box}
     assert {_box_shape(b) for b in taught} <= {_box_shape(b) for b in drawn}, (taught, drawn)
     assert not re.search(r"\d \[[\w:.-]+#/", conventions), "the retired 'value [handle#/pointer]' form"
+
+
+# ── the channel tools a prompt describes (main's ruling C3, 2026-11-30) ─────────────────────────
+
+
+def test_a_channel_span_is_kept_when_its_condition_holds_and_dropped_otherwise() -> None:
+    from auto_research.agents.prompts import render_channel
+
+    text = "a<?spawn  S?><?!spawn  N?><?spawn|!spawn  E?><?spawn&!spawn  X?>."
+    assert render_channel(text) == render_channel(text, {"spawn"}) == "a S E."
+    assert render_channel(text, ()) == render_channel(text, {"ask"}) == "a N E."
+    assert render_channel("multi<?spawn \nline\n?>end", ()) == "multiend"
+    with pytest.raises(ValueError, match="no channel tool"):
+        render_channel("<?ask x?>")  # every unit holds ask (user ruling 2026-11-30)
+    with pytest.raises(ValueError, match="does not close"):
+        render_channel("<?spawn x")
+
+
+@pytest.mark.parametrize("role", sorted(PROMPT_FILENAMES))
+def test_a_prompt_names_spawn_only_for_a_unit_holding_it(role: str) -> None:
+    """Every holding renders, and `spawn` is named in a unit's prompt exactly when the unit holds it
+    (each mention lies inside a span; the conventions every unit reads name it); `ask` stays in both."""
+    from auto_research.agents.prompts import UNIT_ROLES
+
+    for held in ({"spawn"}, set()):
+        for pipeline in (False, True):  # a unit granted the coding pipeline reads its guidance too
+            text = load_prompt(role, channel=held, pipeline=pipeline)  # type: ignore[arg-type]
+            if role in UNIT_ROLES:
+                assert ("`spawn`" in text) == ("spawn" in held), (role, held, pipeline)
+                assert "**A quick job: `ask`.**" in text, (role, held, pipeline)
+    assert load_prompt(role, channel={"spawn"}) == load_prompt(role)  # type: ignore[arg-type]
+
+
+def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant_restores_it() -> None:
+    """``Unit._default_prompt`` follows ``units.spawn.channel_tools``; ``units.wiring.run_on_seat`` (a
+    seat file, a regrant) rebuilds the prompt when the grant gives or withdraws ``spawn``."""
+    from tests.seats import NoCallModel
+
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.units.seats import Seat
+    from auto_research.units.spawn import channel_tools
+    from auto_research.units.wiring import run_on_seat
+
+    worker = AnalystWorkerAgent(model=NoCallModel())
+    assert channel_tools(worker.definition) == {"spawn"}
+    assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst_worker")
+    bare = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(update={"spawn": ()})})
+    run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.yaml"), bare, "0"))
+    assert channel_tools(bare) == set()
+    assert worker.prompt == load_prompt("analyst_worker", channel=())
+    assert "`spawn`" not in worker.prompt and "spawn a child" not in worker.prompt
+    assert "**A quick job: `ask`.**" in worker.prompt and "Give a job a separable" in worker.prompt
+    regranted = bare.model_copy(update={"grant": bare.grant.model_copy(update={"spawn": ("analyst_worker",)})})
+    run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.v2.yaml"), regranted, "0"))
+    assert worker.prompt == load_prompt("analyst_worker")

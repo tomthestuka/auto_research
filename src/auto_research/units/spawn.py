@@ -232,6 +232,15 @@ def _grant_text(grant: Any) -> str:
             + (f", max_depth {grant.max_depth}" if grant.max_depth is not None else ""))
 
 
+def channel_tools(definition: Any) -> frozenset[str]:
+    """The channel tools a unit of ``definition`` holds among those a grant decides
+    (``agents.prompts.CHANNEL_TOOLS``), the one rule its spawn right and its prompt follow: ``spawn`` when
+    its grant lists a definition to spawn (an empty list declares no spawn tool). ``ask`` and ``message``
+    every unit holds (user ruling 2026-11-30)."""
+    grant = getattr(definition, "grant", None)
+    return frozenset({"spawn"}) if grant is not None and grant.spawn else frozenset()
+
+
 def withdrawn_names(before: Any, after: Any) -> list[str]:
     """The tools a change from grant ``before`` to ``after`` withdraws: ``spawn`` (and ``regrant``)
     when no definition is left to spawn, ``author_chain`` when no toolkit is left to author into."""
@@ -327,9 +336,8 @@ class Spawner:
         unit.ask_right = AskRight(self, instance)
 
     def _grant(self, unit: Any, instance: str) -> None:
-        grant = unit.definition.grant
-        if grant is not None and grant.spawn:  # an empty spawn list declares no spawn tool
-            unit.spawn_right = SpawnRight(self, instance, grant)
+        if "spawn" in channel_tools(unit.definition):
+            unit.spawn_right = SpawnRight(self, instance, unit.definition.grant)
 
     # -- a spawn --------------------------------------------------------------------------------
 
@@ -1142,5 +1150,5 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["REGRANT", "REGRANT_REFUSED", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
+__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]

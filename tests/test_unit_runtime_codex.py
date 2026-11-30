@@ -954,7 +954,7 @@ def _png_bytes() -> bytes:
 def test_a_unit_on_codex_reads_its_tool_name_note_after_the_conventions():
     """Ruling (b): a unit whose member names openai-codex reads ``prompts/runtime_openai-codex.md``
     between ``conventions.md`` and its role's prompt; the note names Codex's real tools."""
-    from auto_research.agents.prompts import prompts_dir, render_note
+    from auto_research.agents.prompts import prompts_dir, render_channel, render_note
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
@@ -963,7 +963,7 @@ def test_a_unit_on_codex_reads_its_tool_name_note_after_the_conventions():
     # Rendered for the tools the worker holds (re-review item 5).
     note = render_note((prompts_dir() / "runtime_openai-codex.md").read_text(encoding="utf-8").strip(),
                        note_tools(definition_of("analyst_worker")))
-    conventions = (prompts_dir() / "conventions.md").read_text(encoding="utf-8").strip()
+    conventions = render_channel((prompts_dir() / "conventions.md").read_text(encoding="utf-8")).strip()  # every channel tool held
     with seated(analyst_worker=seat("openai", _gpt_worker_model(), harness="openai-codex")):
         prompt = AnalystWorkerAgent().prompt
     assert prompt.index(conventions) < prompt.index(note)

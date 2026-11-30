@@ -809,7 +809,7 @@ def test_a_unit_on_this_runtime_reads_its_tool_name_note_after_the_conventions()
     """Ruling (b): a unit whose member names claude-agent-sdk reads ``prompts/runtime_claude-agent-sdk.md``
     between ``conventions.md`` and its role's prompt, rendered for the tools it holds (re-review
     item 5); on our own loop it reads no note."""
-    from auto_research.agents.prompts import load_prompt, prompts_dir, render_note
+    from auto_research.agents.prompts import load_prompt, prompts_dir, render_channel, render_note
     from auto_research.agents.roles import AnalystWorkerAgent
     from auto_research.units.definitions import definition_of
     from auto_research.units.runtimes import note_tools
@@ -817,7 +817,7 @@ def test_a_unit_on_this_runtime_reads_its_tool_name_note_after_the_conventions()
 
     raw = (prompts_dir() / "runtime_claude-agent-sdk.md").read_text(encoding="utf-8").strip()
     note = render_note(raw, note_tools(definition_of("analyst_worker")))
-    conventions = (prompts_dir() / "conventions.md").read_text(encoding="utf-8").strip()
+    conventions = render_channel((prompts_dir() / "conventions.md").read_text(encoding="utf-8")).strip()  # every channel tool held
     with seated(analyst_worker=seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")):
         on_sdk = AnalystWorkerAgent().prompt
     with seated(analyst_worker=seat("anthropic", "claude-sonnet-5")):

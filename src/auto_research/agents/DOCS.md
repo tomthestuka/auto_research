@@ -848,7 +848,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime prompts must not reference.
 - `prompts_dir(root=None)` — returns an injected prompt root or the repository's
   top-level `prompts/` directory.
-- `load_prompt(role, root=None, runtime=None, tools=())` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`). `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them). `render_channel(text, held=None)` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `CHANNEL_TOOLS` = `spawn`; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another tool or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
 - `CallableModel` — protocol for injected model handles in role tests and
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
@@ -1384,3 +1384,6 @@ Rulings in force (detail in the body where it states current behaviour):
   `react.OVERSEER_BLOCKS`/`OVERSEER_FIELDS` and their `report_blocks` branch; `prompts`: role `overseer`
   (`overseer.md`, read alone, no conventions) and `UNIT_PROMPT_ROLES` (the prompts a unit definition may
   name); `roles._team_for_role("overseer")` is team `overseer`.
+- 2026-11-30 — Main's ruling C3 (topology experiment): a prompt describes only the channel tools its unit holds.
+  `prompts.CHANNEL_TOOLS`, `render_channel` and `load_prompt(..., channel=)`; with every channel tool held the
+  text is byte-identical to before (checked against every role, pipeline and runtime note).

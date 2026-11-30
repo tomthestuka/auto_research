@@ -600,18 +600,22 @@ def run_on_seat(unit: Any, seat: Any) -> None:
     definition set on it, and, when the file names another model role or prompt than the definition
     the unit was built on, that role's first member (§6) and that prompt file; its prompt is rebuilt
     too when its runtime or the tools its runtime note names change (another member's ``harness:``,
-    other tool sets, a coding pipeline granted or withdrawn: its guidance, row K4)."""
+    other tool sets, a coding pipeline granted or withdrawn: its guidance, row K4; ``spawn`` granted or
+    withdrawn: its channel text, ``units.spawn.channel_tools``)."""
     from auto_research.models import resolve
     from auto_research.units.runtime import runtime_name
+    from auto_research.units.spawn import channel_tools
 
     built = unit.definition
-    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.author_toolkit)
+    before = (built.prompt, runtime_name(unit), built.tool_sets, built.execution, built.author_toolkit,
+              channel_tools(built))
     unit.seat, unit.definition = seat, seat.definition
     if seat.definition.model != built.model:
         unit.model = resolve(seat.definition.model).handles[0]
-    # The prompt follows its file, and its runtime note the runtime and the tools the unit holds.
+    # The prompt follows its file, its runtime note the runtime and the tools the unit holds, and its
+    # channel text the channel tools its grant gives.
     if (seat.definition.prompt, runtime_name(unit), seat.definition.tool_sets,
-            seat.definition.execution, seat.definition.author_toolkit) != before:
+            seat.definition.execution, seat.definition.author_toolkit, channel_tools(seat.definition)) != before:
         unit.prompt = unit._default_prompt()
 
 

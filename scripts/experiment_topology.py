@@ -4,10 +4,11 @@ task through the production entry point, a $14 stop, scoring, a blind export and
 
 Arms (same task, same seats and models; one launch option apart):
 
-- ``F``  fixed: every starting seat's grant has ``spawn: []`` (no ``spawn``/``regrant`` tool), the
-  coding pipeline's ``author_tools`` kept; ``ask`` withheld by ``grant.ask: false`` once the grant
-  carries that field (until then a real F run is refused; a dry F run says so in its record);
-- ``D``  dynamic: the templates as they are (spawn and ask offered, not prompted);
+- ``F``  fixed: every starting seat's grant has ``spawn: []`` (no ``spawn``/``regrant`` tool, its prompt
+  without the spawn guidance), the coding pipeline's ``author_tools`` kept; ``ask`` and ``message`` stay,
+  as in every arm (user ruling 2026-11-30: ``ask`` is available from anywhere to anywhere, like
+  ``message``);
+- ``D``  dynamic: the templates as they are (spawn offered, not prompted);
 - ``DC`` D plus ``run_research(overseer=True)`` (row E3).
 
 Every trial starts from the same empty state, outside both repositories, in a neutral folder
@@ -87,6 +88,8 @@ BRIEF = (
     "(viscous and turbulent stress) each contribute to heating and to angular-momentum transport within an "
     "accretion disk. Then apply it to several sources and compare its results with published values."
 )
+#: Each arm's launch: ``withhold`` gives every starting seat ``grant.spawn: []``; ``overseer`` is
+#: ``run_research(overseer=)``. ``ask`` and ``message`` are offered in every arm.
 ARMS = {
     "F": {"withhold": True, "overseer": False},
     "D": {"withhold": False, "overseer": False},
@@ -465,24 +468,18 @@ def stop_store(exp: Path, setup: dict[str, Any]) -> None:
 
 # ── the child: one run through run_research ───────────────────────────────────────────────────
 
-def arm_seats(arm: str) -> tuple[dict[str, Any] | None, str | None]:
-    """The launch's seat edits for ``arm`` (``run_research(seats=)``) and what could not be withheld.
-    F: every starting seat's template grant with ``spawn: []`` and, when the grant has the field,
-    ``ask: false``; D and DC: none (the templates)."""
+def arm_seats(arm: str) -> dict[str, Any] | None:
+    """The launch's seat edits for ``arm`` (``run_research(seats=)``): F, every starting seat's template
+    grant with ``spawn: []``; D and DC none (the templates)."""
     if not ARMS[arm]["withhold"]:
-        return None, None
+        return None
     from auto_research.graph.runtime import _seat_classes, _templates
-    from auto_research.schemas.unit import Grant
 
     edits = {}
     for name, definition in _templates(_seat_classes()).items():
         grant = definition.grant.model_dump(mode="json") if definition.grant is not None else {}
-        grant["spawn"] = []
-        if "ask" in Grant.model_fields:
-            grant["ask"] = False
-        edits[name] = {"grant": grant}
-    missing = None if "ask" in Grant.model_fields else "ask: the grant has no ask field; every unit can ask"
-    return edits, missing
+        edits[name] = {"grant": {**grant, "spawn": []}}
+    return edits
 
 
 def watch_cost(ledger: Path, limit: float, stop_file: Path) -> None:
@@ -518,7 +515,7 @@ def child_launch(spec_path: Path) -> int:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     folder = spec_path.parent
     arm, run_id = spec["arm"], spec["run_id"]
-    seats, missing = arm_seats(arm)
+    seats = arm_seats(arm)
     request = ResearchRequest(question=BRIEF)
     kwargs: dict[str, Any] = {"human_channel": "none", "run_id": run_id, "seats": seats,
                               "install_signal_handlers": True}
@@ -528,8 +525,8 @@ def child_launch(spec_path: Path) -> int:
         raise SystemExit("run_research has no overseer option yet (row E3): arm DC cannot launch")
     ledger = resolve_record(run_id, "monitor.jsonl")
     (folder / "launch_args.json").write_text(json.dumps(
-        {"request": request.model_dump(mode="json"), **kwargs, "not_withheld": missing,
-         "ledger": str(ledger), "limit_usd": spec.get("limit_usd")}, indent=1), encoding="utf-8")
+        {"request": request.model_dump(mode="json"), **kwargs, "ledger": str(ledger),
+         "limit_usd": spec.get("limit_usd")}, indent=1), encoding="utf-8")
     if spec.get("limit_usd") is not None:
         threading.Thread(target=watch_cost, args=(ledger, float(spec["limit_usd"]), folder / "stop.json"),
                          daemon=True).start()
@@ -574,11 +571,6 @@ def wait_launch_args(folder: Path, child: subprocess.Popen) -> dict[str, Any] | 
 
 def run_trial(exp: Path, arm: str, trial: str | None, *, accept_drift: str | None) -> None:
     meta = load_exp(exp)
-    if arm == "F":
-        from auto_research.schemas.unit import Grant
-
-        if "ask" not in Grant.model_fields:
-            raise SystemExit("arm F needs ask withheld (grant.ask, awaiting the user's ruling); not launched")
     drift = {k: (v, meta["code"].get(k)) for k, v in code_state().items() if v != meta["code"].get(k)}
     if drift and not accept_drift:
         raise SystemExit(f"the code, config or prompts differ from the experiment's init: {sorted(drift)}; "
@@ -943,21 +935,27 @@ def render_request(body: dict) -> str:
 
 def child_prompts(arm: str) -> int:
     """Print (JSON) each starting seat's static system prompt for ``arm`` as the unit builds it
-    (``Unit.system_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline), the
-    overseer's seat included when the arm launches it."""
+    (``Unit._default_prompt``'s ``load_prompt`` call: conventions, runtime note, role file, pipeline, the
+    channel tools its seat's grant gives, the arm's seat edits applied), the overseer's seat included
+    when the arm launches it."""
     from auto_research.agents.roles import load_prompt
     from auto_research.graph.runtime import _seat_classes, _templates
     from auto_research.models.registry import resolve
     from auto_research.units.definitions import UNIT_PROMPTS
+    from auto_research.schemas.unit import Grant
     from auto_research.units.runtimes import note_tools
+    from auto_research.units.spawn import channel_tools
 
+    edits = arm_seats(arm)
     out = {}
     for name, definition in _templates(_seat_classes(overseer=ARMS[arm]["overseer"])).items():
+        if edits and name in edits:
+            definition = definition.model_copy(update={"grant": Grant(**edits[name]["grant"])})
         # A worker seat runs on its own member of the role (``graph.runtime.default_workers``), every other on the first.
         index = int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") else 0
         runtime = resolve(definition.model).handles[index].config.runtime
         out[name] = load_prompt(UNIT_PROMPTS[definition.prompt], runtime=runtime, tools=note_tools(definition),
-                                pipeline=bool(definition.author_toolkit))
+                                pipeline=bool(definition.author_toolkit), channel=channel_tools(definition))
     print(json.dumps(out))
     return 0
 

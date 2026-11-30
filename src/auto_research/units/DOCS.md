@@ -531,7 +531,9 @@ same-turn call, the coders follow the toolkit).
   applies at the child's next turn start, fresh or a kept turn a text resumes (`Unit._take_regrant` →
   `Spawner._apply_grant`): the run's table, `run_on_seat` (definition and prompt), the spawn right
   rebuilt, the coding pipeline built on the toolkit's queue when newly granted and dropped when withdrawn,
-  and the tools it withdraws (`withdrawn_names`: `spawn` and `regrant` when no definition is left to
+  and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds, `spawn` when its
+  grant lists a definition (`ask`, `message` every unit holds), the one rule its spawn right and its prompt follow;
+  `withdrawn_names`: `spawn` and `regrant` when no definition is left to
   spawn, `author_chain` when no toolkit is left), refused from then on "withdrawn by <parent>"
   (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
   declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
@@ -1756,3 +1758,7 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Overseer, main's rulings C3, C4, C6: `FAILURE_LIMIT` (3) reviews failed in a row end the run as a
   run incident; the overseer's seat takes edits to `model` and `caps` only (`SEAT_EDITS`, refused at the
   launch's seat check); `overseer.review` names `compaction_cost_usd` (the seed's fork) beside `cost_usd`.
+- 2026-11-30 — Main's ruling C3: `spawn.channel_tools(definition)` (the one rule `Spawner._grant` and the prompt
+  follow); `Unit._default_prompt` renders the prompt for it (`load_prompt(..., channel=)`); `wiring.run_on_seat`
+  rebuilds the prompt when it changes (a seat file or a regrant giving or withdrawing `spawn`). A spawned child
+  whose grant spawns nothing no longer reads the spawn guidance.
