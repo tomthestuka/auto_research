@@ -205,9 +205,10 @@ class Channel:
             wait_for_reply_tool_def,
         )
 
-        defs = [message_tool_def(self._directory()), list_peers_tool_def(), view_receipt_tool_def()]
+        spawn = self.seat.spawn is not None  # a description names child units only for a seat that spawns
+        defs = [message_tool_def(self._directory()), list_peers_tool_def(spawn=spawn), view_receipt_tool_def()]
         if WAIT_FOR_REPLY not in base:
-            defs.append(wait_for_reply_tool_def())
+            defs.append(wait_for_reply_tool_def(spawn=spawn))
         if self.seat.spawn is not None:
             from auto_research.agents.react import spawn_tool_def
 
@@ -339,6 +340,7 @@ class Channel:
             outstanding=lambda: seat.router.outstanding(seat.agent_key)
             + (list(seat.spawn.working()) if seat.spawn is not None else [])
             + (list(seat.ask.waiting()) if seat.ask is not None else []),
+            spawn=seat.spawn is not None,
         )
 
     async def spawn(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:

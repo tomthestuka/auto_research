@@ -256,9 +256,8 @@ chat, read-only.
 
 ### The overseer (optional)
 
-Add `--overseer` (or `run_research(..., overseer=True)`) to have an extra agent review every piece of work an agent
-hands to another (a new helper agent or a question to a teammate) before it goes; a rejected hand-out returns to its
-author with the reasons. Off by default; it uses the `overseer` model role in `config/models.yaml`.
+Add `--overseer` (or `run_research(..., overseer=True)`) to have an extra agent review every new helper agent an agent
+starts before it starts; a rejected one returns to its author with the reasons. Off by default; it uses the `overseer` model role in `config/models.yaml`.
 
 ### Resuming
 

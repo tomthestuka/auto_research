@@ -400,15 +400,17 @@ def message_tool_def(directory: Sequence[str]) -> dict:
     }
 
 
-def list_peers_tool_def() -> dict:
-    """Definition of ``list_peers`` — who this seat can message, and what each is doing now."""
+def list_peers_tool_def(*, spawn: bool = True) -> dict:
+    """Definition of ``list_peers`` — who this seat can message, and what each is doing now; its child
+    units named only for a seat holding ``spawn`` (``units.spawn.channel_tools``)."""
     return {
         "name": LIST_PEERS_TOOL,
         "description": (
             "List who you can message: each team member's address, role and model, and whether "
             "it is working now, has finished its turn (a text resumes it), or has not started; "
-            "the human, when one is attending; and your child units and open jobs, when you have "
-            "any. Free: calling it costs no tool budget."
+            "the human, when one is attending; and your "
+            + ("child units and open jobs" if spawn else "open jobs")
+            + ", when you have any. Free: calling it costs no tool budget."
         ),
         "input_schema": {"type": "object", "properties": {}},
     }
@@ -721,8 +723,10 @@ async def execute_wait_for_reply(
     arguments: Mapping[str, Any],
     *,
     outstanding: Callable[[], list[str]],
+    spawn: bool = True,
 ) -> ToolOutcome:
-    """Park until a message reaches this seat, or ``timeout_s`` passes (a seat with no coder).
+    """Park until a message reaches this seat, or ``timeout_s`` passes (a seat with no coder); its
+    "nothing outstanding" text names child units only for a seat holding ``spawn``.
 
     Returns at once when a message is already waiting, and when nothing is outstanding — no open
     question to the human, no resumed seat still in its turn — so a wait can never be the idle
@@ -745,9 +749,9 @@ async def execute_wait_for_reply(
         body = "A message for you has arrived; it is delivered right after this result."
     elif not pending:
         body = (
-            "Nothing is outstanding: no question to the human is open and no member you resumed, "
-            "child unit you started or unit you asked a job is still working, so there is nothing to "
-            "wait for. Carry on with your turn."
+            "Nothing is outstanding: no question to the human is open and no member you resumed"
+            + (", child unit you started or unit you asked a job" if spawn else " or unit you asked a job")
+            + " is still working, so there is nothing to wait for. Carry on with your turn."
         )
     else:
         body = (
@@ -2419,7 +2423,7 @@ async def execute_coder_message(
     return ToolOutcome(text=text)
 
 
-def wait_for_reply_tool_def() -> dict:
+def wait_for_reply_tool_def(*, spawn: bool = True) -> dict:
     """Definition for ``wait_for_reply`` — park until something reaches this seat (E12).
 
     One wait for every seat. For the lead while a coder is working it also returns when the
@@ -2430,7 +2434,8 @@ def wait_for_reply_tool_def() -> dict:
         "name": WAIT_FOR_REPLY_TOOL,
         "description": (
             "Wait for a reply. Returns as soon as a message reaches you — the human's answer, "
-            "another member's text, a child unit's report, the answer to a job you asked, a notice "
+            "another member's text, " + ("a child unit's report, " if spawn else "")
+            + "the answer to a job you asked, a notice "
             "that a member you resumed ended its turn, a human steer — or, while a coder is "
             "working for you, when its turn ends (with its narration); otherwise after timeout_s, saying what is still outstanding. Waiting "
             "costs nothing while it waits, so prefer long waits: the default is "

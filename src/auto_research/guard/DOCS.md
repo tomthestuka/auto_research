@@ -819,3 +819,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   `literature_report` for the librarian's own editor); the door writes it as `class` on `turn.accepted`
   (main's ruling: `monitor.metrics` reads a report's class where it was accepted, since a seat's kind can be
   edited at launch or spawn).
+- 2026-11-30 — Main's ruling F3: the channel passes whether its seat holds a spawn right to the `list_peers` and
+  `wait_for_reply` descriptions and to its wait, so a seat that spawns nothing reads of no child unit.

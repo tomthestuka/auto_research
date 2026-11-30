@@ -532,7 +532,9 @@ same-turn call, the coders follow the toolkit).
   applies at the child's next turn start, fresh or a kept turn a text resumes (`Unit._take_regrant` →
   `Spawner._apply_grant`): the run's table, `run_on_seat` (definition and prompt), the spawn right
   rebuilt, the coding pipeline built on the toolkit's queue when newly granted and dropped when withdrawn,
-  and the tools it withdraws (`withdrawn_names`: `spawn` and `regrant` when no definition is left to
+  and the tools it withdraws (`channel_tools(definition)`: the channel tools a unit holds, `spawn` when its
+  grant lists a definition (`ask`, `message` every unit holds), the one rule its spawn right and its prompt follow;
+  `withdrawn_names`: `spawn` and `regrant` when no definition is left to
   spawn, `author_chain` when no toolkit is left), refused from then on "withdrawn by <parent>"
   (`Unit.withdrawn`: the spawn registry, the pipeline's `author_chain` and, for a kept turn still
   declaring them, the channel's guard read it). Work started under the old grant keeps running: an open
@@ -1765,5 +1767,13 @@ Compacted 2026-11-21 (D1); detail in git history.
   anywhere, the honest path to a citable value). The ask gate removed from `Spawner.ask`; `Overseer.review(caller,
   call, *, definition, brief, grant)`, key `overseer/<caller>/<call>`, lines without `kind` (`definition` in
   place of `target`); `Review.answer()` and `review_task` speak of the spawn; the prompt speaks of spawns only.
+- 2026-11-30 — Main's ruling C3: `spawn.channel_tools(definition)` (the one rule `Spawner._grant` and the prompt
+  follow); `Unit._default_prompt` renders the prompt for it (`load_prompt(..., channel=)`); `wiring.run_on_seat`
+  rebuilds the prompt when it changes (a seat file or a regrant giving or withdrawing `spawn`). A spawned child
+  whose grant spawns nothing no longer reads the spawn guidance.
+- 2026-11-30 — Main's ruling F1: `spawn.out_of_turns(unit, asker)` (`OUT_OF_TURNS` for an asker holding `spawn`,
+  else `OUT_OF_TURNS_NO_SPAWN`: the user's ruled text without "spawn a subagent on this"), used by the job's answer
+  and by `hitl.router` for a resumed answer; `pipeline.session_tools(..., spawn=)` gives the holder's
+  `wait_for_reply` the same description as the channel's.
 - 2026-11-30 — `UnitDefinition.summary` in every template (user ruling): the overseer's team view lists the
   definitions a unit of the run may spawn with their summaries (`overseer.spawnable`); its prompt names none.

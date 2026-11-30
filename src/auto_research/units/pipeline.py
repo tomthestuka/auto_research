@@ -2182,9 +2182,12 @@ class Pipeline:
             provider = getattr(self.chain, "provider", None)
             return provider.scope() if provider is not None else None
 
+        from auto_research.units.spawn import channel_tools
+
         tools = session_tools(self.session, chain=lambda: self.chain, scope=scope,
                               no_session=self.no_session_text, author_chain=True, pick=self.pick,
-                              sessions=self.sessions)
+                              sessions=self.sessions,
+                              spawn="spawn" in channel_tools(getattr(self.unit, "definition", None)))
 
         def withdrawable(definition: dict, run: Any) -> tuple[dict, Any]:
             if definition.get("name") != AUTHOR_CHAIN_TOOL:
@@ -2274,7 +2277,8 @@ async def execute_wait_coders(sessions: Mapping[str, Any], arguments: Mapping[st
 
 def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambda: None,
                   no_session: Any = lambda: "authoring is not enabled for this role.",
-                  author_chain: bool = False, pick: Any = None, sessions: Any = None) -> list[Any]:
+                  author_chain: bool = False, pick: Any = None, sessions: Any = None,
+                  spawn: bool = True) -> list[Any]:
     """The coding pipeline's drive tools over ``session()`` (the open link's session, or ``None``):
     ``wait_for_reply``, ``submit_for_review``, ``respond_to_review`` and, with ``author_chain``,
     ``author_chain`` over ``chain()``. Each submit and rebuttal mints its commit through
@@ -2319,7 +2323,7 @@ def session_tools(session: Any, *, chain: Any = lambda: None, scope: Any = lambd
         return await execute_author_chain(held, arguments)
 
     drive = (lambda d: _with_coder(d)) if pick is not None else (lambda d: d)
-    tools: list[Any] = [(drive(wait_for_reply_tool_def()), wait), (drive(submit_tool_def()), submit),
+    tools: list[Any] = [(drive(wait_for_reply_tool_def(spawn=spawn)), wait), (drive(submit_tool_def()), submit),
                         (drive(respond_to_review_tool_def()), respond)]
     if author_chain:
         tools.append((author_chain_tool_def(), author))

@@ -940,8 +940,8 @@ state under the data dir).
   units (§2b).
 - **The overseer** (opt-in, user rulings 2026-11-30; `units/overseer.py`): launched with `run_research(overseer=True)` /
   `--overseer`, recorded on `run.start`; one seat per run, off the channel, counted in no cap, never spawnable. Every
-  `spawn` and `ask` (never `regrant`) the run's rules let go (grant, caps, the job brief's jobs, checked first) waits for
-  its verdict, a keyed turn filing an `OverseerVerdict` through its own `turn_end` (class `overseer_verdict`): approval
+  `spawn` the run's rules let go (grant, caps, checked first) waits for its verdict (an `ask`, like a message anywhere
+  to anywhere and the honest path to a citable value, and a `regrant` are never reviewed; user ruling 2026-11-30), a keyed turn filing an `OverseerVerdict` through its own `turn_end` (class `overseer_verdict`): approval
   lets it go, a rejection's reasons are the caller's answer (resubmission uncapped), a review without a verdict is the
   hand-out's failure, never an approval; 3 failed reviews in a row are a run incident. It judges how work is cut (one
   finishable task, new work, receiver, size, grant, proportion, fit to the caller's whole task), never the science; its
@@ -1655,7 +1655,8 @@ one clause per ruling; detail in git history.
   `metrics` CLI; cost per distinct evidence citation, reports by class and status); `cost.call` names its instance;
   `turn.accepted` names its report class; an effort-scaling line in `conventions.md` (user rulings: measure before
   building more dynamic features; the overseer, opt-in, is the one exception).
-- 2026-11-30 — The overseer built (opt-in gate on every spawn and ask; named by the user, its own model role, no vendor
+- 2026-11-30 — The overseer built (opt-in gate on every spawn, `ask` ungated (user: `ask` is like `message`, anywhere to
+  anywhere, never in a grant); named by the user, its own model role, no vendor
   decorrelation, no cap on resubmissions, `ask` gated and `regrant` not; main's calls: caps checked before the review,
   3 failed reviews a run incident, seat edits only to model and caps, a definitions-load failure in the decorrelation
   check made loud).
