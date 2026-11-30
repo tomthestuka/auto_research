@@ -353,7 +353,7 @@ async def move_seq(conn: psycopg.AsyncConnection, pointer: dict[str, Any]) -> in
     cur = await conn.execute(
         "SELECT coalesce(max(e.id), 0) FROM catalog.event e WHERE e.action = 'move_current' "
         "AND e.recipe_hash IS NOT DISTINCT FROM %s AND e.detail->>'bucket' = %s AND e.detail->>'kind' = %s "
-        "AND e.detail->>'subject' = %s AND (e.detail->>'seq')::bigint = %s",
+        "AND e.detail->>'subject' = %s AND e.detail->'seq' = to_jsonb(%s::bigint)",
         (pointer["recipe_hash"], pointer["bucket"], pointer["kind"], pointer["subject"], pointer["seq"]))
     return (await cur.fetchone())[0]
 

@@ -237,6 +237,12 @@ class _Ticket:
     events: dict[str, int]
 
 
+#: The catalog events by which a call's own products are found in its window: every claim (a new one, a
+#: retry, a takeover, a restart, a renew), a commit, a fail; a product stored and never committed is
+#: named by its claim.
+WINDOW_ACTIONS = ("claim", "claim.retry", "claim.takeover", "claim.restart", "claim.renew", "commit", "fail")
+
+
 class RetiredText(str):
     """A store's answer that a record belongs to a product the human retired (``StoreRecords.retired``):
     text a caller passes on as written."""
@@ -378,8 +384,8 @@ class StoreRecords:
     def _last_events(self, io: CallIO | None = None) -> dict[str, int]:
         """The largest event id each store's catalog holds now (the call's window bounds). At the
         bracket's open a catalog that does not answer refuses the call (``StoreRecordError``, as an
-        unlisted store does); at its close it marks the call ``unverified`` and leaves that store's
-        window open-ended. Read at the close, after the call returned: the call's own claim, commit and
+        unlisted store does); at its close it marks the call ``unverified`` and that store's products
+        are found by their objects only (an open-ended window would reach the next call). Read at the close, after the call returned: the call's own claim, commit and
         fail each commit before its SQL call returns, so their events lie at or below this id."""
         import psycopg
 
@@ -480,11 +486,13 @@ class StoreRecords:
             hashes = {row[0] for o in objects for row in conn.execute(
                 "SELECT recipe_hash FROM catalog.object WHERE store = %s AND bucket = %s AND key = %s "
                 "AND version_id = %s", (o.store, o.bucket, o.key, o.version_id)).fetchall()}
-            if window is not None and store in window[0]:
+            if window is not None and store in window[0] and store in window[1]:
+                # a window the catalog did not close (it did not answer after the call) is searched for
+                # nothing: open-ended, it would reach the next call's events; the objects still name products
                 hashes |= {row[0] for row in conn.execute(
                     "SELECT DISTINCT recipe_hash FROM catalog.event WHERE actor = %s AND recipe_hash IS NOT NULL "
-                    "AND action IN ('claim', 'commit', 'fail') AND id > %s AND (%s::bigint IS NULL OR id <= %s)",
-                    (self.agent, window[0][store], window[1].get(store), window[1].get(store))).fetchall()}
+                    "AND action = ANY(%s) AND id > %s AND id <= %s",
+                    (self.agent, list(WINDOW_ACTIONS), window[0][store], window[1][store])).fetchall()}
             recipes = {h: (conn.execute("SELECT recipe FROM catalog.product WHERE recipe_hash = %s",
                                         (h,)).fetchone() or [{}])[0] for h in hashes}
         for recipe_hash in sorted(hashes):

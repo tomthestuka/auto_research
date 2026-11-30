@@ -551,6 +551,59 @@ def test_a_calls_claim_is_found_by_its_event_id_whatever_its_recorded_time(world
     assert state == "claimed" and [f["flag"] for f in _flags_of(world, recipe_hash)] == ["failed"]
 
 
+def test_a_retried_claim_that_dies_before_its_commit_is_stamped_through_it(world):
+    """Review (recency) F2: the window finds every claim kind, so a retry of a failed recipe that stores
+    and dies before its commit carries its call's flag."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    recipe = {"kind": "k", "subject": "s25c", "tool": PRODUCE, "algorithm_version": "1", "settings": {}, "inputs": []}
+    with psycopg.connect(world.credentials.dsn(), autocommit=True) as conn:  # an earlier attempt gave up
+        h = conn.execute("SELECT catalog.claim(%s)", (Jsonb(recipe),)).fetchone()[0]["recipe_hash"]
+        conn.execute("SELECT catalog.fail(%s, %s)", (h, "an earlier attempt"))
+    _out, receipt = world.call(PRODUCE, {"subject": "s25c", "commit": False})
+    assert "failed" in receipt.flags
+    with psycopg.connect(world.store.admin_dsn(), autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM catalog.event WHERE recipe_hash = %s AND action = 'claim.retry'",
+                            (h,)).fetchone()[0] == 1
+    assert [f["flag"] for f in _flags_of(world, h)] == ["failed"]
+
+
+@pytest.mark.parametrize("silent_at_close", [True, False], ids=["unclosed", "closed"])
+def test_a_window_the_catalog_did_not_close_reaches_no_later_call(world, monkeypatch, silent_at_close):
+    """Review (recency) F1: a stamp retried after the next call searches only its own window: up to the
+    id read at its close, or, when the catalog was silent then, no events at all; so the next call's
+    product never carries this call's flag."""
+    from auto_research.store import records as records_module
+
+    real_last, real_stamp = records_module.StoreRecords._last_events, records_module.StoreRecords._stamp
+    real_dsn, seen = records_module.StoreRecords._dsn, {"closed": False, "stamps": 0}
+
+    def silent_once_at_close(self, io=None):
+        if io is None or seen["closed"] or not silent_at_close:
+            return real_last(self, io)
+        seen["closed"] = True
+        monkeypatch.setattr(records_module.StoreRecords, "_dsn", lambda s, store: real_dsn(s, store).replace(
+            f"port={world.store.ports.catalog}", "port=1"))
+        try:
+            return real_last(self, io)
+        finally:
+            monkeypatch.setattr(records_module.StoreRecords, "_dsn", real_dsn)
+
+    def first_stamp_fails(self, *args):
+        seen["stamps"] += 1
+        if seen["stamps"] == 1:
+            raise OSError("catalog away")
+        return real_stamp(self, *args)
+
+    monkeypatch.setattr(records_module.StoreRecords, "_last_events", silent_once_at_close)
+    monkeypatch.setattr(records_module.StoreRecords, "_stamp", first_stamp_fails)
+    out, first = world.call(PRODUCE, {"subject": f"s25d{silent_at_close}", "fail": True})
+    assert ("unverified" in first.flags and "objects only" in out.text) is silent_at_close
+    _out, second = world.call(PRODUCE, {"subject": f"s25e{silent_at_close}"})  # a clean call; the pending stamp lands here
+    assert _flags_of(world, _product_of(world, second.writes[0].key)) == []
+
+
 def test_a_stamp_that_cannot_reach_the_catalog_is_retried_with_the_next_call(world, monkeypatch):
     from auto_research.store import records as records_module
 

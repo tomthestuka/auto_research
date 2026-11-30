@@ -898,7 +898,9 @@ python -m auto_research.store retire --store S --recipe HASH --reason TEXT   (as
   `CallIO.window` (`({store: last event id before the call}, {store: last event id after it})`, the stores
   the unit writes). Read before the call, a catalog that does not answer refuses the call
   (`StoreRecordError`, as an unlisted store does); read after it, the call is marked `unverified` and that
-  store's window is open-ended. The id read after the call cannot miss the call's own claim, commit or
+  store's products are found by their objects only (an open-ended window would reach the next call). The
+  window is searched for the unit's `records.WINDOW_ACTIONS` (every claim kind, commit, fail), so a retried,
+  taken-over or restarted claim that dies before its commit is stamped too. The id read after the call cannot miss the call's own claim, commit or
   fail: each is one autocommit SQL call that commits before it returns, and the read follows the call's
   return.
 - `catalog.stamp_flags(conn, recipe_hash, flags, receipt) -> int`; `catalog.product_flags(conn, recipe_hash)` (the
@@ -1022,3 +1024,6 @@ current behaviour; this list keeps each one-line.
   integrity item's snapshot is an object id (`_last_object`, `_clock` removed); a call's window is a range
   of event ids (`CallIO.window`; a catalog silent before the call refuses it); `query`'s products view
   lists by claim event id; `catalog.products(state)` removed (no caller). No schema change.
+- 2026-11-30 — Recency review fixes: a window the catalog did not close is searched for nothing (objects
+  only); the window finds every claim kind (`records.WINDOW_ACTIONS`), not only a first claim; `move_seq`
+  compares the event's seq as JSON.
