@@ -103,8 +103,8 @@ cap); `web_fetch(url, offset, limit, depth)` reads one page in full as Markdown 
 resume footer). The `WebSource` client is lazy so attaching it never reads the key at construction
 (`TAVILY_API_KEY` is a launch preflight requirement)),
 `LibrarianToolProvider` (librarian, `agents/librarian_tools.py` — search, read in full, report,
-`turn_end`; see below). The co-lead with `tools=None` makes a plain single structured call; a graph
-role has no such path (a reviewer without tools or a worker without its backend raises, a lead
+`turn_end`; see below). No role makes a structured call over a payload (`AgentRole._call` removed
+2026-11-30, no caller); a graph role has no tool-less path (a reviewer without tools or a worker without its backend raises, a lead
 without tools returns no report).
 
 **The librarian is one research loop that exits only through `turn_end` (CLAUDE.md §2b).**
@@ -305,11 +305,13 @@ cycle and differed from each other by one field the report itself carries.
 
 Four properties carry the design:
 
-- **The impossible state is inexpressible.** `author_chain` takes the first link as a **required
-  property** (`first_link` + an optional `additional_links` tail). Cardinality keywords are
-  enforced on no path — a live lead filed an empty `minItems: 1` array straight through
-  (2026-09-02) — while `required` is enforced under strict mode and degrades correctly elsewhere.
-  The handler still checks: belt and suspenders.
+- **An empty chain is refused, with what to file.** `author_chain` takes the chain as one list,
+  `links` (ruling 2026-11-30), with no `minItems` by ruling (DeepSeek's strict mode refuses it, and
+  any unit on any vendor may hold the tool; a live lead filed an empty `minItems: 1` array straight
+  through before strict mode, 2026-09-02), so the handler refuses an empty or missing `links`
+  ("File at least one link: …"). The earlier split (a required `first_link` plus
+  an `additional_links` tail) held the link object twice in one strict schema and crossed
+  Anthropic's cap of 16 union-typed parameters per request (LV6, 2026-11-30: 26).
 - **Every question carries its own description.** Each field's prose is read from the Pydantic
   `Field(description=...)` of the model it validates back into, so the worker's view and the
   lead's view of one object cannot drift, and no field is filled blind — a `#` comment never
@@ -850,7 +852,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:
   loads the prompt (`_default_prompt()`), resolves the model (`_model_role()`; `Unit` overrides
-  both with its definition's, C3), makes structured calls (`_call`), and
+  both with its definition's, C3), and
   stores the latest `ModelResponse` on `last_response`. Optional `monitor` records model-call
   inputs, outputs and errors.
   `_react(*, tools, **loop_kwargs)` runs `_react_loop` for a bare actor (no channel, no kept
@@ -948,8 +950,8 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   `CONDENSED_NOTE`; `Turn` (`id`, `actor`, `task_receipt`, `messages`, `calls`,
   `documents`, `handles`) and `ModelCall` (`messages`, `images`, `documents`, `tools`).
   `AgentRole._react_loop(..., history_base=None, task_receipt=None, turn_id=None)` records the
-  parts; `_history_seed` (async), `_record_context_edit` (each a call into `harness.context`
-  with `compaction.context_host(self)`),
+  parts; `_history_seed` (async, a call into `harness.context` with
+  `compaction.context_host(self)`),
   `_task_figures(figures, *, continued) -> (attached, named)`,
   `_media_trigger` (= `harness.context.media_trigger`), `_paper_handle(document)`,
   `_grounds`,
@@ -1383,3 +1385,12 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-29 — Row K8 re-review ruling 2: `seat_links` reads a link a stop ended (`stopped`) and its reopened session as one link, open again.
 - 2026-11-30 — Store retire row: `brief_records` passes the store's text for a record of a retired product
   (`store.records.RetiredText`: retired by the human on <date>: <reason>) in place of "holds no version".
+- 2026-11-30 — `author_chain` takes its chain as one list, `links` (user ruling), the link object once in the
+  strict schema: 14 union-typed parameters with its member fields, inside Anthropic's 16 (the
+  `first_link` + `additional_links` split counted 26, refused live, LV6). An empty or missing `links` is
+  refused by `execute_author_chain` ("File at least one link: …"), nothing filed; a link's problem is
+  named `links[<i>]`. Still strict.
+- 2026-11-30 — Dead code removed (main's ruling): `AgentRole._call`, `_structured_loop`, `_structured_retry_cap`
+  and `_record_context_edit` (no production caller; the loop records context edits through
+  `harness.context.record_context_edits`, which the context-editing tests now drive through
+  `compaction.context_host`); the config key `structured_retry_cap` is retired (preflight `config_keys`).

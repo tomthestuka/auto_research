@@ -400,3 +400,18 @@ def test_a_retired_config_key_fails_the_launch(monkeypatch):
     for key, instruction in RETIRED_KEYS.items():
         assert f"`{key}` {instruction}" in str(refused.value)
     assert "`agent_os_jail` is retired (every runtime process runs in the jail); delete the key" in str(refused.value)
+
+
+def test_no_shipped_orchestration_file_holds_a_retired_key():
+    """The repository's ``orchestration.yaml`` and the template a person copies
+    (``orchestration.yaml.example``) pass preflight ``config_keys``: neither holds a retired key."""
+    from pathlib import Path
+
+    import yaml
+
+    from auto_research.preflight import RETIRED_KEYS
+
+    config = Path(__file__).resolve().parents[1] / "config"
+    for name in ("orchestration.yaml", "orchestration.yaml.example"):
+        keys = set(yaml.safe_load((config / name).read_text(encoding="utf-8")) or {})
+        assert not keys & set(RETIRED_KEYS), (name, sorted(keys & set(RETIRED_KEYS)))

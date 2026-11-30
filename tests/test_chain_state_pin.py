@@ -99,7 +99,7 @@ def test_a_compaction_after_the_chain_restates_it_in_the_record(tmp_path, monkey
     from auto_research.models.types import RoleModelConfig
 
     _config(monkeypatch, cache_ttl_s={"default": 3600.0})
-    one = ("author_chain", {"first_link": _link(0), "additional_links": [], "rationale": "r"})
+    one = ("author_chain", {"links": [_link(0)], "rationale": "r"})
     look = [("list_dir", {"path": str(tmp_path)})]
 
     def near_the_window(lead, model):

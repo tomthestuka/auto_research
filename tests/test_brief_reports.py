@@ -31,9 +31,8 @@ ENDING = "-> per-segment PD/PA table."
 REVISED = "-> per-segment PD/PA table with 1-sigma errors."
 # Four links on three author credits: link 4 stays queued, so its brief is open at turn_end. Each link
 # builds on the one before, so they open one after the other (row K5 opens independent links at once).
-FOUR_LINKS = ("author_chain", {"first_link": _link(0),
-                               "additional_links": [{**_link(k), "depends_on": [{"link": f"spec{k}"}]}
-                                                    for k in (1, 2, 3)],
+FOUR_LINKS = ("author_chain", {"links": [_link(0), *[{**_link(k), "depends_on": [{"link": f"spec{k}"}]}
+                                                    for k in (1, 2, 3)]],
                                "rationale": "r"})
 
 
@@ -123,8 +122,8 @@ def test_a_second_chain_appends_and_opens_its_own_links(tmp_path, monkeypatch):
     """C5: a chain filed while link 1 runs is queued after the waiting link, and every link opens
     in turn (each depends on the one before, row K5); the decision lists each brief beside its own
     authored result."""
-    later = ("author_chain", {"first_link": {**_link(2), "depends_on": [{"link": "spec2"}]},
-                              "additional_links": [], "rationale": "r2"})
+    later = ("author_chain", {"links": [{**_link(2), "depends_on": [{"link": "spec2"}]}],
+                              "rationale": "r2"})
     outcome, model, built, queries, reviews, repo, store = _cycle(
         tmp_path, monkeypatch, [[CHAIN], [later], [SUBMIT], [SUBMIT], [SUBMIT], *FINISH],
         verdicts=[True, True, True],
@@ -310,14 +309,14 @@ def test_a_brief_is_filed_as_its_document_reads_it_back(tmp_path):
     )
     bad = {**_link(0), "proposed_checks": [{"kind": "diff: vs xspec", "description": "d"}],
            "expected_behavior": "f(x)\n# load the spectrum\nthen fit"}
-    refused = asyncio.run(provider.execute(AUTHOR_CHAIN_TOOL, {"first_link": bad, "additional_links": []}))
+    refused = asyncio.run(provider.execute(AUTHOR_CHAIN_TOOL, {"links": [bad]}))
     assert refused.is_error and "# load the spectrum" in refused.text
     assert not cycle.briefs, "nothing was filed"
 
     good = {**_link(0), "notes": "  spaced  ",
             "validation_data": [{"store": "db", "bucket": "data", "key": "kind/subj ect/1a2b3c4d/x.dat",
                                  "version_id": "v1"}]}
-    filed = asyncio.run(provider.execute(AUTHOR_CHAIN_TOOL, {"first_link": good, "additional_links": []}))
+    filed = asyncio.run(provider.execute(AUTHOR_CHAIN_TOOL, {"links": [good]}))
     assert not filed.is_error and cycle.briefs["spec1"].value.notes == "spaced"
     before = cycle.briefs["spec1"].value.model_dump(exclude={"notes"})
     edited = asyncio.run(provider.execute("edit_report", {

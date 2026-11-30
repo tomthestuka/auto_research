@@ -546,7 +546,7 @@ def test_the_cli_keeps_a_finished_runs_result_when_its_resume_is_refused(tmp_pat
     monkeypatch.setenv(RUNTIME_DIR_ENV, str(tmp_path / "runtime"))
     ledger, result = resolve_record("r1", "monitor.jsonl"), resolve_record("r1", "result.json")
     ledger.parent.mkdir(parents=True)
-    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 3}},
+    rows = [{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 4}},
             {"event": "run.finish", "data": {"run_id": "r1"}}]
     ledger.write_text("".join(json.dumps({"run_id": "r1", "sequence": i + 1, "team": "run", "level": 1,
                                           "summary": "s", **row}) + "\n" for i, row in enumerate(rows)))
@@ -575,12 +575,12 @@ def test_a_run_launched_before_report_jobs_were_recorded_is_refused_and_keeps_it
     seats_dir("r1").mkdir(parents=True)
     (seats_dir("r1") / "analyst_lead.yaml").write_text("name: analyst_lead\nvalidators: [lead_turn_problems]\n")
     result.write_text('{"status": "interrupted"}', encoding="utf-8")
-    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 3"):
+    with pytest.raises(ResumeRefused, match="recorded in ledger format 2, this runtime reads format 4"):
         main(["--run-id", "r1", "--resume", "--human", "none"])
     assert result.read_text(encoding="utf-8") == '{"status": "interrupted"}'
     (refused,) = [json.loads(line) for line in ledger.read_text().splitlines()
                   if json.loads(line)["event"] == "run.resume.refused"]
-    assert "validation jobs are recorded at the run's launch" in refused["data"]["error"]
+    assert "author_chain call files its chain as one list of links" in refused["data"]["error"]
 
 
 def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothing(tmp_path, monkeypatch):
@@ -598,7 +598,7 @@ def test_a_resume_of_a_run_whose_process_still_runs_is_refused_and_writes_nothin
     ledger = resolve_record("r1", "monitor.jsonl")
     ledger.parent.mkdir(parents=True)
     ledger.write_text(json.dumps({"run_id": "r1", "sequence": 1, "team": "run", "level": 1, "summary": "s",
-                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 3}}) + "\n")
+                                  "event": "run.start", "data": {"run_id": "r1", "ledger_format": 4}}) + "\n")
     before = ledger.read_bytes()
     live = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:

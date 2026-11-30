@@ -127,6 +127,7 @@ FORMAT_CHANGES = {
     2: "since 2026-11-23 a unit's briefs are reports of their own, never fields of its report",
     3: ("since 2026-11-24 each report class's validation jobs are recorded at the run's launch, and a "
         "run's seat files name no validators"),
+    4: "since 2026-11-30 an author_chain call files its chain as one list of links",
 }
 
 

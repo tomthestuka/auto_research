@@ -15,7 +15,7 @@ against the lead first and recorded six turns with no server-tool block at all.)
 defers is the worker, and its probe is `tests/test_live_injection_race.py`.
 
 **Why this exists.** The whole lead-as-forms refactor turns on one tool. `author_chain`'s argument
-nests objects (`first_link: ToolSpec` plus `additional_links: [ToolSpec, …]`), and the array half
+nested objects (until 2026-11-30 `first_link: ToolSpec` plus `additional_links: [ToolSpec, …]`, now `links: [ToolSpec, …]`), and the array half
 is `items: {$ref}` in JSON Schema —
 measured 2026-08-24 as the exact position **Qwen refuses** (0/5 draws) while DeepSeek is the mirror
 case, each needing opposite treatment. That measurement was taken on **output** schemas, and a
@@ -180,8 +180,8 @@ def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, p
         f"the real handler rejected {provider_name}:{model}'s arguments: {record['handler_text']}"
     )
     assert cycle.brief is not None and cycle.brief.tool_specs, (
-        "an empty chain came through: `first_link` is a required property, so this means the "
-        "vendor enforced neither it nor anything else"
+        "an empty chain came through: the handler refuses an empty `links`, so this means the "
+        "refusal was bypassed"
     )
     for spec in cycle.brief.tool_specs:
         # Validated into the real model by the handler; these are the lead-owned fields that

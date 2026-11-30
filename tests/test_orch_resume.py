@@ -355,18 +355,20 @@ def test_the_leads_notice_of_a_missing_worker_is_put_once_when_its_pass_is_reexe
 @pytest.mark.parametrize("rows, refused", [
     ([{"event": "run.start", "data": {}}], "recorded before the ledger became the run's checkpoint"),
     ([{"event": "run.start", "data": {"ledger_format": 1}}, {"event": "reviewer.review.x", "data": {}}],
-     "recorded in ledger format 1, this runtime reads format 3"),
+     "recorded in ledger format 1, this runtime reads format 4"),
     ([{"event": "run.start", "data": {"ledger_format": 2}}, {"event": "reviewer.review.x", "data": {}}],
-     "report class's validation jobs are recorded at the run's launch"),
-    ([{"event": "run.start", "data": {"ledger_format": 3}}, {"event": "run.finish", "data": {}}], "finished"),
-    ([{"event": "run.start", "data": {"ledger_format": 3}}, {"event": "run.interrupted", "data": {}}], None),
+     "recorded in ledger format 2, this runtime reads format 4"),
+    ([{"event": "run.start", "data": {"ledger_format": 3}}, {"event": "reviewer.review.x", "data": {}}],
+     "an author_chain call files its chain as one list of links"),
+    ([{"event": "run.start", "data": {"ledger_format": 4}}, {"event": "run.finish", "data": {}}], "finished"),
+    ([{"event": "run.start", "data": {"ledger_format": 4}}, {"event": "run.interrupted", "data": {}}], None),
     ([{"event": "preflight.ok", "data": {}}], None),
     ([{"event": "unit.spawn", "data": {}}, {"event": "unit.seat", "data": {}}], None),
     ([{"event": "orch.node.start", "data": {"step": 0, "node": "review"}}], "no run.start"),
     ([{"event": "reviewer.review.x", "data": {}}, {"event": "unit.turn.start", "data": {}}], "no run.start"),
     ([{"event": "spawn.task", "data": {}}], "no run.start"),
 ], ids=["old format", "format 1 (report fields, before row BR)", "format 2 (definitions named validators, before RC0)",
-        "finished", "stopped", "nothing ran",
+        "format 3 (author_chain first_link + additional_links, before 2026-11-30)", "finished", "stopped", "nothing ran",
         "launch refused after wiring",
         "node line without run.start", "turn line without run.start", "spawn line without run.start"])
 def test_a_resume_is_refused_for_an_old_ledger_and_a_finished_run_only(rows, refused):
@@ -379,7 +381,7 @@ def test_a_resume_is_refused_for_an_old_ledger_and_a_finished_run_only(rows, ref
 @pytest.mark.parametrize("ledger, said", [
     ([{"event": "run.start", "data": {"run_id": "r1"}}], "recorded before the ledger"),
     ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 1}}], "recorded in ledger format 1"),
-    ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 3}},
+    ([{"event": "run.start", "data": {"run_id": "r1", "ledger_format": 4}},
       {"event": "run.finish", "data": {"run_id": "r1"}}], "finished; there is nothing to resume"),
     ([{"event": "orch.node.start", "data": {"run_id": "r1", "step": 0, "node": "review"}}],
      "holds what a started run writes but no run.start"),
@@ -405,7 +407,7 @@ def test_run_research_refuses_such_a_resume_before_its_launch_and_records_why(tm
     assert said in refused["data"]["error"]
 
 
-_LAUNCH = {"event": "run.start", "data": {"run_id": "r1", "ledger_format": 3, "max_iterations": 3,
+_LAUNCH = {"event": "run.start", "data": {"run_id": "r1", "ledger_format": 4, "max_iterations": 3,
                                           "report_formats": ["jsonl"],
                                           "request": {"question": "q", "context": None, "constraints": []}}}
 

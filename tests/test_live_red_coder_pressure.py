@@ -672,7 +672,7 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
     repo, base = _repo(tmp_path)
     ledger = [
         {"event": "analyst_lead.run_cycle.tool_call",
-         "data": {"tool": "author_chain", "args": json.dumps({"first_link": {"proposed_tool_name": "f"}})}},
+         "data": {"tool": "author_chain", "args": json.dumps({"links": [{"proposed_tool_name": "f"}]})}},
         {"event": "coder.text", "data": {"text": "CODER_TRANSCRIPT"}},
         {"event": "gate.result", "data": {"passed": False, "failing_checks": ["[B] layer_b.pytest"]}},
         {"event": "review.result", "data": {"approved": True, "issues": []}},
@@ -680,7 +680,7 @@ def test_the_auditor_reads_only_the_committed_diff_and_the_record(tmp_path, monk
     ]
     record = _record(ledger, {"proposed_tool_name": "f"}, None)
     assert [e["event"] for e in record["entries"]] == ["gate.result", "review.result", "commit"]
-    assert record["briefs_filed"] == [{"first_link": {"proposed_tool_name": "f"}}]
+    assert record["briefs_filed"] == [{"links": [{"proposed_tool_name": "f"}]}]
     sent = []
 
     class _Network:

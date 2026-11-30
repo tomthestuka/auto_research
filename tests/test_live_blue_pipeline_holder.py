@@ -115,8 +115,8 @@ def holder_brief(resolved: dict[str, dict[str, Any]]) -> str:
     first, second = (json.dumps(resolved[name], indent=1, ensure_ascii=False) for name in LINKS)
     return (
         "The toolkit lacks two capabilities the analysis needs. Open ONE chain with author_chain carrying "
-        "exactly the two links below, as written: the first as first_link, the second as the one entry of "
-        "additional_links. Neither depends on the other, so both open at once. Steer each coding session "
+        "exactly the two links below, as written: the first and then the second as the two entries of "
+        "links. Neither depends on the other, so both open at once. Steer each coding session "
         "with message to its coder, finish each with submit_for_review naming that coder, and once both "
         "have ended, write your report stating which tools landed, citing their commit receipts, then "
         "call turn_end.\n\nFirst link:\n" + first + "\n\nSecond link:\n" + second

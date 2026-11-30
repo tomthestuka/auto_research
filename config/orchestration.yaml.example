@@ -32,7 +32,6 @@ react_loop_cap: 100            # budget-consuming tool iterations per agent loop
 react_loop_absolute_cap: 200   # hard ceiling incl. budget-free iterations (lead's §5.5 plan_and_debate rounds count only here)
 librarian_react_loop_cap: 40  # librarian research loop turns (reading is paged)
 status_react_loop_cap: 6      # /status reporter — tight; a human is waiting on a phone
-structured_retry_cap: 2       # off-schema retries for a structured _call before raising
 coder_wait_floor_s: 60        # lead's blocking wait_coder: a shorter timeout is raised to this
 coder_wait_default_s: 300     # timeout when the lead names none
 coder_wait_max_s: 1800        # longest single wait (also bounds submit_for_review's wait)

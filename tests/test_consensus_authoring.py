@@ -662,8 +662,7 @@ def test_f9_a_failed_link_does_not_end_the_chain_and_the_lead_is_told_why():
     from auto_research.agents.react import execute_author_chain
 
     asyncio.run(execute_author_chain(driver, {
-        "first_link": specs[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
+        "links": [s.model_dump(mode="json") for s in specs], "rationale": "r",
     }))
 
     async def _open(spec, brief=None, name=None, started=None):

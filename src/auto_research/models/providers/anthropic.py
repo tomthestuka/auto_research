@@ -327,19 +327,7 @@ class AnthropicProvider:
             ts_cfg = tool_search_config()
             tool_defs = []
             for tool in tools:
-                entry: dict[str, Any] = {
-                    "name": tool["name"],
-                    "description": tool.get("description", ""),
-                    "input_schema": tool.get("input_schema", {"type": "object", "properties": {}}),
-                }
-                # Strict mode is OPT-IN per tool and off by default: without it Anthropic
-                # documents that Claude "might return incompatible types or omit required
-                # fields", which is exactly what a live lead did to a required chain
-                # (2026-09-02). A tool that asks for enforcement gets it; the schema must then
-                # sit inside the compilable subset (`additionalProperties: false` on every
-                # object, every property in `required`), which `react._strictify` guarantees.
-                if tool.get("strict"):
-                    entry["strict"] = True
+                entry = tool_entry(tool)
                 # Deferred tools stay out of the system-prompt prefix; Claude pulls one in
                 # via the search tool, which appends a ``tool_reference`` inline in the
                 # conversation, so the cached prefix is untouched. Live-verified 2026-07-28: the
@@ -422,6 +410,45 @@ class AnthropicProvider:
             provider_parts=provider_parts,
             raw=response,
         )
+
+
+def tool_entry(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """The Messages API entry for one of our tool definitions, as :meth:`AnthropicProvider.call`
+    sends it (before its tool-search and cache marks): name, description, input schema and, for a
+    tool that asks for it, ``strict``.
+
+    Strict mode is OPT-IN per tool and off by default: without it Anthropic documents that Claude
+    "might return incompatible types or omit required fields", which is exactly what a live lead did
+    to a required chain (2026-09-02). A tool that asks for enforcement gets it; the schema must then
+    sit inside the compilable subset (`additionalProperties: false` on every object, every property
+    in `required`), which `react._strictify` guarantees, and inside the documented complexity limits
+    (`models.schema_limits`)."""
+    entry: dict[str, Any] = {
+        "name": tool["name"],
+        "description": tool.get("description", ""),
+        "input_schema": tool.get("input_schema", {"type": "object", "properties": {}}),
+    }
+    if tool.get("strict"):
+        entry["strict"] = True
+    return entry
+
+
+def output_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """The JSON output schema :meth:`AnthropicProvider.call` sends for ``schema``: the SDK's
+    ``messages.parse(output_format=schema)`` sends ``to_json_output_format(schema)``'s schema (its
+    own transform of the Pydantic schema; ``anthropic.lib._parse._transform``)."""
+    from anthropic.lib._parse._transform import to_json_output_format
+
+    return dict(to_json_output_format(schema)["schema"])
+
+
+def request_schemas(tools: Sequence[Mapping[str, Any]] | None,
+                    schema: type[BaseModel] | None) -> tuple[list[dict], list[dict]]:
+    """The schemas one request compiles into grammars, as this adapter sends them: the input schema
+    of each strict tool entry (:func:`tool_entry`) and the JSON output schema (:func:`output_schema`).
+    What Anthropic's schema complexity limits count (``models.schema_limits``)."""
+    strict = [entry["input_schema"] for entry in map(tool_entry, tools or ()) if entry.get("strict")]
+    return strict, ([output_schema(schema)] if schema is not None else [])
 
 
 def _thinking_binding_refusal(exc: BaseException) -> int | None:

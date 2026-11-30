@@ -120,10 +120,10 @@ def test_the_lead_keeps_at_least_one_record_and_names_dependencies_on_earlier_li
               "returns": [{"key": "pd", "type": "float"}]}
     # A link may name only an earlier link of its chain: spec1 cannot build on spec2.
     later = _run(provider.execute(AUTHOR_CHAIN_TOOL, {
-        "first_link": {**_link(0), "depends_on": [{"link": "spec2"}]}, "additional_links": [second]}))
-    assert later.is_error and "first_link: # depends_on line 1: 'spec2' is not an earlier link" in later.text
+        "links": [{**_link(0), "depends_on": [{"link": "spec2"}]}, second]}))
+    assert later.is_error and "links[0]: # depends_on line 1: 'spec2' is not an earlier link" in later.text
     assert not cycle.briefs, "nothing was filed"
-    filed = _run(provider.execute(AUTHOR_CHAIN_TOOL, {"first_link": _link(0), "additional_links": [second]}))
+    filed = _run(provider.execute(AUTHOR_CHAIN_TOOL, {"links": [_link(0), second]}))
     assert not filed.is_error, filed.text
     spec2 = cycle.briefs["spec2"].value
     assert [(d.link, d.tool) for d in spec2.depends_on] == [("spec1", None), (None, "fit_powerlaw")]
@@ -150,7 +150,7 @@ def test_the_lead_keeps_at_least_one_record_and_names_dependencies_on_earlier_li
 
 
 def test_author_chain_offers_the_typed_fields_under_strict_mode():
-    link = author_chain_tool_def()["input_schema"]["properties"]["first_link"]
+    link = author_chain_tool_def()["input_schema"]["properties"]["links"]["items"]
     for name, keys in (("arguments", ["name", "kind", "type", "default", "description"]),
                        ("returns", ["key", "type", "description", "role"]), ("depends_on", ["link", "tool"])):
         items = link["properties"][name]["items"]
@@ -193,7 +193,7 @@ def test_a_default_written_null_is_kept_apart_from_no_default(tmp_path):
     link = {**_link(0), "arguments": [
         {"name": "version_id", "kind": "setting", "type": "str | None", "default": None, "description": None},
         {"name": "band", "kind": "parameter", "type": None, "default": [2, 8], "description": None}]}
-    assert not _run(provider.execute(AUTHOR_CHAIN_TOOL, {"first_link": link, "additional_links": []})).is_error
+    assert not _run(provider.execute(AUTHOR_CHAIN_TOOL, {"links": [link]})).is_error
     # Under strict mode every key is filled, so a null there reads as not written.
     assert '{"name": "version_id", "kind": "setting", "type": "str | None"}' in cycle.briefs["spec1"].document()
     edited = _run(provider.execute("edit_report", {

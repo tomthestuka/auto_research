@@ -247,23 +247,32 @@ def _bare_role(role_name: str = "analyst_worker") -> AgentRole:
     return inst
 
 
-def test_record_context_edit_emits_event_with_counts():
+def _record(role: AgentRole, response: ModelResponse) -> None:
+    """The loop's record of a call's context edits (``harness.context.record_context_edits``) over the
+    role's context host, as ``agents.compaction.context_host`` builds it."""
+    from auto_research.agents import compaction
+    from auto_research.harness import context
+
+    asyncio.run(context.record_context_edits(compaction.context_host(role), response, "analyze"))
+
+
+def test_record_context_edits_emits_event_with_counts():
     role = _bare_role()
     resp = ModelResponse(
         context_edits=[
             {"type": "clear_tool_uses_20250919", "cleared_tool_uses": 2, "cleared_input_tokens": 1234}
         ]
     )
-    asyncio.run(role._record_context_edit(resp, "analyze"))
+    _record(role, resp)
     assert len(role.monitor.events) == 1
     evt = role.monitor.events[0]
     assert evt.event == "analyst_worker.analyze.context_edit"
     assert "2 tool result" in evt.summary and "1234" in evt.summary
 
 
-def test_record_context_edit_noop_when_empty():
+def test_record_context_edits_noop_when_empty():
     role = _bare_role()
-    asyncio.run(role._record_context_edit(ModelResponse(), "analyze"))
+    _record(role, ModelResponse())
     assert role.monitor.events == []
 
 

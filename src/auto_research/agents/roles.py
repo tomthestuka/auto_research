@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from auto_research.config_paths import orchestration_yaml
 from auto_research.agents.prompts import PromptRole, load_prompt
@@ -209,143 +209,6 @@ class AgentRole:
     def _model_role(self) -> str:
         """The ``models.yaml`` role whose members back this role when no model is given."""
         return self.role
-
-    async def _call(
-        self,
-        payload: Mapping[str, Any],
-        output_model: type[BaseModel],
-        *,
-        images=(),
-        documents=(),
-        action: str = "call",
-        overrides: dict | None = None,
-    ) -> Any:
-        """Call the model for a structured message and validate it strictly.
-
-        Uses provider-native structured output (``schema=output_model``): the
-        provider returns a parsed object in ``ModelResponse.parsed``, which is
-        validated against ``output_model``. There is **no salvage parsing** — a
-        missing or off-schema result raises loudly. ``overrides`` injects
-        runtime-owned fields (e.g. ``run_id``) after the model result and before
-        validation.
-        """
-        await self._record(
-            f"{self.role}.{action}.input",
-            level=10,
-            summary=f"{self.role} received {action} input",
-            data={
-                "payload": payload,
-                "image_count": len(images),
-                "document_count": len(documents),
-                "documents": [doc.model_dump(mode="json") for doc in documents],
-            },
-        )
-
-        def make_messages(feedback: str | None) -> list:
-            call_payload: Mapping[str, Any] = payload if feedback is None else {**payload, "_retry_feedback": feedback}
-            return [
-                ModelMessage(role="system", content=self.prompt),
-                ModelMessage(role="user", content=_payload_text(call_payload)),
-            ]
-
-        return await self._structured_loop(
-            make_messages, output_model, action=action, images=images,
-            documents=documents, overrides=overrides,
-        )
-
-    async def _structured_loop(
-        self,
-        make_messages,
-        output_model: type[BaseModel],
-        *,
-        action: str,
-        images=(),
-        documents=(),
-        overrides: dict | None = None,
-    ) -> Any:
-        """Shared structured-output call with a bounded off-schema retry.
-
-        ``make_messages(feedback)`` returns the conversation for one attempt;
-        ``feedback`` is ``None`` on the first try and the prior validation error
-        thereafter. Native structured output enforces the schema at the provider,
-        so a bad shape is rare — but a transient off-schema result must not kill
-        the run. Cap (``structured_retry_cap``) exhaustion still raises loudly.
-        """
-        cap = max(1, _structured_retry_cap())
-        last_exc: Exception | None = None
-        for attempt in range(cap):
-            feedback: str | None = None
-            if attempt > 0:
-                feedback = (
-                    f"Your previous response was not a valid {output_model.__name__}: "
-                    f"{last_exc}. Return a valid {output_model.__name__} matching the "
-                    "schema exactly — do not wrap or nest the fields."
-                )
-            try:
-                response = await self.model.call(
-                    make_messages(feedback),
-                    schema=output_model,
-                    tools=None,
-                    tool_choice="none",
-                    images=images,
-                    documents=documents,
-                    cache_prefix=False,
-                )
-                self.last_response = response
-                await self._record_context_edit(response, action)
-                value = response.parsed
-                if value is None:
-                    raise ValueError(
-                        f"{self.role}.{action}: provider returned no structured output for "
-                        f"{output_model.__name__}"
-                    )
-                if overrides:
-                    if not isinstance(value, dict):
-                        raise ValueError(
-                            f"{self.role}.{action}: cannot apply overrides to non-object output"
-                        )
-                    value = {**value, **overrides}
-                parsed = output_model.model_validate(value)
-            except (ValidationError, ValueError) as exc:
-                # Shape problems are retryable; everything else (auth, network,
-                # rate limits — already retried by the SDK) propagates at once.
-                last_exc = exc
-                if attempt < cap - 1:
-                    await self._record(
-                        f"{self.role}.{action}.retry",
-                        level=4,
-                        summary=f"{self.role} got an off-schema {action} result; retrying",
-                        data={"attempt": attempt + 1, "cap": cap, "error": repr(exc)},
-                    )
-                    continue
-                await self._record(
-                    f"{self.role}.{action}.error",
-                    level=2,
-                    summary=f"{self.role} failed during {action}",
-                    data={"error": repr(exc)},
-                )
-                raise
-            except Exception as exc:
-                await self._record(
-                    f"{self.role}.{action}.error",
-                    level=2,
-                    summary=f"{self.role} failed during {action}",
-                    data={"error": repr(exc)},
-                )
-                raise
-            await self._record(
-                f"{self.role}.{action}.output",
-                level=10,
-                summary=f"{self.role} returned {action} output",
-                data={
-                    "output": parsed,
-                    "usage": response.usage,
-                    "raw_content": response.content,
-                },
-            )
-            return parsed
-
-    # -- the seat's exchange with the human (C4): kept by code, restated after every cut --
 
     def _load_exchange(self) -> None:
         """Start this seat's exchange from the run's ledger once (a seat in a new process),
@@ -647,16 +510,6 @@ class AgentRole:
         except Exception:  # noqa: BLE001 — a missing handle leaves the result unindexed, nothing else
             return None
         return None
-
-    async def _record_context_edit(self, response: Any, action: str) -> None:
-        """Record when provider-native context editing cleared stale context on the last
-        model call (``ModelResponse.context_edits`` — Anthropic only, empty otherwise), so a
-        run-watcher sees context pressure relieved. A no-op when nothing was cleared. NOT LIVE
-        TESTED (2026-07-22). The harness's ``context.record_context_edits``."""
-        from auto_research.agents import compaction
-        from auto_research.harness import context
-
-        await context.record_context_edits(compaction.context_host(self), response, action)
 
 
 # The unit subclasses AgentRole, so it is imported once AgentRole and TurnOutcome exist.
@@ -2731,7 +2584,7 @@ def _react_loop_cap() -> int:
     """Max tool iterations per agent ReAct loop (orchestration.yaml).
 
     Key: ``react_loop_cap``. Defaults to 12. The inner-loop backstop — distinct
-    from ``debate_max_rounds`` (outer debate) and ``structured_retry_cap``.
+    from ``debate_max_rounds`` (outer debate).
     """
     return int(_orchestration_config().get("react_loop_cap", 12))
 
@@ -2788,21 +2641,6 @@ def _orchestration_config() -> dict:
     test that points the process elsewhere is not served the previous directory's answer.
     """
     return _load_orchestration(orchestration_yaml())
-
-
-@lru_cache(maxsize=1)
-def _structured_retry_cap() -> int:
-    """Max attempts for a structured ``_call`` before raising (orchestration.yaml).
-
-    Key: ``structured_retry_cap``. Defaults to 2 in code, **4 in config since F5g**: one
-    adapter-shape failure used to leave a single attempt for any genuine schema error. Slot 5 hit
-    exactly that — attempt 1 was consumed by the dashscope `tool_choice` inversion raising on a
-    working tool call, so the placeholder-digest error had one attempt and the run died. Mirrors
-    ``tool_retry_cap`` for
-    the tool-call loop — a small bound so a transient off-schema result doesn't
-    end a run, while cap exhaustion still fails loudly.
-    """
-    return int(_orchestration_config().get("structured_retry_cap", 2))
 
 
 def _payload_text(payload: Mapping[str, Any]) -> str:
