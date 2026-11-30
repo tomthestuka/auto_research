@@ -300,7 +300,7 @@ def test_a_link_the_run_ended_reads_as_ended_with_the_run(monkeypatch):
     driver.lead.run_control = control
     aio.run(driver.close())                        # the run-ending close leaves it to the stop
     (line,) = driver.state_lines()
-    assert "its coding session ended with the run; the stop's cleanup resets its work" in line
+    assert "its coding session ended with the run; it is restored at the resume" in line
 
 
 def test_a_cleanup_failure_never_replaces_the_cycles_own_failure(tmp_path, monkeypatch):
