@@ -548,7 +548,7 @@ def test_a_workers_tool_brief_open_at_turn_end_is_locked_and_minted_with_its_tur
 
     store = ReceiptStore.for_run(tmp_path / "run")
     workspace = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={})
-    spec = ToolSpec.model_validate(brief_step()[1]["first_link"])
+    spec = ToolSpec.model_validate(brief_step()[1]["links"][0])
     workspace.briefs["spec1"] = BriefReport(id="spec1", value=spec)
     request = AnalystToolRequest(arguments=[], returns=[], science_context="c", expected_behavior="b",
                                  proposed_tool_name="t")

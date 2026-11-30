@@ -76,8 +76,10 @@ files); the torn/NUL rule covers the lost tail itself; a resume re-runs from the
 ends its unfinished line with a newline (`_terminate_partial_line`), splitting that event into two
 torn lines; `ReceiptStore._load` in a process other than the run's would cut a receipt line the run
 is still writing (only the run's process opens its store today).
-`run.start` carries `ledger_format` (`LEDGER_FORMAT = 3`): the ledger is the run's checkpoint from
-format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; the refusal
+`run.start` carries `ledger_format` (`LEDGER_FORMAT = 4`): the ledger is the run's checkpoint from
+format 1 on (CLAUDE.md §9.7, Resume); 2 (row BR) records briefs as reports of their own; 3 (row RC0)
+records each report class's jobs; 4 (2026-11-30) records an `author_chain` call's chain as one list,
+`links`; the refusal
 of a ledger without it, or with another format, belongs to the resume sequence (R2h).
 
 **JSONL vs human-visible split:** when a `jsonl_path` is set, ALL events (levels
@@ -158,7 +160,7 @@ JSONL line is unchanged.
 
 ## Dictionary-level reference
 - `TEAM_ORDER` - canonical team grouping order for reports.
-- `LEDGER_FORMAT = 3` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0.
+- `LEDGER_FORMAT = 4` - the ledger format `run.start` carries (`data["ledger_format"]`); 2 since row BR, 3 since row RC0, 4 since 2026-11-30 (`author_chain` files `links`).
 - `TORN_EVENT = "run.resume.torn"` - the event recording skipped torn lines, `{file, lines}`.
 - `ledger_end(path) -> int` - the byte after the last newline (0 for an absent or line-less file):
   where a window over a growing ledger ends.
@@ -215,3 +217,6 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-23 — Row BR: `LEDGER_FORMAT = 2` (briefs are reports of their own; a format-1 ledger, recorded
   between step 5's commit and BR with the old report fields, is refused at resume, never read).
 - 2026-11-24 — Row RC0 review: `LEDGER_FORMAT = 3` (`run.start` records each report class's jobs, which a resume binds; a run's seat files name no `validators`); a format-2 ledger is refused at resume as an old format, before anything is read or written.
+- 2026-11-30 — `LEDGER_FORMAT = 4` (main's ruling): a recorded `author_chain` call files its chain as one list,
+  `links`, and the crash reopen (row K8) files its briefs again from it, so a format-3 run is refused at
+  resume as an old format.

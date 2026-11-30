@@ -194,7 +194,7 @@ def test_a_grant_withdrawn_while_a_link_is_open_applies_at_the_childs_next_turn(
     commits = ReceiptStore.for_run(run_dir(run_id)).receipts(kind="commit")
     assert len(commits) == 1 and commits[0].source == source
     # The same turn ran its later author_chain on its merits; the next turn declares none.
-    assert "author_chain needs 'first_link'" in seen["same_turn"] and "withdrawn" not in seen["same_turn"]
+    assert "File at least one link" in seen["same_turn"] and "withdrawn" not in seen["same_turn"]
     assert "author_chain" not in seen["job_tools"] and "no such tool found" in seen["next_turn"]
     (line,) = [r for r in rows if r["event"] == "unit.regrant"]
     assert line["actor"] == child and line["data"]["withdrawn"] == ["author_chain"]

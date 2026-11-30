@@ -114,27 +114,26 @@ def _workspace(tmp_path: Path, report: AnalystReport | None, probe: str | None =
     return ws
 
 
-def test_author_chain_expresses_at_least_one_link_as_a_REQUIRED_PROPERTY():
-    """Cardinality is enforced on no path; ``required`` is. So the rule is a required property.
-
-    The first version of this tool said ``tool_specs: {minItems: 1}``, and a live lead filed an
-    empty array straight through it (2026-09-02) — Anthropic's strict mode is opt-in per tool and
-    its compilable subset drops range/cardinality keywords anyway, so `minItems` was prose the
-    model could read and ignore. Expressed as a required *property*, an empty chain is
-    ungeneratable under strict mode and degrades correctly without it: a model filling the schema
-    at all fills `first_link`.
-    """
+def test_author_chain_files_one_strict_list_of_links_and_refuses_an_empty_one():
+    """Ruling 2026-11-30: the chain is one list, ``links``, holding the link object once, so the
+    strict schema stays inside Anthropic's union-parameter cap; no provider enforces a minimum
+    length in a strict schema, so the handler refuses an empty list with what to file instead."""
     definition = author_chain_tool_def()
     schema = definition["input_schema"]
-    # Enforcement is opt-in per tool and we now ask for it: without `strict` the provider
-    # documents that the model may omit required fields, which is what happened live.
+    # Enforcement is opt-in per tool and we ask for it: without `strict` the provider documents
+    # that the model may omit required fields, which is what happened live (2026-09-02).
     assert definition["strict"] is True
-    assert schema["properties"]["first_link"]["type"] == "object"
-    assert "first_link" in schema["required"]
-    # Strict mode requires EVERY property in `required`, so optionality is nullability instead —
-    # `additional_links` is listed but may arrive as an empty array.
+    assert schema["properties"]["links"]["type"] == "array"
+    assert schema["properties"]["links"]["items"]["type"] == "object"
+    assert "minItems" not in schema["properties"]["links"]
+    # Strict mode requires EVERY property in `required`; optionality is nullability instead.
     assert set(schema["required"]) == set(schema["properties"])
     assert schema["additionalProperties"] is False
+    provider, cycle = _holder()
+    for arguments in ({"links": []}, {}, {"links": None}):
+        out = _run(provider.execute(AUTHOR_CHAIN_TOOL, arguments))
+        assert out.is_error and "File at least one link" in out.text and "'links'" in out.text
+    assert cycle.brief is None and not cycle.briefs
 
 
 def test_author_chain_files_the_ordered_chain_as_an_authoring_decision():
@@ -143,7 +142,7 @@ def test_author_chain_files_the_ordered_chain_as_an_authoring_decision():
     out = _run(
         provider.execute(
             AUTHOR_CHAIN_TOOL,
-            {"first_link": GOOD_LINK, "additional_links": [second], "rationale": "read lib/ first"},
+            {"links": [GOOD_LINK, second], "rationale": "read lib/ first"},
         )
     )
     assert not out.is_error
@@ -162,11 +161,11 @@ def test_a_malformed_link_comes_back_as_a_correction_naming_the_field():
     broken = {k: v for k, v in GOOD_LINK.items() if k != "target_domain"}
     out = _run(
         provider.execute(
-            AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK, "additional_links": [broken]}
+            AUTHOR_CHAIN_TOOL, {"links": [GOOD_LINK, broken]}
         )
     )
     assert out.is_error
-    assert "additional_links[0]" in out.text and "target_domain" in out.text
+    assert "links[1]" in out.text and "target_domain" in out.text
     assert cycle.brief is None
 
 
@@ -247,7 +246,7 @@ def _described(schema: dict, trail: str) -> list[str]:
 def test_the_chain_link_schema_asks_for_every_lead_owned_field():
     """``target_domain`` and ``disposition`` are the lead's architectural call and were required
     while appearing in no channel the model could read."""
-    link = author_chain_tool_def()["input_schema"]["properties"]["first_link"]
+    link = author_chain_tool_def()["input_schema"]["properties"]["links"]["items"]
     # Under strict mode every property is required, so the lead-owned fields are present by
     # construction; what this pins is that they EXIST and carry their enum/cardinality.
     assert {
@@ -515,8 +514,8 @@ def test_briefing_a_chain_does_not_end_the_loop():
     lead, model, _ = _drive(
         "authoring",
         [
-            (AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}),
-            (AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}),  # a revised brief, same turn
+            (AUTHOR_CHAIN_TOOL, {"links": [GOOD_LINK]}),
+            (AUTHOR_CHAIN_TOOL, {"links": [GOOD_LINK]}),  # a revised brief, same turn
             (TURN_END_TOOL, {"summary": "done"}),
         ],
     )
@@ -537,7 +536,7 @@ def test_the_chain_advances_on_a_tool_result_rather_than_by_ending_the_round():
     cycle.advance_chain = _advance
     out = _run(
         provider.execute(
-            AUTHOR_CHAIN_TOOL, {"first_link": GOOD_LINK}
+            AUTHOR_CHAIN_TOOL, {"links": [GOOD_LINK]}
         )
     )
     assert not out.is_error
@@ -723,8 +722,7 @@ def _driver_with(monkeypatch, statuses):
     from auto_research.agents.react import execute_author_chain
 
     asyncio.run(execute_author_chain(driver, {
-        "first_link": parsed[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in parsed[1:]], "rationale": "r",
+        "links": [s.model_dump(mode="json") for s in parsed], "rationale": "r",
     }))
     order = iter(statuses)
 

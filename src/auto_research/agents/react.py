@@ -3408,21 +3408,14 @@ def _tool_spec_schema() -> dict:
 def author_chain_tool_def() -> dict:
     """Definition for ``author_chain`` — file the ordered chain and open the coding session.
 
-    **The first link is a required property, not the first element of a non-empty array**, and
-    that distinction is the whole point. "Author, with nothing to author" is the state that killed
-    a live run ($19.43, 2026-09-01) and it must be *ungeneratable*, not merely rejected.
-
-    An earlier version of this tool expressed the rule as ``tool_specs`` with ``minItems: 1``, and
-    a lead filed an empty array through it anyway (observed live 2026-09-02) — because cardinality
-    keywords are enforced on **no** path. Anthropic's strict mode is opt-in per tool and its
-    compilable subset drops range/cardinality constraints (the SDKs strip `minimum`/`maxLength`
-    and friends outright), so `minItems` was documentation the model could read and ignore. What
-    *is* enforced, once strict mode is on, is `required` — so the rule is expressed as a required
-    property here, which also degrades correctly on every vendor that enforces nothing: a model
-    filling the schema at all fills `first_link`.
-
-    The handler still checks, because "degrades correctly" is not "cannot happen" until strict
-    mode is on for every seat.
+    The chain is one list, ``links`` (ruling 2026-11-30). An earlier version split it into a
+    required ``first_link`` and an ``additional_links`` tail so that "author, with nothing to
+    author" could not be generated, since cardinality keywords (``minItems`` beyond 0 or 1) are
+    enforced on no path. That split repeated the link object twice in one strict schema and took
+    the tool over Anthropic's documented cap of 16 union-typed parameters across a request's strict
+    schemas (``models.schema_limits``; a live worker's first call refused,
+    LV6 2026-11-30). One list holds the link object once; an empty list is refused by the
+    handler with what to file instead.
     """
     return {
         "name": AUTHOR_CHAIN_TOOL,
@@ -3449,19 +3442,12 @@ def author_chain_tool_def() -> dict:
         "input_schema": _strictify({
             "type": "object",
             "properties": {
-                "first_link": {
-                    **_tool_spec_schema(),
-                    "description": (
-                        "The FIRST tool to author — the one nothing else in the chain depends on "
-                        "(acquire before reduce before analyse before plot). Filing this form "
-                        "means authoring this tool, so it is required."
-                    ),
-                },
-                "additional_links": {
+                "links": {
                     "type": "array",
                     "description": (
-                        "The rest of the chain after first_link, still in dependency order. Omit "
-                        "it when one tool is the whole chain."
+                        "The chain's tool briefs in dependency order (acquire before reduce before "
+                        "analyse before plot), at least one: each link is one tool to author, filed "
+                        "as brief spec1, spec2, ... in this order."
                     ),
                     "items": _tool_spec_schema(),
                 },
@@ -3522,18 +3508,16 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
 
     from auto_research.agents.report_jobs import TOOL_BRIEF_CLASS, write_problems
 
-    # `first_link` is a required property and `additional_links` the optional tail, so the chain
-    # is assembled here rather than sent as one array whose emptiness no provider checks. The
-    # guard below is the backstop for a vendor enforcing neither `required` nor anything else.
-    first = arguments.get("first_link")
-    rest = arguments.get("additional_links") or []
-    raw = ([first] if isinstance(first, dict) else []) + (list(rest) if isinstance(rest, list) else [])
+    # One list (ruling 2026-11-30): its emptiness is refused here, since no provider enforces a
+    # minimum length in a strict schema.
+    links = arguments.get("links")
+    raw = list(links) if isinstance(links, list) else []
     if not raw:
         return ToolOutcome(
             text=(
-                "author_chain needs 'first_link': the brief for the first tool to author (and "
-                "'additional_links' for the rest of the chain, in dependency order). If the "
-                "request resolves without new code, write your report and end your turn instead."
+                "author_chain was not run, and nothing was filed. File at least one link: put the "
+                "brief for each tool to author in 'links', in dependency order. If the request "
+                "resolves without new code, write your report and end your turn instead."
             ),
             is_error=True,
         )
@@ -3546,17 +3530,17 @@ async def execute_author_chain(chain: Any, arguments: Mapping[str, Any]) -> Tool
             fields = "; ".join(
                 f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in exc.errors()
             )
-            label = "first_link" if position == 1 else f"additional_links[{position - 2}]"
+            label = f"links[{position - 1}]"
             problems.append(f"{label}: {fields}")
         except (TypeError, AttributeError) as exc:
-            label = "first_link" if position == 1 else f"additional_links[{position - 2}]"
+            label = f"links[{position - 1}]"
             problems.append(f"{label}: {type(exc).__name__}: {exc}")
     # Each link's brief id, as filing will name it: a link's depends_on names only an earlier one.
     ids = [f"spec{len(chain.specs) + k}" for k in range(1, len(specs) + 1)]
     for position, spec in enumerate(list(specs) if not problems else []):
         # A brief is edited as its document, so it is filed as the document reads it back (C3).
         back, lost = _as_brief_value(spec)
-        label = "first_link" if position == 0 else f"additional_links[{position - 1}]"
+        label = f"links[{position}]"
         if not lost:  # the tool brief's write-stage jobs, as an edit of it runs them (row RC0)
             filing = SimpleNamespace(briefs={**chain.briefs, **dict.fromkeys(ids)})
             lost = [p.text for p in write_problems(TOOL_BRIEF_CLASS, ids[position],

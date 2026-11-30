@@ -324,8 +324,7 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     from auto_research.agents.react import execute_author_chain
 
     asyncio.run(execute_author_chain(driver, {
-        "first_link": specs[0].model_dump(mode="json"),
-        "additional_links": [s.model_dump(mode="json") for s in specs[1:]], "rationale": "r",
+        "links": [s.model_dump(mode="json") for s in specs], "rationale": "r",
     }))
     # As `run_cycle` wires it: the driver edits the turn whose id the loop records.
     driver.turn_id = turn_id = history.new_turn_id("analyst_lead")

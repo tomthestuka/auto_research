@@ -440,7 +440,7 @@ def test_queued_briefs_are_re_created_with_their_queue(tmp_path):
             door = Door(compose(provider, terminal=frozenset({"turn_end"}), turn=turn), turn,
                         store=lambda: run.receipts, session={}, ledger=host)
             _, chain = brief_step("sum_band_a")
-            chain["additional_links"] = [brief_step("sum_band_b")[1]["first_link"]]
+            chain["links"] = [*chain["links"], *brief_step("sum_band_b")[1]["links"]]
             _, outcome = await door.call("author_chain", chain, "chain_1")
             assert not outcome.is_error, outcome.text
             ((_, reports),) = report_drafts(host.rows).items()

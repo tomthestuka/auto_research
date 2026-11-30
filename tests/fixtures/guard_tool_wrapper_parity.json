@@ -3863,7 +3863,7 @@
     "level": 7,
     "summary": "analyst_lead calling author_chain",
     "data": {
-     "args": "{\"first_link\": {\"arguments\": [{\"kind\": \"path\", \"name\": \"csv_path\"}, {\"kind\": \"output\", \"name\": \"out_dir\"}], \"disposition\": \"extend_existing\", \"expected_behavior\": \"band_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\", \"proposed_tool_name\": \"band_totals\", \"returns\": [{\"description\": \"the summed counts per band\", \"key\": \"totals\"}], \"science_context\": \"Total counts per band are the denominator of every band ratio.\", \"target_domain\": \"demo_utils\", \"validation_data\": [{\"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"store\": \"db\", \"version_id\": \"v1\"}]}, \"rationale\": \"The analysts need the band totals.\"}",
+     "args": "{\"links\": [{\"arguments\": [{\"kind\": \"path\", \"name\": \"csv_path\"}, {\"kind\": \"output\", \"name\": \"out_dir\"}], \"disposition\": \"extend_existing\", \"expected_behavior\": \"band_totals(csv_path, out_dir) sums each band over the rows of a product CSV and writes the totals as a declared table.\", \"proposed_tool_name\": \"band_totals\", \"returns\": [{\"description\": \"the summed counts per band\", \"key\": \"totals\"}], \"science_context\": \"Total counts per band are the denominator of every band ratio.\", \"target_domain\": \"demo_utils\", \"validation_data\": [{\"bucket\": \"demo\", \"key\": \"counts/s1/1a2b3c4d/rows.csv\", \"store\": \"db\", \"version_id\": \"v1\"}]}], \"rationale\": \"The analysts need the band totals.\"}",
      "iteration": 1,
      "model": "fake",
      "tool": "author_chain",

@@ -129,7 +129,7 @@ def _links(*names: str, depends: dict[str, str] | None = None) -> dict:
     links = [{**GOOD_LINK, "proposed_tool_name": n, **({"depends_on": [{"link": depends[n]}]}
                                                         if depends and n in depends else {})}
              for n in names]
-    return {"first_link": links[0], "additional_links": links[1:], "rationale": "r"}
+    return {"links": links, "rationale": "r"}
 
 
 def test_two_holders_on_one_toolkit_draw_one_pool(tmp_path, monkeypatch):
@@ -343,7 +343,7 @@ def test_a_chain_of_two_independent_links_runs_two_groups_that_land_in_order(tmp
     from tests.invariants import drivers as d
 
     tool, arguments = d.brief_step()
-    second = {**arguments["first_link"], "proposed_tool_name": _SECOND}
+    second = {**arguments["links"][0], "proposed_tool_name": _SECOND}
     seen: dict = {}
 
     def coder(message: str, worktree: Path) -> dict:
@@ -359,7 +359,7 @@ def test_a_chain_of_two_independent_links_runs_two_groups_that_land_in_order(tmp
 
             lead = await run.turn(
                 "lead",
-                [(tool, {**arguments, "additional_links": [second]}), both_open,
+                [(tool, {**arguments, "links": [*arguments["links"], second]}), both_open,
                  (d.submit_step()[0], {"coder": "analyst_lead/c1_0.2"}),
                  *run.file_script("lead")],
                 coder=[coder, coder], colead=[*d.review_script(True), *d.review_script(True)],

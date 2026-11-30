@@ -1567,8 +1567,8 @@ class Chain:
         for arguments, numbered in filed_chain_calls(rows, actor, turn):
             if numbered is not None:
                 n = numbered - 1  # the ids the call filed under (its filing line), whatever came before
-            first, rest = arguments.get("first_link"), arguments.get("additional_links") or []
-            for item in ([first] if isinstance(first, dict) else []) + (list(rest) if isinstance(rest, list) else []):
+            links = arguments.get("links")
+            for item in (list(links) if isinstance(links, list) else []):
                 n += 1
                 brief_id = f"spec{n}"
                 if brief_id in self.briefs:

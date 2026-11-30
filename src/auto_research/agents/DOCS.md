@@ -305,11 +305,12 @@ cycle and differed from each other by one field the report itself carries.
 
 Four properties carry the design:
 
-- **The impossible state is inexpressible.** `author_chain` takes the first link as a **required
-  property** (`first_link` + an optional `additional_links` tail). Cardinality keywords are
-  enforced on no path — a live lead filed an empty `minItems: 1` array straight through
-  (2026-09-02) — while `required` is enforced under strict mode and degrades correctly elsewhere.
-  The handler still checks: belt and suspenders.
+- **An empty chain is refused, with what to file.** `author_chain` takes the chain as one list,
+  `links` (ruling 2026-11-30). Cardinality keywords are enforced on no path (a live lead filed an
+  empty `minItems: 1` array straight through, 2026-09-02), so the handler refuses an empty or
+  missing `links` ("File at least one link: …"). The earlier split (a required `first_link` plus
+  an `additional_links` tail) held the link object twice in one strict schema and crossed
+  Anthropic's cap of 16 union-typed parameters per request (LV6, 2026-11-30: 26).
 - **Every question carries its own description.** Each field's prose is read from the Pydantic
   `Field(description=...)` of the model it validates back into, so the worker's view and the
   lead's view of one object cannot drift, and no field is filled blind — a `#` comment never
@@ -1380,3 +1381,8 @@ Rulings in force (detail in the body where it states current behaviour):
 - 2026-11-29 — Phase 3 step 6 row K8: the lead's `_restored_source` hands its chain to `units.pipeline.Chain.restore` (links the run stopped in are restored: adopted, landed again or reopened, never closed as interrupted); `INTERRUPTED_LINK` and the `recorded_links` re-export are gone from `roles`.
 - 2026-11-29 — Row K8 (after K7's merge): `compaction.seat_links` reads a `coder.session_start` naming an open link's number in the same round as that link's session built again at a resume (reopened, landed again or adopted), not a new link, so the holder's next compaction forks no link that is closed.
 - 2026-11-29 — Row K8 re-review ruling 2: `seat_links` reads a link a stop ended (`stopped`) and its reopened session as one link, open again.
+- 2026-11-30 — `author_chain` takes its chain as one list, `links` (user ruling), the link object once in the
+  strict schema: 14 union-typed parameters with its member fields, inside Anthropic's 16 (the
+  `first_link` + `additional_links` split counted 26, refused live, LV6). An empty or missing `links` is
+  refused by `execute_author_chain` ("File at least one link: …"), nothing filed; a link's problem is
+  named `links[<i>]`. Still strict.

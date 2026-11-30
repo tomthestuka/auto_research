@@ -163,6 +163,13 @@ class _PaperDoor:
         return used, outcome
 
 
+def fork_output_format(schema: type) -> dict:
+    """The structured output a fork of a Claude session asks for (:meth:`ClaudeAgentRuntime.fork`):
+    ``schema``'s JSON schema as the CLI's ``output_format`` (counted against Anthropic's documented
+    schema limits by ``tests/test_schema_limits.py``)."""
+    return {"type": "json_schema", "schema": schema.model_json_schema()}
+
+
 class ClaudeAgentRuntime:
     """One unit session on the Claude Agent SDK (module docstring). ``transport``: the SDK client's
     transport in place of the CLI process (``ClaudeSDKClient(transport=...)``), for a test that fakes
@@ -460,7 +467,7 @@ class ClaudeAgentRuntime:
         options = dataclasses.replace(
             self._options, resume=self.session_id, session_id=None, fork_session=True, tools=[], mcp_servers={},
             hooks=None, include_partial_messages=False, extra_args={},
-            output_format={"type": "json_schema", "schema": schema.model_json_schema()})
+            output_format=fork_output_format(schema))
         client = ClaudeSDKClient(options=options, transport=self._transport_for(options))
         try:
             async with asyncio.timeout(FORK_TIMEOUT_S):
