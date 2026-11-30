@@ -185,8 +185,6 @@ SITES: dict[str, str] = {
     "agents/compaction.py::link_narrative::kw:schema": "BUILD: LinkSummary, a holder's link record",
     "agents/react.py::SandboxToolProvider.tool_entry::kw:schema":
         "no provider schema: a toolkit tool's argument schema for our input validator",
-    "agents/roles.py::AgentRole._structured_loop::kw:schema":
-        "passes on AgentRole._call's output_model; no production code calls _call",
     "models/types.py::ModelHandle.call::kw:schema": "passes on its caller's schema (the sites above)",
     "models/providers/anthropic.py::AnthropicProvider.call.send::kw:output_format":
         "passes on its caller's schema; counted as sent by output_schema",

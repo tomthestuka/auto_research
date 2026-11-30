@@ -746,29 +746,6 @@ def test_react_replays_the_received_turn_whole():
     assert replayed.provider_parts[0]["signature"] == "sig"
 
 
-def test_compose_without_tools_declares_none():
-    """A structured call over a payload (`_call`) declares no tools. No role composes over a loop's
-    trajectory any more (the co-lead files its verdict through turn_end, RC3)."""
-    from pydantic import BaseModel
-
-    class _Out(BaseModel):
-        note: str
-
-    class _Model:
-        def __init__(self):
-            self.calls: list[dict] = []
-
-        async def call(self, messages, *, schema=None, tools=None, tool_choice="auto",
-                       images=(), documents=(), cache_prefix=False):
-            self.calls.append({"tools": tools})
-            return ModelResponse(parsed={"note": "ok"})
-
-    model = _Model()
-    agent = ReviewerAgent(model=model, prompt="p")
-    asyncio.run(agent._call({"q": "x"}, _Out, action="review"))
-    assert model.calls[0]["tools"] is None
-
-
 def test_react_answers_a_garbled_call_instead_of_running_it():
     """[I4]: an unparseable argument string is returned to the model as an error, never run on {}."""
 

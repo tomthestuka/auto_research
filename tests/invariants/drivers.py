@@ -980,7 +980,6 @@ def _clear_config_caches() -> None:
     from auto_research.agents import roles
 
     roles._react_loop_cap.cache_clear()
-    roles._structured_retry_cap.cache_clear()
 
 
 def _set_env(stack: contextlib.ExitStack | contextlib.AsyncExitStack, name: str, value: str) -> None:
