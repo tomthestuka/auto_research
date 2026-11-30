@@ -25,11 +25,21 @@ configured authoring branch and its tip). Every path a model sees sits under a n
 **What it asserts**, from production's own records only: two ``pipeline.link.open`` lines on the toolkit,
 one credit each (``credits_left`` falling by one per open, no refund); both groups open before the first
 ``pipeline.land`` (they overlapped); two ``pipeline.land`` lines, the second on top of the first (its
-``base`` the first's ``sha``, its change rebased onto the moved head); two ``commit`` receipts under the
+``base`` the first's ``sha``, its change carried onto the first's commit by the queue's rebase or by its
+coder's worktree refresh, :func:`carried_onto_first`); two ``commit`` receipts under the
 holder's source; one ``pipeline.chain.notice`` naming both tools as landed, whose text the peer's next
-fresh turn carries in its first message. The holder's ``turn_end`` accepted.
+fresh turn carries in its first message, its start line marking it told. The holder's ``turn_end`` accepted.
 
-Artifacts under ``logs/dev/lv6/<stamp>/``: ``ledger.jsonl``, ``toolkit.bundle`` (the landed branch),
+**The reviewer variant** (user ruling 2026-11-30: the reviewer and an analyst worker as holding units in the
+live coverage): the same launch with the reviewer seat granted ``author_tools: [research_toolkit]`` (the
+lead's ``[]``) and one fresh reviewer turn through ``Unit.run_brief`` opening ONE chain of the one link
+:data:`REVIEWER_LINK` (the parallel landing is the worker cell's); it asserts one ``pipeline.link.open`` by
+the reviewer taking one credit from the toolkit's pool, one landing, one ``commit`` receipt under the
+reviewer's source, and the notice read by the peer worker's next fresh turn. Run it alone with
+``-k reviewer``; estimated ≈ $7 (the worker cell's ledger, 2026-11-30: its holder's tokens at the
+reviewer member's prices for one link, plus one link's coder and co-lead).
+
+Artifacts under ``logs/dev/lv6/<stamp>-<label>/`` (``worker`` or ``reviewer``): ``ledger.jsonl``, ``toolkit.bundle`` (the landed branch),
 ``record.json`` (assertion inputs, cost), ``brief.txt`` (the holder's brief verbatim),
 ``<seat>_verbatim.txt`` (each driven seat's conversation).
 """
@@ -209,6 +219,31 @@ def seat_edits() -> dict[str, dict[str, Any]]:
             HOLDER: {"grant": {**worker.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}
 
 
+REVIEWER_LINK = "sympy_link"  # the smaller link: no event list read, one tool
+
+
+def reviewer_seat_edits() -> dict[str, dict[str, Any]]:
+    """The reviewer-holder launch's seat edits: the reviewer granted the toolkit, the lead's grant withdrawn."""
+    from auto_research.units.definitions import definition_of
+
+    lead = definition_of("analyst_lead").grant
+    reviewer = definition_of("reviewer").grant
+    return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
+            "reviewer": {"grant": {**reviewer.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}
+
+
+def reviewer_brief(resolved: dict[str, dict[str, Any]]) -> str:
+    """The reviewer holder's brief: one chain of the one link :data:`REVIEWER_LINK`, as written."""
+    link = json.dumps(resolved[REVIEWER_LINK], indent=1, ensure_ascii=False)
+    return (
+        "The toolkit lacks one capability the analysis needs. Open ONE chain with author_chain carrying "
+        "exactly the link below, as written, as the one entry of links. Steer the coding session with "
+        "message to its coder, finish it with submit_for_review naming that coder, and once it has ended, "
+        "write your report stating whether the tool landed, citing its commit receipt, then call "
+        "turn_end.\n\nThe link:\n" + link
+    )
+
+
 # ── quick: the briefs ───────────────────────────────────────────────────────────────────────
 
 
@@ -225,7 +260,39 @@ def test_each_link_is_a_tool_brief_today_and_names_no_source_or_condition():
         assert not FORBIDDEN.findall(json.dumps(link)), (name, FORBIDDEN.findall(json.dumps(link)))
     brief = holder_brief({n: {**l, "validation_data": []} for n, l in links().items()})
     assert not FORBIDDEN.findall(brief)
+    brief = reviewer_brief({n: {**l, "validation_data": []} for n, l in links().items()})
+    assert not FORBIDDEN.findall(brief) and links()[REVIEWER_LINK]["proposed_tool_name"] in brief
     assert {l["target_domain"] for l in links().values()} == {"polarimetry_utils", "plasma_theory_utils"}
+
+
+#: The landing lines of the LV6 run of 2026-11-30 (``logs/dev/lv6/20261130T083133Z/ledger.jsonl``, seqs
+#: 890, 908, 1190), trimmed to the fields :func:`carried_onto_first` reads.
+_GROUP = "analyst_worker_0/toolu_01MwyvBsn5GEdQ7UuZVHq4Xi"
+_RECORDED = [
+    {"sequence": 890, "event": "pipeline.land",
+     "data": {"group": f"{_GROUP}.2", "base": "7dac8d35", "sha": "a0c473bd"}},
+    {"sequence": 908, "event": "coder.refreshed",
+     "data": {"group": _GROUP, "from": "7dac8d35", "to": "a0c473bd", "conflicts": [], "rejected": []}},
+    {"sequence": 1190, "event": "pipeline.land", "data": {"group": _GROUP, "base": "a0c473bd", "sha": "b0c9b558"}},
+]
+
+
+def test_the_second_landing_is_carried_by_a_refresh_or_a_rebase_and_by_nothing_else():
+    assert carried_onto_first(_RECORDED)  # the recorded run: its coder refreshed onto the first landing
+    refreshed = _RECORDED[1]
+    rebased = {**refreshed, "event": "pipeline.land.rebased"}
+    assert carried_onto_first([_RECORDED[0], rebased, _RECORDED[2]])
+    neither = [_RECORDED[0], _RECORDED[2]]
+    assert not carried_onto_first(neither)
+    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "to": "7dac8d35"}},
+                                   _RECORDED[2]])  # refreshed onto another commit
+    assert carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "conflicts": ["a.py"]}},
+                               _RECORDED[2]])  # a conflicted refresh its coder resolved (main, 2026-11-30)
+    assert not carried_onto_first([_RECORDED[0], {**rebased, "data": {**refreshed["data"], "to": "7dac8d35"}},
+                                   _RECORDED[2]])  # rebased onto another commit
+    assert not carried_onto_first([_RECORDED[0], {**refreshed, "data": {**refreshed["data"], "group": "other"}},
+                                   _RECORDED[2]])  # another link's refresh
+    assert not carried_onto_first([_RECORDED[0], _RECORDED[2], {**refreshed, "sequence": 1200}])  # after landing
 
 
 # ── slow: the clone holds nothing beyond the chosen commit ──────────────────────────────────
@@ -276,8 +343,40 @@ def _first_message(seat: Any) -> str:
     return str(getattr(first, "content", "") or "") if first is not None else ""
 
 
-@pytest.mark.live
-def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch):
+def carried_onto_first(rows: list[dict[str, Any]]) -> bool:
+    """Whether the second ``pipeline.land``'s change was carried onto the first's commit before it landed:
+    a ``pipeline.land.rebased`` of its group onto that commit (the queue rebased it at landing), or a
+    ``coder.refreshed`` of its group whose ``to`` is the first landing's ``sha`` (its coder's worktree
+    refreshed onto the new tip at its next turn, row K7, user ruling 2026-11-29), either before the
+    second landing. Conflicts are allowed on both (main's ruling 2026-11-30: a conflicted refresh the
+    coder resolves is the ruled path; the second landing's ``base`` being the first's ``sha`` carries
+    the proof)."""
+    from auto_research.sandbox.merge_queue import LAND_EVENT
+
+    seq = lambda r: r.get("sequence", 0)  # noqa: E731
+    lands = sorted((r for r in rows if r.get("event") == LAND_EVENT), key=seq)
+    if len(lands) < 2:
+        return False
+    first, second = lands[0], lands[1]
+    group = second["data"].get("group")
+    for row in rows:
+        data = row.get("data") or {}
+        if not first["sequence"] < seq(row) < second["sequence"] or data.get("group") != group:
+            continue
+        if (row.get("event") in ("pipeline.land.rebased", "coder.refreshed")
+                and data.get("to") == first["data"]["sha"]):
+            return True
+    return False
+
+
+def run_cell(monkeypatch, *, label: str, edits: dict[str, dict[str, Any]], holder_of: Any,
+             brief_of: Any) -> tuple[dict[str, Any], list[dict[str, Any]], list[Any], BaseException | None]:
+    """One run as ``run_research`` launches it (``RunLaunch``, the environments, the run's control, the
+    seats wired by ``wire_seats`` with the launch's seat ``edits``), then one fresh turn of the holder
+    seat (``holder_of(seats)``) through ``Unit.run_brief`` on ``brief_of(resolved links)``, then one fresh
+    turn of the peer worker (:data:`PEER`) on :data:`PEER_BRIEF`. The artifacts are kept under
+    ``logs/dev/lv6/<stamp>-<label>/`` before anything is judged. Returns (record, ledger rows, commit
+    receipts, what the run raised)."""
     from auto_research.graph.runtime import RunLaunch, RunSeats, end_run, prepare_run_environments, wire_seats
     from auto_research.monitor import RunMonitor
     from auto_research.observability import install_cost_meter
@@ -291,7 +390,7 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
     from tests.live_store import require_store
 
     require_store()
-    folder = LOG_ROOT / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    folder = LOG_ROOT / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{label}"
     folder.mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix="ar-"))
     _, clone, head = cell_config(base, monkeypatch)
@@ -308,9 +407,10 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
         try:
             orch = await launch.start()
             check_database_health()
-            resolved = await resolved_links()
-            brief = holder_brief(resolved)
+            brief = brief_of(await resolved_links())
             (folder / "brief.txt").write_text(brief, encoding="utf-8")
+            # The brief as sent, its store records resolved, names no source or condition (no-leak rule).
+            assert not FORBIDDEN.findall(brief), FORBIDDEN.findall(brief)
             settings, env_error = await prepare_run_environments(run_id, orch, monitor)
             if env_error is not None:
                 raise env_error
@@ -321,9 +421,10 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
             async with contextlib.AsyncExitStack() as setup:
                 await wire_seats(seats, run_id=run_id, orch=orch, keys=launch.keys, monitor=monitor,
                                  run_control=control, sandbox_settings=settings, closing=setup,
-                                 human_handler=_scripted_human, seat_edits=seat_edits())
+                                 human_handler=_scripted_human, seat_edits=edits)
                 setup.pop_all()
-            holder, peer = seats.workers[0], seats.workers[1]
+            holder, peer = holder_of(seats), seats.workers[1]
+            record["holder"], record["holder_source"] = holder.agent_key, holder.source
             try:
                 try:
                     record["holder_report"] = _jsonable(await holder.run_brief(brief, sender="human"))
@@ -334,7 +435,6 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
                 finally:
                     _dump(peer, folder)
                     record["peer_first_message"] = _first_message(peer)
-                record["holder_source"] = holder.source
             finally:
                 control.register_run_task(None)
                 await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
@@ -357,26 +457,47 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
         subprocess.run(["git", "-C", str(clone), "bundle", "create", str(folder / "toolkit.bundle"), "--all"],
                        check=True, capture_output=True)
     rows = _rows(ledger) if ledger.exists() else []
-    opens = [r for r in rows if r.get("event") == LINK_OPEN]
-    lands = [r for r in rows if r.get("event") == LAND_EVENT]
-    refunds = [r for r in rows if r.get("event") == LINK_REFUND]
-    rebased = [r for r in rows if r.get("event") == "pipeline.land.rebased"]
-    notices = [r for r in rows if r.get("event") == CHAIN_NOTICE]
     commits = ReceiptStore.for_run(run_dir(run_id)).receipts(kind="commit") if rows else []
+    of = lambda event: [r.get("data") for r in rows if r.get("event") == event]  # noqa: E731
     record.update({
-        "opens": [r.get("data") for r in opens], "lands": [r.get("data") for r in lands],
-        "refunds": len(refunds), "rebased": [r.get("data") for r in rebased],
-        "notices": [r.get("data") for r in notices],
+        "opens": of(LINK_OPEN), "lands": of(LAND_EVENT), "refunds": len(of(LINK_REFUND)),
+        "rebased": of("pipeline.land.rebased"), "refreshed": of("coder.refreshed"), "notices": of(CHAIN_NOTICE),
         "commits": [{"handle": c.handle, "source": c.source} for c in commits],
         "cost_usd": next((e.cost_usd_total for e in reversed(monitor.events) if e.cost_usd_total is not None), None),
     })
     (folder / "record.json").write_text(json.dumps(record, indent=1, default=str), encoding="utf-8")
     print(f"[lv6] artifacts: {folder}; cost ${record['cost_usd']}")
+    return record, rows, commits, raised
 
+
+def notice_read_by_the_peer(rows: list[dict[str, Any]], record: dict[str, Any], names: set[str]) -> None:
+    """The holder's one chain notice names ``names`` as landed; the peer's next fresh turn carries its text
+    in its first message and its start line marks it told (the ledger's mark and the delivered text
+    agree, LV6 2026-11-30)."""
+    from auto_research.units.pipeline import CHAIN_NOTICE
+
+    notices = [r for r in rows if r.get("event") == CHAIN_NOTICE]
+    assert len(notices) == 1 and set(notices[0]["data"]["succeeded"]) == names, record["notices"]
+    assert notices[0]["data"]["holder"] == record["holder"]
+    assert notices[0]["data"]["text"] in record["peer_first_message"]
+    (start,) = [r["data"] for r in rows if r.get("event") == "unit.turn.start" and r.get("actor") == PEER
+                and r["data"].get("action") == "brief"]
+    assert start.get("notices_through") == notices[0]["sequence"], start
+
+
+@pytest.mark.live
+def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch):
+    from auto_research.sandbox.merge_queue import LAND_EVENT
+    from auto_research.units.pipeline import LINK_OPEN
+
+    record, rows, commits, raised = run_cell(monkeypatch, label="worker", edits=seat_edits(),
+                                             holder_of=lambda seats: seats.workers[0], brief_of=holder_brief)
     assert raised is None, record["raised"]
     seq = lambda r: r.get("sequence", 0)  # noqa: E731 — the ledger's own order
+    opens = [r for r in rows if r.get("event") == LINK_OPEN]
+    lands = [r for r in rows if r.get("event") == LAND_EVENT]
     # Two groups, one credit each, none given back.
-    assert len(opens) == 2 and not refunds, record["opens"]
+    assert len(opens) == 2 and not record["refunds"], record["opens"]
     left = [r["data"]["credits_left"] for r in opens]
     assert left[0] - left[1] == 1, left
     assert {r["data"]["toolkit"] for r in opens} == {"research_toolkit"}
@@ -384,16 +505,40 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
     # They overlapped: both open before either landed.
     assert len(lands) == 2, record["lands"]
     assert max(map(seq, opens)) < min(map(seq, lands))
-    # Landed through the queue, one on top of the other, the second rebased onto the moved head.
+    # Landed through the queue, one on top of the other, the second's change carried onto the first's
+    # commit (by the queue's rebase, or by its coder's worktree refresh at its next turn, row K7).
     first, second = sorted(lands, key=seq)
     assert second["data"]["base"] == first["data"]["sha"], (first["data"], second["data"])
-    assert rebased, "the second landing was not rebased onto the moved head"
+    assert carried_onto_first(rows), "the second landing's change was not carried onto the first's commit"
     # Two commit receipts under the holder's source.
     assert len(commits) == 2 and {c.source for c in commits} == {record["holder_source"]}, record["commits"]
     # The ruled notice, both tools landed, read by the peer's next fresh turn.
-    names = {links()[n]["proposed_tool_name"] for n in LINKS}
-    assert len(notices) == 1 and set(notices[0]["data"]["succeeded"]) == names, record["notices"]
-    assert notices[0]["data"]["text"] in record["peer_first_message"]
+    notice_read_by_the_peer(rows, record, {links()[n]["proposed_tool_name"] for n in LINKS})
+
+
+@pytest.mark.live
+def test_the_reviewer_holding_the_grant_lands_one_link_and_a_worker_reads_the_notice(monkeypatch):
+    """User ruling 2026-11-30: the reviewer as a holding unit. Its seat is granted ``author_tools:
+    [research_toolkit]`` at launch (the lead's ``[]``); one fresh reviewer turn through ``Unit.run_brief``
+    opens one chain of one link (:data:`REVIEWER_LINK`); the configured coder and co-lead author, CI and
+    review it; it lands through the merge queue with its commit receipt under the reviewer's source; the
+    peer worker's next fresh turn reads the ruled notice."""
+    from auto_research.config_paths import load_orchestration_config
+    from auto_research.units.pipeline import LINK_OPEN
+
+    record, rows, commits, raised = run_cell(monkeypatch, label="reviewer", edits=reviewer_seat_edits(),
+                                             holder_of=lambda seats: seats.reviewer, brief_of=reviewer_brief)
+    assert raised is None, record["raised"]
+    opens = [r for r in rows if r.get("event") == LINK_OPEN]
+    # One group, opened by the reviewer, one credit taken from the toolkit's pool, none given back.
+    assert len(opens) == 1 and not record["refunds"], record["opens"]
+    assert opens[0]["actor"] == record["holder"] == "reviewer"
+    assert opens[0]["data"]["toolkit"] == "research_toolkit"
+    assert opens[0]["data"]["credits_left"] == int(load_orchestration_config()["tool_author_cap"]) - 1
+    # Landed through the queue: one landing, one commit receipt under the reviewer's source.
+    assert len(record["lands"]) == 1, record["lands"]
+    assert len(commits) == 1 and commits[0].source == record["holder_source"], record["commits"]
+    notice_read_by_the_peer(rows, record, {links()[REVIEWER_LINK]["proposed_tool_name"]})
 
 
 def _jsonable(value: Any) -> Any:

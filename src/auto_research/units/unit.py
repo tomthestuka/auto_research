@@ -982,15 +982,20 @@ class Unit(AgentRole):
                                data=problems)
         return head
 
-    def landing_notices(self) -> list[str]:
+    def landing_notices(self, *, restarted: str | None = None) -> list[str]:
         """The ruled notices (design §2.7) of every chain that landed a tool into a toolkit this unit
         sees (:meth:`toolkits_seen`), posted by another holder since this unit's last fresh turn
         started: each chain's ``pipeline.chain.notice`` line past what its latest ``unit.turn.start``
         of a fresh turn (a resumed turn is no fresh turn) says it was told (``notices_through``, the
         ledger sequence its read reached; else that line's own), in ledger order, so a notice posted
         between that read and that line is told at the next fresh turn. A unit's first fresh turn reads
-        none (it starts on the toolkit as it stands); a run with no ledger file, none. Sets
-        :attr:`_notices_through` for the turn's start line (``Unit._react``)."""
+        every notice posted since the unit opened (its first ``unit.spawn`` line; a starting unit's
+        precede the run's start): a unit spawned after a chain closed starts on the toolkit as it
+        stands and is told none of it (LV6, 2026-11-30: a starting worker idle until the landing was
+        marked told and shown nothing). ``restarted``: the id of a recorded turn killed before anything
+        of it ran, whose start line marked notices it never showed; that line is no fresh turn's read.
+        A run with no ledger file, none. Sets :attr:`_notices_through` for the turn's start line
+        (``Unit._react``)."""
         from auto_research.monitor.events import read_rows
         from auto_research.units.pipeline import CHAIN_NOTICE
 
@@ -1001,15 +1006,19 @@ class Unit(AgentRole):
         actor = self.agent_key or self.role
         run_id = getattr(self.monitor, "run_id", None)
         told: int | None = None
+        opened: int | None = None
         through = 0
         notices: list[tuple[int, str]] = []
-        for row in read_rows(path, needles=(f'"{TURN_START}"', f'"{CHAIN_NOTICE}"')):
+        for row in read_rows(path, needles=(f'"{TURN_START}"', f'"{CHAIN_NOTICE}"', '"unit.spawn"')):
             data = row.get("data") or {}
             if (run_id is not None and row.get("run_id") != run_id) or not isinstance(data, Mapping):
                 continue
             sequence = row.get("sequence") if isinstance(row.get("sequence"), int) else 0
-            if (row.get("event") == TURN_START and row.get("actor") == actor
-                    and data.get("action") not in ("resume", JOB_ACTION)):
+            if row.get("event") == "unit.spawn" and row.get("actor") == actor and opened is None:
+                opened = sequence
+            elif (row.get("event") == TURN_START and row.get("actor") == actor
+                    and data.get("action") not in ("resume", JOB_ACTION)
+                    and (restarted is None or data.get("turn") != restarted)):
                 marked = data.get("notices_through")
                 told = marked if isinstance(marked, int) else sequence
             elif row.get("event") == CHAIN_NOTICE:
@@ -1017,16 +1026,17 @@ class Unit(AgentRole):
                 if data.get("toolkit") in seen and data.get("holder") != actor and data.get("text"):
                     notices.append((sequence, str(data["text"])))
         self._notices_through = max(through, told or 0)
-        return [text for sequence, text in notices if told is not None and sequence > told]
+        since = told if told is not None else (opened or 0)
+        return [text for sequence, text in notices if sequence > since]
 
-    async def take_toolkit(self, *, notices: bool = True) -> list[str]:
+    async def take_toolkit(self, *, notices: bool = True, restarted: str | None = None) -> list[str]:
         """The fresh-turn hook of row K7, run before a fresh turn's task is read and again as it starts
         (idempotent until the turn's start line): an executing unit's view moves to its toolkit's HEAD
         (:meth:`move_toolkit`), and the notices of every landing it has not been told
         (:meth:`landing_notices`) are returned for the turn's first message. A turn answered or
         continued from its record keeps its view and is told nothing; with ``notices`` false (a job's
         answer, ruling R5: the notices are for the unit's own conversation) the view moves and no
-        notice is taken."""
+        notice is taken. ``restarted``: :meth:`landing_notices`'s."""
         call = self._entry_call()
         if call is not None and call.pending() is not None:
             return []
@@ -1034,7 +1044,7 @@ class Unit(AgentRole):
         if not notices:
             self.__dict__.pop("_notices_through", None)
             return []
-        return self.landing_notices()
+        return self.landing_notices(restarted=restarted)
 
     def _restore_toolkit_view(self, rows: Sequence[Mapping[str, Any]]) -> None:
         """A resumed unit reads its toolkit at the commit its last turn read (row K7): its latest
@@ -1813,6 +1823,7 @@ class Unit(AgentRole):
         if call is not None and call.turn is None:
             call.scope = _scope_of(task.checks)
         record = call.pending() if call is not None else None
+        restarted: str | None = None  # a recorded turn nothing of which ran: it starts afresh
         if record is not None:
             call.taken = True
             ended = await self._from_record(task, record, call, outcome)
@@ -1823,15 +1834,18 @@ class Unit(AgentRole):
             if task.continuing is not None:
                 options["continuing"] = task.continuing
                 options["session"] = task.session
+            else:
+                restarted = record.turn
         if task.share_messages:
             options["share_messages"] = True
         if task.turn_id is not None:
             options["turn_id"] = task.turn_id
         seed = task.messages
-        if record is None:
+        if record is None or restarted is not None:
             # A fresh turn (row K7): the unit's toolkit view moves to the head, and the landings it has
-            # not been told reach its first message.
-            seed = _with_notices(seed, await self.take_toolkit(notices=not job))
+            # not been told reach its first message. A turn killed before anything of it ran starts
+            # afresh: its own start line marked notices it never showed, so they are told now.
+            seed = _with_notices(seed, await self.take_toolkit(notices=not job, restarted=restarted))
         messages, figures, documents = await self._react(
             seed_messages=seed,
             tools=task.source,

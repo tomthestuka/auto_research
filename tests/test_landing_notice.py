@@ -105,6 +105,11 @@ def test_a_peer_keeps_its_view_mid_turn_and_takes_the_landing_with_the_ruled_not
     assert (moved["from"], moved["commit"], moved["why"]) == (head, tip, "fresh_turn")
     # The notice is told once: the resumed turn read none.
     assert expected not in "\n".join(s.user_text() for s in resumed.sent)
+    # The ledger's consumption mark and the delivered text agree (LV6): the fresh turn's start marks
+    # told exactly the notice its first request carries.
+    (notice,) = [e for e in lead.events if e["event"] == "pipeline.chain.notice"]
+    (started,) = [e["data"] for e in fresh.events if e["event"] == "unit.turn.start"]
+    assert started["notices_through"] == notice["sequence"] and notice["data"]["text"] == expected
 
 
 def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_shares(tmp_path):
@@ -126,6 +131,10 @@ def test_the_lead_reads_another_holders_notice_in_the_conversation_its_cycle_sha
                 f"{NEW_TOOL} were added and available now.")
     assert own == []  # the holder is told nothing of its own chain
     assert lead.filed and lead.sent[0].messages[-1].content.endswith("\n\n" + expected)
+    # The lead's start marks told exactly the notice its first request carries (LV6).
+    (notice,) = [e for e in landed.events if e["event"] == "pipeline.chain.notice"]
+    (started,) = [e["data"] for e in lead.events if e["event"] == "unit.turn.start"]
+    assert started["notices_through"] == notice["sequence"]
     # The cycle's loop ran on its own list: every later call carries the notice in the same message.
     assert all(expected in sent.user_text() for sent in lead.sent)
 
@@ -159,3 +168,39 @@ def test_a_resumed_process_restores_the_pin_its_last_turn_read(tmp_path):
     head, tip, restored, resumed = asyncio.run(go())
     assert tip != head and restored == (head, head)
     assert resumed.error is None and _commits(resumed) == [head] and not _declares(resumed, NEW_TOOL)
+
+
+def test_a_turn_killed_before_anything_of_it_ran_tells_the_notice_its_start_marked_when_it_starts_afresh(tmp_path):
+    """Review LV6f-1: a fresh turn killed between its ``unit.turn.start`` (which marked a notice told) and
+    its first history line starts afresh under its key at the resume; the restarted turn's first request
+    carries the notice, and its own start line marks it (the killed line is no read)."""
+    from auto_research.units.pipeline import CHAIN_NOTICE, chain_notice_text
+    from auto_research.units.unit import TURN_START
+    from tests.test_unit_resume import _cut, _fresh_process, _of, _onto, _rows, _task
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            worker, model = run.seats["worker"], run._model("worker")
+            text = chain_notice_text("analyst_lead", [NEW_TOOL], [NEW_TOOL])
+            await run.monitor.record("analyst", CHAIN_NOTICE, level=4, summary=text, actor="analyst_lead",
+                                     data={"toolkit": worker.toolkits_seen()[0], "holder": "analyst_lead",
+                                           "text": text})
+            model.load(run.file_script("worker"))
+            await worker.analyze(_task(), key="k")
+            rows = _rows(run.ledger)
+            index = next(i for i, r in enumerate(rows)
+                         if r["event"] == TURN_START and r["actor"] == worker.agent_key)
+            cut = _cut(run, tmp_path, index)  # killed right after the turn's start line
+            _onto(worker, run, cut)
+            _fresh_process(worker, _rows(cut))
+            mark = len(model.sent)
+            model.load(run.file_script("worker"))
+            await worker.analyze(_task(), key="k")
+            return text, model.sent[mark], _rows(cut), worker.agent_key
+
+    text, first, rows, unit = asyncio.run(go())
+    (notice,) = [r for r in rows if r["event"] == CHAIN_NOTICE]
+    starts = _of(rows, unit, TURN_START)
+    assert [s["data"]["key"] for s in starts] == ["k", "k"]
+    assert [s["data"].get("notices_through") for s in starts] == [notice["sequence"]] * 2
+    assert first.messages[-1].content.endswith("\n\n" + text), first.messages[-1].content[-300:]

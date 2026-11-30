@@ -342,7 +342,7 @@ def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_
         await monitor.record("analyst", event, level=4, summary=event, actor=actor, data=data)
 
     async def go():
-        told = [worker.landing_notices()]  # its first fresh turn: told none
+        told = [worker.landing_notices()]  # its first fresh turn: no notice written yet
         await line(CHAIN_NOTICE, "analyst_lead", toolkit="research_toolkit", holder="analyst_lead", text="N1")
         await line(TURN_START, "analyst_worker_0", action="analyze", notices_through=worker._notices_through)
         await line(CHAIN_NOTICE, "analyst_lead", toolkit="other_toolkit", holder="analyst_lead", text="other")
@@ -357,6 +357,72 @@ def test_a_notice_posted_between_a_turns_read_and_its_start_is_told_at_the_next_
         return told
 
     assert asyncio.run(go()) == [[], [], ["N1"], []]
+
+
+def test_a_units_first_fresh_turn_is_told_every_notice_since_it_opened_and_none_from_before(tmp_path):
+    """Main's ruling 2026-11-30 (LV6: a starting worker idle until a peer's landing was marked told
+    through the notice and shown nothing): with no earlier fresh turn, ``Unit.landing_notices`` tells
+    every notice written after the unit's own first ``unit.spawn`` line, never one from before it."""
+    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.monitor import RunMonitor
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.pipeline import CHAIN_NOTICE
+
+    monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r1")
+
+    def unit(name):
+        worker = AnalystWorkerAgent.__new__(AnalystWorkerAgent)
+        worker.__dict__.update(agent_key=name, role="analyst_worker", monitor=monitor,
+                               _definition=definition_of("analyst_worker"))
+        return worker
+
+    async def notice(text):
+        await monitor.record("analyst", CHAIN_NOTICE, level=4, summary=text, actor="analyst_lead",
+                             data={"toolkit": "research_toolkit", "holder": "analyst_lead", "text": text})
+
+    async def go():
+        await monitor.open_instance("analyst_worker_1", definition="analyst_worker")  # a starting unit
+        await notice("N1")
+        await monitor.open_instance("analyst_lead/call_1", definition="analyst_worker",
+                                    parent="analyst_lead", call="call_1")  # a child spawned after N1
+        await notice("N2")
+        starting, child = unit("analyst_worker_1"), unit("analyst_lead/call_1")
+        return starting.landing_notices(), starting._notices_through, child.landing_notices()
+
+    told, through, child = asyncio.run(go())
+    assert told == ["N1", "N2"] and child == ["N2"]
+    # The mark its turn start records reaches the last notice it was shown, and no further.
+    import json
+
+    rows = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
+    assert through == max(r["sequence"] for r in rows if r["event"] == CHAIN_NOTICE)
+
+
+def test_a_starting_units_first_turn_from_a_brief_shows_the_notice_its_start_marks_told(tmp_path):
+    """LV6 (2026-11-30) through production: the seats wired by ``wire_seats`` (the provider network
+    scripted), a peer's chain notice on the run's ledger, then the lead's first fresh turn from a brief
+    (``Unit.run_brief``). The ruled text is at the end of the first request the provider receives, and
+    the turn's start line marks it told: the mark never runs past what the model was shown."""
+    from auto_research.units.pipeline import CHAIN_NOTICE, chain_notice_text
+    from tests.invariants.drivers import open_run
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            text = chain_notice_text("analyst_worker_0", ["tool_a", "tool_b"], ["tool_a"])
+            await run.monitor.record("analyst", CHAIN_NOTICE, level=4, summary=text, actor="analyst_worker_0",
+                                     data={"toolkit": toolkit_contract.toolkits()[0].name,
+                                           "holder": "analyst_worker_0", "text": text})
+            model = run._model("lead")
+            mark = len(model.sent)
+            model.load(run.file_script("lead"))
+            await run.seats["lead"].run_brief("Judge the band ratios.", sender="human")
+            return text, model.sent[mark:], run.ledger_events()
+
+    text, sent, events = asyncio.run(go())
+    assert sent and sent[0].messages[-1].content.endswith("\n\n" + text), sent[0].messages[-1].content[-400:]
+    (notice,) = [e for e in events if e["event"] == CHAIN_NOTICE]
+    (start,) = [e["data"] for e in events if e["event"] == "unit.turn.start" and e["data"].get("action") == "brief"]
+    assert start["notices_through"] == notice["sequence"]
 
 
 def test_the_notices_join_the_turns_own_message_list():

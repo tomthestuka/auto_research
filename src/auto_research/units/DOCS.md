@@ -443,8 +443,9 @@ same-turn call, the coders follow the toolkit).
  every other unit, at its next FRESH turn (Unit.run_turn, a turn not answered from its record;
  the worker's analyze first, before its catalogue):
    Unit.take_toolkit ─► move_toolkit(why="fresh_turn")  (an executing unit's view to its toolkit's HEAD)
-                     └► landing_notices(): the notices after its last fresh unit.turn.start, of toolkits
-                        it sees, not its own ─► appended to the turn's first (task) message
+                     └► landing_notices(): the notices after its last fresh unit.turn.start (its first
+                        fresh turn: after its own first unit.spawn), of toolkits it sees, not its own
+                        ─► appended to the turn's first (task) message
  a kept turn a text resumes, or a turn continued after a stop, keeps its view and reads no notice
 ```
 
@@ -464,7 +465,10 @@ same-turn call, the coders follow the toolkit).
   order, `<succeeded_chain>` those that landed, each list joined by ", "). A text, minting nothing; read
   from the ledger, so a resumed run tells it as the first run would have. Each fresh turn's start records
   how far its read reached (`unit.turn.start` `notices_through`, a ledger sequence): a notice posted
-  between that read and the start line is told at the next fresh turn, never lost. The notices join
+  between that read and the start line is told at the next fresh turn, never lost. A unit's first fresh
+  turn is told every notice written after it came into existence (its own first `unit.spawn` line; a
+  starting unit's precede the run's start), never one from before (main's ruling 2026-11-30, after LV6
+  marked a starting worker told and showed it nothing). The notices join
   the turn's own message list in place (`_with_notices`), so the lead's cycle, whose chain marks
   positions in that list, keeps one conversation. A job's answer moves the view and takes no notice
   (ruling R5: notices are for the unit's own conversation; `take_toolkit(notices=False)`, its start
@@ -1640,3 +1644,10 @@ Compacted 2026-11-21 (D1); detail in git history.
   ledger recorded before it is refused at resume by its format (`LEDGER_FORMAT` 4).
   `runtimes.claude_agent_sdk.fork_output_format(schema)`: the output format a Claude session's fork
   sends, one function, counted against Anthropic's schema limits by `tests/test_schema_limits.py`.
+- 2026-11-30 — LV6 fix (main's ruling): `Unit.landing_notices` tells a unit's first fresh turn every
+  notice written after its own first `unit.spawn` line (it told none before, yet its start line marked
+  them told: a starting worker idle until a peer's landing was never shown the notice). Tests compare
+  the start line's `notices_through` with the text the provider received (`tests/test_toolkit_view.py`,
+  `tests/test_landing_notice.py`). Review LV6f-1: a fresh turn killed between its start line and its
+  first history line starts afresh at the resume (`run_turn`'s `restarted`), takes the toolkit and the
+  notices like any fresh turn, and its killed start line is no read (`landing_notices(restarted=)`).
