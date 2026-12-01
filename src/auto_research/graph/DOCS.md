@@ -20,13 +20,17 @@ update into the state through `ResearchState`'s reducers (`position.fold`, the f
 uses; every accumulated key starts empty, as LangGraph's channels did), go where `route` says, stop at
 `END` (`"__end__"`, LangGraph's value, so the ledger's `run.resume` line reads as before). Each node
 runs in an asyncio task of its own on a copy of the context, as LangGraph ran it, so a context variable
-a node sets (`CURRENT_INSTANCE`, the cost meter) stays its own. No step limit: the per-team caps bound
-the work and the human ends the run (LangGraph 1.2's default step limit, above 1,000 node runs as measured,
-is dropped). With LangSmith
+a node sets (`CURRENT_INSTANCE`, the cost meter) stays its own; a `CancelledError` a node raises while
+nobody cancels the run is that node's failure (`NodeCancelledError`, an `Exception`, as LangGraph turned
+it), so the run path records it as `run.error`, while a cancel of the run (a stop, a delivered failure)
+passes as a cancel. No step limit: the per-team caps bound the work and the human ends the run
+(LangGraph's default, 10,007 node runs, was never reachable). With LangSmith
 tracing on (`LANGCHAIN_TRACING_V2=true`) the run is one `research` chain span (its `run_id` in the
 metadata) and each node a span under it, so the model calls a node makes (`observability.tracing`'s
-`llm_call`) group under their node and run as they did under LangGraph; a spawned child's turns and a
-seat's out-of-turn turns run outside every node and stay separate root traces, as before. The routing
+`llm_call`) group under their node and run as they did under LangGraph. A task started inside a node
+(a spawned child's turn) inherits that node's span, as under LangGraph; a task started outside the loop
+stays a root trace, as before. The spans carry no state as inputs or outputs (LangGraph's carried the
+state; the ledger holds it). The routing
 itself moves to the topology at row S.
 
 ```
@@ -568,7 +572,8 @@ entered at (`resume_at`).
   (`review`, `literature`, `analysis`, `finalize_run`, `compose_report`, `human`).
 - `ResearchGraph(nodes, route, *, run_id)` (builder) — the loop; `await ainvoke(state) -> dict` runs
   from `state["resume_at"]` or `review` to `END` and returns the final state (a node's exception ends it).
-  `END = "__end__"`. `_span(name, **metadata)` — a LangSmith chain span with tracing on, else a null
+  `END = "__end__"`. `NodeCancelledError(node)` — a node's own `CancelledError` as its failure.
+  `_span(name, **metadata)` — a LangSmith chain span with tracing on, else a null
   context.
 - `run_request(request, ...)` — compatibility entry point; delegates to
   `run_research()` and returns the reviewer's last `ReviewerReport`.
@@ -688,5 +693,5 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Row 6a M (main's ruling): no media check on a seat's member (the sanitiser's); `_seat_members` serves the vendor rules.
 - 2026-12-01 — Row 6a L: LangGraph replaced by our own loop (`ResearchGraph`, ruled 2026-11-30: no framework fits; its
   limits forced a second resume path), behaviour unchanged (same nodes, routing, caps, node lines, resume); a task per
-  node as before; LangSmith run and node spans; `position.reducers`/`fold` shared with the replay; `serve.py`,
+  node as before; a node's own `CancelledError` its failure (`NodeCancelledError`, review A1); LangSmith run and node spans; `position.reducers`/`fold` shared with the replay; `serve.py`,
   `langgraph.json`, `_default_graph` and the `langgraph`/`langgraph-cli` dependencies removed (no Studio entry).

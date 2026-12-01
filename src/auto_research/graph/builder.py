@@ -546,6 +546,15 @@ def build_graph(
     )
 
 
+class NodeCancelledError(Exception):
+    """A node raised ``asyncio.CancelledError`` while nobody cancelled the run: that node's failure
+    (LangGraph's class of the same name)."""
+
+    def __init__(self, node: str) -> None:
+        super().__init__(f"Node {node!r} raised asyncio.CancelledError")
+        self.node = node
+
+
 def _span(name: str, **metadata: Any) -> Any:
     """A LangSmith chain span when tracing is on (``LANGCHAIN_TRACING_V2=true``, as
     ``observability.tracing`` reads it), else nothing: the run's model calls group under it."""
@@ -571,7 +580,9 @@ class ResearchGraph:
     async def ainvoke(self, state: Mapping[str, Any]) -> dict[str, Any]:
         """Run from ``state["resume_at"]`` (a resume, :func:`graph.position.replay`), else from the
         reviewer: the reviewer is the sole I/O, the run starts at it and every team's work returns to
-        it. Returns the final state; a node's exception ends the run with it. Each node runs in a
+        it. Returns the final state; a node's exception ends the run with it, and so does a
+        ``CancelledError`` a node raised while nobody cancelled the run, as :class:`NodeCancelledError`
+        (a failure, as LangGraph turned it, never a silent stop). Each node runs in a
         task of its own on a copy of the context, so a context variable a node sets stays its own.
         With tracing on, the run is one LangSmith span and each node a span under it."""
         reduced = reducers(ResearchState)
@@ -580,7 +591,13 @@ class ResearchGraph:
         node = current.get("resume_at") or "review"
         async with _span("research", run_id=self.run_id):
             while node != END:
-                fold(current, await asyncio.create_task(self._node(node, dict(current))), reduced)
+                try:
+                    update = await asyncio.create_task(self._node(node, dict(current)))
+                except asyncio.CancelledError as exc:
+                    if asyncio.current_task().cancelling():
+                        raise  # the run is cancelled (a stop, a delivered failure)
+                    raise NodeCancelledError(node) from exc
+                fold(current, update, reduced)
                 node = self.route(node, current)
         return current
 

@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 from contextvars import ContextVar
 
+import pytest
+
 from auto_research.schemas import ResearchRequest
 from tests.test_graph import FakeIOAgent, FakeReviewer, _graph, _invoke
 
@@ -98,13 +100,15 @@ def test_with_tracing_on_each_model_call_sits_under_its_node_and_the_run(monkeyp
 
 
 def test_with_tracing_off_no_span_is_opened(monkeypatch):
-    from langsmith import tracing_context
+    import langsmith
+
+    def opened(*args, **kwargs):
+        raise AssertionError("a span was opened with tracing off")
 
     monkeypatch.delenv("LANGCHAIN_TRACING_V2", raising=False)
-    client = _FakeClient()
-    with tracing_context(client=client):
-        _invoke(_graph(FakeReviewer(("human",))), ResearchRequest(question="q"))
-    assert client.created == []
+    monkeypatch.setattr(langsmith, "trace", opened)
+    state = _invoke(_graph(FakeReviewer(("human",))), ResearchRequest(question="q"))
+    assert len(state["verdicts"]) == 1
 
 
 def test_an_accumulated_key_no_node_wrote_reads_empty_in_the_final_state():
@@ -113,3 +117,41 @@ def test_an_accumulated_key_no_node_wrote_reads_empty_in_the_final_state():
     state = _invoke(_graph(FakeReviewer(("human",))), ResearchRequest(question="q"))
     assert state["literature"] == [] and state["literature_receipts"] == {}
     assert state["human_nudges"] == [] and state["human_thread"] == [] and len(state["verdicts"]) == 1
+
+
+class _CancellingLibrarian(FakeIOAgent):
+    async def research(self, request, **kwargs):
+        raise asyncio.CancelledError()
+
+
+def test_a_cancel_a_node_raises_itself_is_that_nodes_failure():
+    """As LangGraph's ``NodeCancelledError``: an exception the run path records as the run's failure,
+    never the silent end a cancel of the run is (CLAUDE.md §9.3.8)."""
+    from auto_research.graph.builder import NodeCancelledError
+
+    with pytest.raises(NodeCancelledError, match="'literature'"):
+        _invoke(_graph(FakeReviewer(("librarian",)), io_agent=_CancellingLibrarian()), ResearchRequest(question="q"))
+
+
+class _WaitingLibrarian(FakeIOAgent):
+    def __init__(self):
+        super().__init__()
+        self.entered = asyncio.Event()
+
+    async def research(self, request, **kwargs):
+        self.entered.set()
+        await asyncio.sleep(3600)
+
+
+def test_a_cancel_of_the_run_reaches_the_running_node_and_stays_a_cancel():
+    librarian = _WaitingLibrarian()
+    graph = _graph(FakeReviewer(("librarian",)), io_agent=librarian)
+
+    async def main():
+        run = asyncio.create_task(graph.ainvoke({"request": ResearchRequest(question="q"), "arrived": "request"}))
+        await librarian.entered.wait()
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+    asyncio.run(main())
