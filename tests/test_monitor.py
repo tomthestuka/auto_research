@@ -275,7 +275,7 @@ def test_run_summary_derives_cost_tools_and_reports_from_the_event_stream() -> N
     assert summary["status"] == "accepted"
     assert summary["cost_usd"] == 5.0 and summary["llm_calls"] == 2
     assert summary["coder_usd"] == 3.0
-    assert summary["cost_by_role"] == {"analyst_worker": 2.0, "coder": 3.0}
+    assert summary["cost_by_model_role"] == {"analyst_worker": 2.0, "coder": 3.0}
     assert summary["tools_authored"] == [{"tool": "ixpe_qu_dcf", "commit_sha": "abcdef1234"}]
     assert summary["authoring"] == {"sessions": 1, "gate_passed": 1, "gate_rejected": 1,
                                     "review_approved": 1, "review_rejected": 0}

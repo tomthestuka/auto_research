@@ -407,11 +407,13 @@ class RunMonitor:
         return monitor_event
 
     async def open_instance(
-        self, name: str, *, definition: str, parent: str | None = None, call: str | None = None
+        self, name: str, *, definition: str, parent: str | None = None, call: str | None = None,
+        model: str | None = None,
     ) -> UnitIdentity:
         """Open the unit instance ``name`` on the ledger (``unit.spawn``): from here on every event
         whose ``actor`` is ``name`` carries its identity. ``parent`` and ``call``: the instance that
-        spawned it and the call that did; a starting unit has neither (depth 0). Opening a name
+        spawned it and the call that did; a starting unit has neither (depth 0). ``model``: the model a
+        spawned unit runs on, as its seat file names it (row 6a M), recorded when given. Opening a name
         already open records nothing and returns its identity."""
         identity = UnitIdentity(instance=instance_id(name, parent=parent, call=call),
                                 definition=definition, parent=parent, call=call)
@@ -424,7 +426,8 @@ class RunMonitor:
         await self.record(
             "run", "unit.spawn", level=3, actor=name,
             summary=f"{name} opened ({definition})",
-            data={"instance": identity.instance, "definition": definition, "parent": parent, "call": call},
+            data={"instance": identity.instance, "definition": definition, "parent": parent, "call": call,
+                  **({"model": model} if model is not None else {})},
         )
         return identity
 

@@ -386,7 +386,8 @@ carried by **reference** (`FigureRef`), never embedded
   tuple[str, ...], execution: bool (strict), toolkits: tuple[str, ...],
   grant: Grant | None, caps: UnitCaps, reach: ReachSpec)` (property `author_toolkit`: the one toolkit its
   grant's `author_tools` names, or `None`) — one unit definition (`config/units/<name>.yaml`); `name` matches
-  `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
+  `NAME_PATTERN` (`^[a-z][a-z0-9_]*$`); `model` a models.yaml role or one member of it, `<role>/<member>`
+  (row 6a M); `source` is a receipt handle prefix (`SOURCE_PATTERN`, the
   part of `HANDLE_PATTERN` before `:`), absent meaning the instance's name (user ruling 2026-11-19); non-empty `toolkits`, and a
   non-empty `reach.environments` or `all`, require `execution`. Field meanings
   and the roles each one separates: `units/DOCS.md`.
@@ -477,3 +478,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   spawn tool, `list_peers`, the overseer's view, `/help` and the JSON Schema read (user ruling).
 - 2026-11-30 — Row 6a N: `TaskBrief` (`brief`), the task brief of `spawn` and `rebrief`, judged at the call by the
   `brief` class's jobs.
+- 2026-11-30 — Row 6a M: `UnitDefinition.model` names a role or one member of it, `<role>/<member>` (pattern; resolved by `models.resolve`).

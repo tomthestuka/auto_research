@@ -233,8 +233,9 @@ class SpawnRight:
         """The definitions the unit may spawn (its grant's ``spawn``)."""
         return tuple(self.grant.spawn)
 
-    async def spawn(self, definition: str, name: str, brief: str, *, call: str, grant: Any = None) -> ToolOutcome:
-        return await self.spawner.spawn(self.instance, definition, name, brief, call=call, grant=grant)
+    async def spawn(self, definition: str, name: str, brief: str, *, call: str, grant: Any = None,
+                    model: str | None = None) -> ToolOutcome:
+        return await self.spawner.spawn(self.instance, definition, name, brief, call=call, grant=grant, model=model)
 
     async def regrant(self, child: str, grant: Any = None) -> ToolOutcome:
         return await self.spawner.regrant(self.instance, child, grant)
@@ -246,7 +247,8 @@ class SpawnRight:
         """The tools the right declares: ``spawn``, ``regrant`` and ``rebrief``."""
         from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def
 
-        return [spawn_tool_def(self.children, self.grant.author_tools),
+        return [spawn_tool_def(self.children, self.grant.author_tools, models=self.spawner.model_choices(),
+                               defaults={name: self.spawner.default_model(name) for name in self.children}),
                 regrant_tool_def(self.children, self.grant.author_tools),
                 rebrief_tool_def(self.spawner.run.max_briefs)]
 
@@ -369,6 +371,108 @@ def grant_problem(definition: Any) -> str | None:
     return None
 
 
+def choosable_members() -> list[tuple[str, Any]]:
+    """The models a parent may choose for a child at spawn (row 6a M), as ``(<role>/<member>, member)``
+    in ``config/models.yaml``'s order: every member of the unit-facing roles, those the team's
+    definitions run on (``config/units/`` less the run's own units, ``RUN_ONLY_DEFINITIONS``)."""
+    from auto_research.models import load_registry, model_role
+    from auto_research.units.definitions import RUN_ONLY_DEFINITIONS, load_definitions
+
+    facing = {model_role(d.model) for name, d in load_definitions().items() if name not in RUN_ONLY_DEFINITIONS}
+    return [(f"{role}/{member.name}", member) for role, group in load_registry().config.roles.items()
+            if role in facing for member in group.members]
+
+
+@dataclass(frozen=True)
+class ModelChoice:
+    """One model a parent may choose at spawn (row 6a M): its name ``<role>/<member>``, the member, its
+    price per million input and output tokens (``observability.costs.token_rates_for``, the meter's
+    table) and whether it takes images (``config/model_capabilities.yaml``)."""
+
+    name: str
+    member: Any
+    input_usd: float | None
+    output_usd: float | None
+    images: bool
+
+    def line(self) -> str:
+        """The choice as the spawn tool lists it, one line."""
+        price = ("price unknown" if self.input_usd is None or self.output_usd is None else
+                 f"${self.input_usd:g} / ${self.output_usd:g} per million input / output tokens")
+        return (f"- {self.name}: {self.member.provider} {self.member.model} on {self.member.runtime}, {price}, "
+                + ("takes images" if self.images else "text only, no images"))
+
+
+def model_choices() -> tuple[ModelChoice, ...]:
+    """Every model a spawn may choose (:func:`choosable_members`), priced and with its image support."""
+    from auto_research.models.capabilities import capability_for
+    from auto_research.observability.costs import token_rates_for
+
+    choices = []
+    for name, member in choosable_members():
+        rates = token_rates_for(member)
+        # Neither litellm's map nor the member's priceMTk prices it: shown as unknown, never as free.
+        priced = rates.source != "config" or bool(member.priceMTk)
+        choices.append(ModelChoice(name=name, member=member,
+                                   input_usd=round(rates.input * 1_000_000, 4) if priced else None,
+                                   output_usd=round(rates.output * 1_000_000, 4) if priced else None,
+                                   images=capability_for(member.provider, member.model).images))
+    return tuple(choices)
+
+
+def default_model(definition_name: str) -> str:
+    """The model a child of ``definition_name`` runs on when its parent names none: its template's model
+    role's first member (or the member it names), as ``<role>/<member>``."""
+    from auto_research.models import resolve
+    from auto_research.units.definitions import definition_of
+
+    group = resolve(definition_of(definition_name).model)
+    return f"{group.role}/{group.handles[0].config.name}"
+
+
+def model_problem(definition: Any, choice: ModelChoice, choices: tuple[ModelChoice, ...]) -> str | None:
+    """Why a child of ``definition`` (its grant set) cannot run on ``choice``, as the instruction its
+    parent reads, or ``None`` (row 6a M): its runtime can run a unit
+    (``sandbox.coder.harness.member_runtime_problem``),
+    and, for a child whose grant lists ``author_tools``, it runs on our loop and its vendor lets a
+    (coder, co-lead) pair pass the three vendor rules (``sandbox.review.select_pipeline_pair``). A refusal
+    names the choices passing every one of these checks (``choices``)."""
+    found = _model_reason(definition, choice)
+    if found is None:
+        return None
+    reason, leave = found
+    passing = [c.name for c in choices if _model_reason(definition, c) is None]
+    instead = f"choose one of {', '.join(passing)}" if passing else "no model the spawn tool lists passes"
+    return f"{reason}; {instead}, or leave {leave}"
+
+
+def _model_reason(definition: Any, choice: ModelChoice) -> tuple[str, str] | None:
+    """The first check of :func:`model_problem` that ``choice`` fails, as (why, what to leave out), or ``None``."""
+    from auto_research.models import model_role
+    from auto_research.sandbox.coder.harness import member_runtime_problem
+    from auto_research.sandbox.review import PipelineVendorRefused, select_pipeline_pair
+    from auto_research.units.runtime import OWN_RUNTIME
+
+    # A member taking no images is a choice like any other: any unit may be handed any medium and the
+    # model-input sanitiser withholds what its member cannot take with a note (user ruling 2026-11-04);
+    # the spawn tool shows "text only" so the parent chooses knowingly (main's ruling on row 6a M).
+    runtime = member_runtime_problem(model_role(choice.name), choice.member)
+    if runtime is not None:
+        return f"{choice.name} cannot run a unit in this run ({runtime})", "model out"
+    if definition.author_toolkit is None:
+        return None
+    pipeline = "author_tools out of its grant"
+    if choice.member.runtime != OWN_RUNTIME:
+        return (f"{choice.name} runs on {choice.member.runtime}, and a child holding author_tools runs on "
+                f"{OWN_RUNTIME}"), pipeline
+    try:
+        select_pipeline_pair(choice.member.provider, holder=definition.name)
+    except PipelineVendorRefused:
+        return (f"{choice.name} is from {choice.member.provider}, and a child holding author_tools needs a "
+                "vendor apart from its coding pipeline's coder and co-lead"), pipeline
+    return None
+
+
 class Spawner:
     """The run's spawn registry at runtime (module docstring): ``run`` the rules and instance table,
     ``context`` what each child is wired with (its monitor, stop channel and quick channel too)."""
@@ -387,6 +491,21 @@ class Spawner:
         #: The run's overseer (``units.overseer.Overseer``) when the run was launched with it: every
         #: spawn the rules let go waits for its verdict. ``None``: no gate.
         self.overseer: Any = None
+        self._model_choices: tuple[ModelChoice, ...] | None = None
+        self._defaults: dict[str, str] = {}
+
+    def model_choices(self) -> tuple[ModelChoice, ...]:
+        """The models a spawn may choose (:func:`model_choices`), read from config once per run (at the
+        first unit granted ``spawn``, its wiring)."""
+        if self._model_choices is None:
+            self._model_choices = model_choices()
+        return self._model_choices
+
+    def default_model(self, definition_name: str) -> str:
+        """A child's model when its parent names none (:func:`default_model`), read once per definition."""
+        if definition_name not in self._defaults:
+            self._defaults[definition_name] = default_model(definition_name)
+        return self._defaults[definition_name]
 
     # -- the run's starting units ---------------------------------------------------------------
 
@@ -411,6 +530,7 @@ class Spawner:
     def _grant(self, unit: Any, instance: str) -> None:
         if "spawn" in channel_tools(unit.definition):
             unit.spawn_right = SpawnRight(self, instance, unit.definition.grant)
+            self.model_choices()  # read at wiring, never inside a model call's tool snapshot
 
     # -- a spawn --------------------------------------------------------------------------------
 
@@ -447,11 +567,12 @@ class Spawner:
         return name
 
     async def spawn(self, parent: str, definition_name: str, name: str, brief: str, *, call: str,
-                    grant: Any = None) -> ToolOutcome:
+                    grant: Any = None, model: str | None = None) -> ToolOutcome:
         """Start a child ``name`` of ``parent`` from definition ``definition_name`` on ``brief`` (module
         docstring) holding ``grant`` (CLAUDE.md §9.7 Grants: the allow-list its parent sets, within the
-        parent's own; omitted, it holds nothing); the answer the parent reads: the child's name once it
-        is wired, or why it did not start."""
+        parent's own; omitted, it holds nothing), on ``model`` (row 6a M: one of :meth:`model_choices`,
+        checked by :func:`model_problem` and written on its seat file; omitted, its definition's); the
+        answer the parent reads: the child's name once it is wired, or why it did not start."""
         from auto_research.units.definitions import DefinitionError, definition_of
 
         if not str(brief or "").strip():
@@ -474,6 +595,10 @@ class Spawner:
                 raise SpawnRefused("grant", str(exc)) from exc
             # A grant that cannot work is refused here as at launch (CLAUDE.md §9.7 Grants), before the run's
             # table records anything.
+            if model is not None:
+                definition = self._on_model(definition, model)
+            else:  # the member it runs, its role's first: the one its grant's checks and its seat file name
+                definition = definition.model_copy(update={"model": self.default_model(definition_name)})
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
@@ -486,7 +611,7 @@ class Spawner:
                 # overseer's verdict; a rejection, or a review without one, is the call's answer.
                 self.run.check_spawn(parent, definition, call=segment, name=name)
                 review = await self.overseer.review(parent, segment, definition=definition_name, brief=brief,
-                                                    grant=definition.grant, name=name)
+                                                    grant=definition.grant, name=name, model=definition.model)
                 if not review.approved:
                     return review.answer()
                 if self.closed:
@@ -497,7 +622,8 @@ class Spawner:
             await self._record("spawn.refused", level=2, actor=parent,
                                summary=f"{parent}'s spawn of {definition_name} refused: {exc}",
                                data={"parent": parent, "definition": definition_name, "call": segment,
-                                     "rule": exc.rule, "error": str(exc)})
+                                     "rule": exc.rule, "error": str(exc),
+                                     **({"model": model} if model is not None else {})})
             return ToolOutcome(text=f"spawn was refused: {exc}", is_error=True)
         child = Child(instance=name, parent=parent, definition=definition.name, source=name)
         self._sources[name] = name
@@ -516,6 +642,22 @@ class Spawner:
             f"Started {name} ({definition.name}) on your brief; its receipts are {name}:…. Its "
             "report arrives in your inbox when it files: call wait_for_reply when you need it before "
             f"going on, and message(to=\"{name}\") to reach it."))
+
+    def _on_model(self, definition: Any, model: Any) -> Any:
+        """``definition`` running on ``model``, the spawn's choice (row 6a M): one of :meth:`model_choices`
+        that :func:`model_problem` lets go, else :class:`SpawnRefused` (rule ``model``) saying what to
+        choose."""
+        choices = self.model_choices()
+        choice = next((c for c in choices if c.name == str(model).strip()), None)
+        if choice is None:
+            raise SpawnRefused("model", f"{str(model).strip() or '(empty)'} is not a model you may choose; choose "
+                                        f"one the spawn tool lists ({', '.join(c.name for c in choices)}), or "
+                                        "leave model out")
+        definition = definition.model_copy(update={"model": choice.name})
+        problem = model_problem(definition, choice, choices)
+        if problem is not None:
+            raise SpawnRefused("model", problem)
+        return definition
 
     async def _judge_brief(self, parent: str, brief: str) -> str:
         """The refusal's lines when ``brief`` cannot be handed (class ``brief``'s jobs, both stages, at
@@ -790,7 +932,8 @@ class Spawner:
         self._admit(unit, child.instance)
         opener = getattr(context.monitor, "open_instance", None)
         if opener is not None:
-            await opener(child.instance, definition=definition.name, parent=child.parent, call=call)
+            await opener(child.instance, definition=definition.name, parent=child.parent, call=call,
+                         model=seat.definition.model)
         return unit
 
     async def _close_processes(self, child: Child, context: Any) -> None:
@@ -1333,4 +1476,5 @@ class Spawner:
 
 
 __all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
-           "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem"]
+           "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem",
+           "ModelChoice", "choosable_members", "default_model", "model_choices", "model_problem"]

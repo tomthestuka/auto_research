@@ -56,18 +56,55 @@ class ModelRegistry:
             raise ValueError(f"models config missing required roles: {missing_list}")
         return cls(config)
 
-    def resolve(self, role: str) -> ModelGroupHandle:
-        """Resolve a role to its configured model group."""
+    def resolve(self, name: str) -> ModelGroupHandle:
+        """Resolve a model name to its group: a role (``analyst_worker``: its members, the first the one
+        a seat runs) or one member of it (``analyst_worker/gpt_5_6``: a group of that member alone). The
+        one resolution every reader of a seat's or a spawn's ``model`` goes through (row 6a M). Raises
+        ``KeyError`` naming the unknown role or member."""
 
+        role, member_name = split_model(name)
         try:
             group = self.config.roles[role]
         except KeyError as exc:
             raise KeyError(f"unknown model role: {role}") from exc
+        members = group.members
+        if member_name is not None:
+            members = [member for member in members if member.name == member_name]
+            if not members:
+                known = ", ".join(f"{role}/{m.name}" for m in group.members)
+                raise KeyError(f"unknown member {member_name!r} of model role {role} (its members: {known})")
         handles = tuple(
             ModelHandle(role=role, config=member, provider=provider_for(member.provider))
-            for member in group.members
+            for member in members
         )
         return ModelGroupHandle(role=role, handles=handles)
+
+    def problem(self, name: str) -> str | None:
+        """Why ``name`` names no role or member (:meth:`resolve`), or ``None``."""
+
+        try:
+            self.resolve(name)
+        except KeyError as exc:
+            return str(exc.args[0]) if exc.args else str(exc)
+        return None
+
+
+#: A model named as one member of a role: ``<role>/<member>`` (row 6a M).
+MEMBER_SEPARATOR = "/"
+
+
+def split_model(name: str) -> tuple[str, str | None]:
+    """``name`` as (role, member): ``analyst_worker`` -> (``analyst_worker``, ``None``);
+    ``analyst_worker/gpt_5_6`` -> (``analyst_worker``, ``gpt_5_6``)."""
+
+    role, separator, member = str(name).partition(MEMBER_SEPARATOR)
+    return role, (member if separator else None)
+
+
+def model_role(name: str) -> str:
+    """The role a model name belongs to (a ``cost.call`` line's ``role``, ``ModelHandle.role``)."""
+
+    return split_model(name)[0]
 
 
 def load_registry(path: str | Path | None = None) -> ModelRegistry:
@@ -76,10 +113,11 @@ def load_registry(path: str | Path | None = None) -> ModelRegistry:
     return ModelRegistry.from_file(path)
 
 
-def resolve(role: str, path: str | Path | None = None) -> ModelGroupHandle:
-    """Resolve `role` from a model config file (``None`` = the configured one)."""
+def resolve(name: str, path: str | Path | None = None) -> ModelGroupHandle:
+    """Resolve a role or ``<role>/<member>`` (:meth:`ModelRegistry.resolve`) from a model config file
+    (``None`` = the configured one)."""
 
     try:
-        return load_registry(path).resolve(role)
+        return load_registry(path).resolve(name)
     except ValidationError:
         raise

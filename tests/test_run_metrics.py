@@ -69,7 +69,7 @@ def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
 
     table = metrics["instances"]
     assert table["reviewer"]["cost_usd"] == 12 and table["reviewer"]["calls"] == 1
-    assert table["reviewer/c1"]["cost_usd"] == 24 + 100 and table["reviewer/c1"]["by_role"] == {
+    assert table["reviewer/c1"]["cost_usd"] == 24 + 100 and table["reviewer/c1"]["by_model_role"] == {
         "analyst_worker": 24, "coder": 100}
     assert table["reviewer/c1/c2"]["cost_usd"] == 15 and table["reviewer/c1/c2"]["parent"] == "reviewer/c1"
     assert table["reviewer/c1"]["subtree_cost_usd"] == 124 + 15
@@ -78,7 +78,7 @@ def test_spend_per_instance_and_subtree_from_production_writers(tmp_path):
     assert table["reviewer/c1"]["tokens"]["output_tokens"] == 2
     # The call outside every turn is the run's, attributed to no instance, though one instance runs its
     # role: a ledger that names instances is never read by role.
-    assert metrics["unattributed"] == {"reviewer": {"cost_usd": 7.0, "calls": 1, "by_role": {
+    assert metrics["unattributed"] == {"reviewer": {"cost_usd": 7.0, "calls": 1, "by_model_role": {
         "reviewer": 7.0}, "tokens": {**dict.fromkeys(table["reviewer"]["tokens"], 0), "input_tokens": 7}}}
     assert metrics["cost_usd"] == 12 + 124 + 15 + 7 and metrics["llm_calls"] == 5 and metrics["attributed_by_role"] == 0
 

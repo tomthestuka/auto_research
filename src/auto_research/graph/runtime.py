@@ -467,31 +467,35 @@ def _templates(classes: Mapping[str, type]) -> dict[str, Any]:
     return {name: definition_of(cls.definition_name) for name, cls in classes.items()}
 
 
-def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
-                  units: Mapping[str, Any]) -> dict[str, str]:
-    """The provider each seat's model member is from (row K6: a seat holding a coding pipeline grant
-    is checked against it), as the seat will run: a seat whose edits name another model role, that
-    role's first member (``units.wiring.run_on_seat``); else a unit passed in, its model's; else its
-    role's member as the run builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every
-    other seat the first)."""
-    from auto_research.sandbox.review import holder_provider
-
-    vendors: dict[str, str] = {}
+def _seat_members(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
+                  units: Mapping[str, Any]) -> dict[str, Any]:
+    """The model member (``RoleModelConfig``) each seat runs, as the seat will run it: a seat whose edits
+    name another model, that model's first member (``units.wiring.run_on_seat``: a role's first, or the
+    member a ``<role>/<member>`` names); else a unit passed in, its model's; else its role's member as the
+    run builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every other seat the first).
+    Read by the seat checks (``units.seats.seat_definitions``): a seat holding a coding pipeline grant is
+    checked against its member's vendor (row K6), every seat against the media its kind is sent (row 6a M)."""
+    members: dict[str, Any] = {}
     for name, template in templates.items():
-        role = ((edits or {}).get(name) or {}).get("model", template.model)
-        provider = getattr(getattr(getattr(units.get(name), "model", None), "config", None), "provider", None)
-        if role == template.model and isinstance(provider, str):
-            vendors[name] = provider  # the unit runs its own model while its seat keeps the role
+        model = ((edits or {}).get(name) or {}).get("model", template.model)
+        config = getattr(getattr(units.get(name), "model", None), "config", None)
+        if model == template.model and isinstance(getattr(config, "provider", None), str):
+            members[name] = config  # the unit runs its own model while its seat keeps the role
             continue
-        # A seat naming another role runs that role's first member (``units.wiring.run_on_seat``); an
-        # unbuilt worker seat ``i`` runs its role's ``i``-th (``default_workers``).
-        index = (int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") and role == template.model
+        index = (int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") and model == template.model
                  else 0)
         try:
-            vendors[name] = holder_provider(template.model_copy(update={"model": role}), index)
-        except Exception:  # noqa: BLE001 — an unknown role is the seat check's to name
+            handles = resolve(model).handles
+        except Exception:  # noqa: BLE001 — an unknown model is the seat check's to name
             continue
-    return vendors
+        members[name] = handles[min(index, len(handles) - 1)].config
+    return members
+
+
+def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
+                  units: Mapping[str, Any]) -> dict[str, str]:
+    """The provider of each seat's member (:func:`_seat_members`)."""
+    return {name: member.provider for name, member in _seat_members(templates, edits, units).items()}
 
 
 def _refuse_overseer_edits(edits: Mapping[str, Mapping[str, Any]] | None) -> None:
@@ -536,7 +540,7 @@ async def check_seat_topology(
                      LEAD_KEY: seats.get("lead"),
                      **{f"analyst_worker_{i}": w for i, w in enumerate(seats.get("workers") or [])}}
             seat_definitions(templates, edits, classes=classes,
-                             vendors=_seat_vendors(templates, edits, given))
+                             members=_seat_members(templates, edits, given))
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
@@ -581,7 +585,7 @@ async def wire_seat_files(
     else:
         _refuse_overseer_edits(edits)
         definitions = seat_definitions(templates, edits, classes=classes,  # before any file
-                                       vendors=_seat_vendors(templates, edits, units))
+                                       members=_seat_members(templates, edits, units))
         seats, how = seed(run_id, definitions), "seeded"
     for name, seat in seats.items():
         run_on_seat(units[name], seat)

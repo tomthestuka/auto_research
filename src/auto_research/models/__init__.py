@@ -1,7 +1,7 @@
 """Provider abstraction + role-to-model registry."""
 
 from auto_research.config_paths import models_yaml
-from auto_research.models.registry import REQUIRED_ROLES, ModelRegistry, load_registry, resolve
+from auto_research.models.registry import REQUIRED_ROLES, ModelRegistry, load_registry, model_role, resolve, split_model
 from auto_research.models.types import (
     ConversationMessage,
     ModelGroupHandle,
@@ -38,5 +38,7 @@ __all__ = [
     "ToolResultMessage",
     "ToolResultPart",
     "load_registry",
+    "model_role",
     "resolve",
+    "split_model",
 ]

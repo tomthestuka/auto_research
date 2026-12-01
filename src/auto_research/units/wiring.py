@@ -597,8 +597,9 @@ def bind_definition(unit: Any) -> None:
 
 def run_on_seat(unit: Any, seat: Any) -> None:
     """``unit`` runs from its seat's file (``units.seats.Seat``, CLAUDE.md §9.4): the seat and its
-    definition set on it, and, when the file names another model role or prompt than the definition
-    the unit was built on, that role's first member (§6) and that prompt file; its prompt is rebuilt
+    definition set on it, and, when the file names another model or prompt than the definition the
+    unit was built on, that model (``models.resolve``: a role's first member, §6, or the member a
+    ``<role>/<member>`` names, row 6a M) and that prompt file; its prompt is rebuilt
     too when its runtime or the tools its runtime note names change (another member's ``harness:``,
     other tool sets, a coding pipeline granted or withdrawn: its guidance, row K4; ``spawn`` granted or
     withdrawn: its channel text, ``units.spawn.channel_tools``)."""

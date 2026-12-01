@@ -161,6 +161,7 @@ Compacted 2026-08-05, again 2026-09-24 and 2026-10-19 (every entry); detail in g
 - 2026-11-30 — `CostMeter._add` stamps `cost.call`'s data with `instance`, the unit instance whose turn made
   the call (`monitor.events.CURRENT_INSTANCE`; a coder's or co-lead's call: its holder's), absent outside
   every turn (main's ruling; `monitor.metrics` sums spend per instance and subtree).
+- 2026-11-30 — Row 6a M (main's ruling D2): `plot_run.py`'s lanes and pie group by the billed model role, labelled so (a unit may run another role's member, row 6a M); per-unit spend is `monitor.metrics`' by instance.
 - 2026-11-30 — Prices from aggregated online sources (user ruling): `prices.py` (models.dev, then litellm's live
   map, then `priceMTk`; fetched once at launch by preflight `model_prices`, cached under `<runtime_dir>/prices/`,
   recorded as `cost.prices`, a resume binding the record); `CostMeter.prices`/`bind_prices`; `token_rates_for`

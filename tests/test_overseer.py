@@ -171,7 +171,8 @@ def _gate(rows: list, control=None):
 
 def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_own_calls():
     """Review E3 A1, A4: one review at a time, the whole of it: a hand-out queued behind another is
-    judged on the team the first one left, and its cost is its own calls alone."""
+    judged on the team the first one left, and its cost is its own calls alone (its instance's, main's
+    ruling D2 on row 6a M)."""
     from auto_research.schemas import OverseerVerdict
     from auto_research.schemas.unit import Grant
     from auto_research.units.definitions import definition_of
@@ -182,17 +183,19 @@ def test_a_queued_review_sees_what_the_one_before_it_created_and_pays_only_its_o
 
     async def first(key):
         # Its seed's compaction fork, then its turn (main's ruling C6: the fork's cost named apart).
-        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 1.0}})
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "instance": "overseer", "total_cost_usd": 1.0}})
         rows.append({"event": "unit.turn.start", "actor": "overseer", "data": {"key": key}})
-        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 2.0}})
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "instance": "overseer", "total_cost_usd": 2.0}})
         await release.wait()
         # The first hand-out went: its child is in the table before the second review is built.
         spawner.run.spawn("reviewer", definition_of("reviewer").model_copy(update={"grant": Grant()}), call="c1", name="alpha")
         return OverseerVerdict(approved=True, reasons="sound")
 
     async def second(key):
-        rows.append({"event": "cost.call", "data": {"role": "overseer", "total_cost_usd": 0.5}})
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "instance": "overseer", "total_cost_usd": 0.5}})
         rows.append({"event": "cost.call", "data": {"role": "reviewer", "total_cost_usd": 9.0}})
+        # Another unit's call on the overseer's own model role (review 6a M D2): not the review's.
+        rows.append({"event": "cost.call", "data": {"role": "overseer", "instance": "alpha", "total_cost_usd": 4.0}})
         return OverseerVerdict(approved=False, reasons="covered by alpha")
 
     seat.answers = [first, second]

@@ -134,8 +134,8 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
     own ``model`` roles), default every definition in the configuration (then a role no definition
     uses is checked as no unit). Raises ``ValueError`` naming the member and the role. Returns the
     cautions on pairings never exercised live (:data:`UNVERIFIED_PAIRINGS`), for the launch to warn."""
-    from auto_research.models import load_registry
-    from auto_research.units.runtime import OWN_RUNTIME, RUNTIMES
+    from auto_research.models import load_registry, split_model
+    from auto_research.units.runtime import OWN_RUNTIME
 
     roles = load_registry().config.roles
     templates = definitions is None
@@ -154,43 +154,57 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
                     definitions = load_definitions()
                 users = {}
                 for definition in definitions.values():
-                    users.setdefault(definition.model, []).append(definition)
-            fix = "Remove `harness:` from it in `config/models.yaml`."
-            if not users.get(role):
-                if not templates:
-                    continue  # no seat runs on this role
+                    users.setdefault(split_model(definition.model)[0], []).append(definition)
+            # The definitions running this member: those naming its role, or it as `<role>/<member>`.
+            running = [d for d in users.get(role, ()) if split_model(d.model)[1] in (None, other.name)]
+            if not running:
+                if not templates or users.get(role):
+                    continue  # no seat runs on this member
                 raise ValueError(
                     f"the member {other.name!r} of role {role!r} names the runtime "
-                    f"{other.runtime!r}; {role} is no unit and runs on `{OWN_RUNTIME}`. {fix}")
-            for definition in users[role]:
+                    f"{other.runtime!r}; {role} is no unit and runs on `{OWN_RUNTIME}`. "
+                    "Remove `harness:` from it in `config/models.yaml`.")
+            for definition in running:
                 if definition.author_toolkit:
                     raise ValueError(pipeline_runtime_problem(definition) or "")
-            if other.runtime not in RUNTIMES:
-                raise ValueError(
-                    f"the member {other.name!r} of role {role!r} names the runtime "
-                    f"{other.runtime!r}, which no unit runtime serves yet (registered: "
-                    f"{', '.join(sorted(RUNTIMES)) or 'none'}). {fix}")
-            if (other.provider, other.runtime) not in HARNESS_ENDPOINTS:
-                raise ValueError(
-                    f"the member {other.name!r} of role {role!r} pairs {other.provider} with "
-                    f"{other.runtime}, which does not exist: {other.runtime} speaks "
-                    f"{HARNESS_DIALECT.get(other.runtime, 'one wire dialect')}. {fix}")
-            documented = HARNESS_ENDPOINTS[(other.provider, other.runtime)]
-            if documented is not None and not other.base_url:
-                raise ValueError(
-                    f"the member {other.name!r} of role {role!r} pairs {other.provider} with "
-                    f"{other.runtime}, which needs an explicit endpoint. Add `base_url: {documented}` "
-                    f"(the endpoint {other.provider} documents for {other.runtime}) to it in "
-                    "`config/models.yaml`.")
-            if other.key_env and not os.environ.get(other.key_env):
-                raise ValueError(
-                    f"the member {other.name!r} of role {role!r} authenticates from ${other.key_env}, "
-                    f"which is unset. Add {other.key_env} to `.env` (and to `.env.example`).")
+            problem = member_runtime_problem(role, other)
+            if problem is not None:
+                raise ValueError(problem)
             unverified = UNVERIFIED_PAIRINGS.get((other.provider, other.runtime))
             if unverified:
                 cautions.append(f"the member {other.name!r} of role {role!r} pairs "
                                 f"{other.provider}+{other.runtime}, which is {unverified}")
     return cautions
+
+
+def member_runtime_problem(role: str, member: RoleModelConfig) -> str | None:
+    """Why a unit cannot run on ``member`` (of ``role``) through the runtime it names, or ``None``: the
+    runtime is our own loop, or a registered unit runtime (``units.runtime.RUNTIMES``) paired with a
+    provider it speaks, naming the endpoint a non-native pair needs and holding the key variable it
+    names. Checked at launch (:func:`check_unit_runtimes`) and at spawn (``units.spawn``, row 6a M)."""
+    from auto_research.units.runtime import OWN_RUNTIME, RUNTIMES
+
+    if member.runtime == OWN_RUNTIME:
+        return None
+    fix = "Remove `harness:` from it in `config/models.yaml`."
+    if member.runtime not in RUNTIMES:
+        return (f"the member {member.name!r} of role {role!r} names the runtime "
+                f"{member.runtime!r}, which no unit runtime serves yet (registered: "
+                f"{', '.join(sorted(RUNTIMES)) or 'none'}). {fix}")
+    if (member.provider, member.runtime) not in HARNESS_ENDPOINTS:
+        return (f"the member {member.name!r} of role {role!r} pairs {member.provider} with "
+                f"{member.runtime}, which does not exist: {member.runtime} speaks "
+                f"{HARNESS_DIALECT.get(member.runtime, 'one wire dialect')}. {fix}")
+    documented = HARNESS_ENDPOINTS[(member.provider, member.runtime)]
+    if documented is not None and not member.base_url:
+        return (f"the member {member.name!r} of role {role!r} pairs {member.provider} with "
+                f"{member.runtime}, which needs an explicit endpoint. Add `base_url: {documented}` "
+                f"(the endpoint {member.provider} documents for {member.runtime}) to it in "
+                "`config/models.yaml`.")
+    if member.key_env and not os.environ.get(member.key_env):
+        return (f"the member {member.name!r} of role {role!r} authenticates from ${member.key_env}, "
+                f"which is unset. Add {member.key_env} to `.env` (and to `.env.example`).")
+    return None
 
 
 def pipeline_runtime_problem(definition: Any) -> str | None:
@@ -199,15 +213,18 @@ def pipeline_runtime_problem(definition: Any) -> str | None:
     (``auto_research``), since the chain cuts each closed link out of the holder's message list, which
     an SDK session does not expose (row K10 lifts it). Checked at launch (:func:`check_unit_runtimes`)
     and at spawn (``units.spawn``)."""
-    from auto_research.models import load_registry
+    from auto_research.models import resolve
     from auto_research.units.runtime import OWN_RUNTIME
 
     if not getattr(definition, "author_toolkit", None):
         return None
-    group = load_registry().config.roles.get(definition.model)
-    for member in (group.members if group is not None else ()):
+    try:
+        group = resolve(definition.model)  # a role's members, or the one member a seat or spawn named
+    except KeyError:
+        return None  # an unknown model is the definition check's to name
+    for member in (handle.config for handle in group.handles):
         if member.runtime != OWN_RUNTIME:
-            return (f"the member {member.name!r} of role {definition.model!r} names the runtime "
+            return (f"the member {member.name!r} of role {group.role!r} names the runtime "
                     f"{member.runtime!r}; a unit holding the coding pipeline ({definition.name}) runs on "
                     f"`{OWN_RUNTIME}`, the runtime whose loop the pipeline's link cut edits. Remove "
                     "`harness:` from it in `config/models.yaml`.")
