@@ -15,12 +15,14 @@ module's `DOCS.md` is corrected.
 
 `auto_research` is an automated research assistant: a team of LLM agents, orchestrated by its own small loop, that takes a
 research request, searches the literature, runs analyses and reviews the results.
-- **Reviewer** — the sole I/O: scopes the request, routes work (`assign_to`), reviews results against the literature; a
-  report to the human is published and sent.
+- **Reviewer** — the root of the default team and the sole I/O: scopes the request, briefs its children (`rebrief` of
+  its starting seats, `spawn` of new ones), reviews their results against the literature; its report to the human is
+  published and sent, and the human's reply starts its next turn.
 - **Librarian** — one research loop that reads papers and pages in full and files a `LiteratureReport`; it **uses**
   tools, never authors them.
-- **Analysts** — workers run toolkit tools and debate to convergence; a lead adjudicates and, when a capability is
-  missing, briefs the **coding pipeline**, which authors a new tool through a gated, branch-only flow.
+- **Analysts** — one `analyst` definition; what a unit does is its brief. The default team's coordinating analyst
+  (`analyst_lead`) spawns working analysts, weighs their reports, re-briefs them, and, holding the coding pipeline
+  grant, briefs the **coding pipeline**, which authors a new tool through a gated, branch-only flow.
 
 **Phases 1–2 — done:** an end-to-end skeleton, then tool authoring and provenance at every role edge. **Phase 3 —
 active: generalize the MTA unit.** Every graph role is one unit, the **Minimal Trustable Agent**: a toolkit, inputs, a
@@ -77,9 +79,9 @@ Consequences, each with its measured failure:
 - **An accepted `turn_end` is final for its batch** (2026-09-25): a later call in the same model turn is answered, never
   run (an `edit_report` there replaced a validated report). It locks every report of the turn, result and briefs
   (ruling Q3, 2026-11-04); a locked report refuses edits.
-- **The reviewer is the sole I/O** (ruling 2026-09-25): the run starts there, every team's work returns there, its
-  `assign_to` routes the graph. The human is an edge endpoint, not a unit; the reply returns as a **nudge**, direction
-  that mints no receipt.
+- **The root holds the human edge** (rulings 2026-09-25, 2026-11-30): the run starts there, its children's work returns
+  to it, its report goes to the human; no unit routes by turns. The human is an edge endpoint, not a unit; the reply
+  returns as a **nudge**, direction that mints no receipt.
 - **Every boxed value is bound to a receipt** (2026-09-24; value boxes, rulings 2026-11-28, §7): a number typed in a
   report is text, shown as typed, never checked, and supports no claim; a cited value is shown in a **box** (evidence,
   choice, fixed, paper) that **only the runtime draws**, from the receipt it resolved, the value read from the receipt,
@@ -222,10 +224,11 @@ as one line (the 2026-11-21 practice); git holds the detail.
 All model selection lives in `config/models.yaml`: **role → members**, each a provider, model id and parameters; a role
 runs its first member unless one is named. No model id appears in source; a thin provider abstraction backs any role
 with any provider (no routing framework).
-- **Required roles** (`models/registry.py` `REQUIRED_ROLES`): `reviewer`, `analyst_lead`, `analyst_worker`,
-  `librarian_io`, `coder`, `analyst_colead`, `status_monitor`, `overseer` (opt-in per run; its template loads with every
-  definition). **Compaction has no model role:** its fork runs on each
-  unit's own model (§9.12).
+- **Required roles** (`models/registry.py` `REQUIRED_ROLES`): `reviewer`, `analyst`, `librarian_io`, `coder`,
+  `analyst_colead`, `status_monitor`, `overseer` (opt-in per run; its template loads with every definition).
+  **Compaction has no model role:** its fork runs on each unit's own model (§9.12). **No member is named in code**
+  (2026-12-01): a seat names its member in its topology (`config/topology.yaml`), a spawn names one or takes its role's
+  first.
 - **What a model takes is configuration** (ruling 2026-11-04): `config/model_capabilities.yaml`,
   `provider → model → {images, documents}`, from each vendor's model page (citations in `config/DOCS.md`); adapters keep
   only vendor-wide wire behaviour and documented limits. Launch refuses a member without an entry; preflight's last
@@ -246,8 +249,9 @@ with any provider (no routing framework).
   harness, the default of a member naming none), `claude-agent-sdk` or `openai-codex` (2026-11-22); a unit member's
   (provider, runtime) pairing is checked at launch as the coder's is (a documented endpoint needs `base_url`, its key
   variable set); legal pairings are a table (`sandbox/coder/harness.py`). Architectural choices stay with the lead.
-- **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`), lead `claude-opus-5`, worker
-  `claude-sonnet-5` (+ `gpt-5.6-terra`), `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
+- **Defaults today** (config): reviewer `claude-fable-5` (+ `gpt-5.6-sol`); `analyst` members `claude-sonnet-5` (a
+  spawned analyst's default), `gpt-5.6-terra`, `claude-opus-5` (the configured coordinator, `analyst/claude_opus_5`);
+  `librarian_io` `claude-sonnet-5`, coder `deepseek-flash` under `openai-codex`, co-lead
   `gpt-5.6-sol`, status monitor `gpt-5.6-luna`, overseer `claude-opus-5` (opt-in; no vendor decorrelation: the key is
   context isolation, user 2026-11-30); embeddings deferred (§12).
 - **Phase 3:** a unit's model is its definition's `model` role; a new definition adds a role entry. The decorrelation
@@ -256,16 +260,16 @@ with any provider (no routing framework).
 ## 7. Schemas & protocols
 
 All inter-agent messages are **Pydantic v2** models in `schemas`, failing loudly and early: `ResearchRequest`,
-`SearchRequest`/`SearchResult`, `LiteratureReport`, `AnalysisTask`/`AnalystReport`, `ReviewerReport` (`assign_to`,
-title, abstract, sections, key findings, figure handles, tables), `ResearchReport` (the published JSONL envelope),
+`SearchRequest`/`SearchResult`, `LiteratureReport`, `AnalysisTask`/`AnalystReport`, `ReviewerReport` (title, abstract, sections, key findings, figure handles, tables), `ResearchReport` (the published JSONL envelope),
 `Receipt`, `ToolSpec`, `JobBrief`/`AnswerReport` (a job and its answer, §9.7), `HumanQuery`/`HumanResponse`,
 `UnitDefinition`, `OverseerVerdict`. Keep the set minimal.
 
-**One report class, two surfaces** (2026-09-12): `AnalystReport` carries the lead's decision fields (`rework`,
-`rationale`); each role's `edit_report` declares only its own (the worker's omits the decision fields and
-`needs_human`); the worker's `tool_request` and the lead's `what_to_probe` are briefs of their own (§9.8, row BR). A subclass would widen a `Literal`. Conditional requirements
-(`rework=true` needs a `what_to_probe` brief, `false` needs findings) live in the `turn_end` validator, so a partial write mid-turn is
-legal and no vendor-unportable conditional schema is needed.
+**One analyst report** (step 6a row S): `AnalystReport` holds `summary`, `findings`, `uncertainty`, `status`
+(succeeded | failed) and figures; another round is a `rebrief`, never a report field (`rework`, `rationale`,
+`needs_human` retired); a failed report says in its summary what was attempted and what blocked it (refused at
+`turn_end` otherwise); `tool_request` is a brief of its own (§9.8). `ReviewerReport` has no `assign_to`. Conditional
+requirements live in the `turn_end` validator, so a partial write mid-turn is legal and no vendor-unportable
+conditional schema is needed.
 
 **Figures by reference, never by value:** a tool writes the image into the call's own folder and returns a `FigureRef`
 (`path`, `caption`, `mime_type`, `produced_by`, `created_at`, `sha256`, optional thumbnail); messages carry the refs;
@@ -411,12 +415,17 @@ class's parse job and printed as brackets in every channel text a unit wrote.
   brief); keyed turns (`unit.turn.start/end/result`: a re-issued key is answered from the record); every process of a
   unit started at its first turn (lazy start).
 
-**Run path and consensus.** `run_research` and the oracle's drivers call the same production functions (C3):
-`check_seat_topology`, `prepare_run_environments`, `wire_seats` → `RunSeats` (each seat wired by `units.wiring.wire_unit`),
-`default_consensus`, `command_context`, `take_stop`, `end_run`, the graph's
-`review_arguments`/`literature_arguments`, the debate's `lead_cycle`/`revision_task`/`author_budget`,
-`SeatRouter.deliver_reply`. `DebateToConverge`: peers' reports and figures each round, the lead judges, cap 3 rounds, a
-commit reloads the registry and reruns the workers.
+**Run path and router** (step 6a row S). A run's team is a `Topology` (`schemas/topology.py`): starting seats, the
+human's spawns, each a definition with edits and an optional brief, one root holding the human edge. `run_research(
+topology=)` takes a `Topology`, its mapping or a file; with none it runs `config/topology.yaml` (`configured_topology`;
+without the file, the config-free `default_topology`). The launch checks the topology before any model call
+(`check_seat_topology`), holds each seat's definition for the preflight (`units.definitions.launch_seats`: checks
+reading grants, toolkits and stores read every seat with its edits beside the templates) and records it on
+`run.start`. The router (`graph/router.py`) runs the root's keyed turns (`route@<n>`): a filed report is published and
+sent, the reply starts the next turn, `done` / unattended / timeout end the run; every other edge is inside a unit's
+turn (`spawn`, `rebrief`, `wait_for_reply`, `ask`, `message`). `run_research` and the oracle's drivers call the same
+production functions (`check_seat_topology`, `wire_seats`, `Router`, `command_context`, `take_stop`, `end_run`).
+`consensus/` and `DebateToConverge` are gone; one cap per parent→child edge, `max_briefs` (3).
 
 **Spawning and resume** (step 5, §9.7). A unit whose grant lists a definition declares `spawn(definition, name, brief, grant, model)`
 (the starting units' templates list all four; a child's grant is the one its parent passes, omitted = nothing); a child's reach, network and environments lie within the run's scope,
@@ -670,23 +679,23 @@ they hold for the one unit whatever its definition; `tests/invariants/` freezes 
 
 One data-only YAML per definition, `config/units/<name>.yaml` (ruling 2026-11-18), validated by
 `schemas.unit.UnitDefinition` (frozen, `extra="forbid"`); every choice is a name resolved by `units.definitions`; its
-JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`, and `overseer` (opt-in, run-only: no grant names it). **A
+JSON Schema feeds the agent map's forms (6b). Today: `reviewer`, `librarian_io`, `analyst`, and `overseer` (opt-in, run-only: no grant names it). **A
 field exists only where two roles differ, plus identity.**
 
 | Field | Meaning | Where roles differ |
 |---|---|---|
 | `name` | = file stem (the only check); by convention also the model role, prompt file and channel address | the librarian's is `librarian_io` (ruling 2026-11-19) |
 | `summary` | one plain line on what the unit is for (user 2026-11-30), read by the `spawn` tool's description, `list_peers`, the overseer's team view, `/help` and the agent map | every role |
-| `source` | receipt handle prefix; optional, default the instance name (ruling 2026-11-19, replacing "name = receipt source") | reviewer `rev`, librarian_io `lib`; workers `analyst_worker_<n>`, lead `analyst_lead` |
+| `source` | receipt handle prefix; optional, default the instance name (ruling 2026-11-19, replacing "name = receipt source") | reviewer `rev`, librarian_io `lib`; an analyst its instance name |
 | `model` | a `models.yaml` role (its first member runs) or one member, `<role>/<member>`; **load-bearing** (C3); a parent may choose any member of the unit-facing roles at spawn (6a row M) | every role |
 | `prompt` | file in `prompts/`, after `conventions.md`; load-bearing | every role |
-| `report` | report kind (class, fields, statuses); load-bearing | every role; worker `worker_report` and lead `lead_report` share `AnalystReport` |
-| `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, lead `[read_file, list_dir, web, catalog]`, worker `[read_file, web]` |
-| `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | worker only |
-| `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | worker `[research_toolkit]` |
+| `report` | report kind (class, fields, statuses); load-bearing | reviewer `reviewer_report`, librarian `literature_report`, analyst `analyst_report` |
+| `tool_sets` | in-process tool groups | reviewer `[read_file, list_dir, web, papers]`, librarian `[literature]`, analyst `[read_file, web]` (the configured coordinator's seat edit `[read_file, list_dir, web, catalog]`) |
+| `execution` | REPL + the shell server's `bash_exec`, `list_dir`, and `list_env`, `use_env` | the analyst template (a working analyst); the coordinator's seat edit none |
+| `toolkits` | names from the bound toolkit contract (`toolkit_contract.toolkits()`); non-empty needs `execution`; an executing unit names exactly one (one process stamps one toolkit commit) | analyst `[research_toolkit]`; the coordinator's seat edit none |
 | `caps.react_loop` | an `orchestration.yaml` key, read by production's reader (one source) | librarian `librarian_react_loop_cap`, others `react_loop_cap` |
-| `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a); `network` (bool: off jails the unit's REPL and shell without network) and `environments` (`all` or names; `[]` = the default only; needs `execution`) (step 5, G1) | reviewer and lead read `[run, papers, toolkits]`, worker `[runs, software]` and writes `[own]`, librarian nothing; lead `{db: reader}`, worker `{db: producer}`; network on everywhere; environments worker `all`, others `[]` |
-| `grant` | the unit's allow-list `Grant(spawn, author_tools, max_agents?, max_depth?)`: the definitions it may spawn, the toolkits its coding pipeline may author into (kind B's target; at most one today, needing a report kind that files briefs and a passing vendor pair), caps only lowering the run's (step 5 G1; step 6, rulings 2026-11-29: a child's grant is the one its parent passes at spawn, a subset of the parent's, omitted = nothing) | templates: `spawn` all four everywhere; `author_tools` lead `[research_toolkit]`, others `[]` |
+| `reach` | places by name, resolved per instance (`units.reach`): `read` (`run`, `runs`, `papers`, `toolkits`, `software`), `write` (`own` only), `stores` (`{store: reader\|producer}`, at most one); a unit's own toolkits are read without naming them; a store only where its keys have a user (execution or the catalog tool set) (step 3, L1a); `network` (bool: off jails the unit's REPL and shell without network) and `environments` (`all` or names; `[]` = the default only; needs `execution`) (step 5, G1) | reviewer reads `[run, papers, toolkits]`; the analyst template reads `[runs, software]`, writes `[own]`, `{db: producer}`, environments `all`; the coordinator's seat edits read `[run, papers, toolkits]`, `{db: reader}`; librarian nothing; network on everywhere; environments `[]` elsewhere |
+| `grant` | the unit's allow-list `Grant(spawn, author_tools, max_agents?, max_depth?)`: the definitions it may spawn, the toolkits its coding pipeline may author into (kind B's target; at most one today, needing a report kind that files briefs and a passing vendor pair), caps only lowering the run's (step 5 G1; step 6, rulings 2026-11-29: a child's grant is the one its parent passes at spawn, a subset of the parent's, omitted = nothing) | templates: `spawn` `[analyst, librarian_io, reviewer]`; `author_tools` only the coordinator's seat edit `[research_toolkit]` |
 
 Grants, a reach's network and environments are definition fields since step 5 (G1); the spawn tool that uses a grant is S1.
 A definition names no validator: each report class's jobs are `orchestration.yaml` `report_jobs` (ruling 3,
@@ -886,7 +895,7 @@ state under the data dir).
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
   children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
-  `LEDGER_FORMAT` is 5 since 2026-11-30 (6a row N: names, `brief/<n>` keys, `answers`; 4: `author_chain` files one `links` list; 3 since row RC0, `run.start` recording
+  `LEDGER_FORMAT` is 6 since 2026-12-01 (6a row S: the router's `route.*`, one analyst, the `brief` class; 5, 6a row N: names, `brief/<n>` keys, `answers`; 4: `author_chain` files one `links` list; 3 since row RC0, `run.start` recording
   each report class's jobs; 2 since row BR): an older ledger,
   or a run whose recorded `report_jobs` this runtime cannot bind, is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
@@ -953,13 +962,22 @@ state under the data dir).
   across reviews. Lines `overseer.request`, `overseer.review` (verdict, reasons, `cost_usd`, `compaction_cost_usd`). A
   resume re-issues a stopped review by key and records its verdict, performing nothing. Built for the topology
   experiment; deleted with its template if the experiment shows no gain (user).
-- **Routing stays a graph for now** (`assign_to`, `DebateToConverge`; §9.11 q2).
+- **No routing by turns** (user rulings 2026-11-30, built 6a row S): a parent reaches its children in its own turn;
+  another round is a `rebrief` (a brief turn `brief/<n>` on the child, at most `max_briefs` per edge); a non-root
+  reviewer files to its parent. **Resume** under the router: a topology identical to the recorded one (canonical hash,
+  as the launch reads it) proceeds, another is refused naming the difference; whether a human attends is recorded on
+  `run.start` (`human_attended`, `human_channel`) and a resume attended otherwise is refused naming the channel; the
+  detached auto `run_id` hashes the request and the topology's canonical hash; a human channel given to a root without
+  the human edge is refused at launch; a route turn answered from its end record renders its report again, so a resumed
+  version keeps its tex/pdf/html.
 
 ### 9.8 Reports and validators
 
-- Every report type carries `status` (default `failed`); its fields are **claims** (grounded; default for text),
-  **briefs** (exempt, ground nothing downstream: `follow_up`, `what_to_probe`, `tool_request`) or **routes** (a
-  `Literal` the graph reads: `assign_to`). `write_report`, `edit_report` and `turn_end` are generated from the type.
+- Every report type carries `status` (default `failed`); its fields are **claims** (grounded; default for text) or
+  **briefs** (exempt, ground nothing downstream: `tool_request`; a task `brief` is the spawn's or `rebrief`'s); no
+  route fields remain (6a row S). Brief classes: `brief` (spawn, `rebrief`, the root's seat brief), `tool_request`
+  (offered only to a unit holding no `author_tools`, delivered to the parent with the report), `tool_brief`, `job`,
+  `answer`; every brief reaches its receiver through the spawn registry (one transport). `write_report`, `edit_report` and `turn_end` are generated from the type.
 - **A report is the document on an edge** (ruling 2026-11-04): a turn holds one result report and one brief per
   outgoing edge; `write_report`/`edit_report` take a target (`report`, default the result); each type is judged by its class's jobs;
   `turn_end` validates every report, then locks them all. A live brief locks at its consumption milestone and at
@@ -1012,6 +1030,7 @@ state under the data dir).
 | LangGraph's checkpointer | the ledger as the run's checkpoint, each mechanism replaying its own lines | **built** (step 5 R2a–R2h) |
 | processes started at launch (`start_seat_backends`) | every unit's processes started at its first turn | **built** (step 5 R2g) |
 | `merge_flow` and `author_chain` for the lead only | the pipeline granted per unit, targeting its toolkit | **built** (step 6) |
+| `assign_to`, `DebateToConverge`, LangGraph | a `Topology` of seats; the router runs the root, every other edge in a unit's turn | **built** (step 6a rows L, S) |
 
 ### 9.10 Build order (Phase 3)
 
@@ -1031,7 +1050,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
 | VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
 | 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
-| 6a | Todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's graph expressed as the default topology, behaviour unchanged; a second topology launched from code. |
+| 6a | Rows N, M, A, T1, L, S done (2026-12-01); X, LV, D todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
@@ -1051,7 +1070,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 - **Step 6a** (plan `tmp_step6a.md`, user rulings 2026-11-30): one `analyst` definition, report and prompt (the role set by
   its brief); a team is a topology of seats (`schemas/topology.py`, starting agents the human's spawns); our own router
   replaces LangGraph (done: row L); names, `rebrief` and brief/report pairing (row N), model at spawn (row M), restart
-  intensity and spend per subtree (row A) built; left: the switch (row S), reviewer-only from code, live cells, docs.
+  intensity and spend per subtree (row A), the switch (row S) built; left: reviewer-only from code (X), live cells
+  (LV), docs (D).
 - **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
@@ -1303,9 +1323,7 @@ when closed.
   on a long queue can exceed Codex's MCP tool timeout (`door_timeout_s`, revisit with K10); an SDK member for the
   overseer untested; runs launched before `overseer_verdict` are refused at resume; the decorrelation check returns early
   on a config whose `units/` holds no template (preflight `unit_definitions` refuses such a launch).
-- **Spawning (step 5, S1, R2g; `units/DOCS.md`):** a starting unit reaches its parent by the graph's role routes, a
-  spawned one by its instance's pointer (one rule from 6a); a spawned reviewer is still held to `assign_to` and told it
-  is the sole I/O, and `history.team_of` labels a child's lines by its role's team (both to 6a); the run's scope is
+- **Spawning (step 5, S1, R2g; `units/DOCS.md`):** the run's scope is
   narrowed by no configuration yet (a reach lies beyond it in production only by an environment; one the pipeline
   defines mid-run lies outside a named list, only `all` admits it); a kill between a child's seat file and its
   `unit.spawn` leaves a file the replay does not count; a child that failed while wired records no receipt source; the
@@ -1323,20 +1341,17 @@ when closed.
   `restart` may register senders as waiters before they are live. (R2d) a kill between a turn's end and result lines
   re-runs the entry's tail (a second `*.filed` line, the librarian's memory twice); the model call in flight at a kill
   is never booked; a continued turn's silent-turn count restarts at 0, its REPL and shell variables are gone, a
-  continued librarian turn does not re-register the papers it stored. (R2f) `compose_report` re-run after a crash
-  re-mints its `rev:dN` (the first orphaned); `human` re-run after the reply's files were minted re-sends the report;
-  a re-run node's lines are counted twice by ledger summaries. (R2c) a replayed hand-back keeps its original put
+  continued librarian turn does not re-register the papers it stored. (R2c) a replayed hand-back keeps its original put
   position; the inbox is event-loop-thread only. (R2b) a fault between a report version's save and the door's line
   leaves that version uncommitted (the turn ends as its recorded failure anyway). (R2a) reopening a ledger another
   process is writing splits its unfinished line into two torn lines; a receipt load outside the run's process would cut
   a line the run is writing.
 - **Spawned children (step 5, LV5):** `spawn` reaches a model only through its tool description (no prompt line);
-  a spawned worker's `tool_request` reaches no lead (a child authors itself only when its grant lists a toolkit); the
+  the
   live cells exercised no refusal (grant, caps, reach, child failure are covered by `tests/test_spawn.py` only).
-- **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a worker's debate goes on; a
-  lead's or librarian's pass returns to the reviewer unreported (`<team>_failed`, notice `pass_failure` in the graph's state,
-  counted; a lead failure reloads the registry); a reviewer's or an account-wide error ends the run; a failed lead cycle
-  charges its credits (N11); a co-lead failure inside `submit_for_review`/`respond_to_review` is that tool's error
+- **Model-call containment** (A4, 2026-11-04): the unit's turn ends unfiled and recorded; a child's failure reaches its
+  parent as its delivered failure; the root's or an account-wide error ends the run; a holder's failed turn charges its
+  credits (N11); a co-lead failure inside `submit_for_review`/`respond_to_review` is that tool's error
   (refunded when passing, counted when likely to recur, raised when account-wide or outside a cycle).
 - **Reviewer:** canonical cell on the configured seat (D14); red cells give one escape verdict (test_live_red_*); a non-glyph compile
   failure leaves no PDF (L1); tables to 60 rows; a role can read back the librarian's fetched pages; only the latest
@@ -1461,6 +1476,15 @@ leaves Google unwired; a cancelled document parse runs to completion (~40 s); me
 near-ceiling document survives (size-aware eviction needs a ruling) [V-6]; capability is checked at
 `ModelHandle.call`, tool-result figures planned by the adapter [V-2]; GLM writes `"null"` [I14]; nested `$ref`
 unmeasured [I20].
+
+**Router (6a row S):** a crash before `run.start` leaves seat files a resume reads against their record, not a new
+topology given; a child's report reaching the root after it filed waits for the human's next reply (by design); a kill
+after the human's files were minted and before `run.human.reply` re-sends the report. **Delivery:** the image budget
+applies per delivered report, not per turn; an earlier figure re-filed with the same hash is neither attached nor
+named; a holder's chain labels count holder turns, and a kill after `analyst.lead.chain_state` repeats its lines; a
+delivery fault after a filed report reaches the parent as "ended without a report". **Tests:**
+`tests/test_live_red_lead.py` still drives the pre-switch lead (row LV); a worktree has no `.env`, so a test reading
+the launch's `required_env` sets stand-in keys.
 
 **Invariant freeze** (`tests/invariants/`): the report lock is not separately observable (the batch or resume guard
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
@@ -1684,3 +1708,12 @@ one clause per ruling; detail in git history.
   spend per subtree in `/status` and `result.json`. Main's calls: an honestly filed failure is not a failure.
 - 2026-12-01 — 6a row L built: our own loop (`graph.builder.ResearchGraph`) replaces LangGraph, same nodes, routing, caps
   and resume; `langgraph`, `graph/serve.py` (`langgraph dev`) and `langgraph.json` removed; LangSmith run and node spans kept.
+- 2026-12-01 — 6a row S built (the switch): one `analyst` definition, report and prompt (`prompts/analyst.md`), the
+  role set by the brief; `consensus/`, `assign_to`, `what_to_probe`, `follow_up`, `rework`, `needs_human` gone; launch
+  takes a `Topology` (default `config/topology.yaml`, each seat naming its member, none in code); the router runs the
+  root's turns over `route.*`; `max_briefs` per edge; `LEDGER_FORMAT` 6. Main's calls: resume by canonical topology
+  hash; attendance recorded and checked at resume; the auto run id keyed on the topology; a failed analyst report must
+  say what blocked it; preflight checks the configured topology file even when a topology is passed; the oracle's two
+  ruled edits (`test_receipts.py`, `test_reach.py`) plus `test_one_exit`, `test_containment_inputs`, `test_citation`
+  adapted to the analyst names, no xfail added or removed (oracle 458 passed / 26 skipped / 4 xfailed: the session leg
+  now runs lead clauses, one more case of its existing unknown-tool xfail).
