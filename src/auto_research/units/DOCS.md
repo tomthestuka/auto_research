@@ -177,11 +177,11 @@ definition.
   grant naming `definition_name` in its `spawn`, then the name (above), then the template holding the
   grant the call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
   CLAUDE.md §9.7 Grants), then the model the call chose (row 6a M, `Spawner._on_model`: one of
-  `Spawner.model_choices()`, the template's `model` set to it, `<role>/<member>`; omitted, the template's own;
+  `Spawner.model_choices()`, the template's `model` set to it, `<role>/<member>`; omitted, its role's first member, `Spawner.default_model`, the member it runs, so its grant's checks and its seat file name it;
   refused `rule: model` by `model_problem`: a member not taking the media its kind is sent,
   `Unit.sent_media`; a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
   child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
-  each answered with the choices that pass), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
+  each answered with the choices passing every one of these checks), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
   against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
   jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
@@ -1564,9 +1564,11 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
   `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
-  "- <role>/<member>: <provider> <model id>, $<in> / $<out> per million input / output tokens, takes images |
-  text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the meter's
-  table; images from `config/model_capabilities.yaml`); `default_model(definition_name) -> <role>/<member>`;
+  "- <role>/<member>: <provider> <model id>, $<in> / $<out> per million input / output tokens | price unknown,
+  takes images | text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the
+  meter's table, `None` when neither litellm nor `priceMTk` prices it; images from `config/model_capabilities.yaml`;
+  read once per run at the first unit granted `spawn`); `default_model(definition_name) -> <role>/<member>`
+  (`Spawner.default_model` caches it per definition);
   `model_problem(definition, choice, choices) -> str | None`. `SpawnRight.tool_defs` renders the choices and
   each spawnable definition's default into `spawn`'s optional `model` (`agents.react.spawn_tool_def`).
   Row RC2: `Spawner.units` (every started or wired unit, by instance), `Spawner.jobs`, `async ask(requester,
@@ -1864,3 +1866,7 @@ Compacted 2026-11-21 (D1); detail in git history.
   seat file and `unit.spawn` (`model`), the overseer's review task names it. A seat's `model` may name a member
   (`models.resolve`); `seat_definitions` refuses a seat edit naming a member that does not take its kind's media;
   `run_on_seat` resolves the member.
+- 2026-11-30 — Row 6a M review (`tmp_review_6a_M.md`): B1 a model refusal names the choices passing every check
+  (`_model_reason`), never one check's; B2 a spawn naming no model pins its role's first member (the member it runs)
+  on its definition, so `grant_problem` judges that member, not every member of the role, and its seat file names it;
+  D3 an unpriced member reads "price unknown"; R2 the defaults cached per run and the choices read at wiring.

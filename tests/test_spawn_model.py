@@ -87,7 +87,6 @@ def test_a_model_names_a_role_or_one_member_of_it(tmp_path, monkeypatch):
 
 
 def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_path, monkeypatch):
-    from auto_research.observability.costs import token_rates_for
     from auto_research.schemas.unit import Grant
     from auto_research.units.spawn import SpawnRight
 
@@ -108,34 +107,28 @@ def test_the_spawn_tool_lists_each_choice_with_its_vendor_price_and_images(tmp_p
                            "The choices:\n")
     assert ("- reviewer/rev_claude: anthropic fake, $3 / $15 per million input / output tokens, takes images"
             in text.splitlines())
-    # The price is the meter's (litellm first, config fallback), the image support the capability table's.
-    rates = token_rates_for(next(m for m in _ROLES_CONFIG("librarian_io")))
-    assert (f"- librarian_io/lib_glm: zai glm-5.3, ${round(rates.input * 1e6, 4):g} / "
-            f"${round(rates.output * 1e6, 4):g} per million input / output tokens, text only, no images"
-            in text.splitlines())
+    # The price is the meter's (litellm first, config priceMTk fallback); a member neither prices is shown
+    # as unknown, never as free; the image support is the capability table's.
+    assert "- analyst_lead/lead_gpt: openai fake, price unknown, takes images" in text.splitlines()
+    assert any(line.startswith("- librarian_io/lib_glm: zai glm-5.3, ") and line.endswith(", text only, no images")
+               for line in text.splitlines())
     assert len(text.splitlines()) == 1 + len(model["enum"])
-
-
-def _ROLES_CONFIG(role):
-    from auto_research.models.types import RoleModelConfig
-
-    return [RoleModelConfig.model_validate(m) for m in _ROLES[role]]
 
 
 @pytest.mark.parametrize(("case", "says"), [
     pytest.param("not-a-choice", "coder/coder is not a model you may choose; choose one the spawn tool lists "
                  "(reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, analyst_worker/worker_sdk, "
                  "librarian_io/lib_glm), or leave model out", id="not-a-choice"),
+    # Each refusal names the choices passing every check for this child (review 6a M B1).
     pytest.param("media", "librarian_io/lib_glm does not take images, and a unit of analyst_worker is sent images; choose "
-                 "a model that takes them (reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, "
-                 "analyst_worker/worker_sdk), or leave model out", id="text-only-for-a-kind-sent-images"),
+                 "one of reviewer/rev_claude, analyst_lead/lead_gpt, analyst_worker/worker_gpt, analyst_worker/worker_sdk, "
+                 "or leave model out", id="text-only-for-a-kind-sent-images"),
     pytest.param("runtime", "analyst_worker/worker_sdk runs on claude-agent-sdk, and a child holding author_tools "
-                 "runs on auto_research; choose a model on auto_research (reviewer/rev_claude, analyst_lead/lead_gpt, "
-                 "analyst_worker/worker_gpt, librarian_io/lib_glm), or leave author_tools out of its grant",
-                 id="pipeline-holder-on-an-sdk"),
+                 "runs on auto_research; choose one of analyst_lead/lead_gpt, analyst_worker/worker_gpt, or leave "
+                 "author_tools out of its grant", id="pipeline-holder-on-an-sdk"),
     pytest.param("vendor", "reviewer/rev_claude is from anthropic, and a child holding author_tools needs a vendor "
                  "apart from its coding pipeline's coder and co-lead; choose one of analyst_lead/lead_gpt, "
-                 "analyst_worker/worker_gpt, librarian_io/lib_glm, or leave author_tools out of its grant",
+                 "analyst_worker/worker_gpt, or leave author_tools out of its grant",
                  id="vendor-clash-for-a-pipeline-holder"),
 ])
 def test_a_model_the_child_cannot_run_on_is_refused_saying_what_to_choose(case, says, tmp_path, monkeypatch):
@@ -154,6 +147,50 @@ def test_a_model_the_child_cannot_run_on_is_refused_saying_what_to_choose(case, 
     ((refused,),) = [[r["data"] for r in rows if r["event"] == "spawn.refused"]]
     assert (refused["rule"], refused["model"]) == ("model", model)
     assert spawner.run.instances == before and not spawner.children
+
+
+def test_a_child_named_no_model_runs_its_roles_first_member_whose_rules_alone_decide(tmp_path, monkeypatch):
+    """Review 6a M B2: a child given ``author_tools`` and no model runs its role's first member
+    (worker_gpt, on our loop), so the role's second member on an SDK refuses nothing; the definition
+    its rules read names that member. A first member on an SDK is refused, naming it."""
+    from auto_research.harness.tools import ToolOutcome
+    from auto_research.schemas.unit import Grant
+
+    _models(tmp_path, monkeypatch)
+    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
+                                                          author_tools=("research_toolkit",)))
+    seen: list = []
+
+    def checked(definition):  # the grant's checks read the member the child runs
+        seen.append(definition.model)
+        return original(definition)
+
+    from auto_research.units import spawn as module
+
+    original = module.grant_problem
+    monkeypatch.setattr(module, "grant_problem", checked)
+
+    async def judged(parent, brief):  # past every rule of the grant and model: the brief's judging
+        return "stop here"
+
+    async def refuse(tool, parent, child, segment, problems, *, data):
+        return ToolOutcome(text=problems, is_error=True)
+
+    monkeypatch.setattr(spawner, "_judge_brief", judged)
+    monkeypatch.setattr(spawner, "_refuse_brief", refuse)
+    grant = {"author_tools": ["research_toolkit"]}
+    outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
+        "reviewer", "analyst_worker", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
+    assert outcome.text == "stop here" and seen == ["analyst_worker/worker_gpt"]
+    assert not [r for r in rows if r["event"] == "spawn.refused"]
+
+    roles = {**_ROLES, "analyst_worker": list(reversed(_ROLES["analyst_worker"]))}
+    _models(tmp_path, monkeypatch, roles)
+    spawner, rows = _spawner(tmp_path, monkeypatch, Grant(spawn=("analyst_worker",),
+                                                          author_tools=("research_toolkit",)))
+    outcome = asyncio.run(asyncio.wait_for(spawner.spawn(
+        "reviewer", "analyst_worker", "kid", "Count the rows.", call="c1", grant=grant), timeout=30))
+    assert outcome.is_error and "worker_sdk" in outcome.text and "worker_gpt" not in outcome.text, outcome.text
 
 
 def test_a_starting_seats_edit_names_a_member_and_a_text_only_one_is_refused(tmp_path, monkeypatch):

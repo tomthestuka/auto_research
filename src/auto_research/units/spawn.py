@@ -248,7 +248,7 @@ class SpawnRight:
         from auto_research.agents.react import rebrief_tool_def, regrant_tool_def, spawn_tool_def
 
         return [spawn_tool_def(self.children, self.grant.author_tools, models=self.spawner.model_choices(),
-                               defaults={name: default_model(name) for name in self.children}),
+                               defaults={name: self.spawner.default_model(name) for name in self.children}),
                 regrant_tool_def(self.children, self.grant.author_tools),
                 rebrief_tool_def(self.spawner.run.max_briefs)]
 
@@ -391,14 +391,15 @@ class ModelChoice:
 
     name: str
     member: Any
-    input_usd: float
-    output_usd: float
+    input_usd: float | None
+    output_usd: float | None
     images: bool
 
     def line(self) -> str:
         """The choice as the spawn tool lists it, one line."""
-        return (f"- {self.name}: {self.member.provider} {self.member.model}, ${self.input_usd:g} / "
-                f"${self.output_usd:g} per million input / output tokens, "
+        price = ("price unknown" if self.input_usd is None or self.output_usd is None else
+                 f"${self.input_usd:g} / ${self.output_usd:g} per million input / output tokens")
+        return (f"- {self.name}: {self.member.provider} {self.member.model}, {price}, "
                 + ("takes images" if self.images else "text only, no images"))
 
 
@@ -410,8 +411,11 @@ def model_choices() -> tuple[ModelChoice, ...]:
     choices = []
     for name, member in choosable_members():
         rates = token_rates_for(member)
-        choices.append(ModelChoice(name=name, member=member, input_usd=round(rates.input * 1_000_000, 4),
-                                   output_usd=round(rates.output * 1_000_000, 4),
+        # Neither litellm's map nor the member's priceMTk prices it: shown as unknown, never as free.
+        priced = rates.source != "config" or bool(member.priceMTk)
+        choices.append(ModelChoice(name=name, member=member,
+                                   input_usd=round(rates.input * 1_000_000, 4) if priced else None,
+                                   output_usd=round(rates.output * 1_000_000, 4) if priced else None,
                                    images=capability_for(member.provider, member.model).images))
     return tuple(choices)
 
@@ -431,45 +435,44 @@ def model_problem(definition: Any, choice: ModelChoice, choices: tuple[ModelChoi
     parent reads, or ``None`` (row 6a M): the member takes the media the definition's kind is sent
     (``Unit.sent_media``), its runtime can run a unit (``sandbox.coder.harness.member_runtime_problem``),
     and, for a child whose grant lists ``author_tools``, it runs on our loop and its vendor lets a
-    (coder, co-lead) pair pass the three vendor rules (``sandbox.review.select_pipeline_pair``)."""
+    (coder, co-lead) pair pass the three vendor rules (``sandbox.review.select_pipeline_pair``). A refusal
+    names the choices passing every one of these checks (``choices``)."""
+    found = _model_reason(definition, choice)
+    if found is None:
+        return None
+    reason, leave = found
+    passing = [c.name for c in choices if _model_reason(definition, c) is None]
+    instead = f"choose one of {', '.join(passing)}" if passing else "no model the spawn tool lists passes"
+    return f"{reason}; {instead}, or leave {leave}"
+
+
+def _model_reason(definition: Any, choice: ModelChoice) -> tuple[str, str] | None:
+    """The first check of :func:`model_problem` that ``choice`` fails, as (why, what to leave out), or ``None``."""
     from auto_research.agents.roles import UNIT_CLASSES
     from auto_research.models import model_role
     from auto_research.sandbox.coder.harness import member_runtime_problem
     from auto_research.sandbox.review import PipelineVendorRefused, select_pipeline_pair
     from auto_research.units.runtime import OWN_RUNTIME
 
-    def names(keep: Any) -> str:
-        return ", ".join(c.name for c in choices if keep(c)) or "none is configured"
-
     cls = UNIT_CLASSES.get(definition.name)
     missing = cls.missing_media(choice.member) if cls is not None else ()
     if missing:
         wanted = " and ".join(missing)
-        return (f"{choice.name} does not take {wanted}, and a unit of {definition.name} is sent {wanted}; choose a "
-                f"model that takes them ({names(lambda c: not (cls.missing_media(c.member)))}), or leave "
-                "model out")
+        return f"{choice.name} does not take {wanted}, and a unit of {definition.name} is sent {wanted}", "model out"
     runtime = member_runtime_problem(model_role(choice.name), choice.member)
     if runtime is not None:
-        return f"{choice.name} cannot run a unit in this run ({runtime}); choose another model, or leave model out"
+        return f"{choice.name} cannot run a unit in this run ({runtime})", "model out"
     if definition.author_toolkit is None:
         return None
+    pipeline = "author_tools out of its grant"
     if choice.member.runtime != OWN_RUNTIME:
         return (f"{choice.name} runs on {choice.member.runtime}, and a child holding author_tools runs on "
-                f"{OWN_RUNTIME}; choose a model on {OWN_RUNTIME} "
-                f"({names(lambda c: c.member.runtime == OWN_RUNTIME)}), or leave author_tools out of its grant")
-
-    def pairs(provider: str) -> bool:
-        try:
-            select_pipeline_pair(provider, holder=definition.name)
-        except PipelineVendorRefused:
-            return False
-        return True
-
-    if not pairs(choice.member.provider):
+                f"{OWN_RUNTIME}"), pipeline
+    try:
+        select_pipeline_pair(choice.member.provider, holder=definition.name)
+    except PipelineVendorRefused:
         return (f"{choice.name} is from {choice.member.provider}, and a child holding author_tools needs a "
-                "vendor apart from its coding pipeline's coder and co-lead; choose one of "
-                f"{names(lambda c: c.member.runtime == OWN_RUNTIME and pairs(c.member.provider))}, or leave "
-                "author_tools out of its grant")
+                "vendor apart from its coding pipeline's coder and co-lead"), pipeline
     return None
 
 
@@ -492,12 +495,20 @@ class Spawner:
         #: spawn the rules let go waits for its verdict. ``None``: no gate.
         self.overseer: Any = None
         self._model_choices: tuple[ModelChoice, ...] | None = None
+        self._defaults: dict[str, str] = {}
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
-        """The models a spawn may choose (:func:`model_choices`), read from config once per run."""
+        """The models a spawn may choose (:func:`model_choices`), read from config once per run (at the
+        first unit granted ``spawn``, its wiring)."""
         if self._model_choices is None:
             self._model_choices = model_choices()
         return self._model_choices
+
+    def default_model(self, definition_name: str) -> str:
+        """A child's model when its parent names none (:func:`default_model`), read once per definition."""
+        if definition_name not in self._defaults:
+            self._defaults[definition_name] = default_model(definition_name)
+        return self._defaults[definition_name]
 
     # -- the run's starting units ---------------------------------------------------------------
 
@@ -522,6 +533,7 @@ class Spawner:
     def _grant(self, unit: Any, instance: str) -> None:
         if "spawn" in channel_tools(unit.definition):
             unit.spawn_right = SpawnRight(self, instance, unit.definition.grant)
+            self.model_choices()  # read at wiring, never inside a model call's tool snapshot
 
     # -- a spawn --------------------------------------------------------------------------------
 
@@ -588,6 +600,8 @@ class Spawner:
             # table records anything.
             if model is not None:
                 definition = self._on_model(definition, model)
+            else:  # the member it runs, its role's first: the one its grant's checks and its seat file name
+                definition = definition.model_copy(update={"model": self.default_model(definition_name)})
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
