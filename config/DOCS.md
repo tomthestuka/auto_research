@@ -47,7 +47,7 @@ uninstalled configuration rather than silently falling back here.
   `reviewer`, `analyst`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor` and
   `overseer` — the full `REQUIRED_ROLES` set, validated at launch. The `analyst` role's members are
   `claude_sonnet_5`, `gpt_5_6` (terra) and `claude_opus_5`; a working analyst runs the first unless
-  its seat or spawn names one, the default topology's coordinating seat `analyst/claude_opus_5`. Reviewer and
+  its seat or spawn names one; the configured topology's coordinating seat names `analyst/claude_opus_5`. Reviewer and
   analyst-tier members **must** be models whose capability entry takes images so figure references
   can be passed at the multimodal boundary (see
   [§7](../CLAUDE.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
@@ -58,6 +58,14 @@ uninstalled configuration rather than silently falling back here.
   `analyst_colead` — the tool reviewer, which **must stay decorrelated from the author's
   provider** (the §6/§9.3 invariant, non-Anthropic while the author is Claude), backed by
   GPT-5.5 reasoning xhigh.
+- `topology.yaml` (and its tracked `topology.yaml.example`) — the run's default team
+  (`schemas.topology.Topology`'s serialized form; step 6a row S, main's ruling S2-8): a run launched with
+  no topology runs it (`graph.runtime.configured_topology`). The default topology's three seats
+  (`reviewer` the root with the human edge, `librarian_io`, the coordinating `analyst_lead`) with each
+  seat's model member named in its edits (`reviewer/claude_fable_5`, `librarian_io/claude_sonnet_5`,
+  `analyst/claude_opus_5`), so no member is named in code. Preflight `topology` checks it as the launch
+  checks a topology (`graph.runtime.check_topology_file`); a configuration without the file runs the
+  config-free `schemas.topology.default_topology` (each seat on its definition's role's first member).
 - `orchestration.yaml` — runtime data dir, the run's caps (`max_agents`, `max_depth`, `max_briefs`),
   ReAct/structured retry caps, the toolkit contract (`toolkits:`), `human_envs`, `env_externals`,
   `test_data`, the stores (`stores:`), report settings, authoring caps, compaction keys, the
@@ -487,3 +495,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   booked at its peak rate (main's ruling); "Published token rates" replaced by "Model prices".
 - 2026-12-01 — Row 6a A: `orchestration.yaml(.example)` `restart_intensity: {failures: 3, window: 5}`.
 - 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
+- 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.
