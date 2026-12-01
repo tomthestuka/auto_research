@@ -109,7 +109,7 @@ uninstalled configuration rather than silently falling back here.
   `thinking_config.thinking_level`.
 - `models.yaml.roles.<role>.members[].context_tokens` — optional override of the member's input
   limit in tokens. Unset, the limit is litellm's `max_input_tokens` for the model
-  (`observability.costs.context_window_for`, the map prices come from; 2026-10-18 it matches the
+  (`observability.costs.context_window_for`; 2026-10-18 it matches the
   provider pages: Claude Fable/Opus/Sonnet 5 1,000,000, GPT-5.6 Sol/Terra/Luna 922,000, GPT-5.5
   1,050,000, Gemini 3.5 Flash 1,048,576). Set it where the usable limit is lower (a vendor that
   truncates silently). The limit sets the window-dependent media ceilings and the compaction
@@ -125,8 +125,8 @@ uninstalled configuration rather than silently falling back here.
   has not ruled the value) — a cold cache compacts only a prompt at least this large, and a
   turn-boundary compaction calls the fork only for an earlier turn at least this large.
 - `models.yaml.roles.<role>.members[].priceMTk` — optional USD rates per
-  million tokens with `input` and `output` keys, consumed by
-  `auto_research.observability`.
+  million tokens (`input`, `output`, optional `cache_read`, `cache_write`): the **last fallback** for
+  a member neither online price source prices (`observability.prices`, below).
 - `orchestration.yaml.env_externals` — software outside conda the analysis environment uses,
   `{name: {root, stamps, private}}`: `stamps` are files under `root` hashed into every receipt's
   environment fingerprint; `private: {VARIABLE: separator}` (optional, D19) names a variable whose
@@ -350,49 +350,41 @@ Two things to know, both learned when the jail was first turned on:
 A host without `bwrap`, or one where user namespaces are administratively denied, is refused at
 launch (`jail.check_os_jail_available`, with the reason).
 
-## Published token rates for the harness vendors
+## Model prices (where the cost meter's rates come from)
 
-`priceMTk` on a member is the **fallback** used when litellm's maintained map does not know a
-model (`observability/costs.token_rates_for` is litellm-first). It takes `input` and `output` in
-USD per million tokens, plus optional `cache_read` / `cache_write` (defaulted to 0.1x and 1.25x
-of input). Omitting it for an unknown model is not neutral: the run books real usage against a
-zero rate and the cost column reads `$0.00` with nothing to show it lied. Observed 2026-08-19 —
-a Z.AI leg booked 40 calls at $0.00.
+Prices come from aggregated online sources, not hand-maintained numbers (user ruling 2026-11-30;
+`observability/DOCS.md` holds the mechanism): at each launch the no-LLM check `model_prices` fetches
+**models.dev** (`https://models.dev/api.json`) first and **litellm's live map** (the GitHub
+`model_prices_and_context_window.json`) second, keeps each under `<runtime_dir>/prices/` with its
+URL and fetch time, and records every member's input, output, cache-read and cache-write rates with
+their source and date on the run's ledger (`cost.prices`); every call of the run is booked at those
+rates, and a resume books at what its launch recorded. A failed fetch uses the newest cached copy,
+warned with its age. Where both sources price a model and differ by more than 5% on a rate both
+state, the launch warns naming both values.
 
-litellm knows **Anthropic, OpenAI and DeepSeek**, so members for those need no `priceMTk`, and
-adding one would shadow a maintained rate with a hand-copied one. The two that need it:
+`priceMTk` on a member is the **last fallback**, used only for a model neither source prices, and
+the launch warns when it is used. It takes `input` and `output` in USD per million tokens, plus
+optional `cache_read` / `cache_write` (defaulted to 0.1x and 1.25x of input). A member neither source
+prices and without `priceMTk` books real usage at $0, warned at launch. A source entry carrying no
+rates (litellm knew `qwen3.7-plus` without prices, 2026-08-19) counts as absent, so the next source
+or `priceMTk` engages. The configured values were read from the vendor pages on 2026-11-30 (OpenAI
+GPT-5.6 Terra 2/12, Luna 0.2/1.2 after OpenAI's July price cut). Sol's 5/30 is kept: both sources
+give OpenAI's promotional 4/20 (until 2026-11-30), and the fallback is used only when neither does.
 
-| model | input | output | cache read | source |
-|---|---|---|---|---|
-| `glm-5.3` | 1.40 | 4.40 | 0.26 | docs.z.ai/guides/overview/pricing, read 2026-08-19 |
-| `glm-5.2` | 1.40 | 4.40 | 0.26 | same |
-| `glm-5-turbo` | 1.20 | 4.00 | 0.24 | same |
-| `qwen3.7-plus` | 0.32 | 1.28 | — | aggregators, **not vendor-confirmed** |
-| `qwen3.6-flash` | 0.19 | 1.13 | — | aggregators, **not vendor-confirmed** |
+Rate structures the meter does not follow:
+- **DeepSeek prices by time of day** (peak 2x off-peak; api-docs.deepseek.com/quick_start/pricing):
+  every DeepSeek call is **booked at the peak rate** (conservative, never undercounting; main's ruling
+  2026-11-30). models.dev lists the off-peak rates and litellm the peak ones, so a provider priced by
+  time of day books the highest rate its sources give (`deepseek-flash` 0.30/1.20, cache read 0.006)
+  and is not cross-checked; the launch line says so once.
+- **Long-context tiers** (GPT-5.6 Sol and Terra above 272k input tokens) are not applied: a call is
+  booked at the base rate. models.dev gives them as `tiers` and litellm as `*_above_272k_tokens`
+  keys; neither is used today.
+- Model Studio's 50 per cent batch discount and context-caching discount, which cannot be combined.
 
-Only the Qwen Plus and Flash tiers are here: litellm carries real rates for `qwen3.8-max`
-(2.00/6.00) and `qwen3.7-max` (2.50/7.50), and a hand-copied rate that shadows a maintained one is
-a liability rather than a safety net. The two rows above carry a caveat of their own — QwenCloud's
-pricing page renders its table by script, so the vendor's own numbers could not be read directly.
-Confirm them in the console before quoting a Qwen cost anywhere it matters, and note that a plan
-discount would appear there too.
-
-**A known id with no rates is the trap to watch.** litellm *knows* `qwen3.7-plus` and carries no
-prices for it, which used to be worse than an unknown model: the resolver accepted the entry, priced
-every token at zero, and reported `source="litellm"` while the member's own `priceMTk` could never
-engage. Since 2026-08-19 a rate-less entry is treated as absent so the fallback works. A model that
-is genuinely free says so explicitly with `priceMTk: {input: 0, output: 0}`, which at least labels
-the zero as ours. GLM-5.3-Flash is not free: "GLM-5.3-Flash | $0.15 | $0.03 | … | $0.50" per
-million input, cached-input and output tokens (docs.z.ai/guides/overview/pricing, read 2026-11-04),
-the rates litellm carries for `zai/glm-5.3-flash`.
-
-Two rate structures no static table can express, worth knowing before a cost column is trusted:
-DeepSeek moved to **peak / off-peak** multipliers (effective 2026-08-16), so a recorded DeepSeek
-cost is a lower bound during peak hours; and Model Studio applies a 50 per cent batch discount and
-a context-caching discount that cannot be combined.
-
-The same numbers are kept in `tests/test_live_coder_matrix.py: _PRICES` for the throwaway members
-that file constructs, since a live leg needs them without being configured here.
+For Z.AI and Qwen members (none configured today) models.dev lists GLM-5.x and the Qwen 3.6-3.8
+tiers (checked 2026-11-30); set `priceMTk` only for a model neither source lists. `tests/test_live_coder_matrix.py: _PRICES` keeps rates for the
+throwaway members that file constructs.
 
 ## Model capabilities (`model_capabilities.yaml`)
 
@@ -484,3 +476,6 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Row 6a N: `orchestration.yaml(.example)` `max_briefs: 3`; `report_jobs.brief: [report_written,
   brief_handles]` (a task brief, judged at `spawn` and `rebrief`; both jobs required).
 - 2026-11-30 — Row 6a M: a member's `name` is unique in its role (a seat or a spawn names it as `<role>/<name>`).
+- 2026-11-30 — Prices from aggregated online sources (user ruling): `priceMTk` is the last fallback after models.dev
+  and litellm's live map; `gpt-5.6-terra` 2/12 and `gpt-5.6-luna` 0.2/1.2 (OpenAI's page, 2026-11-30); DeepSeek
+  booked at its peak rate (main's ruling); "Published token rates" replaced by "Model prices".

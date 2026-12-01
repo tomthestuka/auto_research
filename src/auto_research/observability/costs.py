@@ -1,12 +1,10 @@
 """Per-call LLM cost accounting, accumulated per run and recorded in the monitor ledger.
 
-Cost is priced **litellm-first, config-fallback** ([I5]): litellm ships a community-maintained
-per-model price map (``litellm.model_cost``) that encodes input/output **and** cache-read /
-cache-creation per-token costs, kept current far more reliably than a hand-edited table. When
-litellm does not know a model (our bleeding-edge / renamed ids can outrun its bundled map), we fall
-back to ``config/models.yaml``'s ``priceMTk`` — with cache tiers defaulted from the input rate
-(0.1x read, 1.25x write) when not pinned. Either way the four neutral :class:`ModelUsage` token
-classes are non-overlapping, so cost is a plain weighted sum.
+Cost is priced at the rates the run's launch resolved from aggregated online sources (models.dev,
+then litellm's live map, then ``config/models.yaml`` ``priceMTk``; ``observability.prices``, user
+ruling 2026-11-30) and recorded on the ledger (``cost.prices``); a resume books at what its launch
+recorded. The four neutral :class:`ModelUsage` token classes are non-overlapping, so cost is a plain
+weighted sum.
 
 **Where cost is written:** into the run's **monitor JSONL**, as one ``cost.call`` event per call
 plus a cumulative ``cost_usd_total`` stamped on *every* monitor event. The monitor JSONL is the
@@ -31,6 +29,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from auto_research.env import runtime_data_dir  # noqa: F401 — re-exported for observability callers
 from auto_research.models.types import ModelUsage, ProviderName, RoleModelConfig
+from auto_research.observability.prices import (
+    PRICES_EVENT,
+    ModelPrice,
+    PriceBook,
+    litellm_candidates,
+    unbound_price,
+)
 
 
 class TokenRates(BaseModel):
@@ -42,7 +47,7 @@ class TokenRates(BaseModel):
     output: float = Field(ge=0)
     cache_read: float = Field(ge=0)
     cache_write: float = Field(ge=0)
-    source: str  # "litellm" or "config" — which table priced this call
+    source: str  # which source priced this call: "models.dev", "litellm", "config", or "a+b" (highest)
 
 
 class CallCost(BaseModel):
@@ -70,11 +75,13 @@ class CallCost(BaseModel):
     cache_write_cost_usd: float = Field(default=0.0, ge=0)
     total_cost_usd: float = Field(default=0.0, ge=0)
     price_source: str = "config"
-    """Which table priced this row: ``litellm`` | ``config`` | ``claude_sdk`` (the coder's Agent-SDK
+    """Which source priced this row: ``models.dev`` | ``litellm`` | ``config`` | ``<a>+<b>`` (the
+    highest of both, a provider priced by time of day) | ``claude_sdk`` (the coder's Agent-SDK
     session reports its own dollar cost, so no token pricing of ours is involved)."""
 
 
-# Cached once: importing litellm is heavy, and its price map is static per process.
+# Cached once: importing litellm is heavy. Read only for context windows; prices come from
+# ``observability.prices``.
 _LITELLM_MODEL_COST: dict | None = None
 _LITELLM_TRIED = False
 
@@ -86,55 +93,21 @@ def _litellm_model_cost() -> dict:
     if not _LITELLM_TRIED:
         _LITELLM_TRIED = True
         try:
-            import litellm  # heavy import — done once, only for the price map
+            import litellm  # heavy import — done once, only for the context windows
 
             _LITELLM_MODEL_COST = dict(litellm.model_cost)
-        except Exception:  # noqa: BLE001 — any litellm import/attr failure → config fallback
+        except Exception:  # noqa: BLE001 — any litellm import/attr failure → no window known
             _LITELLM_MODEL_COST = {}
     return _LITELLM_MODEL_COST or {}
 
 
-def _litellm_candidates(provider: ProviderName, model: str) -> list[str]:
-    """Candidate litellm price-map keys for a (provider, model), most specific first."""
-
-    keys = [model, f"{provider}/{model}"]
-    if provider == "google":
-        keys.append(f"gemini/{model}")
-    return keys
-
-
-def _rates_from_litellm(provider: ProviderName, model: str) -> TokenRates | None:
-    """Per-token rates from litellm's map, or ``None`` when the model is absent."""
-
-    cost = _litellm_model_cost()
-    for key in _litellm_candidates(provider, model):
-        entry = cost.get(key)
-        if not entry:
-            continue
-        in_rate = float(entry.get("input_cost_per_token", 0.0) or 0.0)
-        out_rate = float(entry.get("output_cost_per_token", 0.0) or 0.0)
-        if in_rate <= 0 and out_rate <= 0:
-            # A known id carrying no rates is worse than an unknown one: it prices every token at
-            # zero while reporting ``source="litellm"``, which reads as authoritative, and it
-            # shadows the member's own ``priceMTk``. Treat it as absent so the fallback engages.
-            # (`qwen3.7-plus` was exactly this on 2026-08-19.) A model that is genuinely free says
-            # so explicitly with ``priceMTk: {input: 0, output: 0}``, which at least labels itself.
-            continue
-        return TokenRates(
-            input=in_rate,
-            output=out_rate,
-            # litellm omits cache costs on models without caching → derive from input.
-            cache_read=float(entry.get("cache_read_input_token_cost") or in_rate * 0.1),
-            cache_write=float(entry.get("cache_creation_input_token_cost") or in_rate * 1.25),
-            source="litellm",
-        )
-    return None
+_litellm_candidates = litellm_candidates
 
 
 def context_window_for(config: RoleModelConfig) -> int | None:
     """The member's input limit in tokens: ``config.context_tokens`` when set (an override, e.g. a
-    vendor that truncates silently before its window), else litellm's ``max_input_tokens`` — the
-    same maintained map prices come from (board B5, 2026-10-18). ``None`` when neither knows."""
+    vendor that truncates silently before its window), else litellm's ``max_input_tokens`` (board
+    B5, 2026-10-18). ``None`` when neither knows."""
 
     if config.context_tokens:
         return int(config.context_tokens)
@@ -147,23 +120,27 @@ def context_window_for(config: RoleModelConfig) -> int | None:
     return None
 
 
-def _rates_from_config(config: RoleModelConfig) -> TokenRates:
-    """Per-token rates from ``config.priceMTk`` (per-MTok → per-token), cache tiers defaulted."""
+def _token_rates(price: ModelPrice) -> TokenRates:
+    """A price (USD per million tokens) as per-token rates."""
 
-    in_mtk = config.priceMTk.get("input", 0.0)
     return TokenRates(
-        input=in_mtk / 1_000_000,
-        output=config.priceMTk.get("output", 0.0) / 1_000_000,
-        cache_read=config.priceMTk.get("cache_read", in_mtk * 0.1) / 1_000_000,
-        cache_write=config.priceMTk.get("cache_write", in_mtk * 1.25) / 1_000_000,
-        source="config",
+        input=price.input / 1_000_000,
+        output=price.output / 1_000_000,
+        cache_read=price.cache_read / 1_000_000,
+        cache_write=price.cache_write / 1_000_000,
+        source=price.source,
     )
 
 
 def token_rates_for(config: RoleModelConfig) -> TokenRates:
-    """Resolve per-token rates for a model: litellm map first, config ``priceMTk`` fallback."""
+    """The rates a call of ``config`` is booked at: in a run, the rates its launch resolved and
+    recorded (``cost.prices``, bound to the run's meter); outside one, or for a model the run's book
+    does not hold, the cached source copies (never a fetch), then ``priceMTk``."""
 
-    return _rates_from_litellm(config.provider, config.model) or _rates_from_config(config)
+    meter = current_cost_meter()
+    book = meter.prices if meter is not None else None
+    price = book.lookup(config.provider, config.model) if book is not None else None
+    return _token_rates(price if price is not None else unbound_price(config))
 
 
 def cost_for_call(role: str, config: RoleModelConfig, usage: ModelUsage) -> CallCost:
@@ -219,6 +196,18 @@ class CostMeter:
         self._total_usd = 0.0
         self._calls = 0
         self._session_totals: dict[str, float] = {}
+        #: The run's resolved prices (``observability.prices``), bound at launch or from the ledger on
+        #: a resume; ``None`` until then (every call then priced from the cached copies and config).
+        self.prices: PriceBook | None = None
+
+    async def bind_prices(self, book: PriceBook) -> None:
+        """Book every later call at ``book`` and record it on the ledger (``cost.prices``), once per
+        run: a resume binds the recorded book through :meth:`seed_from_ledger` instead."""
+
+        self.prices = book
+        if self.monitor is not None:
+            await self.monitor.record("run", PRICES_EVENT, level=3, summary=book.summary(),
+                                      data=book.model_dump(mode="json"))
 
     @property
     def total_usd(self) -> float:
@@ -248,16 +237,27 @@ class CostMeter:
         spent nothing (observed 2026-07-29: $8.80 before a kill, then a running total counting up
         from zero). The ledger is the record, so the meter reads its own history back. A fresh
         run's ledger holds no ``cost.call`` rows, which makes this a no-op there.
+
+        A started run's ledger (one holding ``run.start``) also gives back the prices its launch
+        recorded (the last ``cost.prices`` line), bound so the resume books at them and never fetches;
+        a launch that never started (no ``run.start``) starts afresh and resolves its own.
         """
 
         from auto_research.monitor.events import read_rows
 
         total, calls = 0.0, 0
-        for event in read_rows(path, needles=('"cost.call"',)):
-            if event.get("event") != "cost.call":
-                continue
-            total += float((event.get("data") or {}).get("total_cost_usd", 0.0) or 0.0)
-            calls += 1
+        started, recorded = False, None
+        for event in read_rows(path, needles=('"cost.call"', f'"{PRICES_EVENT}"', '"run.start"')):
+            name = event.get("event")
+            if name == "run.start":
+                started = True
+            elif name == PRICES_EVENT:
+                recorded = event.get("data") or {}
+            elif name == "cost.call":
+                total += float((event.get("data") or {}).get("total_cost_usd", 0.0) or 0.0)
+                calls += 1
+        if started and recorded is not None:
+            self.prices = PriceBook.model_validate(recorded)
         if calls:
             with self._lock:
                 self._total_usd += total

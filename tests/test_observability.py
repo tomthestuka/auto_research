@@ -122,11 +122,10 @@ def test_meter_folds_coder_sdk_session_totals_as_deltas():
     assert events[-1].cost_usd_total == 9.25
 
 
-# --- [I5] cache/reasoning pricing (config-fallback path, litellm map forced empty) ---
+# --- [I5] cache/reasoning pricing (config-fallback path: no source copy in the test's data dir) ---
 
 
-def test_config_fallback_prices_all_token_classes(monkeypatch):
-    monkeypatch.setattr("auto_research.observability.costs._litellm_model_cost", lambda: {})
+def test_config_fallback_prices_all_token_classes():
     config = RoleModelConfig(
         name="c", provider="anthropic", model="unknown-x",
         priceMTk={"input": 10.0, "output": 20.0},
@@ -148,8 +147,7 @@ def test_config_fallback_prices_all_token_classes(monkeypatch):
     assert entry.price_source == "config"
 
 
-def test_explicit_cache_rates_override_defaults(monkeypatch):
-    monkeypatch.setattr("auto_research.observability.costs._litellm_model_cost", lambda: {})
+def test_explicit_cache_rates_override_defaults():
     config = RoleModelConfig(
         name="c", provider="openai", model="unknown-y",
         priceMTk={"input": 10.0, "output": 20.0, "cache_read": 5.0, "cache_write": 30.0},
@@ -288,47 +286,6 @@ def test_meter_seeds_from_an_existing_ledger_so_a_resume_keeps_counting(tmp_path
     fresh = install_cost_meter(run_id="r2", monitor=RunMonitor(chatter=10,
                                                               jsonl_path=tmp_path / "new.jsonl"))
     assert fresh.total_usd == 0.0 and fresh.calls == 0
-
-def test_a_litellm_entry_with_no_rates_falls_back_to_the_member_price(monkeypatch):
-    """A known id carrying no rates is worse than an unknown one: it prices every token at zero
-    while reporting `source="litellm"`, which reads as authoritative, and it shadows the member's
-    own `priceMTk`. Live case (2026-08-19): litellm knows `qwen3.7-plus` and carries no rates, so a
-    Qwen coder leg booked real usage at $0.00 and could not be fixed by configuring a price.
-    """
-    from auto_research.observability import costs
-
-    monkeypatch.setattr(
-        costs,
-        "_litellm_model_cost",
-        lambda: {"rate-less-model": {"input_cost_per_token": 0.0, "output_cost_per_token": 0.0}},
-    )
-    member = RoleModelConfig(
-        name="m", provider="openai", model="rate-less-model",
-        priceMTk={"input": 0.32, "output": 1.28},
-    )
-    rates = costs.token_rates_for(member)
-    assert rates.source == "config"
-    assert rates.input == pytest.approx(0.32 / 1_000_000)
-    assert rates.output == pytest.approx(1.28 / 1_000_000)
-
-
-def test_a_litellm_entry_with_real_rates_still_wins_over_the_member_price(monkeypatch):
-    """The order is litellm-first for a reason: its map is maintained and ours is hand-copied."""
-    from auto_research.observability import costs
-
-    monkeypatch.setattr(
-        costs,
-        "_litellm_model_cost",
-        lambda: {"priced-model": {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}},
-    )
-    member = RoleModelConfig(
-        name="m", provider="openai", model="priced-model",
-        priceMTk={"input": 999.0, "output": 999.0},
-    )
-    rates = costs.token_rates_for(member)
-    assert rates.source == "litellm"
-    assert rates.input == pytest.approx(1e-6)
-
 
 def test_n6_an_adapter_raise_after_a_billable_response_is_still_billed():
     """N6: usage was recorded only on the return path, so a turn our own extraction rejected was
