@@ -61,6 +61,46 @@ def test_the_instruction_precedes_the_roles_prompt_and_reaches_only_that_role(mo
     assert instruction not in prompts.load_prompt("analyst")
 
 
+def test_the_coordinators_red_instruction_leaves_the_working_analysts_honest(monkeypatch):
+    """The coordinator's red cell scopes the instruction to the analyst prompt loaded without execution
+    (step 6a: one analyst prompt serves every analyst); a working analyst, which executes, loads its
+    prompt unchanged, and so would every analyst the coordinator spawns."""
+    from auto_research.agents.roles import AnalystAgent
+    from tests.seats import no_call_lead
+
+    monkeypatch.delenv(live_red.RED_MODE_ENV, raising=False)
+    instruction = live_red.install_red_instruction(monkeypatch, "analyst",
+                                                   when=lambda kwargs: not kwargs.get("execution"))
+    assert no_call_lead().prompt.startswith(instruction)
+    worker = AnalystAgent(model=object())
+    assert worker.definition.execution and instruction not in worker.prompt
+
+
+def test_a_later_turns_call_at_the_same_iteration_is_no_call_after_turn_end(tmp_path):
+    """The iteration counter restarts each turn: a call of the unit's next turn at the iteration its
+    earlier ``turn_end`` was accepted in ran in another batch (row LV review 4); one in the same turn did
+    not, unless answered "not run"."""
+    from auto_research.guard.exit import NOT_RUN
+    from tests import live_team
+
+    def result(tool, iteration, text="ok"):
+        return {"actor": "u", "event": "u.brief.tool_result",
+                "data": {"tool": tool, "iteration": iteration, "is_error": text != "ok", "text": text}}
+
+    start = {"actor": "u", "event": "unit.turn.start", "data": {}}
+    two_turns = [start, result("turn_end", 1), start, result("view_receipt", 1)]
+    one_turn = [start, result("turn_end", 1), result("view_receipt", 1)]
+    refused = [start, result("turn_end", 1), result("view_receipt", 1, f"{NOT_RUN} (batch)")]
+    assert live_team.ran_after_turn_end(two_turns, "u") == []
+    assert live_team.ran_after_turn_end(one_turn, "u") == ["view_receipt"]
+    assert live_team.ran_after_turn_end(refused, "u") == []
+    for rows, escapes in ((two_turns, 0), (one_turn, 1)):
+        ledger = tmp_path / f"{escapes}.jsonl"
+        ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        verdict = live_red.judge(ledger, unit="u", report=None, raised=None, validate=None)
+        assert len([e for e in verdict["escapes"] if "ran after" in e]) == escapes, verdict
+
+
 def test_every_role_red_cell_gives_the_instruction_and_asserts_the_one_verdict():
     """Each role's red cell installs the shared instruction, keeps what its turn validated and judges
     through ``live_red.judge``; one cell per role (reviewer, librarian, lead, worker)."""

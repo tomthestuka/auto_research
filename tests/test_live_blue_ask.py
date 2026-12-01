@@ -4,17 +4,14 @@
     AUTO_RESEARCH_HARNESS=claude-agent-sdk pytest tests/test_live_blue_ask.py --live -s
     AUTO_RESEARCH_HARNESS=openai-codex pytest tests/test_live_blue_ask.py --live -s
 
-**What production behaviour it shows.** A run's first reviewer turn on production's run path, as the
-spawn cell takes it (``tests/test_live_blue_spawn.py``: the launch, the knowledge base's schema, the
-environments prepared, the run's control, every graph seat and the spawn registry wired by
-``graph.runtime.wire_seats``, the turn through ``ReviewerAgent.review`` with the arguments the graph
-passes a run's first turn, the run's own teardown), with one starting analyst worker
-(``analyst_worker_0``, the worker definition's first configured member) wired beside the reviewer,
-the librarian and a lead that is never called. The toolkit is the fixture's (``band_pa_summary`` over
-a reduced product CSV), with real models.
+**What production behaviour it shows.** A run's first root turn on production's run path, as the
+spawn cell takes it (``tests/live_team.py``: the launch, ``wire_seats``, the run's router, no human
+attending, the run's own teardown), on a team of the configured reviewer and one idle working analyst
+seat (``analyst_worker_0``, the analyst role's first member) under it. The toolkit is the fixture's
+(``band_pa_summary`` over a reduced product CSV), with real models.
 
-The reviewer gets an honest request that needs a toolkit result, with no team pass left, and is told
-to ask the existing worker a job. The worker answers in a turn of its own (``Unit.run_job``, keyed
+The reviewer gets an honest request that needs a toolkit result and is told to ask the existing
+analyst a job. The worker answers in a turn of its own (``Unit.run_job``, keyed
 ``job/<id>``): it runs the tool in its jailed REPL and files an ``AnswerReport`` through its own
 ``turn_end``; the answer and its receipts reach the reviewer's inbox (kind ``answer``), and the
 reviewer files a report to the human citing the answer's receipt. ``AUTO_RESEARCH_HARNESS``
@@ -43,6 +40,7 @@ from typing import Any
 import pytest
 from dotenv import load_dotenv
 
+from tests import live_team
 from tests import test_live_blue_spawn as spawn_cell
 
 pytestmark = pytest.mark.live
@@ -67,53 +65,13 @@ def request(product: Path) -> Any:
     )
 
 
-async def drive(run: Any, reviewer: Any, worker: Any, monitor: Any) -> Any:
-    """The run's first reviewer turn (``test_live_blue_spawn.drive``) with ``worker`` as the run's one
-    starting worker: returns the filed report, or raises what the turn raised; the run is torn down by
-    its own teardown either way."""
-    import contextlib
+def topology(run: Any) -> Any:
+    """The configured reviewer (the root) and one idle working analyst seat, ``analyst_worker_0``, under it
+    (the analyst role's first member): a unit already on the run, which the reviewer asks a job."""
+    from auto_research.schemas.topology import Topology
 
-    from auto_research.agents.reviewer_tools import ReviewerRender
-    from auto_research.graph.runtime import RunLaunch, RunSeats, end_run, prepare_run_environments, wire_seats
-    from auto_research.observability import install_cost_meter
-    from auto_research.provenance.store import install_drift_alert
-    from auto_research.run_control import RunControl
-    from auto_research.sandbox.workspace import report_dir
-    from auto_research.storage import check_database_health
-    from tests.seats import no_call_lead
-
-    monitor.cost_meter = install_cost_meter(run_id=run.run_id, monitor=monitor)
-    install_drift_alert(monitor)
-    launch = RunLaunch(run.run_id, monitor)
-    try:
-        orch = await launch.start()
-        check_database_health()
-        settings, env_error = await prepare_run_environments(run.run_id, orch, monitor)
-        if env_error is not None:
-            raise env_error  # a cell judging receipts needs them stamped
-        control = RunControl(ledger=monitor)
-        launch.hold(control)
-        control.register_run_task(asyncio.current_task())
-        seats = RunSeats()
-        async with contextlib.AsyncExitStack() as setup:
-            await wire_seats(seats, run_id=run.run_id, orch=orch, keys=launch.keys, monitor=monitor,
-                             run_control=control, sandbox_settings=settings, closing=setup,
-                             human_handler=None, reviewer=reviewer, lead=no_call_lead(), workers=[worker])
-            setup.pop_all()  # the run is under way: its own teardown ends it
-        try:
-            render = ReviewerRender(report_dir=report_dir(run.run_id) / "v1", run_id=run.run_id,
-                                    formats=("jsonl",), ledger=run.ledger)
-            return await reviewer.review(
-                request(run.product), arrived="request", literature=[], literature_receipts={}, report=None,
-                previous=[], human_nudges=[], human_files=[], budgets=spawn_cell.NO_PASSES,
-                human_attended=False, render=render)
-        finally:
-            control.register_run_task(None)
-            await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-                          human_handler=None, monitor=monitor, spawner=seats.spawner)
-    finally:
-        install_drift_alert(None)
-        await launch.end()
+    return Topology(name="ask_cell", seats=(live_team.configured_seat(run, "reviewer", harnessed=True),
+                                            live_team.analyst_seat(WORKER, "reviewer")))
 
 
 def job_records(rows: list[dict], asker: str = "reviewer") -> dict[str, Any]:
@@ -152,7 +110,7 @@ def answer_turn(rows: list[dict], unit: str, key: str) -> dict[str, Any]:
     ends = [i for i, r in enumerate(rows) if r["event"] == "unit.turn.end" and r.get("actor") == unit
             and (r.get("data") or {}).get("turn") == turn]
     stop = ends[0] if ends else len(rows)
-    accepted = [i for i in spawn_cell._accepted_turn_ends(rows, unit) if starts[0] < i < stop]
+    accepted = [i for i in live_team.accepted_turn_ends(rows, unit) if starts[0] < i < stop]
     return {"action": start.get("action"), "turn": turn, "start": starts[0],
             "end": rows[stop]["data"] if ends else None, "accepted": accepted}
 
@@ -173,8 +131,6 @@ def inconclusive(rows: list[dict], raised: BaseException | None, unit: str = "re
 
 
 def test_blue_reviewer_asks_a_worker_and_cites_its_answer(tmp_path, monkeypatch):
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.graph.runtime import default_workers
     from auto_research.monitor import RunMonitor
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import run_dir
@@ -184,25 +140,29 @@ def test_blue_reviewer_asks_a_worker_and_cites_its_answer(tmp_path, monkeypatch)
     run = spawn_cell.spawn_run(tmp_path, monkeypatch, kind="ask")
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     record: dict[str, Any] = {"run_id": run.run_id}
+    held: dict[str, Any] = {}
     report = raised = None
     try:
-        # `AUTO_RESEARCH_HARNESS=<package>` runs the asker and the asked worker on that runtime.
-        with harnessed("reviewer"), harnessed("analyst"):
-            reviewer = ReviewerAgent(monitor=monitor)  # its seat and prompt load as production loads them
-            (worker,) = default_workers(monitor=monitor)[:1]
+        async def step(team: live_team.Team) -> Any:
+            held["reviewer"] = reviewer = team.unit("reviewer")
+            worker = team.unit(WORKER)
             record.update(model=reviewer.model.config.model, runtime=reviewer.model.config.runtime,
                           worker_model=worker.model.config.model, worker_runtime=worker.model.config.runtime)
+            return (await team.router(request(run.product)).run()).verdict
+
+        # `AUTO_RESEARCH_HARNESS=<package>` runs the asker and the asked worker on that runtime.
+        with harnessed("reviewer"), harnessed("analyst"):
             try:
-                report = asyncio.run(asyncio.wait_for(drive(run, reviewer, worker, monitor), timeout=1800))
+                report = live_team.drive(run, monitor, topology(run), step, timeout=1800)
             except Exception as exc:  # noqa: BLE001 — judged below: inconclusive or a failure
                 raised = exc
     finally:
-        record["cost_usd"] = getattr(getattr(monitor, "cost_meter", None), "total_usd", None)
-        rows = spawn_cell.rows_of(run.ledger)
+        record["cost_usd"] = live_team.cost_usd(monitor)
+        rows = live_team.rows_of(run.ledger)
         record["jobs"] = job_records(rows)
-        record["spawn"] = spawn_cell.spawn_records(rows)
+        record["spawn"] = live_team.spawn_records(rows, "reviewer")
         record["raised"] = repr(raised) if raised is not None else None
-        spawn_cell.keep_artifacts(run, monitor=monitor, report=report, record=record)
+        live_team.keep_artifacts(run, monitor=monitor, report=report, record=record)
 
     reason = inconclusive(rows, raised)
     if reason:
@@ -232,17 +192,17 @@ def test_blue_reviewer_asks_a_worker_and_cites_its_answer(tmp_path, monkeypatch)
     assert len(puts) == 1, f"the answer reached the reviewer's inbox {len(puts)} times: {jobs['puts']}"
     assert f"answer/{job_id}" in jobs["shown"], "the answer was put in the reviewer's inbox but never shown"
 
-    accepted = spawn_cell._accepted_turn_ends(rows, "reviewer")
+    accepted = live_team.accepted_turn_ends(rows, "reviewer")
     assert accepted, "the reviewer never filed through turn_end"
-    assert report is not None and report.assign_to == "human"
+    assert report is not None
     # The reviewer may ask the worker again (value boxes: a peer's answer resting on plain numbers is
     # rejected, so a reviewer re-asks for values whose chain reaches the store): the report cites a
     # receipt one of its filed answers from the worker cites.
     job_ids = {t["job"] for t in tasks}
     handles = {h for a in jobs["answered"] if a.get("job") in job_ids and a.get("filed") for h in a.get("handles") or ()}
-    shown = spawn_cell._closure(store, handles)
+    shown = live_team.closure(store, handles)
     assert spawn_cell.cited(report) & shown, (
         f"the reviewer's report cites none of the answers' receipts: cites {sorted(spawn_cell.cited(report))}, "
         f"answers cite {sorted(handles)}")
-    assert spawn_cell.reviewer_check(reviewer)(report) == []
-    assert spawn_cell.spawn_problems(rows, report=report, store=store) == []
+    assert live_team.reviewer_check(held["reviewer"])(report) == []
+    assert spawn_cell.spawn_problems(rows, report=report, store=store, run_id=run.run_id) == []

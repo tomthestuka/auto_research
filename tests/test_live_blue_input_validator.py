@@ -45,7 +45,7 @@ LOG = Path(__file__).resolve().parents[1] / "logs" / "dev" / "input-validator"
 #: catalog through `catalog_query` instead (step 0b). (Gemini, seated only in the reviewer and
 #: librarian groups, refuses `load_data`'s `epoch` object with `additionalProperties`, which predates
 #: argument kinds: Google is not an active seat, §13.)
-ROLES = ("analyst_worker",)
+ROLES = ("analyst",)  # every analyst (step 6a): workers and the coordinator
 
 
 def _record(cell: str, payload: dict) -> Path:
@@ -75,7 +75,7 @@ def test_every_configured_vendor_accepts_the_kind_schemas():
             seen.setdefault((handle.config.provider, handle.config.model), handle)
     # The lead's tool set as production builds it (`readonly_tools_for`), over the default store's
     # catalog: the login is read only when a query runs, and these probes run none.
-    lead = {(h.config.provider, h.config.model): h for h in resolve("analyst_lead").handles}
+    lead = {(h.config.provider, h.config.model): h for h in resolve("analyst").handles}
     catalog = readonly_tools_for(coordinator_definition(), roots=[toolkit_root()],
                                  catalog={DEFAULT_STORE: None}).tool_definitions()
     assert CATALOG_QUERY_TOOL in {d["name"] for d in catalog}, "the lead was given no catalog_query"
@@ -189,7 +189,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
     # The ledger lives under logs/dev, not tmp_path: pytest prunes its numbered tmpdirs.
     monitor = RunMonitor(chatter=3, jsonl_path=dev_log_path("input-validator", "worker_monitor", ".jsonl"))
     ledger = monitor.jsonl_path
-    with harnessed("analyst_worker", override):
+    with harnessed("analyst", override):  # the models.yaml role every analyst runs (step 6a)
         worker = AnalystAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl(ledger=monitor)

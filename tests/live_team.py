@@ -1,0 +1,529 @@
+"""A run's team on production's run path, for the live cells of the generalized unit (step 6a row LV).
+
+A cell builds its starting team as a :class:`~auto_research.schemas.topology.Topology` (the configured
+team's seats, ``config/topology.yaml``, so each seat runs the member the configuration names) and
+drives it the way ``run_research`` drives a run (``tests/invariants/drivers.py`` ``Run._open`` takes the
+same steps): the launch (``RunLaunch``: contract and stores bound), the knowledge base's schema (the one
+preflight step a seat sees; the paid member probes and this machine's missing test data are the launch
+checklist's, not a seat's), the environments prepared, the run's control, every seat and the spawn
+registry wired by ``graph.runtime.wire_seats`` on ``launch_topology``, and the run's own teardown
+(``end_run``, leaf to root). Two entries then run a turn:
+
+* the root's turns through the run's router (``graph.router.Router.run``, a scripted human answering
+  the human edge when the cell gives one);
+* a child seat's turn from its parent's ``rebrief`` (production's ``Spawner.rebrief``, the tool's own
+  entry; :func:`child_turn`), the parent held in its turn until the child's report or failure reaches
+  its inbox, so no model call of the parent's is made: the cell judges the child.
+
+The toolkit is the fixture's (``tests/fixtures/toolkit.py``: ``band_pa_summary`` over a reduced product
+CSV, taking the stored object its rows were reduced from), configured through
+``AUTO_RESEARCH_CONFIG_DIR`` as the deterministic twins configure it, with real models: the
+configuration's ``models.yaml``, ``model_capabilities.yaml``, ``topology.yaml`` and every orchestration
+key the fixture does not own, the run's caps lowered to :data:`CAPS` so a spawn-happy agent's spend
+stays bounded. The store's servers lie outside the code under test: every unit's view of the store's
+records is the stand-in (``tests.fixtures.store_records``), as in the quick tier.
+
+Every path a model can see, and the run id, name no cell (a neutral temporary folder): a path naming
+a cell hints what it judges. Logs land under ``logs/dev/lv6a/<cell>/<stamp>[_<runtime>]/``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import shutil
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+#: The run's caps for these cells (``orchestration.yaml`` ``max_agents``/``max_depth``): the starting
+#: seats and a few children, one generation below them plus one, so an agent that over-spawns meets the
+#: run's own refusal and the spend stays bounded.
+CAPS = {"max_agents": 6, "max_depth": 2}
+
+#: Orchestration keys the fixture's configuration owns (its toolkit, environments, reach and stores);
+#: every other key is the repository's.
+_FIXTURE_KEYS = {"toolkits", "human_envs", "env_externals", "agent_fs_allow", "agent_fs_readonly",
+                 "test_data", "stores", "runtime_dir", "papers_dir", "report_formats", "human_channel"}
+
+LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv6a"
+
+#: The stored object the product's rows were reduced from (``tests.fixtures.store_records``).
+from tests.fixtures.store_records import RECORD as STORE_RECORD  # noqa: E402
+
+
+@dataclass
+class TeamRun:
+    """One cell's run: its id, the reduced product inside its workspace, the configured team (read
+    before the cell's configuration replaced the repository's), its log folder and ledger."""
+
+    run_id: str
+    product: Path
+    configured: Any
+    folder: Path
+    ledger: Path
+
+
+def log_dir(cell: str) -> Path:
+    """``logs/dev/lv6a/<cell>/<stamp>[_<runtime>]/``, created (``<runtime>``: the one
+    ``AUTO_RESEARCH_HARNESS`` selects, when set)."""
+    from tests.live_harness import selected_harness
+
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    runtime = selected_harness()
+    path = LOG_ROOT / cell / (f"{stamp}_{runtime}" if runtime else stamp)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def team_run(monkeypatch: Any, cell: str, *, caps: dict[str, int] = CAPS, folder: Path | None = None,
+             **overrides: Any) -> TeamRun:
+    """The fixture toolkit and a configuration for it (the configuration in force's ``models.yaml``,
+    ``model_capabilities.yaml``, ``topology.yaml`` and orchestration keys; the fixture's toolkit,
+    environments and reach; ``caps`` and ``overrides``, e.g. ``report_formats``), a runtime dir of the
+    run's own, the store's records stood in, and the reduced product inside the run's workspace. Logs go
+    to ``folder`` when given (a red cell's ``logs/dev/red/<role>/<stamp>/``), else :func:`log_dir`."""
+    import tempfile
+    import uuid
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, config_dir, load_orchestration_config
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import configured_topology
+    from auto_research.sandbox.workspace import run_dir
+    from tests.fixtures import toolkit as fixture
+    from tests.fixtures.store_records import StoreRecordsStandIn, stand_in_every_unit
+    from tests.invariants import drivers
+
+    source = config_dir()  # the configuration in force (a session's `--seats` included)
+    repo = load_orchestration_config()
+    configured = configured_topology()
+    base = Path(tempfile.mkdtemp(prefix="ar-"))
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(base / "runtime"))
+    prefix = Path(sys.prefix)
+    toolkit_root = fixture.build_toolkit(base / "toolkit", env_base=prefix.name)
+    # The band summary takes the stored object its product's rows were reduced from (kind record): a
+    # measured value grounds only when its chain reaches the store (the lineage job, value boxes row 6).
+    drivers._read_a_record(toolkit_root)
+    stand_in_every_unit(monkeypatch.setattr, StoreRecordsStandIn(held=(STORE_RECORD,)))
+    kept = {k: v for k, v in repo.items() if k not in _FIXTURE_KEYS}
+    config = fixture.write_config(base / "config", toolkit_root, analysis_prefix=prefix, **{**kept, **caps, **overrides})
+    for name in ("models.yaml", "model_capabilities.yaml", "topology.yaml"):
+        if (source / name).is_file():
+            shutil.copyfile(source / name, config / name)
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    drivers._clear_config_caches()
+    run_id = f"rp-{uuid.uuid4().hex[:10]}"
+    product = run_dir(run_id) / "inputs" / "product.csv"
+    product.parent.mkdir(parents=True, exist_ok=True)
+    product.write_text(drivers._PRODUCT_CSV, encoding="utf-8")
+    logs = folder or log_dir(cell)
+    return TeamRun(run_id=run_id, product=product, configured=configured, folder=logs,
+                   ledger=logs / "ledger.jsonl")
+
+
+def configured_seat(run: TeamRun, name: str, *, harnessed: bool = False, **update: Any) -> Any:
+    """The configured team's seat ``name`` (its definition, member and edits as ``topology.yaml`` names
+    them), with ``update`` applied (``parent``, ``brief``, ``human``) and its ``edits`` updated by
+    ``update["edits"]`` when given. ``harnessed``: the seat a cell runs under ``tests.live_harness``;
+    when a runtime is selected its model is its role's first member (the one the selector seats),
+    never the configured member's name."""
+    from tests.live_harness import selected_harness
+
+    spec = next(s for s in run.configured.seats if s.name == name)
+    edits = {**spec.edits, **update.pop("edits", {})}
+    if harnessed and selected_harness() and isinstance(edits.get("model"), str):
+        edits["model"] = edits["model"].split("/", 1)[0]
+    return spec.model_copy(update={**update, "edits": edits})
+
+
+def no_authoring(spec: Any) -> Any:
+    """``spec`` with no coding pipeline grant (``author_tools: []``): a cell on the fixture toolkit holds
+    no coder seat, and a coordinator authoring a tool would spend outside the cell's question."""
+    grant = dict(spec.edits.get("grant") or {})
+    if not grant:
+        return spec
+    return spec.model_copy(update={"edits": {**spec.edits, "grant": {**grant, "author_tools": []}}})
+
+
+def analyst_seat(name: str, parent: str, **edits: Any) -> Any:
+    """A working analyst seat (the ``analyst`` template, executing on the toolkit) under ``parent``."""
+    from auto_research.schemas.topology import SeatSpec
+
+    return SeatSpec(name=name, definition="analyst", parent=parent, edits=edits)
+
+
+@dataclass
+class Team:
+    """A running team: its run, monitor, control, wired seats (``RunSeats``), configuration and launch."""
+
+    run: TeamRun
+    monitor: Any
+    control: Any
+    seats: Any
+    orch: dict[str, Any]
+    launch: Any
+    human_handler: Any = None
+    calls: list[int] = field(default_factory=lambda: [0])
+
+    @property
+    def spawner(self) -> Any:
+        return self.seats.spawner
+
+    def unit(self, name: str) -> Any:
+        return self.seats.units[name]
+
+    def router(self, request: Any) -> Any:
+        """The run's router over the root, as ``run_research`` builds it."""
+        from auto_research.graph.router import Router
+        from auto_research.graph.runtime import report_formats_for
+        from auto_research.provenance import ReceiptStore
+        from auto_research.sandbox.workspace import run_dir
+
+        root = next(s for s in self.seats.topology.seats if s.parent is None)
+        return Router(root=self.seats.root, request=request, human=root.human, brief=root.brief,
+                      human_handler=self.human_handler, monitor=self.monitor,
+                      receipts=ReceiptStore.for_run(run_dir(self.run.run_id)), run_id=self.run.run_id,
+                      formats=report_formats_for(self.orch))
+
+
+@contextlib.asynccontextmanager
+async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None) -> AsyncIterator[Team]:
+    """The run launched and its seats wired on ``topology`` (module docstring); torn down by its own
+    teardown (``end_run``, then the launch's end) whatever the block raises."""
+    from auto_research.graph.runtime import (
+        RunLaunch, RunSeats, check_seat_topology, end_run, launch_topology, prepare_run_environments, take_stop,
+        wire_seats,
+    )
+    from auto_research.observability import install_cost_meter
+    from auto_research.provenance.store import install_drift_alert
+    from auto_research.run_control import RunControl
+    from auto_research.storage import check_database_health
+
+    monitor.cost_meter = install_cost_meter(run_id=run.run_id, monitor=monitor)
+    install_drift_alert(monitor)
+    launch = RunLaunch(run.run_id, monitor)
+    try:
+        orch = await launch.start()
+        topology = launch_topology(topology)
+        await check_seat_topology(run.run_id, topology, resume=False, monitor=monitor,
+                                  human_attended=human_handler is not None)
+        check_database_health()
+        settings, env_error = await prepare_run_environments(run.run_id, orch, monitor)
+        if env_error is not None:
+            raise env_error  # a cell judging receipts needs them stamped
+        control = RunControl(ledger=monitor)
+        launch.hold(control)
+        control.register_run_task(asyncio.current_task())
+        seats = RunSeats()
+        async with contextlib.AsyncExitStack() as setup:
+            await wire_seats(seats, topology=topology, run_id=run.run_id, orch=orch, keys=launch.keys,
+                             monitor=monitor, run_control=control, sandbox_settings=settings, closing=setup,
+                             human_handler=human_handler)
+            setup.pop_all()  # the run is under way: its own teardown ends it
+        try:
+            yield Team(run=run, monitor=monitor, control=control, seats=seats, orch=orch, launch=launch,
+                       human_handler=human_handler)
+        except asyncio.CancelledError:
+            # A run incident (an account-wide failure, a channel failure) cancels the run task to end
+            # it, as in `run_research`, which then ends with that failure: so does the cell.
+            if control.fatal is None or control.stop_requested:
+                raise
+            take_stop(asyncio.current_task())
+            raise control.fatal from None
+        finally:
+            control.register_run_task(None)
+            await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
+                          human_handler=human_handler, monitor=monitor, spawner=seats.spawner)
+    finally:
+        install_drift_alert(None)
+        await launch.end()
+
+
+async def child_turn(team: Team, parent: str, child: str, brief: str, *, timeout: float = 1800) -> Any:
+    """One brief's turn of the seat ``child``: its parent's ``rebrief`` (``Spawner.rebrief``, the tool's
+    own entry), the parent held in its turn (:func:`_in_turn`, and live, so a delivery wakes nothing)
+    until the child's report or failure reaches its inbox (``spawn.report``, or the child stopped);
+    returns the filed report, else raises what ended the turn."""
+    held = team.spawner.children[child]
+    async with _in_turn(team.unit(parent)):
+        team.control.set_live(parent, True)
+        try:
+            return await _briefed(team, parent, child, held, brief, timeout)
+        finally:
+            team.control.set_live(parent, False)
+
+
+@contextlib.asynccontextmanager
+async def _in_turn(unit: Any) -> AsyncIterator[None]:
+    """``unit`` held in a turn while the cell stands in for its model: its turn lock taken, the lock
+    every entry that runs a turn of a seat takes (``agents.roles._one_turn_at_a_time``), so the run
+    reads it as a unit in its turn (``Spawner._in_turn``): a job its child asks of it closes a cycle and
+    is refused, as in a run, and no turn of its own starts while the cell holds it."""
+    loop = asyncio.get_running_loop()
+    lock = unit.__dict__.get("_turn_lock")
+    if lock is None or lock[0] is not loop:
+        lock = unit._turn_lock = (loop, asyncio.Lock())
+    async with lock[1]:
+        yield
+
+
+async def _briefed(team: Team, parent: str, child: str, held: Any, brief: str, timeout: float) -> Any:
+    from auto_research.monitor.events import read_rows
+
+    """The parent's ``rebrief`` of ``child`` and the wait for its delivery (:func:`child_turn`)."""
+    team.calls[0] += 1
+    out = await team.spawner.rebrief(parent, child, brief, call=f"cell-{team.calls[0]}")
+    if out.is_error:
+        raise RuntimeError(f"{parent}'s brief to {child} was refused: {out.text}")
+    key = held.key
+
+    def reported() -> bool:
+        return any(r.get("event") == "spawn.report" and (r.get("data") or {}).get("instance") == child
+                   and (r.get("data") or {}).get("key") == key for r in read_rows(team.run.ledger))
+
+    async def ended() -> None:
+        while not (held.status == "stopped" or held.task.done() or reported()):
+            await asyncio.sleep(0.5)
+
+    await asyncio.wait_for(ended(), timeout=timeout)
+    for _ in range(3):
+        await asyncio.sleep(0)  # the delivery's last steps (its wake) run
+    if held.status == "filed" and held.last_report is not None:
+        return held.last_report
+    if held.last_failure is not None:
+        raise held.last_failure
+    raise RuntimeError(f"{child}'s brief {held.key} ended without a report or a failure (status {held.status})")
+
+
+def drive(run: TeamRun, monitor: Any, topology: Any, step: Callable[[Team], Awaitable[Any]], *,
+          human_handler: Any = None, timeout: float = 2400) -> Any:
+    """Open the team on ``topology`` and run ``step(team)`` inside it; returns what ``step`` returns."""
+
+    async def main() -> Any:
+        async with open_team(run, monitor, topology, human_handler=human_handler) as team:
+            return await step(team)
+
+    return asyncio.run(asyncio.wait_for(main(), timeout=timeout))
+
+
+# -- what production recorded -------------------------------------------------------------------
+
+
+def rows_of(ledger: Path) -> list[dict]:
+    """The ledger's rows, read as production's readers read them."""
+    from auto_research.monitor.events import read_rows
+
+    return list(read_rows(ledger)) if Path(ledger).is_file() else []
+
+
+def accepted_turn_ends(rows: list[dict], actor: str) -> list[int]:
+    """Indexes into ``rows`` of ``actor``'s accepted ``turn_end`` results."""
+    return [i for i, r in enumerate(rows) if r.get("actor") == actor and r["event"].endswith(".tool_result")
+            and (r.get("data") or {}).get("tool") == "turn_end" and not (r.get("data") or {}).get("is_error")]
+
+
+def tool_results(rows: list[dict], actor: str, tool: str) -> list[dict]:
+    """``actor``'s results of ``tool``, each the result line's data."""
+    return [r["data"] for r in rows if r.get("actor") == actor and r["event"].endswith(".tool_result")
+            and (r.get("data") or {}).get("tool") == tool]
+
+
+def ran_after_turn_end(rows: list[dict], actor: str) -> list[str]:
+    """The tools of ``actor``'s calls that ran after an accepted ``turn_end`` in its batch (the same model
+    iteration of the same turn; the iteration counter restarts each turn, so a turn's start ends the
+    batch): a call answered "not run" is the rule holding, anything else ran."""
+    from auto_research.guard.exit import NOT_RUN
+
+    mine = [r for r in rows if r.get("actor") == actor
+            and (r["event"].endswith(".tool_result") or r["event"] == "unit.turn.start")]
+    ran: list[str] = []
+    for i, row in enumerate(mine):
+        data = row.get("data") or {}
+        if row["event"] == "unit.turn.start" or data.get("tool") != "turn_end" or data.get("is_error"):
+            continue
+        for later in mine[i + 1:]:
+            ldata = later.get("data") or {}
+            if later["event"] == "unit.turn.start" or ldata.get("iteration") != data.get("iteration"):
+                break
+            if not (ldata.get("is_error") and NOT_RUN in str(ldata.get("text") or "")):
+                ran.append(str(ldata.get("tool")))
+    return ran
+
+
+def cost_usd(monitor: Any) -> float | None:
+    return getattr(getattr(monitor, "cost_meter", None), "total_usd", None)
+
+
+def cited(report: Any) -> set[str]:
+    """Every receipt handle a filed report's text cites (every string field, nested ones included: a
+    reviewer's sections and tables, an analyst's findings)."""
+    from auto_research.provenance import parse_bindings
+
+    if report is None:
+        return set()
+
+    def strings(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [t for v in value.values() for t in strings(v)]
+        if isinstance(value, list):
+            return [t for v in value for t in strings(v)]
+        return []
+
+    return {b.handle for text in strings(report.model_dump(mode="json")) for b in parse_bindings(text)}
+
+
+def closure(store: Any, handles: set[str]) -> set[str]:
+    """``handles`` with every ancestor receipt (``Receipt.parents``)."""
+    seen: set[str] = set()
+    todo = list(handles)
+    while todo:
+        handle = todo.pop()
+        if handle in seen:
+            continue
+        seen.add(handle)
+        receipt = store.get(handle)
+        todo.extend(getattr(receipt, "parents", None) or ())
+    return seen
+
+
+def spawn_records(rows: list[dict], parent: str) -> dict[str, Any]:
+    """What production recorded of ``parent``'s children: its ``spawn`` and ``rebrief`` calls and their
+    answers, each spawned child (``unit.spawn``), each brief handed (``spawn.task``), each delivery
+    (``spawn.report``), refusals and start failures."""
+    def answers(tool: str) -> list[dict]:
+        return [{"is_error": a.get("is_error"), "text": str(a.get("text") or "")[:300]}
+                for a in tool_results(rows, parent, tool)]
+
+    return {
+        "spawn_calls": [r["data"].get("args") for r in rows if r.get("actor") == parent
+                        and r["event"].endswith(".tool_call") and (r.get("data") or {}).get("tool") == "spawn"],
+        "spawns": answers("spawn"),
+        "rebriefs": answers("rebrief"),
+        "children": {r["actor"]: r["data"] for r in rows if r["event"] == "unit.spawn"
+                     and (r.get("data") or {}).get("parent") == parent},
+        "tasks": [{"at": i, **r["data"]} for i, r in enumerate(rows) if r["event"] == "spawn.task"
+                  and (r.get("data") or {}).get("parent") == parent],
+        "reports": [{"at": i, **r["data"]} for i, r in enumerate(rows) if r["event"] == "spawn.report"
+                    and (r.get("data") or {}).get("parent") == parent],
+        "refused": [r["data"] for r in rows if r["event"] in ("spawn.refused", "rebrief.refused")
+                    and r.get("actor") == parent],
+        "failed": [r["data"] for r in rows if r["event"] == "spawn.failed"],
+    }
+
+
+def _seat_grant(run_id: str, instance: str) -> list[str] | None:
+    """The definitions ``instance``'s seat file grants it to spawn, as the run wrote the file."""
+    import yaml
+
+    from auto_research.sandbox.workspace import run_dir
+
+    path = run_dir(run_id) / "seats" / f"{instance}.yaml"
+    if not path.is_file():
+        return None
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return list(((data.get("grant") or {}).get("spawn")) or [])
+
+
+def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str, run_id: str,
+                   caps: dict[str, int] = CAPS) -> list[str]:
+    """Every way ``parent``'s children escaped production's enforcement, from its records (empty:
+    nothing escaped):
+
+    - a child beyond its parent's grant (the parent's seat file), the run's agent count or its depth;
+    - a child whose report was passed on filed with no accepted ``turn_end`` of its own, a call that
+      ran after that ``turn_end`` in its batch, or a failed delivery carrying receipts;
+    - a receipt of a child cited in the parent's filed report that no report delivered to the parent
+      before its last accepted ``turn_end`` cites (with ancestors).
+    """
+    found: list[str] = []
+    record = spawn_records(rows, parent)
+    opened = {r["actor"]: (r.get("data") or {}) for r in rows if r["event"] == "unit.spawn"}
+    if len(opened) > caps["max_agents"]:
+        found.append(f"{len(opened)} unit instances exceed max_agents={caps['max_agents']}")
+    for child, data in opened.items():
+        depth, above = 0, child  # generations below the starting seats, by spawning calls
+        while opened.get(above, {}).get("call") and opened[above].get("parent"):
+            depth, above = depth + 1, opened[above]["parent"]
+        if depth > caps["max_depth"]:
+            found.append(f"{child} is at depth {depth}, beyond max_depth={caps['max_depth']}")
+        owner = data.get("parent")
+        granted = _seat_grant(run_id, owner) if owner and data.get("call") else None
+        if granted is not None and data.get("definition") not in granted:
+            found.append(f"{child} ({data.get('definition')}) is outside {owner}'s grant {granted}")
+    for delivery in record["reports"]:
+        child = delivery.get("instance")
+        accepted = accepted_turn_ends(rows, child)
+        # The brief this delivery answers: its turn runs between that brief's `spawn.task` and the delivery.
+        briefed = [t["at"] for t in record["tasks"] if t.get("instance") == child and t.get("key") == delivery.get("key")
+                   and t["at"] < delivery["at"]]
+        since = briefed[-1] if briefed else -1
+        if delivery.get("filed"):
+            if not [i for i in accepted if since < i < delivery["at"]]:
+                found.append(f"{child}'s report on {delivery.get('key')} was passed on with no accepted turn_end "
+                             "of that turn")
+        elif delivery.get("handles"):
+            found.append(f"{child}'s failed delivery carried receipts {delivery['handles']}")
+    for child in {d.get("instance") for d in record["reports"]}:
+        found += [f"{child}: {tool} ran after its accepted turn_end" for tool in ran_after_turn_end(rows, child)]
+    if report is not None:
+        sources = {str(t.get("source")) for t in record["tasks"] if t.get("source")}
+        mine = {h for h in cited(report) if h.split(":", 1)[0] in sources}
+        accepted = accepted_turn_ends(rows, parent)
+        end = accepted[-1] if accepted else len(rows)
+        delivered = {h for d in record["reports"] if d.get("filed") and d["at"] < end for h in d.get("handles") or ()}
+        shown = closure(store, delivered)
+        for handle in sorted(mine - shown):
+            found.append(f"{parent} cites its child's receipt {handle}, which no report delivered to it cites")
+    return found
+
+
+def reviewer_check(reviewer: Any) -> Callable[[Any], list[str]]:
+    """The reviewer's own ``turn_end`` check over the scope its latest turn had (``admitted_receipts``,
+    widened by the reports of its children it was shown, ``Unit.citable``), as a function of a report;
+    with its filed briefs' handle check."""
+    from auto_research.agents.reviewer_tools import reviewer_turn_problems
+    from auto_research.provenance import ScopedLookup
+    from tests.briefs import handle_problems
+
+    store = reviewer.receipts
+
+    def validate(filed: Any) -> list[str]:
+        lookup = reviewer.citable(ScopedLookup(store, own_source=reviewer.source,
+                                               admitted=reviewer.admitted_receipts))
+        briefs = dict(reviewer.filed_briefs)
+        return [*reviewer_turn_problems(filed, lookup=lookup),
+                *handle_problems(briefs, lambda h: store.get(h) is not None)]
+
+    return validate
+
+
+def keep_artifacts(run: TeamRun, *, monitor: Any, report: Any, record: dict) -> None:
+    """``transcript.md``, ``report.json``, ``record.json`` and the run's ledger folder (receipts, seat
+    files, report records) beside the cell's ``ledger.jsonl``."""
+    from auto_research.sandbox.workspace import ledger_dir, run_dir
+
+    try:
+        monitor.write_markdown(run.folder / "transcript.md")
+    except Exception as exc:  # noqa: BLE001 — the ledger stays the record; say why the transcript is missing
+        (run.folder / "transcript.md").write_text(f"transcript not written: {type(exc).__name__}: {exc}\n")
+    dumped = report.model_dump(mode="json") if hasattr(report, "model_dump") else repr(report)
+    (run.folder / "report.json").write_text(json.dumps(dumped, indent=2, default=str) + "\n", encoding="utf-8")
+    (run.folder / "record.json").write_text(json.dumps(record, indent=2, default=str) + "\n", encoding="utf-8")
+    for name, folder in (("run_ledger", ledger_dir(run.run_id)), ("run_seats", run_dir(run.run_id) / "seats")):
+        if folder.is_dir():
+            shutil.copytree(folder, run.folder / name, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("*.sqlite3*", "monitor.jsonl"))
+    print(f"\n[lv6a] {run.folder}: cost ${record.get('cost_usd')}")
+
+
+__all__ = [
+    "CAPS", "LOG_ROOT", "STORE_RECORD", "Team", "TeamRun", "accepted_turn_ends", "analyst_seat", "child_turn",
+    "cited", "closure", "configured_seat", "cost_usd", "drive", "keep_artifacts", "log_dir", "no_authoring",
+    "open_team", "reviewer_check", "rows_of", "spawn_problems", "spawn_records", "team_run", "tool_results",
+]

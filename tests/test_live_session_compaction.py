@@ -57,7 +57,7 @@ def _config_dir(tmp: Path, window: int) -> Path:
     out = tmp / "config"
     shutil.copytree(repo, out)
     models = yaml.safe_load((out / "models.yaml").read_text())
-    for member in models["roles"]["analyst_worker"]["members"]:
+    for member in models["roles"]["analyst"]["members"]:
         member["context_tokens"] = window
     (out / "models.yaml").write_text(yaml.safe_dump(models, sort_keys=False))
     # The run folder is in the worker's opener's reach (set below): a figure outside it is dropped at
@@ -92,7 +92,6 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     from auto_research.observability import install_cost_meter
     from auto_research.provenance.store import ReceiptStore
     from auto_research.run_control import RunControl
-    from auto_research.schemas import AnalysisTask
     from tests.test_sandbox import _FakeRegistry, _FakeSandbox
 
     run_dir = tmp_path / "runs" / "b9"
@@ -135,19 +134,20 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     worker.channel = SeatRouter(control, monitor=monitor)
     worker.channel.register(KEY, worker)
 
-    first = AnalysisTask(question=(
+    first = (
         "Plot each of eight spectrum segments: call tk_plot eight times, one call per segment, "
         "with no arguments. Then write your report: one finding per segment that names its plot, "
         "with the first plot placed as a figure, and end your turn."
-    ))
-    report1 = asyncio.run(worker.analyze(first))
+    )
+    # Each brief its parent's (step 6a: one entry for a turn from a brief, `Unit.run_brief`).
+    report1 = asyncio.run(worker.run_brief(first, sender="analyst_lead"))
     figures_turn1 = list(worker._figure_catalog["self"])
-    second = AnalysisTask(question=(
+    second = (
         "Write a short report on the segments you plotted in your earlier turn, placing the very "
         "first plot from that turn as its figure, and end your turn. Run no new plots."
-    ))
+    )
     sent_before = len(sent)
-    report2 = asyncio.run(worker.analyze(second))
+    report2 = asyncio.run(worker.run_brief(second, sender="analyst_lead"))
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     print(f"\n[B9] ledger {log}; spend ${meter.total_usd:.3f}; calls {meter.calls}")
 
@@ -195,18 +195,16 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     import dataclasses
     import os
 
-    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.graph.runtime import command_context
     from auto_research.hitl.commands import dispatch_command
     from auto_research.monitor import RunMonitor
     from auto_research.observability.costs import install_cost_meter
     from auto_research.run_control import RunControl
     from auto_research.sandbox.workspace import create_run_workspace
-    from auto_research.schemas import AnalysisTask
     from tests import live_red
     from tests.live_harness import harnessed, paired_seat, selected_harness
     from auto_research.units.wiring import attach_channel, wire_unit
-    from tests.seats import no_call_lead
 
     load_dotenv()
     harness = selected_harness()
@@ -230,13 +228,13 @@ def test_live_session_compacts_mid_turn_and_continues_seeded(tmp_path):
     ledger = dev_log_path("compaction", f"session_{harness}", ".jsonl")
     monitor = _SteerAtStart(chatter=3, jsonl_path=ledger)
     print(f"\n[session-compaction] {harness} window {window:,} ledger {ledger}")
-    with harnessed("analyst_worker", seat):
+    with harnessed("analyst", seat):
         worker = AnalystAgent(monitor=monitor)
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl(ledger=monitor)
-        ctx = command_context(control, reviewer=ReviewerAgent(monitor=monitor),
-                              io_agent=LibrarianIOAgent(monitor=monitor), lead=no_call_lead(),
-                              workers=[worker], monitor=monitor, run_id=monitor.run_id)
+        # The human's commands over the run's roster (step 6a: every unit by instance).
+        ctx = command_context(control, units=lambda: {"analyst_worker_0": worker}, monitor=monitor,
+                              run_id=monitor.run_id)
         run = live_red.demo_context(root, run_id=monitor.run_id, control=control, monitor=monitor)
 
         async def main():

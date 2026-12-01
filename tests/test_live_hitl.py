@@ -151,7 +151,7 @@ def test_live_hitl_emits_markdown_across_channels():
     try:
         from auto_research.models import resolve
 
-        model = resolve("analyst_lead").handles[0].config.model
+        model = resolve("analyst").handles[0].config.model
     except Exception:  # noqa: BLE001 — the label is cosmetic; never block the emit
         pass
 

@@ -80,7 +80,7 @@ def test_heasarc_selfcorrect() -> None:
         "request": request.question,
         "accepted": verdict.accepted,
         "rationale": verdict.rationale,
-        "assign_to": verdict.assign_to,
+        "route_end": run.final_state.get("route_end"),
         "monitor_jsonl": str(monitor_jsonl),
         "monitor_markdown": str(monitor_md),
     }

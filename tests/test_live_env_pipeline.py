@@ -96,7 +96,7 @@ def _routed_results(events: list[dict]) -> list[str]:
     texts = []
     for e in events:
         data = e.get("data") or {}
-        if e.get("event", "").startswith("analyst_worker") and e["event"].endswith("tool_result"):
+        if e.get("event", "").startswith("analyst.") and e["event"].endswith("tool_result"):
             text = str(data.get("text", ""))
             if "[ran in ar-" in text and not data.get("is_error"):
                 texts.append(text)

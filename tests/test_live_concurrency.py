@@ -108,7 +108,7 @@ def _measure(seat: Any, fanout: int) -> dict[str, Any]:
     # rather than a role. Routed through `ModelHandle`, so key rotation and retry are in the path
     # exactly as they are in a batch (the 2026-08-25 lesson: a live test below the handle skips
     # the layer the failures live in).
-    with seated(analyst_worker=from_seat(seat)):
+    with seated(analyst=from_seat(seat)):
         result = asyncio.run(_run())
 
     times = [row["seconds"] for row in result["together"] if row["ok"]]

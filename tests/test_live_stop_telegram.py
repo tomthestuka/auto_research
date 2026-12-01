@@ -118,7 +118,7 @@ def _live_cell(tmp_path, *, wait_for_answer: bool):
             await asyncio.sleep(0.2)
         ping = next(iter(handler._pending))
         await handler.app.update_queue.put(_reply(handler.app.bot, ping, 900000, handler.chat_id))
-        while not ledger.exists() or "reviewer.review.start" not in ledger.read_text():
+        while not ledger.exists() or "\"route.turn\"" not in ledger.read_text():  # the root's first turn (step 6a)
             await asyncio.sleep(0.5)
         marks["started"] = sorted({p.pid for p in psutil.Process().children(recursive=True)} - before)
         app = handler.app

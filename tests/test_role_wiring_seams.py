@@ -316,8 +316,34 @@ def _restated_fields(tree: ast.AST) -> list[str]:
     return found
 
 
+#: The live cells that run a team on production's run path (step 6a row LV): each drives it through
+#: ``tests/live_team.py`` and restates no seam-owned field.
+_TEAM_CELLS = ("test_live_blue_lead.py", "test_live_red_lead.py", "test_live_blue_reviewer.py",
+               "test_live_red_reviewer.py", "test_live_blue_spawn.py", "test_live_blue_ask.py")
+
+
+def test_the_team_harness_wires_through_wire_seats_and_briefs_through_rebrief():
+    """The team harness (step 6a row LV) launches and wires a run as `run_research` does (`RunLaunch`,
+    `launch_topology`, `check_seat_topology`, `wire_seats`, `end_run`) and turns a child seat through its
+    parent's `rebrief` (the spawn registry's own entry), restating nothing the seams own."""
+    tree = _tree(Path(__file__).with_name("live_team.py"))
+    called = {name for name, _ in _calls_to(tree, ("RunLaunch", "launch_topology", "check_seat_topology",
+                                                   "wire_seats", "end_run", "rebrief", "Router"))}
+    assert called == {"RunLaunch", "launch_topology", "check_seat_topology", "wire_seats", "end_run", "rebrief",
+                      "Router"}, f"the team harness misses a run-path function: {sorted(called)}"
+    assert not _calls_to(tree, ("wire_unit", "attach_channel")), "the team harness wires a seat by hand"
+    assert not _restated_fields(tree), f"the team harness sets seam-owned fields itself: {_restated_fields(tree)}"
+
+
+@pytest.mark.parametrize("cell", _TEAM_CELLS)
+def test_the_team_cells_drive_the_team_harness_and_restate_nothing(cell):
+    tree = _tree(Path(__file__).with_name(cell))
+    assert {name for name, _ in _calls_to(tree, ("drive",))} == {"drive"}, f"{cell} does not run live_team.drive"
+    assert not _calls_to(tree, ("wire_unit", "wire_seats", "attach_channel")), f"{cell} wires seats itself"
+    assert not _restated_fields(tree), f"{cell} sets seam-owned fields itself: {_restated_fields(tree)}"
+
+
 @pytest.mark.parametrize("cell, builder, role", [
-    ("test_live_blue_lead.py", "_wired_lead", "wire_unit"),
     ("test_live_blue_librarian_paths.py", "_drive", "wire_unit"),
 ])
 def test_the_shape_matrices_wire_their_role_through_the_seams_and_restate_nothing(cell, builder, role):
@@ -620,8 +646,11 @@ def test_the_w9c_cells_build_no_shell_key_or_admitted_list_by_hand(cell):
     assert not explicit, f"{cell} seats a reviewer by hand at {explicit}"
     assert not _hand_built_admitted(tree), f"{cell} builds an admitted scope by hand at {_hand_built_admitted(tree)}"
     if cell == "test_live_blue_reviewer.py":
+        # Its check is the team harness's (step 6a row LV): it reads the scope the turn kept.
         source = Path(__file__).with_name(cell).read_text(encoding="utf-8")
-        assert ".admitted_receipts" in source, "the reviewer cells do not read the scope the turn kept"
+        assert "live_team.reviewer_check" in source, "the reviewer cell does not run the reviewer's own check"
+        harness = Path(__file__).with_name("live_team.py").read_text(encoding="utf-8")
+        assert ".admitted_receipts" in harness, "the reviewer check does not read the scope the turn kept"
 
 
 def test_the_launch_stamps_the_runs_default_environment_through_its_seam(tmp_path, monkeypatch):
