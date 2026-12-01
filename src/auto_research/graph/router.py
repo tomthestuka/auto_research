@@ -466,6 +466,8 @@ def topology_difference(recorded: Mapping[str, Any], given: Any) -> str | None:
     if topology_sha256(recorded) == topology_sha256(data):
         return None
     said: list[str] = []
+    if recorded.get("schema_version") != data.get("schema_version"):
+        said.append(f"schema_version {recorded.get('schema_version')!r} (given {data.get('schema_version')!r})")
     if recorded.get("name") != data.get("name"):
         said.append(f"name {recorded.get('name')!r} (given {data.get('name')!r})")
     then = {seat.get("name"): seat for seat in recorded.get("seats") or ()}

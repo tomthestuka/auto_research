@@ -605,7 +605,10 @@ class ReviewerAgent(Unit):
             # A refusal or a transient provider stop ends the loop without a filed report; the
             # budget case already raised inside `_react`. Either way nothing is composed here.
             raise RuntimeError("the reviewer's turn ended without an accepted turn_end")
-        if render is not None and not render.attempts:
+        from auto_research.units.unit import _CALL
+
+        call = _CALL.get()
+        if render is not None and call is not None and call.record is not None and call.record.end is not None:
             # The turn was answered from its record (a kill between its end and result lines): its
             # accepted report is rendered again into its version's folder, in the run's formats, so the
             # published report keeps its files (main's ruling S1-R2). A live accepted turn_end rendered it.

@@ -261,7 +261,15 @@ def test_a_coordinated_analysis_killed_mid_batch_after_its_acceptance_and_in_rou
     reports = [r["data"] for r in _of(rows, "spawn.report") if r["data"]["instance"] == worker]
     assert [(r["key"], r["filed"]) for r in reports] == [("brief/1", True), ("brief/2", True)]
     assert [r["event"] for r in rows].count("run.finish") == 1
-    assert len(_of(rows, "run.resume")) == 3
+    assert len(_of(rows, "run.resume")) == 3 and not _of(rows, "unit.turn.diverged")
+    # Each member's work ran once across the four lives (its waits aside, whose count is the run's):
+    # no turn that ended was run again, no brief handed twice.
+    acted = {actor: [r["data"]["tool"].rsplit("_utils_", 1)[-1] for r in _of(rows, "tool_call", actor)
+                     if r["data"]["tool"] != "wait_for_reply"] for actor in ("reviewer", "analyst_lead", worker)}
+    assert acted == {"reviewer": ["rebrief", "write_report", "turn_end"],
+                     "analyst_lead": ["spawn", "rebrief", "write_report", "turn_end"],
+                     # list_env was in flight at the first kill: answered as interrupted, never run.
+                     worker: ["band_pa_summary", "write_report", "turn_end", "write_report", "turn_end"]}, acted
 
     # A finished run: its resume is refused by the CLI and its result kept; the detached client reconnects.
     before = run.result.read_text(encoding="utf-8")

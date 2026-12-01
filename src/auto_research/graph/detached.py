@@ -365,7 +365,8 @@ async def run_research_nohup(
     """Run the pipeline in a detached backend that survives a killed kernel; reconnect by
     re-running the same call.
 
-    ``run_id='auto'`` keys on the request (re-run to reconnect); a named `run_id` forces a
+    ``run_id='auto'`` keys on the request and the topology as the launch reads it (re-run the same call,
+    on the same configuration, to reconnect; :func:`resolve_run_id`); a named `run_id` forces a
     distinct run. ``overwrite=True`` erases an existing run and starts fresh — but **refuses
     if that run is still alive** (stop it first). ``human_channel='cli'`` is rejected (a
     detached child has no stdin). Returns a reconstructed `ResearchRun`; raises `RunDied`

@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--topology",
         default=None,
         help=("The run's team: a topology file (YAML or JSON, schemas.topology.Topology). Defaults to "
-              "the default topology (the reviewer, the librarian and the coordinating analyst)."),
+              "the configuration's topology.yaml (the reviewer, the librarian and the coordinating analyst)."),
     )
     parser.add_argument(
         "--run-id",
