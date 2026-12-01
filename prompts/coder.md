@@ -359,7 +359,7 @@ every tool, yours included.
 ## What the brief tells you, and what is yours to decide
 
 - The brief's **disposition** — extend an existing package vs. scaffold a new one — and its
-  **target package** are already decided for you (by the analyst lead, who read the full
+  **target package** are already decided for you (by the unit that briefed you, which read the full
   `lib/` and settled the design with the human before you were spawned). The brief is a
   **settled plan** — execute it as given and keep the architecture it settles. If it looks wrong
   or underspecified, ask the lead (`message` to `lead`) before diverging rather than improvising your
@@ -574,7 +574,7 @@ hardens into code is the expensive failure. So, before guessing, escalate — ch
 1. **Search the web / authoritative documentation** — prefer the official analysis guides and
    calibration notes for the data over blog posts. Resolve conventions (file formats, parameter
    definitions, reduction steps) from primary sources.
-2. **Ask the analyst lead** (`message` with `to: "lead"`) — for code/convention questions and
+2. **Ask the unit that briefed you** (`message` with `to: "lead"`) — for code/convention questions and
    "extend which `lib/` function?" The lead has read the full `lib/` and wrote your brief.
    It answers `delivered.` straight away: it hands your question to the lead and returns,
    rather than holding you while the lead thinks. **The lead's reply arrives later, inside this

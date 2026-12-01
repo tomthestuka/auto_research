@@ -32,7 +32,7 @@ def _event(seq, **over):
         "sequence": seq,
         "created_at": f"2026-07-31T10:{seq:02d}:00+00:00",
         "team": "analysts",
-        "event": "analyst_worker.analyze.tool_call",
+        "event": "analyst.brief.tool_call",
         "level": 7,
         "summary": f"event {seq}",
         "actor": "analyst_worker_0",
@@ -63,7 +63,7 @@ def test_history_rows_carry_seq_cost_elapsed_actor_and_summary(tmp_path):
 
     first = out.splitlines()[0]
     assert first.startswith("#1 · L7 · $1.00 · +0m · analysts · analyst_worker_0 · ")
-    assert "analyst_worker.analyze.tool_call — event 1" in first
+    assert "analyst.brief.tool_call — event 1" in first
     assert "5 of 5 matching events" in out
 
 

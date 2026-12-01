@@ -6,7 +6,6 @@ from auto_research.schemas.analysis import (
     AnswerReport,
     JobBrief,
     JobInput,
-    ProbeBrief,
     TaskBrief,
 )
 from auto_research.schemas.artifacts import InputFile, PaperAttribution, Receipt, StoreObject
@@ -30,7 +29,6 @@ from auto_research.schemas.merge import (
 from auto_research.schemas.report import ResearchReport
 from auto_research.schemas.requests import ResearchRequest
 from auto_research.schemas.review import (
-    FollowUpBrief,
     OverseerVerdict,
     ReviewerReport,
     ReviewerSection,
@@ -65,7 +63,6 @@ __all__ = [
     "GATE_JOBS",
     "GateJob",
     "FigureRef",
-    "FollowUpBrief",
     "FigureCitation",
     "FiguredReport",
     "DocumentRef",
@@ -82,7 +79,6 @@ __all__ = [
     "MergeFlowResult",
     "MessageModel",
     "PaperAttribution",
-    "ProbeBrief",
     "Receipt",
     "StoreObject",
     "ResearchReport",

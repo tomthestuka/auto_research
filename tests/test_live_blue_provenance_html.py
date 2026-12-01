@@ -67,7 +67,7 @@ def _results(events: list[dict], tool: str) -> list[str]:
 
 
 def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.env import toolkit_root
     from auto_research.config_paths import load_orchestration_config
     from auto_research.models import load_registry
@@ -91,8 +91,7 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
         registry.load()
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"toolkit registry did not load: {exc}")
-    worker = AnalystWorkerAgent(model=load_registry().resolve("analyst_worker").handles[0],
-                                worker_index=0, monitor=monitor)
+    worker = AnalystAgent(model=load_registry().resolve("analyst").handles[0], monitor=monitor)
     control = RunControl(ledger=monitor)
     out: dict[str, Any] = {"cell": cell, "run_id": run_id, "ledger": ledger}
 
@@ -108,7 +107,7 @@ def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
                 await wire_unit(worker, "analyst_worker_0", unit)
                 attach_channel((worker,), run_id=run_id, run_control=control, monitor=monitor)
                 try:
-                    out["report"] = await worker.analyze(AnalysisTask(question=question, instructions=instructions))
+                    out["report"] = await worker.run_brief(question, instructions=instructions, sender="analyst_lead")
                 except Exception as exc:  # noqa: BLE001 — recorded; the cell asserts on it
                     out["error"] = f"{type(exc).__name__}: {exc}"
             finally:

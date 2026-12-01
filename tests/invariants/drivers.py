@@ -1,75 +1,84 @@
-"""The freeze suite's driver: the only role-aware code in ``tests/invariants`` (Phase 3 step 0).
+"""The freeze suite's driver: the only role-aware code in ``tests/invariants`` (Phase 3 step 0; rewritten
+at step 6a row S, when the four roles became seats of one topology).
 
-A :class:`Run` builds the four graph seats the way ``graph.runtime.run_research`` builds them, on
-the minimal fixture toolkit (``tests/fixtures/toolkit.py``) configured through
-``AUTO_RESEARCH_CONFIG_DIR``, in a runtime dir of its own: the run's launch step (``RunLaunch``:
-contract and stores bound), the preflight's database step, the environment reconcile and stamp, the
-cost meter and drift alert, each role's class wired by ``graph.runtime.wire_seats`` (each seat
-through ``units.wiring.wire_unit``: the registry, the workers' jailed shell server, the worker's
-jailed REPL and the quick channel). :meth:`Run.turn` runs one turn of a role through its own entry
-point, with the arguments the graph and the debate pass:
+A :class:`Run` launches a topology the way ``graph.runtime.run_research`` launches one, on the minimal
+fixture toolkit (``tests/fixtures/toolkit.py``) configured through ``AUTO_RESEARCH_CONFIG_DIR``, in a
+runtime dir of its own: the run's launch step (``RunLaunch``: contract and stores bound), the
+preflight's database step, the environment reconcile and stamp, the cost meter and drift alert, and
+every seat built and wired by ``graph.runtime.wire_seats`` (its class by its definition, its seat file,
+``units.wiring.wire_unit``, the spawn registry). The topology is the default one (the reviewer, the root
+holding the human edge; the librarian and the coordinating analyst ``analyst_lead`` under it, the latter
+with its edits and brief) with ``workers=`` working analyst seats under the coordinator
+(``analyst_worker_<i>``, the human's spawns: user ruling 1). :meth:`Run.turn` runs one turn of a seat
+kind through the entry production runs it through:
 
-=========  =================================
+=========  ==========================================================================================
 role       entry point
-=========  =================================
-reviewer   ``ReviewerAgent.review``
-librarian  ``LibrarianIOAgent.research``
-worker     ``AnalystWorkerAgent.analyze``
-lead       ``AnalystLeadAgent.run_cycle``
-=========  =================================
+=========  ==========================================================================================
+reviewer   the router's root turn (``graph.router.Router.turn``: ``ReviewerAgent.route_turn``, ``route@<n>``)
+librarian  the reviewer's ``rebrief`` of ``librarian_io`` (``units.spawn.Spawner.rebrief``, ``brief/<n>``)
+lead       the reviewer's ``rebrief`` of ``analyst_lead``
+worker     the coordinator's ``rebrief`` of ``analyst_worker_<seat>`` (an executing analyst)
+=========  ==========================================================================================
 
-What is faked lies outside the code under test: the model's provider network (a
-:class:`ScriptedProvider` adapter beneath a real ``ModelHandle``, so the sanitiser, the retry and
-every loop run for real), the literature sources' search network, the web network
-(``WebSource.search`` / ``WebSource.fetch``, for every seat) and the PDF download
-(``sources.downloads.download_pdf``). The worker's tools run in production's jailed REPL on the
-fixture toolkit. The configuration sets the provider retry cooldowns to zero (timing only). Every
-run authenticates with stand-in provider keys in a key pool of its own (W4).
+A child's turn runs in its own life task, as production runs it; the driver awaits its delivery
+(``spawn.report``) with the child's parent held in its turn (``RunControl.set_live``), as a parent
+reaching its children inside its own turn is (user ruling 2), so the delivered report waits in the
+parent's inbox for its next turn instead of resuming its kept one.
+
+What is faked lies outside the code under test: the model's provider network (a configuration naming
+one stand-in member per seat, ``models.yaml``, whose provider adapter answers each member from its
+:class:`ScriptedProvider` by the member's name, so a real ``ModelHandle``, the sanitiser, the retry and
+every loop run for real), the literature sources' search network, the web network (``WebSource.search``
+/ ``WebSource.fetch``, for every seat), the PDF download (``sources.downloads.download_pdf``) and the
+store's records (``tests.fixtures.store_records``). The working analysts' tools run in production's
+jailed REPL on the fixture toolkit. The configuration sets the provider retry cooldowns to zero (timing
+only), and lifts ``max_briefs`` and the restart intensity, so a clause's turns are never refused by a
+cap no clause tests (a test that does sets its own). Every run authenticates with stand-in provider
+keys in a key pool of its own (W4).
 
 Two options add what ``run_research`` adds:
 
 - ``human=``: the person at the human channel (:class:`ScriptedHuman`), wired as ``run_research``
-  wires a ``human_handler``: the quick channel (``units.wiring.join_channel``), the workers, the lead's cycle and the reviewer's
-  attended flag. A seat's ``message(to="human")`` reaches it through the real ``SeatRouter``; the
-  reply comes back as a nudge, and its files are minted by ``mint_reply_attachments``.
-- ``pipeline=True``: the lead's coding pipeline. A ``models.yaml`` names stand-in members (the
-  launch's decorrelation and harness checks run on it); production's ``_ChainDriver`` builds each
-  link's ``AuthoringSession``, the real ``run_gate`` judges it (its tests run in the jail), the real
-  review hook builds the co-lead from the registry, and ``approve_edit`` commits and mints the
-  ``commit`` receipt. Faked: the author process (the Claude SDK client, ``coder=`` edits), the
-  co-lead's provider network and the lead's link-record fork (``colead=``, ``compactor=`` scripts).
+  wires a ``human_handler``: the quick channel (``units.wiring.join_channel``), the analysts and the
+  root's attended flag. A seat's ``message(to="human")`` reaches it through the real ``SeatRouter``;
+  the reply comes back as a nudge, and its files are minted by ``mint_reply_attachments``.
+- ``pipeline=True``: the coding pipeline the coordinator holds (or ``holder=``'s seat). A
+  ``models.yaml`` names stand-in members (the launch's decorrelation and harness checks run on it);
+  production's chain builds each link's ``AuthoringSession``, the real ``run_gate`` judges it (its tests
+  run in the jail), the real review hook builds the co-lead from the registry, and ``approve_edit``
+  commits and mints the ``commit`` receipt. Faked: the author process (the Claude SDK client,
+  ``coder=`` edits), the co-lead's provider network and the holder's link-record fork (``colead=``,
+  ``compactor=`` scripts).
 
 **Two legs** (Phase 3 step 3, row OR; rulings R5, R7): ``leg=`` (default :data:`LEG`, which
 ``conftest.leg`` sets per test) is the agent runtime the seats run on. :data:`OWN_LEG`
-(``auto_research``): our own loop, the door in-process. :data:`SESSION_LEG` (``scripted``): each
-member names the runtime ``scripted``, registered in ``units.runtime.RUNTIMES`` for the run's
-lifetime only (:func:`session_runtime`, ``tests.runtimes.ScriptedRuntime``), so production's
-``driver_for`` gives the seat a ``SessionDriver``: the runtime runs its own loop, asks the seat's
-model handle (the same scripted provider network) for each request and calls the real door
-(``guard.server.Door`` through ``SessionDoor``). The lead runs on our own loop on both legs
-(:func:`on_own_loop`: a unit granted the coding pipeline, until row K10), so the session leg skips
-a lead-only clause and every ``pipeline=True`` run (:data:`DUPLICATE_ON_SESSION`). On a session,
-``TurnResult.tool_results`` also holds the runtime's own tools' results (``runtime_tool_result``).
+(``auto_research``): our own loop, the door in-process. :data:`SESSION_LEG` (``scripted``): each seat's
+member names the runtime ``scripted`` (registered in ``units.runtime.RUNTIMES`` for the run's lifetime
+only, :func:`session_runtime`), so production's ``driver_for`` gives the seat a ``SessionDriver``. A unit
+granted the coding pipeline runs on our own loop on both legs (:func:`on_own_loop`: the coordinator), so
+the session leg skips a lead-only clause and every ``pipeline=True`` run (:data:`DUPLICATE_ON_SESSION`).
 
-:meth:`Run.resume` delivers a text to a seat whose turn filed, as the channel delivers it, and
-returns the resumed turn's observables; its ``report`` is read back from the record production
-keeps (:meth:`Run.report_file`), never remembered by the driver.
+:meth:`Run.resume` delivers a text to a seat whose turn filed, as the channel delivers it, and returns
+the resumed turn's observables; its ``report`` is read back from the record production keeps
+(:meth:`Run.report_file`), never remembered by the driver.
 
 Role-neutral access a clause test uses instead of naming a role's internals:
 
 - :attr:`TurnResult.outcome` (:class:`Outcome`): filed or not, what raised, the failure the unit
-  recorded on the ledger, and what the graph or the debate receives from the turn;
+  recorded on the ledger, and what its parent receives from the turn;
 - :meth:`Run.harness_calls` / :meth:`Run.harness_call` (:class:`HarnessCall`): a role's harness
   tools that mint navigation receipts, with minimal arguments, receipt letter and producer;
-- ``workers=2`` and :meth:`Run.peer_result`: a second worker seat's real toolkit result;
+- ``workers=2`` and :meth:`Run.peer_result`: a second working analyst's real toolkit result;
 - :data:`TRUSTED_BRANCH`, ``Run.trusted_tip``, :meth:`Run.branch_tips`: the toolkit's trusted branch;
   :meth:`Run.coder_tree`: the open coding link's own worktree (row K2), where its coder writes;
 - :func:`run_chain` (:class:`Chain`): one coding link end to end; ``conftest.approved_chain`` shares
   the approved one across tests; ``colead_members=`` (``Run``'s ``pipeline_colead=``) sets the
   co-lead group's vendors;
-- :meth:`Run.consume` (:class:`Handoff`): a turn's outcome handed to the unit the graph or the debate
-  hands it to (a failed pass reaches the reviewer as the graph's notice; a lead's rework reaches
-  a worker), or the run ending instead;
+- :meth:`Run.consume` (:class:`Handoff`): a turn's outcome handed to its parent (a child's report or
+  the runtime's record of its failure, in the parent's inbox), or to the human (the root's report), or
+  the run ending instead;
+- ``Run.turn(..., brief=)``: the brief a child's parent hands it (minted as its input receipt);
 - :meth:`Run.ledger_events`, :meth:`Run.inbox_of` (:class:`Text`; ``"human"``: queries and
   notices), :meth:`Run.colead_calls`, :meth:`Run.coder_briefs`, :attr:`Run.root`,
   :meth:`Run.workdir`: what the run recorded, what its actors were sent, and where they work;
@@ -79,13 +88,13 @@ Role-neutral access a clause test uses instead of naming a role's internals:
   ``commits``, ``tree_resets``);
 - production's words and event names, written once (:data:`NOT_RUN`, :data:`NOT_CITABLE`, ...,
   :data:`COMMIT_EVENT`), and :func:`is_evidence` (production's predicate, run-wide);
-- reach probes that write nothing: :meth:`Run.repl_writable` (the worker's REPL),
-  :func:`writability_probe` / :func:`probed_writable` (the worker's shell), and
+- reach probes that write nothing: :meth:`Run.repl_writable` (a working analyst's REPL),
+  :func:`writability_probe` / :func:`probed_writable` (its shell), and
   :func:`tree_snapshot` / :func:`tree_changes` (the repository and the analysis environment);
 - ``shapes=True``: the run's toolkit copy gains :data:`FAILING_PRODUCT_TOOL` and
   :data:`MISDECLARED_FIGURE_TOOL`, whose returns the runtime corrects;
-- the worker's data tool is handed one pinned store record (:data:`STORE_RECORD`, the ``src`` argument
-  of the run's ``band_pa_summary``), which the stand-in for the store's records
+- the working analyst's data tool is handed one pinned store record (:data:`STORE_RECORD`, the ``src``
+  argument of the run's ``band_pa_summary``), which the stand-in for the store's records
   (``tests.fixtures.store_records``) records as the call's read, as production records a store with no
   read record, so a value it returns is evidence whose chain reaches the store (the lineage job, value
   boxes row 6); a run with the coding pipeline keeps a tree with no store tool;
@@ -107,12 +116,15 @@ item left unused when the turn ends raises :class:`ScriptError`, which no contai
 under test catches, so a test's own mistake never reads as the unit's failure.
 
 Observables are the :class:`TurnResult` fields a clause test asserts on: ``report``, ``error``,
-``run_failure``, ``events``, ``receipts``, ``tool_results``, ``sent``. ``returned`` (the entry point's
-own return value) is the driver's: its type is the role class's, so only ``test_drivers.py``, which
-step 1 rewrites with this file, reads it.
+``run_failure``, ``events``, ``receipts``, ``tool_results``, ``sent``. ``returned`` (the entry's own
+return value, the filed report) is the driver's; only ``test_drivers.py`` reads it.
 
-Phase 3 step 1 rewrites this file when the four role classes become one unit; the public surface
-names roles, never classes, so the clause tests stay as they are.
+**What parity means after row S** (said precisely): every clause of CLAUDE.md §9.3 holds per seat kind
+through production's entry points as the table above names them. It no longer means: identical ledgers
+or event names, round counts, the workers' members by index, peers' reports, tool summaries and figures
+attached automatically, the rerun after a commit, ``rework`` and ``needs_human``, per-team pass budgets,
+the reviewer's ``arrived``, or a follow-up handed to the librarian as text only (every turn now answers a
+minted brief).
 """
 
 from __future__ import annotations
@@ -120,6 +132,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import itertools
 import json
 import os
 import re
@@ -137,8 +150,23 @@ from auto_research.agents.roles import ModelCallFailed, ReactBudgetExhausted  # 
 from auto_research.models.types import ModelResponse, RoleModelConfig, ToolCall
 from tests.fixtures import store_records
 
-#: The four graph roles the freeze drives.
+#: The four seat kinds the freeze drives.
 ROLES = ("reviewer", "librarian", "worker", "lead")
+#: Each seat kind's instance in the drivers' topology (a worker's: :func:`worker_name`), and the seat
+#: that briefs it.
+SEAT_NAMES = {"reviewer": "reviewer", "librarian": "librarian_io", "lead": "analyst_lead"}
+PARENT_OF = {"librarian": "reviewer", "lead": "reviewer", "worker": "analyst_lead"}
+
+
+def worker_name(seat: int) -> str:
+    """Working analyst seat ``seat``'s instance."""
+    return f"analyst_worker_{seat}"
+
+
+#: Each seat's stand-in member in the run's ``models.yaml``: ``(model role, member name)``; a worker
+#: seat ``i``'s member is ``worker_<i>`` of ``analyst``.
+SEAT_MEMBERS = {"reviewer": ("reviewer", "reviewer"), "librarian": ("librarian_io", "librarian"),
+                "lead": ("analyst", "lead")}
 
 # ── the legs: the agent runtime a seat's turns run on (Phase 3 step 3, row OR) ────────────────
 #: Our own loop (``units.runtime.LoopDriver``): the door in-process.
@@ -177,12 +205,11 @@ def session_runtime(unit: Any) -> Any:
 def on_own_loop(role: str) -> bool:
     """Whether ``role``'s seat runs on our own loop whatever the leg: a unit granted the coding
     pipeline runs on ``auto_research`` until row K10 (``units.runtime.driver_for``; launch refuses its
-    member naming another runtime, ``check_coder_harness_supported``). Today: the lead."""
-    from auto_research.units.definitions import load_definitions
-
-    definition = {"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker",
-                  "lead": "analyst_lead"}[_check(role)]
-    return bool(load_definitions()[definition].author_toolkit)
+    member naming another runtime, ``check_coder_harness_supported``). In a run without the pipeline no
+    seat holds the grant (:meth:`Run._topology`), and a run with it is skipped on the session leg
+    (:data:`DUPLICATE_ON_SESSION`), so no seat kind is on our own loop on both legs."""
+    _check(role)
+    return False
 
 #: The toolkit repository's trusted branch: the one a human merges into, which the runtime never
 #: names. Every run's fixture toolkit holds it at the authoring branch's base (master-blindness, §9.3.6).
@@ -275,7 +302,8 @@ _PRODUCT_CSV = (
 #: flipped a code-only compaction into a fork, two model calls no cell scripts; the floor here keeps
 #: them headroom. No cell needs a turn-boundary fork; one that does sets its own config.
 _DEFAULT_CONFIG = {"provider_retry_base_cooldown_s": 0, "provider_retry_max_cooldown_s": 0,
-                   "compaction_cold_min_tokens": 30_000}
+                   "compaction_cold_min_tokens": 30_000, "max_briefs": 100,
+                   "restart_intensity": {"failures": 100, "window": 100}}
 
 #: The tool the coding pipeline's scripted coder adds to ``demo_utils`` (:func:`coder_edit`), and the
 #: store record a request for it names as validation data (``{store, bucket, key, version_id}``).
@@ -460,6 +488,22 @@ class ActorScriptFailed(RuntimeError):
     """What a faked actor production calls from a background task (the human, the author process)
     raises when its script fails: an ordinary error, so production reports the failure at once (a
     channel fault, a stopped coder); the turn then raises the :class:`ScriptError` it recorded."""
+
+
+class _Network:
+    """The provider network every member of the run's ``models.yaml`` reaches (``models.registry.provider_for``):
+    each call answered by the :class:`ScriptedProvider` of the member it is made for, by the member's
+    name; a member no script serves is the test's error."""
+
+    def __init__(self, by_member: dict[str, Any]) -> None:
+        self.by_member = by_member
+
+    async def call(self, messages, config, **kwargs: Any) -> ModelResponse:
+        target = self.by_member.get(getattr(config, "name", None))
+        if target is None:
+            raise ScriptError(f"member {getattr(config, 'name', None)!r} ({getattr(config, 'provider', None)}) "
+                              "was called, and no script serves it in this run")
+        return await target.call(messages, config, **kwargs)
 
 
 class _Unscripted:
@@ -997,37 +1041,36 @@ def _set_env(stack: contextlib.ExitStack | contextlib.AsyncExitStack, name: str,
 
 
 class Run:
-    """One run with all four seats wired as production wires them; ``async with`` opens and closes it.
+    """One run of the drivers' topology, every seat wired as production wires it; ``async with`` opens
+    and closes it.
 
     ``config``: ``orchestration.yaml`` keys to set or replace (``None`` removes one), such as the
     caps ``react_loop_cap``, ``react_loop_absolute_cap`` and ``react_grace_rounds``.
     ``provider``: the vendor every seat's member names (its capability-table stand-in ``fake``).
     ``human``: the person at the human channel, a :class:`ScriptedHuman` or its list of replies;
-    wired as ``run_research`` wires a ``human_handler`` (the channel, the workers, the lead's cycle,
-    the reviewer's attended flag), so ``human`` is a channel address. ``None``: no human attends.
-    ``pipeline``: the coding pipeline as production runs it for the lead (the coder, the gate, the
+    wired as ``run_research`` wires a ``human_handler``, so ``human`` is a channel address. ``None``: no
+    human attends.
+    ``pipeline``: the coding pipeline as production runs it for its holder (the coder, the gate, the
     co-lead's review, the commit); a turn scripts its faked actors with ``Run.turn``'s ``coder``,
     ``colead`` and ``compactor``. The toolkit then holds no store tool, so the gate judges a change
-    with no store running (a brief's validation record is checked only when the tree has a store
-    tool; that path is ``tests/test_gate_store.py``'s).
+    with no store running.
 
     Every run authenticates with stand-in provider keys and a key pool of its own (W4): a scripted
     key-scoped error rotates or retires only those, and the process's keys and pools are as they were
     once the run closes.
 
-    ``workers``: how many analyst worker seats the run wires (production's ``len(workers)``). Seat 0
-    is the role ``worker``; a turn of another seat names it, ``Run.turn("worker", ..., seat=1)``,
-    and :meth:`peer_result` drives one to a real toolkit result of its own.
+    ``workers``: how many working analyst seats the topology holds under the coordinator. Seat 0 is the
+    role ``worker``; a turn of another seat names it, ``Run.turn("worker", ..., seat=1)``, and
+    :meth:`peer_result` drives one to a real toolkit result of its own.
 
-    ``holder``: the role whose seat holds the coding pipeline grant (default the lead's, as its
-    template grants it; another role's seat is given the grant by a launch edit, and the lead's is
-    then withdrawn, row K6). Its member is a ``deepseek`` stand-in, so the three vendor rules pass
-    (coder ``anthropic`` ≠ holder ≠ co-lead ``openai``, CLAUDE.md §9.7 Kind B).
+    ``holder``: the role whose seat holds the coding pipeline grant (default the coordinator's, as the
+    default topology grants it; another seat is given the grant by its topology edits, and the
+    coordinator's is then withdrawn, row K6). Its member is a ``deepseek`` stand-in, so the three vendor
+    rules pass (coder ``anthropic`` ≠ holder ≠ co-lead ``openai``, CLAUDE.md §9.7 Kind B).
 
     ``pipeline_colead``: the vendors of the co-lead group's members, in order (default: one
     ``openai`` member). The co-lead's script serves ``openai``; a call to any other member's vendor
-    is the test's error, so a group whose first member shares the coder's vendor (``("anthropic",
-    "openai")``) shows which member production chose (:meth:`colead_calls`).
+    is the test's error.
 
     ``shapes``: the run's own toolkit copy gains two tools whose returns the runtime corrects
     (:data:`FAILING_PRODUCT_TOOL`, :data:`MISDECLARED_FIGURE_TOOL`), committed before the launch.
@@ -1060,15 +1103,16 @@ class Run:
         self.models = {role: ScriptedProvider() for role in ROLES}
         #: The provider networks of worker seats 1..n-1 (seat 0's is ``models["worker"]``).
         self.peer_models = [ScriptedProvider() for _ in range(workers - 1)]
+        self.worker_count = workers
         self.human = human if human is None or isinstance(human, ScriptedHuman) else ScriptedHuman(human)
         self.pipeline = pipeline
         #: The role whose seat holds the coding pipeline grant (``pipeline``), on a ``deepseek`` member.
         self.holder = _check(holder)
         #: The pipeline's faked actors: the co-lead's provider network (the vendor ``openai`` in the
-        #: run's ``models.yaml``), the lead's link-record fork, and the author process.
+        #: run's ``models.yaml``), the holder's link-record fork, and the author process.
         self.aux = {"colead": ScriptedProvider(), "compactor": ScriptedProvider()} if pipeline else {}
         if pipeline:
-            # B5b: a closed link's record is the lead's own fork (its model, structured output);
+            # B5b: a closed link's record is the holder's own fork (its model, structured output);
             # the ``compactor=`` script answers it.
             self.models[self.holder].link_records = self.aux["compactor"]
         self.coder = _CoderScript() if pipeline else None
@@ -1083,33 +1127,36 @@ class Run:
         self.product: Path | None = None
         self.receipts: Any = None
         self.ledger: Path | None = None
-        #: The human's replies to the reviewer's reports and the files they sent, accumulated over the
-        #: run as the graph's state accumulates them (``human_nudges``, ``human_thread``).
-        self._nudges: list[str] = []
-        self._human_thread: list[str] = []
         self.trusted_branch = TRUSTED_BRANCH
         self.trusted_tip: str | None = None
         self._stack = contextlib.AsyncExitStack()
-        self._passes = {"librarian": 0, "lead": 0}  # the passes each capped team has spent
-        #: The analysis pass in progress: its debate round (0 first), and every worker's tool results
-        #: of the round the lead last judged (the debate's one snapshot per round, `_tool_results`).
-        self._debate_round = 0
-        self._round_snapshot: list[Any] | None = None
+        #: The router of the run's root (``graph.router.Router``) and where its route stands: each
+        #: reviewer turn is its next root turn, ``route@<n>``.
+        self.route_router: Any = None
+        self.route: Any = None
+        #: The call ids the driver's briefs are handed under.
+        self._calls = itertools.count()
         #: The human's command context (:meth:`command`), built at the first command.
         self._commands: Any = None
 
+    def _name(self, role: str, seat: int = 0) -> str:
+        """``role``'s seat's instance in this run."""
+        if _check(role) == "worker":
+            if not 0 <= seat < self.worker_count:
+                raise ValueError(f"no worker seat {seat} in this run (workers={self.worker_count})")
+            return worker_name(seat)
+        if seat:
+            raise ValueError(f"no {role} seat {seat} in this run (workers={self.worker_count})")
+        return SEAT_NAMES[role]
+
     def _seat(self, role: str, seat: int = 0) -> Any:
-        if seat == 0:
-            return self.seats[_check(role)]
-        if role != "worker" or not 0 < seat < len(self.workers):
-            raise ValueError(f"no {role} seat {seat} in this run (workers={len(self.workers)})")
-        return self.workers[seat]
+        return self.units[self._name(role, seat)]
 
     def _model(self, role: str, seat: int = 0) -> ScriptedProvider:
         return self.models[_check(role)] if seat == 0 else self.peer_models[seat - 1]
 
     def unit(self, role: str, seat: int = 0) -> str:
-        """The unit name of ``role``'s seat in this run (its ``agent_key``)."""
+        """The unit name of ``role``'s seat in this run (its instance, its ``agent_key``)."""
         return self._seat(role, seat).agent_key
 
     def source(self, role: str, seat: int = 0) -> str:
@@ -1125,10 +1172,8 @@ class Run:
         from auto_research.hitl.commands import dispatch_command
 
         if self._commands is None:
-            self._commands = command_context(
-                self.control, reviewer=self.seats["reviewer"], io_agent=self.seats["librarian"],
-                lead=self.seats["lead"], workers=self.workers, monitor=self.monitor, run_id=self.run_id,
-            )
+            self._commands = command_context(self.control, units=lambda: dict(self.spawner.units),
+                                             monitor=self.monitor, run_id=self.run_id)
         return await dispatch_command(text, self._commands)
 
     def report_file(self, role: str, seat: int = 0) -> Path | None:
@@ -1169,21 +1214,23 @@ class Run:
                               f"closed: {self.human.replies!r}")
 
     async def _open(self) -> None:
-        from auto_research.agents import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+        from auto_research.agents import roles
         from auto_research.config_paths import CONFIG_DIR_ENV
         from auto_research.env import RUNTIME_DIR_ENV
+        from auto_research.graph.router import RouteState, Router
         from auto_research.graph.runtime import (
-            RunLaunch, RunSeats, default_consensus, end_run, prepare_run_environments, wire_seats,
+            RunLaunch, RunSeats, end_run, launch_topology, prepare_run_environments, report_formats_for, wire_seats,
         )
-        from auto_research.models.types import ModelHandle
+        from auto_research.models import registry
         from auto_research.monitor import RunMonitor
         from auto_research.observability import install_cost_meter
         from auto_research.provenance import ReceiptStore
         from auto_research.provenance.store import install_drift_alert
         from auto_research.run_control import RunControl
         from auto_research.sandbox.workspace import ledger_dir, run_dir
+        from auto_research.schemas import ResearchRequest
         from auto_research.sources import WebSource, downloads
-        from auto_research.storage import Storage, check_database_health
+        from auto_research.storage import check_database_health
         from tests.fixtures import toolkit as fixture
 
         stack = self._stack
@@ -1223,12 +1270,21 @@ class Run:
         )
         _set_env(stack, CONFIG_DIR_ENV, str(config_dir))
         stack.callback(_clear_config_caches)
+        self._write_models(config_dir)
         _clear_config_caches()
+        # The provider network beneath every member's real handle, answering each from its script.
+        by_member = {member: self._model(role) for role, (_model_role, member) in SEAT_MEMBERS.items()}
+        by_member.update({f"worker_{i}": self._model("worker", i) for i in range(self.worker_count)})
         if self.pipeline:
-            self._wire_pipeline(stack, config_dir)
-        else:
-            self._apart_from_seats(config_dir)
+            by_member["openai_stand_in"] = self.aux["colead"]
+        network = _Network(by_member)
+        stack.enter_context(mock.patch.object(registry, "provider_for", lambda vendor: network))
+        if self.leg == SESSION_LEG:
+            self._session_members(stack)
+        if self.pipeline:
+            self._wire_pipeline(stack)
         # The networks outside the code under test.
+        stack.enter_context(mock.patch.object(roles, "_default_sources", _sources))
         stack.enter_context(mock.patch.object(downloads, "download_pdf", _download))
         stack.enter_context(mock.patch.object(WebSource, "search", _web_search))
         stack.enter_context(mock.patch.object(WebSource, "fetch", _web_fetch))
@@ -1255,32 +1311,15 @@ class Run:
         stack.callback(control.register_run_task, None)
         self.control = control
 
-        # The seats with the faked provider networks beneath real model handles; the rest of each
-        # seat is production's wiring (`wire_seats`).
-        def handle(cls: Any, role: str, seat: int = 0) -> Any:
-            vendor = HOLDER_VENDOR if self.pipeline and role == self.holder and seat == 0 else self.provider
-            config = RoleModelConfig(name="fake", provider=vendor, model="fake")
-            if self.leg == SESSION_LEG and not on_own_loop(role):
-                # The member names the session leg's runtime, as a models.yaml member names its
-                # ``harness:``; the seat's driver is then production's choice (``driver_for``).
-                config = config.model_copy(update={"harness": SESSION_LEG})
-            return ModelHandle(role=cls.role, provider=self._model(role, seat), config=config)
-
+        # Every seat production's way (`launch_topology`, `wire_seats`): its class by its definition,
+        # its model the member its seat names, its seat file, its wiring, the spawn registry.
         seats = RunSeats()
         setup = contextlib.AsyncExitStack()
         try:
             await wire_seats(
-                seats, run_id=self.run_id, orch=orch, keys=launch.keys, monitor=monitor,
-                run_control=control, sandbox_settings=settings,
+                seats, topology=launch_topology(self._topology()), run_id=self.run_id, orch=orch,
+                keys=launch.keys, monitor=monitor, run_control=control, sandbox_settings=settings,
                 closing=setup, human_handler=self.human,
-                reviewer=ReviewerAgent(model=handle(ReviewerAgent, "reviewer"), monitor=monitor),
-                io_agent=LibrarianIOAgent(sources=_sources(), storage=Storage(),
-                                          model=handle(LibrarianIOAgent, "librarian"), monitor=monitor),
-                lead=AnalystLeadAgent(model=handle(AnalystLeadAgent, "lead"), monitor=monitor),
-                workers=[AnalystWorkerAgent(model=handle(AnalystWorkerAgent, "worker", i), monitor=monitor,
-                                            worker_index=i, human_handler=self.human)
-                         for i in range(1 + len(self.peer_models))],
-                seat_edits=self._holder_edits(),
             )
         except BaseException:
             await setup.aclose()
@@ -1292,101 +1331,139 @@ class Run:
             end_run, control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
             human_handler=self.human, monitor=monitor, spawner=seats.spawner,
         )
-        self.workers = seats.workers
-        # The store's servers lie outside the code under test: each worker's view of the store's
+        self.units = dict(seats.units)
+        self.workers = [self.units[worker_name(i)] for i in range(self.worker_count)]
+        # The store's servers lie outside the code under test: each working analyst's view of the store's
         # records is the stand-in (the run binds no store), where production wires its own.
-        for worker in seats.workers:
+        for worker in self.workers:
             worker.store_records = store_records.StoreRecordsStandIn(held=(STORE_RECORD, VALIDATION_RECORD))
         self.sandboxes = seats.sandboxes
         self.registry = seats.registry
         self.router = seats.router
-        #: The run's spawn registry (``units.spawn.Spawner``): spawns and the jobs one unit asks another.
+        #: The run's spawn registry (``units.spawn.Spawner``): briefs, spawns and the jobs one unit asks another.
         self.spawner = seats.spawner
-        # A run opened without ``pipeline`` gives its debate no coding pipeline target, so the lead's
-        # cycles are offered no authoring (row K5 offers it on every cycle of a run that has one).
-        self.consensus = default_consensus(
-            orch, run_id=self.run_id, monitor=monitor, registry=seats.registry,
-            pipeline=seats.pipeline if self.pipeline else None, human_handler=self.human,
-            run_control=control,
-        )
-        self.seats = {"reviewer": seats.reviewer, "librarian": seats.io_agent, "worker": seats.workers[0],
-                      "lead": seats.lead}
+        self.seats = {"reviewer": self.units["reviewer"], "librarian": self.units["librarian_io"],
+                      "worker": self.workers[0], "lead": self.units["analyst_lead"]}
         self.receipts = ReceiptStore.for_run(run_dir(self.run_id))
+        self.route_router = Router(
+            root=seats.root, request=ResearchRequest(question=QUESTION), human=True, brief=None,
+            human_handler=self.human, monitor=monitor, receipts=self.receipts, run_id=self.run_id,
+            formats=report_formats_for(orch))
+        self.route = RouteState()
         # The worker's data: a reduced product inside the run's workspace, which its jail reaches.
         self.product = run_dir(self.run_id) / "inputs" / "product.csv"
         self.product.parent.mkdir(parents=True, exist_ok=True)
         self.product.write_text(_PRODUCT_CSV, encoding="utf-8")
 
-    def _apart_from_seats(self, config_dir: Path) -> None:
-        """A run without the coding pipeline still wires the lead's grant (its template authors into the
-        toolkit), which the launch checks by vendor (row K6: coder ≠ holder ≠ co-lead). The configured
-        coder and co-lead, never called here, move to a vendor no seat names (``provider``), so a run
-        whose seats share their vendor launches as the configured one would with other seats."""
-        import yaml
-
-        path = config_dir / "models.yaml"
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        stand_ins = {"coder": [{"name": "zai_stand_in", "provider": "zai", "model": "fake",
-                                "harness": "openai-codex", "base_url": "https://api.z.ai/api/v1"},
-                               {"name": "deepseek_stand_in", "provider": "deepseek", "model": "fake",
-                                "harness": "openai-codex", "base_url": "https://api.deepseek.com/"}],
-                     "analyst_colead": [{"name": "google_stand_in", "provider": "google", "model": "fake"},
-                                        {"name": "openai_stand_in", "provider": "openai", "model": "fake"}]}
-        changed = False
-        for role, options in stand_ins.items():
-            if any(m.get("provider") == self.provider for m in data["roles"][role]["members"]):
-                data["roles"][role]["members"] = [next(m for m in options if m["provider"] != self.provider)]
-                changed = True
-        if changed:
-            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-            _clear_config_caches()
-
-    def _holder_edits(self) -> dict[str, dict[str, Any]] | None:
-        """The launch's seat edits giving the grant to :attr:`holder`'s seat (row K6), the lead's
-        withdrawn; ``None`` when the lead holds it, as its template grants."""
-        if not self.pipeline or self.holder == "lead":
-            return None
+    def _topology(self) -> Any:
+        """The drivers' topology: the default one (``schemas.topology.default_topology``) with each seat
+        on its stand-in member (:data:`SEAT_MEMBERS`) and :attr:`worker_count` working analyst seats
+        under the coordinator; with ``holder`` another seat than the coordinator, the coding pipeline
+        grant moved to it by seat edits (row K6)."""
+        from auto_research.schemas.topology import SeatSpec, Topology, default_topology
         from auto_research.units.definitions import definition_of
 
-        lead = definition_of("analyst_lead").grant
-        instance = {"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker_0"}[self.holder]
-        held = definition_of({"reviewer": "reviewer", "librarian": "librarian_io",
-                              "worker": "analyst_worker"}[self.holder]).grant
-        return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
-                instance: {"grant": {**held.model_dump(mode="json"), "author_tools": list(lead.author_tools)}}}
+        base = default_topology()
+        seats = []
+        for spec in base.seats:
+            role = next(r for r, name in SEAT_NAMES.items() if name == spec.name)
+            model_role, member = SEAT_MEMBERS[role]
+            seats.append(spec.model_copy(update={"edits": {**spec.edits, "model": f"{model_role}/{member}"}}))
+        seats += [SeatSpec(name=worker_name(i), definition="analyst", parent="analyst_lead",
+                           edits={"model": f"analyst/worker_{i}"}) for i in range(self.worker_count)]
+        if not self.pipeline:
+            # A run opened without the coding pipeline: the coordinator holds no grant to author, so its
+            # turns declare no pipeline tool (as the old debate offered the lead none without a target).
+            seats = [s.model_copy(update={"edits": {**s.edits, "grant": {**s.edits["grant"], "author_tools": []}}})
+                     if s.name == "analyst_lead" else s for s in seats]
+        elif self.holder != "lead":
+            holder = self._name(self.holder)
+            lead = next(s for s in seats if s.name == "analyst_lead")
+            granted = dict(lead.edits["grant"])
+            held = next(s for s in seats if s.name == holder)
+            template = definition_of(held.definition).grant
+            seats = [s.model_copy(update={"edits": {**s.edits, "grant": {**granted, "author_tools": []}}})
+                     if s.name == "analyst_lead" else
+                     s.model_copy(update={"edits": {**s.edits, "grant": {**template.model_dump(mode="json"),
+                                                                            "author_tools": granted["author_tools"]}}})
+                     if s.name == holder else s for s in seats]
+        return Topology(name="freeze", seats=tuple(seats))
 
-    def _wire_pipeline(self, stack: contextlib.AsyncExitStack, config_dir: Path) -> None:
-        """The coding pipeline's members and faked actors: a ``models.yaml`` naming every required
-        role with stand-in members (the coder ``anthropic`` on the ``claude-agent-sdk`` runtime, the
-        co-lead ``openai``), checked by the launch's own preflight items; the registry's provider
-        network answering the co-lead from its script;
-        the author process answering from the coder script. The session, the gate, the review hook,
-        the commit and its receipt are production's."""
+    def _write_models(self, config_dir: Path) -> None:
+        """The run's ``models.yaml``: one stand-in member per seat (:data:`SEAT_MEMBERS`; worker seat
+        ``i``: ``analyst/worker_<i>``), every member's model id the capability table's stand-in ``fake``,
+        its vendor ``provider`` (the pipeline's holder and the coordinator: :data:`HOLDER_VENDOR`, so coder ≠
+        holder ≠ co-lead, CLAUDE.md §9.7 Kind B). With ``pipeline`` the coder is an ``anthropic`` member on the
+        ``claude-agent-sdk`` runtime and the co-lead group ``pipeline_colead``'s vendors; without it the
+        configured coder and co-lead, never called here, are stand-ins on vendors no seat names, so the
+        launch's vendor rules pass as the configured ones would with other seats."""
         import yaml
 
         from auto_research.models import registry
+
+        def member(name: str, vendor: str, **extra: Any) -> dict[str, Any]:
+            return {"name": name, "provider": vendor, "model": "fake", **extra}
+
+        def vendor(role: str, seat: int = 0) -> str:
+            held = self.pipeline and (role == "lead" or (role == self.holder and seat == 0))
+            return HOLDER_VENDOR if held else self.provider
+
+        roles: dict[str, Any] = {
+            "reviewer": [member("reviewer", vendor("reviewer"))],
+            "librarian_io": [member("librarian", vendor("librarian"))],
+            "analyst": [*(member(f"worker_{i}", vendor("worker", i)) for i in range(self.worker_count)),
+                        member("lead", vendor("lead"))],
+        }
+        if self.pipeline:
+            roles["coder"] = [member("anthropic_stand_in", "anthropic", harness="claude-agent-sdk")]
+            roles["analyst_colead"] = [member(f"{v}_stand_in", v) for v in self.pipeline_colead]
+        else:
+            coder = [member("zai_stand_in", "zai", harness="openai-codex", base_url="https://api.z.ai/api/v1"),
+                     member("deepseek_stand_in", "deepseek", harness="openai-codex", base_url="https://api.deepseek.com/")]
+            colead = [member("google_stand_in", "google"), member("openai_stand_in", "openai")]
+            roles["coder"] = [next(m for m in coder if m["provider"] != self.provider)]
+            roles["analyst_colead"] = [next(m for m in colead if m["provider"] != self.provider)]
+        for role in sorted(registry.REQUIRED_ROLES - set(roles)):
+            roles[role] = [member(role, self.provider)]
+        (config_dir / "models.yaml").write_text(
+            yaml.safe_dump({"roles": {role: {"members": members} for role, members in roles.items()}},
+                           sort_keys=False), encoding="utf-8")
+
+    def _session_members(self, stack: contextlib.ExitStack | contextlib.AsyncExitStack) -> None:
+        """On the session leg each seat's member names the runtime ``scripted``, as a ``models.yaml``
+        member names its ``harness:`` (no production member names it, so the run's configuration cannot
+        say it): every resolution of a seat's member (``ModelRegistry.resolve``) hands it so, but a holder
+        of the coding pipeline's (:func:`on_own_loop`); the seat's driver is then production's choice."""
+        from auto_research.models.registry import ModelRegistry
+        from auto_research.models.types import ModelGroupHandle, ModelHandle
+
+        original = ModelRegistry.resolve
+        own: set[str] = set()  # no seat holds the pipeline on the session leg (on_own_loop)
+        seat_roles = {model_role for model_role, _member in SEAT_MEMBERS.values()}
+
+        def resolve(registry: Any, name: str) -> Any:
+            group = original(registry, name)
+            if group.role not in seat_roles:
+                return group
+            return ModelGroupHandle(role=group.role, handles=tuple(
+                handle if handle.config.name in own else
+                ModelHandle(role=handle.role, provider=handle.provider,
+                            config=handle.config.model_copy(update={"harness": SESSION_LEG}))
+                for handle in group.handles))
+
+        stack.enter_context(mock.patch.object(ModelRegistry, "resolve", resolve))
+
+    def _wire_pipeline(self, stack: contextlib.ExitStack | contextlib.AsyncExitStack) -> None:
+        """The coding pipeline's faked actor and the launch's checks on its members: the author process
+        answering from the coder script; the decorrelation and harness checks run on the run's
+        ``models.yaml`` (:meth:`_write_models`). The session, the gate, the review hook, the commit and its
+        receipt are production's."""
         from auto_research.sandbox import merge_flow
         from auto_research.sandbox.coder.harness import check_coder_harness_supported
         from auto_research.sandbox.review import check_author_reviewer_decorrelation
 
-        def member(vendor: str, **extra: Any) -> dict[str, Any]:
-            return {"name": f"{vendor}_stand_in", "provider": vendor, "model": "fake", **extra}
-
-        roles = {role: {"members": [member("anthropic")]} for role in sorted(registry.REQUIRED_ROLES)}
-        roles["coder"] = {"members": [member("anthropic", harness="claude-agent-sdk")]}
-        roles["analyst_colead"] = {"members": [member(vendor) for vendor in self.pipeline_colead]}
-        # Every template granting the pipeline and the holder's role on a vendor of their own (CLAUDE.md
-        # §9.7 Kind B: coder ≠ holder ≠ co-lead), as the launch's preflight checks them.
-        for role in {"analyst_lead", {"reviewer": "reviewer", "librarian": "librarian_io",
-                                      "worker": "analyst_worker", "lead": "analyst_lead"}[self.holder]}:
-            roles[role] = {"members": [member(HOLDER_VENDOR)]}
-        (config_dir / "models.yaml").write_text(yaml.safe_dump({"roles": roles}, sort_keys=False),
-                                                encoding="utf-8")
         check_author_reviewer_decorrelation()
         check_coder_harness_supported()
-        vendors = {"openai": self.aux["colead"]}
-        stack.enter_context(mock.patch.object(
-            registry, "provider_for", lambda vendor: vendors.get(vendor) or _Unscripted(vendor)))
         stack.enter_context(mock.patch.object(
             merge_flow, "_default_sdk_client_factory",
             lambda options: _ScriptedCoderClient(options, self.coder)))
@@ -1397,37 +1474,24 @@ class Run:
                    question: str = QUESTION, coder: Sequence[Any] | None = None,
                    colead: Sequence[Any] | None = None, compactor: Sequence[Any] | None = None,
                    seat: int = 0, nudges: Sequence[str] = (), human_files: Sequence[str] = (),
-                   ) -> TurnResult:
+                   brief: str | None = None) -> TurnResult:
         """Run one turn of ``role`` with its model answering from ``script``.
 
-        ``handed``: earlier turns of this run whose work reaches this one the way the graph and the
-        debate route it: the reviewer's report (its ``follow_up``) to the librarian, a worker or the
-        lead; a worker's report to the lead (a worker whose turn raised reaches it as no report); a
-        librarian's or the lead's filed report to the reviewer; the reviewer's own earlier reports
-        to the reviewer (the graph's ``previous``; each one assigned to the human counts a published
-        version). A librarian or lead pass that raised :data:`ModelCallFailed` (account sound)
-        reaches the reviewer alone, as the graph's failure notice (``arrived="<team>_failed"``). A
-        lead turn that filed rework reaches a worker as the debate's next round, with the peer
-        worker turns handed beside it as its peers' reports. ``question``: the request. ``seat``:
-        which worker seat (``workers=``).
+        The reviewer's turn is the root's next route turn (``Router.turn``, ``route@<n>``) on the
+        request ``question``; ``nudges`` and ``human_files`` (a run a human attends) are the human's
+        reply it is handed, as the router hands it: the reply's text and the handles of the files it
+        sent (:meth:`human_files`). Every other role's turn is its parent's ``rebrief`` of its seat on
+        ``brief`` (default: ``question``), the parent held in its turn until the child's report or
+        failure is delivered to it (module docstring). ``seat``: which worker seat (``workers=``).
 
-        ``nudges`` and ``human_files`` (the reviewer, handed its report assigned to the human, in a run
-        a human attends): the human's reply, as the graph's human node hands it back
-        (``arrived="human"``): the reply's text, and the handles of the files it sent
-        (:meth:`human_files`). Both stay with every later reviewer turn of the run, as the graph's
-        state keeps them.
+        ``handed``: earlier turns of this run whose work reaches this one; it already did (a child's
+        report reached its parent's inbox when the child's turn ended), so nothing is handed again.
 
         With ``pipeline``: ``coder``, the author process's edits (:func:`coder_edit`), one per turn a
         session drives; ``colead``, the co-lead's model calls (:func:`review_script`); ``compactor``,
-        the lead's link-record fork (one call per link closed after a coding span). Each is exact. A
-        lead turn given ``coder`` whose handed turns filed no ``tool_request`` brief is first handed a
-        worker turn filing one (:data:`NEW_TOOL`), as production makes authoring available to the lead.
+        the holder's link-record fork (one call per link closed after a coding span). Each is exact.
         """
-        if _check(role) == "lead" and coder is not None and not any(
-                "tool_request" in t.briefs for t in handed):
-            worker = await self.turn("worker", self.file_script("worker", tool_request=NEW_TOOL))
-            handed = [*handed, worker]
-        call = self._entry(role, question, handed, seat=seat, nudges=nudges, human_files=human_files)
+        call = self._entry(role, question, handed, seat=seat, nudges=nudges, human_files=human_files, brief=brief)
         model = self._model(role, seat)
         model.load(script)
         self._load_aux(coder=coder, colead=colead, compactor=compactor)
@@ -1446,8 +1510,8 @@ class Run:
                 raise  # a stop ends the turn: the entry point did not contain the cancel
             if self.control.fatal is None:
                 raise
-            # A seat's resumed turn failed the run and cancelled the run task to end it (ruling D6):
-            # run_research ends with that failure, and so does this turn.
+            # A seat's turn failed the run and cancelled the run task to end it (ruling D6, a run
+            # incident): run_research ends with that failure, and so does this turn.
             take_stop(asyncio.current_task())
             error = self.control.fatal
         except Exception as exc:  # noqa: BLE001 - an observable of the turn
@@ -1455,35 +1519,39 @@ class Run:
         self._check_spent(role, model)
         events = self._ledger_events()[line_mark:]
         results = _tool_results(events, unit)
-        handed = _handed(role, returned)
-        # Filed: an accepted turn_end in this turn, and the entry point hands on the report its
-        # record holds (a record this turn wrote in the unit's own folder).
-        report = handed if handed is not None and _accepted_terminal(results) else None
+        # Filed: an accepted turn_end in this turn, and the entry hands on the report its record holds
+        # (a record this turn wrote in the unit's own folder).
+        report = returned if returned is not None and _accepted_terminal(results) else None
         if report is not None:
             self._report_files[(role, seat)] = (self._written_record(unit, before, report), type(report))
-        self._count_pass(role, report)
+        handed_on = returned if returned is not None else self._failure_handed(role, unit, error, events)
         return TurnResult(
             role=role, unit=unit, source=self.source(role, seat), report=report, error=error,
             run_failure=self.control.fatal, events=events, receipts=self.receipts,
             tool_results=results, sent=model.sent[sent_mark:], returned=returned,
-            outcome=_outcome(report is not None, error, events, unit, handed),
+            outcome=_outcome(report is not None, error, events, unit, handed_on),
             briefs=dict(getattr(self._seat(role, seat), "filed_briefs", None) or {}) if report is not None else {},
         )
 
-    def _count_pass(self, role: str, report: Any | None) -> None:
-        """A librarian turn is one pass of its team; a lead turn ends the analysis pass (the graph's
-        one ``analysis_node`` call, which holds the whole debate) unless it filed rework, which opens
-        the debate's next round in the same pass. A pass counts however it ended (A4b)."""
-        from auto_research.consensus.strategy import _tool_results as round_results
+    def _failure_handed(self, role: str, unit: str, error: BaseException | None, events: list) -> Any | None:
+        """What a child's turn that filed nothing handed its parent, read from what the spawn registry put
+        in the parent's inbox (``inbox.put`` of kind ``report`` from ``unit``, review S2 1): the runtime's
+        own record of the failure (``units.spawn.failure_record``) parsed back from the delivered text; any
+        other text delivered is returned as it is (so a clause on it fails); nothing when the run ended
+        instead (a run incident) or at the root (its failure ends the run)."""
+        from auto_research.run_control import INBOX_PUT
 
-        if role == "librarian":
-            self._passes[role] += 1
-        elif role == "lead" and report is not None and getattr(report, "rework", False):
-            self._debate_round += 1
-            self._round_snapshot = round_results(self.workers)
-        elif role == "lead":
-            self._passes[role] += 1
-            self._debate_round, self._round_snapshot = 0, None
+        if role == "reviewer" or error is None or self.control.fatal is not None:
+            return None
+        puts = [e["data"] for e in events if e.get("event") == INBOX_PUT
+                and e["data"].get("from") == unit and e["data"].get("kind") == "report"]
+        if not puts:
+            return None
+        text = str(puts[-1].get("text") or "")
+        marker, tail = "The runtime's record of it:\n", "\nWeigh its work as missing."
+        if marker not in text or not text.endswith(tail):
+            return text
+        return _FailureRecord(**json.loads(text.split(marker, 1)[1][: -len(tail)]))
 
     def _records(self, unit: str) -> dict[Path, tuple[int, int]]:
         """The unit's report records beside the ledger (production writes each role's report into
@@ -1614,144 +1682,58 @@ class Run:
             raise ScriptError(f"script item(s) left unused when the {role}'s turn ended: {left!r}")
 
     def _entry(self, role: str, question: str, handed: Sequence[TurnResult], *, seat: int = 0,
-               nudges: Sequence[str] = (), human_files: Sequence[str] = ()) -> Callable[[], Any]:
-        """The role's entry point, bound to the arguments the graph and the debate pass; a route
-        the graph has not is refused here, before the turn starts."""
-        from auto_research.graph.builder import _build_task
+               nudges: Sequence[str] = (), human_files: Sequence[str] = (),
+               brief: str | None = None) -> Callable[[], Any]:
+        """The seat kind's entry, bound as production calls it (:meth:`turn`); a human reply to another
+        seat than the root is refused here. ``handed`` turns are the run's earlier ones: what reaches this
+        seat of them already did (a child's report in its parent's inbox; the request's receipt, minted
+        by the root's turn), so they are not handed again."""
         from auto_research.schemas import ResearchRequest
 
-        unit, orch = self._seat(role, seat), self.orch
-        request = ResearchRequest(question=question)
-        allowed = {"reviewer": {"reviewer", "librarian", "lead"}, "librarian": {"reviewer"},
-                   "worker": {"reviewer", "lead", "worker"}, "lead": {"reviewer", "worker"}}[role]
-        stray = [t.role for t in handed if t.role not in allowed]
-        if stray:
-            raise ValueError(f"the graph routes no {stray} turn to the {role}")
+        name = self._name(role, seat)
         if (nudges or human_files) and role != "reviewer":
-            raise ValueError(f"the graph hands the human's reply to the reviewer, not the {role}")
-        from auto_research.graph.builder import review_update
-
-        # Each handed reviewer turn as the graph's review node folds it into the state: its verdict and
-        # its follow_up brief beside it (production's one routing rule, ``review_update``).
-        reviews = [review_update(t.report, t.briefs) for t in handed if t.role == "reviewer" and t.report is not None]
-        verdicts = [v for r in reviews for v in r["verdicts"]]
-        # The graph's state as the graph would hold it for this turn: what was handed, the passes
-        # each capped team has spent, the reports already published to the human, and the human's
-        # replies; each node's arguments are then production's (`graph.builder`, the debate's).
-        state: dict[str, Any] = {
-            "request": request, "verdicts": verdicts, "report": None,
-            "lit_iterations": self._passes["librarian"], "analysis_iterations": self._passes["lead"],
-            "human_rounds": sum(v.assign_to == "human" for v in verdicts),
-            "follow_ups": [f for r in reviews for f in r["follow_ups"]],
-        }
-
+            raise ValueError(f"the router hands the human's reply to the root, not the {role}")
         if role == "reviewer":
-            from auto_research.graph.builder import _failed_pass, _literature_cited, review_arguments
-            from auto_research.graph.runtime import report_formats_for
-
-            arrived, literature, literature_receipts, report = "request", [], {}, None
-            failed_pass: TurnResult | None = None
-            for earlier in handed:
-                if earlier.report is None and earlier.role != "reviewer":
-                    # A pass that filed nothing reaches the reviewer only when its unit's model call
-                    # failed and the account is sound (A4b); every other end of it ends the run.
-                    if not isinstance(earlier.error, ModelCallFailed) or earlier.error.account_wide:
-                        raise ValueError(f"the graph routes this unfiled {earlier.role} pass to no one: it "
-                                         f"ends the run ({earlier.error!r})")
-                    failed_pass = earlier
-                    continue
-                if earlier.report is None:
-                    raise ValueError(f"the {earlier.role}'s turn filed no report to hand on")
-                if earlier.role == "reviewer":
-                    continue  # its own earlier report: `previous`
-                if earlier.role == "librarian":
-                    arrived = "librarian"
-                    literature.append(earlier.report)
-                    literature_receipts.update(_literature_cited(earlier.report, self.seats["librarian"]))
-                else:
-                    arrived, report = "analysts", earlier.report
-            if failed_pass is not None:
-                if arrived != "request":
-                    raise ValueError("a failed pass reaches the reviewer alone, as the graph's state carries it")
-                arrived = f"{'librarian' if failed_pass.role == 'librarian' else 'analysts'}_failed"
+            if brief is not None:
+                raise ValueError("the root's turn answers the request; it takes no brief")
+            if (nudges or human_files) and self.human is None:
+                raise ValueError("the human replies only in a run a human attends (open_run(human=...))")
+            state = self.route
+            if state.started:  # the root's next turn
+                state.n, state.started, state.reply = state.n + 1, False, None
             if nudges or human_files:
-                # The graph's human node runs after a report assigned to the human, with a human
-                # attending; its reply alone brings the reviewer back.
-                if self.human is None or not verdicts or verdicts[-1].assign_to != "human":
-                    raise ValueError("the human replies only to a report assigned to the human, in a run a "
-                                     "human attends (open_run(human=...), handed the reviewer's report)")
-                if arrived != "request":
-                    raise ValueError("the human's reply reaches the reviewer alone, as the graph's human node hands it")
-                arrived = "human"
-                self._nudges.extend(nudges)
-                self._human_thread.extend(human_files)
-            state.update(arrived=arrived, literature=literature, literature_receipts=literature_receipts,
-                         report=report, human_nudges=list(self._nudges), human_thread=list(self._human_thread))
+                state.reply = "\n\n".join(nudges)
+                state.files = [*state.files, *human_files]
+            self.route_router.request = ResearchRequest(question=question)
+            return lambda: self.route_router.turn(state)
+        return lambda: self._child_turn(PARENT_OF[role], name, brief if brief is not None else question)
 
-            async def review() -> Any:
-                if failed_pass is not None:
-                    # The graph's own account of the failed pass (`_failed_pass`, the node's return
-                    # merged into the state): its ledger event and the notice the reviewer reads.
-                    team = "librarian" if failed_pass.role == "librarian" else "analysts"
-                    counter = "lit_iterations" if team == "librarian" else "analysis_iterations"
-                    state.update(await _failed_pass(
-                        self.monitor, failed_pass.error, team=team, counter=counter,
-                        passes=self._passes[failed_pass.role] - 1, recipient=unit.agent_key or "reviewer"))
-                arguments, _ = review_arguments(
-                    state, run_id=self.run_id, max_iterations=int(orch.get("max_iterations", 3)),
-                    formats=report_formats_for(orch), ledger=self.ledger, human_attended=self.human is not None,
-                )
-                return await unit.review(request, **arguments)
+    async def _child_turn(self, parent: str, name: str, brief: str) -> Any:
+        """One brief's turn of the child ``name``: its parent's ``rebrief`` (production's
+        ``Spawner.rebrief``, the tool's own entry), the parent held in its turn until the child's report
+        or failure is delivered (``spawn.report``, or the child stopped by a run incident); returns its
+        filed report, else raises what ended its turn."""
+        child = self.spawner.children[name]
+        self.control.set_live(parent, True)
+        try:
+            out = await self.spawner.rebrief(parent, name, brief, call=f"driver-{next(self._calls)}")
+            if out.is_error:
+                raise ScriptError(f"{parent}'s brief to {name} was refused: {out.text}")
+            key = child.key
+            while not (child.status == "stopped" or child.task.done() or any(
+                    e["event"] == "spawn.report" and e["data"].get("instance") == name and e["data"].get("key") == key
+                    for e in self._ledger_events())):
+                await asyncio.sleep(0.01)
+            for _ in range(3):
+                await asyncio.sleep(0)  # the delivery's last steps (its wake) run
+        finally:
+            self.control.set_live(parent, False)
+        if child.status == "filed" and child.last_report is not None:
+            return child.last_report
+        if child.last_failure is not None:
+            raise child.last_failure
+        raise ScriptError(f"{name}'s brief {child.key} ended without a report or a failure (status {child.status})")
 
-            return review
-        if role == "librarian":
-            from auto_research.graph.builder import literature_arguments
-
-            return lambda: unit.research(request, **literature_arguments(state))
-        task = _build_task(state)
-        consensus = self.consensus
-        if role == "worker":
-            leads = [t for t in handed if t.role == "lead"]
-            peers = [t for t in handed if t.role == "worker"]
-            if not leads:
-                if peers:
-                    raise ValueError("a worker is handed its peers' reports only in a rework round: hand "
-                                     "the lead's turn that asked for it")
-                return lambda: unit.analyze(task)
-            # A rework round, as the debate runs it: the lead's probe added to the task, then this
-            # worker's revision turn (`revision_task`): the peers' tool results of the round the lead
-            # judged, and the peers' reports of the round.
-            from auto_research.consensus.strategy import _augment_with_probe
-
-            if len(leads) > 1 or leads[0].report is None or not getattr(leads[0].report, "rework", False):
-                raise ValueError("the debate sends the workers back only on one lead turn that filed rework")
-            keys = [w.agent_key for w in self.workers]
-            reports: list[Any] = [None] * len(self.workers)
-            requests: list[Any] = [None] * len(self.workers)
-            for peer in peers:
-                reports[keys.index(peer.unit)] = peer.returned
-                asked = peer.briefs.get("tool_request")  # the round's request, as the debate reads it
-                requests[keys.index(peer.unit)] = asked.value if asked is not None else None
-            probe = leads[0].briefs.get("what_to_probe")
-            task, peer_reports, peer_requests = consensus.revision_task(
-                self.workers, _augment_with_probe(task, leads[0].report, probe and probe.value.what_to_probe),
-                seat, reports, self._round_snapshot, requests)
-            if any(r is not None for r in peer_requests):
-                return lambda: unit.analyze(task, peer_reports=peer_reports, peer_requests=peer_requests)
-            return lambda: unit.analyze(task, peer_reports=peer_reports)
-        # The lead, as the debate calls it in the pass's current round (`lead_cycle`): the reports of
-        # the handed workers that filed, after the debate's notice naming each that filed nothing.
-        from auto_research.agents.roles import UnitTurnFailed
-
-        ran = [t for t in handed if t.role == "worker"]
-        seats = {w.agent_key: w for w in self.workers}
-        ran_workers, ran_reports = [seats[t.unit] for t in ran], [t.returned for t in ran]
-        # What ended each handed worker that filed nothing, as the debate keeps it for the notice.
-        failures = {t.unit: t.error for t in ran if isinstance(t.error, UnitTurnFailed)}
-
-        # The author credits are the target toolkit's pool on the run, drawn as links open (row K5).
-        return lambda: consensus.lead_cycle(unit, ran_workers, ran_reports, task,
-                                            debate_round=self._debate_round, failures=failures)
 
     # ── helpers a clause test reads ──
 
@@ -1774,7 +1756,7 @@ class Run:
                     tool_request: str | None = None) -> list[Any]:
         """The script of a minimal valid filing for ``role``: what its report needs first (the
         librarian's finding needs a document it opened), the report, its briefs, then ``turn_end``.
-        The reviewer's report assigns the analysts, their task its ``follow_up`` brief (:data:`FOLLOW_UP`).
+        The reviewer's report is its report to the human.
 
         ``claim`` may be a callable of what the write call was sent, for a claim citing a handle the
         turn's own tool results named (``handles_shown``). ``tool_request``: a tool the turn asks
@@ -1788,12 +1770,10 @@ class Run:
             text = claim(sent) if callable(claim) else claim
             support = handles_shown(sent, source, "p")[-1:] if role == "librarian" else ()
             return write, {"content": report_content(role, claim=text, support=support,
-                                                     tool_request=tool_request, assign_to="analysts")}
+                                                     tool_request=tool_request)}
 
         asked = [(write, {"report": "tool_request", "content": brief_content("tool_request", tool_request)})] \
             if tool_request else []
-        if role == "reviewer":  # its report assigns the analysts: their task is its follow_up brief
-            asked = [(write, {"report": "follow_up", "content": brief_content("follow_up", FOLLOW_UP)})]
         return [*opened, report, *asked, (end, {"summary": "filed"})]
 
     def harness_calls(self, role: str) -> list[HarnessCall]:
@@ -1821,7 +1801,7 @@ class Run:
         """One real turn of worker seat ``seat`` (``workers=2`` or more): it runs a toolkit tool on
         the run's product and files a report citing that result. Its ``handles("r")`` are a peer's
         real toolkit results, minted by the runtime, for a clause on what another unit produced."""
-        if not 0 < seat < len(self.workers):
+        if not 0 < seat < self.worker_count:
             raise ScriptError(f"peer_result needs worker seat {seat}: open the run with workers={seat + 1}")
         source = self.source("worker", seat)
         claim = lambda sent: f"The band ratio is {{{{{handles_shown(sent, source, 'r')[0]}#/ratio}}}}."  # noqa: E731
@@ -1903,19 +1883,14 @@ class Run:
         return out["stdout"] == "True"
 
     async def consume(self, turn: TurnResult, script: Sequence[Any] | None = None) -> Handoff:
-        """Hand ``turn``'s outcome to the unit the graph or the debate hands it to, and run that
-        unit's turn on ``script`` (default: its minimal filing, :meth:`file_script`).
+        """Hand ``turn``'s outcome to whom production hands it, and run that unit's turn on ``script``
+        (default: its minimal filing, :meth:`file_script`).
 
-        A worker's turn goes to the lead (a worker whose model call failed reaches it as no report;
-        any other raise ends the run). A librarian's or the lead's filed report goes to the
-        reviewer, and a lead's filed rework to the worker; a pass whose model call failed reaches the
-        reviewer as the graph's failure notice (A4b), recorded (``<team>.failed``) in the reviewer's
-        turn, where the driver runs the graph's step; any other unfiled end of it ends the run. A
-        reviewer's filed report goes to the team it assigns (the human is no unit); an unfiled one
-        ends the run. ``Handoff.turn`` is ``None`` when the run ends instead. A lead turn that
-        briefed a chain or committed a tool is refused (``ValueError``): the debate's rerun after
-        authoring is not driven. The rework goes to seat 0; another seat's turn is
-        ``turn("worker", ..., handed=[lead, *peers], seat=n)``."""
+        A child's filed report, or the runtime's record of its failure, reached its parent's inbox when
+        its turn ended (``units.spawn``): the consumer is its parent (a working analyst's: the lead; the
+        librarian's and the lead's: the reviewer), whose next turn reads it. A run incident (an
+        account-wide failure, a runtime that cannot continue a turn) ends the run instead. The root's
+        filed report goes to the human (no unit: ``turn`` is ``None``); an unfiled one ends the run."""
         consumer = self._consumer(turn)
         if consumer in (None, "human"):
             return Handoff(consumer=consumer, turn=None, ended=turn.error if consumer is None else None)
@@ -1924,21 +1899,11 @@ class Run:
         return Handoff(consumer=consumer, turn=result, ended=None)
 
     def _consumer(self, turn: TurnResult) -> str | None:
-        error, report = turn.error, turn.report
-        contained = isinstance(error, ModelCallFailed) and not error.account_wide
-        if turn.role == "worker":
-            return "lead" if error is None or isinstance(error, ModelCallFailed) else None
         if turn.role == "reviewer":
-            return {"librarian": "librarian", "analysts": "worker", "human": "human"}[report.assign_to] if report else None
-        if turn.role == "lead" and turn.returned is not None and (
-                turn.returned.authored_chain or turn.returned.committed >= 1):
-            # The debate then reloads the toolkit and reruns every worker on it before the lead
-            # judges again (`_resume_after_authoring`); the driver does not drive that path.
-            raise ValueError("a lead turn that briefed a chain or committed a tool goes to the workers' "
-                             "rerun after authoring, which consume does not drive")
-        if report is not None:
-            return "worker" if getattr(report, "rework", False) else "reviewer"
-        return "reviewer" if contained else None
+            return "human" if turn.report is not None else None
+        if turn.run_failure is not None:
+            return None  # a run incident: nothing reaches the parent as the child's outcome
+        return {"worker": "lead", "librarian": "reviewer", "lead": "reviewer"}[turn.role]
 
     # ── the ledger ──
 
@@ -1990,38 +1955,26 @@ def report_tools(role: str) -> tuple[str, str, str]:
 
 
 def report_content(role: str, *, claim: str = CLAIM, support: Sequence[str] = (),
-                   tool_request: str | None = None, assign_to: str = "human",
-                   what_to_probe: str | None = None) -> str:
+                   tool_request: str | None = None, assign_to: str = "human") -> str:
     """The ``write_report`` text of a complete report for ``role`` whose one claim is ``claim``.
 
-    The reviewer reports to the human (``assign_to="human"``, the default: a report one write files),
-    its rationale, title, abstract, one section and one key finding all ``claim``; ``assign_to``
-    another team: ``claim`` is its rationale, and the team's task is the turn's ``follow_up`` brief
-    (:func:`brief_content`, written after it; :meth:`Run.file_script` writes both). The others
+    The reviewer's is its report to the human: its rationale, title, abstract, one section and one key
+    finding all ``claim`` (``assign_to``: ``human``, the only receiver since step 6a row S). The others
     declare success with ``claim`` as summary and one finding; the librarian's finding names
     ``support``. ``tool_request`` (a seat that may request a tool): the report states a failed
-    outcome; the tool is asked for in the turn's ``tool_request`` brief. ``what_to_probe`` (the lead):
-    the report sends the workers back for another round, with ``claim`` as its rationale; the probe
-    is its ``what_to_probe`` brief. A brief is a report of its own (CLAUDE.md §9.8), never a block of
-    this one."""
-    if what_to_probe is not None:
-        if role != "lead":
-            raise ValueError("only the lead's report asks for another round")
-        return f"# summary\n{claim}\n# rework\ntrue\n# rationale\n{claim}\n"
+    outcome; the tool is asked for in the turn's ``tool_request`` brief. A brief is a report of its own
+    (CLAUDE.md §9.8), never a block of this one."""
     if _check(role) == "reviewer":
-        if assign_to == "human":
-            return (f"# assign_to\nhuman\n# accepted\ntrue\n# rationale\n{claim}\n# title\nBand ratios\n"
-                    f"# abstract\n{claim}\n# sections\n## Results\n{claim}\n# key_findings\n- {claim}\n")
-        return f"# assign_to\n{assign_to}\n# rationale\n{claim}\n"
+        if assign_to != "human":
+            raise ValueError("since step 6a row S the reviewer's report goes to its parent, the human at the "
+                             "root; a child is reached by rebrief, never by an assignee")
+        return (f"# accepted\ntrue\n# rationale\n{claim}\n# title\nBand ratios\n"
+                f"# abstract\n{claim}\n# sections\n## Results\n{claim}\n# key_findings\n- {claim}\n")
     status = "failed" if tool_request else "succeeded"
     text = f"# summary\n{claim}\n# status\n{status}\n# findings\n- {claim}\n"
     if role == "librarian":
         text += "  support: " + ", ".join(support) + "\n"
     return text
-
-
-#: The reviewer's follow_up brief :func:`file_script` writes when it assigns a team.
-FOLLOW_UP = "Tabulate the band ratios."
 
 
 #: The signature and the returned keys every tool brief states (user ruling 1, 2026-11-23: both are
@@ -2032,8 +1985,7 @@ BRIEF_RETURNS = ({"key": "totals", "description": "the summed counts per band"},
 
 def brief_content(brief: str, text: str) -> str:
     """The ``write_report`` text of a complete brief (``report`` set to ``brief``, CLAUDE.md §9.8):
-    ``tool_request`` asks for the tool named ``text``, naming :data:`VALIDATION_RECORD`;
-    ``what_to_probe`` and ``follow_up`` are ``text``."""
+    ``tool_request`` asks for the tool named ``text``, naming :data:`VALIDATION_RECORD`."""
     if brief == "tool_request":
         return (
             f"# proposed_tool_name\n{text}\n# science_context\nTotal counts per band are the denominator "
@@ -2042,8 +1994,6 @@ def brief_content(brief: str, text: str) -> str:
             f"{json.dumps(BRIEF_ARGUMENTS[1])}\n# returns\n{json.dumps(BRIEF_RETURNS[0])}\n"
             f"# validation_data\n{json.dumps(VALIDATION_RECORD)}\n"
         )
-    if brief in ("what_to_probe", "follow_up"):
-        return f"# {brief}\n{text}\n"
     raise ValueError(f"no brief {brief!r}")
 
 
@@ -2286,12 +2236,15 @@ def handles_shown(sent: Sent, source: str, letter: str) -> list[str]:
     return handles_in(sent.results_text(), source, letter)
 
 
-def _handed(role: str, returned: Any) -> Any | None:
-    """What the graph or the debate routes on from a turn: the entry point's report (the lead's
-    outcome carries it); the worker's is its report whether or not it filed one."""
-    if returned is None:
-        return None
-    return returned.report if role == "lead" else returned
+class _FailureRecord:
+    """The runtime's record of a child's turn that filed nothing, as its parent is handed it
+    (``units.spawn.failure_record``): status ``failed`` and a summary of what ended it."""
+
+    def __init__(self, status: str, summary: str) -> None:
+        self.status, self.summary, self.findings = status, summary, []
+
+    def model_dump_json(self) -> str:
+        return json.dumps({"status": self.status, "summary": self.summary})
 
 
 def is_evidence(receipt: Any, unit: str | None = None) -> bool:

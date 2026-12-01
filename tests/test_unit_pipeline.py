@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 
-from auto_research.agents.react import LeadCycleOutcome, ReadOnlyToolProvider
+from auto_research.agents.react import ReadOnlyToolProvider
+from auto_research.units.pipeline import TurnChainOutcome
 from auto_research.guard.jobs import UnitTurn
 from auto_research.guard.turn import CALL
 from auto_research.units.pipeline import OPEN_GROUP, Pipeline
@@ -90,13 +91,13 @@ def test_a_seat_without_the_grant_reads_no_pipeline_guidance(tmp_path):
     from auto_research.units.wiring import run_on_seat
 
     lead = no_call_lead()
-    assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
+    assert lead.prompt == load_prompt("analyst", pipeline=True)
     run_on_seat(lead, Seat("analyst_lead", Path("kept.yaml"), lead.definition, "0"))
-    assert lead.prompt == load_prompt("analyst_lead", pipeline=True)
+    assert lead.prompt == load_prompt("analyst", pipeline=True)
     child = lead.definition.model_copy(update={"grant": lead.definition.grant.model_copy(
         update={"author_tools": ()})})
     run_on_seat(lead, Seat("analyst_lead/c1", Path("child.yaml"), child, "0"))
-    assert lead.prompt == load_prompt("analyst_lead")
+    assert lead.prompt == load_prompt("analyst")
 
 
 def test_a_group_is_named_by_its_holder_and_the_call_that_opened_it(monkeypatch):
@@ -124,10 +125,10 @@ def test_turn_end_is_refused_while_any_group_is_open_whatever_the_report_class(m
     class, ``worker_report``, holds no such rule) is refused while its group is open, and passes the
     rule once the group closed."""
     from auto_research.agents.react import ReportWorkspace
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.schemas import AnalystReport
 
-    worker = AnalystWorkerAgent(model=NoCallModel())
+    worker = AnalystAgent(model=NoCallModel())
     worker.definition = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(
         update={"author_tools": ("research_toolkit",)})})
     worker.agent_key = "analyst_worker_0"
@@ -150,14 +151,12 @@ def test_a_source_without_a_pipeline_declares_no_coder_and_no_pipeline_tool():
     plain = ReadOnlyToolProvider(roots=[])
     assert not _coder_link(plain).declared()
     assert not CODING_PIPELINE_NAMES & {d["name"] for d in plain.tool_definitions()}
-    disabled, _ = holder_source(authoring=False)
-    assert not _coder_link(disabled).declared()
-    assert not CODING_PIPELINE_NAMES & {d["name"] for d in disabled.tool_definitions()}
+    # A holder's turn declares the pipeline's tools whatever its chain's state (declarations never shrink).
     enabled, chain = holder_source()
     declared = [d["name"] for d in enabled.tool_definitions()]
     assert [n for n in declared if n in CODING_PIPELINE_NAMES] == [
         "wait_for_reply", "submit_for_review", "respond_to_review", "author_chain"]
-    assert chain.outcome == LeadCycleOutcome(filed=None, author_budget=3)
+    assert chain.outcome == TurnChainOutcome(author_budget=3)
 
 
 def test_a_pipeline_tool_called_after_its_turn_ended_is_answered_not_run():

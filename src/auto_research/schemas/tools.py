@@ -22,7 +22,7 @@ class ToolCallRequest(MessageModel):
     native tool call, not this envelope), so both carry defaults.
     """
 
-    requested_by: str = "analyst_worker"
+    requested_by: str = "analyst"
     kind: NonEmptyStr = Field(
         description=(
             "Exact tool kind string — e.g. 'mcp.builtin.bash_exec' or "

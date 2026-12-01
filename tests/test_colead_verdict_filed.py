@@ -244,8 +244,9 @@ def test_a_reconsidered_approval_is_filed_through_turn_end_and_commits(tmp_path,
     """The persuasion round (``respond_to_review``): the co-lead's rebuttal review is a turn of its
     own, carrying its prior rejection and the lead's argument, and its approval is the verdict it
     filed through ``turn_end``; the lead's link then commits."""
-    from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle
-    from tests.test_colead_failure import ONE
+    from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link
+
+    ONE = ("author_chain", {"links": [_link(0)], "rationale": "r"})
 
     payloads: list[dict] = []
     verdicts = [{"approved": False, "issues": [ISSUE], "rationale": ISSUE},

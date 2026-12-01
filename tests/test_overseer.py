@@ -92,9 +92,9 @@ def test_the_team_view_shows_each_unit_its_grant_state_and_the_open_jobs():
         "Open jobs:",
         "- job reviewer/c2: reviewer asked alpha",
     ]
-    task = review_task(caller="reviewer", definition="analyst_worker", brief="Fit ⟦row⟧ 2.",
+    task = review_task(caller="reviewer", definition="analyst", brief="Fit ⟦row⟧ 2.",
                        grant=Grant(), view=view)
-    assert task.startswith("Spawn by: reviewer\nDefinition to start: analyst_worker\n"
+    assert task.startswith("Spawn by: reviewer\nDefinition to start: analyst\n"
                            "Grant the new unit would hold: none (it spawns and authors nothing)\nBrief:\n"
                            "    Fit [row] 2.\n\nThe team as it stands:\nDefinitions a unit of this run may spawn:")
 
@@ -253,18 +253,16 @@ def test_the_overseers_seat_takes_edits_to_its_model_and_caps_only():
     """Main's ruling C4: refused at the launch's seat check, before any file."""
     from auto_research.graph.runtime import check_seat_topology
     from auto_research.units.seats import SeatError
-    from tests.test_seats import _units
+    from tests.test_seats import _seat_topology, _units
 
     def topology(edits):
-        units = _units(1)
-        asyncio.run(check_seat_topology(
-            "c4", edits, resume=False, monitor=None, reviewer=units["reviewer"], io_agent=units["librarian_io"],
-            lead=units["analyst_lead"], workers=[units["analyst_worker_0"]], overseer=True))
+        asyncio.run(check_seat_topology("c4", _seat_topology(_units(1)), resume=False, monitor=None,
+                                        overseer=edits))
 
-    topology({"overseer": {"model": "analyst_lead", "caps": {"react_loop": "react_loop_cap"}}})
+    topology({"model": "analyst", "caps": {"react_loop": "react_loop_cap"}})
     with pytest.raises(SeatError, match="seat overseer: reach, tool_sets: the overseer's seat takes edits to "
                                         "caps and model only"):
-        topology({"overseer": {"tool_sets": ["web"], "reach": {"read": ["run"]}}})
+        topology({"tool_sets": ["web"], "reach": {"read": ["run"]}})
 
 
 def test_the_hand_outs_brief_is_shown_whole():
@@ -295,24 +293,9 @@ def _overseen(tmp_path: Path, monkeypatch, *, config: dict | None = None):
 
 
 def _launch(reviewer_net, run_id, tmp_path, *, overseer=True, human=None, resume=False):
-    from auto_research import run_research
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.models.types import ModelHandle, RoleModelConfig
-    from auto_research.schemas import ResearchRequest
-    from tests.invariants.drivers import QUESTION
-    from tests.seats import no_call_lead
-    from tests.test_spawn import _NeverRouted
+    from tests.test_spawn import _launch as launch
 
-    reviewer = ReviewerAgent(model=ModelHandle(
-        role="reviewer", provider=reviewer_net,
-        config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
-    never = _NeverRouted()
-    return run_research(
-        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None, workers=[],
-        lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human, overseer=overseer,
-        resume=resume,
-    )
+    return launch(reviewer_net, run_id, tmp_path, human=human, overseer=overseer, resume=resume)
 
 
 def _run(coro):
@@ -353,7 +336,7 @@ def test_an_approved_spawn_goes_and_its_review_is_on_the_ledger(tmp_path, monkey
 
     result = _run(_launch(reviewer_net, run_id, tmp_path))
 
-    assert result.verdict.assign_to == "human"
+    assert result.verdict.title  # the root filed its report to the human
     assert not reviewer_net.errors and not child_net.errors and not overseer_net.errors
     assert not overseer_net.script and not child_net.script
     rows = _ledger(tmp_path)
@@ -404,7 +387,7 @@ def test_a_rejected_spawn_returns_its_reasons_and_the_revised_one_goes(tmp_path,
             "spawn again.") in seen[0]
     rows = _ledger(tmp_path)
     assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["rejected", "approved"]
-    children = [r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    children = [r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert len(children) == 1, "the rejected hand-out started nothing"
     assert not [r for r in rows if r["event"] == "spawn.refused"]
     # One overseer, one conversation: its second review opens on its first.
@@ -447,10 +430,10 @@ def test_an_ask_and_a_regrant_go_unreviewed(tmp_path, monkeypatch):
 @pytest.mark.slow
 def test_a_spawn_the_caps_refuse_is_never_reviewed(tmp_path, monkeypatch):
     """Main's ruling D4: the run's caps are checked before the overseer, so it never reviews a hand-out
-    the caps would refuse (the starting reviewer and lead fill ``max_agents: 2``)."""
+    the caps would refuse (the starting reviewer, librarian and lead fill ``max_agents: 3``)."""
     from tests.test_spawn import _ledger
 
-    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 2})
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 3})
     reviewer_net.load([
         ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         *_reviewer_files(),
@@ -481,13 +464,13 @@ def test_a_review_without_a_verdict_is_the_hand_outs_failure(tmp_path, monkeypat
 
     result = _run(_launch(reviewer_net, run_id, tmp_path))
 
-    assert result.verdict.assign_to == "human", "the run went on"
+    assert result.verdict.title, "the run went on"
     assert not reviewer_net.errors and not child_net.errors
     rows = _ledger(tmp_path)
     (review,) = [r["data"] for r in rows if r["event"] == "overseer.review"]
     assert review["verdict"] == "failed" and review["error"].startswith("ReactBudgetExhausted")
     assert "spawn was not run: the overseer's review of it ended without a verdict (ReactBudgetExhausted" in seen[0]
-    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
 
 
 @pytest.mark.slow
@@ -509,7 +492,7 @@ def test_a_run_without_the_overseer_holds_no_seat_gate_or_line_of_it(tmp_path, m
     assert not [r for r in rows if r["event"].startswith("overseer.") or r["actor"] == "overseer"]
     start = next(r for r in rows if r["event"] == "run.start")
     assert "overseer" not in start["data"]
-    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
 
 
 @pytest.mark.slow
@@ -518,7 +501,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     from auto_research.models import registry
     from auto_research.run_control import UserInterruptionError
     from tests.invariants import drivers
-    from tests.test_orch_resume import _Connector
+    from tests.test_spawn import _DoneConnector as _Connector
     from tests.test_spawn import _ledger
 
     reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch)
@@ -542,11 +525,22 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     vendors = {"openai": child_net, "google": overseer_net}
     monkeypatch.setattr(registry, "provider_for", lambda vendor: vendors.get(vendor) or drivers._Unscripted(vendor))
     seen: list[str] = []
-    reviewer_net.load(_reviewer_files(seen))
+    write, end = _reviewer_files(seen)
+
+    async def after_the_review(sent):
+        # The root's model answers once the re-issued review recorded its verdict: a root filing first
+        # ends the run, whose teardown cancels a review still in flight.
+        for _ in range(1200):
+            if any(r["event"] == "overseer.review" for r in _ledger(tmp_path)[len(first):]):
+                break
+            await asyncio.sleep(0.05)
+        return write(sent)
+
+    reviewer_net.load([after_the_review, end])
     overseer_net.load(_verdict(APPROVE))
     result = _run(_launch(reviewer_net, run_id, tmp_path, human=_Connector(), resume=True))
 
-    assert result.verdict.assign_to == "human"
+    assert result.verdict.title  # the root filed its report to the human
     assert not reviewer_net.errors and not overseer_net.errors and not overseer_net.script
     rows = _ledger(tmp_path)
     later = rows[len(first):]
@@ -555,7 +549,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     # The overseer's turn went on in its own id; the hand-out was never performed.
     assert not [r for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.start"]
     assert [r["data"]["turn"] for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.end"] == [turn]
-    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert "no child was created" in seen[0]
 
 
@@ -586,10 +580,10 @@ def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model
     reviewer_net.load(_reviewer_files(seen))
     result = _run(_launch(reviewer_net, run_id, tmp_path, resume=True))
 
-    assert result.verdict.assign_to == "human"
+    assert result.verdict.title  # the root filed its report to the human
     assert not reviewer_net.errors and not overseer_net.sent, "the overseer was never called"
     later = _ledger(tmp_path)[len(first):]
     (review,) = [r["data"] for r in later if r["event"] == "overseer.review"]
     assert review["verdict"] == "failed" and review["resumed"] and "before its review began" in review["error"]
-    assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert "no child was created" in seen[0]

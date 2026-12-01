@@ -189,7 +189,7 @@ async def demo_analysis(workers: list, *, run_id: str, root: Path, control: Any)
     try:
         for index, worker in enumerate(workers):
             await wire_unit(worker, f"analyst_worker_{index}", run)
-        return [await worker.analyze(AnalysisTask(question=DEMO_TASK)) for worker in workers]
+        return [await worker.run_brief(DEMO_TASK, sender="analyst_lead") for worker in workers]
     finally:
         for sandbox in run.sandboxes:
             await sandbox.shutdown()
@@ -199,11 +199,11 @@ async def demo_analysis(workers: list, *, run_id: str, root: Path, control: Any)
 def demo_workers(monitor: Any, n: int = 2) -> list:
     """``n`` analyst workers on the configured seats (member ``i``, or the last one configured), built
     as ``run_research`` builds them (no prompt passed: theirs loads as production loads it)."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.models import load_registry
 
-    handles = load_registry().resolve("analyst_worker").handles
-    return [AnalystWorkerAgent(model=handles[min(i, len(handles) - 1)], worker_index=i, monitor=monitor)
+    handles = load_registry().resolve("analyst").handles
+    return [AnalystAgent(model=handles[min(i, len(handles) - 1)], monitor=monitor)
             for i in range(n)]
 
 

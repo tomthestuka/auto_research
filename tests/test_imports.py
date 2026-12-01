@@ -31,7 +31,6 @@ SUBMODULES = [
     "auto_research.sources",
     "auto_research.retrieval",
     "auto_research.agents",
-    "auto_research.consensus",
     "auto_research.graph",
     "auto_research.sandbox",
     "auto_research.cli",

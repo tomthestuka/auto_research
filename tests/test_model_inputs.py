@@ -165,7 +165,7 @@ def _handle(provider: str, model: str) -> ModelHandle:
 
     config = RoleModelConfig(name="m", provider=provider, model=model,
                              parameters={"max_tokens": 1024} if provider == "anthropic" else {})
-    return ModelHandle(role="analyst_worker", config=config, provider=provider_for(provider))
+    return ModelHandle(role="analyst", config=config, provider=provider_for(provider))
 
 
 #: (provider, model, takes images, reads a PDF natively) — as each capability entry gives it (Z1d).
@@ -358,7 +358,7 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
     Now, through the real `execute_view_receipt` and `ModelHandle.call`, the paper reaches it as
     the local parse in place at its tool result, a peer's figure as a note naming its handle and
     the peer that can view it, and it files (A2/A3)."""
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.hitl.router import SeatRouter
     from auto_research.monitor import RunMonitor
     from auto_research.provenance import ReceiptStore
@@ -382,8 +382,8 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
 
     adapter = _ViewsThePaper()
     monitor = RunMonitor(jsonl_path=tmp_path / "ledger" / "monitor.jsonl")
-    worker = AnalystWorkerAgent(
-        model=ModelHandle(role="analyst_worker",
+    worker = AnalystAgent(
+        model=ModelHandle(role="analyst",
                           config=RoleModelConfig(name="ds", provider="deepseek",
                                                  model="deepseek-v4-pro"),
                           provider=adapter),
@@ -401,7 +401,7 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
                            has_kept_turn=lambda: False)
     worker.channel.register("analyst_lead", peer)
 
-    report = asyncio.run(worker.analyze(AnalysisTask(question="q")))
+    report = asyncio.run(worker.run_brief("q", sender="analyst_lead"))
 
     assert report.summary == "the paper was read"
     result = [m for m in adapter.requests[1] if isinstance(m, ToolResultMessage)][-1]
@@ -418,7 +418,7 @@ def test_a_worker_on_a_text_only_seat_views_a_paper_and_a_figure_and_files(tmp_p
 
 
 def _text_seat(adapter) -> ModelHandle:
-    return ModelHandle(role="analyst_worker",
+    return ModelHandle(role="analyst",
                        config=RoleModelConfig(name="ds", provider="deepseek",
                                               model="deepseek-v4-pro"),
                        provider=adapter)

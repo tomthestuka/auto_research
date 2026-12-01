@@ -147,8 +147,8 @@ def handles_named(text: str) -> list[str]:
 def unviewable_handles(text: str, viewable: Callable[[str], bool]) -> list[str]:
     """The handles a brief names that are not receipts of this run — mistyped.
 
-    Checked at the author's ``turn_end`` (the lead's ``what_to_probe``, the reviewer's
-    ``follow_up``), so a brief hands on only handles the next team can open. A brief names a
+    Checked where a brief is written (a ``tool_request``, a tool brief, a spawn's or an ask's brief),
+    so a brief hands on only handles its reader can open. A brief names a
     result as a citation does, ``{{analyst_worker_0:r12}}`` (one citing syntax, 2026-11-03); prose
     such as ``powerlaw:p1`` has the shape of a handle and is no claim.
     """

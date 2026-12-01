@@ -228,7 +228,7 @@ def _first_difference(door: list, loop: list) -> Any:
     return len(door), len(loop)
 
 
-ROLE_UNITS = {"librarian_io", "reviewer", "analyst_worker", "analyst_lead"}
+ROLE_UNITS = {"librarian_io", "reviewer", "analyst"}  # the loop labels (one analyst, step 6a row S)
 
 
 def test_each_roles_tools_through_the_door_record_exactly_as_in_the_loop(tmp_path, monkeypatch):
@@ -241,7 +241,7 @@ def test_tools_through_the_sdk_mcp_server_record_exactly_as_in_the_loop(tmp_path
     """Door parity through the MCP path (the SDK's router, the server's content, the resolver's
     call ids): the worker's and the lead's receipts, lines, rebuilt calls, and the texts the model
     read from the MCP content, equal the loop's."""
-    _loop_and_door(tmp_path, monkeypatch, "mcp", _worker_and_lead, {"analyst_worker", "analyst_lead"})
+    _loop_and_door(tmp_path, monkeypatch, "mcp", _worker_and_lead, {"analyst"})
 
 
 @pytest.mark.slow
@@ -249,7 +249,7 @@ def test_a_commit_through_the_door_records_exactly_as_in_the_loop(tmp_path, monk
     """Door parity of the coding pipeline's ``commit`` receipt: one approved link, the door writing
     the lines. (Through the MCP path the lead's ``submit_for_review`` can find the background coder
     still finishing its turn, a timing the scripted coder does not fix, so its text differs there.)"""
-    _loop_and_door(tmp_path, monkeypatch, "sink", _commit, {"analyst_worker", "analyst_lead"})
+    _loop_and_door(tmp_path, monkeypatch, "sink", _commit, {"analyst"})
 
 
 # ── the exit rules and the harness's answers at the door ─────────────────────────────────────

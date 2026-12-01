@@ -47,13 +47,15 @@ Runtime prompt files:
   which to choose; a job open or a child working across the turn's end; an asked unit out of turns
   for the round; answering a job with an answer report), and honest outcomes. Each role file then
   holds its job and the scope it owns.
-- `reviewer.md` — the sole I/O: scopes each request (science case, distinguishing observables,
-  staged plan with feasibility checks, every named resource confirmed), assigns each step with
-  `assign_to` (librarian as often as needed, analysts, or the human), follows up results that
-  open a sharper in-scope question, ends every report to the human with a Next steps section, and
-  reads the human's reply as a nudge (direction, not evidence). Consults the librarian before each
-  decision for the community's approach (`ask` for a bounded question whose answer it cites,
-  `message` for a clarification, `assign_to` for a researched answer).
+- `reviewer.md` — the root holding the human edge (step 6a row S): scopes each request (science case,
+  distinguishing observables, staged plan with feasibility checks, every named resource confirmed),
+  hands each step to its child units inside its turn (`rebrief(child, brief)`; `spawn` a unit it lacks,
+  in a span kept only for a unit holding `spawn`; `wait_for_reply` for their reports), follows up
+  results that open a sharper in-scope question, files its report to the human (published and sent by
+  the router) ending with a Next steps section, and reads the human's reply as a nudge (direction, not
+  evidence) in its next turn. Consults the librarian before each decision for the community's
+  approach (`ask` for a bounded question whose answer it cites, `message` for a clarification, a brief
+  for a researched answer).
 - `librarian_io.md` — the librarian as a deep research agent: plan the research questions
   (prior measurements, methods and pitfalls, standard practice, tool usage), search (short keyword
   queries; the `web` source for documentation, code, data-product notes and discussions), read
@@ -61,32 +63,17 @@ Runtime prompt files:
   cite what was read by handle. A web page supports a finding stated in words; a value is
   attributed to the paper that published it. Observation and data work belongs to the analysts.
   Examples are domain-neutral.
-- `analyst_worker.md` — task analysis, debate revisions, assumptions, figure
-  reference handling, ReAct tool use, the **analysis-is-tool-driven / authors-no-code policy**
-  (real steps run through tools; `bash`/`python -c` is read-only inspection only; missing logic
-  → a `tool_request` brief), `tool_request` briefs (a report of their own, `write_report` with
-  `report` set to `tool_request`) for missing or broken toolkit capabilities, and
-  **§9.6 failure handling** (wrong call → retry in the loop; broken tool → `fix_existing`
-  request; env/data/human-fault → `message` to `human` / set `status=failed|needs_human`, never
-  fabricate); the `tool_request`'s typed blocks `arguments` and `returns` (JSON lines, `[]` for
-  none) and `validation_data`; `ask` a peer or the librarian for a value it will cite. Tool returns
-  are not instantaneous (slow downloads/reductions, human pauses) —
-  wait, never assume an output.
-- `analyst_lead.md` — convergence judgment, adjudication, synthesis, the same
-  tool-driven/inspection-only analysis policy, **tool-request triage** (new-capability
-  disposition + `fix_existing` wrongly-called vs buggy), **general-capability brief framing**
-  (write `expected_behavior` as a parameterized capability serving the class of question — the
-  run's concrete values become argument defaults — not this run's instance), the toolkit's
-  `README.md` files as the domain briefing,
-  authoritative-doc consultation (`web_search`), the team channel (`message` / `wait_for_reply`),
-  **briefs as reports** (each `author_chain` link is a brief `specN`, revised with
-  `edit_report`/`write_report` and `report=specN`; revisions reach the running coder as a diff and
-  the gate and co-lead at each submission; name and package fixed while the link runs; commit and
-  `turn_end` lock), **the spec's typed blocks** (`arguments` with each argument's manifest kind,
-  `returns`, `[]` for none, `depends_on` an earlier link or a committed tool, `validation_data`,
-  `proposed_checks`; a dependency's state shown to the coder and the co-lead), `ask` for a value it
-  will cite, and **raise-to-human** (`message` to `human` / final
-  report `status`) on an honest failure or authoring exhaustion.
+- `analyst.md` — the one analyst (step 6a row S), its spans rendered for what the unit's definition
+  holds (`agents.prompts.render_channel`; terms `spawn`, `execution`, `author_tools`): its job (an
+  executing analyst runs the toolkit's tools; a coordinating one, holding `spawn`, cuts its brief into
+  tasks, spawns analysts to run them on the data, weighs their reports and re-briefs where the evidence
+  is thin: "## Coordinating analysts"), what the team owns, its tools, how it works (investigate, then
+  report: the analysis-is-tool-driven / authors-no-code policy, `bash`/`python -c` read-only inspection),
+  weighing what it is told, adjudicating on evidence, writing its report (`summary`, `findings`,
+  `uncertainty`, `status`, figures placed as `[self:k]` or `[<child>:k]`), requesting or fixing a tool (a
+  `tool_request` brief to its parent without `author_tools`; with them, the coding pipeline's guidance,
+  `coding_pipeline.md`), and honest failure handling (`message` to `human` where offered, status
+  `failed`, never fabricate). It merges the former `analyst_worker.md` and `analyst_lead.md`.
 - `analyst_colead.md` — the Phase-2 provider-decorrelated **co-lead code reviewer** (loaded
   by the `review` hook for the structured `ToolReviewVerdict`): code-review-only scope (never
   the science finding, never a merge), what the CI pipeline ran (its jobs by name; the change's
@@ -153,15 +140,13 @@ logic here.
 ## Dictionary-level reference
 - `reviewer.md` — system prompt for the reviewer role.
 - `librarian_io.md` — system prompt for the librarian (research loop → `turn_end`).
-- `analyst_worker.md` — system prompt for analyst worker roles.
-- `analyst_lead.md` — system prompt for the analyst lead role.
+- `analyst.md` — system prompt for the one analyst role (spans for `spawn`, `execution`, `author_tools`).
 - `coding_pipeline.md` — how a unit granted the coding pipeline plans, briefs and drives it
   (choosing between its own chain and a `tool_request` to its coordinator, planning the chain,
   writing the brief, owning the verification checks, settling the design, driving the coder, and the
   chain's mechanics: `author_chain`, briefs as reports, the coder's texts, `wait_for_reply`); read
   after the role's file by every unit whose grant names `author_tools` (`load_prompt(...,
-  pipeline=True)`, rows K4, K6). Moved word for word from `analyst_lead.md`, so the lead's whole
-  prompt holds the same text, plus row K6's opening paragraph.
+  pipeline=True)`, rows K4, K6).
 - `analyst_colead.md` — system prompt for the Phase-2 provider-decorrelated co-lead reviewer.
 - `coder.md` — system prompt for the Phase-2 tool author (Claude Agent SDK).
 - `status_monitor.md` — system prompt for the `/status` reporter over the monitor ledger.
@@ -260,3 +245,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Row 6a N (main's approval): `conventions.md`'s `spawn` bullet says to name the child (the name is its
   address and its receipts' source) and that `rebrief` hands a child its next brief once its report, or its failure,
   is in your inbox, which it works on from what it did before.
+- 2026-12-01 — Step 6a row S: `analyst.md` replaces `analyst_worker.md` and `analyst_lead.md` (spans on `spawn`, `execution`, `author_tools`; a coordination section for a unit holding `spawn`); `reviewer.md` hands work to its children inside its turn (no `assign_to`), its `spawn` sentence in a span; `conventions.md` names `rebrief` and the one brief; `coder.md` and `analyst_colead.md` name the holder "the unit that briefed you" (main's ruling: any unit may hold the pipeline).

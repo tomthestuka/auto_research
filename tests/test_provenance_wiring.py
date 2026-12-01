@@ -14,8 +14,8 @@ from auto_research.agents.react import (
     SandboxToolProvider,
     execute_edit_report,
     execute_write_report,
-    lead_turn_problems,
-    worker_report_problems,
+    analyst_report_problems,
+    analyst_report_problems,
 )
 from auto_research.provenance import ReceiptStore, ScopedLookup
 from auto_research.schemas import AnalystReport
@@ -214,14 +214,14 @@ def test_worker_turn_end_refuses_a_misquote_then_accepts_it_fixed_and_a_typed_nu
         '- PD is {{analyst_worker_0:r1 "PD=3.45 +/- 0.194 %"}}.\n'
     )}))
     assert "turn_end will refuse until these are fixed:\nresult · resolve:" in draft.text
-    assert any("finding 1, line 1:7: the quote" in p for p in worker_report_problems(ws))
+    assert any("finding 1, line 1:7: the quote" in p for p in analyst_report_problems(ws))
 
     asyncio.run(execute_edit_report(ws, {  # A7: fix the one finding with an Edit
         "old_string": "PD=3.45 +/-", "new_string": "PD=3.453 +/-",
     }))
-    assert worker_report_problems(ws) == []
+    assert analyst_report_problems(ws) == []
     asyncio.run(execute_edit_report(ws, {"old_string": "- PD is", "new_string": "- At 3 sigma, PD is"}))
-    assert worker_report_problems(ws) == []
+    assert analyst_report_problems(ws) == []
 
 
 def test_a_worker_cannot_ground_a_number_in_a_peers_unseen_receipt(tmp_path):
@@ -231,7 +231,7 @@ def test_a_worker_cannot_ground_a_number_in_a_peers_unseen_receipt(tmp_path):
     asyncio.run(execute_write_report(ws, {
         "content": f"# summary\ns\n# status\nsucceeded\n# findings\n- PD 5.1 {{{{{peer.handle}}}}}\n",
     }))
-    assert any("not a receipt you can cite" in p for p in worker_report_problems(ws))
+    assert any("not a receipt you can cite" in p for p in analyst_report_problems(ws))
 
 
 def test_the_lead_may_cite_what_a_received_worker_report_cites(tmp_path):
@@ -242,11 +242,11 @@ def test_the_lead_may_cite_what_a_received_worker_report_cites(tmp_path):
                    toolkit_commit=RECORDED_COMMIT, data="PD=3.453", inputs=[store_read()])
     worker_report = AnalystReport(summary="s", findings=[f'PD {{{{{r.handle} "PD=3.453"}}}}'], status="succeeded")
     ws = _workspace(tmp_path, _receipt_scope(store, "analyst_lead", [worker_report]), "analyst_lead")
-    ws.prose_fields = react.LEAD_REPORT_FIELDS
+    ws.prose_fields = react.ANALYST_REPORT_FIELDS
     asyncio.run(execute_write_report(ws, {
         "content": f'# summary\nAdjudicated.\n# status\nsucceeded\n# findings\n- PD {{{{{r.handle} "PD=3.453"}}}}\n',
     }))
-    assert lead_turn_problems(None, ws) == []
+    assert analyst_report_problems(ws) == []
 
 
 def test_a_submit_that_commits_mints_a_commit_receipt_the_lead_may_cite(tmp_path):

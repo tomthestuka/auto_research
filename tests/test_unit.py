@@ -13,7 +13,7 @@ points (the roles' turns run through the invariant drivers, which build every se
 - a definition that does not load fails at launch: the preflight item ``unit_definitions`` refuses
   it, and so does each seat's wiring (``units.wiring.wire_unit``), before any turn;
 - the unit is usable under any orchestrator (ruling 2026-11-22): nothing under ``units/``, ``guard/``
-  or ``harness/`` imports the pipeline's graph or its consensus (Phase 3 step 5, W1).
+  or ``harness/`` imports the graph (its router, step 6a row S; Phase 3 step 5, W1).
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ import pytest
 from auto_research.agents.roles import (
     AgentRole,
     AnalystColeadAgent,
-    AnalystLeadAgent,
-    AnalystWorkerAgent,
+    AnalystAgent,
+    AnalystAgent,
     LibrarianIOAgent,
     ReviewerAgent,
     StatusMonitorAgent,
@@ -86,7 +86,7 @@ def test_a_unit_whose_store_the_run_binds_is_refused_at_wiring_without_its_keys(
 #: The packages that make up the unit (harness, membrane, unit), and the pipeline's packages none of
 #: them may import, in any form (a static import, a relative one, a dynamic ``import_module``).
 _UNIT_PACKAGES = ("units", "guard", "harness")
-_PIPELINE = ("auto_research.graph", "auto_research.consensus")
+_PIPELINE = ("auto_research.graph",)
 
 
 def _pipeline_imports(path, package: str) -> list[str]:
@@ -140,8 +140,7 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
     """Decoupled at run time, not only in the source: a fresh process that imports the unit's
     packages (``units.wiring``, ``guard``, ``harness``) and wires a reviewer through ``wire_unit``
     (its definition, driver, opener and read-only tools), and a lead with its coding pipeline
-    (``units.pipeline``, row K4), holds neither ``auto_research.graph`` nor
-    ``auto_research.consensus`` in ``sys.modules``."""
+    (``units.pipeline``, row K4), holds no ``auto_research.graph`` in ``sys.modules``."""
     import os
 
     from auto_research.env import RUNTIME_DIR_ENV
@@ -157,13 +156,14 @@ def test_a_unit_wired_and_its_packages_imported_load_no_pipeline(tmp_path):
         "asyncio.run(wire_unit(reviewer, 'reviewer', run))\n"
         "assert reviewer.tools is not None and reviewer.opener is not None\n"
         "reviewer.opener.close()\n"
-        "from auto_research.agents.roles import AnalystLeadAgent\n"
-        "lead = AnalystLeadAgent(model=NoCallModel())\n"
+        "from auto_research.agents.roles import AnalystAgent\n"
+        "from tests.seats import coordinator_definition\n"
+        "lead = AnalystAgent(model=NoCallModel())\n"
+        "lead.definition = coordinator_definition()\n"
         "asyncio.run(wire_unit(lead, 'analyst_lead', run))\n"
         "assert lead.pipeline is not None and lead.pipeline.extra_tools(True)\n"
         "lead.opener.close()\n"
-        "print(sorted(m for m in sys.modules if m.split('.')[:2] in (['auto_research', 'graph'],"
-        " ['auto_research', 'consensus'])))\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[:2] == ['auto_research', 'graph']))\n"
     )
     env = {**os.environ, RUNTIME_DIR_ENV: str(tmp_path / "runtime")}
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env,
@@ -176,23 +176,23 @@ def test_the_pipeline_boundary_check_sees_every_way_in(tmp_path):
     bad = tmp_path / "bad.py"
     bad.write_text(
         "import auto_research.graph.runtime\n"
-        "from auto_research.consensus import strategy\n"
+        "from auto_research.graph import router\n"
         "from auto_research import graph\n"
         "from ...graph import runtime\n"
         "import importlib\n"
-        "importlib.import_module('auto_research.consensus.strategy')\n"
+        "importlib.import_module('auto_research.graph.router')\n"
         "__import__('auto_research.graph')\n"
         "from auto_research import guard, models\n"
         "from auto_research.graphs import x\n"
     )
     found = [line.split(": ", 1)[1] for line in _pipeline_imports(bad, "auto_research.units.runtimes")]
-    assert found == ["auto_research.graph.runtime", "auto_research.consensus", "auto_research.consensus.strategy",
+    assert found == ["auto_research.graph.runtime", "auto_research.graph", "auto_research.graph.router",
                      "auto_research.graph", "auto_research.graph", "auto_research.graph.runtime",
-                     "auto_research.consensus.strategy", "auto_research.graph"]
+                     "auto_research.graph.router", "auto_research.graph"]
 
 
 def test_the_graph_roles_are_units_and_the_bare_actors_are_not():
-    for role in (ReviewerAgent, LibrarianIOAgent, AnalystWorkerAgent, AnalystLeadAgent):
+    for role in (ReviewerAgent, LibrarianIOAgent, AnalystAgent):
         assert issubclass(role, Unit) and role.definition_name == role.role
     for actor in (AnalystColeadAgent, StatusMonitorAgent):
         assert issubclass(actor, AgentRole) and not issubclass(actor, Unit)
@@ -250,8 +250,8 @@ def test_the_preflight_refuses_a_configuration_whose_definitions_do_not_load(tmp
     _config_without(tmp_path / "a", monkeypatch, units=False)
     with pytest.raises(DefinitionError, match="no unit definition"):
         check_unit_definitions()
-    _config_without(tmp_path / "b", monkeypatch, drop="analyst_lead")
-    with pytest.raises(DefinitionError, match="no definition for analyst_lead"):
+    _config_without(tmp_path / "b", monkeypatch, drop="analyst")
+    with pytest.raises(DefinitionError, match="no definition for analyst"):
         check_unit_definitions()
 
 
@@ -267,8 +267,8 @@ def _wire(role: str, seat, tmp_path):
     asyncio.run(wire_unit(seat, _INSTANCES[role], RunContext(run_id="r")))
 
 
-_SEATS = {"reviewer": ReviewerAgent, "librarian": LibrarianIOAgent, "lead": AnalystLeadAgent,
-          "worker": AnalystWorkerAgent}
+_SEATS = {"reviewer": ReviewerAgent, "librarian": LibrarianIOAgent, "lead": AnalystAgent,
+          "worker": AnalystAgent}
 
 
 @pytest.mark.parametrize("role", sorted(_SEATS))

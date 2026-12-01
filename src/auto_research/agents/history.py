@@ -269,9 +269,9 @@ def human_exchange(source: Any, actor: str, *, run_id: str | None = None,
 
 def chain_states(source: Any, actor: str, *, run_id: str | None = None,
                  until: int | None = None) -> list[str]:
-    """The lead's chain lines of its earlier cycles, as each cycle recorded them when it ended
+    """A holder's chain lines of its earlier turns, as each turn recorded them when it ended
     (``analyst.lead.chain_state``), oldest first (C4b); ``until`` bounds the rows read (a replay
-    point never sees a later cycle)."""
+    point never sees a later turn)."""
     path = getattr(source, "jsonl_path", None) if not isinstance(source, str | Path) else source
     if path is None or not Path(path).is_file():
         return []
@@ -296,22 +296,17 @@ def _from_jsonl(path: Path, actor: str) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------------------------
 
 #: The graph rows that open a pass, by the team they open it for.
-PASS_EVENTS = {"reviewer.review.start": "reviewer", "librarian.literature.start": "librarian",
-               "analyst.consensus.start": "analysts"}
-#: The rows that open another round of the analysts' pass: the lead sending the analysts back
-#: (a debate round), and the analysts rerun after a commit (the chain resumed).
-ROUND_EVENTS = ("analyst.lead.convergence", "analyst.tool.chain_resume")
+PASS_EVENTS: dict[str, str] = {}
+#: Since step 6a row S no event opens a pass or a round: nothing is routed by turns, so each seat's turns
+#: are counted on its own (``seat_turn``) and a turn's tag is ``r{seat turn}``. Kept for a turn start
+#: an older ledger recorded with its place.
+ROUND_EVENTS: tuple[str, ...] = ()
 
 
 def team_of(actor: str) -> str | None:
-    """The team whose passes a seat's turns follow: ``reviewer``, ``librarian`` or ``analysts``."""
-    if actor.startswith("reviewer"):
-        return "reviewer"
-    if actor.startswith("librarian"):
-        return "librarian"
-    if actor.startswith("analyst"):
-        return "analysts"
-    return None
+    """The team whose passes a seat's turns follow: since step 6a row S, the seat's own instance (each
+    unit's turns are its own; no team pass exists)."""
+    return actor or None
 
 
 def place_label(place: Mapping[str, Any]) -> str:
@@ -367,7 +362,7 @@ def turn_places(source: Any, actor: str, *, run_id: str | None = None,
         if PASS_EVENTS.get(event) == team and team is not None:
             passes, rounds = passes + 1, 1
             continue
-        if event in ROUND_EVENTS and team == "analysts":
+        if event in ROUND_EVENTS:
             rounds += 1
             continue
         part = (row.get("data") or {}).get(HISTORY_KEY) or {}

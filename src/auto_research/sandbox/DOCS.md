@@ -61,12 +61,11 @@ the package; the orchestration layer never names toolkit tools) and **hand-edita
 file, not a Python `TOOL_MANIFEST` dict). A call may request a shorter timeout via a numeric
 `timeout_s` argument, but never one longer than the ceiling (`SandboxToolProvider.execute`).
 
-**Tool execution wiring:** Tool execution lives inside each
-`AnalystWorkerAgent.analyze()` call. The worker's inner ReAct loop uses
-`SandboxToolProvider`, which exposes `ToolkitRegistry.tool_definitions()` and MCP
-tool schemas to provider-native function calling, dispatches returned calls into
-`PersistentSandbox`; the run ledger records every call (the worker's session history). `DebateToConverge` reads each worker's `last_tool_results` and injects
-truncated peer summaries into later rounds.
+**Tool execution wiring:** Tool execution lives inside each executing analyst's turn
+(`AnalystAgent.run_brief`, step 6a row S). Its ReAct loop uses `SandboxToolProvider`, which exposes
+`ToolkitRegistry.tool_definitions()` and MCP tool schemas to provider-native function calling and
+dispatches returned calls into `PersistentSandbox`; the run ledger records every call (the unit's
+session history). A parent reads a child's work from its filed report and the receipts it cites.
 
 **`is_alive` flag and recovery:** if a worker's subprocess exits unexpectedly
 or times out, the failing `call_tool()` returns a non-zero result and
@@ -158,7 +157,7 @@ declares are the ones its REPL runs, and a peer's landing declares nothing new u
 it moves only by `pin` (`units.unit.Unit.move_toolkit`, at a fresh turn or the holder's own commit).
 A pin needs a registry serving one toolkit. An unpinned registry (the run's catalogue, the lead's)
 reads each checkout as it stands and records each one's HEAD at a load; `refresh()` reloads it when a
-HEAD moved (`DebateToConverge.lead_cycle`, before the lead's catalogue).
+HEAD moved (a coordinating analyst's turn, before its catalogue: `AnalystAgent._catalogue`).
 
 `tool_definitions()` returns `{"name", "description", "input_schema"}` for every
 toolkit tool (its `args_schema`) and MCP tool (its `inputSchema`), for
@@ -192,7 +191,7 @@ Invariants:
   and no argument names a store's location (`obs_db_root`, kind `store`: refused, naming `record`). `load()`
   records every tool entry the validator cannot check (`provenance.inputs.spec_problems`) in `manifest_errors` (never raises, a malformed
   schema included); `check_toolkit_manifests` refuses them at launch with the run's
-  `disabled_tools` applied, and the consensus loop logs them after a reload.
+  `disabled_tools` applied, and a unit's fresh turn logs them after a reload (`Unit.move_toolkit`).
 - `provider_schema(schema)` is the schema a provider receives: `kind` and
   `default` taken out and said in the description (`_KIND_NOTES`); `data`, `parameter` and `path`
   left untyped (a reference, a value with its reason under `value`, or text).
@@ -765,7 +764,7 @@ construction.
 async def propose_and_pr(
     tool_spec: ToolSpec,
     *,
-    lead,                       # AnalystLeadAgent — the coder's message(to="lead") lands in its inbox
+    lead,                       # the holder (any unit granted the pipeline) — the coder's message lands in its inbox
     toolkit_root: Path,
     worktree_base: Path,        # isolated worktree location (under the runtime data dir)
     colead=None,                # AnalystColeadAgent — the GPT co-lead reviewer (step 4); built from config if None
@@ -1729,8 +1728,8 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
   (`AnalystColeadAgent`, `ReadOnlyToolProvider`), `auto_research.models.resolve`,
   `auto_research.sources.WebSource`, and `gate.collect_targets`.
 - Depended on by: `auto_research.agents.react` / `auto_research.agents.roles`
-  (`SandboxToolProvider` and `AnalystWorkerAgent.analyze()`); `auto_research.units.wiring`
-  (each executing unit's REPL and shell, `wire_unit`); `auto_research.graph.runtime` (sandbox lifecycle); `auto_research.consensus` (peer tool-result summaries).
+  (`SandboxToolProvider` and `AnalystAgent.run_brief()`); `auto_research.units.wiring`
+  (each executing unit's REPL and shell, `wire_unit`); `auto_research.graph.runtime` (sandbox lifecycle).
 
 ## Dictionary-level reference
 
@@ -2374,8 +2373,9 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     the three vendor rules of CLAUDE.md §9.7 Kind B, coder first in member order),
     `review.select_pipeline_pair(holder_provider, *, coder=None, colead=None, holder=) -> PipelinePair`
     (the first pair the named members allow; refused naming the broken rule and every passing pair, or
-    a member outside its role), `review.holder_provider(definition, index=0) -> str` (the provider a
-    seat of the definition runs on: member `index` of its model role) — row K6.
+    a member outside its role), `review.holder_provider(definition) -> str` (the provider a unit of
+    the definition runs on: the member its `model` names, else its role's first; no index rule, step 6a
+    row S) — row K6.
   - `review.make_review_hook(..., colead_member=None)` routes to that named co-lead member (still
     asserted decorrelated from the author); `merge_flow.build_authoring_session(..., colead_member=None)`
     passes it (a holder's chosen layout).
@@ -2388,7 +2388,11 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     member) and by a spawn's model check (row 6a M).
   - `review.check_author_reviewer_decorrelation()` — launch-time preflight assertion (no LLM)
     that the `coder` author and `analyst_colead` reviewer are provider-decorrelated; raises
-    via `select_decorrelated_member`. Registered in `auto_research.preflight`.
+    via `select_decorrelated_member`; and that every definition holding `author_tools`, each template
+    and each starting seat of the launch with its edits (`units.definitions.launch_definitions`; the
+    default topology's coordinator holds its grant as a seat edit), has a pair passing the three vendor
+    rules against its member. Registered in `auto_research.preflight`. `coder.harness.check_unit_runtimes()`
+    (no argument) reads the same set.
 
 ## Changelog
 Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history. Every ruling below is still in force unless it
@@ -2587,3 +2591,5 @@ says otherwise.
 - 2026-11-30 — `review.check_author_reviewer_decorrelation` raises the `DefinitionError` of definitions that do not
   load (it had read them as none, so a granting template went unchecked; main's ruling).
 - 2026-11-30 — Row 6a M: `member_runtime_problem` extracted from `check_unit_runtimes`; both and `pipeline_runtime_problem` resolve `<role>/<member>`.
+- 2026-12-01 — Step 6a row S: docs name the one analyst and the holder (no debate, no consensus package); behaviour unchanged.
+- 2026-12-01 — Step 6a row S (main's ruling): `check_author_reviewer_decorrelation` and `check_unit_runtimes` run over the launch's seats beside the templates (`launch_definitions`), so the coordinator's grant (a seat edit) is checked; `holder_provider` loses its `index` (the member-by-index rule).

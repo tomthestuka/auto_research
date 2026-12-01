@@ -9,14 +9,9 @@ rather than a step after it (CLAUDE.md §2b: a role's artifact is validated at i
 What ``turn_end`` refuses, and why each is here:
 
 * **No report.** Nothing is composed on the reviewer's behalf.
-* **No assignee.** The graph routes on ``assign_to``; a report that names no team goes nowhere.
-* **A task with nothing to hand on.** A report to the librarian or the analysts hands that team the
-  turn's ``follow_up`` brief verbatim (a report of its own on that edge, CLAUDE.md §9.8, checked by
-  ``turn_brief_problems``), so an assignment without one is not a decision.
-* **An assignment with no passes left**, naming the cap, which is Python's.
-* **A report to the human missing its parts** (title, abstract, a section, a finding).
-* **A citation that does not stand**, anywhere in the report (the brief, ``follow_up``, is a
-  prescription, not a claim, human 2026-09-25, and no field of the report): every citation resolves,
+* **A report missing its parts** (title, abstract, a section, a finding): the report its parent
+  receives (the human, at the root) is the final report.
+* **A citation that does not stand**, anywhere in the report: every citation resolves,
   lies in the reviewer's citable scope, quotes exactly and, in the evidence box, reaches the store
   (the lineage job). A number typed outside a citation is text (value boxes, 2026-11-28). The
   human's reply text is a nudge, never a receipt, so it grounds nothing.
@@ -46,15 +41,11 @@ REVIEWER_SOURCE = "rev"
 #: The fields the reviewer's report document holds, every one a real ``ReviewerReport`` field with a
 #: block in ``report_edit.REVIEWER_BLOCKS`` (whose hints the tool descriptions list).
 REVIEWER_REPORT_FIELDS: tuple[str, ...] = (
-    "accepted", "rationale", "assign_to",
+    "accepted", "rationale",
     "title", "abstract", "sections", "key_findings", "figures", "tables",
 )
 #: The reviewer files no ``status``: its decision is the verdict fields themselves.
 REVIEWER_STATUS_VALUES: tuple[str, ...] = ()
-
-#: What each team's pass is called when its cap is named in a refusal.
-_PASS_NAMES = {"librarian": "research passes", "analysts": "analysis passes"}
-
 
 def _own_source(lookup: Any) -> str:
     """The source ``self:`` stands for in a reviewer's report: its lookup's own (a spawned reviewer's
@@ -63,8 +54,8 @@ def _own_source(lookup: Any) -> str:
 
 
 def reviewer_claims(report: ReviewerReport) -> dict[str, str | list[str]]:
-    """The report's prose the grounding check reads: every field (its brief to the next team is a
-    report of its own, ``follow_up``, which grounds nothing: human ruling 2026-09-25)."""
+    """The report's prose the grounding check reads: every field (a brief it hands a child is a
+    report of its own, which grounds nothing: human ruling 2026-09-25)."""
     return report.prose_fields()
 
 
@@ -129,54 +120,31 @@ class ReviewerRender:
 
 
 def reviewer_rules(turn: Any, report: ReviewerReport) -> list[str]:
-    """Job ``route`` of the reviewer's report: a rationale; an assignee; an assignment to a team
-    carries its ``follow_up`` brief and has a pass left (``turn.budgets``: passes remaining per team
-    the graph caps); a report to the human has every part."""
-    briefs = getattr(turn.report, "briefs", None) or {}
-    budgets = dict(turn.budgets or {})
+    """Job ``route`` of the reviewer's report: a rationale, and every part of the report its parent
+    receives (the human, at the root: step 6a row S, no assignee)."""
     problems: list[str] = []
     if not report.rationale.strip():
         problems.append("rationale is empty. State the evidence the decision rests on.")
-    if report.assign_to is None:
-        problems.append(
-            "assign_to is empty. Set it to 'librarian' (your follow_up brief is the research "
-            "questions), 'analysts' (your follow_up brief is the analysis task) or 'human' (the "
-            "report is sent to the human to discuss)."
-        )
-    elif report.assign_to != "human":
-        team = report.assign_to
-        if "follow_up" not in briefs:
+    for name, present in (
+        ("title", report.title.strip()),
+        ("abstract", report.abstract.strip()),
+        ("sections", report.sections),
+        ("key_findings", report.key_findings),
+    ):
+        if not present:
             problems.append(
-                f"No follow_up brief is written. It is handed to the {team} verbatim as their task: "
-                "write it with write_report and report set to follow_up, stating the questions to "
-                "answer or the steps to run."
+                f"{name} is empty. Write it: this report is the one your parent receives; for an "
+                "incomplete analysis, say what was attempted and what blocked it."
             )
-        if budgets.get(team, 0) <= 0:
-            problems.append(
-                f"No {_PASS_NAMES[team]} remain in this run, so the {team} cannot be assigned. "
-                "Assign another team, or send the report to the human with the open question "
-                "stated as a limitation."
-            )
-    else:
-        for name, present in (
-            ("title", report.title.strip()),
-            ("abstract", report.abstract.strip()),
-            ("sections", report.sections),
-            ("key_findings", report.key_findings),
-        ):
-            if not present:
-                problems.append(
-                    f"This report goes to the human, and {name} is empty. Write it — for an "
-                    "incomplete analysis, say what was attempted and what blocked it."
-                )
     return problems
 
 
 def reviewer_render(turn: Any, report: ReviewerReport) -> list[str]:
-    """Job ``render`` of the reviewer's report: a report to the human is rendered and compiled (its
-    run's formats, ``ReviewerRender``), once every other job of the turn is clean."""
+    """Job ``render`` of the reviewer's report: a report to the human (a turn holding the run's render,
+    the root's) is rendered and compiled in the run's formats (``ReviewerRender``), once every other
+    job of the turn is clean."""
     render = turn.render
-    if report.assign_to != "human" or render is None:
+    if render is None:
         return []
     return render(report, turn.lookup)
 
@@ -185,27 +153,20 @@ def reviewer_turn_problems(
     report: ReviewerReport | None,
     *,
     lookup: ReceiptLookup,
-    budgets: Mapping[str, int],
     render: ReviewerRender | None = None,
-    briefs: Mapping[str, Any] | None = None,
 ) -> list[str]:
-    """The reviewer's result report as its ``turn_end`` judges it (its class's jobs), texts.
-
-    ``budgets`` is how many passes remain for each team the graph caps (``librarian``, ``analysts``). ``render``
-    runs only for a report to the human, and only once every other problem is fixed. ``briefs`` are
-    the turn's briefs by id: an assignment to a team needs its ``follow_up`` brief (whose own jobs
-    check its handles).
-    """
+    """The reviewer's result report as its ``turn_end`` judges it (its class's jobs), texts. ``render``
+    (the root's turn) runs only once every other problem is fixed."""
     from types import SimpleNamespace
 
     from auto_research.agents.report_jobs import class_jobs
     from auto_research.guard.jobs import RESULT, UnitTurn, run
 
     holder = SimpleNamespace(
-        written_report=report, briefs=dict(briefs or {}),
+        written_report=report, briefs={},
         provenance_check=lambda r: check_report_fields(reviewer_claims(r), lookup, own_source=_own_source(lookup)),
     )
-    turn = UnitTurn(report=holder, lookup=lookup, budgets=budgets, render=render)
+    turn = UnitTurn(report=holder, lookup=lookup, render=render)
     return [p.text for p in run([(RESULT, report, class_jobs("reviewer_report"))], "turn_end", turn)]
 
 

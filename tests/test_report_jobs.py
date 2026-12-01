@@ -18,7 +18,7 @@ import pytest
 from pydantic import ValidationError
 
 from auto_research.agents.react import (
-    LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, BriefReport, LeadCycle, ReadOnlyToolProvider, ReportWorkspace,
+    ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, BriefReport, ReadOnlyToolProvider, ReportWorkspace,
     dependency_states,
 )
 from auto_research.store.records import StoreUnreachable
@@ -54,7 +54,7 @@ def test_a_parse_problem_stops_its_reports_later_jobs_and_the_render_waits_for_e
     seen: list[str] = []
     result = (_job("parse", "turn_end", ["no report"], seen), _job("resolve", "turn_end", ["x"], seen))
     brief = (_job("resolve", "turn_end", [], seen), _job("render", "turn_end", ["never"], seen))
-    problems = run([("result", None, result), ("what_to_probe", None, brief)], "turn_end", UnitTurn(report=None))
+    problems = run([("result", None, result), ("tool_request", None, brief)], "turn_end", UnitTurn(report=None))
     assert problems == [Problem("result", "parse", "no report")]
     assert seen == ["parse", "resolve"]  # the result's resolve skipped; the brief's resolve ran; no render
     seen.clear()
@@ -70,35 +70,51 @@ def _lead(tmp_path, store=None, source="analyst_lead"):
     from tests.chain_stub import holder_source
 
     holder, chain = holder_source()
-    cycle = LeadCycle(rounds_left=1)
+    cycle = None
     provider = with_report_tools(holder)
     workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=chain.briefs,
-        brief_ids=("what_to_probe",), report_class="lead_report",
+        prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES, briefs=chain.briefs,
+        brief_ids=("tool_request",), report_class="analyst_report",
         receipts=ScopedLookup(store, own_source=source) if store is not None else None, receipt_source=source,
     )
     provider.report_workspace = workspace
-    provider.turn_end_validator = lambda: turn_problems("lead_report", UnitTurn(report=workspace, cycle=cycle))
+    provider.turn_end_validator = lambda: turn_problems("analyst_report", UnitTurn(report=workspace))
     return provider, workspace, chain
 
 
 def test_turn_end_lists_each_problem_under_its_report_and_job(tmp_path):
     store = ReceiptStore(tmp_path / "receipts")
     provider, workspace, cycle = _lead(tmp_path, store)
-    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is {{analyst_worker_0:r98}}.\n# rework\ntrue\n"}))
-    _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe",
-                                              "content": "# what_to_probe\nRefit {{analyst_worker_0:r99}}.\n"}))
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nPD is {{analyst_worker_0:r98}}.\n# status\nsucceeded\n"}))
+    _run(provider.execute(WRITE_REPORT_TOOL, {"report": "tool_request", "content": (
+        "# proposed_tool_name\nfold\n# science_context\nRefit {{analyst_worker_0:r99}}.\n# expected_behavior\nb\n"
+        '# arguments\n[]\n# returns\n{"key": "y"}\n')}))
     refused = _run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error
     text = refused.text
     assert text.startswith("Your turn cannot be ended yet:\nresult · resolve:\n  - summary, line 1:7: cites "
                            "analyst_worker_0:r98, which is not a receipt of this run.")
-    assert "\nresult · route:\n  - Your report asks for another round but rationale is empty." in text
-    assert ("\nbrief what_to_probe · resolve:\n  - what_to_probe, line 1:9: names analyst_worker_0:r99, which is not "
+    assert "\nresult · route:\n  - The report declares status 'succeeded' and lists no findings." in text
+    assert ("\nbrief tool_request · resolve:\n  - science_context, line 1:9: names analyst_worker_0:r99, which is not "
             "a receipt of this run.") in text
-    assert text.index("result · resolve") < text.index("result · route") < text.index("brief what_to_probe")
+    assert text.index("result · resolve") < text.index("result · route") < text.index("brief tool_request")
     assert "\nFix these with your tools, then call turn_end again." in text
+
+
+def test_a_failed_analyst_report_says_in_its_summary_what_was_attempted_and_what_blocked_it(tmp_path):
+    """Main's ruling S2-11: an analyst report filed ``failed`` with an empty summary is refused, the
+    refusal asking for what was attempted and what blocked it; written, it files."""
+    from auto_research.agents.react import EMPTY_FAILED_SUMMARY, EMPTY_SUMMARY
+
+    provider, workspace, cycle = _lead(tmp_path)
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": "# status\nfailed\n"}))
+    refused = _run(provider.execute("turn_end", {"summary": "s"}))
+    assert refused.is_error and EMPTY_FAILED_SUMMARY in refused.text and EMPTY_SUMMARY not in refused.text
+    _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
+        "# summary\nI ran the band summary; the product holds no rows above the cut, so nothing could "
+        "be tabulated.\n# status\nfailed\n")}))
+    assert not _run(provider.execute("turn_end", {"summary": "s"})).is_error
 
 
 def test_a_write_names_what_turn_end_will_refuse_by_job(tmp_path):
@@ -120,27 +136,28 @@ def test_each_class_is_configured_once_in_pipeline_order_with_known_jobs():
     with pytest.raises(ReportJobsError, match="report_jobs.verdict: list the class's job names"):
         resolve_classes({"report_jobs": {k: v for k, v in jobs.items() if k != "verdict"}})
     with pytest.raises(ReportJobsError, match="unknown job 'no_such_job'"):
-        resolve_classes({"report_jobs": {**jobs, "follow_up": ["no_such_job"]}})
+        resolve_classes({"report_jobs": {**jobs, "brief": ["no_such_job"]}})
     with pytest.raises(ReportJobsError, match="in pipeline order"):
-        resolve_classes({"report_jobs": {**jobs, "worker_report": ["worker_rules", "report_written"]}})
+        resolve_classes({"report_jobs": {**jobs, "analyst_report": ["analyst_rules", "report_written"]}})
     with pytest.raises(ReportJobsError, match="no such report class"):
         resolve_classes({"report_jobs": {**jobs, "no_such_class": ["report_written"]}})
     assert [j.name for j in class_jobs("verdict")] == ["parse", "route"]
 
 
 @pytest.mark.parametrize("edit, said", [
-    ({"lead_report": ["report_written", "lead_rules"]}, "lead_report: the class always holds citations_evidence, "
-                                                        "citations_lineage, citations_resolve"),
-    ({"worker_report": []}, "worker_report: the class always holds"),
-    ({"follow_up": []}, "follow_up: the class always holds brief_handles"),
+    ({"analyst_report": ["report_written", "analyst_rules"]}, "analyst_report: the class always holds "
+                                                             "citations_evidence, citations_lineage, citations_resolve"),
+    ({"analyst_report": []}, "analyst_report: the class always holds"),
+    ({"brief": []}, "brief: the class always holds brief_handles"),
     ({"verdict": ["verdict_written"]}, "verdict: the class always holds verdict_rules"),
-    ({"follow_up": ["brief_handles", "reviewer_rules"]}, "job 'reviewer_rules' is written for reviewer_report, not follow_up"),
+    ({"brief": ["report_written", "brief_handles", "reviewer_rules"]},
+     "job 'reviewer_rules' is written for reviewer_report, not brief"),
     ({"tool_request": ["brief_handles", "depends_on_links"]}, "job 'depends_on_links' is written for tool_brief"),
     ({"literature_report": ["report_written", "figures_in_catalog", "citations_resolve", "citations_evidence",
-                            "librarian_rules"]}, "job 'figures_in_catalog' is written for lead_report, worker_report"),
-    ({"reviewer_report": ["report_written", "citations_resolve", "citations_evidence", "worker_rules",
-                          "reviewer_rules"]}, "job 'worker_rules' is written for worker_report, not reviewer_report"),
-], ids=["lead without its citation jobs", "worker with none", "brief without its handles", "verdict without rules",
+                            "librarian_rules"]}, "job 'figures_in_catalog' is written for analyst_report"),
+    ({"reviewer_report": ["report_written", "citations_resolve", "citations_evidence", "analyst_rules",
+                          "reviewer_rules"]}, "job 'analyst_rules' is written for analyst_report, not reviewer_report"),
+], ids=["analyst without its citation jobs", "analyst with none", "brief without its handles", "verdict without rules",
         "a route job on a brief", "a tool brief's job on a request", "a write job on the librarian's editor",
         "another role's rules"])
 def test_a_class_keeps_its_invariant_jobs_and_holds_only_jobs_written_for_it(edit, said):
@@ -166,15 +183,15 @@ def test_a_run_binds_its_lists_and_a_mid_run_edit_of_the_file_changes_no_job(tmp
     report_jobs.bind(jobs, "r1")
     try:
         (config / "orchestration.yaml").write_text(yaml.safe_dump({"report_jobs": {}}))
-        assert [j.check.__name__ for j in class_jobs("follow_up")] == ["report_written", "brief_handles"]
-        assert report_jobs.bound_classes()["follow_up"] == ["report_written", "brief_handles"]
+        assert [j.check.__name__ for j in class_jobs("brief")] == ["report_written", "brief_handles"]
+        assert report_jobs.bound_classes()["brief"] == ["report_written", "brief_handles"]
         with pytest.raises(RuntimeError, match="differ from those run"):
             report_jobs.bind({**jobs, "tool_request": ["report_written", "brief_handles"]}, "r2")
     finally:
         report_jobs.release("r1")
     assert report_jobs.bound_classes() is None
-    with pytest.raises(ReportJobsError, match="follow_up: list the class's job names"):
-        class_jobs("follow_up")  # the file, broken now, is read again
+    with pytest.raises(ReportJobsError, match="brief: list the class's job names"):
+        class_jobs("brief")  # the file, broken now, is read again
 
 
 # ── resolve: absent and out-of-scope handles are worded apart ─────────────────────────────────
@@ -432,7 +449,7 @@ def test_a_value_given_to_a_call_is_a_resolve_reference_for_any_argument(tmp_pat
     from auto_research.report.render import render_report
     from auto_research.schemas import ReviewerReport
 
-    report = ReviewerReport(rationale="r", assign_to="human", title="T", key_findings=["k"],
+    report = ReviewerReport(rationale="r", title="T", key_findings=["k"],
                             sections=[{"heading": "H", "body": "b"}],
                             abstract=f"ObsID {{{{{call.handle}#/$args/obsid}}}} was folded.")
     rendered = render_report(report, store, tmp_path / "report", run_id="r1")
@@ -491,31 +508,22 @@ class _RequestingAdapter:
 
 
 @pytest.mark.slow  # the store client's own retries against a port nothing answers
-def test_a_store_outage_at_a_workers_record_check_stops_the_run_through_the_graph(tmp_path, monkeypatch):
+def test_a_store_outage_at_a_workers_record_check_ends_its_turn_as_a_run_incident(tmp_path, monkeypatch):
     """F3 + F4: a worker's turn_end checks its tool_request's record through production's store view; the
-    gateway does not answer, so the turn ends as a run incident, the debate does not carry on, the
-    analysis node re-raises it and the graph run stops: no lead cycle, no reviewer turn after it."""
-    from auto_research.consensus import DebateToConverge
-    from auto_research.graph import build_graph
-    from auto_research.schemas import ResearchRequest
-    from tests.test_graph import FakeIOAgent, FakeRetrieval, FakeReviewer, _invoke
-    from tests.test_provider_containment import _RecordingLead, _events, _monitor, _worker
+    gateway does not answer, so the turn ends as a run incident (an account-wide ``HarnessFault``), which the
+    spawn registry hands to the run as its stop, never to the parent as the child's outcome
+    (``units.spawn``; step 6a row S: no graph)."""
+    from tests.test_provider_containment import _events, _monitor, _worker
 
     monkeypatch.setenv("AUTO_RESEARCH_RUNTIME_DIR", str(tmp_path / "runtime"))
     monitor = _monitor(tmp_path)
     worker = _worker(tmp_path, _RequestingAdapter(), 0, monitor)
     worker.store_records = _silent_store_view(tmp_path, monkeypatch)
-    reviewer, lead = FakeReviewer(("analysts", "human")), _RecordingLead()
-    graph = build_graph(reviewer=reviewer, io_agent=FakeIOAgent(), retrieval=FakeRetrieval(), workers=[worker],
-                        lead=lead, consensus=DebateToConverge(max_rounds=3, monitor=monitor), monitor=monitor,
-                        report_formats=[])
     with pytest.raises(HarnessFault) as raised:
-        _invoke(graph, ResearchRequest(question="q"))
+        _run(worker.run_brief("q", sender="analyst_lead"))
     assert raised.value.account_wide and isinstance(raised.value.cause, StoreUnreachable)
     assert "did not answer the check of db data/k/s/a.dat" in str(raised.value.cause)
-    assert not lead.cycles and reviewer.arrivals == ["request"]
-    assert not _events(monitor, "analyst.worker.failed")  # the debate did not carry on
-    (fault,) = _events(monitor, "analyst_worker.analyze.harness_fault")
+    (fault,) = _events(monitor, "analyst.brief.harness_fault")
     assert fault.data.get("tool") == "turn_end"
 
 
@@ -555,8 +563,8 @@ def test_every_result_class_and_the_answer_hold_the_lineage_job_right_after_the_
             resolve_classes({"report_jobs": {**jobs, name: [j for j in listed if j != "citations_lineage"]}})
     for name in (*BRIEF_CLASSES, "job", "verdict"):
         assert "citations_lineage" not in jobs[name] and "citations_lineage" not in required_jobs(name)
-    with pytest.raises(ReportJobsError, match="job 'citations_lineage' is written for answer, lead_report"):
-        resolve_classes({"report_jobs": {**jobs, "follow_up": [*jobs["follow_up"], "citations_lineage"]}})
+    with pytest.raises(ReportJobsError, match="job 'citations_lineage' is written for analyst_report, answer, literature_report"):
+        resolve_classes({"report_jobs": {**jobs, "brief": [*jobs["brief"], "citations_lineage"]}})
 
 
 
@@ -583,13 +591,13 @@ def test_an_evidence_value_whose_chain_reaches_no_store_object_is_refused_naming
              f'- The paper gives {{{{{paper.handle} "2.5" Table 1}}}}; the first fit is {{{{{unread.handle}}}}}.\n')
     unread_finding = f'- PD {{{{{unread.handle} "PD = 4.0213 %"}}}}.\n'
     _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
-        "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n" + cited + unread_finding)}))
+        "# summary\nAdjudicated.\n# status\nsucceeded\n# findings\n" + cited + unread_finding)}))
     refused = _run(provider.execute("turn_end", {"summary": "s"}))
 
     assert refused.is_error and "result · evidence:" in refused.text, refused.text
     assert (f'finding 3, line 1:4: {{{{{unread.handle} "PD = 4.0213 %"}}}} is evidence from fit, and its chain '
             "reaches no store object: fit, and every call whose result it took, read no store record and wrote "
-            "none. Rest the claim on a value whose chain reaches the store: a worker runs a tool") in refused.text
+            "none. Rest the claim on a value whose chain reaches the store: an analyst runs a tool") in refused.text
     assert f"cite it whole as {{{{{unread.handle}}}}}." in refused.text
     for handle in (read.handle, derived.handle, paper.handle):
         assert handle not in refused.text
@@ -614,7 +622,7 @@ def test_the_lineage_refusal_names_each_place_as_written_and_leaves_a_refused_ci
     provider, _, _ = _lead(tmp_path, store)
     mine = f'{{{{self:{own.handle.split(":")[1]} "PD = 4.0213 %"}}}}'
     _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
-        f"# summary\nWe find {mine}.\n# status\nsucceeded\n# rework\nfalse\n# findings\n"
+        f"# summary\nWe find {mine}.\n# status\nsucceeded\n# findings\n"
         f"- Again,\n  {mine}.\n- The peer {{{{{peer.handle} \"PD = 5.5 %\"}}}}.\n"
         f'- Misquoted {{{{{misquoted.handle} "PD = 6.5 %"}}}}.\n')}))
     refused = _run(provider.execute("turn_end", {"summary": "s"}))
@@ -652,7 +660,7 @@ def test_a_value_computed_only_from_choices_is_a_choice_the_lineage_job_lets_sta
     chosen = f"- The model gives {{{{{model}#/flux}}}}, scaled {{{{{scaled}#/value}}}}.\n"
     loose_finding = f"- The file gives {{{{{on_file}#/flux}}}}.\n"
     _run(provider.execute(WRITE_REPORT_TOOL, {"content": (
-        "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n" + chosen + loose_finding)}))
+        "# summary\nAdjudicated.\n# status\nsucceeded\n# findings\n" + chosen + loose_finding)}))
     refused = _run(provider.execute("turn_end", {"summary": "s"}))
 
     assert refused.is_error and "result · evidence:" in refused.text, refused.text

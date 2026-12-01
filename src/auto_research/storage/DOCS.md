@@ -66,7 +66,7 @@ Local development ingestion logs are written under `logs/dev/step-4/`.
 - `StoredPaper(PaperRecord)` — read model with `id` and `inserted_at`.
 - `MemoryRecord(paper_id: int | None = None, summary: str, tags: list[str] =
   [], mem_abbrev: str | None = None)` — memory input model. `mem_abbrev` is
-  the IO-team consensus abbreviation written to the new `memory.mem_abbrev`
+  the librarian's abbreviation written to the new `memory.mem_abbrev`
   column.
 - `QueryLogRecord(role: str, query: str, source: str, n_results: int,
   latency_ms: float)` — query log input model.
@@ -107,3 +107,4 @@ Compacted 2026-10-19 (every entry); detail in git history.
   embeddings); paper identity is the PDF hash (`papers.sha256` unique; `paper_record_from_result`
   removed; fresh DB); `check_database_health()` + `EXPECTED_TABLES` (preflight `database_health`).
 - 2026-09-24 — `librarian_io_enrich_stub` deleted; the librarian writes paper and memory rows.
+- 2026-12-01 — Step 6a row S: a docstring names the librarian (no consensus package).

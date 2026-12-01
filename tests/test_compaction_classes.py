@@ -18,7 +18,7 @@ import pytest
 
 from auto_research.agents import compaction, history
 from auto_research.agents.react import ReadOnlyToolProvider, ToolOutcome
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.env import CompactionConfig
 from auto_research.harness import context
 from auto_research.models.types import (
@@ -113,8 +113,8 @@ class _Seat:
         self.provider = _Provider(script)
         self.monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
         self.store = ReceiptStore.for_run(tmp_path / "run")
-        self.worker = AnalystWorkerAgent(
-            model=ModelHandle(role="analyst_worker", provider=self.provider,
+        self.worker = AnalystAgent(
+            model=ModelHandle(role="analyst", provider=self.provider,
                               config=member or _member()),
             prompt="w", monitor=self.monitor)
         self.worker.agent_key = KEY

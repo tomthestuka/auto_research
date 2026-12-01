@@ -8,6 +8,8 @@ what the model actually received: the conversation, the call-time figures, the d
 
 from __future__ import annotations
 
+from auto_research.units.pipeline import TurnChainOutcome
+
 import asyncio
 import copy
 import json
@@ -18,7 +20,7 @@ import pytest
 
 from auto_research.agents import history
 from auto_research.agents.react import ToolOutcome
-from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent, AnalystAgent
 from auto_research.models.types import ModelMessage, ModelResponse, ToolCall, ToolResultMessage
 from auto_research.monitor import RunMonitor
 from auto_research.provenance.store import ReceiptStore
@@ -113,8 +115,8 @@ def _as_sent(call: history.ModelCall) -> dict:
     return _snapshot(call.messages, call.images, call.documents, call.tools)
 
 
-def _worker(model, monitor, key="analyst_worker_0") -> AnalystWorkerAgent:
-    worker = AnalystWorkerAgent(model=model, prompt="you are a worker", monitor=monitor)
+def _worker(model, monitor, key="analyst_worker_0") -> AnalystAgent:
+    worker = AnalystAgent(model=model, prompt="you are a worker", monitor=monitor)
     worker.agent_key = key
     return worker
 
@@ -271,8 +273,6 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     """Drive the real lead loop and chain driver over a scripted model (batches of calls)."""
     from tests.chain_stub import StubSession, stub_link_narrative
     from tests.test_lead_forms import GOOD_LINK
-
-    from auto_research.agents.react import LeadCycle, LeadCycleOutcome
     from auto_research.agents.roles import _ChainDriver
     from auto_research.schemas import AuthoringDecision, ToolSpec
 
@@ -288,7 +288,7 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
                                   for k, (name, args) in enumerate(batch)])
         for i, batch in enumerate(script)
     ])
-    lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
+    lead = AnalystAgent(model=model, prompt="lead", monitor=monitor)
     lead.agent_key = "analyst_lead"
     # Each link builds on the one before, so they open one after the other (row K5).
     specs = [ToolSpec.model_validate({**GOOD_LINK, "proposed_tool_name": f"tool_{i}",
@@ -317,7 +317,7 @@ def _lead_turn(tmp_path, monkeypatch, script, links=1):
     from auto_research.units.pipeline import ToolkitQueue
 
     driver = _ChainDriver(
-        lead=lead, provider=provider, outcome=LeadCycleOutcome(filed=None, author_budget=3), messages=messages,
+        lead=lead, provider=provider, outcome=TurnChainOutcome(author_budget=3), messages=messages,
         pool=ToolkitQueue(toolkit="research_toolkit", cap=3),
     )
     # Filed as the lead files it (C3): one brief report per link, queued in order.

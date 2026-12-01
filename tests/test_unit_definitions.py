@@ -28,7 +28,7 @@ from auto_research.agents.librarian_tools import LIBRARIAN_SOURCE
 from auto_research.agents.react import CHANNEL_TOOLS
 from auto_research.agents.reviewer_tools import REVIEWER_SOURCE
 from auto_research.agents.report_edit import ANALYST_BLOCKS, LIBRARIAN_BLOCKS, REVIEWER_BLOCKS
-from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+from auto_research.agents.roles import AnalystAgent, AnalystAgent, LibrarianIOAgent, ReviewerAgent
 from auto_research.config_paths import CONFIG_DIR_ENV, repo_config_dir
 from auto_research.guard.report import REPORT_TOOLS
 from auto_research.schemas import AnalystReport, ReviewerReport, UnitDefinition
@@ -48,18 +48,17 @@ from auto_research.units.definitions import (
 )
 from tests.invariants.drivers import open_run
 
-NAMES = ("reviewer", "librarian_io", "analyst_worker", "analyst_lead")
+NAMES = ("reviewer", "librarian_io", "analyst")
 
 #: The class the graph builds for each definition (``graph.runtime.run_research``).
 ROLE_CLASS = {
     "reviewer": ReviewerAgent,
     "librarian_io": LibrarianIOAgent,
-    "analyst_worker": AnalystWorkerAgent,
-    "analyst_lead": AnalystLeadAgent,
+    "analyst": AnalystAgent,
 }
 
 #: Each definition's seat in the recorded tool names (the drivers' role names).
-FIXTURE_SEAT = {"reviewer": "reviewer", "librarian_io": "librarian", "analyst_worker": "worker", "analyst_lead": "lead"}
+FIXTURE_SEAT = {"reviewer": "reviewer", "librarian_io": "librarian", "analyst": "worker"}
 
 FIXTURE = Path(__file__).parent / "fixtures" / "report_tool_definitions.json"
 
@@ -120,30 +119,30 @@ _DROP = object()
 
 #: (file, field, value, what the refusal says): one edit of today's definition per refusal.
 REFUSALS = [
-    ("analyst_worker", "validators", ["worker_report_problems"], "Extra inputs are not permitted"),
+    ("analyst", "validators", ["analyst_report_problems"], "Extra inputs are not permitted"),
     ("reviewer", "tool_sets", ["read_file", "shell"], "unknown name 'shell'"),
     ("librarian_io", "report", "LibrarianReport", "unknown name 'LibrarianReport'"),
     ("reviewer", "prompt", "coder.md", "unknown name 'coder.md'"),
-    ("analyst_lead", "model", "no_such_role", "unknown name 'no_such_role'"),
-    ("analyst_worker", "toolkits", ["other_toolkit"], "unknown name 'other_toolkit'"),
+    ("analyst", "model", "no_such_role", "unknown name 'no_such_role'"),
+    ("analyst", "toolkits", ["other_toolkit"], "unknown name 'other_toolkit'"),
     ("reviewer", "caps.react_loop", "react_loop_absolute_cap", "unknown name 'react_loop_absolute_cap'"),
     ("reviewer", "name", "reviewer2", "differs from the file's stem"),
     ("reviewer", "reach.network", "no", "valid boolean"),
-    ("analyst_lead", "grant", _DROP, "Field required"),
-    ("analyst_lead", "grant.spawn", ["Analyst-Worker"], "should match pattern"),
-    ("analyst_lead", "grant.author_tools", ["no_such_toolkit"], "grant.author_tools: unknown name 'no_such_toolkit'"),
+    ("analyst", "grant", _DROP, "Field required"),
+    ("analyst", "grant.spawn", ["Analyst-Worker"], "should match pattern"),
+    ("analyst", "grant.author_tools", ["no_such_toolkit"], "grant.author_tools: unknown name 'no_such_toolkit'"),
     ("librarian_io", "grant.author_tools", ["research_toolkit"], "'literature_report' holds no briefs"),
-    ("analyst_lead", "grant.children", ["analyst_worker"], "Extra inputs are not permitted"),
-    ("analyst_lead", "coding_pipeline", "research_toolkit", "Extra inputs are not permitted"),
+    ("analyst", "grant.children", ["analyst"], "Extra inputs are not permitted"),
+    ("analyst", "coding_pipeline", "research_toolkit", "Extra inputs are not permitted"),
     ("reviewer", "grant.max_agents", 0, "greater than or equal to 1"),
     ("reviewer", "grant.max_depth", "5", "valid integer"),
-    ("analyst_lead", "spawn", ["analyst_worker"], "Extra inputs are not permitted"),
-    ("analyst_worker", "environments", ["analysis"], "Extra inputs are not permitted"),
+    ("analyst", "spawn", ["analyst"], "Extra inputs are not permitted"),
+    ("analyst", "environments", ["analysis"], "Extra inputs are not permitted"),
     ("librarian_io", "caps", _DROP, "Field required"),
     ("reviewer", "source", "rev:d1", "should match pattern"),
-    ("analyst_worker", "execution", _DROP, "Field required"),
-    ("analyst_worker", "execution", "yes", "valid boolean"),
-    ("analyst_lead", "toolkits", ["research_toolkit"], "execution must be true"),
+    ("analyst", "execution", _DROP, "Field required"),
+    ("analyst", "execution", "yes", "valid boolean"),
+    ("reviewer", "toolkits", ["research_toolkit"], "execution must be true"),
     ("reviewer", "tool_sets", ["read_file", "list_dir", "web", "papers", "literature"], "more than once"),
 ]
 
@@ -269,7 +268,7 @@ def test_turn_end_runs_its_report_class_jobs_and_the_budget_reads_the_cap_key(de
 def test_the_sources_are_the_ones_production_mints_under(definitions):
     assert definitions["reviewer"].source == REVIEWER_SOURCE
     assert definitions["librarian_io"].source == LIBRARIAN_SOURCE
-    assert definitions["analyst_worker"].source is None and definitions["analyst_lead"].source is None
+    assert definitions["analyst"].source is None
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -297,11 +296,15 @@ def test_the_tool_sets_execution_toolkits_and_pipeline_are_what_each_seat_offers
     assert not set(CODING_PIPELINE_TOOLS) & set(names)
 
 
-def test_only_the_lead_queries_the_catalog_and_it_does_with_a_store(definitions, tmp_path):
-    lead = readonly_tools_for(definitions["analyst_lead"], roots=[tmp_path], catalog={"db": object()})
-    assert "catalog" in definitions["analyst_lead"].tool_sets
+def test_only_the_coordinator_queries_the_catalog_and_it_does_with_a_store(definitions, tmp_path):
+    # Step 6a row S: no template holds the catalog; the default topology's coordinating seat does (its edits).
+    from tests.seats import coordinator_definition
+
+    coordinator = coordinator_definition()
+    lead = readonly_tools_for(coordinator, roots=[tmp_path], catalog={"db": object()})
+    assert "catalog" in coordinator.tool_sets
     assert set(TOOL_SETS["catalog"]) <= {d["name"] for d in lead.tool_definitions()}
-    assert [n for n, d in definitions.items() if "catalog" in d.tool_sets] == ["analyst_lead"]
+    assert [n for n, d in definitions.items() if "catalog" in d.tool_sets] == []
 
 
 # -- the JSON Schema ---------------------------------------------------------------------------

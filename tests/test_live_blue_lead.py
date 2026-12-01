@@ -94,7 +94,7 @@ async def _wired_lead(monitor, control, keys):
     production loads them), `wire_unit` (run_research's unit wiring: its own catalog login issued into
     the run's ``keys``, production's web source and retrieval), and the quick channel
     (`attach_channel`). Returns ``(lead, store, work)``; ``work`` is a worker's folder of the run."""
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import create_run_workspace, run_dir
     from auto_research.units.wiring import attach_channel, wire_unit
@@ -102,7 +102,7 @@ async def _wired_lead(monitor, control, keys):
 
     run_id = monitor.run_id
     folders = create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
-    lead = AnalystLeadAgent(monitor=monitor)
+    lead = AnalystAgent(monitor=monitor)
     await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
     attach_channel((lead,), run_id=run_id, run_control=control, monitor=monitor)
     return lead, ReceiptStore.for_run(run_dir(run_id)), folders["analyst_worker_0"]

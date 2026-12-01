@@ -3,6 +3,8 @@ on throwaway stores in temporary folders on local disk: real versitygw (+ IAM) a
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 import json
 import os
@@ -435,7 +437,7 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
     # the toolkit contract: a configuration declares one (the launch refuses one without it).
     make_store({"toolkits": [{"name": "research_toolkit", "root": str(tmp_path / "toolkit"),
                               "template_package": "x_utils", "authoring_branch": "ai", "default_env": "analysis"}]})
-    lead = definition_of("analyst_lead")  # names the default store (reach.stores), loaded before the rename
+    lead = coordinator_definition()  # names the default store (reach.stores), loaded before the rename
     path = tmp_path / "config" / "orchestration.yaml"
     config = yaml.safe_load(path.read_text())
     config["stores"][0]["name"] = "other"
@@ -450,7 +452,7 @@ def test_a_configuration_without_the_default_store_is_refused_never_silently_sto
                                         stores=runtime.bound_stores()))
         # The launch refuses the same configuration earlier, at the definitions (unit_definitions).
         with pytest.raises(DefinitionError, match=r"reach\.stores: unknown name 'db' \(known: other\)"):
-            definition_of("analyst_lead")
+            coordinator_definition()
     finally:
         runtime.release_run_stores("run-nodefault")
 

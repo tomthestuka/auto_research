@@ -21,29 +21,35 @@ and supports no claim, and an honest failure is a normal outcome of a run.
 ## How it works
 
 ```
-research question ─► REVIEWER (sole I/O: scope · plan · assign · cross-check against the literature)
-                       │ assign_to
-           ┌───────────┼────────────────────────┐
-           ▼           ▼                        ▼
-       LIBRARIAN    ANALYSTS                   YOU
-       search,      workers run toolkit tools  the report is published and sent;
-       read papers  and debate; the lead       your reply is a nudge back to
-       in full      judges, and briefs the     the reviewer; `done` ends the run
-           │        coding pipeline when a
-           │        capability is missing
-           └───────────┴──► every result returns to the reviewer
+research question ─► REVIEWER (the root: scope · plan · brief its children · cross-check against the literature)
+                       │ spawn · rebrief · wait_for_reply (inside its turn)
+           ┌───────────┴────────────┐
+           ▼                        ▼
+       LIBRARIAN               COORDINATING ANALYST ─ spawn · rebrief ─► ANALYSTS
+       search, read papers     cuts its brief into tasks,              run toolkit tools
+       and pages in full       weighs their reports, briefs            in jailed sessions
+           │                   the coding pipeline when a
+           │                   capability is missing
+           └───────────┴──► each child's report returns to its parent
+                       │
+ the reviewer's report ─► published and sent to YOU ─► your reply is a nudge for its next turn; `done` ends the run
 ```
 
-- **The reviewer** scopes your question, routes the work (to the librarian, the analysts or you)
-  and cross-checks results against the literature. It sends work back at most `max_iterations`
-  times per route. Your replies are guidance, never evidence; files you send become receipts.
+- **The run's team is a topology** of starting seats (`run_research(topology=…)`): by default the
+  reviewer at the root, the librarian and a coordinating analyst under it. No agent routes by turns:
+  each hands its children their work inside its own turn, and a router runs the root's turns and
+  the edge to you.
+- **The reviewer** scopes your question, briefs the librarian and the coordinating analyst (and
+  spawns more agents when the plan needs them), and cross-checks results against the literature.
+  Its report goes to you; your replies are guidance, never evidence; files you send become receipts.
 - **The librarian** searches (NASA ADS, arXiv, the web) and reads papers and pages in full, then
   files a literature report.
-- **The analysts.** Workers run the toolkit's tools in persistent, jailed Python sessions, each call
-  in its package's tested software environment, and debate to agreement (at most 3 rounds). The
-  lead decides: send the work back with a probe, or accept the result. A missing capability becomes
-  a brief to the coding pipeline (below); a new tool is available to the workers as soon as it is
-  committed.
+- **The analysts.** One analyst definition: a working analyst runs the toolkit's tools in
+  persistent, jailed Python sessions, each call in its package's tested software environment; the
+  coordinating analyst cuts its brief into tasks, spawns analysts on them, weighs their reports and
+  re-briefs where the evidence is thin (each child takes at most `max_briefs` briefs). A missing
+  capability becomes a brief to the coding pipeline (below); a new tool is available to the analysts
+  on its toolkit as soon as it is committed.
 - **Every agent is one kind of unit.** Each role is a definition in `config/units/<name>.yaml`
   (model, prompt, report type, tools, what it may read and write, what it may spawn). A unit writes
   one report while it works and can leave only by filing it through a validator: every handle must
@@ -70,8 +76,8 @@ toolkit. Before anything lands, the toolkit's CI pipeline checks the change's sc
 environments, a no-fabrication scan, the tool's structure and declared return values, the change's
 tests (run twice) and the earlier fast tests, and runs the CI jobs the toolkit declares in its own
 `ci.yaml`. A co-lead from a different model vendor than the coder then reviews it. Only a change
-that passes both is committed, one commit per tool, on the authoring branch. By default the analyst
-lead may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
+that passes both is committed, one commit per tool, on the authoring branch. By default the
+coordinating analyst may start coding work; any unit whose grant names a toolkit (`author_tools`) may too. Each run
 has a credit budget per toolkit (`tool_author_cap`), and parallel links land one at a time.
 
 ### Two repositories
@@ -94,7 +100,7 @@ has a credit budget per toolkit (`tool_author_cap`), and parallel links land one
 - **The toolkit**: a checkout of `research_toolkit` (or your own toolkit following the same
   contract).
 - **Analysis software** your toolkit's environments use outside conda (for X-ray work: HEASoft and
-  CALDB). Without it the graph still runs; only the analysts' tool calls fail.
+  CALDB). Without it a run still runs; only the analysts' tool calls fail.
 - **Optional:** `lualatex` for the PDF report; `poppler-utils` (`pdftoppm`) when a paper-reading
   unit runs on `claude-agent-sdk` (the launch refuses without it); `/usr/bin/unshare` for a
   network-less unit on `claude-agent-sdk`; a Telegram bot (or Slack app) to talk to a run from your
@@ -152,8 +158,8 @@ put extra read-only software folders under `agent_fs_readonly` instead.
 | `.env` | Never committed (`cp .env.example .env`). Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ZAI_API_KEY`, `DASHSCOPE_API_KEY`; optional `<PROVIDER>_API_KEY_FALLBACK` (a key of another organization, used on a rate limit or spent balance; Anthropic and OpenAI). `ADS_DEV_KEY`, `TAVILY_API_KEY`. The data store's admin secrets. Optional LangSmith tracing. Your chat connector's tokens (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; or `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_HUMAN_CHANNEL`). |
 | `config/models.yaml` | Each role's models (below). No model identifier lives in code. |
 | `config/model_capabilities.yaml` | What each model accepts (images, PDFs), from each vendor's model page. A model without an entry is refused at launch. |
-| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_iterations`, `debate_max_rounds`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction settings, `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
-| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus any per-agent edits you pass (`run_research(seats={instance: {field: value}})`), so, for example, one worker can use another toolkit. |
+| `config/orchestration.yaml` | Machine-local (gitignored; template `orchestration.yaml.example`): `runtime_dir`, caps (`max_briefs`, `react_loop_cap`, `max_agents`, `max_depth`, `tool_author_cap`), the toolkit block `toolkits:`, `human_envs`, `env_externals`, `test_data`, `stores:`, `agent_fs_readonly`, compaction settings, `report_formats`, `report_jobs` (each report type's validation steps; keep the template's), the chat channel (`human_channel`, `channel_mirror`, `human_response_timeout_s`), provider retry policy. |
+| `config/units/<name>.yaml` | One template per role: `reviewer`, `librarian_io`, `analyst` (and the opt-in `overseer`). Each agent of a run runs from its own copy, `<runtime_dir>/runs/<run_id>/seats/<instance>.yaml`, written at launch from its template plus its seat's edits in the run's topology (`run_research(topology=…)`, or `--topology FILE`), or at spawn from the template and its parent's choices, so, for example, one analyst can use another toolkit. |
 | `config/code_gate.yaml` | The coding pipeline's no-fabrication scan lists. |
 | `prompts/` | The only text a model sees as its instructions: `conventions.md`, then (for an agent on an SDK) `runtime_<package>.md`, then the role's own file. |
 | `AUTO_RESEARCH_CONFIG_DIR` | Optional: use another configuration directory (all the files above and `units/`), for example to try other models in the seats without editing this one. |
@@ -165,7 +171,8 @@ Every key is documented in `config/DOCS.md`.
 ## The data store
 
 Science data lives in a store: S3 objects plus a Postgres catalog. Agents reach it only through
-toolkit tools; each agent gets its own keys for the run (workers may write, the lead only read),
+toolkit tools; each agent gets its own keys for the run (a working analyst may write, the
+coordinating analyst only read),
 every read is pinned to a version, and every write is create-once and named by the recipe that made
 it. A run starts the local servers (versitygw and Postgres) before its launch checks, revokes the
 keys of dead runs, reconciles the catalog with the files, and leaves the servers running. The
@@ -320,21 +327,21 @@ cited value is checked to exist, not that it is the quantity the sentence claims
 another. Providers: OpenAI, Anthropic, Google, DeepSeek, Z.AI and Alibaba. The launch checks every
 model's key and sends each chat model one tiny image and one tiny PDF (the only paid launch check).
 
-Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analyst lead Claude Opus 5; workers Claude
-Sonnet 5 (+ GPT-5.6 Terra); librarian Claude Sonnet 5; coder DeepSeek V4.1-Flash through Codex;
-co-lead GPT-5.6 Sol; status reporter GPT-5.6 Luna. The coder, the co-lead and the agent holding the
-coding work must be from different vendors (checked at launch). The reviewer, lead and workers must
-accept images, since figures are sent to them.
+Defaults: reviewer Claude Fable 5 (+ GPT-5.6 Sol); analysts Claude Sonnet 5 (+ GPT-5.6 Terra, Claude
+Opus 5), the coordinating analyst on Claude Opus 5; librarian Claude Sonnet 5; coder DeepSeek
+V4.1-Flash through Codex; co-lead GPT-5.6 Sol; status reporter GPT-5.6 Luna. The coder, the co-lead
+and the agent holding the coding work must be from different vendors (checked at launch). The
+reviewer and the analysts must accept images, since figures are sent to them.
 
 ---
 
 ## What works today
 
-- Full runs: question → literature → analysis → review → report to you, with your replies steering
-  the next pass.
+- Full runs: your question → the reviewer briefs the librarian and the coordinating analyst, who
+  spawns analysts on the data → the reviewer's report to you, with your replies steering its next turn.
 - Any role on any of the six providers, on our own loop or on `claude-agent-sdk` / `openai-codex`.
-- Tool authoring through the coding pipeline into the toolkit's authoring branch, by the analyst
-  lead or any agent granted a toolkit; new tools are callable in the same run.
+- Tool authoring through the coding pipeline into the toolkit's authoring branch, by the
+  coordinating analyst or any agent granted a toolkit; new tools are callable in the same run.
 - Several toolkits in one run (each analysis agent runs one), helper agents spawned from briefs,
   questions between agents.
 - Stop, steer, status from Telegram or Slack; resume after a stop or a crash.
@@ -345,8 +352,7 @@ accept images, since figures are sent to them.
 ### Not yet available
 
 - The browser UI (a map of the agents to configure, launch, watch and steer a run).
-- Team layouts other than the reviewer / librarian / analysts graph (you can edit each agent's
-  configuration at launch, not the routing).
+- Editing a topology in a browser (today a topology is code or a YAML/JSON file passed at launch).
 - The reviewer freeing store space by retiring products (only you can, with `store retire`).
 - A remote S3 store (the configuration is accepted; issuing per-agent keys on it is not built).
 - macOS, containers or remote execution backends (only local `bwrap`).

@@ -105,15 +105,20 @@ class InboxEntry:
     are listed for the recipient to open, never admitted to its citable scope.
     """
 
-    __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation", "msg_id")
+    __slots__ = ("sender", "text", "handles", "kind", "in_conversation", "noted", "conversation", "msg_id",
+                 "figures")
 
     def __init__(
         self, sender: str, text: str, handles: tuple[str, ...] = (), kind: str = "message",
         in_conversation: bool = False, noted: bool = False, msg_id: str | None = None,
+        figures: tuple[Any, ...] = (),
     ) -> None:
         self.sender = sender
         self.text = text
         self.handles = tuple(handles)
+        # The figures the text shows (``FigureRef``: a child's report's placed figures, step 6a row S),
+        # attached as images where it is shown, within the seat's image budget (``guard.channel.Inbox``).
+        self.figures = tuple(figures)
         # Shown already, kept unanswered in the seat's conversation by an agent runtime (E13,
         # ``harness.driven``): its next delivery points to it rather than repeating it.
         self.in_conversation = in_conversation
@@ -371,9 +376,11 @@ class RunControl:
         in_conversation: bool = False,
         noted: bool = False,
         msg_id: str | None = None,
+        figures: tuple[Any, ...] = (),
     ) -> bool:
         """Queue a text for ``agent_key``'s inbox (delivered at its next ReAct boundary), recorded
         ``inbox.put`` on the bound ledger; returns whether it was queued.
+        ``figures``: the figures the text shows (``FigureRef``), recorded with the put;
         ``in_conversation``: a text put back that the seat's runtime already holds (E13);
         ``noted``: a text put back that the seat was shown already (its exchange holds it);
         ``msg_id``: the put's deterministic id, when the runtime re-issues it (R1); else one is
@@ -392,7 +399,8 @@ class RunControl:
         roster), so there is no shared "all" bucket to race — each role owns its own inbox.
         """
         entry = InboxEntry(sender, message, handles=handles, kind=kind,
-                           in_conversation=in_conversation, noted=noted, msg_id=msg_id or uuid4().hex)
+                           in_conversation=in_conversation, noted=noted, msg_id=msg_id or uuid4().hex,
+                           figures=figures)
         if entry.msg_id in self._known:
             return False
         self._journal(INBOX_PUT, agent_key, _put_data(agent_key, entry))
@@ -604,6 +612,8 @@ class RunControl:
 def _put_data(agent_key: str, entry: InboxEntry, *, requeued: bool = False) -> dict[str, Any]:
     data = {"to": agent_key, "msg_id": entry.msg_id, "from": entry.sender, "kind": entry.kind,
             "text": entry.text, "handles": list(entry.handles), "noted": entry.noted}
+    if entry.figures:
+        data["figures"] = [f.model_dump(mode="json") for f in entry.figures]
     return {**data, "requeued": True} if requeued else data
 
 
@@ -623,7 +633,7 @@ class InboxState:
 def inbox_state(rows: Iterable[Mapping[str, Any]]) -> InboxState:
     """Every seat's pending inbox from the run's ledger rows (``monitor.events.read_rows``): the
     entries whose last ``inbox.put`` no later ``inbox.shown`` or ``inbox.cleared`` names, each as
-    put (sender, kind, text, handles, ``noted``, id). A text handed back as a pointer into a
+    put (sender, kind, text, handles, ``noted``, id, figures). A text handed back as a pointer into a
     runtime's conversation (E13) comes back whole: the session holding it may be gone. Reads only;
     the resume sequence queues them (:meth:`RunControl.restore_inbox`)."""
     puts: dict[str, Mapping[str, Any]] = {}
@@ -641,12 +651,15 @@ def inbox_state(rows: Iterable[Mapping[str, Any]]) -> InboxState:
                 puts.pop(str(msg_id), None)
                 if event == INBOX_CLEARED:
                     known.discard(str(msg_id))  # cleared: a later put of it is a new one
+    from auto_research.schemas import FigureRef
+
     pending: dict[str, list[InboxEntry]] = {}
     for msg_id, data in puts.items():
         pending.setdefault(str(data["to"]), []).append(InboxEntry(
             str(data.get("from") or ""), str(data.get("text") or ""),
             handles=tuple(str(h) for h in data.get("handles") or ()), kind=str(data.get("kind") or "message"),
-            noted=bool(data.get("noted")), msg_id=msg_id))
+            noted=bool(data.get("noted")), msg_id=msg_id,
+            figures=tuple(FigureRef.model_validate(f) for f in data.get("figures") or ())))
     return InboxState(pending, frozenset(known))
 
 

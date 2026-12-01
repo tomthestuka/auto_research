@@ -131,8 +131,8 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
     rows AC, AO; step 3 DR3), paired with a provider that runtime speaks: a unit granted the coding
     pipeline (the pipeline's own rule, :func:`pipeline_runtime_problem`), and every role that is not
     a unit (the co-lead, the status monitor), runs on our own loop. ``definitions``: by name or instance (a run's seats, ``units.seats.seat_definitions``: their
-    own ``model`` roles), default every definition in the configuration (then a role no definition
-    uses is checked as no unit). Raises ``ValueError`` naming the member and the role. Returns the
+    own ``model`` roles), default every definition in the configuration and every starting seat of the
+    launch (``units.definitions.launch_definitions``; then a role no definition uses is checked as no unit). Raises ``ValueError`` naming the member and the role. Returns the
     cautions on pairings never exercised live (:data:`UNVERIFIED_PAIRINGS`), for the launch to warn."""
     from auto_research.models import load_registry, split_model
     from auto_research.units.runtime import OWN_RUNTIME
@@ -148,10 +148,10 @@ def check_unit_runtimes(definitions: Any = None) -> list[str]:
             if other.runtime == OWN_RUNTIME:
                 continue
             if users is None:  # read only when a member names another runtime
-                if templates:
-                    from auto_research.units.definitions import load_definitions
+                if templates:  # each template and each starting seat of the launch (its edits applied)
+                    from auto_research.units.definitions import launch_definitions
 
-                    definitions = load_definitions()
+                    definitions = launch_definitions()
                 users = {}
                 for definition in definitions.values():
                     users.setdefault(split_model(definition.model)[0], []).append(definition)

@@ -100,8 +100,8 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   the returned keys as one JSON blob named on the receipt (`returned_sha256`, hash-checked on every
   read), and a reference resolves against that. A brief that names a handle not in the run is
   refused at the author's `turn_end` (`brief_handle_problems`: every brief's text fields, through
-  `agents.react.turn_brief_problems`: the worker's `tool_request`, the lead's `what_to_probe`, the
-  reviewer's `follow_up`, a tool brief; row BR).
+  `agents.react.turn_brief_problems`: an analyst's `tool_request` or a tool brief; row BR; the
+  `what_to_probe` and `follow_up` briefs went with step 6a row S).
 - **View is global, citing is scoped** (user ruling 2026-10-27). Any unit opens any receipt of the
   run (`RunView`: `view_receipt`, a `$ref`, a message's handles); what it may rest a number on is
   its own `ScopedLookup`.
@@ -691,3 +691,4 @@ Rulings in force:
   (`ledger_end`), skips a torn line that ends it and refuses one a whole line follows (damage), as the
   writer refuses it.
 - 2026-12-01 — Docs drift fixed: a typed number is text (2026-11-28); `COPY_MIN_DIGITS` gates only quote copies and bare-number quotes.
+- 2026-12-01 — Step 6a row S: a brief is an analyst's `tool_request` or a tool brief (`refs.unviewable_handles` docstring).

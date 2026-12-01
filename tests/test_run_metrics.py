@@ -49,8 +49,8 @@ def _write_ledger(path: Path) -> None:
         monitor = RunMonitor(chatter=10, jsonl_path=path)
         meter = CostMeter(monitor=monitor)
         await monitor.open_instance("reviewer", definition="reviewer")
-        await monitor.open_instance("reviewer/c1", definition="analyst_worker", parent="reviewer", call="c1")
-        await monitor.open_instance("reviewer/c1/c2", definition="analyst_worker", parent="reviewer/c1", call="c2")
+        await monitor.open_instance("reviewer/c1", definition="analyst", parent="reviewer", call="c1")
+        await monitor.open_instance("reviewer/c1/c2", definition="analyst", parent="reviewer/c1", call="c2")
         await Seat("reviewer", meter).turn([("reviewer", 10, 1)])
         await Seat("reviewer/c1", meter).turn([("analyst_worker", 20, 2), ("coder", 100, 0)])
         await Seat("reviewer/c1/c2", meter).turn([("analyst_worker", 5, 5)])
@@ -305,7 +305,7 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     # The child's member is priced, and its first call reports its usage: the run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
     config = yaml.safe_load(models.read_text(encoding="utf-8"))
-    config["roles"]["analyst_worker"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
+    config["roles"]["analyst"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
     models.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
         ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])
@@ -313,12 +313,12 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     def cite(sent):
         handle = handles_in(sent.user_text(), source, "r")[0]
         claim = f"The band ratio is {{{{{handle}#/ratio}}}}, read from the result {{{{{handle}}}}}."
-        return ("write_report", {"content": report_content("reviewer", assign_to="human", claim=claim)})
+        return ("write_report", {"content": report_content("reviewer", claim=claim)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": ""}),  # answered before the registry: not sent
+        ("spawn", {"definition": "analyst", "name": child, "brief": ""}),  # answered before the registry: not sent
         ("spawn", {"definition": "no_such_definition", "name": child, "brief": "Say what the product holds."}),
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": "Say what the product holds."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": "Say what the product holds."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("ask", {"to": "human", "brief": JOB}),
         ("ask", {"to": child, "brief": JOB, "urgency": "high"}),  # an undeclared argument: the door refuses
@@ -349,9 +349,9 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     # Both waits parked until the child's report and its answer came: time passed in each.
     assert metrics["waits"]["calls"] == 2 and metrics["waits"]["idle_s"] > 0
     # Each class as the door recorded it on the accepted turn, none read from a template.
-    assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "worker_report": 1}
+    assert metrics["reports"] == {"answer": 1, "reviewer_report": 1, "analyst_report": 1}
     assert metrics["report_status"] == {"answer": {"succeeded": 1}, "reviewer_report": {"?": 1},
-                                        "worker_report": {"succeeded": 1}}
+                                        "analyst_report": {"succeeded": 1}}
     assert metrics["classes_from_template"] == 0 and metrics["reports_unread"] == 0
     # The reviewer's claim stands in its rationale, abstract, section and key finding: one value and one
     # whole cite each; the answer's one value, the same one: five occurrences of one distinct value.
@@ -385,7 +385,7 @@ def test_a_seats_text_to_the_human_its_reply_and_its_wait_are_counted(tmp_path):
     metrics = ledger_metrics(run.ledger, store=run.receipts)
 
     assert metrics["messages"] == {"human->unit": 1, "unit->human": 1}
-    assert metrics["waits"]["calls"] == 1 and metrics["reports"] == {"worker_report": 1}
+    assert metrics["waits"]["calls"] == 1 and metrics["reports"] == {"analyst_report": 1}
     assert metrics["classes_from_template"] == 0
 
 

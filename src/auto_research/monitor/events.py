@@ -36,8 +36,12 @@ TEAM_LABELS = {
 #: ``links`` (the K8 crash reopen files the briefs again from it). 5 (row 6a N, 2026-11-30): a spawned
 #: unit's instance is the name its parent gave it, its receipt source too (no ``<parent>/<call>``, no
 #: ``-<k>``); a child's briefs are keyed ``brief/<n>`` (``spawn.task`` once per brief, ``rebrief``), each
-#: report stamped with what it answers (``answers``), and ``report_jobs`` holds the ``brief`` class.
-LEDGER_FORMAT = 5
+#: report stamped with what it answers (``answers``), and ``report_jobs`` holds the ``brief`` class. 6 (step
+#: 6a row S, 2026-12-01): the run's team is a topology (``run.start`` ``topology``) run by the router
+#: (``route.turn``, ``route.end``; the root's turns keyed ``route@<n>``; no ``orch.node.*`` lines), a
+#: starting seat under a parent opens with it (``unit.spawn`` with ``parent``, no ``call``), one ``analyst``
+#: definition and ``analyst_report`` class, and no ``follow_up`` or ``what_to_probe`` brief.
+LEDGER_FORMAT = 6
 
 #: The event recording the torn lines a reopened ledger (or receipt store) skipped:
 #: ``{"file": <name>, "lines": [{"offset", "bytes", "after"}]}``, each line once.
@@ -237,15 +241,11 @@ class UnitIdentity(BaseModel):
 
 
 def instance_id(name: str, *, parent: str | None = None, call: str | None = None) -> str:
-    """A unit instance's id: its name, the configured one of a starting unit (no parent, no call) or
-    the one its parent gave it at the spawn (row 6a N: unique in the run, recorded on ``unit.spawn`` and
+    """A unit instance's id: its name, the configured one of a starting unit (no call; a parent when it
+    is a seat under another in the run's topology, step 6a row S) or the one its parent gave it at the spawn (row 6a N: unique in the run, recorded on ``unit.spawn`` and
     read back on resume), which names the call that spawned it."""
-    if parent is None:
-        if call is not None:
-            raise ValueError("a starting unit has no spawning call")
-        return name
-    if not call:
-        raise ValueError("a spawned unit names the call that spawned it")
+    if parent is None and call is not None:
+        raise ValueError("a starting unit has no spawning call")
     return name
 
 
@@ -684,10 +684,7 @@ def _stream_detail(data: Mapping[str, Any]) -> str:
 
     verdict = data.get("verdict")
     if isinstance(verdict, Mapping):
-        flags = [
-            f"accepted={verdict.get('accepted')}",
-            f"assign_to={verdict.get('assign_to')}",
-        ]
+        flags = [f"accepted={verdict.get('accepted')}"]
         parts.append(" ".join(flags))
 
     path = data.get("path")

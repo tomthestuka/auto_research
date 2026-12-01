@@ -8,7 +8,7 @@ from typing import Any
 
 def filed(brief_id: str, value: Any, *, locked: bool = True) -> dict[str, Any]:
     """``{brief_id: BriefReport}`` as a filed turn holds it: ``value`` is the brief's model, or the
-    text of a one-field brief (``what_to_probe``, ``follow_up``); ``locked=False``: as the turn holds
+    text of a one-field brief; ``locked=False``: as the turn holds
     it before its ``turn_end`` (what the turn's validators read)."""
     from auto_research.agents.react import brief_type
     from auto_research.units.unit import brief_record, briefs_from_record

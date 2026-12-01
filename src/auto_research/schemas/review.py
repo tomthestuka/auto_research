@@ -1,4 +1,4 @@
-"""The report the reviewer files once per turn; the graph routes on its ``assign_to``."""
+"""The report the reviewer files once per turn, to its parent (the human, at the root)."""
 
 from typing import Annotated, Literal
 
@@ -58,25 +58,16 @@ class ReviewerTable(MessageModel):
     )
 
 
-#: Where the reviewer sends its report (human 2026-09-25). The reviewer is the sole I/O: every
-#: team's work starts from a reviewer turn and returns to one.
-Assignee = Literal["librarian", "analysts", "human"]
-
-
 class ReviewerReport(MessageModel):
-    """The one report the reviewer files per turn, through ``edit_report`` and ``turn_end``.
+    """The one report the reviewer files per turn, through ``edit_report`` and ``turn_end``: the report
+    its parent receives (the human, for the root holding the human edge, which the runtime renders and
+    sends; step 6a row S). The reviewer reaches its children inside its turn (``spawn``, ``rebrief``,
+    ``wait_for_reply``), so the report routes nothing. Every prose field is checked against receipts.
 
-    The same form serves every decision, and what the content means follows ``assign_to`` (the
-    webform shape, human 2026-09-24): to the librarian or the analysts, ``rationale`` is the verdict
-    so far and the turn's ``follow_up`` brief (:class:`FollowUpBrief`, a report of its own on that
-    edge, CLAUDE.md §9.8) is the task handed to that team; to the human, the header, sections,
-    findings, figures and tables are the report the harness renders and sends. Every prose field is
-    checked against receipts either way.
-
-    The schema is **permissive** so a partial write mid-loop is legal; what each decision requires
-    is ``turn_end``'s job (``agents/reviewer_tools.reviewer_turn_problems``). There is no
-    references field: the runtime builds the bibliography from the paper and web receipts the
-    report cites, which carry each document's title and persistent identifiers.
+    The schema is **permissive** so a partial write mid-loop is legal; what a filed report requires is
+    ``turn_end``'s job (``agents/reviewer_tools.reviewer_turn_problems``). There is no references
+    field: the runtime builds the bibliography from the paper and web receipts the report cites, which
+    carry each document's title and persistent identifiers.
     """
 
     accepted: bool = Field(
@@ -89,16 +80,6 @@ class ReviewerReport(MessageModel):
     rationale: str = Field(
         default="",
         description="The evidence-grounded basis for the decision, citing the receipts it rests on.",
-    )
-    assign_to: Assignee | None = Field(
-        default=None,
-        description=(
-            "Who receives this report. 'librarian': your follow_up brief is the research questions "
-            "for a search (the literature, documentation, code, community practice). 'analysts': "
-            "your follow_up brief is the analysis task, or the revision to make. 'human': "
-            "the title, abstract, sections, findings, figures and tables are the report the human "
-            "receives and discusses with you."
-        ),
     )
     title: str = Field(default="", description="The final report's title, in plain text.")
     abstract: str = Field(
@@ -155,23 +136,6 @@ class ReviewerReport(MessageModel):
             for j, row in enumerate(table.rows, 1):
                 fields[f"table {i} row {j}"] = " | ".join(row)
         return {name: value for name, value in fields.items() if value}
-
-
-class FollowUpBrief(MessageModel):
-    """The reviewer's brief to the team its report assigns (the ``follow_up`` brief of its turn,
-    CLAUDE.md §9.8): the research questions for the librarian, or the analysis task for the analysts,
-    handed to that team verbatim. A brief prescribes; it makes no claim and grounds nothing
-    downstream."""
-
-    follow_up: str = Field(
-        min_length=1,
-        description=(
-            "The task handed to the team you assign, verbatim: the research questions to answer, or "
-            "the analysis steps to run with the targets and the data-source priority. For a "
-            "capability the toolkit lacks, state what to measure and on which data, and leave the "
-            "build choice to the analyst team."
-        ),
-    )
 
 
 class OverseerVerdict(MessageModel):

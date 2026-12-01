@@ -289,7 +289,7 @@ def turn_chain(role: Any) -> Any:
 
 def chain_block(role: Any) -> str | None:
     """The holder's chain as the runtime holds it (C3): this turn's chain state, every closed link's
-    record stacked one per link, and its briefs of earlier cycles."""
+    record stacked one per link, and its briefs of earlier turns."""
     parts: list[str] = []
     chain = turn_chain(role)
     if chain is not None:
@@ -300,7 +300,7 @@ def chain_block(role: Any) -> str | None:
                          + "\n\n".join(records))
     earlier = getattr(role, "_earlier_chain", None)
     if earlier:
-        parts.append("Your briefs of earlier cycles, as they ended:\n"
+        parts.append("Your briefs of earlier turns, as they ended:\n"
                      + "\n".join(f"- {line}" for line in earlier))
     return "\n\n".join(parts) or None
 
@@ -798,7 +798,7 @@ def context_host(role: Any, provider: Any = None) -> context.ContextHost:
         parts = [held.state_text()] if held is not None else []
         earlier = getattr(role, "_earlier_chain", None)
         if earlier:
-            parts.append("Your briefs of earlier cycles, as they ended:\n"
+            parts.append("Your briefs of earlier turns, as they ended:\n"
                          + "\n".join(f"- {line}" for line in earlier))
         return "\n\n".join(parts) or None
 

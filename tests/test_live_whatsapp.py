@@ -35,7 +35,7 @@ def test_live_whatsapp_round_trip():
     # "<role> (<model>)" sender label a live run would show.
     from auto_research.models import resolve
 
-    worker_model = resolve("analyst_worker").handles[0].config.model
+    worker_model = resolve("analyst").handles[0].config.model
     query = HumanQuery(
         kind="clarify_science",
         asked_by="analyst_worker",

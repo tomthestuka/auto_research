@@ -14,8 +14,7 @@ from typing import Literal
 PromptRole = Literal[
     "reviewer",
     "librarian_io",
-    "analyst_worker",
-    "analyst_lead",
+    "analyst",
     "analyst_colead",
     "coder",
     "status_monitor",
@@ -26,8 +25,8 @@ PromptRole = Literal[
 PROMPT_FILENAMES: dict[PromptRole, str] = {
     "reviewer": "reviewer.md",
     "librarian_io": "librarian_io.md",
-    "analyst_worker": "analyst_worker.md",
-    "analyst_lead": "analyst_lead.md",
+    # Every analyst (step 6a row S): what a unit does is its brief; its spans render for what it holds.
+    "analyst": "analyst.md",
     # Phase 2: the provider-decorrelated GPT co-lead's code-review system prompt
     # (CLAUDE.md §9.3 step 4). Loaded by the review hook for the structured verdict.
     "analyst_colead": "analyst_colead.md",
@@ -50,7 +49,7 @@ PROMPT_FILENAMES: dict[PromptRole, str] = {
 FORBIDDEN_RUNTIME_REFERENCES = ("CLAUDE.md", "DOCS.md", "AGENTS.md")
 
 #: The roles that are team units: each one's system prompt is the shared conventions, then its own.
-UNIT_ROLES: frozenset[PromptRole] = frozenset({"reviewer", "librarian_io", "analyst_worker", "analyst_lead"})
+UNIT_ROLES: frozenset[PromptRole] = frozenset({"reviewer", "librarian_io", "analyst"})
 #: The roles a unit definition may name as its prompt: the team units, and the overseer, a unit whose
 #: own file is its whole prompt.
 UNIT_PROMPT_ROLES: frozenset[PromptRole] = UNIT_ROLES | {"overseer"}
@@ -106,23 +105,28 @@ def render_note(text: str, tools: Iterable[str]) -> str:
 #: unit holds, user ruling 2026-11-30): a prompt describes one only inside a span ``<?<condition> <text>?>``
 #: (:func:`render_channel`).
 CHANNEL_TOOLS: frozenset[str] = frozenset({"spawn"})
+#: Every term a span's condition may name: the channel tools a grant decides, and what else a definition
+#: decides that one prompt describes for some units only (step 6a row S, one ``analyst.md``):
+#: ``author_tools`` (the unit holds a coding pipeline) and ``execution`` (it runs tools in its backend).
+SPAN_TERMS: frozenset[str] = CHANNEL_TOOLS | {"author_tools", "execution"}
 #: A span's condition (``|`` any of, ``&`` all of, ``!`` not held) and its text, after one space.
 _SPAN = re.compile(r"<\?([a-z_!&|]+) (.*?)\?>", re.DOTALL)
 
 
-def render_channel(text: str, held: Iterable[str] | None = None) -> str:
+def render_channel(text: str, held: Iterable[str] | None = None, *, extra: Iterable[str] = ()) -> str:
     """``text`` for a unit holding the channel tools ``held`` (``None``: every one of
-    :data:`CHANNEL_TOOLS`): each span ``<?<condition> <text>?>`` replaced by its text when the condition
-    holds, else by nothing, so a prompt describes only the tools the unit declares. A condition naming
-    another tool, or a span left unclosed, raises ``ValueError``."""
-    holds = CHANNEL_TOOLS if held is None else frozenset(held) & CHANNEL_TOOLS
+    :data:`CHANNEL_TOOLS`) and the other span terms ``extra`` (:data:`SPAN_TERMS`): each span
+    ``<?<condition> <text>?>`` replaced by its text when the condition holds, else by nothing, so a
+    prompt describes only what the unit holds. A condition naming another term, or a span left
+    unclosed, raises ``ValueError``."""
+    holds = (CHANNEL_TOOLS if held is None else frozenset(held) & CHANNEL_TOOLS) | (frozenset(extra) & SPAN_TERMS)
 
     def keep(condition: str) -> bool:
         terms = [term for alternative in condition.split("|") for term in alternative.split("&")]
-        unknown = sorted({term[1:] if term.startswith("!") else term for term in terms} - CHANNEL_TOOLS)
+        unknown = sorted({term[1:] if term.startswith("!") else term for term in terms} - SPAN_TERMS)
         if unknown:
-            raise ValueError(f"a prompt span names {', '.join(unknown)}, which is no channel tool "
-                             f"({', '.join(sorted(CHANNEL_TOOLS))})")
+            raise ValueError(f"a prompt span names {', '.join(unknown)}, which is no span term "
+                             f"({', '.join(sorted(SPAN_TERMS))})")
         return any(all((term[1:] not in holds) if term.startswith("!") else (term in holds)
                        for term in alternative.split("&")) for alternative in condition.split("|"))
 
@@ -145,7 +149,8 @@ def _once(lines: list[str]) -> list[str]:
 
 
 def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | None = None,
-                tools: Iterable[str] = (), pipeline: bool = False, channel: Iterable[str] | None = None) -> str:
+                tools: Iterable[str] = (), pipeline: bool = False, channel: Iterable[str] | None = None,
+                execution: bool = False) -> str:
     """Load one runtime prompt and reject build-time governance references.
 
     A unit role's prompt is ``conventions.md`` followed by the role's own file: what every unit
@@ -155,7 +160,8 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     runtime has one, rendered for the tools the unit holds (``tools``, :func:`render_note`). A unit
     granted the coding pipeline (``pipeline``, its definition's ``grant.author_tools``) reads
     ``coding_pipeline.md`` after its role's file. Every file is rendered for the channel tools the unit
-    holds (``channel``, ``units.spawn.channel_tools``; ``None``: all of them, :func:`render_channel`).
+    holds (``channel``, ``units.spawn.channel_tools``; ``None``: all of them, :func:`render_channel`),
+    with ``author_tools`` held when ``pipeline`` and ``execution`` when the unit runs tools in its backend.
     """
 
     note = [runtime_filename(runtime)] if role in UNIT_ROLES and runtime not in (None, OWN_RUNTIME) else []
@@ -168,7 +174,8 @@ def load_prompt(role: PromptRole, *, root: Path | None = None, runtime: str | No
     for name in names:
         prompt_path = prompts_dir(root) / name
         try:
-            content = render_channel(prompt_path.read_text(encoding="utf-8"), channel).strip()
+            extra = [term for term, on in (("author_tools", pipeline), ("execution", execution)) if on]
+            content = render_channel(prompt_path.read_text(encoding="utf-8"), channel, extra=extra).strip()
         except ValueError as exc:
             raise ValueError(f"Runtime prompt {prompt_path}: {exc}") from None
         if name in note:

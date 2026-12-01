@@ -224,7 +224,7 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
     real chain link costs $27-45 and the loop above it is what is under test.
     """
     from auto_research.agents.react import AUTHOR_CHAIN_TOOL, TURN_END_TOOL
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
     from auto_research.models import load_registry
     from auto_research.sandbox.workspace import create_run_workspace
@@ -255,11 +255,11 @@ def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypa
         handle = load_registry().resolve("analyst_lead").handles[0]
         assert handle.config.model == lead_seat.model
         recording = _Recording(handle)
-        # The role, its prompt and its tool loop all come from production. `AnalystLeadAgent()`
+        # The role, its prompt and its tool loop all come from production. `AnalystAgent()`
         # loads `prompts/analyst_lead.md` itself, and `wire_unit` is the call `run_research` makes
         # (identity, folder, receipts, read-only tools with the catalog login, web source and
         # retrieval) — a hand-built provider here once differed from it by five arguments.
-        lead = AnalystLeadAgent(model=recording)
+        lead = AnalystAgent(model=recording)
         toolkit_root = configured_toolkit_root()
         lead._figure_catalog["analyst_worker_0"] = list(figures)
 
@@ -338,7 +338,7 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
     incumbent pair rather than a defect.
     """
     from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.env import toolkit_root as configured_toolkit_root
     from auto_research.models import load_registry
     from auto_research.sandbox.registry import ToolkitRegistry
@@ -359,10 +359,10 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
         pytest.skip(f"toolkit registry did not load on this host: {type(exc).__name__}: {exc}")
 
     with seated(analyst_worker=from_seat(worker_seat)):
-        handle = load_registry().resolve("analyst_worker").handles[0]
+        handle = load_registry().resolve("analyst").handles[0]
         assert handle.config.model == worker_seat.model
         recording = _Recording(handle)
-        # Production's own wiring, not a look-alike: `AnalystWorkerAgent.analyze` runs its inner
+        # Production's own wiring, not a look-alike: `AnalystAgent.analyze` runs its inner
         # ReAct tool loop ONLY when a sandbox and a registry are attached, and otherwise falls
         # back to a plain structured call. A hand-built worker therefore never calls a tool, and a
         # probe on one cannot tell a model that will not drive a loop from a model never given one.
@@ -370,7 +370,7 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
         # settings default to the configured ones, so the REPL and the shell are production's).
         run_id = "seat-probe"
         create_run_workspace(run_id, ["analyst_worker_0"])
-        worker = AnalystWorkerAgent(model=recording, worker_index=0)
+        worker = AnalystAgent(model=recording)
         task = AnalysisTask(
             question=(
                 "Before any reduction, inventory what is available: list the IXPE observations "

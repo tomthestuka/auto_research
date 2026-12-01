@@ -7,8 +7,8 @@ the catalog on every later request — so a reference to a name absent from the 
 
 A run cannot reach that state: the catalog a live conversation sees is fixed for that
 conversation's lifetime. The only runtime mutation point is ``ToolkitRegistry.reload()``, whose
-single caller (``consensus/strategy.py``, guarded by ``committed >= 1``) runs *between* actions
-while every worker is idle, and every ``_react`` action builds a fresh seed — so no conversation
+callers (a holder's commit, ``units.pipeline``; a unit's fresh turn moving its pinned toolkit view)
+run *between* model calls, and every ``_react`` action builds a fresh seed — so no conversation
 spans a catalog change. Only ``SandboxToolProvider`` defers tools at all, so the lead, reviewer
 and co-lead never produce a discovery block in the first place. A tool that fails to commit was
 never in the catalog to be discovered, since the registry reads ``TOOL_MANIFEST`` at load time.

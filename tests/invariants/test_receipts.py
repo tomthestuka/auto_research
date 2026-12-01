@@ -369,7 +369,10 @@ def test_a_commit_mints_a_commit_receipt_with_tool_sha_and_branch_that_is_eviden
 
 @pytest.mark.parametrize("receiver", ["reviewer", "librarian", "worker", "lead"])
 def test_a_channel_text_mints_no_receipt_and_widens_no_scope(receiver, tmp_path):
-    # §9.3.4 a handle a text names stays outside the receiver's scope
+    # §9.3.4 a handle a text names stays outside the receiver's scope. The lead is the working analysts'
+    # parent (step 6a row S): a worker's filed report reaches it, so its worker sends the text and ends its
+    # turn unfiled (the lead is handed only the runtime's failure record, naming no handle); the accepted
+    # counterpart follows once the worker's next turn files a report citing the handle (ruled restatement).
     seat = 1 if receiver == "worker" else 0  # a worker hears a peer; the others hear worker 0
 
     async def go():
@@ -377,8 +380,8 @@ def test_a_channel_text_mints_no_receipt_and_widens_no_scope(receiver, tmp_path)
             sender = run.source("worker", seat)
             note = lambda sent: ("message", {"to": run.unit(receiver), "text": (  # noqa: E731
                 f"{MARKER}: {d.handles_shown(sent, sender, 'r')[0]} holds the ratio, 0.28.")})
-            worker = await run.turn("worker", [*run.evidence_steps("worker"), note,
-                                               *run.file_script("worker", claim=_ratio_cited(sender))], seat=seat)
+            filing = [d.STOP] if receiver == "lead" else run.file_script("worker", claim=_ratio_cited(sender))
+            worker = await run.turn("worker", [*run.evidence_steps("worker"), note, *filing], seat=seat)
             (handle,) = worker.handles("r")
             steps = run.evidence_steps("librarian") if receiver == "librarian" else []
             plain = _write(run, receiver, d.CLAIM)
@@ -387,12 +390,15 @@ def test_a_channel_text_mints_no_receipt_and_widens_no_scope(receiver, tmp_path)
                                                plain, _end(receiver)])
             handed = None
             if receiver == "lead":  # the accepted counterpart: the same handle once the worker's report arrives
-                handed = await run.turn("lead", run.file_script("lead", claim=own_scope), handed=[worker])
+                cites = lambda sent: f"The ratio is {{{{{handle}#/ratio}}}}."  # noqa: E731
+                filed = await run.turn("worker", run.file_script("worker", claim=cites), seat=seat)
+                assert filed.filed, filed.error
+                handed = await run.turn("lead", run.file_script("lead", claim=own_scope), handed=[filed])
             return run, worker, result, handle, handed
 
     run, worker, result, handle, handed = asyncio.run(go())
 
-    assert worker.filed and result.error is None and result.filed
+    assert (worker.filed or receiver == "lead") and result.error is None and result.filed
     # The text reached the receiver and named the handle; nothing was minted from it.
     heard = result.sent_with(MARKER).user_text()  # the text reached the receiver and named the handle
     assert handle in heard
@@ -447,69 +453,35 @@ def test_a_humans_reply_is_a_nudge_and_its_file_is_the_seats_own_navigation_rece
 FOLLOW_UP = f"Check that the band ratio is 0.28 and say what the {PAGE_NUMBER} means."
 
 
-async def _dispatch(run: d.Run) -> d.TurnResult:
-    """The reviewer files its report; its ``follow_up`` is the brief dispatched downstream."""
-    content = f"# assign_to\nanalysts\n# rationale\n{d.CLAIM}\n"
-    reviewer = await run.turn("reviewer", [(d.report_tools("reviewer")[0], {"content": content}),
-                                           (d.report_tools("reviewer")[0],
-                                            {"report": "follow_up", "content": d.brief_content("follow_up", FOLLOW_UP)}),
-                                           _end("reviewer")])
-    assert reviewer.filed, [(r.name, r.text) for r in reviewer.tool_results]
-    return reviewer
-
-
 def _brief_handle(run: d.Run) -> str:
-    (brief,) = [r for r in run.receipts.receipts() if r.produced_by == "dispatch"]
+    (brief,) = [r for r in run.receipts.receipts() if PAGE_NUMBER in (run.receipts.text(r.handle) or "")]
     return brief.handle
 
 
-@pytest.mark.parametrize("receiver", ["worker", "lead"])
-def test_a_dispatched_follow_up_is_a_brief_receipt_that_grounds_nothing(receiver, tmp_path):
-    # §9.3.4 a reviewer follow_up, dispatched, grounds nothing in the receiver
+@pytest.mark.parametrize("receiver", ["librarian", "worker", "lead"])
+def test_a_parents_brief_is_a_brief_receipt_that_grounds_nothing(receiver, tmp_path):
+    # §9.3.4 a brief a parent hands its child (spawn, rebrief; the reviewer's to the librarian or the lead,
+    # the coordinator's to an analyst) is minted as the child's input receipt and grounds nothing there
+    # (restated at step 6a row S, main's ruling Q5: the follow_up, handed to every child as a brief)
     async def go():
         async with d.open_run(tmp_path) as run:
-            reviewer = await _dispatch(run)
-            # The brief's receipt exists once the receiver's turn starts; its handle is named when the call is made.
+            # The brief's receipt exists once the child's turn starts; its handle is named when the call is made.
             quote = lambda sent: f'The brief said {{{{{_brief_handle(run)} "{PAGE_NUMBER}"}}}}.'  # noqa: E731
+            steps = run.evidence_steps(receiver) if receiver == "librarian" else []
             result = await run.turn(receiver, [
-                _write(run, receiver, quote), _end(receiver), _write(run, receiver, d.CLAIM), _end(receiver),
-            ], handed=[reviewer])
+                *steps, _write(run, receiver, quote), _end(receiver), _write(run, receiver, d.CLAIM), _end(receiver),
+            ], brief=FOLLOW_UP)
             return run, result
 
     run, result = asyncio.run(go())
 
     assert result.error is None and result.filed, [(r.name, r.text) for r in result.tool_results]
+    assert result.sent_with(FOLLOW_UP)  # the child was handed the brief
     brief = run.receipts.get(_brief_handle(run))
-    assert PAGE_NUMBER in run.receipts.text(brief.handle) and not d.is_evidence(brief)
+    assert brief.produced_by == "dispatch" and PAGE_NUMBER in run.receipts.text(brief.handle)
+    assert not d.is_evidence(brief)
     refused, accepted = _ends(result, receiver)
     assert refused.is_error and f"cites {brief.handle}, {d.TASK_BRIEF}" in refused.text and not accepted.is_error
-    assert PAGE_NUMBER not in result.report.model_dump_json()
-
-
-def test_a_follow_up_handed_to_the_librarian_is_text_and_no_receipt_holds_it(tmp_path):
-    # §9.3.4 a follow_up, dispatched, grounds nothing downstream: the librarian is handed it as text only
-    async def go():
-        async with d.open_run(tmp_path) as run:
-            reviewer = await _dispatch(run)
-            request = [r.handle for r in run.receipts.receipts() if r.produced_by == "research_request"]
-            result = await run.turn("librarian", [
-                *run.evidence_steps("librarian"),
-                _write(run, "librarian", lambda sent: f'The brief said {{{{{request[0]} "{PAGE_NUMBER}"}}}}.'),
-                _end("librarian"), _write(run, "librarian", d.CLAIM), _end("librarian"),
-            ], handed=[reviewer])
-            return run, request, result
-
-    run, request, result = asyncio.run(go())
-
-    assert result.error is None and result.filed, [(r.name, r.text) for r in result.tool_results]
-    assert result.sent_with(FOLLOW_UP)  # the librarian was handed the brief as text
-    # No receipt of the run holds it: there is no brief receipt for the librarian to cite.
-    assert not [r for r in run.receipts.receipts() if PAGE_NUMBER in (run.receipts.text(r.handle) or "")]
-    assert not [r for r in run.receipts.receipts() if r.produced_by == "dispatch"]
-    # The request's receipt holds the question and no such span: a quote of the brief's number is refused.
-    (request_handle,) = request
-    quoted, accepted = _ends(result, "librarian")
-    assert quoted.is_error and request_handle in quoted.text and not accepted.is_error
     assert PAGE_NUMBER not in result.report.model_dump_json()
 
 
@@ -546,28 +518,24 @@ def test_a_tool_request_and_the_tool_brief_it_leads_to_ground_nothing_in_the_lea
     assert refused.is_error and f"cites {spec.handle}, {d.TOOL_BRIEF}" in refused.text and not accepted.is_error
 
 
-def test_a_leads_what_to_probe_grounds_nothing_in_the_workers(tmp_path):
-    # §9.3.4 a lead's what_to_probe, dispatched, grounds nothing in the workers
+def test_a_parents_rebrief_grounds_nothing_in_the_child(tmp_path):
+    # §9.3.4 a parent's re-brief grounds nothing in the child: the coordinator's next brief to a working
+    # analyst that filed (restated at step 6a row S, user ruling 8: the lead's what_to_probe is a rebrief)
     probe = f"Check the {PAGE_NUMBER} counts."
 
     async def go():
         async with d.open_run(tmp_path) as run:
-            rework = d.report_content("lead", what_to_probe=probe)
-            lead = await run.turn("lead", [(d.report_tools("lead")[0], {"content": rework}),
-                                           (d.report_tools("lead")[0],
-                                            {"report": "what_to_probe", "content": d.brief_content("what_to_probe", probe)}),
-                                           _end("lead")])
+            first = await run.turn("worker", run.file_script("worker"))
+            assert first.filed, first.error
             quote = lambda sent: f'The probe said {{{{{_probe_handle(run)} "{PAGE_NUMBER}"}}}}.'  # noqa: E731
-            handoff = await run.consume(lead, [_write(run, "worker", quote), _end("worker"),
-                                               *run.file_script("worker")])
-            return run, lead, handoff
+            worker = await run.turn("worker", [_write(run, "worker", quote), _end("worker"),
+                                               *run.file_script("worker")], brief=probe)
+            return run, worker
 
-    run, lead, handoff = asyncio.run(go())
+    run, worker = asyncio.run(go())
 
-    assert lead.filed and lead.report.rework and handoff.consumer == "worker"
-    worker = handoff.turn
     assert worker.error is None and worker.filed, [(r.name, r.text) for r in worker.tool_results]
-    assert probe in handoff.shown()  # the worker was handed the probe as text
+    assert worker.sent_with(probe)  # the worker was handed the re-brief as its next task
     brief = run.receipts.get(_probe_handle(run))
     assert PAGE_NUMBER in run.receipts.text(brief.handle) and not d.is_evidence(brief)
     refused, accepted = _ends(worker, "worker")[:2]

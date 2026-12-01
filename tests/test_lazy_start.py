@@ -231,31 +231,12 @@ def _unit_events(seen, unit_dir: Path) -> list[tuple[str, bool]]:
                                                        else f" {unit_dir} " in f" {where} ")]
 
 
-def _launch(reviewer_net, run_id, tmp_path, *, workers, human=None):
-    from auto_research import run_research
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.models.types import ModelHandle, RoleModelConfig
-    from auto_research.schemas import ResearchRequest
-    from tests.invariants.drivers import QUESTION
-    from tests.seats import no_call_lead
-    from tests.test_spawn import _NeverRouted
+def _launch(reviewer_net, run_id, tmp_path, *, workers: int, human=None):
+    """Production's ``run_research`` on the default topology with ``workers`` working analyst seats
+    nobody briefs (``tests.test_spawn._launch``)."""
+    from tests.test_spawn import _launch as launch
 
-    reviewer = ReviewerAgent(model=ModelHandle(
-        role="reviewer", provider=reviewer_net,
-        config=RoleModelConfig(name="fake", provider="anthropic", model="fake")))
-    never = _NeverRouted()
-    return run_research(
-        ResearchRequest(question=QUESTION), reviewer=reviewer, io_agent=never, retrieval=None,
-        workers=workers, lead=no_call_lead(), consensus=never, max_iterations=1, chatter=10, run_id=run_id,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=human,
-    )
-
-
-def _idle_worker():
-    from auto_research.agents.roles import AnalystWorkerAgent
-    from tests.seats import NoCallModel
-
-    return AnalystWorkerAgent(model=NoCallModel(), worker_index=0)
+    return launch(reviewer_net, run_id, tmp_path, human=human, workers=workers)
 
 
 @pytest.mark.slow
@@ -282,11 +263,10 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
 
     monkeypatch.setattr(MCPToolClient, "start", start_reads_the_ledger)
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         lambda sent: ("write_report", {"content": report_content(
-            "reviewer", assign_to="human",
-            claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
+            "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), source, 'r')[0]}#/ratio}}}}.")}),
         ("turn_end", {"summary": "filed"}),
     ])
     child_net.load([
@@ -296,10 +276,10 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
         ("turn_end", {"summary": "filed"}),
     ])
 
-    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=[_idle_worker()]),
+    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=1),
                                           timeout=300))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.errors
+    assert result.verdict.title and not reviewer_net.errors and not child_net.errors
     # The worker seat nothing reached: no shell and no REPL process, the whole run.
     idle = _unit_events(seen, agent_dir(run_id, "analyst_worker_0"))
     assert not [kind for kind, _ in idle if kind in ("start", "repl start")], seen
@@ -331,7 +311,7 @@ def test_a_stop_before_any_worker_turn_closes_no_process_of_a_worker(tmp_path, m
 
     reviewer_net.load([stop])
     with pytest.raises(UserInterruptionError):
-        asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=[_idle_worker()], human=human),
+        asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=1, human=human),
                                      timeout=300))
     events = _unit_events(seen, agent_dir(run_id, "analyst_worker_0"))
     assert not [kind for kind, _ in events if kind in ("start", "close", "repl start")], seen
@@ -364,14 +344,14 @@ def test_a_shell_that_cannot_start_is_the_childs_recorded_failure_told_to_its_pa
         return ("write_report", {"content": _human_report(CLAIM)})
 
     reviewer_net.load([
-        ("spawn", {"definition": "analyst_worker", "name": child, "brief": f"Run the band summary on {product}."}),
+        ("spawn", {"definition": "analyst", "name": child, "brief": f"Run the band summary on {product}."}),
         ("wait_for_reply", {"timeout_s": 120}),
         write,
         ("turn_end", {"summary": "filed"}),
     ])
-    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=[]), timeout=300))
+    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=0), timeout=300))
 
-    assert result.verdict.assign_to == "human" and not child_net.sent, "the child made no model call"
+    assert result.verdict.title and not child_net.sent, "the child made no model call"
     rows = _ledger(tmp_path)
     (end,) = [r["data"] for r in rows if r["actor"] == child and r["event"] == "unit.turn.end"]
     assert end["outcome"] != "filed" and "jail could not start the shell" in json.dumps(end)

@@ -1,4 +1,4 @@
-"""High-level entry point for the Phase 1 research-loop graph."""
+"""The run path: launch a topology of seats, run the router, end the run (step 6a row S)."""
 
 from __future__ import annotations
 
@@ -17,23 +17,15 @@ from typing import Any
 from auto_research import config_paths
 from auto_research.preflight import PreflightError, run_preflight
 from auto_research.hitl import HumanHandler, resolve_handler
-from auto_research.agents import (
-    AnalystLeadAgent,
-    AnalystWorkerAgent,
-    LibrarianIOAgent,
-    ReviewerAgent,
-)
-from auto_research.consensus import ConsensusStrategy, DebateToConverge, LeadLike, WorkerLike
-from auto_research.graph.builder import IOAgentLike, ReviewerLike, _record, build_graph, route
-from auto_research.graph.position import (
-    Position,
-    Replay,
+from auto_research.agents.roles import UNIT_CLASSES, AnalystAgent, LibrarianIOAgent
+from auto_research.graph.router import (
+    RouteState,
+    Router,
     launch_mismatch,
     recorded_launch,
-    replay,
     resume_refusal,
+    route_replay,
 )
-from auto_research.graph.state import ResearchState
 from auto_research.run_control import RunControl, UserInterruptionError
 from auto_research.monitor import RunMonitor
 from auto_research.monitor.events import LEDGER_FORMAT, TORN_EVENT, ledger_end, read_rows
@@ -56,17 +48,15 @@ from auto_research.units.wiring import (
 from auto_research.sandbox.registry import ToolkitRegistry
 from auto_research.toolkit_contract import toolkit, toolkit_named, toolkits
 from auto_research.provenance import ReceiptStore
-from auto_research.agents.roles import LEAD_KEY, _model_label
+from auto_research.agents.roles import _model_label
 from auto_research.sandbox.workspace import (
     create_run_workspace,
     ledger_dir,
     run_dir,
 )
 from auto_research.schemas import ResearchRequest, ReviewerReport
+from auto_research.schemas.topology import Topology, default_topology
 from auto_research.storage import Storage
-
-
-DEFAULT_WORKER_COUNT = 2
 
 
 @dataclass(frozen=True)
@@ -74,7 +64,7 @@ class ResearchRun:
     """Result object returned by the monitored library entry."""
 
     request: ResearchRequest
-    verdict: ReviewerReport
+    verdict: Any  # the root's last filed report (a ReviewerReport at a root holding the human edge)
     final_state: dict[str, Any]
     monitor: RunMonitor
     research_report: Any = None  # ResearchReport | None — avoids circular import at class def
@@ -435,160 +425,188 @@ class RunLaunch:
         await self.end()
 
 
-def _seat_classes(*, reviewer: Any = None, io_agent: Any = None, lead: Any = None,
-                  workers: Sequence[Any] | None = None, overseer: bool = False) -> dict[str, type]:
-    """Each unit seat of the run by instance, as its role class: a seat passed in that is a unit, or one
-    the run builds (``None``; workers: the first ``DEFAULT_WORKER_COUNT`` members of the worker
-    definition's model role, as :func:`default_workers` builds them). A duck-typed fake is left out.
-    ``overseer``: the run is launched with the overseer (``units.overseer``), a seat of its own."""
-    from auto_research.units.definitions import definition_of
+def read_topology(path: str | Path) -> Topology:
+    """The topology a YAML or JSON file holds (``Topology``'s serialized form), validated."""
+    import yaml
+
+    return Topology.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+
+
+def configured_topology() -> Topology:
+    """The configuration's default team (main's ruling S2-8): ``config/topology.yaml``
+    (``config_paths.topology_yaml``), which names each seat's model member; a configuration holding no
+    such file runs ``schemas.topology.default_topology`` (each seat on its definition's role's first
+    member, :func:`launch_topology`)."""
+    path = config_paths.topology_yaml()
+    return read_topology(path) if path.is_file() else default_topology()
+
+
+def check_topology_file() -> None:
+    """Launch preflight ``topology``: the configuration's ``topology.yaml`` (:func:`configured_topology`),
+    when present, reads and passes the launch's seat checks (``units.seats.topology_definitions``:
+    definitions, edits and the members they name, caps, sources, reach, grants and their coding
+    pipeline's vendors), so a run launched with no topology cannot start on a team that does not
+    launch. Raises naming the file."""
+    path = config_paths.topology_yaml()
+    if not path.is_file():
+        return
+    try:
+        _seat_definitions(launch_topology(path), None)
+    except Exception as exc:
+        raise RuntimeError(f"{path}: {exc}") from exc
+
+
+def launch_topology(topology: Any = None) -> Topology:
+    """The run's topology (step 6a row S): ``topology`` as given (a ``Topology``, its serialized mapping,
+    or a YAML/JSON file's path), else the configuration's (:func:`configured_topology`), each seat whose
+    edits name no model given its definition's model role's first member, ``<role>/<member>``
+    (``units.spawn.default_model``): every seat names the member it runs, read where the configuration is."""
+    from auto_research.units.spawn import default_model
+
+    if topology is None:
+        topology = configured_topology()
+    elif isinstance(topology, (str, Path)):
+        topology = read_topology(topology)
+    elif not isinstance(topology, Topology):
+        topology = Topology.model_validate(topology)
+    seats = tuple(seat if "model" in seat.edits else
+                  seat.model_copy(update={"edits": {**seat.edits, "model": default_model(seat.definition)}})
+                  for seat in topology.seats)
+    return topology.model_copy(update={"seats": seats})
+
+
+def _seat_classes(topology: Topology, *, overseer: bool = False) -> dict[str, type]:
+    """Each seat of ``topology`` as the unit class its definition runs (``agents.roles.UNIT_CLASSES``; a
+    definition no class runs is left to the topology check), and the overseer's seat when the run is
+    launched with it."""
     from auto_research.units.overseer import OVERSEER, OverseerAgent
-    from auto_research.units.unit import Unit
 
-    if overseer:
-        return {**_seat_classes(reviewer=reviewer, io_agent=io_agent, lead=lead, workers=workers),
-                OVERSEER: OverseerAgent}
-
-    if workers is None:
-        count = len(resolve(definition_of(AnalystWorkerAgent.definition_name).model).handles[:DEFAULT_WORKER_COUNT])
-        workers = [None] * count
-    pairs = [("reviewer", reviewer, ReviewerAgent), ("librarian_io", io_agent, LibrarianIOAgent),
-             (LEAD_KEY, lead, AnalystLeadAgent),
-             *((f"analyst_worker_{i}", worker, AnalystWorkerAgent) for i, worker in enumerate(workers))]
-    return {name: (type(seat) if seat is not None else cls) for name, seat, cls in pairs
-            if seat is None or isinstance(seat, Unit)}
+    classes = {seat.name: UNIT_CLASSES[seat.definition] for seat in topology.seats
+               if seat.definition in UNIT_CLASSES}
+    return {**classes, OVERSEER: OverseerAgent} if overseer else classes
 
 
-def _templates(classes: Mapping[str, type]) -> dict[str, Any]:
-    """Each seat's template: its role's definition in ``config/units/``, never what a unit object held
-    in an earlier run."""
+def _seat_members(topology: Topology) -> dict[str, Any]:
+    """The model member (``RoleModelConfig``) each seat runs: the one its ``model`` edit names
+    (:func:`launch_topology` names one on every seat), else its definition's model's first. Read by the
+    seat checks (``units.seats.seat_definitions``): a seat holding a coding pipeline grant is checked
+    against its member's vendor (row K6)."""
     from auto_research.units.definitions import definition_of
 
-    return {name: definition_of(cls.definition_name) for name, cls in classes.items()}
-
-
-def _seat_members(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
-                  units: Mapping[str, Any]) -> dict[str, Any]:
-    """The model member (``RoleModelConfig``) each seat runs, as the seat will run it: a seat whose edits
-    name another model, that model's first member (``units.wiring.run_on_seat``: a role's first, or the
-    member a ``<role>/<member>`` names); else a unit passed in, its model's; else its role's member as the
-    run builds it (worker seat ``i`` the ``i``-th, :func:`default_workers`; every other seat the first).
-    Read by the seat checks (``units.seats.seat_definitions``): a seat holding a coding pipeline grant is
-    checked against its member's vendor (row K6), every seat against the media its kind is sent (row 6a M)."""
     members: dict[str, Any] = {}
-    for name, template in templates.items():
-        model = ((edits or {}).get(name) or {}).get("model", template.model)
-        config = getattr(getattr(units.get(name), "model", None), "config", None)
-        if model == template.model and isinstance(getattr(config, "provider", None), str):
-            members[name] = config  # the unit runs its own model while its seat keeps the role
-            continue
-        index = (int(name.rsplit("_", 1)[1]) if name.startswith("analyst_worker_") and model == template.model
-                 else 0)
+    for seat in topology.seats:
         try:
-            handles = resolve(model).handles
-        except Exception:  # noqa: BLE001 — an unknown model is the seat check's to name
+            model = seat.edits.get("model") or definition_of(seat.definition).model
+            members[seat.name] = resolve(model).handles[0].config
+        except Exception:  # noqa: BLE001 — an unknown model or definition is the seat check's to name
             continue
-        members[name] = handles[min(index, len(handles) - 1)].config
     return members
 
 
-def _seat_vendors(templates: Mapping[str, Any], edits: Mapping[str, Mapping[str, Any]] | None,
-                  units: Mapping[str, Any]) -> dict[str, str]:
-    """The provider of each seat's member (:func:`_seat_members`)."""
-    return {name: member.provider for name, member in _seat_members(templates, edits, units).items()}
-
-
-def _refuse_overseer_edits(edits: Mapping[str, Mapping[str, Any]] | None) -> None:
+def _refuse_overseer_edits(edits: Mapping[str, Any] | None) -> None:
     """The overseer's seat takes edits to its model and caps only (main's ruling C4; ``units.overseer``):
     ``units.seats.SeatError`` naming the fields otherwise."""
-    from auto_research.units.overseer import seat_edit_problem
+    from auto_research.units.overseer import OVERSEER, seat_edit_problem
     from auto_research.units.seats import SeatError
 
-    problem = seat_edit_problem(edits)
+    problem = seat_edit_problem({OVERSEER: dict(edits)} if edits else None)
     if problem is not None:
         raise SeatError(problem)
 
 
+def _seat_definitions(topology: Topology, overseer: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Each seat's definition as the launch checks it (``units.seats.topology_definitions``), and the
+    overseer's (its template with ``overseer``, its edits) when the run is launched with it."""
+    from auto_research.units.definitions import definition_of
+    from auto_research.units.overseer import OVERSEER, OverseerAgent
+    from auto_research.units.seats import seat_definitions, topology_definitions
+
+    definitions = topology_definitions(topology, classes=_seat_classes(topology), members=_seat_members(topology))
+    if overseer is not None:
+        _refuse_overseer_edits(overseer)
+        definitions.update(seat_definitions({OVERSEER: definition_of(OverseerAgent.definition_name)},
+                                            {OVERSEER: dict(overseer)} if overseer else None,
+                                            classes={OVERSEER: OverseerAgent}))
+    return definitions
+
+
 async def check_seat_topology(
     run_id: str,
-    edits: Mapping[str, Mapping[str, Any]] | None,
+    topology: Topology,
     *,
     resume: bool,
     monitor: Any,
-    **seats: Any,
-) -> None:
+    overseer: Mapping[str, Any] | None = None,
+    human_attended: bool = False,
+) -> dict[str, Any]:
     """The launch's topology checked before the preflight's paid checks (``run_research``): a resume
-    takes no edits; a resume whose seat files exist reads them against the run's seat record; else
-    each seat's definition with its edits passes what its template passes
-    (``units.seats.seat_definitions``). Nothing is written. ``seats``: ``reviewer``, ``io_agent``,
-    ``lead``, ``workers`` as ``run_research`` holds them, and ``overseer`` (bool) when the run is launched
-    with it. A refusal is recorded on the ledger
-    (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
-    from auto_research.units.seats import SeatError, read_seats, seat_definitions, seats_dir
+    whose seat files exist reads them against the run's seat record; else every seat as the launch
+    checks it (``units.seats.topology_definitions``: definitions, edits, caps, sources, reach, grants)
+    and the overseer's seat (``overseer``: its edits, when the run is launched with it). Nothing is
+    written. A human channel given to a run whose root holds no human edge is refused
+    (``human_attended``; main's ruling: nothing would ever reach that human). Returns each seat's definition (instance -> ``UnitDefinition``, its edits applied), which
+    the preflight's checks read beside the templates (``units.definitions.launch_seats``). A refusal is
+    recorded on the ledger (``unit.seat.refused``) and raised as ``units.seats.SeatError``."""
+    from auto_research.units.overseer import OVERSEER
+    from auto_research.units.seats import read_seats, seats_dir
 
     try:
-        if resume and edits:
-            raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch "
-                            "wrote them; start a new run to change a seat")
-        classes = _seat_classes(**seats)
-        _refuse_overseer_edits(edits)
-        templates = _templates(classes)
+        root = next(seat for seat in topology.seats if seat.parent is None)
+        if human_attended and not root.human:
+            from auto_research.units.seats import SeatError
+
+            raise SeatError(f"seat {root.name}: human: a human channel is given, and the root holds no human "
+                            "edge, so no report would ever reach that human; set human: true on the root, or "
+                            "launch with no human channel (--human none)")
         if resume and seats_dir(run_id).is_dir():
-            read_seats(run_id, classes)
-        else:  # seat_definitions runs the launch checks
-            given = {"reviewer": seats.get("reviewer"), "librarian_io": seats.get("io_agent"),
-                     LEAD_KEY: seats.get("lead"),
-                     **{f"analyst_worker_{i}": w for i, w in enumerate(seats.get("workers") or [])}}
-            seat_definitions(templates, edits, classes=classes,
-                             members=_seat_members(templates, edits, given))
+            read = read_seats(run_id, [*(seat.name for seat in topology.seats),
+                                       *([OVERSEER] if overseer is not None else [])])
+            definitions = {name: seat.definition for name, seat in read.items()}
+        else:
+            definitions = _seat_definitions(topology, overseer)
+            # The root holding the human edge runs the router's turns (``ReviewerAgent.route_turn``): only a
+            # seat whose definition's class has them may (review S1 1; refused here, before any paid check).
+            from auto_research.units.seats import SeatError
+
+            for seat in topology.seats:
+                cls = UNIT_CLASSES.get(seat.definition)
+                if seat.human and cls is not None and not hasattr(cls, "route_turn"):
+                    raise SeatError(f"seat {seat.name}: human: the seat holding the human edge runs the "
+                                    f"route's turns, which a {seat.definition} unit has not; give it to a "
+                                    "reviewer seat")
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
                                  data={"error": str(exc)})
         raise
+    return definitions
 
 
 async def wire_seat_files(
     run_id: str,
+    topology: Topology,
     units: Mapping[str, Any],
     *,
-    edits: Mapping[str, Mapping[str, Any]] | None = None,
+    overseer: Mapping[str, Any] | None = None,
     resume: bool = False,
     monitor: Any = None,
 ) -> dict[str, Any]:
-    """Each unit seat of ``units`` (instance -> seat; a duck-typed fake that is no unit is left out)
-    runs from its own file (CLAUDE.md §9.4, ``units.seats``): seeded from its role's template with its
-    ``edits`` applied and checked as the template is (``seat_definitions``), or, on a ``resume`` whose
-    seat files exist, read back against the run's seat record (a resume takes no edits; one whose
-    launch wrote no seat files seeds them from the templates). Each file's hash is mirrored on the
-    ledger (``unit.seat``); any seat may hold a coding pipeline grant, each checked as a template is
-    (row K6); each seat then runs from its file (``units.wiring.run_on_seat``). Raises
-    ``units.seats.SeatError`` naming the seat and the field; returns the seats by instance."""
-    from auto_research.units.seats import (
-        SEAT_EVENT,
-        SeatError,
-        read_seats,
-        seat_definitions,
-        seats_dir,
-        seed,
-    )
+    """Each seat of ``units`` (instance -> unit: the topology's seats, and the overseer's when
+    ``overseer`` holds its edits) runs from its own file (CLAUDE.md §9.4, ``units.seats``): seeded from its
+    definition with its topology edits, checked as the launch checks them (:func:`_seat_definitions`), or,
+    on a ``resume`` whose seat files exist, read back against the run's seat record. Each file's hash is
+    mirrored on the ledger (``unit.seat``); each seat then runs from its file
+    (``units.wiring.run_on_seat``). Raises ``units.seats.SeatError``; returns the seats by instance."""
+    from auto_research.units.seats import SEAT_EVENT, read_seats, seats_dir, seed
     from auto_research.units.unit import Unit
 
-    if resume and edits:
-        raise SeatError(f"seats: run {run_id} is resumed, and a resume runs its seats as its launch wrote "
-                        "them; start a new run to change a seat")
-    units = {name: unit for name, unit in units.items() if isinstance(unit, Unit)}
-    templates = _templates({name: type(unit) for name, unit in units.items()})
-    classes = {name: type(unit) for name, unit in units.items()}
     if resume and seats_dir(run_id).is_dir():
         seats, how = read_seats(run_id, units), "read"
     else:
-        _refuse_overseer_edits(edits)
-        definitions = seat_definitions(templates, edits, classes=classes,  # before any file
-                                       members=_seat_members(templates, edits, units))
-        seats, how = seed(run_id, definitions), "seeded"
+        seats, how = seed(run_id, _seat_definitions(topology, overseer)), "seeded"
     for name, seat in seats.items():
-        run_on_seat(units[name], seat)
+        if isinstance(units.get(name), Unit):  # a duck-typed fake standing in a seat runs no file
+            run_on_seat(units[name], seat)
         if monitor is not None:
             await monitor.record(
                 "run", SEAT_EVENT, level=3, actor=name,
@@ -633,26 +651,29 @@ def _prune_dead_views(run_id: str) -> list[Any] | str:
         return f"{type(exc).__name__}: {exc}"
 
 
-def _resumed_pipelines(run_id: str) -> list[str]:
+def _resumed_pipelines(run_id: str, topology: Topology | None = None) -> list[str]:
     """The toolkits a resumed run's coding pipelines author into (row K8): every grant's
     ``author_tools`` in every seat file the run wrote (its starting seats and its spawned children),
     each read against the run's seat record; the starting templates' when the launch wrote no seat
-    files (the resume seeds them from those). Raises ``SeatError`` for a file that does not read: a
-    changed file, or one written before row K6 (``grant.children``)."""
+    files (the resume seeds them from ``topology``'s, default the configuration's). Raises ``SeatError``
+    for a file that does not read: a changed file, or one written before row K6 (``grant.children``)."""
     import json
 
     from auto_research.units.definitions import definition_of
     from auto_research.units.seats import read_seats, record_path, seats_dir
 
     if not seats_dir(run_id).is_dir():
-        definitions = [definition_of(cls.definition_name) for cls in (ReviewerAgent, LibrarianIOAgent,
-                                                                      AnalystLeadAgent, AnalystWorkerAgent)]
+        from auto_research.schemas.unit import Grant
+
+        definitions = [definition_of(seat.definition).model_copy(update={"grant": Grant.model_validate(
+            seat.edits["grant"])}) if seat.edits.get("grant") else definition_of(seat.definition)
+            for seat in (topology or configured_topology()).seats]
     else:
         try:
             recorded = json.loads(record_path(run_id).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             recorded = None
-        instances = sorted(recorded) if isinstance(recorded, dict) else [LEAD_KEY]  # read_seats names the record
+        instances = sorted(recorded) if isinstance(recorded, dict) else []  # read_seats names the record
         definitions = [seat.definition for seat in read_seats(run_id, instances).values()]
     named: dict[str, None] = {}
     for definition in definitions:
@@ -661,7 +682,7 @@ def _resumed_pipelines(run_id: str) -> list[str]:
     return list(named)
 
 
-def _pipeline_refusal(run_id: str) -> str | None:
+def _pipeline_refusal(run_id: str, topology: Topology | None = None) -> str | None:
     """Why a resume cannot go on with its coding pipelines (row K8), before anything is written: a seat
     file that does not read (``_resumed_pipelines``), or a toolkit a seat authors into whose checkout
     holds changes nobody committed. Since row K2 the runtime moves a checkout only by the merge
@@ -671,7 +692,7 @@ def _pipeline_refusal(run_id: str) -> str | None:
     from auto_research.units.seats import SeatError
 
     try:
-        targets = _resumed_pipelines(run_id)
+        targets = _resumed_pipelines(run_id, topology)
     except SeatError as exc:
         return str(exc)
     for name in targets:
@@ -744,72 +765,27 @@ async def prepare_run_environments(
     return settings, None
 
 
-def default_consensus(
-    orch: Mapping[str, Any],
-    *,
-    run_id: str,
-    monitor: Any,
-    registry: ToolkitRegistry,
-    pipeline: str | None,
-    human_handler: HumanHandler | None = None,
-    run_control: RunControl | None = None,
-) -> DebateToConverge:
-    """The analysis pass production runs: the workers' debate and the lead's cycles, with the lead's
-    coding pipeline on its target toolkit's authoring branch (Phase-2 step 7; ``pipeline``, the
-    toolkit the lead seat's grant names: :attr:`RunSeats.pipeline`; None, no coding pipeline), its caps
-    from ``orch`` (the author credits are each toolkit's pool on the run, ``units.run.Run.queue``)."""
-    target = toolkit_named(pipeline) if pipeline is not None else None
-    return DebateToConverge(
-        max_rounds=int(orch.get("debate_max_rounds", 3)),
-        monitor=monitor,
-        registry=registry,
-        tool_retry_cap=int(orch.get("tool_retry_cap", 3)),
-        # Phase-2 step-7 authoring/resume: the lead authors missing capability into
-        # the toolkit on its authoring branch, then workers rerun (§9.10).
-        toolkit_root=target.root if target is not None else None,
-        worktree_base=run_dir(run_id) / "authoring",
-        direct_branch=target.authoring_branch if target is not None else None,
-        human_handler=human_handler,
-        run_control=run_control,
-    )
-
-
 def command_context(
     run_control: RunControl,
     *,
-    reviewer: Any,
-    io_agent: Any,
-    lead: Any,
-    workers: Sequence[Any],
+    units: Any,
     monitor: Any,
     run_id: str,
 ) -> Any:
     """The run-scoped context of the human's slash-commands (``hitl.commands.CommandContext``): the
-    live roster (for ``/help`` and ``/steer`` targeting), the ledger (for ``/status``), a status
-    model and the run's stop channel. ``status_monitor`` is a required role
+    live roster (for ``/help`` and ``/steer`` targeting: ``units()``, every unit of the run by instance,
+    the run's instance table as the spawn registry holds it, step 6a row S), the ledger (for
+    ``/status``), a status model and the run's stop channel. ``status_monitor`` is a required role
     (``models/registry.py``), so it resolves or the run never launched."""
     from auto_research.hitl.commands import CommandContext, make_status_answer
 
-    def summary(seat: Any, name: str) -> str:
-        # What the seat is for: its definition's summary (its seat's file); a stand-in seat, its template's.
-        from auto_research.agents.react import definition_summary
-
-        if getattr(type(seat), "definition_name", None) is not None:
-            return seat.definition.summary
-        return definition_summary(name)
-
     def roster() -> list[tuple[str, str, str, str]]:
-        entries = [
-            ("reviewer", getattr(reviewer, "agent_key", None) or "reviewer",
-             _model_label(reviewer.model) or "?", summary(reviewer, "reviewer")),
-            ("analyst", getattr(lead, "agent_key", None) or "analyst_lead",
-             _model_label(lead.model) or "?", summary(lead, "analyst_lead")),
-        ]
-        for i, w in enumerate(workers):
-            entries.append(("analyst", getattr(w, "agent_key", None) or f"analyst_worker_{i}",
-                            _model_label(w.model) or "?", summary(w, "analyst_worker")))
-        entries.append(("librarian", getattr(io_agent, "agent_key", None) or "librarian_io",
-                        _model_label(io_agent.model) or "?", summary(io_agent, "librarian_io")))
+        entries = []
+        for key, unit in (units() or {}).items():
+            definition = getattr(unit, "definition", None)
+            entries.append((getattr(definition, "name", None) or getattr(unit, "role", "unit"), key,
+                            _model_label(getattr(unit, "model", None)) or "?",
+                            getattr(definition, "summary", None) or ""))
         return entries
 
     jsonl_path = getattr(monitor, "jsonl_path", None)
@@ -823,57 +799,52 @@ def command_context(
     )
 
 
-def default_workers(*, monitor: Any = None, human_handler: HumanHandler | None = None) -> list[Any]:
-    """The run's analyst workers when the caller names none: one per member of the model role the
-    worker's unit definition names (``model``), the first ``DEFAULT_WORKER_COUNT`` of them, each
-    holding that definition and ``human_handler``."""
-    from auto_research.units.definitions import definition_of
-
-    definition = definition_of(AnalystWorkerAgent.definition_name)
-    workers = []
-    for i, handle in enumerate(resolve(definition.model).handles[:DEFAULT_WORKER_COUNT]):
-        worker = AnalystWorkerAgent(model=handle, monitor=monitor, worker_index=i, human_handler=human_handler)
-        worker.definition = definition
-        workers.append(worker)
-    return workers
+def _seat_unit(name: str, cls: type, *, storage: Storage, monitor: Any,
+               human_handler: HumanHandler | None) -> Any:
+    """Seat ``name``'s unit of class ``cls``, as the run builds it (the librarian over the run's knowledge
+    base, an analyst holding the human channel). The one place a seat's unit is made, so a test may stand
+    a seat in with a duck-typed fake (left out of the seat files and the spawn registry, as before)."""
+    if cls is LibrarianIOAgent:
+        return cls(storage=storage, monitor=monitor)
+    if cls is AnalystAgent:
+        return cls(monitor=monitor, human_handler=human_handler)
+    return cls(monitor=monitor)
 
 
 @dataclass
 class RunSeats:
-    """The run's graph seats and what serves them, filled in as :func:`wire_seats` wires them, so a
+    """The run's starting seats and what serves them, filled in as :func:`wire_seats` wires them, so a
     stop that lands part-way finds what was already started (``mcp_client``, ``sandboxes``)."""
 
-    reviewer: Any = None
-    io_agent: Any = None
-    lead: Any = None
-    workers: list[Any] = field(default_factory=list)
+    topology: Topology | None = None
+    #: Each starting seat's unit, by instance, in the topology's order.
+    units: dict[str, Any] = field(default_factory=dict)
+    #: The root seat's unit (the topology's one seat with no parent).
+    root: Any = None
     retrieval: Any = None
     registry: ToolkitRegistry | None = None
-    #: The units' processes (:class:`UnitProcesses`: each worker's shell, each unit's opener); the
-    #: name is the shell client's it replaced, which the run's teardowns close.
+    #: The units' processes (:class:`UnitProcesses`: each executing unit's shell, each unit's opener);
+    #: the name is the shell client's it replaced, which the run's teardowns close.
     mcp_client: "UnitProcesses | None" = None
     sandboxes: list[PersistentSandbox] = field(default_factory=list)
     router: Any = None
-    #: The toolkit the lead seat's coding pipeline authors into (its grant, ``grant.author_tools``), which
-    #: the debate's lead cycles take (:func:`default_consensus`), or None. Every other holder's chain
-    #: reads its own grant (``units.pipeline.Pipeline``, row K6).
-    pipeline: str | None = None
-    #: The run's spawn registry (``units.spawn.Spawner``, step 5): every unit seat started in it, a
-    #: granted one holding its spawn right.
+    #: The run's spawn registry (``units.spawn.Spawner``, step 5): every starting seat started in it (the
+    #: root as a starting unit, every other seat as its parent's child), a granted one holding its spawn right.
     spawner: Any = None
     #: The run's overseer seat (``units.overseer.OverseerAgent``) when the run is launched with it, else
-    #: None: no graph seat, off the channel; the spawn registry's gate holds it.
+    #: None: off the channel; the spawn registry's gate holds it.
     overseer: Any = None
 
     @property
     def all(self) -> tuple[Any, ...]:
-        """Every graph seat: the reviewer, the librarian, the lead, then the workers."""
-        return (self.reviewer, self.io_agent, self.lead, *self.workers)
+        """Every starting seat, in the topology's order."""
+        return tuple(self.units.values())
 
 
 async def wire_seats(
     seats: RunSeats,
     *,
+    topology: Topology,
     run_id: str,
     orch: Mapping[str, Any],
     keys: Any,
@@ -882,65 +853,50 @@ async def wire_seats(
     sandbox_settings: SandboxSettings,
     closing: contextlib.AsyncExitStack,
     human_handler: HumanHandler | None = None,
-    reviewer: Any = None,
-    io_agent: Any = None,
-    lead: Any = None,
-    workers: Sequence[Any] | None = None,
     retrieval: RetrievalBackend | None = None,
-    seat_edits: Mapping[str, Mapping[str, Any]] | None = None,
     resume: bool = False,
-    overseer: bool = False,
+    overseer: Mapping[str, Any] | None = None,
 ) -> RunSeats:
-    """Wire the run's graph seats as ``run_research`` runs them, into ``seats``: one function for
-    the run path and for anything driving the seats outside the graph (``tests/invariants``), so
-    neither restates the order.
+    """Wire the run's starting seats (``topology``) as ``run_research`` runs them, into ``seats``: one
+    function for the run path and for anything driving the seats (``tests/invariants``), so neither
+    restates the order.
 
-    A seat passed in is wired as it is; one left out is built from the configuration (the workers:
-    the first ``DEFAULT_WORKER_COUNT`` members of ``analyst_worker``, each with ``human_handler``).
-    In order: each seat's own file, seeded from its definition and ``seat_edits`` (on a ``resume``,
-    read back), the seats holding a grant checked to name one toolkit (:func:`wire_seat_files`); the run's
-    workspace folders; the run's context for its units (``units.wiring.RunContext``: its processes,
-    store keys and bound stores, configuration, prepared environment settings, knowledge base, web
-    source and quick channel); each seat wired by ``units.wiring.wire_unit`` in seat order (the
-    reviewer, the librarian, the lead, the workers: identity, store logins, an executing unit's
-    shell, registry and REPL, opener, read-only tools, the channel); the human's commands
-    (:func:`command_context`) on a connector that takes them; the run's registry over every declared
-    toolkit, loaded with the shells' tools; and each starting unit opened on the ledger
-    (:func:`open_unit_instances`, §9.7).
+    In order: each seat's unit, its class by its definition (``agents.roles.UNIT_CLASSES``); each seat's
+    own file, seeded from its definition and its topology edits (on a ``resume``, read back), with the
+    overseer's (``overseer``: its edits, when the run is launched with it) (:func:`wire_seat_files`); the
+    run's workspace folders; the run's context for its units (``units.wiring.RunContext``: its
+    processes, store keys and bound stores, configuration, prepared environment settings, knowledge base,
+    web source, quick channel, and the run's table under the topology's caps); each seat wired by
+    ``units.wiring.wire_unit`` in the topology's order, its parent pointer set first; the human's
+    commands (:func:`command_context`) on a connector that takes them; the run's registry over every
+    declared toolkit, loaded with the shells' tools; each starting unit opened on the ledger
+    (:func:`open_unit_instances`, its parent named); the spawn registry, the root a starting unit and
+    every other seat its parent's child (``Spawner.seat``: idle until its parent briefs it).
 
     ``closing`` receives what the caller closes if a later setup step fails: the units' processes (a
     half-started shell too), each REPL, and the units' ends. Once the run is under way the caller lets
     go of it and ends the run with :func:`end_run` (or a stop's cleanup).
     """
     from auto_research.sources import WebSource
-
-    storage = Storage()
-    seats.reviewer = reviewer = reviewer or ReviewerAgent(monitor=monitor)
-    seats.io_agent = io_agent = io_agent or LibrarianIOAgent(storage=storage, monitor=monitor)
-    seats.retrieval = retrieval = retrieval or SqliteRetrievalBackend(storage)
-    seats.lead = lead = lead or AnalystLeadAgent(monitor=monitor)
-    if workers is None:
-        workers = default_workers(monitor=monitor, human_handler=human_handler)
-    else:
-        # Caller-supplied workers still get the resolved raise-to-human channel.
-        for worker in workers:
-            if getattr(worker, "human_handler", None) is None:
-                try:
-                    worker.human_handler = human_handler
-                except Exception:  # noqa: BLE001 — duck-typed fakes may not accept it
-                    pass
-    seats.workers = workers = list(workers)
-    named = {"reviewer": reviewer, "librarian_io": io_agent, LEAD_KEY: lead,
-             **{f"analyst_worker_{i}": worker for i, worker in enumerate(workers)}}
-    # The overseer (opt-in, ``units.overseer``): a seat of its own beside the graph's, no graph seat.
     from auto_research.units.overseer import OVERSEER, Overseer, OverseerAgent
 
-    seats.overseer = OverseerAgent(monitor=monitor) if overseer else None
-    every = {**named, **({OVERSEER: seats.overseer} if overseer else {})}
+    storage = Storage()
+    seats.topology = topology
+    seats.retrieval = retrieval = retrieval or SqliteRetrievalBackend(storage)
+    for spec in topology.seats:
+        unit = _seat_unit(spec.name, UNIT_CLASSES[spec.definition], storage=storage, monitor=monitor,
+                          human_handler=human_handler)
+        if spec.parent is not None:
+            with contextlib.suppress(AttributeError):  # a duck-typed fake may not take it
+                unit.parent_instance = spec.parent  # its reports and failures go to its parent
+        seats.units[spec.name] = unit
+    root = next(spec for spec in topology.seats if spec.parent is None)
+    seats.root = seats.units[root.name]
+    seats.overseer = OverseerAgent(monitor=monitor) if overseer is not None else None
+    every = {**seats.units, **({OVERSEER: seats.overseer} if seats.overseer is not None else {})}
 
     # Every seat runs from its own file (§9.4), before anything reads its definition below.
-    await wire_seat_files(run_id, every, edits=seat_edits, resume=resume, monitor=monitor)
-    seats.pipeline = lead.definition.author_toolkit if isinstance(lead, AnalystLeadAgent) else None
+    await wire_seat_files(run_id, topology, every, overseer=overseer, resume=resume, monitor=monitor)
 
     # Per-agent workspace folders.
     create_run_workspace(run_id, list(every))
@@ -955,46 +911,56 @@ async def wire_seats(
             await _closed("sandbox", sandbox.shutdown, monitor)
 
     closing.push_async_callback(close_sandboxes)
-    # web_search is on for the reviewer and lead (and workers, wired at the provider) so any role
-    # can confirm an authoritative-doc/science point against a primary source rather than guessing
-    # (their prompts promise it). WebSource's Tavily client is lazy; TAVILY_API_KEY is a launch
-    # preflight requirement, so construction never touches the key here.
-    # The run's spawn registry's table (step 5) and its toolkits' queues (row K5: one credit pool per
-    # toolkit, shared by every holder on it), made before any unit is wired.
+    # The run's spawn registry's table (step 5) under the topology's caps (each at most the run's,
+    # checked by the topology check), and its toolkits' queues (row K5: one credit pool per toolkit,
+    # shared by every holder on it), made before any unit is wired.
     table = Run.from_config(orch)
+    caps = {key: value for key in ("max_agents", "max_depth", "max_briefs")
+            if (value := getattr(topology.caps, key)) is not None}
+    if caps:
+        table = dataclasses.replace(table, **caps)
     run = RunContext(
         run_id=run_id, monitor=monitor, run_control=run_control, processes=processes, keys=keys,
         stores=bound_stores(), orch=orch, sandbox_settings=sandbox_settings, retrieval=retrieval,
         web_source=WebSource(), sandboxes=seats.sandboxes, run_table=table,
-        # The quick channel (E12): every graph seat on one router (the co-lead and status monitor never).
+        # The quick channel (E12): every seat on one router (the co-lead and status monitor never).
         router=channel_router(run_id=run_id, run_control=run_control, human_handler=human_handler,
                               monitor=monitor, orch=orch),
     )
     seats.router = run.router
-    for name, seat in named.items():
-        await wire_unit(seat, name, run)
+    for name, unit in seats.units.items():
+        await wire_unit(unit, name, run)
 
-    # HITL slash-commands (Telegram/Slack): a command-capable connector gets the run-scoped context.
-    # No-op for connectors without attach_commands (cli/whatsapp, none).
+    # HITL slash-commands (Telegram/Slack): a command-capable connector gets the run-scoped context,
+    # its roster every unit the spawn registry holds as it is read.
     if hasattr(human_handler, "attach_commands"):
-        context = command_context(run_control, reviewer=reviewer, io_agent=io_agent, lead=lead,
-                                  workers=workers, monitor=monitor, run_id=run_id)
+        context = command_context(
+            run_control, units=lambda: dict(getattr(seats.spawner, "units", None) or seats.units),
+            monitor=monitor, run_id=run_id)
         try:
             human_handler.attach_commands(context)
         except Exception:  # noqa: BLE001 — commands are optional; never block the run
             pass
 
-    # The run's registry over every declared toolkit (the analysis task's tool catalogue), with the
-    # shells' tools; each executing unit holds its own toolkit's (``wire_unit``).
+    # The run's registry over every declared toolkit, with the shells' tools; each executing unit holds
+    # its own toolkit's (``wire_unit``).
     seats.registry = registry = ToolkitRegistry(toolkits(), disabled_tools=orch.get("disabled_tools") or [])
     registry.load_mcp(processes)
     await open_unit_instances(seats.all, monitor)
     closing.push_async_callback(close_unit_instances, monitor, "the run's setup failed")
-    # The run's spawn registry (step 5): its caps and scope from the configuration, each starting unit
-    # recorded in it (counted; a granted one gets its spawn right, so its channel declares ``spawn``).
+    # The run's spawn registry (step 5): the root a starting unit, every other seat its parent's child
+    # (step 6a row S: the human's spawns), each counted; a granted one gets its spawn right.
     seats.spawner = spawner = Spawner(table, run)
-    for name, seat in named.items():
-        spawner.start(name, seat)
+    for spec in topology.seats:
+        if spec.parent is None:
+            spawner.start(spec.name, seats.units[spec.name])
+        elif spawner.seat(spec.name, seats.units[spec.name], parent=spec.parent, brief=spec.brief,
+                          resume=resume) is None:
+            # A duck-typed stand-in (a test's): no child of the registry, still counted as its seat, as the
+            # topology check counted it.
+            from auto_research.units.definitions import definition_of
+
+            table.start(definition_of(spec.definition), instance=spec.name, parent=spec.parent)
     if seats.overseer is not None:
         # Off the quick channel (no unit messages or asks it) and counted in no cap: wired with no
         # router, opened on the ledger, held by the spawn registry as its gate.
@@ -1002,23 +968,26 @@ async def wire_seats(
         await open_unit_instances([seats.overseer], monitor)
         spawner.overseer = Overseer(seats.overseer, spawner)
     # A stop (or a channel failure) ends the children, deepest first, before the run task's cancel
-    # ends the starting units' turns (user ruling 2026-11-23: leaf to root, turns included).
+    # ends the root's turn (user ruling 2026-11-23: leaf to root, turns included).
     run_control.add_stop_step(spawner.close)
     closing.push_async_callback(spawner.close)  # a setup failure after this point: none yet, closed first
     return seats
 
 
 async def open_unit_instances(seats: Sequence[Any], monitor: Any) -> None:
-    """Open each starting unit of the run on the ledger (``unit.spawn``, CLAUDE.md §9.7): depth 0,
-    no parent and no spawning call, its instance named by its ``agent_key`` and its definition by
-    its ``definition_name``. A seat without both (a duck-typed fake) is left out."""
+    """Open each starting unit of the run on the ledger (``unit.spawn``, CLAUDE.md §9.7): depth 0, no
+    spawning call, its parent the seat it reports to in the topology (none for the root), its instance
+    named by its ``agent_key`` and its definition by its seat's. A seat without both (a duck-typed fake)
+    is left out."""
     opener = getattr(monitor, "open_instance", None)
     if opener is None:
         return
     for seat in seats:
-        key, definition = getattr(seat, "agent_key", None), getattr(seat, "definition_name", None)
+        key = getattr(seat, "agent_key", None)
+        definition = getattr(getattr(seat, "definition", None), "name", None)
         if key and isinstance(definition, str):
-            await opener(key, definition=definition)
+            parent = getattr(seat, "parent_instance", None)
+            await opener(key, definition=definition, **({"parent": parent} if parent else {}))
 
 
 async def close_unit_instances(monitor: Any, reason: str, spawner: Any = None) -> None:
@@ -1132,35 +1101,31 @@ async def end_run(
 async def run_request(
     request: ResearchRequest | str,
     *,
-    reviewer: ReviewerLike | None = None,
-    io_agent: IOAgentLike | None = None,
-    retrieval: RetrievalBackend | None = None,
-    workers: Sequence[WorkerLike] | None = None,
-    lead: LeadLike | None = None,
-    consensus: ConsensusStrategy | None = None,
-    max_iterations: int | None = None,
+    topology: Any = None,
     chatter: int = 10,
     monitor: RunMonitor | None = None,
     monitor_jsonl: str | Path | None = None,
     report_formats: str | list[str] | None = None,
-) -> ReviewerReport:
-    """Run the research-loop graph for one request and return the verdict."""
-
-    run = await run_research(
-        request,
-        reviewer=reviewer,
-        io_agent=io_agent,
-        retrieval=retrieval,
-        workers=workers,
-        lead=lead,
-        consensus=consensus,
-        max_iterations=max_iterations,
-        chatter=chatter,
-        monitor=monitor,
-        monitor_jsonl=monitor_jsonl,
-        report_formats=report_formats,
-    )
+) -> Any:
+    """Run one request on ``topology`` (default the launch's, :func:`launch_topology`) and return the
+    root's last report."""
+    run = await run_research(request, topology=topology, chatter=chatter, monitor=monitor,
+                             monitor_jsonl=monitor_jsonl, report_formats=report_formats)
     return run.verdict
+
+
+async def _record(
+    monitor: RunMonitor | None,
+    event: str,
+    *,
+    level: int,
+    summary: str,
+    actor: str | None = None,
+    data: Mapping[str, Any] | None = None,
+) -> None:
+    """Record ``event`` on ``monitor`` (team: the event's first segment), when there is one."""
+    if monitor is not None:
+        await monitor.record(event.split(".", 1)[0], event, level=level, summary=summary, actor=actor, data=data)
 
 
 def _normalize_report_formats(
@@ -1237,13 +1202,8 @@ async def _reconcile_environments(toolkit_root: Path, monitor: Any) -> None:
 async def run_research(
     request: ResearchRequest | str | None,
     *,
-    reviewer: ReviewerLike | None = None,
-    io_agent: IOAgentLike | None = None,
+    topology: Any = None,
     retrieval: RetrievalBackend | None = None,
-    workers: Sequence[WorkerLike] | None = None,
-    lead: LeadLike | None = None,
-    consensus: ConsensusStrategy | None = None,
-    max_iterations: int | None = None,
     chatter: int = 10,
     monitor: RunMonitor | None = None,
     monitor_jsonl: str | Path | None = None,
@@ -1253,10 +1213,18 @@ async def run_research(
     run_id: str | None = None,
     resume: bool = False,
     install_signal_handlers: bool = False,
-    seats: Mapping[str, Mapping[str, Any]] | None = None,
-    overseer: bool = False,
+    overseer: bool | Mapping[str, Any] = False,
 ) -> ResearchRun:
-    """Run the graph and return the verdict, final state, and monitor.
+    """Run ``request`` on ``topology`` and return the root's last report, the final state and the monitor.
+
+    ``topology`` is the run's team (step 6a row S; ``schemas.topology.Topology``, its serialized mapping
+    or a YAML/JSON file's path; default the configuration's ``topology.yaml``, :func:`configured_topology`):
+    the starting seats, the human's spawns
+    made before launch, each its definition with its edits and the brief the human wrote for it; one
+    root, which holds the human edge. Each seat runs from its own file under ``runs/<run_id>/seats/``
+    (:func:`wire_seat_files`); the topology is checked at launch before any model call
+    (:func:`check_seat_topology`), recorded on ``run.start``, and a resume runs the one it recorded. The
+    router (``graph.router``) runs the root's turns; every other edge is inside a unit's turn.
 
     ``install_signal_handlers=True`` makes SIGINT/SIGTERM interrupt the run. Only a process we
     **own** may ask for this — the CLI and the detached backend do; a library caller must not,
@@ -1265,53 +1233,33 @@ async def run_research(
     what Ctrl-C would be if the run had a terminal.
 
     ``resume=True`` re-enters the run keyed by ``run_id`` from its ledger, the run's checkpoint
-    (CLAUDE.md §9.7 Resume; LangGraph's checkpointer retired): the graph's state is folded back from
-    its nodes' lines and the graph entered at the node the run stopped in, re-run under its own step,
-    each unit answering the keyed turns it finished from its own record (``graph.position``). One
-    sequence (step 5 R2h; R1 §2), each step one mechanism's replay over the ledger's rows read once:
-    the refusals; the launch (heal, monitor, receipts, toolkits, seat files against their record,
-    preflight); the graph seats wired; then :func:`_restore_run` (the spawn registry, every instance's
-    turns, the graph's position, the inboxes and unanswered questions to the human), all dormant;
+    (CLAUDE.md §9.7 Resume): one sequence (step 5 R2h; R1 §2), each step one mechanism's replay over the
+    ledger's rows read once: the refusals; the launch (heal, monitor, receipts, toolkits, seat files
+    against their record, preflight); the seats wired; then :func:`_restore_run` (the spawn registry,
+    every instance's turns, the inboxes and unanswered questions to the human), all dormant;
     ``run.resume``; :func:`_start_resumed` (children's turns, resumes the run stopped in, idle seats a
-    text wakes); the graph. A ledger recorded before that format, a finished run, or a ledger holding
-    what only a started run writes but no ``run.start`` is refused before the launch
-    (:class:`ResumeRefused`); a stopped run resumes; a ledger where nothing ran starts fresh. A resume runs on the request,
-    ``max_iterations`` and report formats its first ``run.start`` recorded: give ``request=None``
-    and leave the others unset, or give the same values (a value that differs is refused, naming it).
-    A stable ``run_id`` (e.g. the detached backend's deterministic id) is required for resume to
-    find its ledger.
+    text wakes); the router from its own lines (``graph.router.route_replay``). A ledger of another
+    format, a finished run, or a ledger holding what only a started run writes but no ``run.start`` is
+    refused before the launch (:class:`ResumeRefused`); a stopped run resumes; a ledger where nothing
+    ran starts fresh. A resume runs on the request, topology and report formats its first
+    ``run.start`` recorded: give ``request=None`` and no topology, or the same ones (a value that differs
+    is refused, naming it; a topology is compared by canonical hash as the launch reads it). A stable
+    ``run_id`` is required for resume to find its ledger.
 
-    ``max_iterations`` and ``debate_max_rounds`` are read from
-    ``config/orchestration.yaml`` when not supplied explicitly.
+    ``overseer`` launches the run with the overseer (``units.overseer``; off by default): a seat of its
+    own that reviews every ``spawn`` before it goes; a mapping launches it with those edits to its seat
+    (its ``model`` and ``caps`` only). A resume runs as its launch recorded (``run.start`` ``overseer``);
+    asking for it on a run launched without it is refused.
 
-    ``seats`` is the launch's topology (CLAUDE.md §9.4): per seat (``reviewer``, ``librarian_io``,
-    ``analyst_lead``, ``analyst_worker_<n>``), the fields of its definition this run changes, e.g.
-    ``{"analyst_worker_1": {"toolkits": ["other_toolkit"]}}``; a field's value replaces it whole. Each
-    seat runs from its own file under ``runs/<run_id>/seats/`` (:func:`wire_seat_files`); an unknown
-    seat or field, or a value that does not validate or resolve, is refused at launch, before any
-    model call. A resume reads the files its launch wrote and takes no ``seats``.
-
-    ``overseer=True`` launches the run with the overseer (``units.overseer``; off by default): a seat of
-    its own (``seats`` may edit its model and caps as ``overseer``) that reviews every ``spawn`` before it
-    goes. Off, the run has no such seat, gate or cost. A resume runs as its launch recorded
-    (``run.start`` ``overseer``); asking for it on a run launched without it is refused.
-
-    Missing agent dependencies are constructed from ``config/models.yaml``.
-    Local retrieval uses ``SqliteRetrievalBackend`` by default (no LLM call).
-    ``chatter`` follows the monitor's 1-10 verbosity scale; 10 records the full
-    agent/tool/consensus narrative.
-
-    A per-run workspace is created under
-    ``<runtime_dir>/runs/{run_id}/`` (``runtime_dir`` from ``config/orchestration.yaml``) for each agent.  One
-    ``PersistentSandbox`` is spawned per analyst worker; all sandboxes are torn
-    down after the graph completes or raises.
+    Local retrieval uses ``SqliteRetrievalBackend`` by default (no LLM call). ``chatter`` follows the
+    monitor's 1-10 verbosity scale. A per-run workspace is created under ``<runtime_dir>/runs/{run_id}/``
+    (``runtime_dir`` from ``config/orchestration.yaml``) for each unit.
 
     A human stop (``/stop``, or a signal when ``install_signal_handlers``) **cancels** this
     coroutine, runs the deterministic cleanup below, and raises
     :class:`~auto_research.run_control.UserInterruptionError`. No report is composed and no model
     is called on that path — see :func:`_interrupt_cleanup`.
     """
-
     # Resolve the human-in-the-loop channel (explicit handler → channel → auto-detect).
     human_handler = resolve_handler(human_handler, human_channel)
 
@@ -1346,7 +1294,13 @@ async def run_research(
         refusal = resume_refusal(rows, run_id)
         if refusal is None:
             launched = recorded_launch(rows)
-            refusal = launch_mismatch(launched, request=request, max_iterations=max_iterations,
+            given: Topology | None = None
+            if topology is not None:
+                try:
+                    given = launch_topology(topology)  # as the launch reads it (its members named)
+                except Exception as exc:  # noqa: BLE001 — a topology that does not read is the refusal
+                    refusal = f"the topology this resume gives does not read ({exc})"
+            refusal = refusal or launch_mismatch(launched, request=request, topology=given,
                                       report_formats=None if report_formats is None
                                       else _normalize_report_formats(report_formats, []))
             if launched is not None and refusal is None and launched.get("report_jobs") is not None:
@@ -1359,20 +1313,24 @@ async def run_research(
                 except ReportJobsError as exc:
                     refusal = (f"the run recorded report jobs this runtime cannot bind ({exc}); start it "
                                "again as a new run")
+            if launched is not None and refusal is None and "human_attended" in launched:
+                # The root's route turns are keyed on whether a human attends (main's ruling S1-7): a
+                # resume with another attendance would diverge from every recorded turn, so it is refused.
+                refusal = _attendance_refusal(launched, human_handler)
             if launched is not None and refusal is None:
                 # The toolkits' own CI (step 6 K3): a resume runs on the ci.yaml its launch recorded.
                 refusal = _toolkit_ci_refusal(launched.get("toolkit_ci"))
             if launched is not None and refusal is None:
                 # Its seat files read, and the checkouts its seats author into hold no uncommitted edit
                 # (row K8): refused before anything is written.
-                refusal = _pipeline_refusal(run_id)
+                refusal = _pipeline_refusal(run_id, _recorded_topology(launched))
             if launched is not None and refusal is None and overseer and not launched.get("overseer"):
                 refusal = ("the run was launched without the overseer, and a resume runs on what its launch "
                            "recorded; start a new run to launch with it")
             if launched is not None and refusal is None:
                 overseer = bool(launched.get("overseer"))  # a resume runs as its launch recorded
                 request = ResearchRequest.model_validate(launched["request"])
-                max_iterations = launched.get("max_iterations", max_iterations)
+                topology = _recorded_topology(launched)
                 report_formats = launched.get("report_formats", report_formats)
             elif launched is None and request is None:
                 refusal = f"run {run_id} recorded no launch to resume; give its request to start it"
@@ -1441,9 +1399,22 @@ async def run_research(
             await _record_torn_receipts(run_id, run_monitor)
             await _check_resumed_toolkits(run_id, run_monitor)
         # The topology (each seat's file, §9.4), before the preflight's paid checks: a refusal spends nothing.
-        await check_seat_topology(run_id, seats, resume=resume, monitor=run_monitor, reviewer=reviewer,
-                                  io_agent=io_agent, lead=lead, workers=workers, overseer=overseer)
-        await run_preflight(human_handler=human_handler, monitor=run_monitor)
+        # Read where the configuration is (each seat's member named, step 6a row S).
+        try:
+            topology = launch_topology(topology)
+        except Exception as exc:
+            await run_monitor.record("run", "unit.seat.refused", level=1, summary=f"Topology refused: {exc}",
+                                     data={"error": str(exc)})
+            raise
+        overseer_edits = (None if not overseer else dict(overseer) if isinstance(overseer, Mapping) else {})
+        seat_definitions = await check_seat_topology(run_id, topology, resume=resume, monitor=run_monitor,
+                                                     overseer=overseer_edits,
+                                                     human_attended=human_handler is not None)
+        # The checks reading grants, toolkits and stores read each seat beside the templates (main's ruling).
+        from auto_research.units.definitions import launch_seats
+
+        with launch_seats(seat_definitions):
+            await run_preflight(human_handler=human_handler, monitor=run_monitor)
     except BaseException:
         await launch.end()
         # A failed launch closes the channel the ping opened (D1c): it is all that runs yet.
@@ -1464,13 +1435,11 @@ async def run_research(
     wired = RunSeats()
     started = False  # `run.start` recorded: a failure from here on is the run's `run.error` (D1e)
     try:
-        if max_iterations is None:
-            max_iterations = int(orch.get("max_iterations", 3))
         tool_retry_cap = int(orch.get("tool_retry_cap", 3))
         sandbox_settings, env_error = await prepare_run_environments(run_id, orch, run_monitor)
         resolved_formats = report_formats_for(orch, report_formats)
 
-        # Run-wide control (HITL /steer, /stop). Threaded onto every role + the consensus strategy;
+        # Run-wide control (HITL /steer, /stop). Threaded onto every unit and the router;
         # the command channel writes to it. A steer is read cooperatively by the ReAct loops; a stop
         # cancels the task registered here, so it needs no cooperation from anything. Its inbox is
         # recorded on the run's ledger (step 5 R2c: the ledger is the run's checkpoint).
@@ -1480,22 +1449,14 @@ async def run_research(
         cleaned = False  # set once a stop's (or a channel failure's) cleanup has torn the run down
         _restore_signals = _install_interrupt_signals(run_control) if install_signal_handlers else None
 
-        # Every graph seat, wired as one function wires them for the run path and for the drivers
-        # that run seats outside the graph; what it starts is closed by `setup` if a later step fails.
+        # Every seat, wired as one function wires them for the run path and for the drivers that run
+        # seats outside the router; what it starts is closed by `setup` if a later step fails.
         await wire_seats(
-            wired, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
+            wired, topology=topology, run_id=run_id, orch=orch, keys=store_keys, monitor=run_monitor,
             run_control=run_control, sandbox_settings=sandbox_settings,
-            closing=setup, human_handler=human_handler, reviewer=reviewer, io_agent=io_agent,
-            lead=lead, workers=workers, retrieval=retrieval, seat_edits=seats, resume=resume,
-            overseer=overseer,
+            closing=setup, human_handler=human_handler, retrieval=retrieval, resume=resume,
+            overseer=overseer_edits,
         )
-        reviewer, io_agent, lead, workers = wired.reviewer, wired.io_agent, wired.lead, wired.workers
-        retrieval, registry = wired.retrieval, wired.registry
-        if consensus is None:
-            consensus = default_consensus(
-                orch, run_id=run_id, monitor=run_monitor, registry=registry, pipeline=wired.pipeline,
-                human_handler=human_handler, run_control=run_control,
-            )
 
         await run_monitor.record(
             "run",
@@ -1505,7 +1466,8 @@ async def run_research(
             data={
                 "run_id": run_id,
                 "request": request,
-                "max_iterations": max_iterations,
+                # The run's team (step 6a row S): a resume runs the one recorded here.
+                "topology": topology.model_dump(mode="json"),
                 "tool_retry_cap": tool_retry_cap,
                 # Recorded so the end-of-run summary can point at them without rebuilding paths from
                 # config — the digest stays derivable from the ledger alone, incl. on a replay.
@@ -1513,13 +1475,17 @@ async def run_research(
                 "monitor_jsonl": str(getattr(run_monitor, "jsonl_path", "") or ""),
                 # The ledger is the run's checkpoint from this format on (a resume checks it).
                 "ledger_format": LEDGER_FORMAT,
-                # What a resume runs on (its request and max_iterations above, and these).
+                # What a resume runs on (its request and topology above, and these).
                 "report_formats": resolved_formats,
                 # Each report class's jobs, bound at the launch (row RC0); a resume binds these.
                 "report_jobs": _bound_report_jobs(),
                 # Each toolkit's own CI jobs (its ci.yaml at the launch commit, step 6 K3), with the
                 # file's SHA-256; a resume whose toolkit's file changed is refused.
                 "toolkit_ci": _bound_toolkit_ci(),
+                # Whether a human attends, and through which channel (main's ruling S1-7): a resume
+                # attended otherwise is refused.
+                "human_attended": human_handler is not None,
+                "human_channel": _channel_name(human_handler),
                 # The run was launched with the overseer (recorded only then); a resume runs as recorded.
                 **({"overseer": True} if overseer else {}),
             },
@@ -1533,40 +1499,16 @@ async def run_research(
 
         # Nothing is started here: every unit starts its processes at its first turn (step 5 R2g).
 
-        # The ledger is the run's checkpoint (step 5 R2f): each node writes its position there; a
-        # resume folds the state back from it and enters the graph where the run stopped.
-        initial_state: dict[str, Any] = {
-            "request": request,
-            "report": None,
-            "verdict": None,
-            "verdicts": [],
-            "arrived": "request",
-            "human_rounds": 0,
-            "lit_iterations": 0,
-            "analysis_iterations": 0,
-            "max_iterations": max_iterations,
-        }
-        start: Replay | None = None
+        # The ledger is the run's checkpoint: the router writes its lines there, and a resume folds them
+        # back (``graph.router.route_replay``) after every mechanism restored its own (step 5 R2h).
+        start: RouteState | None = None
         if resume:
             # Steps 3-7 of the resume sequence read and record; nothing runs a model before the start.
-            start = await _restore_run(rows, wired, run_control, initial_state, max_iterations=max_iterations,
-                                       report_formats=resolved_formats)
-        graph = build_graph(
-            reviewer=reviewer,
-            io_agent=io_agent,
-            retrieval=retrieval,
-            workers=workers,
-            lead=lead,
-            consensus=consensus,
-            max_iterations=max_iterations,
-            registry=registry,
-            monitor=run_monitor,
-            run_id=run_id,
-            receipts=ReceiptStore.for_run(run_dir(run_id)),
-            report_formats=resolved_formats,
-            human_handler=human_handler,
-            position=Position(run_monitor, start=start),
-        )
+            start = await _restore_run(rows, wired, run_control)
+        root_spec = next(seat for seat in topology.seats if seat.parent is None)
+        router = Router(root=wired.root, request=request, human=root_spec.human, brief=root_spec.brief,
+                        human_handler=human_handler, monitor=run_monitor,
+                        receipts=ReceiptStore.for_run(run_dir(run_id)), run_id=run_id, formats=resolved_formats)
     except BaseException as exc:
         # The run ends here: it holds its contract and stores no longer (its keys are revoked below,
         # by the stop's cleanup or the setup's teardown).
@@ -1610,24 +1552,24 @@ async def run_research(
     try:
 
         try:
-            graph_input: dict[str, Any] = initial_state
             if start is not None:
-                graph_input = {**start.state, "resume_at": start.resume_at}
                 await run_monitor.record(
                     "run", "run.resume", level=1,
-                    summary=(f"Resuming at {start.resume_at} (step {start.step})" if start.resume_at
-                             else "Resume requested but no node ran — starting fresh"),
-                    data={"run_id": run_id, "resume_at": start.resume_at, "step": start.step,
-                          "in_flight": start.in_flight},
+                    summary=(f"Resuming at the root's turn {start.n}" if start.resumed
+                             else "Resume requested but the root never started — starting fresh"),
+                    data={"run_id": run_id, "route_turn": start.n, "reply": start.reply is not None,
+                          "ended": start.ended},
                 )
-                await _start_resumed(wired)
-            final_state: dict[str, Any] = await graph.ainvoke(graph_input)
-            # The graph is done: nothing may cancel this task from here on (a channel failure or
+                if start.ended is None:  # an ended route resumes nothing: the run only ends (review S1 3)
+                    await _start_resumed(wired)
+            result = await router.run(start)
+            final_state: dict[str, Any] = result.state()
+            # The route is done: nothing may cancel this task from here on (a channel failure or
             # a stop arriving now is answered below or by the finished run, never by a cancel
             # landing in the teardown).
             run_control.register_run_task(None)
             if run_control.fatal is not None:
-                # A channel task failed the run as its last node returned (D6).
+                # A channel task failed the run as the root's last turn returned (D6).
                 raise run_control.fatal
         except asyncio.CancelledError:
             fatal = run_control.fatal
@@ -1724,9 +1666,8 @@ async def run_research(
         data={
             "run_id": run_id,
             "verdict": verdict,
-            "lit_iterations": final_state.get("lit_iterations", 0),
-            "analysis_iterations": final_state.get("analysis_iterations", 0),
             "human_rounds": final_state.get("human_rounds", 0),
+            "route_end": final_state.get("route_end"),
             "cost_usd": cost_meter.total_usd,
         },
     )
@@ -1745,7 +1686,7 @@ async def run_research(
 
 
 class ResumeRefused(PreflightError):
-    """A refused resume (``graph.position.resume_refusal``, ``launch_mismatch``, a toolkit the run's
+    """A refused resume (``graph.router.resume_refusal``, ``launch_mismatch``, a toolkit the run's
     receipts name that its contract no longer declares), raised before anything of the run is healed,
     wired or run: its earlier records stand (the CLI keeps a finished run's ``result.json``)."""
 
@@ -1776,7 +1717,7 @@ async def _check_resumed_toolkits(run_id: str, monitor: Any) -> None:
 
 
 async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler: Any) -> None:
-    """A refused resume (``graph.position.resume_refusal``: a ledger recorded before it became the
+    """A refused resume (``graph.router.resume_refusal``: a ledger recorded before it became the
     run's checkpoint, or a finished run), before the launch: recorded on the run's ledger
     (``run.resume.refused``), the channel closed, raised as :class:`ResumeRefused`."""
     await _record(monitor, "run.resume.refused", level=1, summary=f"Resume refused: {refusal}",
@@ -1785,30 +1726,55 @@ async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler:
     raise ResumeRefused(f"Resume refused: {refusal}")
 
 
+def _channel_name(handler: Any) -> str | None:
+    """The human channel a handler is, as a refusal names it (its class), or ``None`` (nobody attends)."""
+    return type(handler).__name__ if handler is not None else None
+
+
+def _attendance_refusal(launched: Mapping[str, Any], handler: Any) -> str | None:
+    """Why a resume attended by ``handler`` cannot go on a run whose launch recorded another attendance
+    (``run.start`` ``human_attended``, ``human_channel``), or ``None`` (main's ruling S1-7)."""
+    attended = handler is not None
+    if bool(launched.get("human_attended")) == attended:
+        return None
+    if launched.get("human_attended"):
+        return (f"the run was launched with a human attending (channel {launched.get('human_channel')}), and "
+                "this resume has no human channel; resume it with the same channel (--human <channel>)")
+    return (f"the run was launched with no human attending, and this resume has one "
+            f"({_channel_name(handler)}); resume it with --human none")
+
+
+def _recorded_topology(launched: Mapping[str, Any] | None) -> Topology | None:
+    """The topology a run's ``run.start`` recorded (step 6a row S), or ``None``."""
+    data = (launched or {}).get("topology")
+    return Topology.model_validate(data) if data is not None else None
+
+
 def _instances(seats: RunSeats) -> list[Any]:
-    """Every unit instance of the run: the graph seats, then the spawned children restored."""
+    """Every unit instance of the run: the starting seats, then the spawned children restored (a starting
+    seat under a parent is the spawn registry's child too, counted once)."""
     children = getattr(seats.spawner, "children", None) or {}
-    return [*seats.all, *(c.unit for c in children.values() if c.unit is not None)]
+    started = list(seats.all)
+    return [*started, *(c.unit for c in children.values() if c.unit is not None and c.unit not in started)]
 
 
-async def _restore_run(rows: Sequence[Mapping[str, Any]], seats: RunSeats, run_control: RunControl,
-                       initial: Mapping[str, Any], *, max_iterations: int, report_formats: Sequence[str]) -> Replay:
+async def _restore_run(rows: Sequence[Mapping[str, Any]], seats: RunSeats, run_control: RunControl) -> RouteState:
     """Steps 3-7 of a resumed run (step 5 R2h; design R1 §2; CLAUDE.md §9.7 Resume), each one
     mechanism's replay over the ledger's ``rows``, in a fixed order, none calling another's; they read
     and record, and nothing runs a model:
 
     3-4. the spawn registry (``Spawner.restore``): its instance table and counts, each child wired again
-         from its seat file, dormant (the graph seats were wired by ``wire_seats``);
+         from its seat file, dormant (the starting seats were wired by ``wire_seats``), each starting
+         seat's briefs and state read back;
     6.   every instance's driver (``Unit.restore``): its turns by key, its role state, its received
          citable scope and its kept turn; the door's replay (calls in flight answered as interrupted,
-         drafts restored) runs where each turn the run stopped in goes on (``Unit._continuation``), so
-         the conversation rebuilt there holds the answers; and the graph's position
-         (``graph.position.replay``);
+         drafts restored) runs where each turn the run stopped in goes on (``Unit._continuation``); and
+         the route (``graph.router.route_replay``);
     7.   the channel: every pending inbox put back (``RunControl.restore_inbox``), before any child's
          re-issued report is put again (its id is then known and dropped), and each question to the
          human the run stopped during told to its asker (``SeatRouter.tell_unanswered``).
 
-    Returns the graph's position; :func:`_start_resumed` is step 8."""
+    Returns the route's state; :func:`_start_resumed` is step 8."""
     from auto_research.hitl.router import open_queries
     from auto_research.run_control import inbox_state
 
@@ -1818,21 +1784,19 @@ async def _restore_run(rows: Sequence[Mapping[str, Any]], seats: RunSeats, run_c
         restore = getattr(unit, "restore", None)
         if callable(restore):
             restore(rows)
-    position = replay(rows, initial=initial, state_type=ResearchState,
-                      route=lambda node, state: route(node, state, max_iterations=max_iterations,
-                                                      report_formats=report_formats))
+    state = route_replay(rows)
     run_control.restore_inbox(inbox_state(rows))
     if seats.router is not None:
         await seats.router.tell_unanswered(open_queries(rows))
-    return position
+    return state
 
 
 async def _start_resumed(seats: RunSeats) -> None:
     """Step 8 of a resumed run, once ``run.resume`` is recorded: each restored child's unfinished turn
-    from its brief goes on (``Spawner.resume_children``), and every instance is restarted on the
-    channel (``SeatRouter.restart``: a resume of its kept turn the run stopped in goes on; an idle seat
-    holding a text that wakes it is resumed). The graph seats' turns go on as the graph re-enters the
-    node the run stopped in (step 9)."""
+    from its brief goes on (``Spawner.resume_children``, the starting seats under a parent included),
+    and every instance is restarted on the channel (``SeatRouter.restart``: a resume of its kept turn the
+    run stopped in goes on; an idle seat holding a text that wakes it is resumed). The root's turn goes
+    on as the router re-issues it (step 9)."""
     if seats.spawner is not None:
         await seats.spawner.resume_children()
     if seats.router is not None:

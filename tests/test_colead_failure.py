@@ -1,11 +1,11 @@
 """C3b (from A4b): a failed lead cycle charges its author credits, and a co-lead that fails inside
 ``submit_for_review`` or ``respond_to_review`` is an error result of that tool.
 
-Driven through the lead's real cycle (``tests/test_chain_advance.py``'s wiring: real
-``run_cycle``, ``_ChainDriver``, ``AuthoringSession``) and, for the co-lead, the real review hook
-(``sandbox.review.make_review_hook``) over a real ``AnalystColeadAgent`` whose model is scripted:
-one model turn per review that files its verdict through the report tools and ``turn_end`` (RC3),
-or raises where the test needs it. The credits are charged by the real ``DebateToConverge``.
+Driven through the holder's real turn (``tests/test_chain_advance.py``'s wiring: the coordinating
+analyst's ``Unit.run_brief``, its chain driver, ``AuthoringSession``) and, for the co-lead, the real
+review hook (``sandbox.review.make_review_hook``) over a real ``AnalystColeadAgent`` whose model is
+scripted: one model turn per review that files its verdict through the report tools and ``turn_end``
+(RC3), or raises where the test needs it. The credits are the toolkit's pool (row K5).
 """
 
 from __future__ import annotations
@@ -15,11 +15,8 @@ import asyncio
 import pytest
 
 from auto_research.agents.roles import AnalystColeadAgent, ModelCallFailed
-from auto_research.consensus import DebateToConverge
 from auto_research.sandbox.review import make_review_hook
-from auto_research.schemas import AnalysisTask
 from tests.test_chain_advance import FINISH, REBUT, SUBMIT, _cycle, _link, _wire
-from tests.test_consensus_authoring import AuthoringWorker
 
 ONE = ("author_chain", {"links": [_link(0)], "rationale": "r"})
 
@@ -97,9 +94,9 @@ def test_an_account_wide_colead_error_still_ends_the_run(tmp_path, monkeypatch):
     assert raised.value.action == "review_tool" and raised.value.account_wide
 
 
-def test_a_failed_lead_cycle_keeps_the_credit_it_spent(tmp_path, monkeypatch):
-    """N11 (no refill), row K5: the lead's cycle opens a link (one credit from the toolkit's pool)
-    and its model call fails; the credit stays spent, so the analysis's next cycle sees one fewer."""
+def test_a_failed_holder_turn_keeps_the_credit_it_spent(tmp_path, monkeypatch):
+    """N11 (no refill), row K5: the holder's turn opens a link (one credit from the toolkit's pool) and
+    its model call fails; the credit stays spent, so its next turn sees one fewer."""
 
     def fails(model):
         raise _VendorError(529, "overloaded")
@@ -107,23 +104,13 @@ def test_a_failed_lead_cycle_keeps_the_credit_it_spent(tmp_path, monkeypatch):
     lead, model, built, queries, reviews, repo, store = _wire(
         tmp_path, monkeypatch, [[ONE], fails, *FINISH], verdicts=[True],
     )
-    left: list[int] = []
-    real = type(lead).run_cycle
-
-    async def spy(self, task, reports, **kwargs):  # records what the pool holds, then runs it
-        left.append(self.pipeline.queue.left())
-        return await real(self, task, reports, **kwargs)
-
-    monkeypatch.setattr(type(lead), "run_cycle", spy)
-    state = {"authored": 0}
-    workers = [AuthoringWorker("w1", state, stop_after=5)]
-    debate = DebateToConverge(max_rounds=3, toolkit_root=repo,
-                              worktree_base=tmp_path / "wt", direct_branch="ai")
-    with pytest.raises(ModelCallFailed) as raised:
-        asyncio.run(debate.run(workers, lead, AnalysisTask(question="q")))
-    assert raised.value.cycle_outcome.author_budget == 2
-    asyncio.run(debate.run(workers, lead, AnalysisTask(question="q")))  # a send-back re-enters
-    assert left == [3, 2], "the failed cycle's credit stays spent and is never refilled"
+    lead.pipeline.worktree_base = tmp_path / "wt"
+    assert lead.pipeline.queue.left() == 3
+    with pytest.raises(ModelCallFailed):
+        asyncio.run(lead.run_brief("Build the tools the analysts asked for.", sender="reviewer"))
+    assert lead.pipeline.queue.left() == 2, "the failed turn's credit stays spent and is never refilled"
+    asyncio.run(lead.run_brief("Go on with what you have.", sender="reviewer"))  # a fresh brief
+    assert lead.pipeline.queue.left() == 2
 
 
 @pytest.mark.parametrize("failure, cause", [
@@ -222,8 +209,17 @@ def test_a_review_set_up_fault_is_raised_as_what_it_is(tmp_path, monkeypatch, fa
         hook = make_review_hook(AnalystColeadAgent(model=model, prompt="p"),
                                 author_provider="anthropic", web_source=object())
     elif fault == "resolve":
+        from auto_research import models
+
+        real_resolve = models.resolve
+
+        import sys
+
         def missing(role):
-            raise KeyError(role)
+            # Missing where the review is set up (the chain chose its pair at the link's open, row K6).
+            if sys._getframe(1).f_code.co_name == "run_review":
+                raise KeyError(role)
+            return real_resolve(role)
 
         monkeypatch.setattr("auto_research.models.resolve", missing)
         hook = make_review_hook(None, author_provider="anthropic", web_source=object())

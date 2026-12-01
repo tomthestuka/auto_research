@@ -8,7 +8,9 @@ definition yet (Phase 3 step 1, C2 switches the roles over).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import contextlib
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, get_args
@@ -23,10 +25,10 @@ from auto_research.agents.librarian_tools import (
 from auto_research.agents.paper_tools import READ_PAPER_TOOL
 from auto_research.agents.prompts import PROMPT_FILENAMES, UNIT_PROMPT_ROLES, prompts_dir
 from auto_research.agents.react import (
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     AUTHOR_CHAIN_TOOL,
     CATALOG_QUERY_TOOL,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
     LIST_ENV_TOOL,
     OVERSEER_FIELDS,
     READ_FILE_TOOL,
@@ -35,8 +37,6 @@ from auto_research.agents.react import (
     USE_ENV_TOOL,
     WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL,
-    WORKER_REPORT_FIELDS,
-    WORKER_STATUS_VALUES,
 )
 from auto_research.agents.report_edit import LIBRARIAN_BLOCKS
 from auto_research.agents.reviewer_tools import (
@@ -60,9 +60,8 @@ class ReportKind:
     ``agents.react.BRIEF_TYPES``, one per kind of outgoing edge, CLAUDE.md §9.8).
 
     The edit tools build their blocks from these (``react.report_blocks``): an analyst report also
-    gets its ``figures`` block, and blocks follow the report document's order, not this tuple's. The
-    analyst worker and lead file one class, ``AnalystReport``, and these fields keep them apart
-    (CLAUDE.md §7), so a report kind is the class and that surface together.
+    gets its ``figures`` block, and blocks follow the report document's order, not this tuple's. A
+    report kind is the class and that surface together (one ``analyst_report`` since step 6a row S).
     """
 
     model: type
@@ -77,16 +76,15 @@ class ReportKind:
 
 
 REPORTS: Mapping[str, ReportKind] = {
-    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES,
-                                  ("follow_up",)),
+    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES),
     "literature_report": ReportKind(
         LiteratureReport,
         tuple(block.field for block in LIBRARIAN_BLOCKS),
         get_args(LiteratureReport.model_fields["status"].annotation),
         brief_workspace=False,
     ),
-    "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
-    "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
+    # An analyst's tool_request is offered only to a unit holding no coding pipeline (``Unit.report_briefs``).
+    "analyst_report": ReportKind(AnalystReport, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, ("tool_request",)),
     # The overseer's verdict on a hand-out (``units.overseer``): no status, no brief.
     "overseer_verdict": ReportKind(OverseerVerdict, OVERSEER_FIELDS, (), brief_workspace=False),
 }
@@ -339,18 +337,42 @@ def load_definitions(directory: Path | None = None) -> dict[str, UnitDefinition]
     return {definition.name: definition for definition in definitions}
 
 
+#: The starting seats of the launch whose preflight runs (instance -> definition, its edits applied):
+#: set by :func:`launch_seats` around the run's preflight, read by :func:`launch_definitions`.
+_LAUNCH_SEATS: ContextVar[Mapping[str, UnitDefinition] | None] = ContextVar("launch_seats", default=None)
+
+
+@contextlib.contextmanager
+def launch_seats(seats: Mapping[str, UnitDefinition] | None) -> Iterator[None]:
+    """Hold ``seats`` (a launch's starting seats, instance -> definition as its seat file holds it) for
+    the launch checks run inside (``graph.runtime.run_research``, around its preflight)."""
+    token = _LAUNCH_SEATS.set(dict(seats) if seats else None)
+    try:
+        yield
+    finally:
+        _LAUNCH_SEATS.reset(token)
+
+
+def launch_definitions() -> dict[str, UnitDefinition]:
+    """The definitions a launch check reading grants, toolkits or stores runs over (main's ruling, step
+    6a row S): every definition of the configuration (each a template a spawn instantiates) by name,
+    and, inside :func:`launch_seats`, each starting seat of the launch with its edits applied, labelled
+    ``seat <instance>`` (a coordinating seat's grant is a seat edit, so a check over the templates alone
+    would never see it)."""
+    definitions = dict(load_definitions())
+    seats = _LAUNCH_SEATS.get()
+    definitions.update({f"seat {instance}": definition for instance, definition in (seats or {}).items()})
+    return definitions
+
+
 def check_unit_definitions() -> None:
     """Launch preflight ``unit_definitions``: every report class's jobs resolve
     (``agents.report_jobs.check_report_jobs``); every definition in the configuration's ``units/`` loads
     and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
     folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends;
-    likewise a grant naming a definition the folder lacks and an environment the run does not define."""
-    from auto_research.agents.roles import (
-        AnalystLeadAgent,
-        AnalystWorkerAgent,
-        LibrarianIOAgent,
-        ReviewerAgent,
-    )
+    likewise a grant naming a definition the folder lacks and an environment the run does not define, in
+    every template and every starting seat of the launch (:func:`launch_definitions`)."""
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
 
     from auto_research.agents.report_jobs import check_report_jobs
 
@@ -358,7 +380,7 @@ def check_unit_definitions() -> None:
     # definition files is judged by the jobs its class is configured with from the first turn.
     check_report_jobs()
     definitions = load_definitions()
-    roles = (ReviewerAgent, LibrarianIOAgent, AnalystWorkerAgent, AnalystLeadAgent)
+    roles = (ReviewerAgent, LibrarianIOAgent, AnalystAgent)
     missing = sorted(role.definition_name for role in roles if role.definition_name not in definitions)
     if missing:
         raise DefinitionError(
@@ -372,7 +394,7 @@ def check_unit_definitions() -> None:
     from auto_research.units.reach import run_scope
 
     scope = run_scope().environments
-    for name, definition in sorted(definitions.items()):
+    for name, definition in sorted(launch_definitions().items()):
         if definition.grant is not None:
             problems += [f"{name}: grant.spawn: no definition {child!r} in this folder"
                          for child in definition.grant.spawn if child not in definitions]
@@ -404,6 +426,8 @@ __all__ = [
     "check_unit_definitions",
     "definition_json_schema",
     "definition_of",
+    "launch_definitions",
+    "launch_seats",
     "load_definition",
     "load_definitions",
     "pipeline_grant_problem",

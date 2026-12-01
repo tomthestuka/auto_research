@@ -92,6 +92,12 @@ def code_gate_yaml() -> Path:
     return config_dir() / "code_gate.yaml"
 
 
+def topology_yaml() -> Path:
+    """The run's default team (``schemas.topology.Topology``, step 6a row S): the seats a run launched
+    with no topology runs, each naming the model member it runs on."""
+    return config_dir() / "topology.yaml"
+
+
 def model_capabilities_yaml() -> Path:
     """What each model takes (``models.capabilities``): copied unchanged into any other config dir."""
     return config_dir() / "model_capabilities.yaml"
@@ -105,4 +111,5 @@ __all__ = [
     "models_yaml",
     "orchestration_yaml",
     "repo_config_dir",
+    "topology_yaml",
 ]

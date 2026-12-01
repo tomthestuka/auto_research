@@ -19,7 +19,7 @@ import json
 import pytest
 
 #: The definitions every shipped template may spawn (its grant's ``spawn``).
-_SPAWN = ["analyst_lead", "analyst_worker", "librarian_io", "reviewer"]
+_SPAWN = ["analyst", "librarian_io", "reviewer"]
 
 
 def _authors(*toolkits):
@@ -35,21 +35,43 @@ from tests.test_toolkits_per_unit import configure, two_toolkits  # noqa: F401 �
 
 
 def _units(workers: int = 2) -> dict:
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
+    from auto_research.agents.roles import AnalystAgent, AnalystAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.storage import Storage
 
     units = {"reviewer": ReviewerAgent(model=NoCallModel()),
              "librarian_io": LibrarianIOAgent(storage=Storage(), model=NoCallModel()),
-             "analyst_lead": AnalystLeadAgent(model=NoCallModel())}
-    units.update({f"analyst_worker_{i}": AnalystWorkerAgent(model=NoCallModel(), worker_index=i)
+             "analyst_lead": AnalystAgent(model=NoCallModel())}
+    units.update({f"analyst_worker_{i}": AnalystAgent(model=NoCallModel())
                   for i in range(workers)})
     return units
 
 
-def _wire(run_id: str, units: dict, monitor: RunMonitor, **kwargs):
+def _seat_topology(units: dict, edits: dict | None = None):
+    """The topology of ``units`` (step 6a row S): the reviewer the root, the librarian and the coordinating
+    analyst ``analyst_lead`` (its seat edits, the default topology's but its model) under it, each worker
+    under the coordinator; ``edits`` added to each seat's, by instance."""
+    from auto_research.schemas.topology import COORDINATOR_EDITS, SeatSpec, Topology
+
+    edits = edits or {}
+    coordinator = {k: v for k, v in COORDINATOR_EDITS.items() if k != "model"}
+    seats = []
+    for name in units:
+        if name == "reviewer":
+            seats.append(SeatSpec(name=name, definition="reviewer", human=True, edits=edits.get(name, {})))
+        elif name == "librarian_io":
+            seats.append(SeatSpec(name=name, definition="librarian_io", parent="reviewer", edits=edits.get(name, {})))
+        elif name == "analyst_lead":
+            seats.append(SeatSpec(name=name, definition="analyst", parent="reviewer",
+                                  edits={**coordinator, **edits.get(name, {})}))
+        else:
+            seats.append(SeatSpec(name=name, definition="analyst", parent="analyst_lead", edits=edits.get(name, {})))
+    return Topology(name="seats", seats=tuple(seats))
+
+
+def _wire(run_id: str, units: dict, monitor: RunMonitor, *, edits: dict | None = None, resume: bool = False):
     from auto_research.graph.runtime import wire_seat_files
 
-    return asyncio.run(wire_seat_files(run_id, units, monitor=monitor, **kwargs))
+    return asyncio.run(wire_seat_files(run_id, _seat_topology(units, edits), units, monitor=monitor, resume=resume))
 
 
 def _seat_lines(ledger) -> list[dict]:
@@ -89,21 +111,20 @@ def test_a_seat_whose_file_names_another_model_role_and_prompt_runs_on_them(tmp_
 
     units = _units()
     _wire("r7", units, RunMonitor(chatter=1, jsonl_path=tmp_path / "m.jsonl", run_id="r7"),
-          edits={"analyst_worker_1": {"model": "analyst_lead", "prompt": "analyst_lead.md"}})
+          edits={"analyst_worker_1": {"model": "reviewer", "prompt": "reviewer.md"}})
     edited, kept = units["analyst_worker_1"], units["analyst_worker_0"]
-    assert _model_label(edited.model) == _model_label(resolve("analyst_lead").handles[0])
-    assert edited.prompt == load_prompt("analyst_lead") != kept.prompt
+    assert _model_label(edited.model) == _model_label(resolve("reviewer").handles[0])
+    assert edited.prompt == load_prompt("reviewer") != kept.prompt
     assert isinstance(kept.model, NoCallModel)
 
 
 @pytest.mark.parametrize("edits, says", [
-    ({"analyst_worker_5": {"toolkits": []}}, "unknown seat(s) 'analyst_worker_5'"),
     ({"analyst_worker_0": {"tool_kits": []}}, "seat analyst_worker_0: tool_kits: unknown field"),
     ({"reviewer": {"name": "analyst_lead"}}, "seat reviewer: name: a seat instantiates its definition"),
     ({"analyst_worker_0": {"execution": "yes"}}, "seat analyst_worker_0: execution:"),
     ({"analyst_worker_0": {"toolkits": ["no_such_toolkit"]}}, "seat analyst_worker_0: toolkits: unknown name 'no_such_toolkit'"),
     ({"analyst_lead": _authors("no_such_toolkit")}, "seat analyst_lead: grant.author_tools: unknown name 'no_such_toolkit'"),
-    ({"reviewer": {"report": "worker_report"}}, "its report 'worker_report' is not one the ReviewerAgent files"),
+    ({"reviewer": {"report": "analyst_report"}}, "its report 'analyst_report' is not one the ReviewerAgent files"),
 ])
 def test_a_seat_edit_that_does_not_name_a_seat_field_or_resolving_value_is_refused(tmp_path, edits, says):
     with pytest.raises(Exception, match=None) as refused:
@@ -115,8 +136,8 @@ def test_a_definition_naming_an_undeclared_pipeline_target_fails_its_load(tmp_pa
     from auto_research.config_paths import repo_config_dir
     from auto_research.units.definitions import DefinitionError, load_definition
 
-    path = tmp_path / "analyst_lead.yaml"
-    data = yaml.safe_load((repo_config_dir() / "units" / "analyst_lead.yaml").read_text(encoding="utf-8"))
+    path = tmp_path / "analyst.yaml"
+    data = yaml.safe_load((repo_config_dir() / "units" / "analyst.yaml").read_text(encoding="utf-8"))
     data["grant"]["author_tools"] = ["elsewhere"]
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(DefinitionError, match="grant.author_tools: unknown name 'elsewhere'"):
@@ -127,7 +148,7 @@ def test_a_definition_naming_an_undeclared_pipeline_target_fails_its_load(tmp_pa
         load_definition(path)
 
 
-def test_a_resume_reads_its_seat_files_and_refuses_edits_and_a_file_changed_outside_the_runtime(tmp_path):
+def test_a_resume_reads_its_seat_files_and_refuses_a_file_changed_outside_the_runtime(tmp_path):
     ledger = tmp_path / "monitor.jsonl"
     first = _wire("r3", _units(), RunMonitor(chatter=1, jsonl_path=ledger, run_id="r3"),
                   edits={"analyst_worker_1": {"caps": {"react_loop": "librarian_react_loop_cap"}}})
@@ -139,9 +160,6 @@ def test_a_resume_reads_its_seat_files_and_refuses_edits_and_a_file_changed_outs
     assert {n: s.sha256 for n, s in again.items()} == {n: s.sha256 for n, s in first.items()}
     assert [line["data"]["how"] for line in _seat_lines(ledger)].count("read") == len(units)
 
-    with pytest.raises(SeatError, match="a resume runs its seats as its launch wrote them"):
-        _wire("r3", _units(), RunMonitor(chatter=1, jsonl_path=ledger, run_id="r3"), resume=True,
-              edits={"analyst_worker_0": {"toolkits": []}})
 
     path = seats_dir("r3") / "analyst_worker_0.yaml"
     path.write_text(path.read_text(encoding="utf-8").replace("react_loop_cap", "librarian_react_loop_cap"),
@@ -176,13 +194,6 @@ def test_a_resume_checks_its_seat_files_against_the_runs_own_record_whatever_its
         _wire("r8", _units(), resumed, resume=True)
 
 
-def test_a_resume_takes_no_edits_even_when_its_launch_wrote_no_seat_files(tmp_path):
-    with pytest.raises(SeatError, match="a resume runs its seats as its launch wrote them"):
-        _wire("r9", _units(), RunMonitor(chatter=1, jsonl_path=None, run_id="r9"), resume=True,
-              edits={"analyst_worker_0": {"caps": {"react_loop": "librarian_react_loop_cap"}}})
-    assert not seats_dir("r9").exists()
-
-
 def test_a_unit_object_reused_in_a_new_run_seeds_from_its_template(tmp_path):
     """Review P6: the next run's seat is the template's, not the edit an earlier run gave the object."""
     units = _units(1)
@@ -213,58 +224,8 @@ def test_a_fresh_turn_refuses_a_seat_file_changed_outside_the_runtime(tmp_path):
         asyncio.run(worker.run_turn(task))
 
 
-def test_the_pipeline_target_is_the_seats_grant_and_the_analysis_pass_authors_there(tmp_path):
-    from auto_research import toolkit_contract
-    from auto_research.graph.runtime import default_consensus
-
-    units = _units(workers=1)
-    seats = _wire("r5", units, RunMonitor(chatter=1, jsonl_path=tmp_path / "m.jsonl", run_id="r5"))
-    target = toolkit_contract.toolkit_named(units["analyst_lead"].definition.author_toolkit)
-    assert seats["analyst_lead"].definition.author_toolkit == target.name
-    consensus = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=target.name)
-    assert (consensus.toolkit_root, consensus.direct_branch) == (target.root, target.authoring_branch)
-    off = default_consensus({}, run_id="r5", monitor=None, registry=None, pipeline=None)
-    assert (off.toolkit_root, off.direct_branch) == (None, None)
-
-
-def test_a_leads_cycle_offers_authoring_only_when_its_seat_grants_the_pipeline(tmp_path, monkeypatch):
-    from auto_research.agents import roles
-    from auto_research.schemas import AnalysisTask, AnalystReport, AnalystToolRequest
-
-    seen: list = []
-
-    class Stop(Exception):
-        pass
-
-    def spy(authoring, *args, **kwargs):
-        seen.append(authoring)
-        raise Stop
-
-    monkeypatch.setattr(roles, "_cycle_instruction", spy)
-    request = AnalystReport(summary="s", status="failed")
-    # The worker's tool_request brief, as the debate hands it to the lead (CLAUDE.md §9.8).
-    asked = {"analyst_worker_0": AnalystToolRequest(
-        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
-        science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}])}
-    for run_id, edits in (("r12a", None), ("r12b", {"analyst_lead": _authors()})):
-        units = _units(1)
-        _wire(run_id, units, RunMonitor(chatter=1, jsonl_path=None, run_id=run_id), edits=edits)
-        if units["analyst_lead"].tools is None:  # read tools, so the cycle reaches its instruction
-            from auto_research.agents.react import ReadOnlyToolProvider
-
-            units["analyst_lead"].tools = ReadOnlyToolProvider(roots=[tmp_path])
-        with pytest.raises(Stop):
-            asyncio.run(units["analyst_lead"].run_cycle(
-                AnalysisTask(question="q"), [request], sources=["analyst_worker_0"], rounds_left=1,
-                toolkit_root=tmp_path, tool_requests=asked))
-        # The seat's grant builds its coding pipeline at wiring (row K4), its edit to none builds none.
-        assert (units["analyst_lead"].pipeline is None) is (edits is not None)
-    assert seen == [True, False]
-
-
 @pytest.mark.parametrize("edit, says", [
-    ({"toolkits": []}, "seat analyst_worker_0: unit analyst_worker runs its tools in one toolkit"),
+    ({"toolkits": []}, "seat analyst_worker_0: unit analyst runs its tools in one toolkit"),
     ({"reach": {"read": ["runs", "software", "toolkits"], "write": ["own"], "stores": {"db": "producer"},
                 "network": True, "environments": "all"}},
      "seats: an executing unit's reach would include a toolkit it does not name"),
@@ -320,7 +281,7 @@ def test_a_resume_reads_every_seats_grant_and_refuses_a_changed_file(tmp_path):
     _wire("r16", _units(1), RunMonitor(chatter=1, jsonl_path=None, run_id="r16"),
           edits={"analyst_lead": _authors()})
     assert _resumed_pipelines("r16") == []
-    child = definition_of("analyst_worker")
+    child = definition_of("analyst")
     add_seat("r16", "reviewer/c1_0", child.model_copy(update={"grant": child.grant.model_copy(
         update={"author_tools": ("research_toolkit",)})}))
     assert _resumed_pipelines("r16") == ["research_toolkit"]  # the child's grant
@@ -397,9 +358,7 @@ def test_the_store_cli_names_the_toolkits_when_several_are_declared(two_toolkits
 def _topology(run_id, edits, units):
     from auto_research.graph.runtime import check_seat_topology
 
-    asyncio.run(check_seat_topology(
-        run_id, edits, resume=False, monitor=None, reviewer=units["reviewer"], io_agent=units["librarian_io"],
-        lead=units["analyst_lead"], workers=[u for n, u in units.items() if n.startswith("analyst_worker")]))
+    asyncio.run(check_seat_topology(run_id, _seat_topology(units, edits), resume=False, monitor=None))
 
 
 def test_the_topology_check_refuses_a_report_the_seats_role_cannot_file(tmp_path):
@@ -450,36 +409,6 @@ class _OnToolkit:
         return self.report
 
 
-def test_the_pipeline_is_offered_on_every_cycle_of_its_holder(tmp_path, two_toolkits):
-    """The pipeline is offered on every cycle of its holder (any time, CLAUDE.md §9.7 Kind B, row K5: the
-    re-review fix 1 offer gate retired). A committed tool reaches the units that see its toolkit at
-    their next fresh turn (row K7, ``tests/test_landing_notice.py``), never through the debate's task."""
-    from types import SimpleNamespace
-
-    from auto_research import toolkit_contract
-    from auto_research.consensus import DebateToConverge
-    from auto_research.schemas import AnalysisTask, AnalystReport
-    from tests.test_toolkits_per_unit import BETA
-
-    a, b = toolkit_contract.toolkit_named("research_toolkit"), toolkit_contract.toolkit_named(BETA)
-    asking = AnalystReport(summary="s", status="failed")
-    quiet = AnalystReport(summary="s", status="succeeded", findings=["f"])
-    on_a, on_b = _OnToolkit(a, quiet), _OnToolkit(b, asking, asks=True)
-    debate = DebateToConverge(toolkit_root=a.root, direct_branch=a.authoring_branch)
-    offered: list = []
-
-    class Lead:
-        async def run_cycle(self, task, reports, **kwargs):
-            offered.append(kwargs["toolkit_root"])
-            return SimpleNamespace(author_budget=0)
-
-    task = AnalysisTask(question="q")
-    asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [quiet, asking], task, debate_round=0, notify=False))
-    on_a.report, on_a.asks, on_b.asks = asking, True, False
-    asyncio.run(debate.lead_cycle(Lead(), [on_a, on_b], [asking, quiet], task, debate_round=0, notify=False))
-    assert offered == [a.root, a.root]
-
-
 # ── through the launch: run_research(seats=...) ───────────────────────────────────────────
 
 
@@ -493,40 +422,36 @@ class _Seated(Exception):
     """Raised by the spy once `wire_seats` returned: the run's setup stops there (and closes)."""
 
 
-def _launch(tmp_path, monkeypatch, *, run_id: str, workers: int = 1, **options) -> object:
+def _launch(tmp_path, monkeypatch, *, run_id: str, workers: int = 1, edits=None, **options) -> object:
     """`run_research` on this process's configuration up to its wired seats (`wire_seats`, spied and
     delegated: what each worker holds is read before the setup closes), its seats real units on a
     model that is never called. Returns what the spy read."""
     from auto_research import run_research
-    from auto_research.agents.roles import AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
     from auto_research.graph import runtime
-    from auto_research.storage import Storage
 
     seen: dict = {}
     real = runtime.wire_seats
 
     async def spy(seats, **kwargs):
         wired = await real(seats, **kwargs)
-        seen["definitions"] = {w.seat.instance: w.definition for w in wired.workers}
+        workers = [u for n, u in wired.units.items() if n.startswith("analyst_worker")]
+        seen["definitions"] = {w.seat.instance: w.definition for w in workers}
         seen["tools"] = [sorted(t for t in w.registry.list_tools() if not t.startswith("mcp."))
-                         for w in wired.workers]
-        seen["pipeline"] = wired.pipeline
+                         for w in workers]
+        seen["pipeline"] = wired.units["analyst_lead"].definition.author_toolkit
         raise _Seated
 
     monkeypatch.setattr(runtime, "wire_seats", spy)
     with pytest.raises(_Seated):
         asyncio.run(asyncio.wait_for(run_research(
             "q", run_id=run_id, human_channel="none", monitor_jsonl=tmp_path / "monitor.jsonl",
-            report_formats=[], reviewer=ReviewerAgent(model=NoCallModel()),
-            io_agent=LibrarianIOAgent(model=NoCallModel(), storage=Storage()), lead=no_call_lead(),
-            workers=[AnalystWorkerAgent(model=NoCallModel(), worker_index=i) for i in range(workers)],
+            report_formats=[], topology=_seat_topology(_units(workers), edits),
             **options), timeout=120))
     monkeypatch.setattr(runtime, "wire_seats", real)
     return seen
 
 
 @pytest.mark.parametrize("seats, says", [
-    ({"analyst_worker_7": {"toolkits": []}}, "unknown seat(s) 'analyst_worker_7'"),
     ({"analyst_worker_0": {"toolkit": []}}, "seat analyst_worker_0: toolkit: unknown field"),
     ({"analyst_lead": _authors("nowhere")}, "seat analyst_lead: grant.author_tools: unknown name 'nowhere'"),
 ])
@@ -535,7 +460,7 @@ def test_the_launch_refuses_an_unknown_seat_field_or_pipeline_target_before_its_
     """Review ruling 0: the topology is checked before the preflight's paid checks run, recorded on the
     ledger, and nothing is written."""
     from auto_research import run_research
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.graph import runtime
     from tests.test_react_ceiling import _hermetic_run
 
@@ -549,9 +474,7 @@ def test_the_launch_refuses_an_unknown_seat_field_or_pipeline_target_before_its_
     with pytest.raises(SeatError) as refused:
         asyncio.run(asyncio.wait_for(run_research(
             "q", run_id="refused", human_channel="none", monitor_jsonl=tmp_path / "monitor.jsonl",
-            report_formats=[], lead=no_call_lead(), seats=seats,
-            reviewer=_Never(), io_agent=_Never(),
-            workers=[AnalystWorkerAgent(model=NoCallModel(), worker_index=0)]), timeout=60))
+            report_formats=[], topology=_seat_topology(_units(1), seats)), timeout=60))
     assert says in str(refused.value)
     assert not ran
     assert not list(seats_dir("refused").glob("*.yaml"))  # refused before any file is written
@@ -565,7 +488,8 @@ def test_a_launch_runs_two_workers_on_two_toolkits_from_their_seat_files_and_a_r
         two_toolkits, tmp_path, monkeypatch):
     """The exit of row L1g-b: one edit at the launch puts the second worker on the second toolkit;
     each worker's registry is its seat's toolkit; every seat file's hash is on the ledger; a resume
-    reads the files (the edit holds without being given again) and refuses an edit."""
+    reads the files (the edit holds). A resume of a run whose launch recorded its topology refuses a
+    topology given again (``graph.router.launch_mismatch``, ``tests/test_router.py``)."""
     from auto_research.env import RUNTIME_DIR_ENV
     from auto_research.graph import runtime
     from tests.test_toolkits_per_unit import BETA, BETA_PKG, _need_jail
@@ -582,14 +506,14 @@ def test_a_launch_runs_two_workers_on_two_toolkits_from_their_seat_files_and_a_r
     run_id = "seats-two-toolkits"
     edit = {"analyst_worker_1": {"toolkits": [BETA]}}
 
-    first = _launch(tmp_path, monkeypatch, run_id=run_id, workers=2, seats=edit)
+    first = _launch(tmp_path, monkeypatch, run_id=run_id, workers=2, edits=edit)
     assert first["definitions"]["analyst_worker_0"].toolkits == ("research_toolkit",)
     assert first["definitions"]["analyst_worker_1"].toolkits == (BETA,)
     assert {t.split(".")[0] for t in first["tools"][0]} == {"research_toolkit"}
     assert first["tools"][1] == [f"{BETA}.{BETA_PKG}.count_words"]
     assert first["pipeline"] == "research_toolkit"  # the lead's grant
     written = yaml.safe_load((seats_dir(run_id) / "analyst_worker_1.yaml").read_text(encoding="utf-8"))
-    assert written["toolkits"] == [BETA] and written["name"] == "analyst_worker"
+    assert written["toolkits"] == [BETA] and written["name"] == "analyst"
     seeded = {line["data"]["instance"]: line["data"] for line in _seat_lines(tmp_path / "monitor.jsonl")}
     assert set(seeded) == {"reviewer", "librarian_io", "analyst_lead", "analyst_worker_0", "analyst_worker_1"}
     for name, data in seeded.items():
@@ -601,9 +525,3 @@ def test_a_launch_runs_two_workers_on_two_toolkits_from_their_seat_files_and_a_r
     assert again["tools"] == first["tools"]
     assert [line["data"]["how"] for line in _seat_lines(tmp_path / "monitor.jsonl")].count("read") == 5
 
-    from auto_research import run_research
-
-    with pytest.raises(SeatError, match="a resume runs its seats as its launch wrote them"):
-        asyncio.run(run_research("q", run_id=run_id, resume=True, human_channel="none", seats=edit,
-                                 monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
-                                 reviewer=_Never(), io_agent=_Never(), lead=no_call_lead()))

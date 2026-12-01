@@ -44,8 +44,10 @@ uninstalled configuration rather than silently falling back here.
   documents) is its model's entry in `model_capabilities.yaml` (`models.providers.media_capability`,
   Z1d), never a key here; a retired `vision`/`documents` key is refused at load.
   Loaded and validated by `auto_research.models.registry`. Required roles:
-  `reviewer`, `analyst_lead`, `analyst_worker`, `librarian_io`, `coder`, `analyst_colead` and
-  `status_monitor` — the full `REQUIRED_ROLES` set, validated at launch. Reviewer and
+  `reviewer`, `analyst`, `librarian_io`, `coder`, `analyst_colead`, `status_monitor` and
+  `overseer` — the full `REQUIRED_ROLES` set, validated at launch. The `analyst` role's members are
+  `claude_sonnet_5`, `gpt_5_6` (terra) and `claude_opus_5`; a working analyst runs the first unless
+  its seat or spawn names one; the configured topology's coordinating seat names `analyst/claude_opus_5`. Reviewer and
   analyst-tier members **must** be models whose capability entry takes images so figure references
   can be passed at the multimodal boundary (see
   [§7](../CLAUDE.md#7-schemas--protocols)). The tool-authoring roles: `coder` — the tool author, which names **both a model and the harness
@@ -56,28 +58,38 @@ uninstalled configuration rather than silently falling back here.
   `analyst_colead` — the tool reviewer, which **must stay decorrelated from the author's
   provider** (the §6/§9.3 invariant, non-Anthropic while the author is Claude), backed by
   GPT-5.5 reasoning xhigh.
-- `orchestration.yaml` — runtime data dir, graph iteration caps, debate round cap,
+- `topology.yaml` (and its tracked `topology.yaml.example`) — the run's default team
+  (`schemas.topology.Topology`'s serialized form; step 6a row S, main's ruling S2-8): a run launched with
+  no topology runs it (`graph.runtime.configured_topology`). The default topology's three seats
+  (`reviewer` the root with the human edge, `librarian_io`, the coordinating `analyst_lead`) with each
+  seat's model member named in its edits (`reviewer/claude_fable_5`, `librarian_io/claude_sonnet_5`,
+  `analyst/claude_opus_5`), so no member is named in code. Preflight `topology` checks it as the launch
+  checks a topology (`graph.runtime.check_topology_file`); a configuration without the file runs the
+  config-free `schemas.topology.default_topology` (each seat on its definition's role's first member).
+- `orchestration.yaml` — runtime data dir, the run's caps (`max_agents`, `max_depth`, `max_briefs`),
   ReAct/structured retry caps, the toolkit contract (`toolkits:`), `human_envs`, `env_externals`,
   `test_data`, the stores (`stores:`), report settings, authoring caps, compaction keys, the
   raise-to-human channel default + ping timeout. Machine-local (gitignored; tracked as
   `orchestration.yaml.example`).
 - `units/<name>.yaml` — one unit definition per file (CLAUDE.md §9.11 q1, ruled 2026-11-18; Phase 3
-  step 1): `reviewer`, `librarian_io`, `analyst_worker`, `analyst_lead`. Each names its model role,
+  step 1; one analyst since step 6a row S): `reviewer`, `librarian_io`, `analyst`, and the opt-in
+  `overseer`. Each names its model role,
   prompt file, report type, tool sets, execution, toolkits, coding pipeline and the
   `orchestration.yaml` key of its cap, and its `reach` (step 3: the places it reads and writes, by name,
-  and its store role; step 5: `network`, true for all four, and `environments`, the worker `all`, the
-  others `[]`), and its `grant` (step 5: the definitions it may spawn; every shipped one names all
-  four); the unit runs on its `model`, `prompt` and `report` (C3).
+  and its store role; step 5: `network`, true for every one, and `environments`, the analyst `all`, the
+  others `[]`), and its `grant` (the definitions it may spawn; every shipped team template names all
+  three); the unit runs on its `model`, `prompt` and `report` (C3).
   Loaded and validated by `auto_research.units.definitions` (fields, loader and refusals in
   `src/auto_research/units/DOCS.md`); the launch preflight `unit_definitions` and each seat's wiring
   refuse a definition that does not load. An `AUTO_RESEARCH_CONFIG_DIR` override needs its own
   `units/`. These are templates, frozen at runtime (ruling 2026-11-22): each seat of a run runs from
   its own file, `<DATA_DIR>/runs/<run_id>/seats/<instance>.yaml`, seeded at launch from its template and
-  the launch's per-seat edits (`run_research(seats=)`). `grant` is the unit's allow-list (CLAUDE.md §9.7 Grants):
-  `spawn` the definitions it may spawn (every template: all four), `author_tools` the toolkits its coding
-  pipeline may author into (the lead: `[research_toolkit]`; the others `[]`; at most one, on a report
-  that files briefs), optional lower `max_agents`, `max_depth`; a spawned unit's is the one its parent
-  sets at the spawn.
+  the launch's topology (`run_research(topology=)`: each seat its definition and edits). `grant` is the
+  unit's allow-list (CLAUDE.md §9.7 Grants): `spawn` the definitions it may spawn (every template: all
+  three), `author_tools` the toolkits its coding pipeline may author into (every template `[]`; the
+  default topology's coordinating seat `[research_toolkit]` by its edits; at most one, on a report that
+  files briefs), optional lower `max_agents`, `max_depth`; a spawned unit's is the one its parent sets
+  at the spawn.
 - `model_capabilities.yaml` — `provider → model → {images, documents}`, the one source of what a
   model takes (CLAUDE.md §6, Z1d); citations in this file's changelog and the YAML's comments.
 - `code_gate.yaml` — the no-fabrication scan lists for the Phase-2 deterministic gate
@@ -142,10 +154,9 @@ uninstalled configuration rather than silently falling back here.
   `.example` ships the `heasoft` line commented.
 - `orchestration.yaml.runtime_dir` — writable runtime data directory outside both repos.
   Holds SQLite, run workspaces, figures/artifacts, report outputs, logs, and cost ledgers.
-- `orchestration.yaml.max_iterations` — hard cap for each outer reviewer
-  feedback edge.
-- `orchestration.yaml.debate_max_rounds` — hard cap for analyst debate rounds
-  before lead adjudication.
+- `orchestration.yaml.max_briefs` — the briefs each child takes from its parent, its spawn's
+  included (step 6a row S; replaces `max_iterations` and `debate_max_rounds`); a topology's `caps` may
+  lower it.
 - `orchestration.yaml.tool_retry_cap` — legacy accepted cap for old tool-execution
   call sites; the current worker ReAct loop self-corrects inside `react_loop_cap`.
 - `orchestration.yaml.react_loop_cap` — general inner ReAct cap; bounds the
@@ -169,8 +180,8 @@ uninstalled configuration rather than silently falling back here.
   when absent).
 - `orchestration.yaml.report_jobs` — each report class's validation jobs, in pipeline order
   (`parse`, `resolve`, `evidence`, `route`, `render`; row RC0, user ruling 3, 2026-11-23): the result
-  report kinds (`worker_report`, `lead_report`, `reviewer_report`, `literature_report`), the briefs
-  (`tool_request`, `what_to_probe`, `follow_up`, `tool_brief` for a chain link), the co-lead's
+  report kinds (`analyst_report`, `reviewer_report`, `literature_report`), the briefs
+  (`tool_request`, `tool_brief` for a chain link, `brief` for a task brief: a spawn's or a rebrief's), the co-lead's
   `verdict`, a job one unit asks another (`job`) and its answer (`answer`, row RC2), each a list of job names (`agents.report_jobs`). Required; bound to the run at its launch
   and recorded on `run.start` (a resume binds the recorded lists), so a mid-run edit changes no job; a
   unit definition names no job. Launch preflight `unit_definitions` refuses a class missing, an unknown
@@ -236,7 +247,6 @@ uninstalled configuration rather than silently falling back here.
 - `orchestration.yaml.tool_author_cap` — author credits per toolkit per run (default 3): one pool per
   toolkit (`units.pipeline.ToolkitQueue` on the run's table, step 6 row K5), drawn by every holder, one
   credit per link opened (a link whose coding program never started gives it back), never refilled.
-  Consumed by `DebateToConverge`.
 - `orchestration.yaml.human_channel` — default raise-to-human connector for an unattended
   (library/non-TTY) run with no explicit channel: `cli|slack|whatsapp|none`. Default `none`
   (headless) so unattended runs and tests never block; an interactive CLI auto-detects the
@@ -275,7 +285,7 @@ uninstalled configuration rather than silently falling back here.
   - `authoring_branch` — the branch the runtime commits authored tools onto directly; it never
     merges to master (§9.9). Required, no default. The launch preflight
     (`check_toolkit_branch_clean`) asserts the checkout is on it with a clean tree. Consumed by
-    `graph.runtime` → `DebateToConverge` → `merge_flow.propose_and_pr`.
+    `graph.runtime` → `units.pipeline` (a holder's chain) → the link's authoring session.
   - `default_env` — the environment (a folder under the toolkit's `envs/`) a unit's own REPL and
     shell run in, and where a package naming no environment runs and is tested. Required; the launch
     refuses the config when `<root>/envs/<default_env>/env.yaml` is missing. Live: `analysis`.
@@ -484,3 +494,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   and litellm's live map; `gpt-5.6-terra` 2/12 and `gpt-5.6-luna` 0.2/1.2 (OpenAI's page, 2026-11-30); DeepSeek
   booked at its peak rate (main's ruling); "Published token rates" replaced by "Model prices".
 - 2026-12-01 — Row 6a A: `orchestration.yaml(.example)` `restart_intensity: {failures: 3, window: 5}`.
+- 2026-12-01 — Step 6a row S: `units/analyst.yaml` replaces `analyst_worker.yaml` and `analyst_lead.yaml`; one `analyst` model role; `max_briefs` replaces `max_iterations` and `debate_max_rounds`; `report_jobs.analyst_report` replaces `worker_report` and `lead_report`, `brief` replaces `what_to_probe` and `follow_up`; the coding pipeline grant is the coordinating seat's edit, no template's.
+- 2026-12-01 — Step 6a row S (main's ruling S2-8): `topology.yaml` and `topology.yaml.example`, the default team with each seat's member named; no member named in code.

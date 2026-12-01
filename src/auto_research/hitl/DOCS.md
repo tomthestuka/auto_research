@@ -135,7 +135,7 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   listening); CLI/WhatsApp have no background listener so commands don't fit cleanly there (§13).
   `RunControl` itself lives in the leaf module `auto_research.run_control` (imported by agents,
   graph, and hitl without cycles); the agents' `_react` loop reads it (steer injection + stop-break)
-  and the graph review edges + consensus authoring loop honor `/stop`.
+  and the router and every unit's turn honor `/stop`.
 
 This package stays independent of `auto_research.graph` (it reads `orchestration.yaml`
 directly) so the preflight can import it without pulling the graph/LLM stack.
@@ -336,3 +336,4 @@ Compacted 2026-11-21 (D1); detail in git history.
   definition's summary.
 - 2026-12-01 — Row 6a A: `wake` also resumes a seat for an `alert` (`run_control.WAKING_KINDS`): the runtime's
   notice that a child's spawn or rebrief was refused by its restart intensity.
+- 2026-12-01 — Step 6a row S: the human edge is the router's (`graph.router`: the root's report sent, the reply starting its next turn); a child's report reaches its parent's inbox with the figures it placed (`InboxEntry.figures`, recorded on `inbox.put` and restored by `inbox_state`), attached as images where it is shown.

@@ -37,9 +37,9 @@ def host(monkeypatch, tmp_path):
 
 
 def _workers(count: int):
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
 
-    return [AnalystWorkerAgent(model=_NoModel(), prompt="p", worker_index=i) for i in range(count)]
+    return [AnalystAgent(model=_NoModel(), prompt="p") for i in range(count)]
 
 
 async def _wired(host, tmp_path, run_id: str):

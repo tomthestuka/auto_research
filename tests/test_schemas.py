@@ -11,11 +11,9 @@ from auto_research.schemas import (
     AnalystReport,
     AnalystToolRequest,
     DocumentRef,
-    FollowUpBrief,
     FigureRef,
     GateReport,
     MergeFlowResult,
-    ProbeBrief,
     ResearchRequest,
     ReviewerReport,
     SearchRequest,
@@ -134,20 +132,11 @@ def test_protocol_rejects_extra_fields():
         ReviewerReport(accepted=True, rationale="Looks sound.", surprise="nope")
 
 
-def test_review_verdict_names_who_receives_it():
-    verdict = ReviewerReport(
-        accepted=False,
-        rationale="Literature is stale.",
-        assign_to="librarian",
-    )
-
-    assert verdict.assign_to == "librarian"
-    # Its task for the team is a brief of its own (CLAUDE.md §9.8), never a field of the report.
-    assert "follow_up" not in ReviewerReport.model_fields
-    assert FollowUpBrief(follow_up="Search papers from 2025 onward.").follow_up.startswith("Search")
-    assert ReviewerReport().assign_to is None
+def test_the_reviewers_report_routes_nothing():
+    # Step 6a row S: the report goes to its parent (the human at the root); no assignee, no follow_up field.
+    assert not {"assign_to", "follow_up"} & set(ReviewerReport.model_fields)
     with pytest.raises(ValidationError):
-        ReviewerReport(rationale="r", assign_to="lead")
+        ReviewerReport(rationale="r", assign_to="librarian")
 
 
 def test_tool_call_request_is_report_independent():
@@ -266,9 +255,10 @@ def test_the_analysts_briefs_are_reports_of_their_own():
     with pytest.raises(ValidationError):
         AnalystReport(summary="Blocked.", tool_request={"proposed_tool_name": "x"})
     assert not {"target_domain", "disposition", "proposed_checks"} & set(AnalystToolRequest.model_fields)
-    assert ProbeBrief(what_to_probe="refit DU3").what_to_probe == "refit DU3"
+    # An analyst's report carries no decision fields (step 6a row S): another round is a rebrief.
+    assert not {"rework", "rationale"} & set(AnalystReport.model_fields)
     with pytest.raises(ValidationError):
-        ProbeBrief(what_to_probe="")
+        AnalystReport(summary="s", status="needs_human")
 
 
 def test_analyst_tool_request_round_trips_and_its_records_may_wait_for_the_lead():
@@ -341,57 +331,18 @@ def test_analyst_report_status_is_agent_declared_and_defaults_to_failed():
         AnalystReport(summary="x", status="vibes")
 
 
-def test_needs_human_is_barred_by_the_workers_surface_not_by_the_type():
-    """A3: one report class serves both roles, so the TYPE admits the lead's third status value.
-
-    F9 removed `needs_human` from this schema because a worker could reach it and did — filed for
-    something that was not a human block at all ([A20]) — and headless the route it names does not
-    exist. That reasoning is unchanged; what changed is where it is enforced. The lead's terminal
-    is a cycle decision rather than a worker's outcome and legitimately carries the value, so the
-    bar moved from the type to the surface: `edit_report` declares only the values that role may
-    file, and a worker's declaration does not include this one.
-
-    This is the belt-and-suspenders shape used elsewhere (`author_chain`'s required first link):
-    the surface makes it ungeneratable, and the handler validates anyway.
-    """
-    from auto_research.agents.react import (
-        LEAD_REPORT_FIELDS,
-        LEAD_STATUS_VALUES,
-        WORKER_REPORT_FIELDS,
-        WORKER_STATUS_VALUES,
-        edit_report_tool_def,
-    )
-
-    assert AnalystReport(summary="lead stopped", status="needs_human").status == "needs_human"
-
-    worker = edit_report_tool_def(WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES)
-    lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)
-    # A7: the surface is the draft document's layout, named in the tool description.
-    assert "# status — the outcome, one word: succeeded or failed\n" in worker["description"]
-    assert "succeeded or failed or needs_human" in lead["description"]
-    # ...and the two surfaces are disjoint where they must be: a worker is never offered the
-    # lead's decision fields (its briefs are reports of their own, CLAUDE.md §9.8).
-    for block in ("# rework", "# rationale"):
-        assert block not in worker["description"] and block in lead["description"]
-
-
 def test_every_declared_report_property_is_a_real_field_on_the_model():
     """The anti-drift check. `edit_report`'s schema is hand-written prose, so a property that
     no longer matches a model field is a field the model can fill and the runtime silently drops —
     which is how the lead once received a chain schema with no field descriptions at all."""
     from auto_research.agents.react import (
-        LEAD_REPORT_FIELDS,
-        LEAD_STATUS_VALUES,
-        WORKER_REPORT_FIELDS,
-        WORKER_STATUS_VALUES,
+        ANALYST_REPORT_FIELDS,
+        ANALYST_STATUS_VALUES,
         edit_report_tool_def,
     )
 
     model_fields = set(AnalystReport.model_fields)
-    for fields, statuses in (
-        (WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES),
-        (LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES),
-    ):
+    for fields, statuses in ((ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES),):
         # A7: the surface is the draft document; every block names a real field on the model,
         # and every field the surface names has a block.
         from auto_research.agents.react import report_blocks
@@ -404,8 +355,7 @@ def test_every_declared_report_property_is_a_real_field_on_the_model():
     # The status enums are exactly the model's own Literal, split by role.
     from typing import get_args
     literal = set(get_args(AnalystReport.model_fields["status"].annotation))
-    assert set(LEAD_STATUS_VALUES) == literal
-    assert set(WORKER_STATUS_VALUES) < literal
+    assert set(ANALYST_STATUS_VALUES) == literal
 
 
 def test_tool_spec_fix_existing_round_trips():

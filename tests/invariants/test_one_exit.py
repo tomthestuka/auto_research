@@ -236,7 +236,9 @@ def test_a_spent_budget_opens_grace_and_filing_inside_it_is_accepted(role, tmp_p
 
 @pytest.mark.parametrize("role", ROLES)
 def test_a_grace_window_spent_unfiled_raises_and_is_recorded(role, tmp_path):
-    # §9.3.1 cap -> grace -> ReactBudgetExhausted, recorded; §9.3.8 it propagates, never caught
+    # §9.3.1 cap -> grace -> ReactBudgetExhausted, recorded; §9.3.8 it propagates, never caught. Per seat
+    # kind (step 6a row S, ruled): the root hands nothing on; a child's parent is handed only the runtime's
+    # record of the failure (status failed, no finding, no text the model wrote), nothing composed.
     async def go():
         async with open_run(tmp_path, config=_CAPS) as run:
             return await run.turn(role, [_spend(run, role)] * (2 + _GRACE))
@@ -250,13 +252,25 @@ def test_a_grace_window_spent_unfiled_raises_and_is_recorded(role, tmp_path):
     (exhausted,) = result.grace_exhausted()
     assert names.index(opened["event"]) < names.index(exhausted["event"])
     assert exhausted["data"]["grace"] == _GRACE
-    assert result.outcome.recorded and not result.outcome.filed and result.outcome.handed is None
+    assert result.outcome.recorded and not result.outcome.filed
+    _hands_on_no_artifact(role, result)
     assert not result.results_named(_END)
+
+
+def _hands_on_no_artifact(role, result) -> None:
+    """What an exhausted turn hands on (§2b): nothing at the root (its failure ends the run); for a child,
+    only the runtime's own record of the failure (status failed, no finding, no text the model wrote)."""
+    handed = result.outcome.handed
+    if role == "reviewer":
+        assert handed is None
+    else:
+        assert result.outcome.failure_record, handed
 
 
 @pytest.mark.parametrize("role", ROLES)
 def test_the_absolute_ceiling_holds_the_same_grace_window(role, tmp_path):
-    # §9.3.1 the ceiling is a cap like the budget (D4): free calls spinning to it open grace, then raise
+    # §9.3.1 the ceiling is a cap like the budget (D4): free calls spinning to it open grace, then raise;
+    # what it hands on per seat kind as the grace window's clause above
     ceiling = {"react_loop_cap": 2, "librarian_react_loop_cap": 2, "react_loop_absolute_cap": 6,
                "react_grace_rounds": 2}
 
@@ -273,22 +287,33 @@ def test_the_absolute_ceiling_holds_the_same_grace_window(role, tmp_path):
     (exhausted,) = result.grace_exhausted()
     assert opened["data"]["at"] == exhausted["data"]["at"] == "ceiling"
     assert result.event_names().index(opened["event"]) < result.event_names().index(exhausted["event"])
-    assert result.outcome.recorded and result.outcome.handed is None
+    assert result.outcome.recorded
+    _hands_on_no_artifact(role, result)
 
 
 @pytest.mark.parametrize("role", ROLES)
 def test_a_resumed_turn_that_spends_its_grace_ends_the_run(role, tmp_path):
-    # §9.3.1 / §9.3.8 (D6) ReactBudgetExhausted in a resumed turn is never caught: it ends the run
+    # §9.3.1 / §9.3.8 (D6) ReactBudgetExhausted in a resumed turn is never caught. Per seat kind (step 6a
+    # row S, ruled; the two failure scopes, 2026-11-23): the root's ends the run; a child's is its own
+    # failure, told to its parent, and the run goes on.
     async def go():
         async with open_run(tmp_path, config=_CAPS) as run:
             first = await run.turn(role, run.file_script(role))
             assert first.filed, first.error
-            return await run.resume(role, [_spend(run, role)] * (2 + _GRACE))
+            resumed = await run.resume(role, [_spend(run, role)] * (2 + _GRACE))
+            parent = {"worker": "lead", "librarian": "reviewer", "lead": "reviewer"}.get(role)
+            told = [t for t in run.inbox_of(parent) if t.sender == first.unit] if parent else []
+            return resumed, told
 
-    resumed = asyncio.run(go())
+    resumed, told = asyncio.run(go())
 
-    assert isinstance(resumed.run_failure, ReactBudgetExhausted), repr(resumed.run_failure)
     assert len(resumed.grace_exhausted()) == 1
+    if role == "reviewer":
+        assert isinstance(resumed.run_failure, ReactBudgetExhausted), repr(resumed.run_failure)
+    else:
+        assert resumed.run_failure is None
+        assert isinstance(resumed.error, Exception) and "ReactBudgetExhausted" in str(resumed.error)
+        assert told, "the child's exhausted resumed turn is told to its parent"
 
 
 # ── a turn that ends unfiled composes nothing ──────────────────────────────────────────────

@@ -13,13 +13,15 @@ concurrently, the real CI pipeline, the scripted co-lead, both landing through t
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from auto_research.agents.react import LeadCycleOutcome, execute_author_chain
+from auto_research.agents.react import execute_author_chain
 from auto_research.units.pipeline import LINK_OPEN, LINK_REFUND, START_FAILED, ToolkitQueue
 from tests.chain_stub import StubSession
 from tests.test_lead_forms import GOOD_LINK
@@ -92,7 +94,7 @@ def _holders(tmp_path, monkeypatch, cap: int = 3) -> tuple[Any, list[Any], _Ledg
     table holds ``cap`` credits per toolkit, each recorded in the table as a starting unit (K6 owns
     the launch rule that lets a second seat hold a grant; this drives two pipelines on one run)."""
     from auto_research import env as app_env
-    from auto_research.agents.roles import AnalystLeadAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.wiring import RunContext, wire_unit
     from tests.seats import NoCallModel
 
@@ -103,7 +105,8 @@ def _holders(tmp_path, monkeypatch, cap: int = 3) -> tuple[Any, list[Any], _Ledg
     run = RunContext(run_id="k5", run_table=table, run_control=RunControl())
     holders = []
     for name in ("analyst_lead", "analyst_lead_b"):
-        unit = AnalystLeadAgent(model=NoCallModel())
+        unit = AnalystAgent(model=NoCallModel())
+        unit.definition = coordinator_definition()  # a holder (its seat's edits, step 6a row S)
         asyncio.run(wire_unit(unit, name, run))
         unit.monitor = ledger
         table.start(unit.definition, instance=name)
@@ -112,7 +115,9 @@ def _holders(tmp_path, monkeypatch, cap: int = 3) -> tuple[Any, list[Any], _Ledg
 
 
 def _chain(unit: Any, built: list) -> Any:
-    """The holder's turn chain as ``run_cycle`` begins it, its sessions stubbed at the build."""
+    """The holder's turn chain as its turn begins it (``Pipeline.open_turn``), its sessions stubbed at
+    the build."""
+    from auto_research.units.pipeline import TurnChainOutcome
 
     async def build(spec):
         session = StubSession(spec, status="committed", sha="0" * 40)
@@ -120,7 +125,7 @@ def _chain(unit: Any, built: list) -> Any:
         return session
 
     chain = unit.pipeline.begin(enabled=True, provider=type("P", (), {})(),
-                                outcome=LeadCycleOutcome(filed=None), messages=[])
+                                outcome=TurnChainOutcome(), messages=[])
     chain._build_session = build
     return chain
 
@@ -294,7 +299,7 @@ def test_a_spawned_holder_records_its_groups_and_a_closed_session_closes_nothing
     from auto_research.units import load_definitions
 
     table, (a, _b), _ = _holders(tmp_path, monkeypatch)
-    table.spawn("analyst_lead", load_definitions()["analyst_lead"], call="c9", name="judge")
+    table.spawn("analyst_lead", coordinator_definition(), call="c9", name="judge")
     a.agent_key = "judge"
     built: list = []
     chain = _chain(a, built)

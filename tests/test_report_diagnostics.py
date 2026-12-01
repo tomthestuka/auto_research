@@ -25,18 +25,17 @@ from datetime import UTC, datetime
 from tests.report_composition import with_report_tools
 from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     TURN_END_TOOL,
-    WORKER_REPORT_FIELDS,
-    WORKER_STATUS_VALUES,
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     WRITE_REPORT_TOOL,
-    LeadCycle,
     ReadOnlyToolProvider,
     ReportWorkspace,
     SandboxToolProvider,
     edit_report_tool_def,
-    lead_turn_problems,
+    analyst_report_problems,
     write_report_tool_def,
 )
 from auto_research.schemas import AnalystReport, FigureRef
@@ -70,16 +69,16 @@ def _worker(tmp_path, n_figures: int = 3):
     return with_report_tools(SandboxToolProvider(_StubRegistry(), object(), report_workspace=ws)), ws
 
 
-def _lead(tmp_path, catalog=None, rounds_left=1):
+def _lead(tmp_path, catalog=None):
+    """A coordinating analyst's report surface: its catalog one slot per child (step 6a row S)."""
     ws = ReportWorkspace(
         report_path=tmp_path / "lead.jsonl", report_model=AnalystReport,
-        catalog=catalog if catalog is not None else {"analyst_worker_0": [], "analyst_worker_1": []},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, brief_ids=("what_to_probe",),
+        catalog=catalog if catalog is not None else {"self": [], "analyst_worker_0": [], "analyst_worker_1": []},
+        prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES,
     )
-    cycle = LeadCycle(rounds_left=rounds_left)
     provider = with_report_tools(ReadOnlyToolProvider(
-        roots=[tmp_path], cycle=cycle, report_workspace=ws,
-        turn_end_validator=lambda: lead_turn_problems(cycle, ws),
+        roots=[tmp_path], report_workspace=ws,
+        turn_end_validator=lambda: analyst_report_problems(ws),
     ))
     return provider, ws
 
@@ -197,24 +196,11 @@ def test_the_warning_rides_beside_a_refusal(tmp_path):
     assert end.text.index("Also noted (a warning; turn_end files the report with it): Warning: summary (") > fix_at
 
 
-def test_a_lead_rework_request_draws_no_summary_warning(tmp_path):
-    provider, _ = _lead(tmp_path)
-    out = _write(provider, (
-        "# summary\nThe fits disagree and one more pass would settle which holds.\n# status\nfailed\n"
-        "# rework\ntrue\n# rationale\nThe fits disagree.\n"
-    ))
-    assert not out.is_error and "Warning:" not in out.text
-    assert not _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe",
-                                                         "content": "# what_to_probe\nRefit both.\n"})).is_error
-    end = _run(provider.execute(TURN_END_TOOL, {"summary": "again"}))
-    assert not end.is_error and "Warning:" not in end.text
-
-
 def test_a_lead_conclusion_is_warned_at_turn_end(tmp_path):
     provider, _ = _lead(tmp_path)
     _write(provider, (
         "# summary\n" + "A long synthesis of everything the workers established. " * 5
-        + "\n# status\nsucceeded\n# rework\nfalse\n# findings\n- One result.\n"
+        + "\n# status\nsucceeded\n# findings\n- One result.\n"
     ))
     end = _run(provider.execute(TURN_END_TOOL, {"summary": "done"}))
     assert not end.is_error and "Warning: summary (" in end.text
@@ -290,44 +276,20 @@ def test_an_empty_summary_refusal_says_what_to_write(tmp_path):
     assert "summary is empty. Write a 3–5-sentence briefing" in out.text
 
 
-def test_lead_conclusion_without_findings_names_findings_and_the_rework_route(tmp_path):
-    provider, ws = _lead(tmp_path)
-    out = _write(provider, "# summary\nDone.\n# status\nfailed\n# rework\nfalse\n")
-    # the lead's conclusion needs findings whatever its status, and the save note says so
-    assert "findings is empty" in out.text and "refuses this report while findings is empty" in out.text
-    end = _run(provider.execute(TURN_END_TOOL, {"summary": "done"}))
-    assert end.is_error and "lists no findings" in end.text and "set rework to true" in end.text
-    _run(provider.execute(EDIT_REPORT_TOOL, {
-        "old_string": "# rework\nfalse\n# rationale\n",
-        "new_string": "# rework\ntrue\n# rationale\nThe fits disagree.\n",
-    }))
-    _run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe", "content": "# what_to_probe\nRefit both.\n"}))
-    assert not _run(provider.execute(TURN_END_TOOL, {"summary": "again"})).is_error
-
-
-def test_lead_at_the_round_cap_is_not_offered_rework(tmp_path):
-    provider, _ = _lead(tmp_path, rounds_left=0)
-    _write(provider, "# summary\nDone.\n# status\nfailed\n# rework\nfalse\n")
-    end = _run(provider.execute(TURN_END_TOOL, {"summary": "done"}))
-    assert "lists no findings" in end.text and "set rework to true" not in end.text
-    assert "a finding may state what is not settled" in end.text
-
-
 # ── A1: the form, as the model reads it ─────────────────────────────────────
 
 
-def test_the_worker_places_self_figures_and_the_lead_places_workers():
-    worker = edit_report_tool_def(WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES)["description"]
-    lead = edit_report_tool_def(LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)["description"]
-    assert "'- [self:index]'" in worker and "analyst_worker_0" not in worker
-    assert "'- [analyst_worker_0:3]'" in lead
-    assert "# rework" in lead and "# rework" not in worker
-    assert "succeeded or failed or needs_human" in lead and "needs_human" not in worker
+def test_an_analyst_places_its_own_figures_and_its_childrens():
+    """Step 6a row S: one report surface: a figure the analyst's tools produced by ``[self:index]``, a
+    child's by the child's label; no decision field, no ``needs_human``."""
+    described = edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)["description"]
+    assert "'- [self:index]'" in described and "'- [<child>:index]'" in described
+    assert "# rework" not in described and "needs_human" not in described
 
 
 def test_the_form_defines_summary_and_findings_everywhere_the_model_reads_it():
-    for tool in (edit_report_tool_def(WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES),
-                 write_report_tool_def(WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES)):
+    for tool in (edit_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES),
+                 write_report_tool_def(ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)):
         assert "# summary — a briefing of 3–5 sentences" in tool["description"]
         assert "# findings — the results: one '- ' item per result" in tool["description"]
     assert "3–5 sentences" in AnalystReport.model_fields["summary"].description

@@ -8,8 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.briefs import filed
-from auto_research.agents.react import TURN_END_TOOL, LeadCycleOutcome
-from auto_research.graph import build_graph
+from auto_research.agents.react import TURN_END_TOOL
 from auto_research.provenance import ReceiptStore
 from auto_research.report import cited_handles, publish_report, receipt_closure
 from auto_research.report.writers import _errors_with_context
@@ -35,7 +34,6 @@ def _report() -> ReviewerReport:
     return ReviewerReport(
         accepted=True,
         rationale="Agrees {{lib:p1}}.",
-        assign_to="human",
         title="T",
         abstract='We find {{analyst_lead:r1 "PD = 4.02"}}.',
         sections=[ReviewerSection(heading="R", body="See {{analyst_lead:r1}}.")],
@@ -98,52 +96,31 @@ def test_a_flag_on_a_cited_receipt_marks_the_published_report(store, tmp_path):
     assert "failed" in store.get(result.artifacts["jsonl"]).flags
 
 
-# -- the graph publishes what the reviewer filed ----------------------------------------------
+# -- the router publishes what the root filed ----------------------------------------------
 
 
-class _Reviewer:
+class _Root:
+    """The root's turn (``ReviewerAgent.route_turn``), filing the report under test."""
+
     def __init__(self, store):
         self.receipts = store
+        self.agent_key = "reviewer"
 
-    async def review(self, request, *, arrived="request", report=None, **_):
-        if arrived == "request":
-            self.filed_briefs = filed("follow_up", "analyse")  # its follow_up brief (CLAUDE.md §9.8)
-            return ReviewerReport(rationale="ok {{lib:p1}}", assign_to="analysts")
+    async def route_turn(self, request, *, render=None, key=None, **_):
         return _report()
 
 
-class _IO:
-    last_receipts: dict = {}
+def test_the_router_publishes_the_accepted_report_as_jsonl(store, tmp_path, monkeypatch):
+    from auto_research.graph.router import Router
 
-    async def research(self, request, *, follow_up=None, key=None):
-        return LiteratureReport(summary="s", status="succeeded")
-
-
-class _Worker:
-    async def analyze(self, task, *, peer_reports=(), key=None):
-        return AnalystReport(summary="w", findings=["f"])
-
-
-class _Lead:
-    async def run_cycle(self, task, reports, *, sources=None, **kwargs):
-        return LeadCycleOutcome(filed=TURN_END_TOOL, report=AnalystReport(summary="l", findings=["f"]))
-
-
-def test_the_graph_publishes_the_accepted_report_as_jsonl(store, tmp_path, monkeypatch):
-    monkeypatch.setattr("auto_research.graph.builder._report_dir", lambda run_id: tmp_path / "rep")
-    graph = build_graph(
-        reviewer=_Reviewer(store), io_agent=_IO(), workers=[_Worker()], lead=_Lead(),
-        run_id="r1", receipts=store, report_formats=["jsonl"],
-    )
-    state = asyncio.run(graph.ainvoke({
-        "request": ResearchRequest(question="Q?"), "report": None, "verdict": None,
-        "arrived": "request", "human_rounds": 0,
-        "lit_iterations": 0, "analysis_iterations": 0, "max_iterations": 2,
-    }))
-    assert state["verdict"] == _report()
-    assert state["research_report"].report == _report()
+    monkeypatch.setattr("auto_research.graph.router._report_dir", lambda run_id: tmp_path / "rep")
+    router = Router(root=_Root(store), request=ResearchRequest(question="Q?"), human=True, brief=None,
+                    human_handler=None, monitor=None, receipts=store, run_id="r1", formats=["jsonl"])
+    result = asyncio.run(router.run())
+    assert result.verdict == _report() and result.reason == "unattended"
+    assert result.research_report.report == _report()
     # Each report to the human has its own folder, so an earlier version keeps its bytes.
-    assert state["report_jsonl"] == tmp_path / "rep" / "v1" / "report.jsonl"
+    assert result.report_jsonl == tmp_path / "rep" / "v1" / "report.jsonl"
 
 
 # -- TeX log reading --------------------------------------------------------------------------
@@ -249,7 +226,7 @@ def test_each_value_and_quote_is_typeset_in_its_boxs_macro_after_xcolor(tmp_path
                             data="We measure PD = 4.0 ± 0.2 % in the band.").handle
     forged = "\\arEvidence{9.99}"
     report = ReviewerReport(
-        accepted=True, assign_to="human", rationale="r", title=f"Fit of {{{{{r1}#/fit/kT}}}}",
+        accepted=True, rationale="r", title=f"Fit of {{{{{r1}#/fit/kT}}}}",
         abstract=(f"kT = {{{{{r1}#/fit/kT}}}}, printed {{{{{r1} \"chi2/dof = 1.8\"}}}}, default {{{{{r1}#/$args/threshold}}}}, "
                   f"chosen {{{{{r2}#/$args/threshold}}}}, paper {{{{{paper} \"PD = 4.0 ± 0.2 %\" Table 2}}}}; "
                   f"we ran 3 fits {forged} {{{{{r1}}}}}."),
@@ -292,7 +269,7 @@ def test_a_quote_of_a_declared_log_is_refused_by_the_latex_view(tmp_path):
         (product,) = unit.products(result)
     finally:
         close_openers()
-    report = ReviewerReport(accepted=True, assign_to="human", rationale="r", title="T",
+    report = ReviewerReport(accepted=True, rationale="r", title="T",
                             abstract=f'The log says {{{{{product.handle} "chi2 = 3.21"}}}}.',
                             sections=[ReviewerSection(heading="S", body="Text.")], key_findings=["Found."])
     rendered = render_report(report, unit.store, tmp_path / "report", run_id="r1")

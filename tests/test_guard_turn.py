@@ -19,7 +19,6 @@ from auto_research.agents import loop_hooks
 from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
     TURN_END_TOOL,
-    LeadCycle,
     ReadOnlyToolProvider,
     ReportWorkspace,
 )
@@ -48,7 +47,7 @@ def _run(coro):
 def _lead(tmp_path: Path, problems: list[str]) -> tuple[ReadOnlyToolProvider, ReportWorkspace]:
     """A lead's provider with a report workspace and a validator returning ``problems`` (live)."""
     workspace = ReportWorkspace(report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={})
-    provider = ReadOnlyToolProvider(roots=[tmp_path], cycle=LeadCycle(), report_workspace=workspace,
+    provider = ReadOnlyToolProvider(roots=[tmp_path], report_workspace=workspace,
                                     turn_end_validator=lambda: list(problems))
     return provider, workspace
 
@@ -262,11 +261,18 @@ def test_the_parents_notice_reads_the_guards_acceptance_for_a_fault_on_the_way_o
     from auto_research.hitl.router import SeatRouter
     from auto_research.run_control import RunControl
 
+    class Human:  # the root's parent (step 6a row S): a spawned unit's fresh turn is its spawner's to tell
+        def __init__(self):
+            self.sent = []
+
+        def notify(self, text):
+            self.sent.append(text)
+
     turn = TurnState()
     control = RunControl()
-    router = SeatRouter(control)
-    router.register("analyst_lead", SimpleNamespace(has_kept_turn=lambda: False))
-    unit = SimpleNamespace(role="analyst_worker", channel=router, run_control=control)
+    human = Human()
+    router = SeatRouter(control, human, mirror=False)
+    unit = SimpleNamespace(role="reviewer", channel=router, run_control=control)
 
     async def turn_end(args):
         return await execute_turn_end(lambda: [], args, turn=turn)
@@ -283,10 +289,10 @@ def test_the_parents_notice_reads_the_guards_acceptance_for_a_fault_on_the_way_o
     with pytest.raises(HarnessFault) as caught:
         asyncio.run(coro)
 
-    (notice,) = control.peek_inbox("analyst_lead")
-    assert caught.value.told == "analyst_lead"
-    assert f"after its {TURN_END_TOOL} had been accepted" in notice.text
-    assert "discarded with the failed turn" in notice.text
+    (notice,) = human.sent
+    assert caught.value.told == "human"
+    assert f"after its {TURN_END_TOOL} had been accepted" in notice
+    assert "discarded with the failed turn" in notice
 
 
 def test_role_hooks_give_the_parents_notice_the_loops_turn(tmp_path):

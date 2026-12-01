@@ -641,7 +641,7 @@ def test_an_infrastructure_failure_of_the_ci_pipeline_is_not_the_coders(tmp_path
     produce both kinds); the cycle, the session and the submit tool are production's."""
     import tests.test_chain_advance as chain
     from auto_research.schemas import GATE_JOBS, CheckResult, GateJob, GateReport
-    from tests.test_colead_failure import ONE
+    from tests.test_colead_failure import ONE  # the holder's one-link chain
 
     real = chain._pass_gate
     reports = [GateReport(

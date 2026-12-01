@@ -629,7 +629,6 @@ def test_submit_cap_exhaustion_ends_the_link_not_the_turn():
 
 def test_a_finished_link_advances_the_chain_on_its_own_result():
     """Committed or budget-spent, the next link opens and the lead reads it in the same turn."""
-    from auto_research.agents.react import LeadCycle
 
     for review, expect in ((_review(True, commit_summary="s"), "COMMITTED"),
                            (_review(False, issues=["x"]), "CI BUDGET SPENT")):

@@ -161,6 +161,23 @@ def test_reconstruct_done(tmp_path):
     assert run.request.question == "cyg x-1"
 
 
+def test_reconstruct_reads_the_verdict_as_the_report_its_recorded_root_files(tmp_path):
+    """Review S1 2: a run whose root is an analyst (no human edge) finished with the analyst's report;
+    reconstructed by the root's report kind its topology recorded, never as a reviewer's."""
+    from auto_research.schemas import AnalystReport
+    from auto_research.schemas.topology import SeatSpec, Topology
+
+    rd = tmp_path / "runs" / "r"; rd.mkdir(parents=True)
+    filed = AnalystReport(summary="The ratios are tabulated.", findings=["one"], status="succeeded")
+    d._record(rd, "result.json").write_text(json.dumps({"status": "done", "verdict": filed.model_dump(mode="json")}))
+    topology = Topology(name="lone", seats=(SeatSpec(name="boss", definition="analyst"),))
+    d._record(rd, "monitor.jsonl").write_text(json.dumps({
+        "run_id": "rid", "sequence": 1, "team": "run", "level": 1, "summary": "s", "event": "run.start",
+        "data": {"topology": topology.model_dump(mode="json")}}) + "\n")
+    run = reconstruct_run("q", rd, "rid")
+    assert run.verdict == filed
+
+
 def test_reconstruct_failed_raises(tmp_path):
     rd = tmp_path / "runs" / "r"; rd.mkdir(parents=True)
     d._record(rd, "result.json").write_text(json.dumps({"status": "failed", "error": "boom"}))
@@ -315,3 +332,14 @@ def test_stream_relays_events_during_run(rundir):
     assert run.verdict.accepted
     out = buf.getvalue()
     assert "lvl3_event" in out and "lvl8_event" not in out   # streamed live, chatter-filtered
+
+
+def test_the_auto_run_id_keys_on_the_request_and_the_topology():
+    """Main's ruling S1-8: the same question on another team starts its own run (the topology's canonical
+    hash is in the key, as the launch reads it); the same call reconnects."""
+    from auto_research.schemas.topology import reviewer_only
+
+    configured = resolve_run_id("q")
+    assert configured == resolve_run_id("q", topology=None)
+    assert resolve_run_id("q", topology=reviewer_only()) == resolve_run_id("q", topology=reviewer_only())
+    assert resolve_run_id("q", topology=reviewer_only()) != configured

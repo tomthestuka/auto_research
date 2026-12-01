@@ -79,6 +79,7 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
         summary["wall_clock_s"] = max(0.0, (last_time - first_time).total_seconds())
 
     accepted: bool | None = None
+    ended: str | None = None  # the route's end (``run.finish`` ``route_end``)
     # Spend is the SUM of the priced calls, not the highest stamped running total: a resumed run
     # builds a fresh meter, so its stamps restart mid-ledger and the maximum under-reports the run
     # (live: a $8.85 headline against a $8.98 by-role sum). The stamp maximum stays the fallback
@@ -124,17 +125,14 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
         elif name == "run.error":
             summary["status"] = "error"
             summary["error"] = str(data.get("error", ""))
-        elif name == "run.honest_failure":
-            summary["status"] = "honest_failure"
-        elif name == "reviewer.review.verdict":
-            verdict = data.get("verdict")
-            if isinstance(verdict, Mapping) and verdict.get("assign_to") == "human":
+        elif name == "reviewer.route.filed":
+            verdict = data.get("report")  # the root's report to the human (step 6a row S)
+            if isinstance(verdict, Mapping):
                 accepted = bool(verdict.get("accepted"))
                 summary["verdict_rationale"] = str(verdict.get("rationale", ""))
         elif name == "run.finish":
-            summary["lit_iterations"] = data.get("lit_iterations")
-            summary["analysis_iterations"] = data.get("analysis_iterations")
             summary["human_rounds"] = data.get("human_rounds")
+            ended = data.get("route_end")
 
         if name in _HITL_TOOLS and (name != "channel.message" or data.get("to") == "human"):
             summary["hitl_raises"] += 1
@@ -145,6 +143,9 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
 
     if summary["status"] == "unknown" and accepted is not None:
         summary["status"] = "accepted" if accepted else "not accepted"
+    elif summary["status"] == "unknown" and ended:
+        # A root without the human edge files no reviewer verdict line: its route's end says how it ended.
+        summary["status"] = f"finished ({ended})"
     summary["cost_usd"] = summed if summary["llm_calls"] else stamped_max
     return summary
 
@@ -211,9 +212,7 @@ def render_run_summary(summary: Mapping[str, Any]) -> str:
         )
 
     lines.append(
-        f"  iterations   literature {summary.get('lit_iterations', '?')} · "
-        f"analysis {summary.get('analysis_iterations', '?')} · "
-        f"reports to the human {summary.get('human_rounds', '?')} · "
+        f"  iterations   reports to the human {summary.get('human_rounds', '?')} · "
         f"HITL raises {summary.get('hitl_raises', 0)}"
     )
     lines.append(

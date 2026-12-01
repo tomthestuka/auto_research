@@ -16,10 +16,9 @@ from typing import get_args
 
 from auto_research.agents.react import (
     AUTHOR_CHAIN_TOOL,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     WRITE_REPORT_TOOL,
-    LeadCycle,
     ReadOnlyToolProvider,
     ReportWorkspace,
     author_chain_tool_def,
@@ -52,7 +51,7 @@ def _lead(tmp_path):
     provider = with_report_tools(holder)
     provider.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
+        prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES, briefs=cycle.briefs,
     )
     return provider, cycle
 

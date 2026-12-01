@@ -94,7 +94,7 @@ class ScriptedRuntime:
         self._stop = False
         self._turn = asyncio.ensure_future(self._run())
 
-    async def steer(self, text: str) -> str | None:
+    async def steer(self, text: str, *, figures=()) -> str | None:
         if self._turn is None or self._turn.done() or self._stop:
             return None
         token = f"steer{next(self._tokens)}"

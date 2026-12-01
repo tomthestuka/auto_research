@@ -99,7 +99,7 @@ def test_who_may_be_asked_and_an_ask_closing_a_cycle_of_waits_is_refused(tmp_pat
             async def ask_back(sent):  # the reviewer is in its turn, its job to the lead open
                 back["in_turn"] = await _ask(run, lead, reviewer, call="c8")
                 await release.wait()
-                return "write_report", {"content": "# assign_to\nhuman\n# accepted\ntrue\n# rationale\nr\n"
+                return "write_report", {"content": "# accepted\ntrue\n# rationale\nr\n"
                                                    "# title\nt\n# abstract\na\n# sections\n## R\nr\n"
                                                    "# key_findings\n- r\n"}
 
@@ -279,7 +279,7 @@ def test_a_busy_unit_answers_after_its_turn(tmp_path):
     assert first.status == second.status == "answered"
     turns = [(r["event"], r["data"].get("action")) for r in rows
              if r["event"] in ("unit.turn.start", "unit.turn.end") and r["actor"] == "analyst_lead"]
-    assert turns == [("unit.turn.start", "run_cycle"), ("unit.turn.end", "run_cycle"),
+    assert turns == [("unit.turn.start", "brief"), ("unit.turn.end", "brief"),
                      ("unit.turn.start", "job"), ("unit.turn.end", "job"),
                      ("unit.turn.start", "job"), ("unit.turn.end", "job")], turns
 

@@ -278,11 +278,13 @@ def test_a_toolkit_receipt_without_a_recorded_commit_grounds_nothing(tmp_path): 
 
 @pytest.mark.parametrize("role", d.ROLES)
 def test_a_receipt_the_unit_was_never_handed_grounds_nothing(role, tmp_path):  # §9.3.3 scope of citation
-    """The peer's receipt exists in the run (a ``view_receipt`` opens it); citing it is scoped out."""
+    """The peer's receipt exists in the run (a ``view_receipt`` opens it); citing it is scoped out. The
+    peer is a unit that is not the citer's child (step 6a row S: a child's report reaches its parent, which
+    may then cite what it cites), so the lead, the working analysts' parent, cites a librarian's paper."""
 
     async def go():
         async with d.open_run(tmp_path) as run:
-            if role == "worker":  # a literature seat's paper
+            if role in ("worker", "lead"):  # a literature seat's paper
                 peer = await run.turn("librarian", run.file_script("librarian"))
                 foreign = f'{{{{{peer.handles("p")[0]} "4.0" Table 2}}}}'
             else:  # the worker's toolkit result

@@ -423,38 +423,21 @@ class ChannelGuard(Hook):
 
 
 def spawned_parent(seat: Any) -> str | None:
-    """Where ``seat``'s own failures go when it is a spawned instance: its parent (its pointer, set by
-    the run's spawn registry); ``None`` for a starting unit. The one rule of a failure's scope (user
-    ruling 2026-11-23): a spawned unit's crash or exhausted turn is its recorded failure told to its
-    parent; a starting unit's follows the graph's rules (an exhausted resumed turn ends the run, D6)."""
+    """Where ``seat``'s own failures go when it has a parent unit: its parent (its pointer, set by the
+    run's spawn registry for every unit under the root, a starting seat's included: step 6a row S);
+    ``None`` for the root. The one rule of a failure's scope (user ruling 2026-11-23): a unit's crash or
+    exhausted turn is its recorded failure told to its parent; the root's follows the run's rules (an
+    exhausted resumed turn ends the run, D6)."""
     parent = getattr(seat, "parent_instance", None)
     return parent if isinstance(parent, str) and parent else None
 
 
 def _parent_of(seat: Any) -> str | None:
-    """The key of the unit ``seat`` reports to: a spawned instance's parent (its pointer, set by the
-    run's spawn registry, step 5); a starting unit's as the graph routes its role; ``None`` for a
-    role with no parent."""
-    parent = spawned_parent(seat)
-    if parent is not None:
-        return parent
-    role = getattr(seat, "role", "") or ""
-    from auto_research.agents.roles import (
-        LEAD_KEY,
-        AnalystLeadAgent,
-        AnalystWorkerAgent,
-        LibrarianIOAgent,
-        ReviewerAgent,
-    )
+    """The key of the unit ``seat`` reports to: its parent (its pointer, :func:`spawned_parent`), or the
+    human for the root (step 6a row S: one parent rule, the topology's tree)."""
     from auto_research.hitl.router import HUMAN
 
-    # The reviewer's key is its role (units.wiring.wire_unit names it by its instance).
-    return {
-        AnalystWorkerAgent.role: LEAD_KEY,
-        AnalystLeadAgent.role: ReviewerAgent.role,
-        LibrarianIOAgent.role: ReviewerAgent.role,
-        ReviewerAgent.role: HUMAN,
-    }.get(role)
+    return spawned_parent(seat) or HUMAN
 
 
 def coding_sessions(tools: Any) -> dict[str, Any]:
@@ -522,10 +505,24 @@ class Inbox(Hook):
         control = self.role.run_control
         if control is None:
             return ()
-        label = self.role.role
-        return [Injection(entry.kind, entry.render(), item=entry,
-                          summary=f"{label} received a human steer" if entry.kind == "steer" else None)
-                for entry in control.drain_inbox(self.role.agent_key)]
+        label, attached = self.role.role, []
+        return [self._injection(entry, label, attached) for entry in control.drain_inbox(self.role.agent_key)]
+
+    def _injection(self, entry: Any, label: str, attached: list) -> Injection:
+        """``entry`` as the model is shown it: its text, and the figures it shows (a child's report's)
+        attached as images, each once per session within the image budget (``Unit.attach_figures``,
+        R7); a figure left out is named by its receipt handle under the text."""
+        text, figures = entry.render(), []
+        attach = getattr(self.role, "attach_figures", None)
+        if entry.figures and attach is not None:
+            figures, named = attach(entry.figures, also=attached)
+            attached.extend(f.sha256 for f in figures)
+            if named:
+                text += ("\n\nFigures past this turn's image budget, not attached; view_receipt(handle) "
+                         "shows each:\n" + "\n".join(f"- {f['handle']} {f.get('caption') or ''}".rstrip()
+                                                      for f in named))
+        return Injection(entry.kind, text, item=entry, figures=figures,
+                         summary=f"{label} received a human steer" if entry.kind == "steer" else None)
 
     def delivered(self, ctx: LoopContext, items: Sequence[Injection]) -> None:
         # Recorded shown first (``inbox.shown``, step 5 R2c), after the conversation's part: a fault
@@ -533,8 +530,11 @@ class Inbox(Hook):
         control = self.role.run_control
         if control is not None:
             control.shown(self.role.agent_key, [item.item for item in items], turn=ctx.turn_id)
+        carry = getattr(self.role, "carry_figures", None)
         for item in items:
             self.role._note_inbox(item.item)
+            if item.figures and carry is not None:
+                carry(item.figures)  # carried once shown (review S2 3)
 
     def requeue(self, ctx: LoopContext, items: Sequence[Injection]) -> int:
         for item in items:

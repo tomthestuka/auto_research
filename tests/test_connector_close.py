@@ -31,37 +31,44 @@ class _Connector:
         self.closed += 1
 
 
-def _run(tmp_path, connector):
+class _Never:
+    last_receipts: dict = {}
+
+    async def run_brief(self, brief, **_):
+        raise AssertionError("never briefed")
+
+
+def _launch(monkeypatch, tmp_path, connector, reviewer):
+    """``run_research`` on the default topology (step 6a row S), the reviewer stood in by ``reviewer``,
+    the librarian never briefed, the coordinator on a model never called."""
     from auto_research import run_research
-    from auto_research.schemas import ResearchRequest, ReviewerReport
+    from auto_research.schemas import ResearchRequest
+    from tests.seats import stand_in, worker_topology
+
+    stand_in(monkeypatch, reviewer=reviewer, librarian_io=_Never(), analyst_lead=no_call_lead())
+    return asyncio.run(asyncio.wait_for(run_research(
+        ResearchRequest(question="q"), topology=worker_topology(0, keep_models=True), retrieval=None,
+        chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=connector,
+    ), timeout=30))
+
+
+def _run(tmp_path, connector, monkeypatch):
+    from auto_research.schemas import ReviewerReport
     from auto_research.schemas.review import ReviewerSection
 
     class Reviewer:
-        async def review(self, request, **_):
-            return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A",
+        async def route_turn(self, request, **_):
+            return ReviewerReport(rationale="r", title="T", abstract="A",
                                   sections=[ReviewerSection(heading="H", body="B")],
                                   key_findings=["K"])
 
-    class Never:
-        last_receipts: dict = {}
-
-        async def research(self, request, *, follow_up=None, key=None):
-            raise AssertionError("never routed to")
-
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
-    return asyncio.run(asyncio.wait_for(run_research(
-        ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=Never(), retrieval=None,
-        workers=[], lead=no_call_lead(), consensus=Never(), max_iterations=1, chatter=10,
-        monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[], human_handler=connector,
-    ), timeout=30))
+    return _launch(monkeypatch, tmp_path, connector, Reviewer())
 
 
 def test_a_finished_run_closes_its_connector_once(tmp_path, monkeypatch):
     _hermetic_run(tmp_path, monkeypatch)
     connector = _Connector()
-    _run(tmp_path, connector)
+    _run(tmp_path, connector, monkeypatch)
     assert connector.queries and connector.closed == 1
 
 
@@ -74,37 +81,20 @@ def test_a_failed_launch_closes_its_connector(tmp_path, monkeypatch):
     monkeypatch.setattr("auto_research.graph.runtime.run_preflight", _refused)
     connector = _Connector()
     with pytest.raises(RuntimeError, match="did not start"):
-        _run(tmp_path, connector)
+        _run(tmp_path, connector, monkeypatch)
     assert connector.closed == 1 and not connector.queries
 
 
 def test_a_run_that_fails_still_closes_its_connector(tmp_path, monkeypatch):
-    from auto_research import run_research
-    from auto_research.schemas import ResearchRequest
-
     _hermetic_run(tmp_path, monkeypatch)
 
     class FailingReviewer:
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             raise RuntimeError("the reviewer broke")
-
-    class Never:
-        last_receipts: dict = {}
-
-        async def research(self, request, *, follow_up=None, key=None):
-            raise AssertionError("never routed to")
-
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
 
     connector = _Connector()
     with pytest.raises(RuntimeError, match="the reviewer broke"):
-        asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=FailingReviewer(), io_agent=Never(),
-            retrieval=None, workers=[], lead=no_call_lead(), consensus=Never(), max_iterations=1,
-            chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
-            human_handler=connector,
-        ), timeout=30))
+        _launch(monkeypatch, tmp_path, connector, FailingReviewer())
     assert connector.closed == 1
 
 
@@ -118,5 +108,5 @@ def test_a_connector_with_a_plain_close_is_closed(tmp_path, monkeypatch):
             self.closed += 1
 
     connector = _SyncClose()
-    _run(tmp_path, connector)
+    _run(tmp_path, connector, monkeypatch)
     assert connector.closed == 1

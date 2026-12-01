@@ -37,6 +37,7 @@ from auto_research.monitor.events import read_rows
 
 _TEAM_FOR_ROLE = {
     "reviewer": "reviewer",
+    "analyst": "analyst",
     "analyst_lead": "analyst",
     "analyst_worker": "analyst",
     "analyst_colead": "analyst",
@@ -51,6 +52,7 @@ _TEAM_FOR_ROLE = {
 #: summed).
 _ROLE_COLORS = {
     "reviewer": "#E05C5C",
+    "analyst": "#5A8CB8",
     "analyst_lead": "#3A6A98",
     "analyst_worker": "#89BCDE",
     "analyst_colead": "#7E5AA8",
@@ -61,6 +63,7 @@ _ROLE_COLORS = {
 }
 _ROLE_LABEL = {
     "reviewer": "reviewer",
+    "analyst": "analyst",
     "analyst_lead": "analyst lead",
     "analyst_worker": "analyst worker",
     "analyst_colead": "analyst co-lead (review)",
@@ -74,6 +77,7 @@ _ROLE_ORDER = [
     "reviewer",
     "librarian_io",
     "librarian_searcher",
+    "analyst",
     "analyst_lead",
     "analyst_worker",
     "analyst_colead",

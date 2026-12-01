@@ -396,8 +396,8 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   subclass the context hooks), `units/unit.py` (`_history_seed`),
   `agents/react.py` (re-exports `ToolOutcome`); `agents/roles.py` (`_react_loop`
   runs `run_loop`; re-exports the failures and helpers under their old names);
-  `agents/loop_hooks.py` (the roles' host and hooks); `graph/builder.py` and
-  `consensus/strategy.py` (contain `UnitTurnFailed`); the guard and the units (step 1 groups B, C).
+  `agents/loop_hooks.py` (the roles' host and hooks); `units/spawn.py` and the router
+  (`graph/router.py`) (contain `UnitTurnFailed`); the guard and the units (step 1 groups B, C).
 
 ## Dictionary-level reference
 `harness/__init__.py` exports `Tool`, `ToolOutcome`, `ToolSet`.
@@ -577,8 +577,7 @@ turn run over another agent runtime's events (`runtime.py`, `driven.py`).
   `part(kind, **extra) -> dict`, `async model_turn(response, iteration, *, in_history, definitions)`.
 - `Notices(grace_opened, grace_remaining)` — the grace texts (`{grace}`, `{remaining}`, `{finish}`).
 - `UnitTurnFailed(message, *, agent, action, cause, provider="")` — the base of a unit's recorded
-  failure: `agent`, `action`, `cause`, `provider`, `status_code`, `account_wide` (`False`). (The
-  lead's `cycle_outcome` is set on the instance by `run_cycle`; the harness knows no cycle.) `ModelCallFailed(*, agent, action, cause, provider="")` —
+  failure: `agent`, `action`, `cause`, `provider`, `status_code`, `account_wide` (`False`). `ModelCallFailed(*, agent, action, cause, provider="")` —
   `account_wide`: status 401/403 or every key spent. `HarnessFault(*, agent, action, cause,
   tool="")`, `status_code` always `None` (no provider answered), with `told` (who was told of it before it was raised, set by the host's hook; class default `None`) and `incident` (its cause a `RunIncident`; `account_wide` reads it, so the run stops). `RunIncident` — a fault of our code that hits every agent of the run (a shared service that did not answer once its own retries were spent; row RC0, user ruling 2026-11-23 two failure scopes): the turn it ends is the run's incident, never the unit's. `ReactBudgetExhausted` — a spent cap and grace window.
 - `harness_answer(run) -> ToolOutcome | None` — the harness's own answer to a call it never runs
@@ -669,3 +668,4 @@ the body (fault routing and the cancel rule, compaction).
 - 2026-11-23 — Row RC0: `RunIncident`; `HarnessFault.incident` and `account_wide` (a fault whose cause
   is a `RunIncident`, such as a brief's record check finding the store silent, stops the run as an
   account-wide failure does; `units.unit.recorded_failure` keeps it from the record).
+- 2026-12-01 — Step 6a row S: `Injection.figures` (the figures an injected user message carries: a child's delivered report's, attached by `guard.channel.Inbox`); the loop and an SDK turn (`driven.py`: the opening `send` and each `steer`) put them on the message and on its ledger part (`_user_part`), so the turn's rebuild attaches them where they were shown; the runtime contract's `steer(text, *, figures=())` (Claude: the API's image blocks; Codex: image input items, each through the sanitiser and the adapters' media checks).

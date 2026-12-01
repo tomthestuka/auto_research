@@ -27,6 +27,7 @@ import contextvars
 import functools
 import inspect
 import weakref
+import re
 from collections.abc import Callable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
@@ -42,7 +43,7 @@ from auto_research.schemas import DocumentRef, FigureRef
 class TurnTask:
     """One fresh turn, as a role's task adapter hands it to :meth:`Unit.run_turn`.
 
-    ``action`` labels the ledger lines (``review``, ``research``, ``analyze``, ``run_cycle``);
+    ``action`` labels the ledger lines (``brief``, ``route``, ``job``);
     ``messages`` is the seed (:meth:`Unit.seed`) and ``base`` the earlier turn it continues
     (:meth:`Unit._history_seed`); ``source`` the turn's in-process tools; ``checks`` what its
     validators read. ``share_messages`` runs the loop on ``messages`` itself and ``turn_id`` fixes
@@ -367,7 +368,7 @@ def briefs_from_record(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def keyed_turn(method: Callable) -> Callable:
-    """A turn entry of a unit (``review``, ``research``, ``analyze``, ``run_cycle``, ``run_brief``)
+    """A turn entry of a unit (``run_brief``, the reviewer's ``route_turn``)
     taking ``key=`` (step 5 R2d; design R1 §0: re-issue by key, the performer dedups from its own
     record). Outside ``_one_turn_at_a_time``. Without a key the entry runs as before. With one, the
     unit's own record of it decides (:meth:`Unit.turn_of_key`):
@@ -446,6 +447,10 @@ def keyed_turn(method: Callable) -> Callable:
                 del self._running_keys[key]
 
     return wrapper
+
+
+#: A holder's chain line of an earlier turn, as :meth:`Unit._close_holder_turn` labels it.
+_TURN_LABEL = re.compile(r"^\(turn (\d+)\) ")
 
 
 class Unit(AgentRole):
@@ -527,8 +532,8 @@ class Unit(AgentRole):
         # scope the unit builds (:meth:`citable`), its open turn's included.
         self._received: list[str] = []
         self._citing: weakref.WeakSet = weakref.WeakSet()
-        #: The briefs its last turn filed, by id (CLAUDE.md §9.8: ``tool_request``, ``what_to_probe``,
-        #: ``follow_up``; a tool brief is the coding pipeline's, consumed inside the turn): what the
+        #: The briefs its last turn filed, by id (CLAUDE.md §9.8: ``tool_request``; a tool brief is the
+        #: coding pipeline's, consumed inside the turn): what the
         #: edge's receiver is handed (the graph or the debate for a starting unit, its parent's inbox
         #: for a spawned one). Empty while a turn runs and after one that did not file; recorded with
         #: the turn's result and rebuilt from it (:meth:`_record_result`, :meth:`_from_result`).
@@ -586,7 +591,8 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=channel_tools(self.definition))
+                                 channel=channel_tools(self.definition),
+                                 execution=bool(self.definition.execution))
 
     @property
     def pipeline(self) -> Any:
@@ -626,6 +632,16 @@ class Unit(AgentRole):
         from auto_research.units.definitions import REPORTS
 
         return REPORTS[self.definition.report]
+
+    @property
+    def report_briefs(self) -> tuple[str, ...]:
+        """The briefs the unit writes beside its report (its report kind's ``briefs``), less a
+        ``tool_request`` when it holds a coding pipeline: a holder briefs the pipeline itself, and a
+        unit holding none files its request to its parent with its report (step 6a row S)."""
+        briefs = self.report_kind.briefs
+        if self.definition.author_toolkit:
+            briefs = tuple(b for b in briefs if b != "tool_request")
+        return briefs
 
     @property
     def driver(self) -> Any:
@@ -799,21 +815,14 @@ class Unit(AgentRole):
 
     def _answers(self, turn: str) -> dict[str, Any] | None:
         """What turn ``turn``'s report answers (user ruling 10, row 6a N), written by the runtime: the
-        receipt its start names (``task_receipt``: a brief, a job, a graph task; the reviewer's is the
-        request) and its version (the receipt's sha256); a starting seat's first turn handed none answers
-        the run's request (a later one, such as the librarian's pass on a follow-up, names nothing).
+        receipt its start names (``task_receipt``: a brief, a job; the root's route turn names the
+        request, step 6a row S, so every turn answers one) and its version (the receipt's sha256).
         ``None`` with no receipt store or nothing to name."""
-        from auto_research.provenance.store import INPUT_SOURCE, REQUEST_PRODUCER
-
         record = self.turns.get(turn)
         handle = (record.start.get("task_receipt") if record is not None else None) or None
         store = self.receipts
         if store is None:
             return {"receipt": handle, "sha256": None} if handle else None
-        first = next(iter(self.turns), None) == turn and getattr(self, "parent_instance", None) is None
-        if handle is None and first:
-            handle = next((r.handle for r in store.receipts(source=INPUT_SOURCE)
-                           if r.produced_by == REQUEST_PRODUCER), None)
         receipt = store.get(handle) if handle else None
         return {"receipt": handle, "sha256": receipt.sha256 if receipt is not None else None} if handle else None
 
@@ -1140,6 +1149,7 @@ class Unit(AgentRole):
         chain = pipeline.open_turn(tools, report_holder(tools), kwargs["seed_messages"])
         chain.turn_id = kwargs["turn_id"]
         kwargs["share_messages"] = True
+        failure: BaseException | None = None
         try:
             if kwargs.get("continuing") is not None:
                 # A turn the run stopped in goes on: its chain takes back what it did, and the links it
@@ -1147,8 +1157,58 @@ class Unit(AgentRole):
                 await chain.restore(self._ledger_rows(), getattr(self, "agent_key", None) or self.role,
                                     kwargs["turn_id"])
             return await self._channel_react(tools=tools, resumed=resumed, declared=declared, **kwargs)
+        except BaseException as exc:
+            failure = exc
+            raise
         finally:
+            await self._close_holder_turn(pipeline, chain, failure)
+
+    async def _close_holder_turn(self, pipeline: Any, chain: Any, failure: BaseException | None) -> None:
+        """A holder's turn is over, however it ended: its chain closed and released (released even when
+        the close raised, C4b), and the briefs it filed, as they ended, kept for the restated state of the
+        holder's later turns (C4) and on the ledger (``analyst.lead.chain_state``, so a new process restores
+        them, C4b). A cleanup fault after the turn's own failure is recorded, never raised over it
+        (§9.3.8: a ``ReactBudgetExhausted`` is never replaced)."""
+        try:
             await pipeline.close_turn()
+            lines = chain.state_lines()
+            if lines:
+                self._load_exchange()
+                earlier = self._earlier_chain
+                n = 1 + max((int(m.group(1)) for line in earlier if (m := _TURN_LABEL.match(line))), default=0)
+                ended = [f"(turn {n}) {line[2:]}" for line in lines]
+                earlier.extend(ended)
+                await self._record("analyst.lead.chain_state", level=6,
+                                   summary=f"{len(ended)} brief(s) of this turn, as they ended",
+                                   data={"lines": ended})
+        except Exception as cleanup:
+            if failure is None:
+                raise
+            await self._record("analyst.lead.cleanup_failed", level=1,
+                               summary=f"Closing the turn's chain after its failure failed: {cleanup!r}",
+                               data={"error": repr(cleanup), "failure": repr(failure)})
+
+    def _load_exchange(self) -> None:
+        """The exchange, and a holder's chain lines of its earlier turns, from the run's ledger once (C4b)."""
+        super()._load_exchange()
+        if "_earlier_chain" in self.__dict__:
+            return
+        from auto_research.agents.history import chain_states
+
+        key, monitor = getattr(self, "agent_key", None), getattr(self, "monitor", None)
+        self._earlier_chain: list[str] = (
+            chain_states(monitor, key, run_id=getattr(monitor, "run_id", None))
+            if key and monitor is not None else []
+        )
+
+    def _pin_state(self) -> str | None:
+        """The exchange with the human, then a holder's chain as the runtime holds it
+        (``compaction.chain_block``)."""
+        from auto_research.agents.compaction import chain_block
+
+        self._load_exchange()
+        parts = [part for part in [super()._pin_state(), chain_block(self)] if part]
+        return "\n\n".join(parts) or None
 
     async def _channel_react(
         self,
@@ -1469,9 +1529,8 @@ class Unit(AgentRole):
     async def _history_seed(self) -> tuple[list, dict | None]:
         """This seat's opening messages for its next turn, and the base to record (B2).
 
-        Every graph role is one session across its turns (human ruling 2026-10-18): the worker's
-        ``analyze``, the lead's ``run_cycle``, the reviewer's ``review`` and the librarian's
-        ``research`` each open with this, then that turn's own task.
+        Every unit is one session across its turns (human ruling 2026-10-18): each brief turn and
+        the reviewer's route turn open with this, then that turn's own task.
 
         At a turn boundary the earlier turns become ONE user message: the seat's latest turn,
         rebuilt from the run ledger (this run's rows only), is compacted by the same mechanism as
@@ -1493,31 +1552,33 @@ class Unit(AgentRole):
         if call is not None and call.pending() is not None:
             # A re-issued call's turn is the ledger's (``run_turn``): no seed, no fork.
             return [], None
+        # A fresh session carries no figure; the earlier turns' read notes those a continued one does.
+        self._session_figures = set()
         return await context.history_seed(
             compaction.context_host(self), prompt=self.prompt,
             earlier=await compaction.earlier_turns(self),
         )
 
-    def _task_figures(
-        self, figures: Sequence[FigureRef], *, continued: bool
-    ) -> tuple[list[FigureRef], list[dict[str, str | None]]]:
-        """``(figures to attach to this turn's task, the rest named by handle)`` (R7).
+    def attach_figures(self, figures: Sequence[FigureRef], *, also: Sequence[str] = ()
+                       ) -> tuple[list[FigureRef], list[dict[str, str | None]]]:
+        """``(figures to attach to the message showing them, the rest named by handle)`` (R7): a
+        child's report's placed figures, as its delivery shows them (step 6a row S).
 
-        Each figure once, by hash. A continued session (``continued``: the seed came from the
-        ledger) attaches only figures it has not carried before, the earlier ones named in its
-        transcript. The set is then bounded like a boundary's (``images.keep_newest``, one set per
-        figure): all while they fit 40k image tokens, else the newest within 20k; every figure left
-        out is named by its receipt handle, which ``view_receipt`` opens.
-        """
+        Each figure once per session, by hash: one the session carried already (its earlier turns,
+        ``_session_figures``, read by :meth:`_history_seed`; or attached earlier in this session) is
+        named in its transcript. The set is then bounded like a boundary's (``images.keep_newest``,
+        one set per figure): all while they fit 40k image tokens, else the newest within 20k; every
+        figure left out is named by its receipt handle, which ``view_receipt`` opens. ``also``: the hashes
+        attached to an earlier message of the same drain. Nothing is noted here: a figure is carried once
+        the message showing it is shown (:meth:`carry_figures`), so a text handed back unshown attaches
+        its figures again when it is shown."""
         from auto_research.agents import images as image_budget
         from auto_research.agents.history import figure_entries
 
-        shown = getattr(self, "_session_figures", None) if continued else None
-        seen: set[str] = set(shown or ())
+        seen: set[str] = {*self.__dict__.get("_session_figures", ()), *also}
         fresh: list[FigureRef] = []
         for figure in figures:
-            if figure.sha256 not in seen:
-                seen.add(figure.sha256)
+            if figure.sha256 not in seen and all(f.sha256 != figure.sha256 for f in fresh):
                 fresh.append(figure)
         kept = image_budget.keep_newest([[f] for f in fresh])
         kept_ids = {id(f) for f in kept}
@@ -1527,6 +1588,10 @@ class Unit(AgentRole):
             for entry in figure_entries(left, self.receipts)
         ]
         return kept, named
+
+    def carry_figures(self, figures: Sequence[FigureRef]) -> None:
+        """Note ``figures`` as carried by the session: the message attaching them was shown."""
+        self.__dict__.setdefault("_session_figures", set()).update(f.sha256 for f in figures)
 
     # ── a turn ──────────────────────────────────────────────────────────────────────────────
 

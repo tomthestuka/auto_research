@@ -49,7 +49,7 @@ def _judged(tmp_path: Path, unit: _Unit, record: dict, get, put, handed) -> tupl
     unread = (f"- The call on a loose file gives {{{{{loose}#/value}}}}.\n"
               f"- The call handed the record gives {{{{{unopened}#/value}}}}.\n")
     asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": (
-        "# summary\nAdjudicated.\n# status\nsucceeded\n# rework\nfalse\n# findings\n"
+        "# summary\nAdjudicated.\n# status\nsucceeded\n# findings\n"
         f"- The read gives {{{{{read}#/value}}}}, the stored product {{{{{wrote}#/value}}}}; derived, "
         f"{{{{{derived}#/value}}}}; the typed-only call {{{{{typed}#/value}}}}.\n" + unread)}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))

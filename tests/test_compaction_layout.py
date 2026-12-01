@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from auto_research.agents import compaction, history
-from auto_research.agents.roles import AnalystLeadAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.harness import context
 from auto_research.models.types import (
     ModelHandle,
@@ -37,22 +37,20 @@ def _rows(path):
 # ── prerequisite 1: where each turn sits, on its turn start ─────────────────────────────────
 
 
-def test_each_turn_start_records_its_pass_round_seat_turn_and_zone(tmp_path, monkeypatch):
+def test_each_turn_start_records_its_seat_turn_and_zone(tmp_path, monkeypatch):
+    """Step 6a row S: nothing is routed by turns, so no pass or round is recorded; each seat counts its
+    own turns, and a turn's tag is ``r{seat turn}``."""
     _config(monkeypatch)
     seat = _Seat(tmp_path, [END, END])
-    record = seat.monitor.record
-    # The graph opens the analysts' pass, then the lead sends them back for a second round.
-    asyncio.run(record("analysts", "analyst.consensus.start", level=5, summary="s"))
     seat.turn()
-    asyncio.run(record("analysts", "analyst.lead.convergence", level=5, summary="s"))
     seat.turn()
     starts = [r["data"]["history"] for r in _rows(seat.monitor.jsonl_path)
               if r["event"].endswith(".turn_start")]
     assert [(s["pass"], s["round"], s["seat_turn"], s["resume_of"]) for s in starts] == [
-        (1, 1, 1, None), (1, 2, 2, None)]
+        (None, None, 1, None), (None, None, 2, None)]
     assert all(s["tz"] and re.fullmatch(r"[+-]\d{4}", s["utc_offset"]) for s in starts)
     places, now = history.turn_places(seat.monitor.jsonl_path, KEY)
-    assert [history.place_label(p) for p in places.values()] == ["r1.1", "r1.2"]
+    assert [history.place_label(p) for p in places.values()] == ["r1", "r2"]
     assert now["seat_turn"] == 3
 
 
@@ -237,7 +235,7 @@ def test_a_link_without_a_record_of_its_close_ended_with_its_turn_and_a_stop_wri
     ledger); a link the run's stop ended carries its record, outcome stopped: neither is forked."""
     path = tmp_path / "monitor.jsonl"
     start = lambda seq, turn: {"sequence": seq, "run_id": "r", "actor": "analyst_lead",
-                               "event": "analyst_lead.run_cycle.turn_start", "created_at": "2026-11-05T10:00:00+00:00",
+                               "event": "analyst.brief.turn_start", "created_at": "2026-11-05T10:00:00+00:00",
                                "data": {"history": {"part": "turn_start", "turn": turn, "pass": 1,
                                                     "round": 1, "seat_turn": 1}}}
     opened = lambda seq, n: {"sequence": seq, "run_id": "r", "actor": "coder",
@@ -248,7 +246,10 @@ def test_a_link_without_a_record_of_its_close_ended_with_its_turn_and_a_stop_wri
              "created_at": "2026-11-05T10:02:00+00:00",
              "data": {"link": 1, "status": "stopped", "reason": "the run was stopped"}}]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
-    lead = AnalystLeadAgent(model=None, prompt="lead", monitor=None)
+    from tests.seats import coordinator_definition
+
+    lead = AnalystAgent(model=None, prompt="lead", monitor=None)
+    lead.definition = coordinator_definition()  # a holder of the coding pipeline
     lead.agent_key, lead._ledger_source = "analyst_lead", path
     first, second = compaction.seat_links(lead)
     assert first["status"] == "ended with its turn" and first["inferred"]
@@ -303,7 +304,7 @@ def test_a_forced_compaction_runs_mid_link_and_the_links_cuts_still_find_their_s
     link_forks: list = []
 
     def near_the_window(lead, model):
-        model.config = RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash",
+        model.config = RoleModelConfig(name="m", provider="google", model="gemini-3.5-flash",
                                        context_tokens=100_000)
         real = model.call
 
@@ -327,7 +328,7 @@ def test_a_forced_compaction_runs_mid_link_and_the_links_cuts_still_find_their_s
                                 setup=near_the_window)
     assert [r.status for r in outcome.authored] == ["committed", "committed"]
     rows = _rows(monitor.jsonl_path)
-    (event,) = [r["data"] for r in rows if r["event"].endswith(".run_cycle.compaction")]
+    (event,) = [r["data"] for r in rows if r["event"].endswith(".brief.compaction")]
     assert event["trigger"] == "forced"
     # The open link was written by a fork of its own conversation, into the record.
     (fork,) = link_forks
@@ -372,7 +373,7 @@ def test_three_compactions_across_two_links_carry_each_links_standing(tmp_path, 
     link_forks: list = []
 
     def near_the_window(lead, model):
-        model.config = RoleModelConfig(name="m", provider="deepseek", model="deepseek-flash",
+        model.config = RoleModelConfig(name="m", provider="google", model="gemini-3.5-flash",
                                        context_tokens=100_000)
         real = model.call
 
@@ -396,7 +397,7 @@ def test_three_compactions_across_two_links_carry_each_links_standing(tmp_path, 
         verdicts=[True, True], monitor=monitor, seat=True, setup=near_the_window)
     assert [r.status for r in outcome.authored] == ["committed", "committed"]
     rows = _rows(monitor.jsonl_path)
-    assert [r["data"]["trigger"] for r in rows if r["event"].endswith(".run_cycle.compaction")] == [
+    assert [r["data"]["trigger"] for r in rows if r["event"].endswith(".brief.compaction")] == [
         "forced"] * 3
     first, second, third = link_forks
     assert "coding link 1 on 'tool_0'" in first[1].content and "Where it stood" not in first[1].content
@@ -512,7 +513,7 @@ def _report_seat(tmp_path, script):
     seat = _Seat(tmp_path, script)
     seat.worker.report_dir = tmp_path / "runs" / "run1" / KEY
     seat.worker.report_dir.mkdir(parents=True)
-    seat.tools.report_workspace = seat.worker._make_report_workspace([])
+    seat.tools.report_workspace = seat.worker._make_report_workspace()
     return seat
 
 

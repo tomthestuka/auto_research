@@ -17,7 +17,7 @@ import pytest
 import auto_research.agents.react as react
 from auto_research.agents.react import SandboxToolProvider
 from auto_research.agents.reviewer_tools import ReviewerRender, reviewer_turn_problems
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.models import ModelResponse, ToolCall
 from auto_research.monitor.events import RunMonitor
 from auto_research.provenance import ReceiptStore, ScopedLookup
@@ -76,7 +76,7 @@ def run(tmp_path, monkeypatch):
     tools = SandboxToolProvider(registry, sandbox, cwd=work, receipts=store,
                                 receipt_source="analyst_worker_0", opener=opener_for(tmp_path),
                                 store_records=StoreRecordsStandIn())
-    worker = AnalystWorkerAgent(model=_Model([
+    worker = AnalystAgent(model=_Model([
         ToolCall(id="c1", name=LOAD, arguments={"subject": "s1", "calibration": str(calibration),
                                                 "out_path": "spectrum.csv", "src": dict(RECORD)}),
         ToolCall(id="c2", name=FIT, arguments={"csv_path": {"$ref": "analyst_worker_0:d1"}, "model": "<b>tbabs</b>"}),
@@ -97,7 +97,7 @@ def run_received(run):
 
 def _report(**overrides) -> ReviewerReport:
     fields = dict(
-        accepted=True, assign_to="human", rationale="The fit converged {{analyst_worker_0:r2}}.",
+        accepted=True, rationale="The fit converged {{analyst_worker_0:r2}}.",
         title="Cyg X-1 polarization",
         abstract='We find {{analyst_worker_0:r2 "PD = 4.02 ± 0.21 %"}}.',
         sections=[ReviewerSection(heading="Fit", body='The fit gives {{analyst_worker_0:r2 "chi2/dof = 1.8"}}.\n\n- PD is {{analyst_worker_0:r2 "PD = 4.02 ± 0.21 %"}}')],
@@ -110,7 +110,7 @@ def _report(**overrides) -> ReviewerReport:
 def _render(tmp_path, store, ledger, report, formats=("html",), admitted=("analyst_worker_0:r2",)):
     lookup = ScopedLookup(store, own_source="rev", admitted=list(admitted))
     render = ReviewerRender(report_dir=tmp_path / "report", run_id="run1", formats=formats, ledger=ledger)
-    problems = reviewer_turn_problems(report, lookup=lookup, budgets={"librarian": 1, "analysts": 1}, render=render)
+    problems = reviewer_turn_problems(report, lookup=lookup, render=render)
     return problems, render
 
 

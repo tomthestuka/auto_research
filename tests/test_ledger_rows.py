@@ -61,15 +61,15 @@ def test_the_call_reader_reads_the_calls_before_a_torn_tail(tmp_path):
 
     async def write() -> None:
         monitor = RunMonitor(chatter=1, run_id="r1", jsonl_path=path)
-        await monitor.record("analyst", "analyst_worker.analyze.tool_call", level=7, summary="calling t",
+        await monitor.record("analyst", "analyst.brief.tool_call", level=7, summary="calling t",
                              actor="w", data={"tool": "t", "tool_call_id": "c1", "args": json.dumps({"x": 1})})
-        await monitor.record("analyst", "analyst_worker.analyze.tool_result", level=7, summary="t done",
+        await monitor.record("analyst", "analyst.brief.tool_result", level=7, summary="t done",
                              actor="w", data={"tool": "t", "tool_call_id": "c1", "call_id": "k1",
                                               "call_context": {}})
 
     asyncio.run(write())
     with path.open("ab") as handle:  # a torn line the call reader's filter parses
-        handle.write(b'{"actor": "w", "event": "analyst_worker.analyze.tool_call", "data": {"to')
+        handle.write(b'{"actor": "w", "event": "analyst.brief.tool_call", "data": {"to')
     (call,) = ledger_calls(path)
     assert (call.tool_call_id, call.call_id, call.ran_args) == ("c1", "k1", {"x": 1})
 

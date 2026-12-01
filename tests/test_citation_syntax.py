@@ -93,7 +93,7 @@ def test_a_report_holding_a_reserved_delimiter_is_refused_at_turn_end_with_its_p
                      toolkit_commit=RECORDED_COMMIT, data="kT = 1.23")
     provider, _, _ = _lead(tmp_path, store)
     second = f"Its value is ⟦evidence {{{{{fit.handle}}}}}⟧."
-    content = f"# summary\nThe fit is done {{{{{fit.handle}}}}}.\n{second}\n# rework\nfalse\n# rationale\nDone.\n"
+    content = f"# summary\nThe fit is done {{{{{fit.handle}}}}}.\n{second}\n# status\nfailed\n"
     written = asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": content}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
     assert refused.is_error
@@ -153,14 +153,15 @@ def test_a_brief_holding_a_reserved_delimiter_is_refused_at_turn_end(tmp_path):
     """Every written text a class judges refuses ⟦ ⟧, not only a result's prose (review F1): a brief."""
     store = ReceiptStore(tmp_path / "receipts")
     provider, _, _ = _lead(tmp_path, store)
-    asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nNot settled.\n# rework\ntrue\n"
-                                                                 "# rationale\nThe workers disagree.\n"}))
-    asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"report": "what_to_probe",
-                                                     "content": "# what_to_probe\nRefit: kT was ⟦evidence 1.23⟧.\n"}))
+    asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"content": "# summary\nNot settled.\n# status\nfailed\n"}))
+    written = asyncio.run(provider.execute(WRITE_REPORT_TOOL, {"report": "tool_request", "content": (
+        "# proposed_tool_name\nfold\n# science_context\nRefit: kT was ⟦evidence 1.23⟧.\n# expected_behavior\nb\n"
+        '# arguments\n[]\n# returns\n{"key": "y"}\n')}))
     refused = asyncio.run(provider.execute("turn_end", {"summary": "s"}))
-    assert refused.is_error
-    assert ("brief what_to_probe · parse:\n  - what_to_probe, line 1:15: ⟦ is drawn by the runtime; "
-            "write {{handle#/pointer}}.") in refused.text
+    expected = ("brief tool_request · parse:\n  - science_context, line 1:15: ⟦ is drawn by the runtime; "
+                "write {{handle#/pointer}}.")
+    assert expected in written.text  # the write already names it
+    assert refused.is_error and expected in refused.text
 
 
 def test_the_co_leads_verdict_holding_a_reserved_delimiter_is_refused_by_its_parse_job():

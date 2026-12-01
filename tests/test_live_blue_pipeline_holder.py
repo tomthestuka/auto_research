@@ -46,6 +46,8 @@ Artifacts under ``logs/dev/lv6/<stamp>-<label>/`` (``worker`` or ``reviewer``): 
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 import contextlib
 import json
@@ -213,8 +215,8 @@ def seat_edits() -> dict[str, dict[str, Any]]:
     """The launch's seat edits: the holder granted the toolkit, the lead's grant withdrawn."""
     from auto_research.units.definitions import definition_of
 
-    lead = definition_of("analyst_lead").grant
-    worker = definition_of("analyst_worker").grant
+    lead = coordinator_definition().grant
+    worker = definition_of("analyst").grant
     return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
             HOLDER: {"grant": {**worker.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}
 
@@ -226,7 +228,7 @@ def reviewer_seat_edits() -> dict[str, dict[str, Any]]:
     """The reviewer-holder launch's seat edits: the reviewer granted the toolkit, the lead's grant withdrawn."""
     from auto_research.units.definitions import definition_of
 
-    lead = definition_of("analyst_lead").grant
+    lead = coordinator_definition().grant
     reviewer = definition_of("reviewer").grant
     return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
             "reviewer": {"grant": {**reviewer.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}

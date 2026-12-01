@@ -92,7 +92,7 @@ def _provider(tmp_path, *, sources=None, text="The lag is 12 . 5 ± 3 . 1 days.\
         sources if sources is not None else {"arxiv": FakeSource([_hit()])},
         storage=FakeStorage(),
         store=ReceiptStore(tmp_path / "receipts"),
-        report_path=tmp_path / "report" / "literature_pass1.jsonl",
+        report_path=tmp_path / "report" / "literature_brief1.jsonl",
         papers_dir=tmp_path / "papers",
         web_source=FakeWeb(),
         record=record,
@@ -384,16 +384,16 @@ def test_research_loop_files_a_report_and_lays_down_memory(tmp_path, monkeypatch
         ("write_report", _report()),
         ("turn_end", {"summary": "done"}),
     ])
-    report = _run(agent.research(ResearchRequest(question="What lag is measured?")))
+    report = _run(agent.run_brief("What lag is measured?", sender="reviewer"))
     assert report.status == "succeeded" and report.findings[0].support == ["lib:p1"]
     assert list(agent.last_receipts) == ["lib:p1"]
     # The store lives beside the ledger, outside every role's allow-list (0f, laundering fix).
     assert ReceiptStore.for_run(tmp_path / "librarian_io").ledger.is_file()
-    assert (tmp_path / "librarian_io" / "literature_pass1.jsonl").is_file()
+    assert (tmp_path / "librarian_io" / "literature_brief1.jsonl").is_file()
     assert [m.paper_id for m in storage.memories] == [1]
     assert "12.5 ± 3.1" in storage.memories[0].mem_abbrev
     assert [(v.handle, v.locator) for v in report.attributed_values] == [("lib:p1", "Table 1")]
-    saved = json.loads((tmp_path / "librarian_io" / "literature_pass1.jsonl").read_text())
+    saved = json.loads((tmp_path / "librarian_io" / "literature_brief1.jsonl").read_text())
     assert saved["attributed_values"][0]["value"] == "12.5 ± 3.1 days"
 
 
@@ -407,7 +407,7 @@ def test_research_loop_stays_in_the_loop_after_a_rejected_turn_end(tmp_path, mon
         ("edit_report", {"old_string": "support: lib:p9", "new_string": "support: lib:p1"}),
         ("turn_end", {"summary": "done"}),
     ])
-    report = _run(agent.research(ResearchRequest(question="q")))
+    report = _run(agent.run_brief("q", sender="reviewer"))
     assert report.findings[0].support == ["lib:p1"]
     assert agent.model.calls == 6
 

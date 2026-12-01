@@ -7,7 +7,7 @@ is one text document with a labelled block per report field, and two tools chang
 every call carried the whole report and overwrote the last: run 32814459's worker 0 replayed 877k
 characters of drafts, and a call that left out ``cited_figures`` dropped every placed figure.
 
-One implementation for every role that writes a report — analyst worker and lead, reviewer,
+One implementation for every role that writes a report — analyst, reviewer,
 librarian. The document is rendered from the stored report and parsed back into it, so the stored
 report stays the Pydantic model and ``turn_end``, provenance and the graph read it unchanged.
 
@@ -85,9 +85,6 @@ ANALYST_BLOCKS: tuple[Block, ...] = (
     Block("summary", "summary", "text",
           "a briefing of 3–5 sentences: what was asked, what was done, the headline result, the outcome"),
     Block("status", "status", "value", "the outcome, one word"),
-    Block("rework", "rework", "bool",
-          "true to send the analysts back for one more round, false when this report is the result"),
-    Block("rationale", "rationale", "text", "why another round is warranted (with rework true)"),
     Block("findings", "findings", "list",
           "the results: one '- ' item per result, each value a citation ({{handle#/key}}, "
           "{{handle \"exact text\"}}), a statement without a value citing what it rests on as {{handle}}"),
@@ -98,7 +95,6 @@ ANALYST_BLOCKS: tuple[Block, ...] = (
 )
 
 REVIEWER_BLOCKS: tuple[Block, ...] = (
-    Block("assign_to", "assign_to", "value", "who receives this report: librarian, analysts or human"),
     Block("accepted", "accepted", "bool", "true when the analysis answers the request, else false"),
     Block("rationale", "rationale", "text", "the evidence the decision rests on"),
     Block("title", "title", "line", "the final report's title, one line"),
@@ -158,31 +154,20 @@ TOOLSPEC_BLOCKS: tuple[Block, ...] = (
     Block("notes", "notes", "text", "anything else the coder should know"),
 )
 
-#: A worker's ``tool_request`` brief (``AnalystToolRequest``): the tool brief's blocks a worker may
-#: judge, of the same types; the lead adds the package, the disposition, the dependencies and the
-#: checks in its own brief, and completes the records from the catalog.
+#: An analyst's ``tool_request`` brief (``AnalystToolRequest``), filed to its parent: the tool brief's
+#: blocks an analyst may judge, of the same types; the unit holding the coding pipeline adds the package,
+#: the disposition, the dependencies and the checks in its own brief, and completes the records.
 _WORKER_HINTS = {
-    "arguments": "the signature you expect, an object per argument, or [] when it takes none; the lead carries it over",
+    "arguments": "the signature you expect, an object per argument, or [] when it takes none; it is carried into the tool brief",
     "returns": "the keys you expect the tool to return, an object per key, or [] when it returns none",
     "validation_data": ("the store records that exposed the gap, as your results name them; "
-                        "may stay empty: the lead completes it from the catalog"),
+                        "may stay empty: the tool brief completes it from the catalog"),
 }
 TOOL_REQUEST_BLOCKS: tuple[Block, ...] = tuple(
     replace(b, hint=_WORKER_HINTS.get(b.field, b.hint)) for b in TOOLSPEC_BLOCKS
     if b.field in ("proposed_tool_name", "request_kind", "science_context", "expected_behavior",
                    "arguments", "returns", "observed_issue", "validation_data", "notes")
 )
-#: The lead's ``what_to_probe`` brief (``ProbeBrief``).
-PROBE_BLOCKS: tuple[Block, ...] = (
-    Block("what_to_probe", "what_to_probe", "text",
-          "what the analysts do next, handed to every worker verbatim as their next instruction"),
-)
-#: The reviewer's ``follow_up`` brief (``FollowUpBrief``).
-FOLLOW_UP_BLOCKS: tuple[Block, ...] = (
-    Block("follow_up", "follow_up", "text",
-          "the task handed to the team you assign, verbatim: the research questions, or the analysis steps"),
-)
-
 #: A job's brief (``JobBrief``, row RC2): the bounded question one unit asks another with ``ask``.
 JOB_BLOCKS: tuple[Block, ...] = (
     Block("question", "question", "text", "the bounded question, in prose"),

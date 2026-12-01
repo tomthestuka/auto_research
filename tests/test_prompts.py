@@ -5,14 +5,25 @@ import pytest
 from auto_research.agents import FORBIDDEN_RUNTIME_REFERENCES, PROMPT_FILENAMES, load_prompt
 
 
+#: The prompts as their units read them (step 6a row S): every prompt file, the ``analyst`` file as a working
+#: analyst reads it (its template: execution, no pipeline), and ``coordinator``, the ``analyst`` file as the
+#: default topology's coordinating seat reads it (its seat edits: the pipeline, no execution).
+READERS = (*PROMPT_FILENAMES, "coordinator")
+
+
 def _as_loaded(role: str) -> str:
-    """A role's prompt as its unit reads it: a unit whose definition grants the coding pipeline
-    reads ``coding_pipeline.md`` after its own file (row K4); every other prompt as it loads."""
+    """A role's prompt as its unit reads it: a unit reads the spans its definition holds (execution) and,
+    granted the coding pipeline, ``coding_pipeline.md`` after its own file (row K4); ``coordinator`` is the
+    default topology's coordinating analyst; every other prompt as it loads."""
     from auto_research.agents.prompts import UNIT_ROLES
     from auto_research.units.definitions import definition_of
+    from tests.seats import coordinator_definition
 
-    granted = role in UNIT_ROLES and definition_of(role).author_toolkit is not None
-    return load_prompt(role, pipeline=granted)  # type: ignore[arg-type]
+    if role not in UNIT_ROLES and role != "coordinator":
+        return load_prompt(role)  # type: ignore[arg-type]
+    definition = coordinator_definition() if role == "coordinator" else definition_of(role)
+    return load_prompt(definition.prompt.removesuffix(".md"), pipeline=definition.author_toolkit is not None,
+                       execution=definition.execution)  # type: ignore[arg-type]
 
 
 def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tmp_path: Path) -> None:
@@ -28,24 +39,26 @@ def test_a_granted_unit_reads_the_coding_pipeline_guidance_after_its_own_file(tm
         expected = (f"Team conventions.\n\nThe {role} job.\n\nPipeline guidance." if role in UNIT_ROLES
                     else f"The {role} job.")
         assert load_prompt(role, root=tmp_path, pipeline=True) == expected  # type: ignore[arg-type]
-    assert "**`author_chain` is a brief, not a decision.**" not in load_prompt("analyst_lead")
-    assert "## Planning the chain" not in load_prompt("analyst_lead")
-    lead = _as_loaded("analyst_lead")
-    assert lead.endswith(load_prompt("analyst_lead", pipeline=True)[len(load_prompt("analyst_lead")):])
+    assert "**`author_chain` is a brief, not a decision.**" not in load_prompt("analyst")
+    assert "## Planning the chain" not in load_prompt("analyst")
+    lead = _as_loaded("coordinator")
+    assert lead.endswith(load_prompt("analyst", pipeline=True)[len(load_prompt("analyst")):])
     assert "**`author_chain` is a brief, not a decision.**" in lead and "## Driving the coder" in lead
 
 
-def test_the_lead_unit_reads_the_pipeline_guidance_and_a_worker_does_not() -> None:
-    """The unit's own prompt (``Unit._default_prompt``) follows its definition's grant."""
-    from tests.seats import NoCallModel
+def test_the_coordinator_reads_the_pipeline_guidance_and_a_working_analyst_its_execution_spans() -> None:
+    """The unit's own prompt (``Unit._default_prompt``) follows its definition: the grant's pipeline, the
+    execution spans of ``analyst.md`` (step 6a row S)."""
+    from tests.seats import NoCallModel, no_call_lead
 
-    from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
 
-    assert AnalystLeadAgent(model=NoCallModel()).prompt == load_prompt("analyst_lead", pipeline=True)
-    assert AnalystWorkerAgent(model=NoCallModel()).prompt == load_prompt("analyst_worker")
+    assert no_call_lead().prompt == load_prompt("analyst", pipeline=True) == _as_loaded("coordinator")
+    assert AnalystAgent(model=NoCallModel()).prompt == load_prompt("analyst", execution=True) == _as_loaded("analyst")
+    assert load_prompt("analyst", execution=True) != load_prompt("analyst")
 
 
-@pytest.mark.parametrize("role", PROMPT_FILENAMES)
+@pytest.mark.parametrize("role", READERS)
 def test_runtime_prompt_loads(role: str) -> None:
     content = _as_loaded(role)  # type: ignore[arg-type]
 
@@ -115,7 +128,7 @@ def test_a_unit_prompt_is_the_conventions_then_its_role_and_a_non_unit_prompt_is
     (tmp_path / "conventions.md").write_text("Team conventions.", encoding="utf-8")
     for role in PROMPT_FILENAMES:
         (tmp_path / PROMPT_FILENAMES[role]).write_text(f"The {role} job.", encoding="utf-8")
-    assert UNIT_ROLES == {"reviewer", "librarian_io", "analyst_worker", "analyst_lead"}
+    assert UNIT_ROLES == {"reviewer", "librarian_io", "analyst"}
     for role in PROMPT_FILENAMES:
         expected = (f"Team conventions.\n\nThe {role} job." if role in UNIT_ROLES else f"The {role} job.")
         assert load_prompt(role, root=tmp_path) == expected  # type: ignore[arg-type]
@@ -135,7 +148,7 @@ _CONDITIONAL_MARKERS = ("is among", "is not among", "unattended", "when it is ab
                         "is reachable", "no human reachable")
 
 
-@pytest.mark.parametrize("role", PROMPT_FILENAMES)
+@pytest.mark.parametrize("role", READERS)
 def test_a_prompt_naming_a_human_only_tool_says_it_may_be_absent(role: str) -> None:
     content = _as_loaded(role)  # type: ignore[arg-type]
     if not any(tool in content for tool in _CONDITIONAL_TOOLS):
@@ -150,10 +163,10 @@ def test_every_role_that_can_ask_a_human_is_covered_by_the_check() -> None:
     """Guards the guard: if a new prompt starts naming a human-only tool, the check above must
     actually reach it rather than silently skipping."""
     named = {
-        role for role in PROMPT_FILENAMES
+        role for role in READERS
         if any(tool in _as_loaded(role) for tool in _CONDITIONAL_TOOLS)  # type: ignore[arg-type]
     }
-    assert named == {"analyst_worker", "analyst_lead", "reviewer", "coder"}, (
+    assert named == {"analyst", "coordinator", "reviewer", "coder"}, (
         f"the set of prompts naming a human-only tool changed: {sorted(named)}"
     )
 
@@ -238,10 +251,10 @@ def test_the_coder_is_taught_the_three_output_classes() -> None:
         assert taught in coder, f"coder.md no longer teaches {taught!r}"
 
 
-@pytest.mark.parametrize("role", ["analyst_worker", "analyst_lead", "analyst_colead"])
+@pytest.mark.parametrize("role", ["analyst", "coordinator", "analyst_colead"])
 def test_the_roles_around_the_coder_read_the_same_classes(role: str) -> None:
     content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
-    if role != "analyst_worker":  # the Q1 rule, as the lead briefs and the co-lead reviews it
+    if role != "analyst":  # the Q1 rule, as the lead briefs and the co-lead reviews it
         assert "depends on a `parameter`-kind argument" in content and "recommended settings only" in content, role
         # A store product (step 0b) and synthetic data as a product the tests store in the CI
         # pipeline's throwaway store, flagged synthetic (S7: seeded synthetic products are stamped).
@@ -291,12 +304,15 @@ def test_the_prompts_name_catalog_query_only_where_production_declares_it(tmp_pa
     from auto_research.units.definitions import definition_of
     from auto_research.units.wiring import readonly_tools_for
 
+    from tests.seats import coordinator_definition
+
     def declared(role: str) -> set[str]:
-        provider = readonly_tools_for(definition_of(role), roots=[tmp_path], catalog={"db": object()})
+        definition = coordinator_definition() if role == "coordinator" else definition_of(role)
+        provider = readonly_tools_for(definition, roots=[tmp_path], catalog={"db": object()})
         return {tool["name"] for tool in provider.tool_definitions()}
 
-    assert CATALOG_QUERY_TOOL in declared("analyst_lead")
-    assert f"`{CATALOG_QUERY_TOOL}`" in _as_loaded("analyst_lead")
+    assert CATALOG_QUERY_TOOL in declared("coordinator")
+    assert f"`{CATALOG_QUERY_TOOL}`" in _as_loaded("coordinator")
     assert CATALOG_QUERY_TOOL not in declared("reviewer")
     assert CATALOG_QUERY_TOOL not in _as_loaded("reviewer")
 
@@ -354,7 +370,7 @@ def test_a_prompt_names_no_toolkit_package_and_no_data_source(role: str) -> None
     assert "polariz" not in content.lower(), f"{role} carries the live scenario's polarization example"
 
 
-@pytest.mark.parametrize("role", ["reviewer", "analyst_worker", "analyst_lead", "coder"])
+@pytest.mark.parametrize("role", ["reviewer", "analyst", "coordinator", "coder"])
 def test_the_roles_that_plan_or_build_data_work_are_pointed_to_the_toolkit_readmes(role: str) -> None:
     content = " ".join(_as_loaded(role).split())  # type: ignore[arg-type]
     assert "toolkit's `README.md` files" in content, role
@@ -384,7 +400,7 @@ def model_text_problems(text: str) -> list[str]:
     return problems
 
 
-@pytest.mark.parametrize("role", PROMPT_FILENAMES)
+@pytest.mark.parametrize("role", READERS)
 def test_a_prompt_states_positive_actions_and_names_the_ci_pipeline(role: str) -> None:
     assert model_text_problems(_as_loaded(role)) == [], role  # type: ignore[arg-type]
 
@@ -397,7 +413,6 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
 
     from auto_research.agents import react
     from auto_research.agents.react import ReadOnlyToolProvider
-    from auto_research.agents.roles import _cycle_instruction
     from tests.chain_stub import holder_source
 
     surfaces: dict[str, str] = {}
@@ -410,7 +425,6 @@ def test_the_tool_definitions_the_roles_get_state_positive_actions_and_the_ci_pi
     for label, provider in (("reviewer", ReadOnlyToolProvider(roots=[tmp_path])),
                             ("lead", holder_source([tmp_path])[0])):
         surfaces[label] = json.dumps(provider.tool_definitions(), ensure_ascii=False)
-    surfaces["lead instruction"] = _cycle_instruction(True, {}, 1)
     # Every brief's layout and purpose, as the report tools' target argument carries them (§9.8).
     surfaces["briefs"] = json.dumps(react.edit_report_tool_def(briefs=tuple(react.BRIEF_TYPES), specs=True),
                                     ensure_ascii=False)
@@ -563,9 +577,9 @@ def test_a_channel_span_is_kept_when_its_condition_holds_and_dropped_otherwise()
     assert render_channel(text) == render_channel(text, {"spawn"}) == "a S E."
     assert render_channel(text, ()) == render_channel(text, {"ask"}) == "a N E."
     assert render_channel("multi<?spawn \nline\n?>end", ()) == "multiend"
-    with pytest.raises(ValueError, match="no channel tool"):
+    with pytest.raises(ValueError, match="no span term"):
         render_channel("<?ask x?>")  # every unit holds ask (user ruling 2026-11-30)
-    with pytest.raises(ValueError, match="no channel tool"):
+    with pytest.raises(ValueError, match="no span term"):
         render_channel("<?!!spawn x?>")
     with pytest.raises(ValueError, match="does not close"):
         render_channel("<?spawn x")
@@ -591,23 +605,23 @@ def test_a_unit_whose_grant_spawns_nothing_reads_no_spawn_guidance_and_a_regrant
     seat file, a regrant) rebuilds the prompt when the grant gives or withdraws ``spawn``."""
     from tests.seats import NoCallModel
 
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from auto_research.units.seats import Seat
     from auto_research.units.spawn import channel_tools
     from auto_research.units.wiring import run_on_seat
 
-    worker = AnalystWorkerAgent(model=NoCallModel())
+    worker = AnalystAgent(model=NoCallModel())
     assert channel_tools(worker.definition) == {"spawn"}
-    assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst_worker")
+    assert "**A formal task: `spawn`.**" in worker.prompt and worker.prompt == load_prompt("analyst", execution=True)
     bare = worker.definition.model_copy(update={"grant": worker.definition.grant.model_copy(update={"spawn": ()})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.yaml"), bare, "0"))
     assert channel_tools(bare) == set()
-    assert worker.prompt == load_prompt("analyst_worker", channel=())
+    assert worker.prompt == load_prompt("analyst", channel=(), execution=True)
     assert "`spawn`" not in worker.prompt and "spawn a child" not in worker.prompt
     assert "**A quick job: `ask`.**" in worker.prompt and "Give a job a separable" in worker.prompt
-    regranted = bare.model_copy(update={"grant": bare.grant.model_copy(update={"spawn": ("analyst_worker",)})})
+    regranted = bare.model_copy(update={"grant": bare.grant.model_copy(update={"spawn": ("analyst",)})})
     run_on_seat(worker, Seat("analyst_worker_0/c1", Path("child.v2.yaml"), regranted, "0"))
-    assert worker.prompt == load_prompt("analyst_worker")
+    assert worker.prompt == load_prompt("analyst", execution=True)
 
 
 def test_what_a_unit_without_spawn_reads_names_no_child_unit_and_no_spawn_option() -> None:
@@ -621,7 +635,7 @@ def test_what_a_unit_without_spawn_reads_names_no_child_unit_and_no_spawn_option
     from auto_research.units.definitions import definition_of
     from auto_research.units.spawn import OUT_OF_TURNS, out_of_turns
 
-    spawner = definition_of("analyst_worker")
+    spawner = definition_of("analyst")
     bare = spawner.model_copy(update={"grant": spawner.grant.model_copy(update={"spawn": ()})})
     assert out_of_turns("u", SimpleNamespace(definition=spawner)) == OUT_OF_TURNS.format(unit="u")
     assert out_of_turns("u", SimpleNamespace(definition=bare)) == (

@@ -1,14 +1,16 @@
-# An analyst worker: runs the toolkit's tools in its jailed REPL. Every value is today's.
-name: analyst_worker
-summary: "Runs the analysis with the toolkit's tools on data, and reports the results it produced."   # what the unit is for, one line
-model: analyst_worker            # models.yaml role
-prompt: analyst_worker.md        # prompts/; conventions.md is loaded before it
-report: worker_report
+# An analyst: does what its brief asks. These are a working analyst's values (runs the toolkit's tools in its
+# jailed REPL); a coordinating analyst's capabilities are seat edits (step 6a row S: the default topology's
+# analyst_lead seat, graph.runtime.launch_topology).
+name: analyst
+summary: "Does the analysis its brief asks for with the toolkit's tools on data, and reports the results it produced."   # what the unit is for, one line
+model: analyst                   # models.yaml role; a spawn may name one of its members
+prompt: analyst.md               # prompts/; conventions.md is loaded before it
+report: analyst_report
 tool_sets: [read_file, web]           # list_dir comes with execution (the shell server)
 execution: true
 toolkits: [research_toolkit]     # orchestration.yaml `toolkits:` names
 grant:                           # its allow-list (CLAUDE.md §9.7); a child's is set by its parent at the spawn
-  spawn: [analyst_lead, analyst_worker, librarian_io, reviewer]   # the definitions it may spawn
+  spawn: [analyst, librarian_io, reviewer]   # the definitions it may spawn
   author_tools: []                      # the toolkits its coding pipeline may author into
 caps:
   react_loop: react_loop_cap     # an orchestration.yaml key; the value stays there

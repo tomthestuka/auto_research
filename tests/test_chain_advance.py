@@ -6,7 +6,7 @@ link 1. The lead then briefed link 2 into link 1's still-open session, link 2 co
 link 1's name, and link 2's own session opened only once link 1's submissions were spent, with a
 message saying the link "did not commit" (C2: it states the session's commits and saved patch).
 
-Driven through the lead's real cycle: ``AnalystLeadAgent.run_cycle`` over a real
+Driven through the lead's real cycle: ``AnalystAgent.run_cycle`` over a real
 ``ReadOnlyToolProvider`` and ``_ChainDriver``, each link a real ``AuthoringSession`` from
 ``build_authoring_session`` on a throwaway git repository, committing with the real
 ``approve_edit``, and minting commit receipts into a real ``ReceiptStore``. Faked: the lead's model
@@ -25,7 +25,7 @@ import pathlib
 import pytest
 
 from auto_research.agents.react import ReadOnlyToolProvider
-from auto_research.agents.roles import AnalystLeadAgent, ModelCallFailed, _ChainDriver
+from auto_research.agents.roles import AnalystAgent, ModelCallFailed, _ChainDriver
 from auto_research.models import ModelResponse, ToolCall, ToolResultMessage
 from auto_research.provenance.store import ReceiptStore
 from auto_research.sandbox.merge_flow import build_authoring_session
@@ -175,16 +175,35 @@ def _wire(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disco
     model = _Lead(script, built)
     model.disconnects, model.gate_specs, model.review_specs = disconnects, gate_specs, review.specs
     # A spy on the real builder: the test reads the turn's reports after the cycle.
-    make = AnalystLeadAgent._make_report_workspace
+    make = AnalystAgent._make_report_workspace
     model.workspaces = []
 
-    def spy(self, source_reports):
-        workspace = make(self, source_reports)
+    def spy(self):
+        workspace = make(self)
         model.workspaces.append(workspace)
         return workspace
 
-    monkeypatch.setattr(AnalystLeadAgent, "_make_report_workspace", spy)
-    lead = AnalystLeadAgent(model=model, prompt="lead", monitor=monitor)
+    monkeypatch.setattr(AnalystAgent, "_make_report_workspace", spy)
+    # The coordinating analyst's turn holds its coding pipeline on this run's repo (step 6a row S: every
+    # holder's turn, ``Pipeline.open_turn``), its target the toolkit at ``repo`` on branch ``ai``.
+    from types import SimpleNamespace
+
+    from auto_research.units.pipeline import Pipeline
+    from tests.seats import coordinator_definition
+
+    monkeypatch.setattr(Pipeline, "target", property(lambda self: SimpleNamespace(
+        name="research_toolkit", root=repo, authoring_branch="ai")))
+    opened = model.chains = []
+    open_turn = Pipeline.open_turn
+
+    def keep(self, source, report, messages):
+        chain = open_turn(self, source, report, messages)
+        opened.append(chain)
+        return chain
+
+    monkeypatch.setattr(Pipeline, "open_turn", keep)
+    lead = AnalystAgent(model=model, prompt="lead", monitor=monitor)
+    lead.definition = coordinator_definition()
     model.lead = lead
     lead.run_control = run_control
     lead.report_dir = tmp_path / "reports"
@@ -222,25 +241,18 @@ def _cycle(tmp_path, monkeypatch, script, verdicts, submit_cap=None, broken_disc
     )
     if setup is not None:
         setup(lead, model)
-    worker = AnalystReport(summary="w0")
-    # The worker's tool_request brief, handed to the lead on the debate's edge (CLAUDE.md §9.8).
-    requests = {"analyst_worker_0": AnalystToolRequest(
-        arguments=[{"name": "x", "kind": "parameter"}], returns=[{"key": "y"}],
-        science_context="c", expected_behavior="b", proposed_tool_name="t",
-        validation_data=[{"store": "db", "bucket": "data", "key": "k/s/a.dat", "version_id": "v1"}],
-    )}
+    lead.pipeline.worktree_base = tmp_path / "wt"
     try:
-        outcome = asyncio.run(lead.run_cycle(
-            AnalysisTask(question="q"), [worker], sources=["analyst_worker_0"], rounds_left=1,
-            tool_requests=requests,
-            toolkit_root=repo, worktree_base=tmp_path / "wt",
-            direct_branch="ai", coder=_coder_member("fake-model"),
-        ))
+        # The holder's turn from its brief (``Unit.run_brief``): its chain is the pipeline's, held for
+        # the turn; what it authored is that chain's outcome, the report the turn's.
+        report = asyncio.run(lead.run_brief("Build the tools the analysts asked for.", sender="reviewer"))
     except (ModelCallFailed, _ScriptDone) as exc:
-        # The script ran out: the cycle went somewhere unexpected, which the assertions name.
+        # The script ran out: the turn went somewhere unexpected, which the assertions name.
         if isinstance(exc, ModelCallFailed) and not isinstance(exc.__cause__, _ScriptDone):
             raise
-        outcome = None
+        return None, model, built, queries, reviews, repo, store
+    outcome = model.chains[-1].outcome
+    outcome.report = report
     return outcome, model, built, queries, reviews, repo, store
 
 

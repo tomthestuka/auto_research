@@ -104,7 +104,7 @@ def test_a_turn_killed_mid_door_call_goes_on_in_its_recorded_session_and_files(t
             factory = scripted(Sessioned)
             _on_sessions(worker, factory)
             model.load(_batch_script(run))
-            filed = await worker.analyze(_task(), key="k")
+            filed = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             first = factory.sessions[0]
             [opened] = _of(_rows(run.ledger), worker.agent_key, SESSION_OPEN)
             assert opened["data"]["session_id"] == first.session_id and opened["data"]["reason"] == "fresh"
@@ -113,7 +113,7 @@ def test_a_turn_killed_mid_door_call_goes_on_in_its_recorded_session_and_files(t
             worker, turn, cut, index = _killed_mid_batch(run, tmp_path, factory)
             _, _, end = report_tools("worker")
             model.load([(end, {"summary": "filed"})])
-            again = await worker.analyze(_task(), key="k")
+            again = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             after = _rows(cut)[index + 1:]
             assert again.model_dump(exclude={"figures"}) == filed.model_dump(exclude={"figures"})
 
@@ -161,12 +161,12 @@ def test_a_session_that_cannot_be_reopened_starts_anew_from_the_ledger_recorded(
             factory = scripted(Sessioned if why == "refused" else ScriptedRuntime)
             _on_sessions(worker, factory)
             model.load(_batch_script(run))
-            filed = await worker.analyze(_task(), key="k")
+            filed = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             again_factory = scripted(Sessioned, resumable=False)
             worker, turn, cut, index = _killed_mid_batch(run, tmp_path, again_factory)
             _, _, end = report_tools("worker")
             model.load([(end, {"summary": "filed"})])
-            again = await worker.analyze(_task(), key="k")
+            again = await worker.run_brief(_task(), sender="analyst_lead", key="k")
             after = _rows(cut)[index + 1:]
             assert again.model_dump(exclude={"figures"}) == filed.model_dump(exclude={"figures"})
 
@@ -428,7 +428,7 @@ def test_out_of_order_results_rebuild_in_call_order_and_a_wrong_batch_still_rais
             worker = run.seats["worker"]
             worker.driver = Capturing(worker, scripted())
             run._model("worker").load(_batch_script(run))
-            await worker.analyze(_task())
+            await worker.run_brief(_task(), sender="analyst_lead")
             return worker.driver.shadows[-1], _history_rows(run.ledger, worker.agent_key)
 
     shadow, rows = asyncio.run(scenario())
@@ -527,7 +527,7 @@ def test_a_stopped_session_records_what_it_booked_and_its_resume_books_past_it(t
             factory = scripted(Booking)
             _on_sessions(worker, factory)
             model.load(_batch_script(run))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             await worker.driver.close()
             rows = _rows(run.ledger)
             closed = next(r for r in rows if r["event"] == SESSION_CLOSED)
@@ -540,7 +540,7 @@ def test_a_stopped_session_records_what_it_booked_and_its_resume_books_past_it(t
             _on_sessions(worker, factory)
             _, _, end = report_tools("worker")
             model.load([(end, {"summary": "filed"})])
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             return factory.sessions[-1].resumed, closed
 
     resumed, closed = asyncio.run(scenario())
@@ -690,12 +690,12 @@ def test_a_compaction_due_on_the_rebuilt_context_runs_before_the_first_request_a
             factory = scripted(Sessioned)
             _on_sessions(worker, factory)
             model.load(_batch_script(run))
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             worker, turn, cut, index = _killed_mid_batch(run, tmp_path, factory)
-            _window(worker, tokens=20_000, max_tokens=1_000)  # forced line 20k - 1k - 13k = 6k; C5 ~19.3k fits (rows RC2, RC5, 6a N: the ask and rebrief tools, longer prompts)
+            _window(worker, tokens=24_000, max_tokens=1_000)  # forced line 24k - 1k - 13k = 10k; C5 ~20.5k fits (6a S: one analyst prompt with its coordination section)
             _, _, end = report_tools("worker")
             model.load([ModelResponse(stop="end_turn", parsed=_sections()), (end, {"summary": "filed"})])
-            await worker.analyze(_task(), key="k")
+            await worker.run_brief(_task(), sender="analyst_lead", key="k")
             return factory.sessions[-1], _rows(cut)[index + 1:], model.sent
 
     session, after, sent = asyncio.run(scenario())

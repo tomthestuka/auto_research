@@ -223,6 +223,7 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_toolkits_clean,
         check_toolkits_git_identity,
     )
+    from auto_research.graph.runtime import check_topology_file
     from auto_research.units.definitions import check_unit_definitions
     from auto_research.units.run import check_restart_intensity
     from auto_research.units.wiring import check_shell_servers
@@ -266,6 +267,8 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
     preflight.register("toolkit_manifests", check_toolkit_manifests)
     # The unit definitions name toolkits, so they are loaded after the toolkit contract.
     preflight.register("unit_definitions", check_unit_definitions)
+    # The configured default team (config/topology.yaml), when present, launches: its seats pass the seat checks.
+    preflight.register("topology", check_topology_file)
     # No unit's reach holds this repository (its code and governance files reach no jail).
     preflight.register("reach_excludes_repo", check_reach_excludes_repo)
     # No executing unit reads a toolkit it does not name.

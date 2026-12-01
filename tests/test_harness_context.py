@@ -5,7 +5,7 @@ Driven two ways, with only the provider network faked (a scripted provider benea
 
 - directly, as a bare-harness unit would use it: ``run_loop`` with the context hooks over a
   ``ContextHost`` made of plain callables (no role, no receipts), and the context functions alone;
-- through a real role turn (``AnalystWorkerAgent`` on a production read-only provider), where the
+- through a real role turn (``AnalystAgent`` on a production read-only provider), where the
   host is the role's (``agents.compaction.context_host``): the fork is the role's own model, the
   human's words are restated by code, and the ledger replays the compaction.
 """
@@ -21,7 +21,7 @@ import pytest
 
 from auto_research.agents import compaction, history
 from auto_research.agents.react import ToolOutcome
-from auto_research.agents.roles import AnalystWorkerAgent
+from auto_research.agents.roles import AnalystAgent
 from auto_research.env import CompactionConfig
 from auto_research.harness import context
 from auto_research.harness.loop import run_loop
@@ -452,7 +452,7 @@ def test_a_role_turn_bounds_its_context_through_the_harness_with_its_own_host(tm
     provider = _SeatNetwork(script)
     provider.forks = []
     monitor = RunMonitor(run_id="r1", jsonl_path=tmp_path / "monitor.jsonl", chatter=3)
-    worker = AnalystWorkerAgent(model=ModelHandle(role="analyst_worker", provider=provider,
+    worker = AnalystAgent(model=ModelHandle(role="analyst", provider=provider,
                                                   config=_member()),
                                 prompt="w", monitor=monitor)
     worker.agent_key = KEY
@@ -475,7 +475,7 @@ def test_a_role_turn_bounds_its_context_through_the_harness_with_its_own_host(tm
     assert f'human → you: "{ruling}"' in text and "Fitted the model." in text
     rewrite = next(json.loads(line)["data"]["history"] for line in
                    monitor.jsonl_path.read_text().splitlines()
-                   if json.loads(line)["event"] == f"{AnalystWorkerAgent.role}.analyze.compaction")
+                   if json.loads(line)["event"] == f"{AnalystAgent.role}.analyze.compaction")
     assert rewrite["version"] == 2 and rewrite["message"] == text
     # The ledger rebuild replays the compaction: every call's input is what was sent.
     (turn,) = history.turns_for(monitor.jsonl_path, KEY).values()

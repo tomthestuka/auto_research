@@ -19,8 +19,6 @@ env_externals:                                   # software outside conda the an
   caldb: {root: /home/tomth/astro-software/CALDB, stamps: [data/ixpe/gpd/caldb.indx, data/ixpe/xrt/caldb.indx, data/nicer/xti/caldb.indx, data/nustar/fpm/caldb.indx]}
 
 # ── Feedback-loop caps (hard backstops against pathology, not workflow budgets) ──
-max_iterations: 3            # reviewer→work send-backs per feedback edge (literature / analysis)
-debate_max_rounds: 3         # analyst debate rounds before the lead adjudicates
 tool_retry_cap: 3            # legacy, unused (the ReAct loop self-corrects)
 
 # ── Spawn caps (run-wide, CLAUDE.md §9.7; a unit's grant may lower them, never raise them) ──
@@ -105,13 +103,10 @@ stores:
 # ── Report validation (row RC0): each report class's jobs, in pipeline order (parse, resolve, evidence, route, render) ──
 # Frozen for the run; a unit definition names none. A refusal lists its problems under "<report> · <job>:".
 report_jobs:
-  worker_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, citations_lineage, worker_rules]
-  lead_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, citations_lineage, lead_rules]
+  analyst_report: [report_written, figures_in_catalog, figure_files, citations_resolve, citations_evidence, citations_lineage, analyst_rules]
   reviewer_report: [report_written, citations_resolve, citations_evidence, citations_lineage, reviewer_rules, reviewer_render]
   literature_report: [report_written, librarian_support, citations_resolve, citations_evidence, citations_lineage, librarian_rules]
-  tool_request: [report_written, brief_handles, brief_records]          # a worker's tool request
-  what_to_probe: [report_written, brief_handles]                        # the lead's probe to its workers
-  follow_up: [report_written, brief_handles]                            # the reviewer's task to a team
+  tool_request: [report_written, brief_handles, brief_records]          # an analyst's tool request, filed to its parent
   tool_brief: [report_written, brief_handles, brief_records, depends_on_links, depends_on_tools, bound_name]  # a chain link (spec<n>)
   verdict: [verdict_written, verdict_rules]             # the co-lead's verdict on a tool
   brief: [report_written, brief_handles]                                # a task brief (spawn, rebrief), judged at the call

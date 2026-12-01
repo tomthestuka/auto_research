@@ -35,9 +35,9 @@ def test_an_instance_id_is_its_name_and_a_spawned_one_names_its_spawning_call():
     assert instance_id("reviewer") == "reviewer"
     assert instance_id("band_worker", parent="analyst_lead", call="c3_0") == "band_worker"
     with pytest.raises(ValueError):
-        instance_id("reviewer", call="c3_0")  # a starting unit has no spawning call
-    with pytest.raises(ValueError):
-        instance_id("child", parent="analyst_lead")  # a spawned one names its call
+        instance_id("reviewer", call="c3_0")  # a unit with no parent has no spawning call
+    # A starting seat under a parent (the human's spawn, step 6a row S) is its name, with no call.
+    assert instance_id("librarian_io", parent="reviewer") == "librarian_io"
 
 
 def test_every_event_of_an_open_instance_names_it_and_no_other_event_carries_one(tmp_path):
@@ -46,9 +46,9 @@ def test_every_event_of_an_open_instance_names_it_and_no_other_event_carries_one
 
     async def go():
         await monitor.record("run", "run.start", level=1, summary="started")
-        await monitor.open_instance("analyst_worker_0", definition="analyst_worker")
-        await monitor.open_instance("analyst_worker_0", definition="analyst_worker")  # already open: nothing
-        await monitor.record("analyst", "analyst_worker.analyze.turn_start", level=8, summary="s",
+        await monitor.open_instance("analyst_worker_0", definition="analyst")
+        await monitor.open_instance("analyst_worker_0", definition="analyst")  # already open: nothing
+        await monitor.record("analyst", "analyst.brief.turn_start", level=8, summary="s",
                              actor="analyst_worker_0")
         await monitor.record("run", "hitl.command", level=2, summary="s", actor="human")
         first = await monitor.close_instances(reason="the run ended")
@@ -58,12 +58,12 @@ def test_every_event_of_an_open_instance_names_it_and_no_other_event_carries_one
     first, again = asyncio.run(go())
 
     lines = _lines(ledger)
-    assert [e["event"] for e in lines] == ["run.start", "unit.spawn", "analyst_worker.analyze.turn_start",
+    assert [e["event"] for e in lines] == ["run.start", "unit.spawn", "analyst.brief.turn_start",
                                            "hitl.command", "unit.end"]
-    identity = {"instance": "analyst_worker_0", "definition": "analyst_worker", "parent": None, "call": None}
+    identity = {"instance": "analyst_worker_0", "definition": "analyst", "parent": None, "call": None}
     spawn, turn, unit_end = lines[1], lines[2], lines[4]
     assert spawn["unit"] == turn["unit"] == unit_end["unit"] == identity
-    assert spawn["data"] == {"instance": "analyst_worker_0", "definition": "analyst_worker",
+    assert spawn["data"] == {"instance": "analyst_worker_0", "definition": "analyst",
                              "parent": None, "call": None}
     assert unit_end["data"] == {"instance": "analyst_worker_0", "reason": "the run ended"}
     # An event of no unit is written as it was before instance identity: no `unit` key.
@@ -76,7 +76,7 @@ def test_every_event_of_an_open_instance_names_it_and_no_other_event_carries_one
 
 def test_a_spawned_instance_names_its_parent_and_the_call(tmp_path):
     monitor = RunMonitor(chatter=10, jsonl_path=tmp_path / "monitor.jsonl", run_id="r")
-    identity = asyncio.run(monitor.open_instance("band_worker", definition="analyst_worker",
+    identity = asyncio.run(monitor.open_instance("band_worker", definition="analyst",
                                                  parent="analyst_lead", call="c7_1"))
     assert (identity.instance, identity.parent, identity.call) == ("band_worker", "analyst_lead", "c7_1")
 
@@ -97,10 +97,13 @@ def test_a_run_opens_each_starting_unit_names_it_on_every_event_and_ends_it(tmp_
     ledger = asyncio.run(go())
 
     lines = _lines(ledger)
-    definitions = {"reviewer": "reviewer", "librarian_io": "librarian_io", "analyst_lead": "analyst_lead",
-                   "analyst_worker_0": "analyst_worker", "analyst_worker_1": "analyst_worker"}
+    # The starting seats are the human's spawns (step 6a row S): each names its parent, none a call.
+    definitions = {"reviewer": "reviewer", "librarian_io": "librarian_io", "analyst_lead": "analyst",
+                   "analyst_worker_0": "analyst", "analyst_worker_1": "analyst"}
+    parents = {"reviewer": None, "librarian_io": "reviewer", "analyst_lead": "reviewer",
+               "analyst_worker_0": "analyst_lead", "analyst_worker_1": "analyst_lead"}
     spawned = {e["actor"]: e["unit"] for e in lines if e["event"] == "unit.spawn"}
-    assert spawned == {key: {"instance": key, "definition": definition, "parent": None, "call": None}
+    assert spawned == {key: {"instance": key, "definition": definition, "parent": parents[key], "call": None}
                        for key, definition in definitions.items()}
     # Every event a unit recorded after its spawn names its instance; the turns ran, so there are some.
     first = {key: next(i for i, e in enumerate(lines) if e["event"] == "unit.spawn" and e["actor"] == key)
@@ -127,7 +130,7 @@ def test_a_run_resumed_over_its_ledger_after_a_hard_kill_opens_no_instance_twice
     _hermetic_run(tmp_path, monkeypatch)
     ledger = tmp_path / "monitor.jsonl"
     killed = RunMonitor(chatter=10, jsonl_path=ledger, run_id="r")
-    asyncio.run(killed.open_instance("analyst_worker_0", definition="analyst_worker"))
+    asyncio.run(killed.open_instance("analyst_worker_0", definition="analyst"))
     del killed  # the process died here: no `unit.end`
 
     with pytest.raises(RuntimeError, match="the reviewer was reached"):
@@ -168,44 +171,48 @@ def _seats_run_research_wires(tmp_path, monkeypatch, config) -> object:
     class Seat:
         last_receipts: dict = {}
 
+    from tests.seats import stand_in, worker_topology
+
+    stand_in(monkeypatch, reviewer=Seat(), librarian_io=Seat(), analyst_lead=no_call_lead())
     with pytest.raises(_Seated):
         asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=Seat(), io_agent=Seat(), lead=no_call_lead(),
-            max_iterations=1, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+            ResearchRequest(question="q"), topology=worker_topology(1), monitor_jsonl=tmp_path / "monitor.jsonl",
+            report_formats=[],
         ), timeout=60))
     return wired["seats"]
 
 
 @pytest.mark.slow
 def test_a_seats_model_prompt_and_report_are_its_definitions(tmp_path, monkeypatch):
-    """The workers `run_research` builds, when its definition names the lead's model role, prompt and
-    report, run on those: the lead's members, the lead's prompt, and a report workspace with the
-    lead's class and surface."""
+    """The working seats `run_research` builds, when their definition names another model role and
+    prompt, run on those: that role's first member and that prompt, with the definition's report
+    workspace (its class and surface)."""
     from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.react import LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES
+    from auto_research.agents.react import ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES
     from auto_research.agents.roles import _model_label
     from auto_research.config_paths import repo_config_dir
     from auto_research.models import resolve
     from auto_research.schemas import AnalystReport
 
     config = shutil.copytree(repo_config_dir(), tmp_path / "config")
-    path = config / "units" / "analyst_worker.yaml"
+    path = config / "units" / "analyst.yaml"
     definition = yaml.safe_load(path.read_text(encoding="utf-8"))
-    definition.update(model="analyst_lead", prompt="analyst_lead.md", report="lead_report")
+    definition.update(model="librarian_io", prompt="librarian_io.md", report="analyst_report")
     path.write_text(yaml.safe_dump(definition), encoding="utf-8")
 
     seats = _seats_run_research_wires(tmp_path, monkeypatch, config)
 
-    lead_members = [_model_label(h) for h in resolve("analyst_lead").handles]
-    assert seats.workers and [_model_label(w.model) for w in seats.workers] == lead_members[:len(seats.workers)]
-    for worker in seats.workers:
-        assert worker.prompt == load_prompt("analyst_lead") != load_prompt("analyst_worker")
+    members = [_model_label(h) for h in resolve("librarian_io").handles]
+    workers = [unit for name, unit in seats.units.items() if name.startswith("analyst_worker")]
+    assert workers and [_model_label(w.model) for w in workers] == members[:1] * len(workers)
+    for worker in workers:
+        assert worker.prompt == load_prompt("librarian_io") != load_prompt("analyst", execution=True)
         workspace = worker._make_report_workspace()
         assert workspace.report_model is AnalystReport
-        assert (workspace.prose_fields, workspace.status_values) == (LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES)
+        assert (workspace.prose_fields, workspace.status_values) == (ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES)
 
 
-@pytest.mark.parametrize("role,report", [("reviewer", "worker_report"), ("librarian_io", "lead_report")])
+@pytest.mark.parametrize("role,report", [("reviewer", "analyst_report"), ("librarian_io", "analyst_report")])
 def test_a_definition_naming_a_report_its_role_does_not_file_fails_at_launch(tmp_path, monkeypatch, role, report):
     """The preflight's `unit_definitions` refuses it, and so does the seat when it takes the definition."""
     from auto_research.agents.roles import LibrarianIOAgent, ReviewerAgent

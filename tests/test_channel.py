@@ -449,7 +449,7 @@ def test_view_receipt_hands_every_seat_the_figure_with_its_handle(tmp_path):
     def view(provider: str, model: str) -> ToolOutcome:
         control = RunControl()
         router = SeatRouter(control, store=store)
-        handle = ModelHandle(role="analyst_worker",
+        handle = ModelHandle(role="analyst",
                              config=RoleModelConfig(name="m", provider=provider, model=model),
                              provider=_ScriptedModel())
         seat = _seat("analyst_worker_1", handle, control, router)

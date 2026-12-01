@@ -99,7 +99,7 @@ def _measure(seat: Any, fanout: int) -> dict[str, Any]:
     from auto_research.models import load_registry
 
     async def _run() -> dict[str, Any]:
-        handle = load_registry().resolve("analyst_worker").handles[0]
+        handle = load_registry().resolve("analyst").handles[0]
         alone = await _timed_call(handle)
         together = await asyncio.gather(*[_timed_call(handle) for _ in range(fanout)])
         return {"alone": alone, "together": list(together)}

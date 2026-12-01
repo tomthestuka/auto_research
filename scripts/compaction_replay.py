@@ -134,8 +134,8 @@ def replay_role(run: str, actor: str, model_name: str, rows: list[dict], events:
     receipt store, its exchange with the human read from the ledger); its ledger lines go to
     ``events``."""
     from auto_research.agents.roles import (
-        AnalystLeadAgent,
-        AnalystWorkerAgent,
+        AnalystAgent,
+        AnalystAgent,
         LibrarianIOAgent,
         ReviewerAgent,
     )
@@ -145,8 +145,8 @@ def replay_role(run: str, actor: str, model_name: str, rows: list[dict], events:
     role_key = SEAT_ROLE[actor]
     group = resolve(role_key)
     handle = next((h for h in group.handles if h.config.model == model_name), group.handles[0])
-    cls = {"reviewer": ReviewerAgent, "analyst_lead": AnalystLeadAgent,
-           "analyst_worker": AnalystWorkerAgent, "librarian_io": LibrarianIOAgent}[role_key]
+    cls = {"reviewer": ReviewerAgent, "analyst_lead": AnalystAgent,
+           "analyst_worker": AnalystAgent, "librarian_io": LibrarianIOAgent}[role_key]
     role = cls(model=handle, prompt="(replay)", monitor=None)
     role.agent_key = actor
     store_dir = LEDGERS / run / "receipts"

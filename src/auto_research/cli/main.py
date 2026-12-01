@@ -75,10 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--max-iterations",
-        type=int,
+        "--topology",
         default=None,
-        help="Hard cap for each reviewer feedback edge. Defaults to config.",
+        help=("The run's team: a topology file (YAML or JSON, schemas.topology.Topology). Defaults to "
+              "the configuration's topology.yaml (the reviewer, the librarian and the coordinating analyst)."),
     )
     parser.add_argument(
         "--run-id",
@@ -92,8 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--resume",
         action="store_true",
         help=(
-            "Resume a prior run of this --run-id from its ledger (the node it stopped in re-runs; "
-            "each finished turn returns from its record) on the request, --max-iterations and "
+            "Resume a prior run of this --run-id from its ledger (the turn it stopped in goes on; "
+            "each finished turn returns from its record) on the request, topology and "
             "--report-format its ledger recorded; a value given that differs is refused. Requires a "
             "pinned --run-id."
         ),
@@ -170,7 +170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 monitor=monitor,
                 report_formats=args.report_formats,
                 human_channel=args.human,
-                max_iterations=args.max_iterations,
+                topology=args.topology,
                 run_id=args.run_id,
                 resume=args.resume,
                 overseer=args.overseer,
@@ -228,10 +228,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The derived end-of-run digest first (cost, wall clock, tools authored, reports), then
         # the verdict fields this CLI has always printed.
         print(run.summary())
-        print(f"Accepted: {run.verdict.accepted}")
-        print(f"Assigned to: {run.verdict.assign_to}")
+        print(f"Accepted: {getattr(run.verdict, 'accepted', None)}")
         print("")
-        print(run.verdict.rationale)
+        print(getattr(run.verdict, "rationale", None) or getattr(run.verdict, "summary", ""))
         print("")
         print(f"Monitor JSONL: {jsonl_path}")
         print(f"Monitor Markdown: {md_path}")

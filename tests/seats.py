@@ -32,7 +32,7 @@ Two ways in, and they compose:
     A context manager, for a test that knows which member it wants::
 
         with seated(analyst_lead=seat("openai", "gpt-5.6-terra")):
-            lead = AnalystLeadAgent(model=load_registry().resolve("analyst_lead").handles[0], ...)
+            lead = AnalystAgent(model=load_registry().resolve("analyst_lead").handles[0], ...)
 
 ``AUTO_RESEARCH_SEATS`` / ``--seats``
     A whole-session override applied by ``tests/conftest.py``, so **any** existing live test runs
@@ -326,18 +326,69 @@ class NoCallModel:
         raise AssertionError("no model call is expected of this seat")
 
 
-def no_call_lead() -> Any:
-    """A real analyst lead (``AnalystLeadAgent``, its definition loaded from the configuration as the
-    run path loads it) on a :class:`NoCallModel`: what a test passes to ``run_research(lead=...)`` when
-    the lead is wired and never reached."""
-    from auto_research.agents.roles import AnalystLeadAgent
+def coordinator_definition() -> Any:
+    """The default topology's coordinating analyst as its seat runs it (step 6a row S): the ``analyst``
+    template loaded from the configuration, with the coordinator's seat edits
+    (``schemas.topology.COORDINATOR_EDITS``: read tools and the catalog, no execution, the coding
+    pipeline grant), validated as a seat edit is."""
+    from auto_research.schemas.topology import COORDINATOR_EDITS
+    from auto_research.schemas.unit import UnitDefinition
+    from auto_research.units.definitions import definition_of
 
-    return AnalystLeadAgent(model=NoCallModel())
+    template = definition_of("analyst").model_dump(mode="json")
+    return UnitDefinition.model_validate({**template, **COORDINATOR_EDITS, "model": template["model"]})
+
+
+def worker_topology(workers: int = 1, *, name: str = "with_workers", keep_models: bool = False) -> Any:
+    """The default topology (``schemas.topology.default_topology``) with ``workers`` working analyst seats
+    (``analyst_worker_<i>``, the ``analyst`` template) under the coordinator: what a test launches when
+    the run needs an executing seat from its start. ``keep_models``: each seat names its definition's
+    own model role (the coordinator's the template's), so a unit a test stood in keeps the model it was
+    built on (``units.wiring.run_on_seat`` swaps it only for a seat naming another)."""
+    from auto_research.schemas.topology import SeatSpec, Topology, default_topology
+    from auto_research.units.definitions import definition_of
+
+    base = default_topology()
+    seats = (*base.seats, *(SeatSpec(name=f"analyst_worker_{i}", definition="analyst", parent="analyst_lead")
+                            for i in range(workers)))
+    if keep_models:
+        seats = tuple(s.model_copy(update={"edits": {**s.edits, "model": definition_of(s.definition).model}})
+                      for s in seats)
+    return Topology(name=name, seats=seats)
+
+
+def stand_in(monkeypatch: Any, **units: Any) -> None:
+    """Stand seats of the run in with the given units, by instance name (a duck-typed fake, or a unit a
+    test built): ``graph.runtime._seat_unit``, the one place a seat's unit is made, hands them back; every
+    other seat is built as the run builds it. A fake that is no unit runs no seat file and is no child of
+    the spawn registry."""
+    from auto_research.graph import runtime
+
+    real = runtime._seat_unit
+
+    def build(name: str, cls: Any, **kwargs: Any) -> Any:
+        return units[name] if name in units else real(name, cls, **kwargs)
+
+    monkeypatch.setattr(runtime, "_seat_unit", build)
+
+
+def no_call_lead() -> Any:
+    """A real coordinating analyst (``AnalystAgent`` on :func:`coordinator_definition`) on a
+    :class:`NoCallModel`: a holder of the coding pipeline whose model is never reached."""
+    from auto_research.agents.roles import AnalystAgent
+
+    unit = AnalystAgent(model=NoCallModel())
+    unit.definition = coordinator_definition()
+    unit.prompt = unit._default_prompt()  # as a seat's wiring rebuilds it (``units.wiring.run_on_seat``)
+    return unit
 
 
 __all__ = [
     "NoCallModel",
     "no_call_lead",
+    "coordinator_definition",
+    "stand_in",
+    "worker_topology",
     "SEATS_ENV",
     "SeatOverride",
     "configured_seat",

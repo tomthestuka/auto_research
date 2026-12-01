@@ -25,14 +25,13 @@ A src-layout package. Submodules (CLAUDE.md §8 is the tour; §9 the Phase 3 bui
 | `retrieval` | 6 | `RetrievalBackend` (text search now, vector search stubbed). |
 | `harness` | P3 1 | The guard-free agent loop every unit runs on: tool registry and dispatch, budgets and the grace window, fault containment, context management and compaction (`harness/DOCS.md`). |
 | `guard` | P3 1 | The MTA rules as hooks and tool sets beside the harness: the one exit and the report tools, the quick channel, the tool-boundary guard (input validator, receipts) (`guard/DOCS.md`). |
-| `units` | P3 1 | The unit and its definitions (`config/units/<name>.yaml`): the loader, the name registries, `Unit` the four graph roles subclass (`units/DOCS.md`). |
-| `agents` | 7-8 | The four graph roles as thin `Unit` subclasses, the bare loop host of the co-lead and the status monitor, the in-process tool providers, the report editor, the session history and the roles' side of compaction. |
+| `units` | P3 1 | The unit and its definitions (`config/units/<name>.yaml`): the loader, the name registries, `Unit` the three unit roles subclass, the spawn registry (`units/DOCS.md`). |
+| `agents` | 7-8 | The three unit roles (reviewer, librarian, analyst) as thin `Unit` subclasses, the bare loop host of the co-lead and the status monitor, the in-process tool providers, the report editor, the session history and the roles' side of compaction. |
 | `provenance` | P2 | Receipts, the run's receipt store, the evidence predicate, citation grounding, the input validator's argument kinds. |
 | `report` | P2 | The report renderers (LaTeX, HTML) and the publish step. |
 | `toolkit_contract.py` | P3 0a | The one seam through which the orchestration reads a toolkit (`toolkits:`). |
 | `run_control.py` | P2 | Run-wide control: per-seat inboxes, `/stop`, resumed seats, coding sessions, store keys. |
-| `consensus` | 9 | `ConsensusStrategy` — debate-to-converge with lead convergence checks and adjudication. |
-| `graph` | 10 | The research loop (the reviewer as sole I/O), each seat's wiring, instance identity, teardown and detached runs. |
+| `graph` | 10 | The run path: the topology of starting seats, each seat's wiring, the router (the root's turns and the human edge), instance identity, teardown, resume and detached runs. |
 | `sandbox` | 11 + Phase 2 | Persistent jailed REPLs and the shell server, the toolkit registry, environments, the jail, and the coding pipeline (author harness, CI pipeline, co-lead review, commit). |
 | `monitor` | 12 | Async-safe run monitor with 1-10 chatter, JSONL logs, and team-block Markdown reports. |
 | `cli` | 12 | `python -m auto_research "..."` entry point. |
@@ -131,7 +130,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   named by a job),
   `units.definitions.check_unit_definitions` (`unit_definitions`: every `units/<name>.yaml` loads and
   each graph role has a definition, so a bad one fails at launch rather than at a seat's first turn),
-  `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
+  `graph.runtime.check_topology_file` (`topology`: the configuration's `topology.yaml`, when present,
+  passes the launch's seat checks), `toolkit_contract.check_toolkit_grants` (`toolkit_grants`, after it: every declared toolkit is a
   git checkout whose HEAD commit reads, with a package holding a non-empty `TOOL_MANIFEST`, and every
   executing definition names exactly one toolkit; the failure names the units naming the toolkit, the
   toolkit and what is wrong; branch and clean tree are `toolkit_branch_clean`'s),
@@ -475,3 +475,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-12-01 — Row 6a A: launch preflight item `restart_intensity` (`units.run.check_restart_intensity`), after
   `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).
 - 2026-12-01 — Row 6a L: `langgraph` no longer a dependency (the research loop is our own, `graph/DOCS.md`).
+- 2026-12-01 — Step 6a row S: `consensus` removed (no routing by turns: the router runs the root's turns, every other edge is inside a unit's turn); one analyst role; `run_research(topology=)`; `InboxEntry.figures` and `add_steer(figures=)` (a child's report's figures travel with its delivery).
+- 2026-12-01 — Step 6a row S: preflight item `topology` (`graph.runtime.check_topology_file`, after `unit_definitions`); `config_paths.topology_yaml()`; `toolkit_grants`, `toolkit_stores`, `author_reviewer_decorrelation`, `pdf_pager`, `unit_definitions` and the unit runtimes check read the launch's seats beside the templates (`units.definitions.launch_definitions`).

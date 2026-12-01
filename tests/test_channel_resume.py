@@ -93,14 +93,18 @@ def test_every_text_is_put_on_the_ledger_and_shown_after_its_part_and_the_pendin
     assert shown[0]["data"]["turn"] == part["data"]["history"]["turn"]
 
     state = inbox_state(rows)
-    assert [(e.sender, e.kind, e.text) for e in state.pending.get(lead, [])] == [(worker, "message", note)]
+    # The lead holds the worker's filed report too (its parent, step 6a row S: the spawn registry's
+    # delivery), then the text.
+    pending = state.pending.get(lead, [])
+    assert [(e.sender, e.kind) for e in pending] == [(worker, "report"), (worker, "message")]
+    assert pending[-1].text == note
     assert not state.pending.get(worker)
 
     ledger = Path(run.ledger)
     lines = ledger.read_text(encoding="utf-8").count("\n")
     control, _ = _process(ledger)
-    assert control.restore_inbox(state) == 1
-    assert [e.text for e in control.peek_inbox(lead)] == [note]
+    assert control.restore_inbox(state) == 2
+    assert [e.text for e in control.peek_inbox(lead)][-1] == note
     assert ledger.read_text(encoding="utf-8").count("\n") == lines  # restored, not put again
 
 

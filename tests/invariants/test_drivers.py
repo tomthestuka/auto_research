@@ -13,7 +13,7 @@ import pytest
 
 from tests.invariants import drivers as d
 from tests.invariants.drivers import (
-    CI_FAILED, CLAIM, NEW_TOOL, REVIEW_REJECTED, ROLES, STOP, TRUSTED_BRANCH, Reply, ScriptError, ScriptedHuman,
+    CI_FAILED, CLAIM, NEW_TOOL, QUESTION, REVIEW_REJECTED, ROLES, STOP, TRUSTED_BRANCH, Reply, ScriptError, ScriptedHuman,
     brief_content, brief_step, coder_edit, handles_in, handles_shown, open_run, report_content, report_tools, run_chain, run_turn,
     submit_step,
 )
@@ -97,12 +97,12 @@ def test_an_undeclared_name_on_a_session_runs_nothing_and_mints_nothing(role, le
 
 #: What each role's entry point does today when its model answers only in prose and then stops
 #: (recorded here; the one-exit clause tests judge it): the reviewer and the librarian raise, the
-#: worker returns a failed report composed by the runtime, the lead returns no report.
+#: its parent is handed the runtime's record of the failure.
 _PROSE_OUTCOME = {
     "reviewer": "raises",
-    "librarian": "raises",
-    "worker": "returns failed",
-    "lead": "returns none",
+    "librarian": "raises, record handed",
+    "worker": "raises, record handed",
+    "lead": "raises, record handed",
 }
 
 
@@ -119,17 +119,13 @@ def test_a_prose_only_script_files_nothing(role, tmp_path):
     assert result.silent_turns() == silent and len(result.nudges()) == 1  # the event helpers read the same
     assert not [r for r in result.tool_results if r.name == report_tools(role)[2]]
     outcome = _PROSE_OUTCOME[role]
-    if outcome == "raises":
-        assert result.error is not None and result.returned is None
-    elif outcome == "returns failed":
-        assert result.error is None and result.returned.status == "failed"
-    else:
-        assert result.error is None and result.returned is not None and result.returned.report is None
-    # The same facts, role-neutrally (`Outcome`): every role's unfiled turn reads as a failure.
+    assert result.error is not None and result.returned is None
+    # The same facts, role-neutrally (`Outcome`): every role's unfiled turn reads as a failure; a child's
+    # parent is handed the runtime's record of it (status failed, no finding, no text the model wrote).
     seen = result.outcome
     assert not seen.filed and seen.failed and seen.raised is result.error
-    assert seen.failure_record == (outcome == "returns failed")
-    assert (seen.handed is None) == (outcome != "returns failed")
+    assert seen.failure_record == (outcome == "raises, record handed")
+    assert (seen.handed is None) == (outcome == "raises")
     assert [e["event"].rsplit(".", 1)[-1] for e in seen.recorded] == ["no_report"]  # every unit (§2b)
 
 
@@ -174,13 +170,12 @@ def test_handed_analysis_reaches_the_lead_then_the_reviewer_and_stays_citable(tm
 
     for turn in (worker, lead, reviewer):
         assert turn.error is None and turn.filed, (turn.role, [(r.name, r.text) for r in turn.tool_results])
-    # Each seat's task carried the work handed to it (the run's payload, never the prompt's examples).
+    # Each child's report reached its parent's inbox, shown at the parent's next turn (the run's payload,
+    # never the prompt's examples), each stamped with the brief it answers.
     assert handle in handles_in(lead.sent[0].user_text(), worker.source, "r")
-    assert '"worker_sources": ["analyst_worker_0"]' in lead.sent[0].user_text()
+    assert f"{worker.unit} (analyst) filed its report on your brief (brief/1" in lead.sent[0].user_text()
     assert handle in handles_in(reviewer.sent[0].user_text(), worker.source, "r")
-    assert '"arrived": "analysts"' in reviewer.sent[0].user_text()
-    # The reviewer was given one analysis pass fewer, as the graph counts them.
-    assert "2 analysis pass(es) remain" in reviewer.sent[0].user_text()
+    assert f"{lead.unit} (analyst) filed its report on your brief (brief/1" in reviewer.sent[0].user_text()
 
 
 def test_a_literature_report_reaches_the_reviewer_with_the_documents_it_cites(tmp_path):
@@ -196,21 +191,25 @@ def test_a_literature_report_reaches_the_reviewer_with_the_documents_it_cites(tm
     librarian, reviewer, handle = asyncio.run(go())
 
     assert librarian.filed and reviewer.error is None and reviewer.filed, reviewer.error
-    assert '"arrived": "librarian"' in reviewer.sent[0].user_text()
+    assert f"{librarian.unit} (librarian_io) filed its report" in reviewer.sent[0].user_text()
     assert handle in handles_in(reviewer.sent[0].user_text(), librarian.source, "p")
 
 
-def test_the_reviewers_brief_is_the_workers_task(tmp_path):
+def test_a_childs_brief_is_its_task(tmp_path):
     async def go():
         async with open_run(tmp_path) as run:
-            reviewer = await run.turn("reviewer", run.file_script("reviewer"))
-            worker = await run.turn("worker", run.file_script("worker"), handed=[reviewer])
-            return reviewer, worker
+            worker = await run.turn("worker", run.file_script("worker"), brief="Tabulate the ratios of row 2.")
+            lead = await run.turn("lead", run.file_script("lead"))
+            return worker, lead
 
-    reviewer, worker = asyncio.run(go())
+    worker, lead = asyncio.run(go())
 
-    assert reviewer.filed and worker.filed
-    assert f"Reviewer dispatch: {reviewer.briefs['follow_up'].value.follow_up}" in worker.sent[0].user_text()
+    assert worker.filed and lead.filed
+    # The parent's brief, and for a starting seat the human's brief opening its first (main's ruling Q1).
+    assert "Tabulate the ratios of row 2." in worker.sent[0].user_text()
+    from auto_research.schemas.topology import COORDINATOR_BRIEF
+
+    assert COORDINATOR_BRIEF in lead.sent[0].user_text() and QUESTION in lead.sent[0].user_text()
 
 
 @pytest.mark.parametrize("script", [
@@ -473,18 +472,18 @@ def test_a_peer_seat_files_a_real_toolkit_result_of_its_own(tmp_path):
     assert len(peer.sent) == 3 and len(own.sent) == 2
 
 
-def test_the_reviewer_reads_the_humans_reply_as_the_graph_hands_it(tmp_path):
+def test_the_reviewer_reads_the_humans_reply_as_the_router_hands_it(tmp_path):
     from auto_research.provenance.store import INPUT_SOURCE
 
     nudge = "Tabulate the second product as well."
-    to_human = report_content("reviewer", assign_to="human")
+    to_human = report_content("reviewer")
 
     async def go():
         async with open_run(tmp_path, human=[]) as run:
             first = await run.turn("reviewer", [("write_report", {"content": to_human}),
                                                 ("turn_end", {"summary": "filed"})])
-            with pytest.raises(ValueError, match="assigned to the human"):
-                await run.turn("reviewer", [], handed=[], nudges=[nudge])
+            with pytest.raises(ValueError, match="takes no brief"):
+                await run.turn("reviewer", [], brief="a brief")
             files = run.human_files({"notes.csv": "row,weight\n1,2\n"})
             again = await run.turn("reviewer", run.file_script("reviewer"), handed=[first],
                                    nudges=[nudge], human_files=files)
@@ -492,12 +491,15 @@ def test_the_reviewer_reads_the_humans_reply_as_the_graph_hands_it(tmp_path):
 
     run, first, again, files = asyncio.run(go())
 
-    assert first.filed and first.report.assign_to == "human", [(r.name, r.text) for r in first.tool_results]
+    assert first.filed, [(r.name, r.text) for r in first.tool_results]
     assert again.filed, again.error
     shown = again.sent[0].user_text()
-    assert '"arrived": "human"' in shown and nudge in shown and files[0] in shown
+    assert '"human_reply"' in shown and nudge in shown and files[0] in shown
     (minted,) = [run.receipts.get(h) for h in files]
     assert minted.source == INPUT_SOURCE and minted.produced_by == "human_reply"
+    # Each turn is the root's next route turn, both answering the request's receipt.
+    keys = [e["data"]["key"] for e in run.ledger_events() if e["event"] == "route.turn"]
+    assert keys == ["route@0", "route@1"]
 
 
 # ── the driver round after the second review (FX2-D) ─────────────────────────────────────────
@@ -586,7 +588,7 @@ def test_an_optional_human_may_leave_replies_unused_and_the_human_reads_the_chan
     result, lead_inbox, human_inbox = asyncio.run(go())
 
     assert result.filed
-    (queued,) = lead_inbox
+    (queued,) = [t for t in lead_inbox if t.kind == "message"]  # beside it, the worker's report to its parent
     assert (queued.sender, queued.text, queued.kind) == (result.unit, text, "message")
     (notice,) = human_inbox
     assert notice.kind == "notice" and text in notice.text and result.unit in notice.text
@@ -636,9 +638,8 @@ def _bad_request():
 _CONSUME_CONFIG = {"compaction_cold_min_tokens": 10_000_000}
 
 
-def test_consume_hands_each_outcome_to_the_unit_the_graph_or_the_debate_hands_it_to(tmp_path):
+def test_consume_hands_each_outcome_to_its_parent_or_the_human(tmp_path):
     prose = "The ratios settle the question, in my view."
-    probe = "Recount the brighter row of the product."
 
     async def go():
         async with open_run(tmp_path, config=_CONSUME_CONFIG) as run:
@@ -646,30 +647,20 @@ def test_consume_hands_each_outcome_to_the_unit_the_graph_or_the_debate_hands_it
             # An unfiled worker: the lead reads the runtime's failure record, never the prose.
             worker = await run.turn("worker", [prose, STOP])
             seen["worker"] = worker, await run.consume(worker)
-            # A librarian pass whose model call failed: the reviewer reads the graph's notice.
+            # A librarian whose model call failed: the reviewer reads the runtime's record, with its reading.
             librarian = await run.turn("librarian", [_bad_request()])
             seen["librarian"] = librarian, await run.consume(librarian)
-            # A lead that filed rework: a worker's next round carries its probe.
-            lead = await run.turn("lead", [("write_report", {"content": report_content(
-                "lead", claim="One row disagrees with the other.", what_to_probe=probe)}),
-                ("write_report", {"report": "what_to_probe", "content": brief_content("what_to_probe", probe)}),
-                ("turn_end", {"summary": "another round"})])
-            seen["lead"] = lead, await run.consume(lead)
-            # The lead judges the round in the same analysis pass, one round fewer left; the pass
-            # then reaches the reviewer counted once.
-            judged = await run.turn("lead", run.file_script("lead"), handed=[seen["lead"][1].turn])
-            seen["judged"] = judged, await run.consume(judged)
-            # A lead whose cycle returned no report, and a reviewer that raised: the run ends.
+            # A lead whose turn filed nothing: the reviewer reads its record too.
             silent = await run.turn("lead", [prose, STOP])
             seen["silent"] = silent, await run.consume(silent)
-            with pytest.raises(ValueError, match="ends the run"):
-                await run.turn("reviewer", [], handed=[silent])
-            with pytest.raises(ValueError, match="rework round"):
-                await run.turn("worker", [], handed=[worker])
+            # A filed worker: the lead reads its report.
+            filed = await run.turn("worker", run.file_script("worker"))
+            seen["filed"] = filed, await run.consume(filed)
+            # The root that filed nothing ends the run; its report to the human goes to the human.
             reviewer = await run.turn("reviewer", [prose, STOP])
             seen["reviewer"] = reviewer, await run.consume(reviewer)
-            to_human = await run.turn("reviewer", [("write_report", {"content": report_content(
-                "reviewer", assign_to="human")}), ("turn_end", {"summary": "filed"})])
+            to_human = await run.turn("reviewer", [("write_report", {"content": report_content("reviewer")}),
+                                                   ("turn_end", {"summary": "filed"})])
             seen["human"] = to_human, await run.consume(to_human)
             return run, seen
 
@@ -680,20 +671,15 @@ def test_consume_hands_each_outcome_to_the_unit_the_graph_or_the_debate_hands_it
     assert '"status": "failed"' in to_lead.shown() and prose not in to_lead.shown()
     librarian, to_reviewer = seen["librarian"]
     assert isinstance(librarian.error, d.ModelCallFailed) and to_reviewer.consumer == "reviewer"
-    assert '"arrived": "librarian_failed"' in to_reviewer.shown() and "filed no report" in to_reviewer.shown()
-    assert to_reviewer.turn.filed and [e["event"] for e in to_reviewer.turn.events].count("librarian.failed") == 1
-    lead, to_worker = seen["lead"]
-    assert lead.filed and lead.report.rework and to_worker.consumer == "worker" and to_worker.turn.filed
-    assert probe in to_worker.shown()
-    judged, to_reviewer_again = seen["judged"]
-    assert judged.filed and "1 round(s) still" in judged.sent[0].text()
-    assert "2 round(s) still" in lead.sent[0].text()
-    assert "2 analysis pass(es) remain" in to_reviewer_again.shown()
-    for key in ("silent", "reviewer"):
-        turn, ended = seen[key]
-        assert not turn.filed and ended.consumer is None and ended.turn is None and ended.shown() == ""
-        assert ended.ended is turn.error
-    assert seen["silent"][0].error is None and seen["reviewer"][0].error is not None
+    assert '"status": "failed"' in to_reviewer.shown() and "The vendor refused this request with HTTP 400" in to_reviewer.shown()
+    assert to_reviewer.turn.filed
+    silent, after = seen["silent"]
+    assert silent.outcome.failure_record and after.consumer == "reviewer" and prose not in after.shown()
+    filed, read = seen["filed"]
+    assert filed.filed and read.consumer == "lead" and f"{filed.unit} (analyst) filed its report" in read.shown()
+    reviewer, ended = seen["reviewer"]
+    assert not reviewer.filed and ended.consumer is None and ended.turn is None and ended.shown() == ""
+    assert ended.ended is reviewer.error and reviewer.error is not None
     to_human, published = seen["human"]
     assert to_human.filed and (published.consumer, published.turn, published.ended) == ("human", None, None)
 

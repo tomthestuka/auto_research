@@ -7,6 +7,8 @@ subprocess) and the real Telegram connector over a fake bot: the human's `/stop`
 
 from __future__ import annotations
 
+from tests.seats import coordinator_definition
+
 import asyncio
 import json
 
@@ -42,8 +44,22 @@ def _matching(command: str) -> list[int]:
 class _Librarian:
     last_receipts: dict = {}
 
-    async def research(self, request, *, follow_up=None, key=None):
-        raise AssertionError("never routed to")
+    async def run_brief(self, brief, **_):
+        raise AssertionError("never briefed")
+
+
+def _launch(monkeypatch, *, reviewer, lead=None, workers=(), **options):
+    """``run_research`` on the default topology with ``workers`` working seats (step 6a row S), its
+    reviewer, librarian and coordinator stood in (``tests.seats.stand_in``): ``reviewer`` the root,
+    the librarian never briefed, ``lead`` (default a coordinator on a model never called)."""
+    from auto_research import run_research
+    from auto_research.schemas import ResearchRequest
+    from tests.seats import stand_in, worker_topology
+
+    stand_in(monkeypatch, reviewer=reviewer, librarian_io=_Librarian(), analyst_lead=lead or no_call_lead(),
+             **{f"analyst_worker_{i}": unit for i, unit in enumerate(workers)})
+    return run_research(ResearchRequest(question="q"), topology=worker_topology(len(workers), keep_models=True),
+                        retrieval=None, chatter=10, report_formats=[], **options)
 
 
 def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | None = None, worker: bool = False):
@@ -65,7 +81,7 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
     monkeypatch.setattr(MCPToolClient, "start", _start)
 
     class Reviewer:
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             # Units start their processes at their first turn (step 5 R2g): the ones a first turn
             # would start, started here as the units' own seams start them (the lead's opener at its
             # first read, a worker's shell at its turn's start).
@@ -90,25 +106,17 @@ def _stop_run(tmp_path, monkeypatch, *, stops: int = 1, shell_command: str | Non
             await asyncio.sleep(30)  # the stop ends the run long before this
             raise AssertionError("the stop never landed")
 
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
     # A shell runs per executing unit (step 3): a real worker on a model never called, when one is asked.
-    from auto_research.agents.roles import AnalystWorkerAgent
+    from auto_research.agents.roles import AnalystAgent
     from tests.seats import NoCallModel
 
-    workers = [AnalystWorkerAgent(model=NoCallModel(), worker_index=0)] if worker else []
+    workers = [AnalystAgent(model=NoCallModel())] if worker else []
     lead = no_call_lead()
 
     async def _main():
         try:
-            await run_research(
-                ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-                retrieval=None, workers=workers, lead=lead, consensus=Consensus(),
-                max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
-                report_formats=[], human_handler=handler,
-            )
+            await _launch(monkeypatch, reviewer=Reviewer(), lead=lead, workers=workers,
+                          monitor_jsonl=tmp_path / "monitor.jsonl", human_handler=handler)
         finally:
             seen["cancelling"] = asyncio.current_task().cancelling()
 
@@ -366,7 +374,7 @@ def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, mo
     handler = TelegramHandler(app=_FakeTGApp(), chat_id="555")
 
     class Reviewer:
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             ctx = handler._cmd_ctx
 
             async def slow(question):
@@ -379,16 +387,9 @@ def test_a_command_still_running_is_listed_as_cancelled_by_the_stop(tmp_path, mo
             await handler._on_command(_tg_update("/stop"))
             await asyncio.sleep(30)
 
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
     with pytest.raises(UserInterruptionError):
-        asyncio.run(asyncio.wait_for(run_research(
-            ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-            retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
-            max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
-            report_formats=[], human_handler=handler,
+        asyncio.run(asyncio.wait_for(_launch(
+            monkeypatch, reviewer=Reviewer(), monitor_jsonl=tmp_path / "monitor.jsonl", human_handler=handler,
         ), timeout=30))
     checklist = next(m["text"] for m in handler.app.bot.sent if "/stop landed" in m["text"])
     assert "/status answer – cancelled by /stop" in checklist
@@ -413,7 +414,7 @@ def _group_table():
 
     table = Run(max_agents=20, max_depth=5, scope=RunScope(
         read=frozenset(PLACES) - WRITE_PLACES, write=WRITE_PLACES, network=True, environments=frozenset()))
-    lead = load_definitions()["analyst_lead"]
+    lead = coordinator_definition()
     table.start(lead, instance="analyst_lead")
     table.open_group("analyst_lead", "call_1")
     table.spawn("analyst_lead", lead, call="call_2", name="judge")
@@ -485,19 +486,13 @@ def test_a_finished_run_closes_the_sessions_left_open(tmp_path, monkeypatch):
                 raise RuntimeError("the author process is gone")
 
     class Reviewer:
-        async def review(self, request, **_):
+        async def route_turn(self, request, **_):
             self.run_control.unclosed_sessions += [Session("left"), Session("stuck", fails=True)]
             self.run_control.authoring_sessions["analyst_lead/call_1"] = Session("published")
-            return ReviewerReport(rationale="r", assign_to="human", title="T", abstract="A")
+            return ReviewerReport(rationale="r", title="T", abstract="A")
 
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
-    asyncio.run(asyncio.wait_for(run_research(
-        ResearchRequest(question="q"), reviewer=Reviewer(), io_agent=_Librarian(),
-        retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(), max_iterations=1,
-        chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl", report_formats=[],
+    asyncio.run(asyncio.wait_for(_launch(
+        monkeypatch, reviewer=Reviewer(), monitor_jsonl=tmp_path / "monitor.jsonl",
     ), timeout=30))
     assert closed == ["published", "left", "stuck"]
     rows = [json.loads(line) for line in (tmp_path / "monitor.jsonl").read_text().splitlines()]
@@ -598,19 +593,11 @@ def _outer_cancel_run(tmp_path, monkeypatch, caller):
         prompt="p",
     )
 
-    class Consensus:
-        async def run(self, workers, lead, task, *, step=None, credits=None):
-            raise AssertionError("never routed to")
-
     connector = _Connector()
 
     def run():
-        return run_research(
-            ResearchRequest(question="q"), reviewer=reviewer, io_agent=_Librarian(),
-            retrieval=None, workers=[], lead=no_call_lead(), consensus=Consensus(),
-            max_iterations=1, chatter=10, monitor_jsonl=tmp_path / "monitor.jsonl",
-            report_formats=[], human_handler=connector,
-        )
+        return _launch(monkeypatch, reviewer=reviewer, monitor_jsonl=tmp_path / "monitor.jsonl",
+                       human_handler=connector)
 
     outcome = asyncio.run(caller(run, adapter.calling, seen))
     # The whole teardown ran: the connector closed, the units' processes (the openers) gone, no close failed.

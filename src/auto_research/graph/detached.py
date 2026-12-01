@@ -79,12 +79,16 @@ def _normalize_request(request: ResearchRequest | str) -> ResearchRequest:
     return ResearchRequest(question=request) if isinstance(request, str) else request
 
 
-def resolve_run_id(request: ResearchRequest | str, run_id: str = "auto") -> str:
-    """``'auto'`` → ``sha256`` of the normalized request (deterministic, so re-running the
-    same call reconnects); any other string → a path-safe named run (validated — it becomes
-    a directory name)."""
+def resolve_run_id(request: ResearchRequest | str, run_id: str = "auto", *, topology: Any = None) -> str:
+    """``'auto'`` → ``sha256`` of the normalized request and the run's topology as the launch reads it
+    (its canonical hash, ``graph.router.topology_sha256``; ``None``: the configuration's), so re-running
+    the same call reconnects and another team starts its own run (main's ruling S1-8); any other string
+    → a path-safe named run (validated — it becomes a directory name)."""
     if run_id == "auto":
-        key = _normalize_request(request).model_dump_json()
+        from auto_research.graph.router import topology_sha256
+        from auto_research.graph.runtime import launch_topology
+
+        key = _normalize_request(request).model_dump_json() + "\n" + topology_sha256(launch_topology(topology))
         return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
     if not _RUN_ID_RE.fullmatch(run_id):
         raise ValueError(f"run_id must be 'auto' or path-safe [A-Za-z0-9_-]+, got {run_id!r}")
@@ -199,7 +203,7 @@ def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id:
         )
     return ResearchRun(
         request=_normalize_request(request),
-        verdict=ReviewerReport.model_validate(result["verdict"]),
+        verdict=_root_report_model(jsonl).model_validate(result["verdict"]),
         final_state=result.get("final_state") or {},
         monitor=monitor,
         research_report=research_report,
@@ -208,6 +212,24 @@ def reconstruct_run(request: ResearchRequest | str, run_directory: Path, run_id:
         report_pdf=Path(result["report_pdf"]) if result.get("report_pdf") else None,
         report_html=Path(result["report_html"]) if result.get("report_html") else None,
     )
+
+
+def _root_report_model(ledger: Path) -> type:
+    """The class of the report the run's root files (review S1 2): read from the topology its
+    ``run.start`` recorded (the root seat's ``report`` edit, else its definition's); the reviewer's when
+    the ledger names none (a run whose root is the default topology's reviewer)."""
+    from auto_research.graph.router import recorded_launch
+    from auto_research.monitor.events import read_rows
+    from auto_research.units.definitions import REPORTS, definition_of
+
+    try:
+        launched = recorded_launch(read_rows(ledger)) if ledger.exists() else None
+        seats = ((launched or {}).get("topology") or {}).get("seats") or ()
+        root = next(seat for seat in seats if seat.get("parent") is None)
+        kind = (root.get("edits") or {}).get("report") or definition_of(root["definition"]).report
+        return REPORTS[kind].model
+    except Exception:  # noqa: BLE001 — a ledger that does not name its root reads as the default's
+        return ReviewerReport
 
 
 # Runs in a short-lived intermediary interpreter: spawn the backend in its own session,
@@ -263,7 +285,7 @@ def _default_launcher(
     chatter: int,
     report_formats: list[str] | None,
     human_channel: str | None,
-    max_iterations: int | None,
+    topology: str | None = None,
     resume: bool = False,
     overseer: bool = False,
 ) -> int:
@@ -287,8 +309,8 @@ def _default_launcher(
             argv += ["--constraint", constraint]
         for fmt in (report_formats or []):
             argv += ["--report-format", fmt]
-        if max_iterations is not None:
-            argv += ["--max-iterations", str(max_iterations)]
+        if topology is not None:
+            argv += ["--topology", str(topology)]
         if overseer:  # a resume runs as its launch recorded
             argv += ["--overseer"]
     backend_log = _record(run_directory, _BACKEND_LOG)
@@ -331,7 +353,7 @@ async def run_research_nohup(
     chatter: int = 10,
     report_formats: str | list[str] | None = None,
     human_channel: str | None = None,
-    max_iterations: int | None = None,
+    topology: Any = None,
     run_id: str = "auto",
     overwrite: bool = False,
     resume: bool = False,
@@ -343,7 +365,8 @@ async def run_research_nohup(
     """Run the pipeline in a detached backend that survives a killed kernel; reconnect by
     re-running the same call.
 
-    ``run_id='auto'`` keys on the request (re-run to reconnect); a named `run_id` forces a
+    ``run_id='auto'`` keys on the request and the topology as the launch reads it (re-run the same call,
+    on the same configuration, to reconnect; :func:`resolve_run_id`); a named `run_id` forces a
     distinct run. ``overwrite=True`` erases an existing run and starts fresh — but **refuses
     if that run is still alive** (stop it first). ``human_channel='cli'`` is rejected (a
     detached child has no stdin). Returns a reconstructed `ResearchRun`; raises `RunDied`
@@ -375,7 +398,7 @@ async def run_research_nohup(
         raise ValueError("overwrite=True and resume=True are mutually exclusive: overwrite "
                          "wipes the run dir (and its ledger), leaving nothing to resume.")
     formats = [report_formats] if isinstance(report_formats, str) else report_formats
-    rid = resolve_run_id(request, run_id)
+    rid = resolve_run_id(request, run_id, topology=topology)
     rdir = run_dir(rid)
 
     if overwrite:
@@ -409,7 +432,7 @@ async def run_research_nohup(
             )
         _record(rdir, _RESULT_FILE).unlink(missing_ok=True)  # clear a stale terminal marker
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, max_iterations=max_iterations, resume=True)
+                  human_channel=human_channel, resume=True)
 
     status = run_status(rdir)
     if status == "done":
@@ -430,8 +453,18 @@ async def run_research_nohup(
                           log_path=log, partial=partial)
         _relaunch_resume()
     elif status == "absent":
+        if topology is not None and not isinstance(topology, (str, Path)):
+            # A topology given as data (a ``Topology`` or its mapping) reaches the backend as a file of its
+            # own beside the run's records (review S1 10): the CLI reads a path.
+            import yaml
+
+            data = topology.model_dump(mode="json") if hasattr(topology, "model_dump") else dict(topology)
+            path = _record(rdir, "topology.yaml")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+            topology = path
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, max_iterations=max_iterations, resume=resume,
+                  human_channel=human_channel, topology=topology, resume=resume,
                   **({"overseer": True} if overseer else {}))
 
     # Alive (a prior launch still running) or just launched → tail to a terminal state,

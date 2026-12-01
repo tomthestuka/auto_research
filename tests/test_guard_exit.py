@@ -37,7 +37,6 @@ from auto_research.agents.react import (
     EDIT_REPORT_TOOL,
     TURN_END_TOOL,
     WRITE_REPORT_TOOL,
-    LeadCycle,
     ReadOnlyToolProvider,
     ReportWorkspace,
     SandboxToolProvider,
@@ -216,7 +215,7 @@ def test_no_provider_declares_a_report_tool(tmp_path):
     from tests.test_librarian import _provider
 
     worker, workspace = _worker(tmp_path / "w")
-    lead = ReadOnlyToolProvider(roots=[tmp_path], cycle=LeadCycle(), report_workspace=workspace,
+    lead = ReadOnlyToolProvider(roots=[tmp_path], report_workspace=workspace,
                                 turn_end_validator=lambda: [])
     librarian = _provider(tmp_path / "lib")._provider  # the raw provider beneath the composition
     for provider in (worker, lead, librarian):
@@ -328,7 +327,7 @@ def test_turn_end_locks_the_report_and_a_locked_report_refuses_edits(tmp_path):
 def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
     """Ruling Q3 (C3): the lead's accepted turn_end locks its result report and each brief, and
     mints each brief once as a receipt."""
-    from auto_research.agents.react import AUTHOR_CHAIN_TOOL, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES
+    from auto_research.agents.react import AUTHOR_CHAIN_TOOL, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES
     from auto_research.provenance.store import ReceiptStore
     from tests.test_chain_advance import _link
 
@@ -340,7 +339,7 @@ def test_turn_end_locks_and_mints_every_brief_of_the_turn(tmp_path):
     lead = with_report_tools(holder)
     lead.report_workspace = ReportWorkspace(
         report_path=tmp_path / "r.jsonl", report_model=AnalystReport, catalog={},
-        prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
+        prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES, briefs=cycle.briefs,
     )
     filed = _run(lead.execute(AUTHOR_CHAIN_TOOL, {"links": [_link(0)]}))
     assert not filed.is_error, filed.text
@@ -358,7 +357,7 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
     """Every report of the turn is validated (ruling Q3): an unlocked brief naming a handle that is
     no receipt of the run keeps the lead's turn open, named by its id. Without the briefs' check
     the same turn would be accepted."""
-    from auto_research.agents.react import AUTHOR_CHAIN_TOOL, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES
+    from auto_research.agents.react import AUTHOR_CHAIN_TOOL, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES
     from tests.test_chain_advance import _link
 
     def lead_with_brief(root: Path):
@@ -368,7 +367,7 @@ def test_turn_end_refuses_a_turn_whose_brief_is_invalid(tmp_path, monkeypatch):
         lead.turn_end_validator = lambda: []
         lead.report_workspace = ReportWorkspace(
             report_path=root / "r.jsonl", report_model=AnalystReport, catalog={},
-            prose_fields=LEAD_REPORT_FIELDS, status_values=LEAD_STATUS_VALUES, briefs=cycle.briefs,
+            prose_fields=ANALYST_REPORT_FIELDS, status_values=ANALYST_STATUS_VALUES, briefs=cycle.briefs,
         )
         tools = loop_hooks.tool_set(lead, free=frozenset(), terminal=frozenset())
         link = {**_link(0), "science_context": "The band totals of {{analyst_worker_0:r99}} set the scale."}

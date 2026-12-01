@@ -135,9 +135,9 @@ class Runtime(Protocol):
     async def send(self, message: ModelMessage) -> None:
         """Start an SDK turn with ``message``; its events follow on :meth:`next_event`."""
 
-    async def steer(self, text: str) -> str | None:
-        """Add ``text`` to the SDK turn in flight; a token for :class:`TextSampled`, or ``None``
-        when no SDK turn is in flight (nothing was sent)."""
+    async def steer(self, text: str, *, figures: Sequence[Any] = ()) -> str | None:
+        """Add ``text`` (and the ``figures`` it shows, as images) to the SDK turn in flight; a token
+        for :class:`TextSampled`, or ``None`` when no SDK turn is in flight (nothing was sent)."""
 
     async def interrupt(self) -> None:
         """Stop the SDK turn in flight, leaving the results it already holds or is receiving in

@@ -1,5 +1,5 @@
 """Deterministic tests for sandbox/runner.py, sandbox/registry.py, sandbox/merge_flow.py,
-and AnalystWorkerAgent.execute_tools() dispatch/retry routing."""
+and AnalystAgent.execute_tools() dispatch/retry routing."""
 
 from __future__ import annotations
 
@@ -361,12 +361,12 @@ def _script_model():
 
 
 class TestWorkerReactLoop:
-    """AnalystWorkerAgent.analyze() runs the inner ReAct loop, then reports."""
+    """AnalystAgent.analyze() runs the inner ReAct loop, then reports."""
 
     def test_loop_runs_tools_then_grounds_report(self, tmp_path) -> None:
         from datetime import UTC, datetime
 
-        from auto_research.agents.roles import AnalystWorkerAgent
+        from auto_research.agents.roles import AnalystAgent
         from auto_research.monitor import RunMonitor
         import hashlib
 
@@ -383,7 +383,7 @@ class TestWorkerReactLoop:
         sb = _FakeSandbox(tool_fn=lambda m, f, a: {"exit_code": 0, "stdout": "loaded indices", "figures": [fig]})
         reg = _FakeRegistry(known={"tk_load"}, mcp=set())
         monitor = RunMonitor(chatter=7)
-        w = AnalystWorkerAgent(
+        w = AnalystAgent(
             model=_script_model(),
             sandbox=sb,
             registry=reg,
@@ -392,7 +392,7 @@ class TestWorkerReactLoop:
         # A report workspace is what `edit_report` writes into, and production always wires one
         # (`units.wiring.wire_unit` sets `report_dir` for every unit).
         w.report_dir = tmp_path / "worker0"
-        report = asyncio.run(w.analyze(AnalysisTask(question="q")))
+        report = asyncio.run(w.run_brief("q", sender="analyst_lead"))
         assert sb.tool_calls  # a tool actually ran inside the loop
         assert report.summary == "did the fit"
         assert [str(f.path) for f in report.figures] == [str(png)]  # real figure attached
@@ -404,8 +404,8 @@ class TestWorkerReactLoop:
         # Selected by TOOL, not by "the last one of that name": the loop now ends on `turn_end`,
         # so several tools report results in one round and the last `tool_result` is the
         # terminal's. Keying a dict on the event name silently read whichever came last.
-        calls = [e for e in monitor.events if e.event == "analyst_worker.analyze.tool_call"]
-        results = [e for e in monitor.events if e.event == "analyst_worker.analyze.tool_result"]
+        calls = [e for e in monitor.events if e.event == "analyst.brief.tool_call"]
+        results = [e for e in monitor.events if e.event == "analyst.brief.tool_result"]
         assert calls and results
         tc_data = next(e.data for e in calls if e.data.get("tool") == "tk_load")
         tr_data = next(
@@ -420,7 +420,7 @@ class TestWorkerReactLoop:
         assert "loaded indices" in tr_data["text"]
 
     def test_starts_dead_sandbox(self, tmp_path) -> None:
-        from auto_research.agents.roles import AnalystWorkerAgent
+        from auto_research.agents.roles import AnalystAgent
         from auto_research.models.types import ModelResponse, ToolCall
 
         class _FilingModel:
@@ -440,9 +440,9 @@ class TestWorkerReactLoop:
 
         sb = _RestartableFakeSandbox()
         reg = _FakeRegistry(known={"tk_load"}, mcp=set())
-        w = AnalystWorkerAgent(model=_FilingModel(), sandbox=sb, registry=reg)
+        w = AnalystAgent(model=_FilingModel(), sandbox=sb, registry=reg)
         w.report_dir = tmp_path  # a worker's report workspace declares its report tools and turn_end
-        report = asyncio.run(w.analyze(AnalysisTask(question="q")))
+        report = asyncio.run(w.run_brief("q", sender="analyst_lead"))
         assert sb.starts == 1
         assert report.summary == "the data loaded" and report.status == "succeeded"
 
@@ -450,7 +450,7 @@ class TestWorkerReactLoop:
         """A worker without a sandbox and a registry refuses its turn before any model call (ruling
         Q3, 2026-11-21): the tool-less structured call it fell back to composed a report outside
         turn_end (§9.3.1)."""
-        from auto_research.agents.roles import AnalystWorkerAgent
+        from auto_research.agents.roles import AnalystAgent
         from auto_research.models.types import ModelResponse
 
         class _PlainModel:
@@ -464,9 +464,9 @@ class TestWorkerReactLoop:
                 })
 
         model = _PlainModel()
-        w = AnalystWorkerAgent(model=model)  # no sandbox/registry
-        with pytest.raises(RuntimeError, match="needs its execution backend"):
-            asyncio.run(w.analyze(AnalysisTask(question="q")))
+        w = AnalystAgent(model=model)  # no sandbox/registry
+        with pytest.raises(RuntimeError, match="an analyst with an execution backend needs a sandbox"):
+            asyncio.run(w.run_brief("q", sender="analyst_lead"))
         assert model.calls == 0
 
 

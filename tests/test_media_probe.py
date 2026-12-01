@@ -97,7 +97,7 @@ def test_a_harness_member_is_not_probed_and_shared_pairs_name_every_member(tmp_p
         asyncio.run(check_member_media())
     assert "fake-lead" not in {r["model"] for r in _Vendor.requests}
     message = str(caught.value)
-    assert "openai/fake-model for " in message and "analyst_lead_member (role analyst_lead)" in message
+    assert "openai/fake-model for " in message and "analyst_member (role analyst)" in message
     assert "coder_member" not in message
 
 

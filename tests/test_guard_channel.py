@@ -63,12 +63,10 @@ async def _until(condition) -> None:
     await asyncio.wait_for(poll(), BOUND)
 
 
-def run_definition_grant(role: str):
-    """The grant ``role``'s template holds (its seat runs it unedited in these runs)."""
-    from auto_research.units.definitions import definition_of
-
-    return definition_of({"reviewer": "reviewer", "librarian": "librarian_io", "worker": "analyst_worker",
-                          "lead": "analyst_lead"}[role]).grant
+def run_definition_grant(run, role: str):
+    """The grant ``role``'s seat holds in these runs: its template's, or for the coordinating lead its seat
+    edits' (step 6a row S: the default topology's ``analyst_lead``)."""
+    return run._seat(role).definition.grant
 
 
 def _run(coro):
@@ -104,13 +102,20 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
             seat = run._seat(role)
             kept = list(seat._kept_turn["declared"])
             directory = run.router.directory(run.unit(role))
+            held = run_definition_grant(run, role)
+            # Row 6a M: the run's model choices and each definition's default, rendered from its config;
+            # the briefs each child takes, the run's cap (step 6a row S, ``max_briefs``).
+            from auto_research.units.spawn import default_model, model_choices
+
+            offered = (model_choices(), {name: default_model(name) for name in held.spawn},
+                       run.spawner.run.max_briefs)
             resumed = await run.resume(role, [
                 (write, {"content": report_content(role, claim="A second account.")}),
                 (end, {"summary": "again"}),
             ])
-            return first, kept, directory, resumed
+            return first, kept, directory, resumed, held, offered
 
-    first, kept, directory, resumed = _run(go())
+    first, kept, directory, resumed, held, (choices, defaults, max_briefs) = _run(go())
     assert first.filed
     names = [d["name"] for d in kept]
     assert first.sent[-1].tools == names, "the kept set is the set the filed turn declared"
@@ -121,18 +126,12 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
         expected.append(wait_for_reply_tool_def())
     # Step 5: a seat whose grant names definitions to spawn (every shipped one) declares spawn last,
     # offering the child a grant from its own (row K6: the lead's toolkit among its author_tools).
-    held = run_definition_grant(role)
-    # Row 6a M: with the run's model choices and each definition's default, rendered from config.
-    from auto_research.units.spawn import default_model, model_choices
-
-    spawnable = ("analyst_lead", "analyst_worker", "librarian_io", "reviewer")
-    expected.append(react.spawn_tool_def(spawnable, held.author_tools, models=model_choices(),
-                                         defaults={name: default_model(name) for name in spawnable}))
+    spawnable = held.spawn
+    expected.append(react.spawn_tool_def(spawnable, held.author_tools, models=choices, defaults=defaults))
     # Row K6b: regrant comes with spawn.
-    expected.append(react.regrant_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer"),
-                                           held.author_tools))
+    expected.append(react.regrant_tool_def(spawnable, held.author_tools))
     # Row 6a N: rebrief comes with spawn, naming the run's briefs per child.
-    expected.append(react.rebrief_tool_def(3))
+    expected.append(react.rebrief_tool_def(max_briefs))
     # Row RC2: every unit of a run may ask another a job; declared last, its peers the units it may ask.
     expected.append(react.ask_tool_def([p for p in directory if p not in ("human", "coder")]))
     assert kept[len(own):] == expected, "the channel's definitions follow the seat's own, unchanged"
@@ -219,13 +218,15 @@ def test_stop_cancels_a_resumed_seat(tmp_path):
             _hold(peer_model, hang)
             reply, is_error = await run.router.send(sender, peer, "still there?")
             await _until(lambda: run.control.resumed_by(sender) == [peer])
+            # The run's background tasks (each spawned seat's life, step 6a row S) are stopped too.
+            background = len([t for t in run.control._background if not t.done()])
             cancelled = await asyncio.wait_for(run.control.cancel_resumed(), BOUND)
             after = (run.control.resumed_by(sender), run.control.is_live(peer))
             peer_model.script.clear()
-            return is_error, cancelled, after
+            return is_error, cancelled - background, after
 
-    is_error, cancelled, after = _run(go())
-    assert not is_error and cancelled == 1
+    is_error, resumed, after = _run(go())
+    assert not is_error and resumed == 1
     assert after == ([], False)
 
 
@@ -245,7 +246,7 @@ def test_list_peers_names_each_address_with_its_role_model_and_state(tmp_path):
     from auto_research.units.definitions import definition_of
 
     # What each peer does: its definition's summary (user ruling 2026-11-30).
-    worker_does, reviewer_does = (definition_of(n).summary.rstrip(".") for n in ("analyst_worker", "reviewer"))
+    worker_does, reviewer_does = (definition_of(n).summary.rstrip(".") for n in ("analyst", "reviewer"))
     assert f"{peer} — {worker_does} (" in out.text and "a text resumes it" in out.text
     assert f"{reviewer} — {reviewer_does} (" in out.text and "not started" in out.text
     assert "- human" in out.text and f"{me} —" not in out.text, "a seat does not list itself"
@@ -291,8 +292,10 @@ def test_a_resumed_turns_harness_fault_tells_the_parent_its_filed_report_stands(
 
     run = None
     fresh, resumed, unit = _run(go())
+    # A fresh turn's fault reaches the parent as the spawn registry's delivery: the runtime's record of
+    # the failure (step 6a row S, ``units.spawn``), its words the fault notice's.
     (fresh_notice,) = [t for t in fresh if "fault in the runtime's own code" in t]
-    assert "filed nothing this turn; weigh its work as missing" in fresh_notice
+    assert "ended without a report on your brief" in fresh_notice and "Weigh its work as missing." in fresh_notice
     (resumed_notice,) = [t for t in resumed if "fault in the runtime's own code" in t]
     assert resumed_notice.startswith(f"{unit}'s resumed turn ended on a fault")
     assert "filed in its earlier turn stands as filed" in resumed_notice
@@ -324,8 +327,8 @@ def test_a_seat_without_a_spawn_right_is_told_of_no_child_unit():
     control = RunControl()
     router = SeatRouter(control)
     router.register("u", SimpleNamespace())
-    right = SimpleNamespace(children=["analyst_worker"], grant=SimpleNamespace(author_tools=()), working=lambda: [],
-                            tool_defs=lambda: [react.spawn_tool_def(["analyst_worker"])])
+    right = SimpleNamespace(children=["analyst"], grant=SimpleNamespace(author_tools=()), working=lambda: [],
+                            tool_defs=lambda: [react.spawn_tool_def(["analyst"])])
     for spawn in (right, None):
         seat = guard_channel.Seat(agent_key="u", name="u", router=router, run_control=control, spawn=spawn)
         channel = guard_channel.Channel(seat)

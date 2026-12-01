@@ -37,7 +37,7 @@ def test_anthropic_accepts_a_granted_workers_whole_tool_set(tmp_path):
     names = {d["name"] for d in definitions}
     assert {"author_chain", "spawn", "regrant", "turn_end"} <= names, sorted(names)
 
-    member = load_registry().resolve("analyst_worker").handles[0]
+    member = load_registry().resolve("analyst").handles[0]
     if member.config.provider != "anthropic":
         pytest.skip(f"the worker's first member is on {member.config.provider}, not anthropic")
     config = member.config.model_copy(update={"parameters": {"max_tokens": 32}})

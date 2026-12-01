@@ -24,7 +24,7 @@ pipeline imports it, and it never runs during a research run.
 ```
 trial i  →  private clone of research_toolkit @ pinned base
                 ↓
-            AnalystLeadAgent (Opus) + read-only tools rooted at the clone
+            AnalystAgent (Opus, the coordinator's seat) + read-only tools rooted at the clone
                 ↓
             lead.drive_authoring(FIXED BRIEF, direct_branch=author-bench-tNN)
                 ↓
@@ -37,8 +37,8 @@ trial i  →  private clone of research_toolkit @ pinned base
 
 Four design commitments, each load-bearing:
 
-**The production loop, never the legacy one.** The trial calls `AnalystLeadAgent.drive_authoring`
-exactly as `consensus.strategy` calls it. The older `merge_flow.propose_and_pr` auto-loop is not
+**The production loop, never the legacy one.** The trial calls `AnalystAgent.drive_authoring`, the
+holder's one standalone authoring attempt. The older `merge_flow.propose_and_pr` auto-loop is not
 used: its rework caps are marked unused on the lead-driven path, so a distribution measured
 through it would describe a path the runtime has left. What is measured is therefore the lead as
 plan owner, its submit and debate caps, the real gate, and the real provider-decorrelated review.
@@ -423,3 +423,4 @@ Compacted 2026-09-01, 2026-09-24, 2026-10-19 (every entry) and 2026-11-30 (by pe
   `glm-5.3` (`GRID_COLEADS`), is `glm-5.3-flash` from Z1d, so the lead-correlated diagonal is
   same-model again (tested).
 - 2026-11-10 — PARKED (human ruling, Phase 3 step 0b): the benchmark's tests are not collected (`benchmarks/conftest.py` `collect_ignore_glob`) until its briefs move from the retired observation fields and `config/observations.yaml` to store records, at the next rerun (a new baseline, not comparable with the published numbers).
+- 2026-12-01 — Step 6a row S: the holder is the one `AnalystAgent` (worker and lead merged); the consensus package is gone; the trial's call is unchanged.

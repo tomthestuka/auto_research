@@ -22,6 +22,13 @@ its own table of the children it started. A unit whose definition holds a grant 
    end, when it closes its REPL, driver, shell, opener and ``/tmp``;
 3. the spawn returns the child's name once it is wired, or why it did not start (``spawn.failed``).
 
+**Starting seats under a parent** (step 6a row S, user ruling 1, 2026-11-30): every seat of the run's
+topology but the root is its parent's child from the launch (:meth:`Spawner.seat`), the human's spawn:
+wired by the run's ``wire_seats``, idle until its parent's first ``rebrief``, which is its ``brief/1``;
+the brief the human wrote for it before the launch (``SeatSpec.brief``) opens that first brief (main's
+ruling Q1). From there it is any child: its reports reach its parent, ``max_briefs`` counts its briefs,
+it comes down leaf to root.
+
 **One transport for every brief** (:meth:`Spawner.brief`): the spawn's and each ``rebrief``'s. A brief
 is minted as the child's input receipt and recorded (``spawn.task``: key ``brief/<n>``, its receipt and
 version), and the child's life task runs it as the keyed turn ``brief/<n>`` (``Unit.run_brief``), which
@@ -71,7 +78,7 @@ run's incident. A resumed run re-issues every open job by its key (:meth:`resume
 waits for its verdict; a rejection, or a review without a verdict, is the call's answer, and nothing is
 recorded as started. An ``ask`` and a ``regrant`` are never reviewed (user ruling 2026-11-30).
 
-Imports: nothing of ``auto_research.graph`` or ``auto_research.consensus``; the heavier modules where
+Imports: nothing of ``auto_research.graph``; the heavier modules where
 they are used.
 """
 
@@ -163,6 +170,40 @@ CLOSE_WAIT_S = 30.0
 _SEGMENT_CHARS = re.compile(r"[^A-Za-z0-9_.\-]")
 
 
+def failure_reading(exc: BaseException | None) -> str:
+    """What a parent reads of its child's failed turn beside the failure (A4c, moved from the graph's
+    failed pass at step 6a row S): a recorded unit failure's kind, ``vendor`` (an HTTP status: transient,
+    which a later brief may clear, or a refusal of the request the runtime built, likely to recur),
+    ``network`` (unreachable after the retries) or ``runtime`` (no vendor status: the runtime's own code,
+    likely to recur); ``""`` for anything else."""
+    from auto_research.harness.loop import UnitTurnFailed
+    from auto_research.models.retry import is_transient_provider_error
+
+    if not isinstance(exc, UnitTurnFailed):
+        return ""
+    transient = is_transient_provider_error(exc.cause, exc.provider)
+    if exc.status_code is not None:
+        if transient:
+            return (f"The vendor answered with HTTP {exc.status_code}: a vendor error (capacity or rate), "
+                    "which a later brief may clear.")
+        return (f"The vendor refused this request with HTTP {exc.status_code}: the same request is likely to "
+                "be refused again. Report it to the human as a defect of the system.")
+    if transient:
+        return "The vendor could not be reached after the retries: a network failure, which a later brief may clear."
+    return ("The exception was raised in the runtime's own code (it carries no vendor status), so the same "
+            "brief is likely to fail the same way. Report it to the human as a defect of the system.")
+
+
+def failure_record(failure: BaseException | None) -> dict[str, str]:
+    """The runtime's own record of a child's turn that ended without a report (step 6a row S), shaped as
+    a filed report's body: ``status`` ``failed`` and a ``summary`` of what ended it, with its reading
+    (:func:`failure_reading`); never the child's unfiled draft."""
+    from auto_research.harness.loop import safe_str
+
+    said = f"{type(failure).__name__}: {safe_str(failure)[:300]}." if failure is not None else "No report was filed."
+    return {"status": "failed", "summary": " ".join(filter(None, [said, failure_reading(failure)]))}
+
+
 def call_segment(call_id: str) -> str:
     """``call_id`` as one path segment (recorded on the child's ``unit.spawn``): kept when it is one,
     else its other characters as ``_``, cut to fit, with a short hash of the id (deterministic, so a
@@ -190,6 +231,8 @@ class Child:
     definition: str
     source: str
     unit: Any = None
+    #: ``starting``, ``idle`` (a starting seat no brief reached yet), ``working``, ``filed``, ``failed``,
+    #: ``stopped`` (see the class docstring).
     status: str = "starting"
     task: asyncio.Task | None = field(default=None, repr=False)
     #: The briefs it was handed so far (``spawn.task`` lines; its spawn's brief is the first).
@@ -201,6 +244,12 @@ class Child:
     queue: asyncio.Queue = field(default_factory=asyncio.Queue, repr=False)
     #: A restored child's start (:meth:`Spawner.resume_children`), set when its turn goes on.
     go: asyncio.Event | None = field(default=None, repr=False)
+    #: A starting seat's brief from the human (``SeatSpec.brief``), opening its first brief (step 6a row S).
+    standing: str | None = None
+    #: Its last brief's filed report, or what ended that turn without one (the other ``None``): what its
+    #: parent was handed.
+    last_report: Any = field(default=None, repr=False)
+    last_failure: BaseException | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -298,7 +347,8 @@ class SpawnRight:
         mine = self.mine()
         if not mine:
             return "Your child units: none yet; spawn starts one."
-        states = {"starting": "starting", "working": "working on your brief",
+        states = {"starting": "starting", "idle": "waiting for its first brief from you",
+                  "working": "working on your brief",
                   "filed": "filed its report (in your inbox)",
                   "failed": "ended without a report (the notice is in your inbox)",
                   "stopped": "stopped with the run"}
@@ -547,18 +597,66 @@ class Spawner:
 
     # -- the run's starting units ---------------------------------------------------------------
 
-    def start(self, instance: str, unit: Any) -> None:
+    def start(self, instance: str, unit: Any, *, parent: str | None = None) -> None:
         """Record ``unit``, a starting unit of the run, as ``instance`` (``Run.start``: counted, its
-        reach within the run's scope, else ``SpawnRefused``) and give it its spawn right when its
-        definition holds a grant. A seat that is no unit (a duck-typed fake) is left out."""
+        reach within the run's scope, else ``SpawnRefused``; ``parent``, the seat it reports to in the
+        run's topology) and give it its spawn right when its definition holds a grant. A seat that is no
+        unit (a duck-typed fake) is left out."""
         from auto_research.units.unit import Unit
 
         if not isinstance(unit, Unit):
             return
-        self.run.start(unit.definition, instance=instance)
+        self.run.start(unit.definition, instance=instance, parent=parent)
         self._sources[unit.source] = instance
         self._grant(unit, instance)
         self._admit(unit, instance)
+
+    def seat(self, instance: str, unit: Any, *, parent: str, brief: str | None = None,
+             resume: bool = False) -> Child | None:
+        """Record ``unit``, a starting seat of the run under ``parent`` (step 6a row S), as ``parent``'s
+        child: started in the run's table (:meth:`start`, its parent pointer recorded for the teardown
+        order), its parent pointer set on the unit, idle until its parent's first ``rebrief``, which
+        ``brief`` (the human's, written before the launch) opens. Its life task runs the briefs it is
+        handed (:meth:`_seat_life`); on a ``resume`` it waits for :meth:`resume_children` first, its
+        state read back by :meth:`restore`."""
+        from auto_research.units.unit import Unit
+
+        if not isinstance(unit, Unit):
+            return None  # a duck-typed fake standing in a seat (a test's): no child of the registry
+        self.start(instance, unit, parent=parent)
+        unit.parent_instance = parent
+        child = Child(instance=instance, parent=parent, definition=unit.definition.name, source=unit.source,
+                      unit=unit, status="idle", standing=brief)
+        if resume:
+            child.go = asyncio.Event()
+        self.children[instance] = child
+        child.task = asyncio.create_task(self._seat_life(child))
+        control = self.context.run_control
+        if control is not None:
+            control.register_background(child.task)
+        return child
+
+    async def _seat_life(self, child: Child) -> None:
+        """A starting seat's life task: (on a resume, once :meth:`resume_children` lets it go, its current
+        brief's turn re-issued when it had not reported) each brief it is handed, as a child's. Its
+        processes are the run's, closed by the run's teardown."""
+        try:
+            if child.go is not None:
+                await child.go.wait()
+                if child.status == "working":
+                    try:
+                        text = self._brief_of({"task_receipt": (child.answers or {}).get("receipt"),
+                                               "instance": child.instance})
+                    except Exception as exc:  # noqa: BLE001 — its parent is told; nobody is left waiting
+                        child.status = "failed"
+                        await self._deliver(child, None, exc, key=str(child.key), ran=False)
+                    else:
+                        child.queue.put_nowait((text, str(child.key)))
+            await self._briefs(child)
+        except asyncio.CancelledError:
+            if child.status in ("starting", "working"):
+                child.status = "stopped"
+            raise
 
     def _admit(self, unit: Any, instance: str) -> None:
         """``unit`` may be asked a job and may ask one (row RC2)."""
@@ -956,6 +1054,9 @@ class Spawner:
         if problems:
             return await self._refuse_brief("rebrief", parent, child, segment, problems, data={})
         key = brief_key(held.briefs + 1)
+        if held.briefs == 0 and held.standing:
+            # A starting seat's first brief opens with the one the human wrote for it (main's ruling Q1).
+            brief = f"{held.standing.strip()}\n\n{brief}"
         await self.brief(parent, held, brief, key=key, call=segment)
         if self.overseer is not None:
             # The overseer's view of who does what stays current; it reads this at its next review.
@@ -1108,14 +1209,16 @@ class Spawner:
         turn ran on the brief, the run's doing); a turn that ran joins its parent's child turns
         (:attr:`Spawner.child_turns`, its restart intensity).
 
-        Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``, a
-        ``what_to_probe``, a ``follow_up``; CLAUDE.md §9.8) goes to the parent first, the receiver of
+        Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``; CLAUDE.md §9.8)
+        goes to the parent first, the receiver of
         every brief of a spawned unit: kind ``brief``, which wakes nobody (the report's put after it
         does, so both are shown together), id ``brief/<child>/<key>/<brief id>``, its document and
         version in the text, so a delivery re-issued on a resume puts each once
         (``RunControl.add_steer``'s dedupe). A brief grounds nothing: no handle is admitted for it."""
         from auto_research.harness.loop import safe_str
 
+        # What its last brief came to, on every delivery path (main's ruling S2-7): read by the oracle.
+        child.last_report, child.last_failure = report, failure
         store = getattr(child.unit, "receipts", None)
         turn = TURN_FILED if report is not None else TURN_FAILED if ran else TURN_NOT_RUN
         answers = child.answers if child.key == key else None
@@ -1131,14 +1234,20 @@ class Spawner:
                 body = json.dumps(_for_reader(report, store), ensure_ascii=False, indent=1)
                 text = (f"{child.instance} ({child.definition}) filed its report on {on}, "
                         f"status {getattr(report, 'status', None)}:\n{body}")
+                receive = getattr(self.units.get(child.parent), "receive_child_report", None)
+                labels = receive(child.instance, report) if callable(receive) else []
+                if labels:
+                    text += ("\nThe figures its report placed, each with the label you place it by in your "
+                             "report:\n" + "\n".join(f"- {label}" for label in labels))
             except Exception as exc:  # noqa: BLE001 — a delivery fault never vanishes
                 await self._record("spawn.failed", level=1, actor=child.instance,
                                    summary=f"{child.instance}'s report could not be delivered: {exc!r}",
                                    data={"instance": child.instance, "parent": child.parent, "error": repr(exc)})
                 report, failure, handles = None, exc, []
         if report is None:
-            text = (f"{child.instance} ({child.definition}) ended without a report on {on} "
-                    f"({type(failure).__name__}: {safe_str(failure)[:300]}). Weigh its work as missing.")
+            text = (f"{child.instance} ({child.definition}) ended without a report on {on}. The runtime's "
+                    f"record of it:\n{json.dumps(failure_record(failure), ensure_ascii=False, indent=1)}\n"
+                    "Weigh its work as missing.")
         msg_id = f"report/{child.instance}/{key}"
         if turn != TURN_NOT_RUN:  # counted before the parent is woken: its next spawn reads it
             self.child_turns.setdefault(child.parent, []).append(
@@ -1155,8 +1264,11 @@ class Spawner:
                     (f"{child.instance} ({child.definition}) filed its {brief_id} brief with its report "
                      f"(version {brief.sha256[:12]}):\n{brief.document().rstrip()}"),
                     sender=child.instance, kind="brief", msg_id=f"brief/{child.instance}/{key}/{brief_id}")
+            # The figures its report placed travel with it: its parent is shown them as images
+            # (``guard.channel.Inbox``), their labels in the text.
             control.add_steer(child.parent, text, sender=child.instance, kind="report",
-                              handles=tuple(handles), msg_id=msg_id)
+                              handles=tuple(handles), msg_id=msg_id,
+                              figures=tuple(getattr(report, "figures", None) or ()) if report is not None else ())
         await self._record("spawn.report", level=3, actor=child.instance,
                            summary=(f"{child.instance} {'filed its report' if report is not None else 'failed'}"
                                     f" on {key} → {child.parent}"),
@@ -1435,6 +1547,17 @@ class Spawner:
 
                 definitions[name] = definition_of(kind).model_copy(update={"grant": Grant()})
         self.run.restore(rows, definitions)
+        for child in self.children.values():
+            # A starting seat (step 6a row S, registered by ``seat`` before the restore): its brief count,
+            # current key and state from its own lines, as a spawned child's are read below.
+            task, told = tasks.get(child.instance), reports.get(child.instance, {})
+            if task is None:
+                continue
+            child.key, child.briefs = str(task.get("key")), int(task.get("n") or 1)
+            child.answers = {"receipt": task.get("task_receipt"), "sha256": task.get("sha256")}
+            delivered = told.get(child.key)
+            child.status = (("filed" if delivered.get("filed") else "failed") if delivered is not None
+                            else "working")
         restored: list[str] = []
         for name, parent, call in spawned:
             task = tasks.get(name)
@@ -1612,6 +1735,6 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["ALERT", "RESTART", "restart_alert_text", "restart_refusal_text", "REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
+__all__ = ["failure_reading", "failure_record", "ALERT", "RESTART", "restart_alert_text", "restart_refusal_text", "REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem",
            "ModelChoice", "choosable_members", "default_model", "model_choices", "model_problem"]
