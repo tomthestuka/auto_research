@@ -65,7 +65,7 @@ def test_live_lead_reads_whole_xspec_help():
         pytest.skip(f"{target} not present on this host")
 
     total_lines = len(target.read_text(errors="replace").splitlines())
-    lead = AnalystAgent(model=load_registry().resolve("analyst_lead").handles[0])
+    lead = AnalystAgent(model=load_registry().resolve("analyst").handles[0])
     provider = _RecordingProvider(roots=[toolkit_root])
 
     system = (

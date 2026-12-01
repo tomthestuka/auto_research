@@ -57,7 +57,7 @@ def _config_dir(tmp: Path, window: int) -> Path:
     out = tmp / "config"
     shutil.copytree(repo, out)
     models = yaml.safe_load((out / "models.yaml").read_text())
-    for member in models["roles"]["analyst_worker"]["members"]:
+    for member in models["roles"]["analyst"]["members"]:
         member["context_tokens"] = window
     (out / "models.yaml").write_text(yaml.safe_dump(models, sort_keys=False))
     # The run folder is in the worker's opener's reach (set below): a figure outside it is dropped at
