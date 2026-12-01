@@ -55,7 +55,7 @@ def _definition(name, reach, grant=None):
     from auto_research.config_paths import repo_config_dir
 
     units = _units()
-    template = yaml.safe_load((repo_config_dir() / "units" / "analyst_worker.yaml").read_text(encoding="utf-8"))
+    template = yaml.safe_load((repo_config_dir() / "units" / "analyst.yaml").read_text(encoding="utf-8"))
     return units.UnitDefinition.model_validate(
         {**template, "name": name, "reach": reach, "tool_sets": ["read_file"],  # no network tool: reach may lack it
          "grant": None if grant is None else grant.model_dump(mode="json")})

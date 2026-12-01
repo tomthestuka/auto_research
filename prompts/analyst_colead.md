@@ -159,7 +159,7 @@ end every review, a reconsidered one included, with `turn_end`.
 
 ## Reconsidering after a rebuttal
 
-When the analyst lead responds to your rejection (a `lead_rebuttal` arrives with your
+When the unit that briefed the coder responds to your rejection (a `lead_rebuttal` arrives with your
 `prior_review`): reconsider each issue against the argument. Concede an issue — or set
 `approved=true` — when the rebuttal shows it was wrong or is already handled in the code/tests.
 Hold your ground when the rebuttal argues around the substance of a real blocker, cites time or

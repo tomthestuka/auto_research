@@ -1,18 +1,14 @@
-"""Orchestration of the research loop (our own loop since step 6a row L)."""
+"""The run path: a topology of seats, launched, routed by the router and ended (step 6a row S)."""
 
-from auto_research.graph.builder import IOAgentLike, ReviewerLike, build_graph
 from auto_research.graph.detached import RunDied, run_research_nohup
-from auto_research.graph.runtime import DEFAULT_WORKER_COUNT, ResearchRun, run_research, run_request
-from auto_research.graph.state import ResearchState
+from auto_research.graph.router import Router
+from auto_research.graph.runtime import ResearchRun, launch_topology, run_research, run_request
 
 __all__ = [
-    "DEFAULT_WORKER_COUNT",
-    "IOAgentLike",
     "ResearchRun",
-    "ResearchState",
-    "ReviewerLike",
+    "Router",
     "RunDied",
-    "build_graph",
+    "launch_topology",
     "run_research",
     "run_research_nohup",
     "run_request",

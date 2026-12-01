@@ -9,9 +9,8 @@ from auto_research.agents.prompts import (
 )
 from auto_research.agents.roles import (
     AgentRole,
+    AnalystAgent,
     AnalystColeadAgent,
-    AnalystLeadAgent,
-    AnalystWorkerAgent,
     CallableModel,
     LibrarianIOAgent,
     ReviewerAgent,
@@ -19,9 +18,8 @@ from auto_research.agents.roles import (
 
 __all__ = [
     "AgentRole",
+    "AnalystAgent",
     "AnalystColeadAgent",
-    "AnalystLeadAgent",
-    "AnalystWorkerAgent",
     "CallableModel",
     "FORBIDDEN_RUNTIME_REFERENCES",
     "LibrarianIOAgent",

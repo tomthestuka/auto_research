@@ -527,8 +527,8 @@ class Unit(AgentRole):
         # scope the unit builds (:meth:`citable`), its open turn's included.
         self._received: list[str] = []
         self._citing: weakref.WeakSet = weakref.WeakSet()
-        #: The briefs its last turn filed, by id (CLAUDE.md §9.8: ``tool_request``, ``what_to_probe``,
-        #: ``follow_up``; a tool brief is the coding pipeline's, consumed inside the turn): what the
+        #: The briefs its last turn filed, by id (CLAUDE.md §9.8: ``tool_request``; a tool brief is the
+        #: coding pipeline's, consumed inside the turn): what the
         #: edge's receiver is handed (the graph or the debate for a starting unit, its parent's inbox
         #: for a spawned one). Empty while a turn runs and after one that did not file; recorded with
         #: the turn's result and rebuilt from it (:meth:`_record_result`, :meth:`_from_result`).
@@ -586,7 +586,8 @@ class Unit(AgentRole):
         return roles.load_prompt(UNIT_PROMPTS[self.definition.prompt], runtime=runtime_name(self),
                                  tools=note_tools(self.definition),
                                  pipeline=bool(self.definition.author_toolkit),
-                                 channel=channel_tools(self.definition))
+                                 channel=channel_tools(self.definition),
+                                 execution=bool(self.definition.execution))
 
     @property
     def pipeline(self) -> Any:
@@ -626,6 +627,16 @@ class Unit(AgentRole):
         from auto_research.units.definitions import REPORTS
 
         return REPORTS[self.definition.report]
+
+    @property
+    def report_briefs(self) -> tuple[str, ...]:
+        """The briefs the unit writes beside its report (its report kind's ``briefs``), less a
+        ``tool_request`` when it holds a coding pipeline: a holder briefs the pipeline itself, and a
+        unit holding none files its request to its parent with its report (step 6a row S)."""
+        briefs = self.report_kind.briefs
+        if self.definition.author_toolkit:
+            briefs = tuple(b for b in briefs if b != "tool_request")
+        return briefs
 
     @property
     def driver(self) -> Any:
@@ -799,21 +810,14 @@ class Unit(AgentRole):
 
     def _answers(self, turn: str) -> dict[str, Any] | None:
         """What turn ``turn``'s report answers (user ruling 10, row 6a N), written by the runtime: the
-        receipt its start names (``task_receipt``: a brief, a job, a graph task; the reviewer's is the
-        request) and its version (the receipt's sha256); a starting seat's first turn handed none answers
-        the run's request (a later one, such as the librarian's pass on a follow-up, names nothing).
+        receipt its start names (``task_receipt``: a brief, a job; the root's route turn names the
+        request, step 6a row S, so every turn answers one) and its version (the receipt's sha256).
         ``None`` with no receipt store or nothing to name."""
-        from auto_research.provenance.store import INPUT_SOURCE, REQUEST_PRODUCER
-
         record = self.turns.get(turn)
         handle = (record.start.get("task_receipt") if record is not None else None) or None
         store = self.receipts
         if store is None:
             return {"receipt": handle, "sha256": None} if handle else None
-        first = next(iter(self.turns), None) == turn and getattr(self, "parent_instance", None) is None
-        if handle is None and first:
-            handle = next((r.handle for r in store.receipts(source=INPUT_SOURCE)
-                           if r.produced_by == REQUEST_PRODUCER), None)
         receipt = store.get(handle) if handle else None
         return {"receipt": handle, "sha256": receipt.sha256 if receipt is not None else None} if handle else None
 

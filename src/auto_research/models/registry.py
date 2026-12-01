@@ -13,8 +13,7 @@ from auto_research.models.types import ModelGroupHandle, ModelHandle, ModelsConf
 REQUIRED_ROLES = frozenset(
     {
         "reviewer",
-        "analyst_lead",
-        "analyst_worker",
+        "analyst",
         "librarian_io",
         # Phase-2 tool-authoring roles — required now that the gated author→review flow is
         # built. Non-required roles will be re-introduced only as the system grows.

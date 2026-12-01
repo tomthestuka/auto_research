@@ -23,10 +23,10 @@ from auto_research.agents.librarian_tools import (
 from auto_research.agents.paper_tools import READ_PAPER_TOOL
 from auto_research.agents.prompts import PROMPT_FILENAMES, UNIT_PROMPT_ROLES, prompts_dir
 from auto_research.agents.react import (
+    ANALYST_REPORT_FIELDS,
+    ANALYST_STATUS_VALUES,
     AUTHOR_CHAIN_TOOL,
     CATALOG_QUERY_TOOL,
-    LEAD_REPORT_FIELDS,
-    LEAD_STATUS_VALUES,
     LIST_ENV_TOOL,
     OVERSEER_FIELDS,
     READ_FILE_TOOL,
@@ -35,8 +35,6 @@ from auto_research.agents.react import (
     USE_ENV_TOOL,
     WEB_FETCH_TOOL,
     WEB_SEARCH_TOOL,
-    WORKER_REPORT_FIELDS,
-    WORKER_STATUS_VALUES,
 )
 from auto_research.agents.report_edit import LIBRARIAN_BLOCKS
 from auto_research.agents.reviewer_tools import (
@@ -60,9 +58,8 @@ class ReportKind:
     ``agents.react.BRIEF_TYPES``, one per kind of outgoing edge, CLAUDE.md §9.8).
 
     The edit tools build their blocks from these (``react.report_blocks``): an analyst report also
-    gets its ``figures`` block, and blocks follow the report document's order, not this tuple's. The
-    analyst worker and lead file one class, ``AnalystReport``, and these fields keep them apart
-    (CLAUDE.md §7), so a report kind is the class and that surface together.
+    gets its ``figures`` block, and blocks follow the report document's order, not this tuple's. A
+    report kind is the class and that surface together (one ``analyst_report`` since step 6a row S).
     """
 
     model: type
@@ -77,16 +74,15 @@ class ReportKind:
 
 
 REPORTS: Mapping[str, ReportKind] = {
-    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES,
-                                  ("follow_up",)),
+    "reviewer_report": ReportKind(ReviewerReport, REVIEWER_REPORT_FIELDS, REVIEWER_STATUS_VALUES),
     "literature_report": ReportKind(
         LiteratureReport,
         tuple(block.field for block in LIBRARIAN_BLOCKS),
         get_args(LiteratureReport.model_fields["status"].annotation),
         brief_workspace=False,
     ),
-    "worker_report": ReportKind(AnalystReport, WORKER_REPORT_FIELDS, WORKER_STATUS_VALUES, ("tool_request",)),
-    "lead_report": ReportKind(AnalystReport, LEAD_REPORT_FIELDS, LEAD_STATUS_VALUES, ("what_to_probe",)),
+    # An analyst's tool_request is offered only to a unit holding no coding pipeline (``Unit.report_briefs``).
+    "analyst_report": ReportKind(AnalystReport, ANALYST_REPORT_FIELDS, ANALYST_STATUS_VALUES, ("tool_request",)),
     # The overseer's verdict on a hand-out (``units.overseer``): no status, no brief.
     "overseer_verdict": ReportKind(OverseerVerdict, OVERSEER_FIELDS, (), brief_workspace=False),
 }
@@ -345,12 +341,7 @@ def check_unit_definitions() -> None:
     and resolves (:func:`load_definitions`), and each graph role the run builds has one, so a missing
     folder, a misnamed toolkit or a role without a definition fails at launch, before any seat spends;
     likewise a grant naming a definition the folder lacks and an environment the run does not define."""
-    from auto_research.agents.roles import (
-        AnalystLeadAgent,
-        AnalystWorkerAgent,
-        LibrarianIOAgent,
-        ReviewerAgent,
-    )
+    from auto_research.agents.roles import AnalystAgent, LibrarianIOAgent, ReviewerAgent
 
     from auto_research.agents.report_jobs import check_report_jobs
 
@@ -358,7 +349,7 @@ def check_unit_definitions() -> None:
     # definition files is judged by the jobs its class is configured with from the first turn.
     check_report_jobs()
     definitions = load_definitions()
-    roles = (ReviewerAgent, LibrarianIOAgent, AnalystWorkerAgent, AnalystLeadAgent)
+    roles = (ReviewerAgent, LibrarianIOAgent, AnalystAgent)
     missing = sorted(role.definition_name for role in roles if role.definition_name not in definitions)
     if missing:
         raise DefinitionError(

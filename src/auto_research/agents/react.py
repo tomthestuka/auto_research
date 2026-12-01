@@ -31,9 +31,7 @@ from pydantic import ValidationError
 from auto_research.agents.report_edit import (
     ANALYST_BLOCKS,
     ANSWER_BLOCKS,
-    FOLLOW_UP_BLOCKS,
     JOB_BLOCKS,
-    PROBE_BLOCKS,
     REVIEWER_BLOCKS,
     TOOL_REQUEST_BLOCKS,
     TOOLSPEC_BLOCKS,
@@ -60,12 +58,10 @@ from auto_research.schemas import (
     TaskBrief,
     AuthoringDecision,
     Dependency,
-    FollowUpBrief,
     MergeFlowResult,
     FigureCitation,
     FigureRef,
     FiguredReport,
-    ProbeBrief,
     ProposedCheck,
     ToolArgument,
     ToolResult,
@@ -1051,31 +1047,18 @@ async def execute_web_fetch(web_source: Any | None, arguments: Mapping[str, Any]
 EDIT_REPORT_TOOL = "edit_report"
 
 
-#: Which report fields each role's ``edit_report`` declares (A3).
-#:
-#: One report class serves both roles, and the SURFACE is what keeps them apart: a worker is never
-#: offered the lead's decision fields. What each hands on is a brief of its own (its report kind's
-#: ``briefs``, CLAUDE.md §9.8), never a field. The alternative — a subclass per role — would have widened ``status`` in a
-#: subtype, so anything typed as the worker's report could receive a value the worker may not file.
-#:
-#: Every name here must be a real field on the report model with a block in the report document
-#: (``report_edit.ANALYST_BLOCKS``, whose hints the tool descriptions list); ``test_schemas.py``
-#: pins both, so the two roles' view of one object cannot drift.
-WORKER_REPORT_FIELDS: tuple[str, ...] = (
-    "summary", "findings", "uncertainty", "status",
-)
-LEAD_REPORT_FIELDS: tuple[str, ...] = (
-    "summary", "findings", "uncertainty", "status", "rework", "rationale",
-)
-
-#: The ``status`` values each surface offers. ``needs_human`` is a cycle decision the lead may
-#: file and a worker may not (F9): a worker that needs a person says so in ``summary``.
-WORKER_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed")
-LEAD_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed", "needs_human")
+#: An analyst's ``edit_report`` fields (A3; one surface since step 6a row S: what a unit does is its
+#: brief). Every name must be a real field on the report model with a block in the report document
+#: (``report_edit.ANALYST_BLOCKS``, whose hints the tool descriptions list); ``test_schemas.py`` pins it.
+#: What an analyst hands on is a brief of its own (its report kind's ``briefs``, CLAUDE.md §9.8).
+ANALYST_REPORT_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "status")
+#: The ``status`` values an analyst files (F9): a report that needs a person is not finished (user
+#: ruling 6, 2026-11-30); the unit messages the human.
+ANALYST_STATUS_VALUES: tuple[str, ...] = ("succeeded", "failed")
 
 
-#: The id of a turn's result report; a brief's id is its type's (``tool_request``, ``what_to_probe``,
-#: ``follow_up``) or, for a tool brief ``author_chain`` files, ``spec<n>`` (C3).
+#: The id of a turn's result report; a brief's id is its type's (``tool_request``) or, for a tool brief
+#: ``author_chain`` files, ``spec<n>`` (C3).
 RESULT_REPORT = "result"
 #: Who a locked brief's receipt names as its producer (``guard.receipts``, B23; imported above).
 _LOCKED_BY = {
@@ -1115,11 +1098,6 @@ BRIEF_TYPES: Mapping[str, BriefType] = {
     "tool_request": BriefType(AnalystToolRequest, TOOL_REQUEST_BLOCKS,
                               ("science_context", "expected_behavior", "observed_issue", "notes",
                                "arguments", "returns")),
-    # The probe goes to the workers only with another round asked for; the follow-up only to a team.
-    "what_to_probe": BriefType(ProbeBrief, PROBE_BLOCKS, ("what_to_probe",),
-                               route=lambda report: bool(getattr(report, "rework", False))),
-    "follow_up": BriefType(FollowUpBrief, FOLLOW_UP_BLOCKS, ("follow_up",),
-                           route=lambda report: getattr(report, "assign_to", None) in ("librarian", "analysts")),
 }
 
 
@@ -1214,7 +1192,7 @@ class ReportWorkspace:
     for a worker; worker keys for the lead) → that source's append-only figure list, whose labels
     reach the model where the figures first appear (a tool result, the lead's task), B18;
     ``prior_report`` is the agent's own last-round report; ``written_report`` is set by each
-    accepted write or edit so ``analyze``/``run_cycle`` read the persisted result back.
+    accepted write or edit so the unit's turn reads the persisted result back.
     """
 
     report_path: Path
@@ -1227,8 +1205,8 @@ class ReportWorkspace:
     # `status` values this role may file: together they ARE the role's report surface (A3).
     # `edit_report_tool_def` is handed the same pair, so what the model is offered and what the
     # handler copies cannot drift. cited_figures/figures are handled separately (FiguredReport).
-    prose_fields: tuple[str, ...] = WORKER_REPORT_FIELDS
-    status_values: tuple[str, ...] = WORKER_STATUS_VALUES
+    prose_fields: tuple[str, ...] = ANALYST_REPORT_FIELDS
+    status_values: tuple[str, ...] = ANALYST_STATUS_VALUES
     # Provenance (P2): the receipts this role may cite (a `ReceiptLookup`, usually a
     # `ScopedLookup` over the run's store) and the source `self:` stands for in its prose. With
     # `receipts` unset the report's numbers are not checked — only a caller with no run (Studio).
@@ -1251,12 +1229,12 @@ class ReportWorkspace:
     viewable: Callable[[str], bool] | None = None
     # The report class whose jobs judge the result report (``agents.report_jobs``, row RC0): the
     # unit definition's report kind, or ``verdict`` for the co-lead.
-    report_class: str = "worker_report"
+    report_class: str = "analyst_report"
 
 
-#: The report fields the provenance check reads: prose a claim can be made in. Decision fields
-#: (`status`, `rework`) are instructions, not claims; a brief is a report of its own.
-_CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "rationale", "answer")
+#: The report fields the provenance check reads: prose a claim can be made in. ``status`` is an
+#: instruction, not a claim; a brief is a report of its own.
+_CLAIM_FIELDS: tuple[str, ...] = ("summary", "findings", "uncertainty", "answer")
 
 
 def report_citations(turn: Any, report: Any) -> Any:
@@ -1282,7 +1260,7 @@ def report_citations(turn: Any, report: Any) -> Any:
     elif receipts is None:
         result = BindingResult()
     else:
-        prose_fields = getattr(holder, "prose_fields", WORKER_REPORT_FIELDS)
+        prose_fields = getattr(holder, "prose_fields", ANALYST_REPORT_FIELDS)
         fields = {
             name: getattr(report, name, None)
             for name in _CLAIM_FIELDS
@@ -1366,8 +1344,8 @@ def _shown_receipts(report: Any) -> list[tuple[str, str]]:
 #: What every lineage refusal says of the chain, and where a value that reaches the store comes from.
 _NO_STORE_END = ("{named} is evidence from {tool}, and its chain reaches no store object: {tool}, and every "
                  "call whose result it took, read no store record and wrote none. ")
-_FROM_THE_STORE = ("a worker runs a tool on a store record, or on a result of a call that read one; a lead asks "
-                   "for that run in what_to_probe, the reviewer in follow_up")
+_FROM_THE_STORE = ("an analyst runs a tool on a store record, or on a result of a call that read one; a parent "
+                   "asks a child for that run in its brief")
 
 
 def citations_lineage(turn: Any, report: Any) -> list[str]:
@@ -1612,9 +1590,10 @@ def report_written(turn: Any, report: Any) -> list[str]:
     ]
 
 
-def worker_rules(turn: Any, report: Any) -> list[str]:
-    """Job ``route`` of the worker's report: a summary; ``succeeded`` lists findings; a catalog with
-    figures places one."""
+def analyst_rules(turn: Any, report: Any) -> list[str]:
+    """Job ``route`` of an analyst's report: a summary; ``succeeded`` lists findings; figures its own
+    tools produced (its catalog's ``self`` slot) place one (a child's figures may be placed, never
+    required: step 6a row S)."""
     workspace = turn.report
     problems: list[str] = []
     if not str(getattr(report, "summary", "") or "").strip():
@@ -1629,7 +1608,7 @@ def worker_rules(turn: Any, report: Any) -> list[str]:
             "the briefing; when the work could not be completed, declare status 'failed' and say "
             "in summary what blocked it."
         )
-    uncited = sum(len(figs) for figs in (getattr(workspace, "catalog", None) or {}).values())
+    uncited = len((getattr(workspace, "catalog", None) or {}).get("self") or ())
     if uncited and not getattr(report, "figures", None):
         problems.append(
             f"{uncited} figure(s) are in your catalog and the report places none. List the ones "
@@ -1668,19 +1647,19 @@ def answer_rules(turn: Any, report: Any) -> list[str]:
     return []
 
 
-def _result_problems(result_class: str, workspace: Any, cycle: Any = None) -> list[str]:
+def _result_problems(result_class: str, workspace: Any) -> list[str]:
     """The result report's ``turn_end`` jobs of ``result_class`` over ``workspace``, read on their own
     (its briefs are :func:`turn_brief_problems`'s): the problems' texts."""
     from auto_research.agents.report_jobs import class_jobs
     from auto_research.guard.jobs import RESULT, UnitTurn, run
 
-    turn = UnitTurn(report=workspace, cycle=cycle)
+    turn = UnitTurn(report=workspace)
     return [p.text for p in run([(RESULT, workspace.written_report, class_jobs(result_class))], "turn_end", turn)]
 
 
-def worker_report_problems(workspace: ReportWorkspace | None) -> list[str]:
-    """The analyst worker's result report as its ``turn_end`` judges it (its class's jobs), texts."""
-    return [] if workspace is None else _result_problems("worker_report", workspace)
+def analyst_report_problems(workspace: ReportWorkspace | None) -> list[str]:
+    """An analyst's result report as its ``turn_end`` judges it (its class's jobs), texts."""
+    return [] if workspace is None else _result_problems("analyst_report", workspace)
 
 
 def _written_report(workspace: "ReportWorkspace | None") -> Any | None:
@@ -1693,82 +1672,12 @@ def _written_report(workspace: "ReportWorkspace | None") -> Any | None:
     return getattr(workspace, "written_report", None) if workspace is not None else None
 
 
-def lead_rules(turn: Any, report: Any) -> list[str]:
-    """Job ``route`` of the analyst lead's report (A6). The lead's report **is** its decision, so
-    completeness is checked here rather than by a schema: ``edit_report`` stays permissive so a
-    partial write mid-turn is legal, and this is the door.
-
-    * **``rework`` with no ``what_to_probe`` brief**, or with no rounds left. The probe reaches
-      every worker verbatim as their next instruction, so "go again" with nothing to go on is not a
-      decision; and the cap is Python's, named here rather than discovered by the model. The brief's
-      own jobs (its handles) run on the brief.
-    * **A conclusion with no findings.** ``rework=False`` means this report IS the analysis result.
-
-    A coding session still open is refused for every holder of a coding pipeline, whatever its
-    report class (``units.pipeline.Pipeline.exit_problems``, row K4).
-    """
-    cycle, workspace = turn.cycle, turn.report
-    problems: list[str] = []
-    if report is not None:
-        if getattr(report, "rework", False):
-            if "what_to_probe" not in (getattr(workspace, "briefs", None) or {}):
-                problems.append(
-                    "Your report asks for another round and no what_to_probe brief is written. Write "
-                    "it with write_report and report set to what_to_probe: that text is handed to "
-                    "every worker verbatim as their next instruction, so it says what to do."
-                )
-            if not str(getattr(report, "rationale", "") or "").strip():
-                problems.append(
-                    "Your report asks for another round but rationale is empty. Say what evidence "
-                    "gap or disagreement one more pass would close."
-                )
-            if cycle is not None and cycle.rounds_left <= 0:
-                problems.append(
-                    "No debate rounds remain, so another round cannot be granted. Conclude on the "
-                    "evidence you have (rework=false) — an honest 'this is not settled' is a "
-                    "correct outcome."
-                )
-        else:
-            if not str(getattr(report, "summary", "") or "").strip():
-                problems.append(EMPTY_SUMMARY)
-            if not _filled(getattr(report, "findings", None)):
-                # Offer the rework route only while a round remains: at the cap it is refused.
-                route = (
-                    "; or set rework to true, with # rationale and a what_to_probe brief, when the "
-                    "work has not established anything yet."
-                    if cycle is None or cycle.rounds_left > 0 else
-                    ". No debate rounds remain, so a finding may state what is not settled, "
-                    "citing the receipts it rests on."
-                )
-                problems.append(
-                    "Your report concludes the analysis (rework false) but lists no findings. Write "
-                    "each result as a '- ' item under # findings, one item per result citing its "
-                    "receipts, and keep summary to the briefing" + route
-                )
-    return problems
-
-
-def lead_turn_problems(
-    cycle: "LeadCycle | None", workspace: "ReportWorkspace | None",
-) -> list[str]:
-    """The analyst lead's result report as its ``turn_end`` judges it (its class's jobs), texts; with
-    no workspace, nothing (no report, no rule to read)."""
-    if workspace is None:
-        from auto_research.guard.jobs import UnitTurn
-
-        return lead_rules(UnitTurn(report=None, cycle=cycle), None)
-    return _result_problems("lead_report", workspace, cycle)
-
-
-#: What a placed figure's handle names, per surface (A1): a worker places only its own figures;
-#: the lead places each worker's, by that worker's key.
-_FIGURE_SOURCE_WORKER = (
-    "Each figure line is '- [self:index]', the label the tool result that produced the figure "
-    "gives it. When your catalog holds figures, place at least one; turn_end checks this."
-)
-_FIGURE_SOURCE_LEAD = (
-    "Each figure line names the worker whose figure it is, as your task's figure_catalog labels "
-    "it: '- [analyst_worker_0:3]'."
+#: How an analyst places a figure (A1): its own by ``[self:index]``, a child's by the child's name, as the
+#: child's delivered report labels it (step 6a row S).
+_FIGURE_SOURCE = (
+    "Each figure line is '- [self:index]' for a figure your tools produced, by the label its tool result "
+    "gives it, or '- [<child>:index]' for a figure a child's report placed, by the label its delivered "
+    "report gives it. When your own tools produced figures, place at least one; turn_end checks this."
 )
 
 #: What the analysts' edit tools add after the layout: how numbers and figures are cited.
@@ -1840,8 +1749,7 @@ def _role_extra(prose_fields: Sequence[str], report_model: type | None, descript
         return description
     if report_model is not None and not _is_figured(report_model):
         return ""
-    figures = _FIGURE_SOURCE_LEAD if "rework" in prose_fields else _FIGURE_SOURCE_WORKER
-    return f"{figures} {_ANALYST_EVIDENCE}"
+    return f"{_FIGURE_SOURCE} {_ANALYST_EVIDENCE}"
 
 
 def _role_status_values(prose_fields: Sequence[str], status_values: Sequence[str]) -> tuple[str, ...]:
@@ -1849,8 +1757,8 @@ def _role_status_values(prose_fields: Sequence[str], status_values: Sequence[str
 
 
 def edit_report_tool_def(
-    prose_fields: tuple[str, ...] = WORKER_REPORT_FIELDS,
-    status_values: tuple[str, ...] = WORKER_STATUS_VALUES,
+    prose_fields: tuple[str, ...] = ANALYST_REPORT_FIELDS,
+    status_values: tuple[str, ...] = ANALYST_STATUS_VALUES,
     report_model: type | None = None,
     description: str | None = None,
     briefs: Sequence[str] = (),
@@ -1871,8 +1779,8 @@ def edit_report_tool_def(
 
 
 def write_report_tool_def(
-    prose_fields: tuple[str, ...] = WORKER_REPORT_FIELDS,
-    status_values: tuple[str, ...] = WORKER_STATUS_VALUES,
+    prose_fields: tuple[str, ...] = ANALYST_REPORT_FIELDS,
+    status_values: tuple[str, ...] = ANALYST_STATUS_VALUES,
     report_model: type | None = None,
     description: str | None = None,
     briefs: Sequence[str] = (),
@@ -1889,14 +1797,9 @@ def write_report_tool_def(
 #: What each brief a unit writes is for, in the ``report`` argument (its receiver reads it verbatim).
 _BRIEF_PURPOSE = {
     "tool_request": (
-        "a capability the toolkit lacks, or a tool that misbehaves: the request goes to whoever "
-        "briefs the coding pipeline, who decides the package, the build and the checks. Write it "
-        "only when the task needs one"),
-    "what_to_probe": (
-        "what the analysts do next when your report sets rework true: handed to every worker "
-        "verbatim as their next instruction"),
-    "follow_up": (
-        "the task of the team your report assigns (librarian or analysts), handed to it verbatim"),
+        "a capability the toolkit lacks, or a tool that misbehaves: the request goes to your parent "
+        "with your report, and the unit that briefs the coding pipeline decides the package, the build "
+        "and the checks. Write it only when the task needs one"),
 }
 
 _SPEC_TEXT = (
@@ -1968,11 +1871,11 @@ def report_shape_notes(
     """Warnings on a report whose results sit in ``summary`` rather than ``findings`` (A1/A2).
 
     Never refusals. ``findings_required`` is whether ``turn_end`` will refuse this report with no
-    findings (a worker's or librarian's 'succeeded', a lead's ``rework`` false): then an empty
+    findings (an analyst's or librarian's 'succeeded'): then an empty
     ``findings`` is named with that rule. Otherwise, by ruling (human, 2026-10-18), a summary longer
     than the findings combined draws a warning — for a report that carries results
-    (``carries_results``: the callers pass ``findings_required``, so an honest 'failed' and a lead's
-    ``rework`` request, which have no results to move, draw none).
+    (``carries_results``: the callers pass ``findings_required``, so an honest 'failed', which has no
+    results to move, draws none).
     ``cite`` says how this role's findings cite their support (receipts for the analysts, document
     handles for the librarian). Shown by ``edit_report`` on every save and by ``turn_end``
     (:func:`report_warnings`).
@@ -1994,16 +1897,13 @@ def report_shape_notes(
 
 
 def _findings_required(workspace: ReportWorkspace, report: Any) -> bool:
-    """turn_end's rule: a lead's conclusion (rework false) needs findings; any other analyst
-    report needs them when it declares 'succeeded'."""
-    if "rework" in workspace.prose_fields:
-        return not getattr(report, "rework", False)
+    """turn_end's rule: an analyst report needs findings when it declares 'succeeded'."""
     return getattr(report, "status", None) == "succeeded"
 
 
 def _shape_notes_for(workspace: ReportWorkspace, report: Any) -> list[str]:
-    # A report carries results exactly where turn_end requires findings: an honest 'failed' or a
-    # lead's rework request has none to move, so it draws no summary warning.
+    # A report carries results exactly where turn_end requires findings: an honest 'failed' has
+    # none to move, so it draws no summary warning.
     required = _findings_required(workspace, report)
     return report_shape_notes(
         getattr(report, "summary", None), getattr(report, "findings", None),
@@ -2053,8 +1953,7 @@ def _figure_problems(workspace: ReportWorkspace, citations: list[dict]) -> list[
 def _draft_outline(workspace: ReportWorkspace, report: Any | None) -> str:
     # What an empty block reads as, where that is a decision: the default is a value too.
     unset = {
-        "status": "reads as 'failed'", "rework": "reads as false",
-        "accepted": "reads as false", "assign_to": "no one assigned",
+        "status": "reads as 'failed'", "accepted": "reads as false",
     }
     return outline(_report_values(workspace, report), _blocks(workspace), unset)
 
@@ -3218,59 +3117,6 @@ LEAD_FORM_TOOLS: frozenset[str] = frozenset({AUTHOR_CHAIN_TOOL})
 #: them before its other extra tools, among the tools the report tools follow (``guard.report``).
 CODING_PIPELINE_NAMES: frozenset[str] = frozenset(
     {WAIT_FOR_REPLY_TOOL, SUBMIT_TOOL, RESPOND_TO_REVIEW_TOOL, AUTHOR_CHAIN_TOOL})
-
-
-@dataclass
-class LeadCycle:
-    """One analysis cycle's state, wired onto the lead's provider for the whole cycle.
-
-    **No stage.** One cycle is one ReAct loop, and the loop ends on ``turn_end`` when the lead's
-    report is complete (A4). The stage desk it replaced was a second mechanism saying what the
-    report already says, and its author stage had no instruction text of its own.
-
-    ``rounds_left`` is the debate rounds the cap still allows, checked at ``turn_end`` so a report
-    asking for rework with no rounds left is refused with the cap named: Python owns the caps, the
-    loop owns the choice. The coding chain the lead may brief in the same turn is its unit's coding
-    pipeline's (``units.pipeline.Chain``, row K4), whatever the holder.
-    """
-
-    rounds_left: int = 0
-
-
-@dataclass
-class LeadCycleOutcome:
-    """What one turn of the lead's cycle loop concluded (``AnalystLeadAgent.run_cycle``).
-
-    ``report`` is the decision (A3): the lead writes it with ``edit_report`` and ends its turn on
-    ``turn_end``, and its ``rework`` flag says whether the analysts go again. ``None`` means the
-    lead never wrote one, which is the failure the caller treats as such — nothing is composed on
-    its behalf ([F6]). ``filed`` records how the turn ended, for the ledger.
-
-    ``decision`` (the brief it wrote, if any), ``authored``, ``committed`` and the remaining
-    ``author_budget`` record what the chain did, so the caller can reload discovery, restart the
-    sandboxes and rerun the workers (A8/A11) without asking the model anything.
-    """
-
-    filed: str | None
-    report: Any | None = None
-    decision: AuthoringDecision | None = None
-    authored: list[MergeFlowResult] = field(default_factory=list)
-    committed: int = 0
-    author_budget: int = 0
-
-    @property
-    def authored_chain(self) -> bool:
-        """Whether this cycle briefed a chain at all.
-
-        A committed tool is new evidence the current reports predate, so [A8]'s rerun-once happens
-        between cycles: the caller reruns the workers and the lead judges a fresh set next cycle.
-        """
-        return self.decision is not None
-
-    @property
-    def wants_another_round(self) -> bool:
-        """The lead's report asks for one more debate round."""
-        return bool(getattr(self.report, "rework", False))
 
 
 def _nullable(schema: dict) -> dict:
@@ -4691,7 +4537,6 @@ class ReadOnlyToolProvider:
         include_open_paper: bool = True,
         catalog: Mapping[str, Any] | None = None,
         authoring_session: Any | None = None,
-        cycle: LeadCycle | None = None,
         report_workspace: ReportWorkspace | None = None,
         turn_end_validator: Callable[[], list[str]] | None = None,
         receipts: Any | None = None,
@@ -4723,9 +4568,6 @@ class ReadOnlyToolProvider:
 
             self.extra_tools += session_tools(lambda: authoring_session, scope=self.scope)
         self.pipeline = pipeline
-        # The lead's cycle (its debate rounds left), read by its turn's checks; None for every other
-        # role.
-        self.cycle = cycle
         # The analyst lead (not the reviewer) reads the stores' catalogs (``catalog_query``) to see
         # what data the stores hold before it briefs a tool: store name → its own reader-class login
         # (``store.keys.Credentials``, step 0b S9). Empty or None ⇒ the tool is not declared.

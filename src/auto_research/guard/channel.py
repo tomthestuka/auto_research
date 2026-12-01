@@ -423,38 +423,21 @@ class ChannelGuard(Hook):
 
 
 def spawned_parent(seat: Any) -> str | None:
-    """Where ``seat``'s own failures go when it is a spawned instance: its parent (its pointer, set by
-    the run's spawn registry); ``None`` for a starting unit. The one rule of a failure's scope (user
-    ruling 2026-11-23): a spawned unit's crash or exhausted turn is its recorded failure told to its
-    parent; a starting unit's follows the graph's rules (an exhausted resumed turn ends the run, D6)."""
+    """Where ``seat``'s own failures go when it has a parent unit: its parent (its pointer, set by the
+    run's spawn registry for every unit under the root, a starting seat's included: step 6a row S);
+    ``None`` for the root. The one rule of a failure's scope (user ruling 2026-11-23): a unit's crash or
+    exhausted turn is its recorded failure told to its parent; the root's follows the run's rules (an
+    exhausted resumed turn ends the run, D6)."""
     parent = getattr(seat, "parent_instance", None)
     return parent if isinstance(parent, str) and parent else None
 
 
 def _parent_of(seat: Any) -> str | None:
-    """The key of the unit ``seat`` reports to: a spawned instance's parent (its pointer, set by the
-    run's spawn registry, step 5); a starting unit's as the graph routes its role; ``None`` for a
-    role with no parent."""
-    parent = spawned_parent(seat)
-    if parent is not None:
-        return parent
-    role = getattr(seat, "role", "") or ""
-    from auto_research.agents.roles import (
-        LEAD_KEY,
-        AnalystLeadAgent,
-        AnalystWorkerAgent,
-        LibrarianIOAgent,
-        ReviewerAgent,
-    )
+    """The key of the unit ``seat`` reports to: its parent (its pointer, :func:`spawned_parent`), or the
+    human for the root (step 6a row S: one parent rule, the topology's tree)."""
     from auto_research.hitl.router import HUMAN
 
-    # The reviewer's key is its role (units.wiring.wire_unit names it by its instance).
-    return {
-        AnalystWorkerAgent.role: LEAD_KEY,
-        AnalystLeadAgent.role: ReviewerAgent.role,
-        LibrarianIOAgent.role: ReviewerAgent.role,
-        ReviewerAgent.role: HUMAN,
-    }.get(role)
+    return spawned_parent(seat) or HUMAN
 
 
 def coding_sessions(tools: Any) -> dict[str, Any]:

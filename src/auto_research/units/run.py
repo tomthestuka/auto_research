@@ -200,8 +200,9 @@ class Run:
 
     # -- the two requests ---------------------------------------------------------------------
 
-    def start(self, definition: UnitDefinition, *, instance: str) -> Instance:
-        """Record ``instance``, a starting unit of ``definition`` (depth 0, counted). Raises
+    def start(self, definition: UnitDefinition, *, instance: str, parent: str | None = None) -> Instance:
+        """Record ``instance``, a starting unit of ``definition`` (depth 0, counted; ``parent``, the seat
+        it reports to in the run's topology, its pointer for the teardown order, step 6a row S). Raises
         :class:`SpawnRefused` when its grant asks for more than the run's caps, its reach lies beyond
         the run's scope or the run's count is spent."""
         _segment(instance, "instance")
@@ -211,7 +212,7 @@ class Run:
         self._grant_caps(definition, self.max_agents, self.max_depth, instance)
         self._reach(definition, instance)
         self._count(self.max_agents, instance)
-        return self._record(definition, instance, parent=None, call=None, depth=0,
+        return self._record(definition, instance, parent=parent, call=None, depth=0,
                             caps=(self.max_agents, self.max_depth))
 
     def spawn(self, parent: Instance | str, definition: UnitDefinition, *, call: str,
@@ -390,13 +391,15 @@ class Run:
 
 def spawned_instances(rows: Any) -> list[tuple[str, str, str]]:
     """``(instance, parent, call)`` of every instance the run's spawn registry created, as its ledger
-    rows hold them, in creation order: each opened child (``unit.spawn`` with a parent) and each child
+    rows hold them, in creation order: each opened child (``unit.spawn`` with a parent and a call) and each child
     that failed while it was wired (``spawn.failed``, counted as the run counted it), each once."""
     seen: dict[str, tuple[str, str]] = {}
     for row in rows:
         event, data = row.get("event"), row.get("data") or {}
         if event not in ("unit.spawn", "spawn.failed") or not isinstance(data, Mapping) or not data.get("parent"):
             continue
+        if event == "unit.spawn" and not data.get("call"):
+            continue  # a starting seat under its parent (step 6a row S): the launch's, never the registry's
         name = str(data.get("instance") or row.get("actor") or "") if event == "spawn.failed" else str(row.get("actor") or "")
         if name and name not in seen:
             seen[name] = (str(data["parent"]), str(data.get("call") or name))

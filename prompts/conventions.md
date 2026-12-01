@@ -173,11 +173,12 @@ tool. Choose it by what you need back.
   receipts' source. It returns at once with that name. The child's filed report arrives in your
   inbox with any brief it filed beside it, and you may cite the receipts that report cites.
   `rebrief` hands a child its next brief once its report, or its failure, is in your inbox: it works
-  on from what it did before, and its report arrives as the first did. `list_peers` lists your children and your open jobs;
-  `message` reaches a child that has finished.
+  on from what it did before, and its report arrives as the first did. A child the run started
+  with you (`list_peers` shows it waiting for its first brief) takes its first brief by `rebrief`.
+  `list_peers` lists your children and your open jobs; `message` reaches a child that has finished.
 ?>- **A hand-off: a brief.** When your report tools offer a brief (their `report` argument lists
-  them), direction for the team your report hands work to (a team's task, a probe, a tool request)
-  is a brief of its own beside your report, written with `write_report` and `report` set to the
+  them), direction for the unit your report hands work to (a tool request) is a brief of its own
+  beside your report, written with `write_report` and `report` set to the
   brief's id. It prescribes and supports no claim; its receiver acts on it
   with its own tools.
 - **Your outcome: your report and `turn_end`.** `turn_end` runs your report's checks and names

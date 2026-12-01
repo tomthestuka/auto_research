@@ -100,18 +100,25 @@ def _stopped_while_calling_a_tool(run):
 
 @pytest.mark.parametrize("role", ROLES)
 def test_a_cancel_is_never_contained(role, tmp_path):
-    # §9.3.8 cancellation is not an exception a unit contains
+    # §9.3.8 cancellation is not an exception a unit contains. Per seat kind (step 6a row S, ruled): the
+    # root serves on after the cancel; a child's turn is cancelled with the run's stop (the stop closes the
+    # spawn registry, leaf to root) and recorded stopped, never contained as its failure.
     async def go():
         async with open_run(tmp_path) as run:
             with pytest.raises(asyncio.CancelledError):
                 await run.turn(role, [_stopped_while_calling_a_tool(run)])
-            again = await run.turn(role, run.file_script(role))  # the seat serves on
-            return [e["event"] for e in run.ledger_events()], again
+            if role != "reviewer":
+                return [e["event"] for e in run.ledger_events()], None, run.spawner.children[run.unit(role)]
+            again = await run.turn(role, run.file_script(role))  # the root serves on
+            return [e["event"] for e in run.ledger_events()], again, None
 
-    events, again = asyncio.run(go())
+    events, again, child = asyncio.run(go())
 
     assert not [e for e in events if e.endswith(d.MODEL_CALL_FAILED)]
-    assert again.filed and again.error is None
+    if role == "reviewer":
+        assert again.filed and again.error is None
+    else:  # stopped with the run, no failure recorded or delivered for it
+        assert child.status == "stopped" and child.last_failure is None and child.last_report is None
 
 
 @pytest.mark.parametrize("role", ROLES)

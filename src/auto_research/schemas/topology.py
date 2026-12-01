@@ -159,16 +159,36 @@ class Topology(BaseModel):
         return self
 
 
+#: The default topology's coordinating analyst (step 6a row S): the brief the human writes for it before
+#: the launch (it opens its first brief from the reviewer, main's ruling Q1), and its capabilities as seat
+#: edits over the analyst template, which holds a working analyst's values (user ruling 2026-11-30).
+COORDINATOR_BRIEF = (
+    "You coordinate the analysis. Cut the work your parent briefs you on into tasks, spawn analysts to run "
+    "them on the data, weigh their reports, re-brief them where the evidence is thin, and file the analysis "
+    "that answers the brief."
+)
+COORDINATOR_EDITS: dict[str, Any] = {
+    "summary": "Coordinates the analysts: cuts the work into tasks, weighs their reports, and briefs new tools.",
+    "model": "analyst/claude_opus_5",
+    "tool_sets": ["read_file", "list_dir", "web", "catalog"],
+    "execution": False,
+    "toolkits": [],
+    "grant": {"spawn": ["analyst"], "author_tools": ["research_toolkit"]},
+    "reach": {"read": ["run", "papers", "toolkits"], "write": [], "stores": {"db": "reader"},
+              "network": True, "environments": []},
+}
+
+
 def default_topology() -> Topology:
-    """Today's starting team as seats, every seat its template's values (no edits): the reviewer (the
-    root, the human edge), the librarian and the analyst lead under it, and the two analyst workers
-    under the lead."""
+    """The default starting team (step 6a row S): the reviewer (the root, the human edge), the librarian
+    under it, and the coordinating analyst ``analyst_lead`` under it (:data:`COORDINATOR_BRIEF`,
+    :data:`COORDINATOR_EDITS`), which spawns the working analysts. Config-free: the launch names each other
+    seat's model member (``graph.runtime.launch_topology``)."""
     return Topology(name="default", seats=(
         SeatSpec(name="reviewer", definition="reviewer", human=True),
         SeatSpec(name="librarian_io", definition="librarian_io", parent="reviewer"),
-        SeatSpec(name="analyst_lead", definition="analyst_lead", parent="reviewer"),
-        SeatSpec(name="analyst_worker_0", definition="analyst_worker", parent="analyst_lead"),
-        SeatSpec(name="analyst_worker_1", definition="analyst_worker", parent="analyst_lead"),
+        SeatSpec(name="analyst_lead", definition="analyst", parent="reviewer", brief=COORDINATOR_BRIEF,
+                 edits=COORDINATOR_EDITS),
     ))
 
 
@@ -178,6 +198,8 @@ def reviewer_only() -> Topology:
 
 
 __all__ = [
+    "COORDINATOR_BRIEF",
+    "COORDINATOR_EDITS",
     "NAME_MAX",
     "NAME_RULE",
     "RESERVED_NAMES",

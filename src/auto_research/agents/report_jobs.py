@@ -3,8 +3,8 @@ ordered job lists, read from ``orchestration.yaml`` (``report_jobs:``; user ruli
 report class's jobs are configuration, frozen at runtime; a unit definition names none).
 
 A class is a result report kind (``units.definitions.REPORTS``: ``reviewer_report``,
-``literature_report``, ``worker_report``, ``lead_report``), a brief kind (``tool_request``,
-``what_to_probe``, ``follow_up``, and ``tool_brief`` for a chain link ``spec<n>``), the co-lead's
+``literature_report``, ``analyst_report``), a brief kind (``tool_request``, and ``tool_brief`` for a
+chain link ``spec<n>``), the co-lead's
 ``verdict``, the overseer's ``overseer_verdict`` on a hand-out, a job (``job``) and its ``answer``, or a
 task brief (``brief``: what ``spawn`` and ``rebrief`` hand a child, row 6a N). Every class is configured; a class lists only jobs of this registry, in pipeline order
 (``guard.jobs.JOB_NAMES``). The write tools parse a document before any job runs (``parse`` at a
@@ -33,8 +33,8 @@ TASK_BRIEF_CLASS = "brief"
 OVERSEER_CLASS = "overseer_verdict"
 #: Every report class the runtime files, each configured.
 REPORT_CLASSES: tuple[str, ...] = (
-    "reviewer_report", "literature_report", "worker_report", "lead_report",
-    "tool_request", "what_to_probe", "follow_up", TOOL_BRIEF_CLASS, "verdict", JOB_CLASS, ANSWER_CLASS,
+    "reviewer_report", "literature_report", "analyst_report",
+    "tool_request", TOOL_BRIEF_CLASS, "verdict", JOB_CLASS, ANSWER_CLASS,
     OVERSEER_CLASS, TASK_BRIEF_CLASS,
 )
 
@@ -60,9 +60,8 @@ def _jobs() -> dict[str, Job]:
         "citations_evidence": Job("evidence", "turn_end", react.citations_evidence),
         "citations_lineage": Job("evidence", "turn_end", react.citations_lineage),
         "bound_name": Job("route", "write", react.bound_name),
-        "worker_rules": Job("route", "turn_end", react.worker_rules),
+        "analyst_rules": Job("route", "turn_end", react.analyst_rules),
         "answer_rules": Job("route", "turn_end", react.answer_rules),
-        "lead_rules": Job("route", "turn_end", react.lead_rules),
         "reviewer_rules": Job("route", "turn_end", reviewer_tools.reviewer_rules),
         "librarian_rules": Job("route", "turn_end", librarian_tools.librarian_rules),
         "verdict_rules": Job("route", "turn_end", roles.verdict_rules),
@@ -71,14 +70,14 @@ def _jobs() -> dict[str, Job]:
 
 
 #: The result report kinds, the brief kinds and the verdict.
-RESULT_CLASSES: tuple[str, ...] = ("reviewer_report", "literature_report", "worker_report", "lead_report")
-BRIEF_CLASSES: tuple[str, ...] = ("tool_request", "what_to_probe", "follow_up", TOOL_BRIEF_CLASS)
+RESULT_CLASSES: tuple[str, ...] = ("reviewer_report", "literature_report", "analyst_report")
+BRIEF_CLASSES: tuple[str, ...] = ("tool_request", TOOL_BRIEF_CLASS)
 #: Each result kind's own role job.
 ROLE_JOBS: Mapping[str, str] = {"reviewer_report": "reviewer_rules", "literature_report": "librarian_rules",
-                                "worker_report": "worker_rules", "lead_report": "lead_rules"}
+                                "analyst_report": "analyst_rules"}
 #: The classes each job was written for: a job on another class is refused at launch (a check run on
 #: a report it cannot read would fault mid-turn). A write-stage job fits only classes whose editor runs
-#: write jobs (the shared editor's: the worker's and the lead's result, the briefs).
+#: write jobs (the shared editor's: the analyst's result, the briefs).
 FITS: Mapping[str, frozenset[str]] = {
     # Every class but the verdict (its own parse job): a report is written, and holds no ⟦ ⟧ (row 5).
     "report_written": frozenset({*RESULT_CLASSES, ANSWER_CLASS, *BRIEF_CLASSES, JOB_CLASS, TASK_BRIEF_CLASS}),
@@ -86,7 +85,7 @@ FITS: Mapping[str, frozenset[str]] = {
     "citations_resolve": frozenset({*RESULT_CLASSES, ANSWER_CLASS}),
     "citations_evidence": frozenset({*RESULT_CLASSES, ANSWER_CLASS}), "answer_rules": frozenset({ANSWER_CLASS}),
     "citations_lineage": frozenset({*RESULT_CLASSES, ANSWER_CLASS}),
-    "figures_in_catalog": frozenset({"worker_report", "lead_report"}),
+    "figures_in_catalog": frozenset({"analyst_report"}),
     **{job: frozenset({kind}) for kind, job in ROLE_JOBS.items()},
     "librarian_support": frozenset({"literature_report"}), "reviewer_render": frozenset({"reviewer_report"}),
     "brief_handles": frozenset({*BRIEF_CLASSES, JOB_CLASS, TASK_BRIEF_CLASS}),

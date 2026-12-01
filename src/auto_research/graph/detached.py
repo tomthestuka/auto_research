@@ -263,7 +263,7 @@ def _default_launcher(
     chatter: int,
     report_formats: list[str] | None,
     human_channel: str | None,
-    max_iterations: int | None,
+    topology: str | None = None,
     resume: bool = False,
     overseer: bool = False,
 ) -> int:
@@ -287,8 +287,8 @@ def _default_launcher(
             argv += ["--constraint", constraint]
         for fmt in (report_formats or []):
             argv += ["--report-format", fmt]
-        if max_iterations is not None:
-            argv += ["--max-iterations", str(max_iterations)]
+        if topology is not None:
+            argv += ["--topology", str(topology)]
         if overseer:  # a resume runs as its launch recorded
             argv += ["--overseer"]
     backend_log = _record(run_directory, _BACKEND_LOG)
@@ -331,7 +331,7 @@ async def run_research_nohup(
     chatter: int = 10,
     report_formats: str | list[str] | None = None,
     human_channel: str | None = None,
-    max_iterations: int | None = None,
+    topology: str | Path | None = None,
     run_id: str = "auto",
     overwrite: bool = False,
     resume: bool = False,
@@ -409,7 +409,7 @@ async def run_research_nohup(
             )
         _record(rdir, _RESULT_FILE).unlink(missing_ok=True)  # clear a stale terminal marker
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, max_iterations=max_iterations, resume=True)
+                  human_channel=human_channel, resume=True)
 
     status = run_status(rdir)
     if status == "done":
@@ -431,7 +431,7 @@ async def run_research_nohup(
         _relaunch_resume()
     elif status == "absent":
         _launcher(request, rid, rdir, chatter=chatter, report_formats=formats,
-                  human_channel=human_channel, max_iterations=max_iterations, resume=resume,
+                  human_channel=human_channel, topology=topology, resume=resume,
                   **({"overseer": True} if overseer else {}))
 
     # Alive (a prior launch still running) or just launched → tail to a terminal state,

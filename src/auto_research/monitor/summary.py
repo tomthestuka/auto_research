@@ -126,14 +126,12 @@ def build_run_summary(events: Iterable[Any]) -> dict[str, Any]:
             summary["error"] = str(data.get("error", ""))
         elif name == "run.honest_failure":
             summary["status"] = "honest_failure"
-        elif name == "reviewer.review.verdict":
-            verdict = data.get("verdict")
-            if isinstance(verdict, Mapping) and verdict.get("assign_to") == "human":
+        elif name == "reviewer.route.filed":
+            verdict = data.get("report")  # the root's report to the human (step 6a row S)
+            if isinstance(verdict, Mapping):
                 accepted = bool(verdict.get("accepted"))
                 summary["verdict_rationale"] = str(verdict.get("rationale", ""))
         elif name == "run.finish":
-            summary["lit_iterations"] = data.get("lit_iterations")
-            summary["analysis_iterations"] = data.get("analysis_iterations")
             summary["human_rounds"] = data.get("human_rounds")
 
         if name in _HITL_TOOLS and (name != "channel.message" or data.get("to") == "human"):
@@ -211,9 +209,7 @@ def render_run_summary(summary: Mapping[str, Any]) -> str:
         )
 
     lines.append(
-        f"  iterations   literature {summary.get('lit_iterations', '?')} · "
-        f"analysis {summary.get('analysis_iterations', '?')} · "
-        f"reports to the human {summary.get('human_rounds', '?')} · "
+        f"  iterations   reports to the human {summary.get('human_rounds', '?')} · "
         f"HITL raises {summary.get('hitl_raises', 0)}"
     )
     lines.append(

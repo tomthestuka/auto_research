@@ -56,7 +56,8 @@ class UnitTurn:
     """What a turn's jobs read: one shape for every check.
 
     ``report`` is the turn's report holder (a report workspace; the librarian's: its provider);
-    ``cycle`` the lead's; ``lookup``, ``budgets`` and ``render`` the reviewer's; ``viewable`` what a
+    ``lookup`` and ``render`` the reviewer's (``render`` only at the root holding the human edge);
+    ``viewable`` what a
     brief may name beyond the unit's scope (a receipt that reached it by message); ``records`` the
     unit's view of the store's records (``store.records.StoreRecords``; ``None`` with no store keys);
     ``report_class`` the result report's class when it is not the unit's kind (a job's answer);
@@ -66,9 +67,7 @@ class UnitTurn:
     """
 
     report: Any
-    cycle: Any = None
     lookup: Any = None
-    budgets: Mapping[str, int] | None = None
     render: Any = None
     viewable: Callable[[str], bool] | None = None
     records: Any = None

@@ -14,7 +14,7 @@ NonEmptyStr = Annotated[str, Field(min_length=1)]
 
 
 class AnalystReport(FiguredReport):
-    """Worker or lead analysis output.
+    """An analyst's report (one class for every analyst, step 6a row S: what a unit does is its brief).
 
     Extends :class:`FiguredReport`, so it carries ``cited_figures`` (the catalog handles the
     author selects) and the runtime-resolved, ordered ``figures`` (Figure 1 = ``figures[0]``);
@@ -44,25 +44,7 @@ class AnalystReport(FiguredReport):
     uncertainty: str | None = Field(
         default=None, description="The dominant uncertainties / caveats (optional)."
     )
-    rework: bool = Field(
-        default=False,
-        description=(
-            "Set true to send the analysts back for one more round instead of concluding. "
-            "When true, say why in rationale and write what the analysts do next as your "
-            "what_to_probe brief; when false, this report is the analysis result and needs summary, "
-            "findings and status."
-        ),
-    )
-    """Lead-only. The analysis lead's decision rides on its report rather than on a separate
-    form: the report IS the decision, exactly as it is for an analyst (A3)."""
-    rationale: str | None = Field(
-        default=None,
-        description=(
-            "Why another round is warranted — the evidence gap or disagreement that one more "
-            "pass would close. Required when rework is true."
-        ),
-    )
-    status: Literal["succeeded", "failed", "needs_human"] = Field(
+    status: Literal["succeeded", "failed"] = Field(
         default="failed",
         description=(
             "Declare the outcome of YOUR work: 'succeeded' when you completed it and findings hold "
@@ -71,40 +53,11 @@ class AnalystReport(FiguredReport):
             "what a person would need to do about it."
         ),
     )
-    """The terminal state, **declared by the agent** (F9, 2026-09-09).
-
-    Two values, and the default is ``failed``: a report nobody filled in has not succeeded at
-    anything, and the harness must never infer success from silence. Before F9 the values were
-    ``ok``/``failed``/``needs_human`` with ``ok`` as the default, so an unwritten report defaulted
-    to claiming completion.
-
-    ``needs_human`` is **not offered to a worker**, and that is enforced by the tool surface rather
-    than by the type (A3). It was removed from this schema entirely in F9 because headless —
-    the condition every benchmark batch has run under — `ask_human` is not in a graph role's tool
-    list, so the state was unreachable by the route it names, while [A20] shows the *label* being
-    filed for a reason that was not a human block at all (the lead wanted a worker rerun, the only
-    open form was a terminal, and the run recorded a human-request that never happened). A worker
-    that genuinely needs a person says so in ``summary``, which is where a reader looks anyway.
-
-    It returns here for the **lead**, whose terminal is a cycle decision rather than a worker's
-    outcome, and whose report the reviewer reads as such. One class serves both roles and
-    ``edit_report`` declares only the values that role may file, so a worker still cannot express
-    it — the same belt-and-suspenders shape as ``author_chain``'s required first link: the surface
-    makes it ungeneratable, and the handler validates anyway."""
-
-
-class ProbeBrief(MessageModel):
-    """The lead's brief to the workers (the ``what_to_probe`` brief of its turn, CLAUDE.md §9.8): what
-    they do in the next round, handed to every worker verbatim when its report files ``rework``. A
-    brief prescribes; it makes no claim and grounds nothing downstream."""
-
-    what_to_probe: str = Field(
-        min_length=1,
-        description=(
-            "What the analysts do next, in their own terms. This text reaches every worker verbatim "
-            "as their next instruction."
-        ),
-    )
+    """The terminal state, **declared by the agent** (F9, 2026-09-09): two values, default ``failed``,
+    so a report nobody filled in has not succeeded at anything and the harness never infers success
+    from silence. A report that needs a person is not finished (user ruling 6, 2026-11-30): the unit
+    messages the human instead of filing a ``needs_human`` status, which is gone with ``rework`` and
+    ``rationale`` (another round is its parent's ``rebrief``; step 6a row S)."""
 
 
 class JobInput(TypedItem):
