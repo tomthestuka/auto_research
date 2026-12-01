@@ -200,7 +200,9 @@ JSONL line is unchanged.
 - `metrics.run_metrics(rows, *, receipts=None, template=...) -> dict` (above); keys `spawns`,
   `jobs`, `messages` (`"<sender kind>-><receiver kind>"`), `waits` (`calls`, `idle_s`), `cost_usd`,
   `llm_calls`, `tokens`, `instances` (`{definition, parent, cost_usd, calls, tokens, by_model_role,
-  subtree_cost_usd, subtree_tokens}`), `unattributed`, `attributed_by_role`, `reports`, `briefs`,
+  subtree_cost_usd, subtree_tokens}`), `roots` (each root's subtree cost: a starting unit, or an instance whose
+  parent the ledger does not hold; with `unattributed` they sum to `cost_usd`, row 6a A), `unattributed`,
+  `attributed_by_role`, `reports`, `briefs`,
   `classes_from_template`, `reports_unread`, `citations` (`BOXES`), `cost_per_evidence_citation`,
   `cost_per_result_report`.
 - `metrics.ledger_metrics(path, *, receipts=None, store=None)`: over a ledger folder (its
@@ -306,3 +308,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   refused at resume. `instance_id` returns the name for a spawned unit too (its call still required).
 - 2026-11-30 — Row 6a M: `open_instance(model=)`, recorded on `unit.spawn`.
 - 2026-11-30 — Row 6a M (main's ruling D2): a `cost.call` keeps the billed model role and member beside `instance`; what groups by it says so: the run summary's `cost_by_role` is `cost_by_model_role` (printed "by model role:"), the metrics' per-instance `by_role` is `by_model_role`; a per-unit figure reads the instance.
+- 2026-12-01 — Row 6a A: `run_metrics` gains `roots` (each root's subtree cost; with `unattributed` they sum to
+  `cost_usd`), shown in `/status` as `subtrees   <root> $… · outside any unit $…`.

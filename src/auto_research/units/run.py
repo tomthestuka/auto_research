@@ -26,7 +26,10 @@ The rules of a spawn by ``parent`` of ``definition``:
 * **name**: no other instance of the run holds the child's name.
 
 The run also holds ``max_briefs``, the briefs a parent may hand one child (its spawn's brief and each
-re-brief; row 6a N), which the spawn registry counts (``units.spawn.Spawner.rebrief``).
+re-brief; row 6a N), which the spawn registry counts (``units.spawn.Spawner.rebrief``), and its **restart
+intensity** (row 6a A, user ruling 4, 2026-11-30): when at least ``failures`` of a parent's last ``window``
+child turns ended without a filed report (:func:`child_turns`, :meth:`Run.restart_refusal`), its next
+``spawn`` or ``rebrief`` is refused (rule ``restart_intensity``) and its own parent is told.
 
 A unit's caps are the run's, lowered by its own grant and every ancestor's (a grant is refused above
 what its parent holds, so each instance's record carries the lowest).
@@ -59,6 +62,11 @@ DEFAULT_AUTHOR_CAP = 3
 #: ruling 3, 2026-11-30): its spawn's brief and each re-brief.
 DEFAULT_MAX_BRIEFS = 3
 
+#: The restart intensity when ``orchestration.yaml`` names none (user ruling 4, 2026-11-30): a parent at
+#: least 3 of whose last 5 child turns failed spawns and re-briefs no more.
+DEFAULT_RESTART_FAILURES = 3
+DEFAULT_RESTART_WINDOW = 5
+
 #: A call id, starting instance's or child's name: one path segment (an instance's folder is
 #: ``runs/<run>/<name>``).
 _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
@@ -66,11 +74,25 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
 
 class SpawnRefused(Exception):
     """A start or spawn the run refuses; :attr:`rule` names the rule (``grant``, ``reach``,
-    ``max_agents``, ``max_depth``, ``name``, ``max_briefs``) and the message starts with it."""
+    ``max_agents``, ``max_depth``, ``name``, ``max_briefs``, ``restart_intensity``) and the message starts
+    with it."""
 
     def __init__(self, rule: str, message: str) -> None:
         super().__init__(f"{rule}: {message}")
         self.rule = rule
+
+
+@dataclass(frozen=True)
+class ChildTurn:
+    """One child brief turn's end, as its ``spawn.report`` line holds it (row 6a A): the child, the brief's
+    key and whether the turn ended without a filed report (``failed``)."""
+
+    child: str
+    key: str
+    failed: bool
+
+    def label(self) -> str:
+        return f"{self.child} {self.key}"
 
 
 @dataclass(frozen=True)
@@ -111,12 +133,17 @@ class Run:
     queues: dict[str, Any] = field(default_factory=dict)
     #: The briefs a parent may hand one child (``max_briefs``, row 6a N).
     max_briefs: int = DEFAULT_MAX_BRIEFS
+    #: The restart intensity (``restart_intensity``, row 6a A): ``failures`` of a parent's last ``window``
+    #: child turns.
+    restart_failures: int = DEFAULT_RESTART_FAILURES
+    restart_window: int = DEFAULT_RESTART_WINDOW
 
     def __post_init__(self) -> None:
         _cap(self.max_agents, "max_agents", 1)
         _cap(self.max_depth, "max_depth", 0)
         _cap(self.author_cap, "tool_author_cap", 0)
         _cap(self.max_briefs, "max_briefs", 1)
+        restart_intensity({"restart_intensity": {"failures": self.restart_failures, "window": self.restart_window}})
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "Run":
@@ -126,10 +153,19 @@ class Run:
         from auto_research.env import _orch_config
 
         config = dict(config) if config is not None else _orch_config()
+        failures, window = restart_intensity(config)
         return cls(max_agents=config.get("max_agents", DEFAULT_MAX_AGENTS),
                    max_depth=config.get("max_depth", DEFAULT_MAX_DEPTH), scope=run_scope(config),
                    author_cap=config.get("tool_author_cap", DEFAULT_AUTHOR_CAP),
-                   max_briefs=config.get("max_briefs", DEFAULT_MAX_BRIEFS))
+                   max_briefs=config.get("max_briefs", DEFAULT_MAX_BRIEFS),
+                   restart_failures=failures, restart_window=window)
+
+    def restart_refusal(self, turns: Any) -> list[ChildTurn] | None:
+        """The failed turns among a parent's last :attr:`restart_window` child turns (``turns``, its
+        :class:`ChildTurn` s in ledger order) when they are at least :attr:`restart_failures` (its next
+        spawn or re-brief then refused, row 6a A); else ``None``."""
+        failed = [t for t in list(turns)[-self.restart_window:] if t.failed]
+        return failed if len(failed) >= self.restart_failures else None
 
     # -- the toolkits' queues (row K5) -----------------------------------------------------------
 
@@ -367,6 +403,53 @@ def spawned_instances(rows: Any) -> list[tuple[str, str, str]]:
     return [(name, parent, call) for name, (parent, call) in seen.items()]
 
 
+def restart_intensity(config: Mapping[str, Any]) -> tuple[int, int]:
+    """``(failures, window)`` of ``config``'s ``restart_intensity`` (row 6a A; defaults
+    :data:`DEFAULT_RESTART_FAILURES`, :data:`DEFAULT_RESTART_WINDOW`): whole numbers, ``failures`` at
+    least 1 and at most ``window``; else ``ValueError`` naming the key."""
+    held = config.get("restart_intensity")
+    if held is None:
+        held = {}
+    if not isinstance(held, Mapping) or set(held) - {"failures", "window"}:
+        raise ValueError(f"restart_intensity: give {{failures: <n>, window: <w>}}, got {held!r}")
+    failures = _cap(held.get("failures", DEFAULT_RESTART_FAILURES), "restart_intensity.failures", 1)
+    window = _cap(held.get("window", DEFAULT_RESTART_WINDOW), "restart_intensity.window", 1)
+    if failures > window:
+        raise ValueError(f"restart_intensity: failures ({failures}) are counted within the window ({window}); "
+                         "give failures at most window")
+    return failures, window
+
+
+def check_restart_intensity() -> None:
+    """Preflight: the configured ``orchestration.yaml`` ``restart_intensity`` reads (:func:`restart_intensity`)."""
+    from auto_research.env import _orch_config
+
+    restart_intensity(_orch_config())
+
+
+#: A ``spawn.report`` line's ``turn`` (row 6a A): the child's brief turn filed, ended without a filed
+#: report, or never ran on the brief (the run's doing: a resume told a never-briefed child failed, a brief
+#: no longer read back). A run incident writes no ``spawn.report``.
+TURN_FILED, TURN_FAILED, TURN_NOT_RUN = "filed", "failed", "not_run"
+
+
+def child_turns(rows: Any) -> dict[str, list[ChildTurn]]:
+    """Each parent's child turns from the run's ledger ``rows``, in ledger sequence (row 6a A): every
+    ``spawn.report`` whose turn ran (``turn`` ``filed`` or ``failed``; a line written before the field
+    reads from ``filed``), ``failed`` when it ended without a filed report."""
+    out: dict[str, list[ChildTurn]] = {}
+    for row in sorted(rows, key=lambda r: r.get("sequence") or 0):
+        data = row.get("data") or {}
+        if row.get("event") != "spawn.report" or not isinstance(data, Mapping) or not data.get("parent"):
+            continue
+        turn = data.get("turn") or (TURN_FILED if data.get("filed") else TURN_FAILED)
+        if turn == TURN_NOT_RUN:
+            continue
+        out.setdefault(str(data["parent"]), []).append(
+            ChildTurn(child=str(data.get("instance")), key=str(data.get("key")), failed=turn == TURN_FAILED))
+    return out
+
+
 def holder_text(instance: Instance) -> str:
     """Who holds an instance's name, as a refusal names it: a starting unit, a child and its parent, or
     a kind B group and its holder."""
@@ -395,5 +478,7 @@ def _segment(value: Any, what: str) -> None:
         raise ValueError(f"{what} {value!r}: give one path segment (letters, digits, '_', '.', '-'; at most 128)")
 
 
-__all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH", "Instance", "Run",
-           "SpawnRefused", "holder_text", "queues_named", "spawned_instances"]
+__all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH",
+           "DEFAULT_RESTART_FAILURES", "DEFAULT_RESTART_WINDOW", "ChildTurn", "Instance", "Run", "SpawnRefused",
+           "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "check_restart_intensity", "child_turns", "holder_text",
+           "queues_named", "restart_intensity", "spawned_instances"]

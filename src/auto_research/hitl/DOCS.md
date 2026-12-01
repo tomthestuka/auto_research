@@ -32,7 +32,8 @@ fabrication, no silent hang: with no handler wired `human` is not an address, an
   `RunControl.register_resumed`, a notice to the sender seat when it ends); not started → inbox;
   `wake(key, entries)` (D5) resumes an idle seat with a kept turn for the texts its filing batch
   drained and put back (`(sender, kind)` each), through `_resume_waiting(key)`: a seat's message,
-  the human's reply or a steer (`run_control.WAKING_KINDS`, from a seat or the human) wakes it; a
+  the human's reply, a steer, a child's report, an answer or an alert (`run_control.WAKING_KINDS`, from a
+  seat or the human) wakes it; a
   notice or a coder's text waits for its next turn; one resume reads them all; a sending seat
   still in its own turn waits for it (`register_resumed`), one that has finished only gets the
   end notice, so two idle seats never wait on each other (board D7). Every resume re-checks the
@@ -333,3 +334,5 @@ Compacted 2026-11-21 (D1); detail in git history.
   (the spawn option only for an asker holding `spawn`).
 - 2026-11-30 — `RosterEntry` is `(team, agent_key, model, summary)`; `/help` prints each seat's line with its
   definition's summary.
+- 2026-12-01 — Row 6a A: `wake` also resumes a seat for an `alert` (`run_control.WAKING_KINDS`): the runtime's
+  notice that a child's spawn or rebrief was refused by its restart intensity.

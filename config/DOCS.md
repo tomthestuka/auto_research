@@ -158,6 +158,10 @@ uninstalled configuration rather than silently falling back here.
   costs several turns; report authoring and `turn_end` are budget-free.
 - `orchestration.yaml.max_briefs` — the briefs a parent hands one child, its spawn's brief and each
   `rebrief` (row 6a N, user ruling 3; default 3, at least 1; `units.run.Run.max_briefs`).
+- `orchestration.yaml.restart_intensity` — `{failures, window}`: a parent at least `failures` of whose last
+  `window` child turns ended without a filed report is refused its next `spawn` or `rebrief`, and its own
+  parent (the human for a starting unit) is told (row 6a A, user ruling 4; default `{failures: 3, window: 5}`,
+  whole numbers, `1 <= failures <= window`; `units.run.restart_intensity`, preflight `restart_intensity`).
 - `orchestration.yaml.max_agents` / `max_depth` — the run-wide spawn caps (CLAUDE.md §9.7, ruling
   2026-11-18; step 5): unit instances one run creates, starting units included (20), and generations
   below the starting units, which are depth 0 (5). A unit's `grant` may lower either for the spawns it
@@ -484,3 +488,4 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Row 6a N: `orchestration.yaml(.example)` `max_briefs: 3`; `report_jobs.brief: [report_written,
   brief_handles]` (a task brief, judged at `spawn` and `rebrief`; both jobs required).
 - 2026-11-30 — Row 6a M: a member's `name` is unique in its role (a seat or a spawn names it as `<role>/<name>`).
+- 2026-12-01 — Row 6a A: `orchestration.yaml(.example)` `restart_intensity: {failures: 3, window: 5}`.

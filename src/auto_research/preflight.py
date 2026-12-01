@@ -223,12 +223,15 @@ def build_default_preflight(human_handler: Any | None = None) -> Preflight:
         check_toolkits_git_identity,
     )
     from auto_research.units.definitions import check_unit_definitions
+    from auto_research.units.run import check_restart_intensity
     from auto_research.units.wiring import check_shell_servers
     from auto_research.units.runtimes.claude_agent_sdk import check_pdf_pager
     from auto_research.units.reach import check_reach_excludes_other_toolkits, check_reach_excludes_repo
 
     preflight = Preflight()
     preflight.register("config_keys", check_config_keys)
+    # A parent most of whose recent child turns failed spawns no more (row 6a A): its window reads.
+    preflight.register("restart_intensity", check_restart_intensity)
     preflight.register("required_env", check_required_env)
     preflight.register("api_key_fallbacks", check_api_key_fallbacks)
     preflight.register("member_capabilities", check_member_capabilities)

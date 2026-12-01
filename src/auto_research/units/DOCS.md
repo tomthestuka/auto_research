@@ -128,7 +128,13 @@ definition.
   callers of the API). Each returns the record or raises `SpawnRefused` (`rule` and message prefix:
   `grant`, `reach`, `max_agents`, `max_depth`, `name`: a name another instance holds, its holder named by
   `holder_text`); a refusal leaves the table unchanged. `Run.max_briefs` (`orchestration.yaml`
-  `max_briefs`, default 3) is the briefs a parent may hand one child, its spawn's included. It starts no process and writes no file or ledger line: the
+  `max_briefs`, default 3) is the briefs a parent may hand one child, its spawn's included.
+  `Run.restart_failures`/`restart_window` (`orchestration.yaml` `restart_intensity: {failures, window}`,
+  default 3 and 5, `restart_intensity(config)`, preflight `restart_intensity`; row 6a A) is the restart
+  intensity: `Run.restart_refusal(turns)` returns the failed `ChildTurn`s among a parent's last `window`
+  child turns when they are at least `failures`, else `None`; `child_turns(rows)` replays each parent's
+  child turns from the ledger (every `spawn.report` whose `turn` is `filed` or `failed`, in sequence order;
+  a line without `turn` reads from `filed`; `not_run` is skipped). It starts no process and writes no file or ledger line: the
   caller wires the record it returns (seat file, processes, channel seat, `unit.spawn`), keyed by
   the instance's name (row S1). A repeated request (the same parent, call and name, or the same starting
   instance) returns the recorded instance; a repeat naming another definition, a call or instance that
@@ -220,13 +226,36 @@ definition.
   transport, and an overseen run's overseer is told (`Overseer.notice`, never asked); the answer: "<child>
   took your brief brief/<n> (<n> of <max>). Its report arrives ...". A child whose brief failed may be
   re-briefed (its failure answered that brief).
+- **Restart intensity** (row 6a A, user ruling 4 and main's rulings 1–7, 2026-11-30): a spawn or a re-brief
+  by a parent at least `Run.restart_failures` of whose last `Run.restart_window` child turns
+  (`Spawner.child_turns`, its children's brief turns in ledger order) ended without a filed report is
+  refused, rule `restart_intensity`, recorded on the tool's own refusal line (`spawn.refused`,
+  `rebrief.refused`) with `{told, notice, delivered[, notice_error]}`. Checked after the stop and
+  withdrawal checks, before every other rule (and before the overseer). The parent reads "<tool> was
+  refused: restart_intensity: <k> of your last <w> child turns ended without a report (<child> <key>, …).
+  Work with what you have: file your report, saying what your children could not do, or ask your parent
+  <P> | the human how to go on with message(to="<P>")." Its own parent is told once per newest failed turn
+  (id `restart/<parent>/<child>/<key>`; `delivered` `earlier` after that): a seat by an inbox put of kind
+  `alert` (a notice that wakes, `run_control.WAKING_KINDS`) and `SeatRouter.wake`, "<parent>'s <tool> was
+  refused because <k> of its last <w> child turns ended without a report (…). <parent> was told to file what
+  it has or ask you. message(to=\"<parent>\") gives it direction; its report reaches you when it files."; a
+  starting unit's (parent `human`) through the run's notify (`router.human_handler.notify`), "… ; /steer
+  <parent> <text> gives it direction.", a failed notify recorded `delivered: false` with `notice_error`.
+  **What counts:** a brief turn that ran and filed nothing (`spawn.report` `turn: failed`: the child's model
+  call failing for it alone, its budget and grace spent, a harness fault, a process start failure). Not in
+  the window: a run incident (no `spawn.report`), a brief no turn ran (`turn: not_run`: a never-briefed
+  child told failed at a resume, a brief no longer read back), a wiring failure (`spawn.failed`), answer
+  turns and message resumes; a filed report whose delivery faulted counts filed. Nothing resets the window
+  but the parent's children filing later turns. A resume replays `child_turns` and the delivered alerts
+  from the ledger (no state of its own).
 - **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
   (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
   `report`, id `report/<child>/<key>` (one report per brief); a recorded failure (a harness fault, a
   model call failing, an unfiled end, an exhausted budget): its notice, same kind and id. **Each is
   stamped with the brief it answers** (user ruling 10): the text names it, "filed its report on your
   brief (brief/2; receipt input:r3, version <12 hex>), status ...", and `spawn.report {instance,
-  parent, key, msg_id, filed, handles, answers {receipt, sha256}, briefs[, error]}` records it, as the
+  parent, key, msg_id, filed, turn, handles, answers {receipt, sha256}, briefs[, error]}` records it (`turn`:
+  `filed`, `failed` or `not_run`, row 6a A), as the
   child's own `unit.turn.result` does (`Unit._answers`); the parent woken (`SeatRouter.wake`). An account-wide
   model failure (`UnitTurnFailed.account_wide`) is the run's incident (user ruling 2026-11-23): the run
   ends through `RunControl.fail`, nothing reaches the parent. Shown the report, the parent admits what
@@ -1561,7 +1590,12 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   `starting|working|filed|failed|stopped|unbriefed`, task, briefs, key, answers, queue, go), `BRIEF_KEY =
   "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40), `RESERVED_NAMES`,
   `REBRIEF_REFUSED` (`rebrief.refused`), `call_segment(call_id)` (a call id as one path segment,
-  deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+  deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`. Row 6a A: `RESTART`
+  (`restart_intensity`), `ALERT` (`alert`), `restart_refusal_text(failed, window, above)`,
+  `restart_alert_text(parent, tool, failed, window, *, human)`, `Spawner.child_turns`; in `units.run`:
+  `ChildTurn(child, key, failed)` (`label()`), `TURN_FILED|TURN_FAILED|TURN_NOT_RUN`, `child_turns(rows)`,
+  `restart_intensity(config) -> (failures, window)`, `check_restart_intensity()`,
+  `DEFAULT_RESTART_FAILURES` (3), `DEFAULT_RESTART_WINDOW` (5), `Run.restart_refusal(turns)`.
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
   `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
@@ -1879,3 +1913,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   2026-11-04, the frozen §9.3.9 clause). `Unit.sent_media`, `Unit.missing_media` and `seats._media_problems` removed;
   the spawn tool still shows each choice's "takes images" or "text only, no images". `seat_definitions(members=)`
   keeps the member each seat runs for the vendor rules.
+- 2026-12-01 — Row 6a A (user ruling 4; main's rulings 1–7, 2026-11-30): restart intensity. `Run.restart_failures`,
+  `restart_window`, `restart_refusal`; `units.run.child_turns`, `ChildTurn`, `restart_intensity`,
+  `check_restart_intensity`; `spawn.report` gains `turn` (`filed|failed|not_run`); `Spawner.child_turns` (replayed by
+  `restore`); a spawn or rebrief past it refused (rule `restart_intensity`), the parent's parent told by an `alert`
+  (wakes) or the human by notify, once per newest failed turn (`delivered`, `notice` on the refusal line).

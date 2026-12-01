@@ -3,7 +3,8 @@
 What a team spent and what it delivered, so runs of different team shapes compare (a fixed team, a
 team that spawns and asks, a team with an overseer): spawns, jobs, channel texts, waits, tokens and
 cost per instance and per subtree, the reports accepted and the citations they hold by box, and the
-cost of each accepted evidence citation. :func:`run_metrics` is a pure function over ledger rows
+cost of each accepted evidence citation; the roots' subtrees (``roots``) and the spend outside every
+unit (``unattributed``) sum to the run's total. :func:`run_metrics` is a pure function over ledger rows
 (``read_rows``); the run records it at its end as one ``run.metrics`` line (``graph.runtime``), the
 CLI writes it into ``result.json``, ``/status`` shows it, and ``python -m auto_research.monitor
 metrics <ledger dir>`` computes it for any past ledger.
@@ -272,6 +273,11 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "cost_usd": own["cost_usd"], "calls": own["calls"], "tokens": own["tokens"],
             "by_model_role": own["by_model_role"], "subtree_cost_usd": tree["cost_usd"], "subtree_tokens": tree["tokens"],
         }
+    # The tree's roots (row 6a A): each starting unit, and an instance whose parent the ledger does not
+    # hold; their subtrees and the unattributed spend sum to the run's total.
+    held = set(names)
+    roots = {name: instance_table[name]["subtree_cost_usd"] for name in names
+             if not instance_table[name]["parent"] or instance_table[name]["parent"] not in held}
 
     # -- accepted reports and their citations --------------------------------------------------------
     reports: dict[str, int] = {}
@@ -349,6 +355,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         "llm_calls": total["calls"],
         "tokens": total["tokens"],
         "instances": instance_table,
+        "roots": roots,
         "unattributed": unattributed,
         "attributed_by_role": attributed_by_role,
         "reports": dict(sorted(reports.items())),
@@ -460,6 +467,10 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
                      f"subtree {_usd(entry.get('subtree_cost_usd'))}")
     for role, entry in (metrics.get("unattributed") or {}).items():
         lines.append(f"    unattributed {role}: {_usd(entry.get('cost_usd'))}")
+    if metrics.get("roots"):
+        outside = sum(float(e.get("cost_usd", 0.0)) for e in (metrics.get("unattributed") or {}).values())
+        lines.append("  subtrees   " + " · ".join(f"{name} {_usd(cost)}" for name, cost in metrics["roots"].items())
+                     + f" · outside any unit {_usd(outside)}")
     if metrics.get("attributed_by_role"):
         lines.append(f"    {metrics['attributed_by_role']} call(s) from before the instance stamp, given to "
                      "the one instance running their role")
