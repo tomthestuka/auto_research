@@ -838,7 +838,7 @@ state under the data dir).
   As built (step 1, C3): `unit.spawn` (team `run`, level 3, actor = instance name, data `{instance, definition, parent,
   call}`) and `unit.end` (`{instance, reason}`: "the run ended", "the run's setup failed", "the run failed", "the run
   was stopped"); every event whose actor is that name carries `MonitorEvent.unit`; a starting unit's instance is its
-  name (depth 0), a spawned one `<parent>/<call>`; a monitor over an existing ledger rebuilds its instances. The event
+  name (depth 0), a spawned one the name its parent gave it at spawn (an identifier unique in the run, 6a row N); a monitor over an existing ledger rebuilds its instances. The event
   classes not yet stamped are tracked in §13.
 - **Grants** (rulings 2026-11-29, replacing 2026-11-22's "any to any"): each unit's grant is an allow-list on its seat
   file (`spawn`, `author_tools`, caps); the starting units' come from the templates, a child's is what its parent passes
@@ -860,8 +860,10 @@ state under the data dir).
   (`units/spawn.py` `Spawner`): the child's seat file, wiring (`wire_unit`, in the child's own run task) and `unit.spawn`
   are the runtime's; its turn starts from the brief through `Unit.run_brief`; its filed report or recorded failure
   reaches the parent's inbox (kind `report`), and the parent may cite what the report cites once shown it; `list_peers`
-  lists a unit's children; a spawned instance mints under its own source (`<source>-<k>`, never one already in the
-  run's receipt store); a child holds the coding pipeline when the grant its parent passed lists a toolkit; an interrupted `spawn` is answered from
+  lists a unit's children; a spawned instance's name is its receipt source (refused when taken: an instance, a
+  unit's source, a reserved word, a source in the run's receipt store, a run-folder entry); a parent re-briefs a child
+  that has filed (`rebrief`, up to `max_briefs` per child), every brief and ask paired with the one report answering it
+  (`answers` on the filed record and the delivery; 6a row N); a child holds the coding pipeline when the grant its parent passed lists a toolkit; an interrupted `spawn` is answered from
   the ledger with what was done.
 - **A job to an existing unit** (row RC2, `units/spawn.py` `Spawner.ask`): any unit may ask any unit its channel lists
   (never itself, the human or the coder) a job, `ask(to, brief)`, the brief a `JobBrief` (`question`, `wanted`,
@@ -883,7 +885,7 @@ state under the data dir).
   by the crash, an interrupted `spawn` answered with what was done (the child is up, named, or it is not); spawned
   children are restored. A resume starts from the shell (later the agent map), never over the HITL channel (no
   always-on listener; a message sent while the run is down reaches nothing, and a resumed run drops held updates).
-  `LEDGER_FORMAT` is 4 since 2026-11-30 (`author_chain` files one `links` list; 3 since row RC0, `run.start` recording
+  `LEDGER_FORMAT` is 5 since 2026-11-30 (6a row N: names, `brief/<n>` keys, `answers`; 4: `author_chain` files one `links` list; 3 since row RC0, `run.start` recording
   each report class's jobs; 2 since row BR): an older ledger,
   or a run whose recorded `report_jobs` this runtime cannot bind, is refused at resume.
   **Built (R2h):** one resume sequence in `run_research`, each step one mechanism's replay over the ledger's rows read
@@ -1665,3 +1667,9 @@ one clause per ruling; detail in git history.
   the channel tools a unit holds (the out-of-turns notice without the spawn option for a unit without `spawn`); the
   topology experiment's harness (`scripts/experiment_topology.py`). Rulings (user): parents name their children at
   spawn and the name is the receipt source (6a, replacing `<definition>_<k>`); the analyst merge first in 6a.
+- 2026-11-30 — 6a row N built (names at spawn, `rebrief`, briefs and reports paired, ledger format 5). Rulings (user):
+  starting agents are the human's spawns made before launch, with optional first briefs; no routing by turns
+  (`assign_to` goes in 6a); one analyst definition, report and prompt, the role set by the brief; a parent picks a
+  child's model at spawn; a re-spawn limit and spend per subtree in code; the overseer notified of re-briefs.
+  Toolkit: every mission's download trimmed and streamed; NICER background SCORPEON (`nicer_spect`); XSPEC 13.0.1's
+  analytic gradients switched off in the xspec boot (a parameter-aliasing bug, absent in 12.15).
