@@ -117,8 +117,12 @@ def restart_alert_text(parent: str, tool: str, failed: Any, window: int, *, huma
             f"turns ended without a report ({', '.join(t.label() for t in failed)}). {parent} was told to file "
             "what it has or ask you")
     if human:
-        return f"{head}; /steer {parent} <text> gives it direction."
-    return (f"{head}. message(to=\"{parent}\") gives it direction; its report reaches you when it files.")
+        return (f"{head}; /steer {parent} <text> gives it direction, and your reply to its report starts its count "
+                "afresh.")
+    return (f"{head}. message(to=\"{parent}\") gives it direction; its report reaches you when it files, and a new "
+            "brief from you then (rebrief) starts its count afresh.")
+
+
 #: Names no child takes (row 6a N): the channel's addresses, the receipt sources the run reserves, and the
 #: run folder's own folders (a child's folder is ``runs/<run>/<name>``: the coding worktrees, the seat files).
 RESERVED_NAMES = frozenset({"human", "coder", "overseer", "input", "self", "authoring", "seats", "inputs"})
@@ -760,15 +764,22 @@ class Spawner:
             unit = held.unit
             current = getattr(unit, "_regrant_seat", None) or unit.seat
             definition = current.definition.model_copy(update={"grant": child_grant(grant)})
+            before = (current.definition.grant or Grant()).spawn
+            if set(definition.grant.spawn) - set(before):
+                # A wider spawn list would let the child spawn in the parent's stead (main's ruling D2);
+                # a narrowing stays open.
+                self._restart_check(parent)
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
             record = self.run.regrant(parent, child, definition)  # checked; recorded at the turn start
             seat = regrant_seat(self.context.run_id, child, definition)
         except SpawnRefused as exc:
+            alert = await self._alert(parent, "regrant", exc)
             await self._record(REGRANT_REFUSED, level=2, actor=parent,
                                summary=f"{parent}'s regrant of {child} refused: {exc}",
-                               data={"parent": parent, "instance": child, "rule": exc.rule, "error": str(exc)})
+                               data={"parent": parent, "instance": child, "rule": exc.rule, "error": str(exc),
+                                     **alert})
             return ToolOutcome(text=f"regrant was refused: {exc}", is_error=True)
         new = definition.grant
         withdrawn = withdrawn_names(current.definition.grant or Grant(), new)
@@ -847,6 +858,15 @@ class Spawner:
 
         record = self.run.instances.get(instance)
         return record.parent if record is not None and record.parent else HUMAN
+
+    def turn_started(self, instance: str, action: Any) -> None:
+        """``instance`` started a turn (``Unit._react``, right after its ``unit.turn.start`` line): a fresh
+        one (``units.run.fresh_turn``: a brief, a routed turn, a job; never a message resume) begins a new
+        piece of work, so its restart window starts empty (main's ruling D1), as ``child_turns`` replays it."""
+        from auto_research.units.run import fresh_turn
+
+        if fresh_turn(action):
+            self.child_turns.pop(instance, None)
 
     def _restart_check(self, parent: str) -> None:
         """Raise :class:`SpawnRefused` (rule :data:`RESTART`) when at least ``Run.restart_failures`` of
@@ -1388,7 +1408,7 @@ class Spawner:
         # Each parent's restart intensity (row 6a A): its child turns and the alerts already delivered.
         self.child_turns = child_turns(rows)
         self._alerted = {str(data.get("notice")) for row in rows
-                         if row.get("event") in ("spawn.refused", REBRIEF_REFUSED)
+                         if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
                          and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
                          and data.get("delivered") in (True, "earlier") and data.get("notice")}
         try:

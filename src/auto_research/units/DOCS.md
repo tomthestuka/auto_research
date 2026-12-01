@@ -238,16 +238,25 @@ definition.
   (id `restart/<parent>/<child>/<key>`; `delivered` `earlier` after that): a seat by an inbox put of kind
   `alert` (a notice that wakes, `run_control.WAKING_KINDS`) and `SeatRouter.wake`, "<parent>'s <tool> was
   refused because <k> of its last <w> child turns ended without a report (…). <parent> was told to file what
-  it has or ask you. message(to=\"<parent>\") gives it direction; its report reaches you when it files."; a
-  starting unit's (parent `human`) through the run's notify (`router.human_handler.notify`), "… ; /steer
-  <parent> <text> gives it direction.", a failed notify recorded `delivered: false` with `notice_error`.
+  it has or ask you. message(to=\"<parent>\") gives it direction; its report reaches you when it files, and a
+  new brief from you then (rebrief) starts its count afresh."; a starting unit's (parent `human`) through the
+  run's notify (`router.human_handler.notify`), "… ; /steer <parent> <text> gives it direction, and your reply
+  to its report starts its count afresh.", a failed notify recorded `delivered: false` with `notice_error`.
+  A `regrant` that widens a child's `spawn` list is refused under the same rule (`regrant.refused`; main's
+  ruling D2: the child would spawn in the parent's stead); a narrowing stays open; `ask` stays open (user
+  ruling: ask anywhere to anywhere).
   **What counts:** a brief turn that ran and filed nothing (`spawn.report` `turn: failed`: the child's model
   call failing for it alone, its budget and grace spent, a harness fault, a process start failure). Not in
   the window: a run incident (no `spawn.report`), a brief no turn ran (`turn: not_run`: a never-briefed
   child told failed at a resume, a brief no longer read back), a wiring failure (`spawn.failed`), answer
-  turns and message resumes; a filed report whose delivery faulted counts filed. Nothing resets the window
-  but the parent's children filing later turns. A resume replays `child_turns` and the delivered alerts
-  from the ledger (no state of its own).
+  turns and message resumes; a filed report whose delivery faulted counts filed; a report filed with
+  `status: failed` counts filed (main's ruling D3: honest work). **The window is the parent's current piece
+  of work** (main's ruling D1): a fresh turn of the parent (`units.run.fresh_turn`: every turn start but a
+  message resume and a link's `drive_authoring`) empties it, live through `Unit._react` →
+  `Spawner.turn_started` right after its `unit.turn.start` line, on a resume through `child_turns` reading
+  the same lines; a turn continued after a crash writes no start and keeps it. Checked again right before
+  the spawn is recorded (after the brief's jobs and the overseer's review). A resume replays `child_turns`
+  and the delivered alerts from the ledger (no state of its own).
 - **Delivery.** A filed report: its text (`_for_reader`) and the receipts it cites
   (`agents.roles.cited_receipts`, `self:` as the child's source) into the parent's inbox, kind
   `report`, id `report/<child>/<key>` (one report per brief); a recorded failure (a harness fault, a
@@ -1594,7 +1603,8 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   (`restart_intensity`), `ALERT` (`alert`), `restart_refusal_text(failed, window, above)`,
   `restart_alert_text(parent, tool, failed, window, *, human)`, `Spawner.child_turns`; in `units.run`:
   `ChildTurn(child, key, failed)` (`label()`), `TURN_FILED|TURN_FAILED|TURN_NOT_RUN`, `child_turns(rows)`,
-  `restart_intensity(config) -> (failures, window)`, `check_restart_intensity()`,
+  `restart_intensity(config) -> (failures, window)`, `check_restart_intensity()`, `SAME_WORK_ACTIONS`,
+  `fresh_turn(action)`, `Spawner.turn_started(instance, action)`,
   `DEFAULT_RESTART_FAILURES` (3), `DEFAULT_RESTART_WINDOW` (5), `Run.restart_refusal(turns)`.
   Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
   roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
@@ -1918,3 +1928,8 @@ Compacted 2026-11-21 (D1); detail in git history.
   `check_restart_intensity`; `spawn.report` gains `turn` (`filed|failed|not_run`); `Spawner.child_turns` (replayed by
   `restore`); a spawn or rebrief past it refused (rule `restart_intensity`), the parent's parent told by an `alert`
   (wakes) or the human by notify, once per newest failed turn (`delivered`, `notice` on the refusal line).
+- 2026-12-01 — Row 6a A review (main's rulings D1–D3): the window counts the child turns since the parent's current
+  piece of work began (a fresh turn empties it: `fresh_turn`, `Spawner.turn_started` from `Unit._react`); a regrant
+  widening a child's spawn list is refused under the rule; the alert texts say what starts the count afresh; the
+  window checked again before the spawn is recorded. Residual: `ask` stays open, so a refused parent may still
+  ask its failing children jobs (user ruling: ask anywhere to anywhere).

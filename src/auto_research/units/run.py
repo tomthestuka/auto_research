@@ -433,13 +433,28 @@ def check_restart_intensity() -> None:
 TURN_FILED, TURN_FAILED, TURN_NOT_RUN = "filed", "failed", "not_run"
 
 
+#: The turn actions that go on with a parent's current piece of work (row 6a A, main's ruling D1): a
+#: message resume and a coding link's authoring turn. Every other turn start (a brief, a routed turn, a
+#: job) begins a new piece of work and its restart window afresh.
+SAME_WORK_ACTIONS = frozenset({"resume", "drive_authoring"})
+
+
+def fresh_turn(action: Any) -> bool:
+    """Whether a unit turn started with ``action`` begins a new piece of work (:data:`SAME_WORK_ACTIONS`)."""
+    return action not in SAME_WORK_ACTIONS
+
+
 def child_turns(rows: Any) -> dict[str, list[ChildTurn]]:
-    """Each parent's child turns from the run's ledger ``rows``, in ledger sequence (row 6a A): every
-    ``spawn.report`` whose turn ran (``turn`` ``filed`` or ``failed``; a line written before the field
-    reads from ``filed``), ``failed`` when it ended without a filed report."""
+    """Each parent's child turns since its current piece of work began, from the run's ledger ``rows`` in
+    ledger sequence (row 6a A): every ``spawn.report`` whose turn ran (``turn`` ``filed`` or ``failed``; a
+    line written before the field reads from ``filed``), ``failed`` when it ended without a filed report;
+    a parent's ``unit.turn.start`` of a fresh turn (:func:`fresh_turn`) empties its list (main's ruling D1)."""
     out: dict[str, list[ChildTurn]] = {}
     for row in sorted(rows, key=lambda r: r.get("sequence") or 0):
         data = row.get("data") or {}
+        if row.get("event") == "unit.turn.start" and isinstance(data, Mapping) and fresh_turn(data.get("action")):
+            out.pop(str(row.get("actor")), None)
+            continue
         if row.get("event") != "spawn.report" or not isinstance(data, Mapping) or not data.get("parent"):
             continue
         turn = data.get("turn") or (TURN_FILED if data.get("filed") else TURN_FAILED)
@@ -480,5 +495,6 @@ def _segment(value: Any, what: str) -> None:
 
 __all__ = ["DEFAULT_AUTHOR_CAP", "DEFAULT_MAX_AGENTS", "DEFAULT_MAX_BRIEFS", "DEFAULT_MAX_DEPTH",
            "DEFAULT_RESTART_FAILURES", "DEFAULT_RESTART_WINDOW", "ChildTurn", "Instance", "Run", "SpawnRefused",
-           "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "check_restart_intensity", "child_turns", "holder_text",
+           "SAME_WORK_ACTIONS", "TURN_FAILED", "TURN_FILED", "TURN_NOT_RUN", "check_restart_intensity", "child_turns",
+           "fresh_turn", "holder_text",
            "queues_named", "restart_intensity", "spawned_instances"]

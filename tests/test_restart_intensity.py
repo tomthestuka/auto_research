@@ -74,6 +74,18 @@ def test_each_parent_has_its_own_window_and_an_older_line_reads_from_filed():
     assert run.restart_refusal(turns["q"]) is None
 
 
+@pytest.mark.parametrize(("action", "kept"), [("resume", 2), ("drive_authoring", 2), ("brief", 0), ("review", 0),
+                                              ("job", 0)])
+def test_a_fresh_turn_of_the_parent_starts_its_window_afresh_and_a_message_resume_does_not(action, kept):
+    """Main's ruling D1: the window counts the child turns since the parent's current piece of work began."""
+    from auto_research.units.run import child_turns
+
+    rows = [*_outcomes("FF"),
+            {"event": "unit.turn.start", "sequence": 3, "actor": "p", "data": {"action": action}},
+            {"event": "unit.turn.start", "sequence": 4, "actor": "other", "data": {"action": "brief"}}]
+    assert len(child_turns(rows).get("p", [])) == kept
+
+
 def test_the_configuration_reads_and_preflight_checks_it(monkeypatch):
     from auto_research import env as app_env
     from auto_research.preflight import build_default_preflight
@@ -123,6 +135,16 @@ def test_the_roots_subtrees_and_the_spend_outside_every_unit_sum_to_the_runs_tot
     reply = asyncio.run(dispatch_command("/status", CommandContext(
         run_control=RunControl(), roster=lambda: [], monitor_jsonl_path=ledger, status_answer=answer)))
     assert "subtrees   reviewer $151.0000 · outside any unit $7.0000" in reply
+
+
+def test_refused_rebriefs_are_counted_by_rule():
+    from auto_research.monitor.metrics import render_metrics, run_metrics
+
+    rows = [{"event": "rebrief.refused", "sequence": i, "actor": "p", "data": {"rule": rule}}
+            for i, rule in enumerate(["unpaired", "restart_intensity", "restart_intensity"], 1)]
+    metrics = run_metrics(rows)
+    assert metrics["rebriefs"] == {"refused": {"restart_intensity": 2, "unpaired": 1}}
+    assert "  rebriefs   refused restart_intensity 2, unpaired 1" in render_metrics(metrics)
 
 
 # ── slow: production's run_research ──────────────────────────────────────────────────────────────
@@ -217,7 +239,8 @@ def test_a_starting_unit_past_its_restart_intensity_is_refused_the_human_told_on
     assert refused["notice"] == "restart/reviewer/charlie/brief/1"
     assert human.restart() == [
         f"reviewer's spawn was refused because 3 of its last 5 child turns ended without a report ({listed}). "
-        "reviewer was told to file what it has or ask you; /steer reviewer <text> gives it direction."]
+        "reviewer was told to file what it has or ask you; /steer reviewer <text> gives it direction, and your reply "
+        "to its report starts its count afresh."]
 
     # The resume: the count is the ledger's, and the human was told already.
     reviewer_net, child_net = _fresh_nets(monkeypatch)
@@ -303,7 +326,8 @@ def test_a_nested_parents_window_slides_and_its_idle_parent_is_woken_by_an_alert
     assert put["to"] == mid and put["kind"] == "alert"
     assert (f"[Notice] {coord}'s spawn was refused because 2 of its last 3 child turns ended without a report "
             f"({listed}). {coord} was told to file what it has or ask you. message(to=\"{coord}\") gives it "
-            "direction; its report reaches you when it files.") in woken[0]
+            "direction; its report reaches you when it files, and a new brief from you then (rebrief) starts its "
+            "count afresh.") in woken[0]
     # mid had filed and was idle: the alert woke it (a resume of its kept turn), nothing else did.
     assert [r["data"]["action"] for r in rows if r["actor"] == mid and r["event"] == "unit.turn.start"][-1] == "resume"
     assert not [r for r in rows if r["event"] == "spawn.report" and r["data"]["instance"] == coord]
@@ -409,4 +433,87 @@ def test_a_rebrief_past_the_restart_intensity_is_refused_on_its_own_line(tmp_pat
     assert [t["data"]["key"] for t in rows if t["event"] == "spawn.task"] == ["brief/1"]
     assert human.restart() == [
         "reviewer's rebrief was refused because 1 of its last 1 child turns ended without a report (alpha brief/1). "
-        "reviewer was told to file what it has or ask you; /steer reviewer <text> gives it direction."]
+        "reviewer was told to file what it has or ask you; /steer reviewer <text> gives it direction, and your reply "
+        "to its report starts its count afresh."]
+
+
+def _last_result(sent) -> str:
+    return str(sent.messages[-1].results[-1].content)
+
+
+@pytest.mark.slow
+def test_a_message_resume_keeps_the_window_a_new_brief_starts_it_afresh_and_a_widening_regrant_is_refused(
+        tmp_path, monkeypatch):
+    """Main's rulings D1 and D2, one failure enough (``{failures: 1, window: 5}``). ``mid`` (spawned) runs
+    w0 (files) and w1 (fails) on its first brief: its next spawn is refused, a regrant widening w0's spawn
+    list too, a narrowing one is not. Its parent's message resumes it: still refused. Its parent's re-brief
+    begins a new piece of work: its spawn starts a child."""
+    from tests.invariants.drivers import CLAIM
+    from tests.invariants.test_drivers import _bad_request
+    from tests.test_spawn import _human_report, _ledger, _research_run
+    from tests.test_spawn_resume import _launch
+
+    reviewer_net, child_net, _product, run_id = _research_run(
+        tmp_path, monkeypatch, config={"restart_intensity": {"failures": 1, "window": 5}})
+    mid = "mid"
+    answers: dict[str, str] = {}
+    wait = ("wait_for_reply", {"timeout_s": 120})
+
+    def seen(label, item):
+        def call(sent):
+            answers[label] = _last_result(sent)
+            return item
+        return call
+
+    filed_review = [("write_report", {"content": _human_report(CLAIM)}), ("turn_end", {"summary": "filed"})]
+    scripts = {mid: [_spawn("w0"), wait, _spawn("w1"), wait, _spawn("w2"),
+                     seen("first", ("regrant", {"child": "w0", "grant": {"spawn": ["analyst_worker"]}})),
+                     seen("widen", ("regrant", {"child": "w0", "grant": {}})),
+                     seen("narrow", filed_review[0]), filed_review[1],
+                     # Resumed by its parent's message: the same piece of work.
+                     _spawn("w3"), seen("resumed", ("turn_end", {"summary": "answered"})),
+                     # Its second brief: a new piece of work.
+                     _spawn("w4"), wait, *filed_review],
+               "w0": _filed(), "w1": [_bad_request()], "w4": _filed()}
+    child_net.load([_children(scripts)] * 40)
+
+    def ledger_has(event, actor, **fields):
+        return any(r["event"] == event and r["actor"] == actor and all(r["data"].get(k) == v for k, v in fields.items())
+                   for r in _ledger(tmp_path))
+
+    steps = iter([
+        (lambda text: text.count(f"[Report from {mid}]") >= 1, ("message", {"to": mid, "text": "Try once more."})),
+        (lambda text: ledger_has("unit.turn.end", mid, action="resume"),
+         ("rebrief", {"child": mid, "brief": "brief-mid: now count the columns."})),
+        (lambda text: text.count(f"[Report from {mid}]") >= 2, filed_review[0]),
+    ])
+    pending = [next(steps)]
+
+    def reviewer(sent):
+        if not pending:
+            return filed_review[1]
+        ready, item = pending[0]
+        if not ready(sent.user_text()):
+            return wait
+        pending[0:1] = [s for s in [next(steps, None)] if s is not None]
+        return item
+
+    reviewer_net.load([_spawn(mid, "reviewer", grant={"spawn": ["analyst_worker"]}), *[reviewer] * 40])
+    result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Human(), resume=False),
+                                          timeout=300))
+
+    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.errors
+    assert not any(scripts.values()), scripts
+    rows = _ledger(tmp_path)
+    assert answers["first"].startswith("spawn was refused: restart_intensity: 1 of your last 5"), answers
+    assert answers["widen"].startswith("regrant was refused: restart_intensity: 1 of your last 5"), answers
+    assert answers["narrow"].startswith("w0's grant is now spawn [], author_tools []"), answers
+    assert answers["resumed"].startswith("spawn was refused: restart_intensity: 1 of your last 5"), answers
+    refusals = [(r["event"], r["data"].get("rule")) for r in rows if r["actor"] == mid and r["event"].endswith(".refused")]
+    assert refusals == [("spawn.refused", "restart_intensity"), ("regrant.refused", "restart_intensity"),
+                        ("spawn.refused", "restart_intensity")]
+    assert [r["data"]["instance"] for r in rows if r["event"] == "spawn.task" and r["data"]["parent"] == mid] == [
+        "w0", "w1", "w4"], "w4 started on mid's second brief"
+    # One alert to mid's parent (one newest failure), the later refusals recorded as told earlier.
+    told = [r["data"]["delivered"] for r in rows if r["actor"] == mid and r["event"].endswith(".refused")]
+    assert told == [True, "earlier", "earlier"]

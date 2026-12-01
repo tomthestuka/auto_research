@@ -911,6 +911,9 @@ class Unit(AgentRole):
                                       **({"toolkit": pinned} if isinstance(pinned, str) else {}),
                                       **({"notices_through": through} if isinstance(through, int)
                                          and kwargs.get("action") not in ("resume", JOB_ACTION) else {})})
+            right = getattr(self, "spawn_right", None)
+            if getattr(right, "spawner", None) is not None:  # a new piece of work: its restart window
+                right.spawner.turn_started(right.instance, kwargs.get("action"))  # starts afresh (6a A, D1)
         try:
             await self._start_processes(tools)
             result = await self._seat_react(tools=tools, resumed=resumed, **kwargs)

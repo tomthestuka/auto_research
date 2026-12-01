@@ -148,6 +148,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
     sources: dict[str, str] = {}
     calls: dict[str, set[tuple[str, str]]] = {"spawn": set(), "ask": set()}
     spawn = {"refused": {}, "not_started": set(), "started": set(), "outcome": {}}
+    rebriefs_refused: dict[str, int] = {}
     jobs = {"asked": set(), "refused": {}, "outcome": {}}
     messages: dict[str, int] = {}
     waits: dict[tuple[str, str], datetime | None] = {}
@@ -181,6 +182,9 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         elif event == "spawn.refused":
             rule = str(data.get("rule") or "?")
             spawn["refused"][rule] = spawn["refused"].get(rule, 0) + 1
+        elif event == "rebrief.refused":
+            rule = str(data.get("rule") or "?")
+            rebriefs_refused[rule] = rebriefs_refused.get(rule, 0) + 1
         elif event == "spawn.failed" and "definition" in data:  # wired, then failed to start
             spawn["not_started"].add(str(data.get("instance") or actor))
         elif event == "spawn.task":
@@ -340,6 +344,8 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "not_sent": max(0, len(calls["spawn"]) - sum(spawn["refused"].values())
                             - len(spawn["not_started"] - started) - len(started)),
         },
+        # Re-briefs a parent's call was refused, by rule (row 6a A); the handed ones are spawn.task lines.
+        "rebriefs": {"refused": dict(sorted(rebriefs_refused.items()))},
         "jobs": {
             "requested": len(calls["ask"]),
             "asked": len(jobs["asked"]),
@@ -453,7 +459,8 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
         f"not started {spawns.get('not_started', 0)} · filed {spawns.get('filed', 0)} · failed "
         f"{spawns.get('failed', 0)} · open {spawns.get('open', 0)} · not sent {spawns.get('not_sent', 0)} · "
         f"refused {_counts(spawns.get('refused', {}))}",
-        f"  jobs       requested {jobs.get('requested', 0)} · asked {jobs.get('asked', 0)} · answered "
+        f"  rebriefs   refused {_counts((metrics.get('rebriefs') or {}).get('refused', {}))}",
+        f"  jobs      requested {jobs.get('requested', 0)} · asked {jobs.get('asked', 0)} · answered "
         f"{jobs.get('answered', 0)} · failed {jobs.get('failed', 0)} · open {jobs.get('open', 0)} · "
         f"not sent {jobs.get('not_sent', 0)} · refused {_counts(jobs.get('refused', {}))}",
         f"  messages   {_counts(metrics.get('messages', {}))}",
