@@ -4,7 +4,7 @@ orchestration row; CLAUDE.md §9.7 Resume: the ledger is the run's checkpoint).
 Each node of the research graph runs between two lines: ``orch.node.start {step, node}`` before its
 body and ``orch.node.end {step, node, update}`` once it returned (``update``: the dict the node
 returned, the commit point of its step). A step is one node run, numbered from 0. The lines name
-nodes and steps, never LangGraph, so a topology that compiles to other nodes keeps their shape.
+nodes and steps, never the engine, so a topology that compiles to other nodes keeps their shape.
 
 A resume reads them back (:func:`replay`): the state is the run's input folded with every recorded
 ``update`` through the state's own reducers, and the graph is entered at the node the run stopped in
@@ -18,7 +18,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, get_type_hints
+from typing import Any, get_origin, get_type_hints
 
 from auto_research.monitor.events import LEDGER_FORMAT
 
@@ -38,7 +38,7 @@ RAN_PREFIXES = ("unit.turn.", "spawn.")
 @dataclass
 class Replay:
     """Where a run's graph stands on its ledger: ``state`` the folded state, ``resume_at`` the node to
-    enter (``None``: no node ran; else a node name or LangGraph's ``END``), ``step`` the step the
+    enter (``None``: no node ran; else a node name or ``graph.builder.END``), ``step`` the step the
     entered node runs under, ``in_flight`` whether that node had started before the run stopped."""
 
     state: dict[str, Any] = field(default_factory=dict)
@@ -82,6 +82,23 @@ class Position:
             await self.monitor.record(TEAM, event, level=6, summary=summary, data=dict(data))
 
 
+def reducers(state_type: type) -> dict[str, tuple[Callable[[Any, Any], Any], Callable[[], Any]]]:
+    """Each accumulated key of ``state_type`` (a ``TypedDict``): its reducer (the key's ``Annotated``
+    metadata) and the empty value it starts from (its type's constructor: ``[]``, ``{}``)."""
+    return {key: (hint.__metadata__[0], get_origin(hint.__origin__) or hint.__origin__)
+            for key, hint in get_type_hints(state_type, include_extras=True).items()
+            if getattr(hint, "__metadata__", None) and callable(hint.__metadata__[0])}
+
+
+def fold(state: dict[str, Any], update: Mapping[str, Any],
+         reduced: Mapping[str, tuple[Callable[[Any, Any], Any], Callable[[], Any]]]) -> None:
+    """``update`` folded into ``state`` in place: an accumulated key (``reduced``) through its reducer,
+    any other key replaced."""
+    for key, value in update.items():
+        reduce = reduced.get(key)
+        state[key] = reduce[0](state[key], value) if reduce is not None and key in state else value
+
+
 def replay(rows: Iterable[Mapping[str, Any]], *, initial: Mapping[str, Any], state_type: type,
            route: Callable[[str, Mapping[str, Any]], str]) -> Replay:
     """The graph's position from the run's ledger ``rows`` (``monitor.events.read_rows``).
@@ -94,8 +111,7 @@ def replay(rows: Iterable[Mapping[str, Any]], *, initial: Mapping[str, Any], sta
     from pydantic import TypeAdapter
 
     adapter = TypeAdapter(state_type)
-    reducers = {key: hint.__metadata__[0] for key, hint in get_type_hints(state_type, include_extras=True).items()
-                if getattr(hint, "__metadata__", None) and callable(hint.__metadata__[0])}
+    reduced = reducers(state_type)
     state = dict(initial)
     started: tuple[int, str] | None = None
     ended: tuple[int, str] | None = None
@@ -111,10 +127,7 @@ def replay(rows: Iterable[Mapping[str, Any]], *, initial: Mapping[str, Any], sta
         ended = (step, node)
         if started is not None and started[0] == step:
             started = None
-        update = adapter.validate_python(data.get("update") or {})
-        for key, value in update.items():
-            reduce = reducers.get(key)
-            state[key] = reduce(state[key], value) if reduce is not None and key in state else value
+        fold(state, adapter.validate_python(data.get("update") or {}), reduced)
     if started is not None:
         return Replay(state=state, resume_at=started[1], step=started[0], in_flight=True)
     if ended is not None:
@@ -195,5 +208,5 @@ def launch_mismatch(launched: Mapping[str, Any] | None, *, request: Any = None, 
     return "the run was launched on " + "; ".join(said) + ": a resume runs on what its launch recorded"
 
 
-__all__ = ["NODE_END", "NODE_EVENTS", "NODE_START", "Position", "RAN_PREFIXES", "Replay",
-           "launch_mismatch", "recorded_launch", "replay", "resume_refusal"]
+__all__ = ["NODE_END", "NODE_EVENTS", "NODE_START", "Position", "RAN_PREFIXES", "Replay", "fold",
+           "launch_mismatch", "recorded_launch", "reducers", "replay", "resume_refusal"]

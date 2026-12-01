@@ -1,17 +1,18 @@
-"""LangGraph assembly for the Phase 1 research loop."""
+"""The research loop: six nodes routed on the reviewer's ``assign_to`` (our own loop since row 6a L)."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import os
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from langgraph.graph import END, START, StateGraph
-
 from auto_research.agents.roles import HarnessFault, ModelCallFailed, UnitTurnFailed  # noqa: F401
 from auto_research.consensus import ConsensusStrategy, DebateToConverge, LeadLike, WorkerLike
-from auto_research.graph.position import Position
+from auto_research.graph.position import Position, fold, reducers
 from auto_research.graph.state import ResearchState
 from auto_research.harness.loop import safe_repr, safe_str
 from auto_research.monitor import RunMonitor
@@ -181,7 +182,7 @@ def build_graph(
     human_handler: Any | None = None,
     position: Position | None = None,
 ) -> Any:
-    """Compile the research graph: the reviewer is the sole I/O (human 2026-09-25).
+    """Build the research loop (:class:`ResearchGraph`): the reviewer is the sole I/O (human 2026-09-25).
 
     Every turn starts at the reviewer and routes on its report's ``assign_to``:
     - ``librarian`` — a literature pass on the reviewer's questions, then back to the reviewer;
@@ -208,7 +209,7 @@ def build_graph(
     if registry is not None:
         _registry = registry
     else:
-        # Standalone/Studio path (real runs always inject a registry): every declared toolkit.
+        # Standalone path (real runs always inject a registry): every declared toolkit.
         from auto_research.toolkit_contract import toolkits
 
         _registry = ToolkitRegistry(toolkits())
@@ -538,23 +539,55 @@ def build_graph(
         "review": review_node, "literature": literature_node, "analysis": analysis_node,
         "finalize_run": finalize_run_node, "compose_report": compose_report_node, "human": human_node,
     }
-    builder = StateGraph(ResearchState)
-    for name, body in bodies.items():
-        builder.add_node(name, _position.wrap(name, body))
+    return ResearchGraph(
+        {name: _position.wrap(name, body) for name, body in bodies.items()},
+        lambda node, state: route(node, state, max_iterations=max_iterations, report_formats=_report_formats),
+        run_id=_run_id,
+    )
 
-    # The reviewer is the sole I/O: the run starts at it, and every team's work returns to it. A
-    # resume enters at the node its ledger names (`graph.position.replay`).
-    builder.add_conditional_edges(START, lambda state: state.get("resume_at") or "review",
-                                  {**{name: name for name in bodies}, END: END})
-    for name in bodies:
-        targets = ROUTES[name]
-        builder.add_conditional_edges(
-            name,
-            lambda state, name=name: route(name, state, max_iterations=max_iterations,
-                                           report_formats=_report_formats),
-            {target: target for target in targets},
-        )
-    return builder.compile()
+
+def _span(name: str, **metadata: Any) -> Any:
+    """A LangSmith chain span when tracing is on (``LANGCHAIN_TRACING_V2=true``, as
+    ``observability.tracing`` reads it), else nothing: the run's model calls group under it."""
+    if os.getenv("LANGCHAIN_TRACING_V2", "").lower() != "true":
+        return contextlib.nullcontext()
+    from langsmith import trace
+
+    return trace(name, run_type="chain", metadata=metadata)
+
+
+class ResearchGraph:
+    """The research loop: run a node, fold what it returned into the state, go where :func:`route`
+    says, until :data:`END`. ``nodes``: each node's body (its ledger lines included,
+    :meth:`Position.wrap`); ``route(node, state)``: the node after ``node``."""
+
+    def __init__(self, nodes: Mapping[str, Any], route: Any, *, run_id: str) -> None:
+        self.nodes, self.route, self.run_id = dict(nodes), route, run_id
+
+    async def _node(self, node: str, state: dict[str, Any]) -> dict[str, Any]:
+        async with _span(node):
+            return await self.nodes[node](state)
+
+    async def ainvoke(self, state: Mapping[str, Any]) -> dict[str, Any]:
+        """Run from ``state["resume_at"]`` (a resume, :func:`graph.position.replay`), else from the
+        reviewer: the reviewer is the sole I/O, the run starts at it and every team's work returns to
+        it. Returns the final state; a node's exception ends the run with it. Each node runs in a
+        task of its own on a copy of the context, so a context variable a node sets stays its own.
+        With tracing on, the run is one LangSmith span and each node a span under it."""
+        reduced = reducers(ResearchState)
+        current: dict[str, Any] = {key: empty() for key, (_, empty) in reduced.items()}
+        fold(current, state, reduced)
+        node = current.get("resume_at") or "review"
+        async with _span("research", run_id=self.run_id):
+            while node != END:
+                fold(current, await asyncio.create_task(self._node(node, dict(current))), reduced)
+                node = self.route(node, current)
+        return current
+
+
+#: The route that ends the run (the value LangGraph's ``END`` had, so the ledger's ``run.resume``
+#: line reads as before).
+END = "__end__"
 
 
 #: Where each node may go next (:func:`route` chooses).

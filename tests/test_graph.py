@@ -6,10 +6,10 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from langgraph.graph import END
 
 from tests.briefs import filed
 from auto_research.graph import build_graph
+from auto_research.graph.builder import END
 from auto_research.retrieval import RetrievalBackend
 from auto_research.schemas.literature import LiteratureReport
 from auto_research.agents.react import TURN_END_TOOL, LeadCycleOutcome
