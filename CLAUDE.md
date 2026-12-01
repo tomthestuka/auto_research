@@ -1681,3 +1681,7 @@ one clause per ruling; detail in git history.
 - 2026-12-01 — Prices from aggregated online sources (user): models.dev, then litellm's live map, `priceMTk` last,
   fetched at launch, recorded, reused on resume, a >5% disagreement warned; DeepSeek booked at peak (main's call); the
   stale config prices for gpt-5.6-terra and luna corrected (the cheaper prices were current).
+- 2026-12-01 — 6a row A built: restart intensity (3 of a parent's last 5 child turns in its current piece of work ended
+  without a filed report → its next `spawn`, `rebrief` or spawn-widening `regrant` refused, its own parent alerted, or the
+  human for a starting unit; a fresh turn starts a clean window; `ask` stays open by ruling, a known route around it);
+  spend per subtree in `/status` and `result.json`. Main's calls: an honestly filed failure is not a failure.
