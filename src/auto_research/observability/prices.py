@@ -199,8 +199,8 @@ def load_sources(*, fetch: bool) -> tuple[dict[str, tuple[dict[str, Any], Source
     fetched: dict[str, Any] = {}
     if fetch:  # the sources at once, so a slow one costs one timeout, not one each
         with ThreadPoolExecutor(max_workers=len(SOURCES)) as pool:
-            for (name, _), result in zip(SOURCES, pool.map(_try_fetch, SOURCES), strict=True):
-                fetched[name] = result
+            results = list(pool.map(_try_fetch, SOURCES))
+        fetched = {name: results[i] for i, (name, _) in enumerate(SOURCES)}
     for name, url in SOURCES:
         error = None
         if fetch:
