@@ -30,6 +30,14 @@ opens with the child's history seed (its earlier turns from the ledger). A ``reb
 briefs and reports pair), past ``max_briefs`` (``Run.max_briefs``, the spawn's brief counted), and for a
 child that is not the caller's or has stopped; an overseen run's overseer is told of it, never asked.
 
+**Restart intensity** (row 6a A, user ruling 4, 2026-11-30): when at least ``Run.restart_failures`` of a
+parent's last ``Run.restart_window`` child turns (its children's brief turns, in ledger order) ended
+without a filed report, its next ``spawn`` or ``rebrief`` is refused (rule :data:`RESTART`) with what to
+do instead, and its own parent is told once per newest failure: a seat by an alert that wakes it (inbox
+kind :data:`ALERT`), the human by the run's notify. A failure is a brief turn that ran and filed nothing;
+a run incident (no ``spawn.report``) and a brief no turn ran (``turn`` ``not_run``) are not counted. The
+count is replayed from the ledger on a resume (``units.run.child_turns``).
+
 When a brief's turn ends, its filed report and the receipts it cites, or its recorded failure (a
 crash, an unfiled end, an exhausted budget), reach the parent's inbox (kind ``report``, id
 ``report/<child>/<key>``, ``spawn.report``), stamped with what it answers (``answers``: the brief's
@@ -79,13 +87,42 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from auto_research.harness.tools import ToolOutcome
-from auto_research.units.run import Run, SpawnRefused
+from auto_research.units.run import (TURN_FAILED, TURN_FILED, TURN_NOT_RUN, ChildTurn, Run, SpawnRefused,
+                                     child_turns)
 
 #: The keys of a child's briefs (row 6a N): ``brief/<n>``, the spawn's ``brief/1`` (``spawn.task``'s
 #: ``key``; the report's inbox id ``report/<child>/<key>``).
 BRIEF_KEY = "brief"
 #: A child's re-brief by its parent (row 6a N): ``rebrief.refused``, actor the parent.
 REBRIEF_REFUSED = "rebrief.refused"
+#: The rule refusing a parent's spawn or re-brief once enough of its children's turns failed (row 6a A).
+RESTART = "restart_intensity"
+#: The inbox kind of the alert its own parent reads: a notice that wakes (``run_control.WAKING_KINDS``).
+ALERT = "alert"
+
+
+def restart_refusal_text(failed: Any, window: int, above: str) -> str:
+    """What a parent reads when its restart intensity refuses its spawn or re-brief (row 6a A): ``failed``
+    its failed child turns among its last ``window``, ``above`` its own parent (an instance, or ``human``)."""
+    who = "the human" if above == "human" else f"your parent {above}"
+    return (f"{len(failed)} of your last {window} child turns ended without a report "
+            f"({', '.join(t.label() for t in failed)}). Work with what you have: file your report, saying what "
+            f"your children could not do, or ask {who} how to go on with message(to=\"{above}\").")
+
+
+def restart_alert_text(parent: str, tool: str, failed: Any, window: int, *, human: bool) -> str:
+    """What ``parent``'s own parent reads when ``parent``'s ``tool`` call was refused by its restart
+    intensity (row 6a A): a seat by an alert in its inbox, the human by the run's notify."""
+    head = (f"{parent}'s {tool} was refused because {len(failed)} of its last {window} child "
+            f"turns ended without a report ({', '.join(t.label() for t in failed)}). {parent} was told to file "
+            "what it has or ask you")
+    if human:
+        return (f"{head}; /steer {parent} <text> gives it direction, and your reply to its report starts its count "
+                "afresh.")
+    return (f"{head}. message(to=\"{parent}\") gives it direction; its report reaches you when it files, and a new "
+            "brief from you then (rebrief) starts its count afresh.")
+
+
 #: Names no child takes (row 6a N): the channel's addresses, the receipt sources the run reserves, and the
 #: run folder's own folders (a child's folder is ``runs/<run>/<name>``: the coding worktrees, the seat files).
 RESERVED_NAMES = frozenset({"human", "coder", "overseer", "input", "self", "authoring", "seats", "inputs"})
@@ -493,6 +530,11 @@ class Spawner:
         self.overseer: Any = None
         self._model_choices: tuple[ModelChoice, ...] | None = None
         self._defaults: dict[str, str] = {}
+        #: Each parent's child turns in ledger order (row 6a A: its restart intensity), appended at each
+        #: ``spawn.report`` whose turn ran, replayed from the ledger on a resume (``units.run.child_turns``).
+        self.child_turns: dict[str, list[ChildTurn]] = {}
+        #: The restart alerts delivered (their ids), replayed from the refusal lines on a resume.
+        self._alerted: set[str] = set()
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
         """The models a spawn may choose (:func:`model_choices`), read from config once per run (at the
@@ -584,6 +626,7 @@ class Spawner:
             if self.closed:
                 raise SpawnRefused("stopping", "the run is ending, so no unit is started")
             self._not_withdrawn(parent, "spawn")
+            self._restart_check(parent)
             if held is None or definition_name not in held.spawn:
                 named = ", ".join(held.spawn) if held is not None and held.spawn else "none"
                 raise SpawnRefused("grant", f"{parent} may spawn {named}; {definition_name or '(no definition)'} "
@@ -617,12 +660,16 @@ class Spawner:
                 if self.closed:
                     raise SpawnRefused("stopping", "the run is ending, so no unit is started")
                 name = self._free_name(name)  # another spawn may have taken it meanwhile
+            # Again after the awaits above (the brief's jobs, the overseer's review): a child's failure
+            # delivered meanwhile counts (review 6a A F5).
+            self._restart_check(parent)
             self.run.spawn(parent, definition, call=segment, name=name)
         except SpawnRefused as exc:
+            alert = await self._alert(parent, "spawn", exc)
             await self._record("spawn.refused", level=2, actor=parent,
                                summary=f"{parent}'s spawn of {definition_name} refused: {exc}",
                                data={"parent": parent, "definition": definition_name, "call": segment,
-                                     "rule": exc.rule, "error": str(exc),
+                                     "rule": exc.rule, "error": str(exc), **alert,
                                      **({"model": model} if model is not None else {})})
             return ToolOutcome(text=f"spawn was refused: {exc}", is_error=True)
         child = Child(instance=name, parent=parent, definition=definition.name, source=name)
@@ -717,15 +764,22 @@ class Spawner:
             unit = held.unit
             current = getattr(unit, "_regrant_seat", None) or unit.seat
             definition = current.definition.model_copy(update={"grant": child_grant(grant)})
+            before = (current.definition.grant or Grant()).spawn
+            if set(definition.grant.spawn) - set(before):
+                # A wider spawn list would let the child spawn in the parent's stead (main's ruling D2);
+                # a narrowing stays open.
+                self._restart_check(parent)
             problem = grant_problem(definition)
             if problem is not None:
                 raise SpawnRefused("grant", problem)
             record = self.run.regrant(parent, child, definition)  # checked; recorded at the turn start
             seat = regrant_seat(self.context.run_id, child, definition)
         except SpawnRefused as exc:
+            alert = await self._alert(parent, "regrant", exc)
             await self._record(REGRANT_REFUSED, level=2, actor=parent,
                                summary=f"{parent}'s regrant of {child} refused: {exc}",
-                               data={"parent": parent, "instance": child, "rule": exc.rule, "error": str(exc)})
+                               data={"parent": parent, "instance": child, "rule": exc.rule, "error": str(exc),
+                                     **alert})
             return ToolOutcome(text=f"regrant was refused: {exc}", is_error=True)
         new = definition.grant
         withdrawn = withdrawn_names(current.definition.grant or Grant(), new)
@@ -796,6 +850,73 @@ class Spawner:
             unit.pipeline = Pipeline(unit, queue=self.run.queue(target), run=self.run,
                                      worktree_base=run_dir(self.context.run_id) / "authoring")
 
+    # -- restart intensity (row 6a A) -------------------------------------------------------------
+
+    def _above(self, instance: str) -> str:
+        """Who ``instance`` answers to: its parent's instance, or ``human`` for a starting unit."""
+        from auto_research.hitl.router import HUMAN
+
+        record = self.run.instances.get(instance)
+        return record.parent if record is not None and record.parent else HUMAN
+
+    def turn_started(self, instance: str, action: Any) -> None:
+        """``instance`` started a turn (``Unit._react``, right after its ``unit.turn.start`` line): a fresh
+        one (``units.run.fresh_turn``: a brief, a routed turn, a job; never a message resume) begins a new
+        piece of work, so its restart window starts empty (main's ruling D1), as ``child_turns`` replays it."""
+        from auto_research.units.run import fresh_turn
+
+        if fresh_turn(action):
+            self.child_turns.pop(instance, None)
+
+    def _restart_check(self, parent: str) -> None:
+        """Raise :class:`SpawnRefused` (rule :data:`RESTART`) when at least ``Run.restart_failures`` of
+        ``parent``'s last ``Run.restart_window`` child turns failed; the failed turns ride on the
+        exception (``failed``) for :meth:`_alert`."""
+        failed = self.run.restart_refusal(self.child_turns.get(parent, ()))
+        if failed is None:
+            return
+        exc = SpawnRefused(RESTART, restart_refusal_text(failed, self.run.restart_window, self._above(parent)))
+        exc.failed = failed
+        raise exc
+
+    async def _alert(self, parent: str, tool: str, exc: SpawnRefused) -> dict[str, Any]:
+        """For a restart-intensity refusal of ``parent``'s ``tool`` call: its own parent told (an alert in
+        a seat's inbox that wakes it; the human by the run's notify), once per newest failed turn (its id
+        ``restart/<parent>/<child>/<key>``). Returns what the refusal line records: ``{told, notice,
+        delivered}`` (``delivered`` ``earlier`` for an alert sent before); ``{}`` for any other rule."""
+        from auto_research.hitl.router import HUMAN
+
+        failed = getattr(exc, "failed", None)
+        if exc.rule != RESTART or not failed:
+            return {}
+        above = self._above(parent)
+        newest = failed[-1]
+        msg_id = f"restart/{parent}/{newest.child}/{newest.key}"
+        told: dict[str, Any] = {"told": above, "notice": msg_id}
+        if msg_id in self._alerted:
+            return {**told, "delivered": "earlier"}
+        text = restart_alert_text(parent, tool, failed, self.run.restart_window, human=above == HUMAN)
+        router = getattr(self.context, "router", None)
+        if above == HUMAN:
+            notify = getattr(getattr(router, "human_handler", None), "notify", None)
+            try:
+                if notify is None:
+                    raise RuntimeError("the human channel takes no notice")
+                result = notify(text)
+                if hasattr(result, "__await__"):
+                    await result
+            except Exception as error:  # noqa: BLE001 — recorded on the refusal line, never the call's fault
+                return {**told, "delivered": False, "notice_error": repr(error)}
+        else:
+            control = self.context.run_control
+            if control is None:
+                return {**told, "delivered": False, "notice_error": "the run has no inboxes"}
+            control.add_steer(above, text, sender=parent, kind=ALERT, msg_id=msg_id)
+            if router is not None and hasattr(router, "wake"):
+                router.wake(above, [(parent, ALERT)])
+        self._alerted.add(msg_id)
+        return {**told, "delivered": True}
+
     # -- a re-brief (row 6a N) --------------------------------------------------------------------
 
     async def rebrief(self, parent: str, child: str, brief: str, *, call: str) -> ToolOutcome:
@@ -813,6 +934,7 @@ class Spawner:
             if self.closed:
                 raise SpawnRefused("stopping", "the run is ending, so no brief is handed")
             self._not_withdrawn(parent, "rebrief")
+            self._restart_check(parent)
             if not str(brief or "").strip():
                 raise SpawnRefused("brief", "write the child's brief, its whole next task")
             if held is None or held.parent != parent:
@@ -829,10 +951,11 @@ class Spawner:
                                                  f"cap per child of {self.run.max_briefs}; spawn a new unit for "
                                                  "further work")
         except SpawnRefused as exc:
+            alert = await self._alert(parent, "rebrief", exc)
             await self._record(REBRIEF_REFUSED, level=2, actor=parent,
                                summary=f"{parent}'s rebrief of {child} refused: {exc}",
                                data={"parent": parent, "instance": child, "call": segment, "rule": exc.rule,
-                                     "error": str(exc)})
+                                     "error": str(exc), **alert})
             return ToolOutcome(text=f"rebrief was refused: {exc}", is_error=True)
         if problems:
             return await self._refuse_brief("rebrief", parent, child, segment, problems, data={})
@@ -976,12 +1099,18 @@ class Spawner:
             child.status = "filed"
             await self._deliver(child, report, None, key=key)
 
-    async def _deliver(self, child: Child, report: Any, failure: BaseException | None, *, key: str) -> None:
+    async def _deliver(self, child: Child, report: Any, failure: BaseException | None, *, key: str,
+                       ran: bool = True) -> None:
         """The child's filed report on its brief ``key`` and the receipts it cites, or its failure, into
         its parent's inbox (kind ``report``, id ``report/<child>/<key>``: one report per brief), stamped
         with the brief it answers (``answers``: its receipt and version, user ruling 10), recorded
         (``spawn.report``), the parent woken. A fault while reading the report back is recorded
         (``spawn.failed``) and the parent still told.
+
+        The line's ``turn`` says what the brief's turn did (row 6a A): ``filed`` (a report was filed, its
+        delivery's fault included), ``failed`` (the turn ended without one), ``not_run`` (``ran`` false: no
+        turn ran on the brief, the run's doing); a turn that ran joins its parent's child turns
+        (:attr:`Spawner.child_turns`, its restart intensity).
 
         Each brief its filed turn hands on (``Unit.filed_briefs``: a ``tool_request``, a
         ``what_to_probe``, a ``follow_up``; CLAUDE.md §9.8) goes to the parent first, the receiver of
@@ -992,6 +1121,7 @@ class Spawner:
         from auto_research.harness.loop import safe_str
 
         store = getattr(child.unit, "receipts", None)
+        turn = TURN_FILED if report is not None else TURN_FAILED if ran else TURN_NOT_RUN
         answers = child.answers if child.key == key else None
         on = f"your brief ({key}" + (f"; {_stamp_text(answers)}" if answers else "") + ")"
         handles: list[str] = []
@@ -1014,6 +1144,9 @@ class Spawner:
             text = (f"{child.instance} ({child.definition}) ended without a report on {on} "
                     f"({type(failure).__name__}: {safe_str(failure)[:300]}). Weigh its work as missing.")
         msg_id = f"report/{child.instance}/{key}"
+        if turn != TURN_NOT_RUN:  # counted before the parent is woken: its next spawn reads it
+            self.child_turns.setdefault(child.parent, []).append(
+                ChildTurn(child=child.instance, key=key, failed=turn == TURN_FAILED))
         control = self.context.run_control
         briefs = dict(getattr(child.unit, "filed_briefs", None) or {}) if report is not None else {}
         if control is not None:
@@ -1032,7 +1165,7 @@ class Spawner:
                            summary=(f"{child.instance} {'filed its report' if report is not None else 'failed'}"
                                     f" on {key} → {child.parent}"),
                            data={"instance": child.instance, "parent": child.parent, "key": key,
-                                 "msg_id": msg_id, "filed": report is not None, "handles": handles,
+                                 "msg_id": msg_id, "filed": report is not None, "turn": turn, "handles": handles,
                                  "answers": answers,
                                  "briefs": {b: brief.sha256 for b, brief in briefs.items()},
                                  **({"error": repr(failure)} if failure is not None else {})})
@@ -1251,6 +1384,8 @@ class Spawner:
 
         - the run's instance table and count (``Run.restore``: every instance ever created, parents,
           depths, caps), each child's definition from its seat file read against the run's record;
+        - each parent's child turns and the restart alerts delivered (row 6a A), from the
+          ``spawn.report`` lines and the restart refusals' lines;
         - each child's state from its own lines: its last ``spawn.task`` (its current brief: key, count,
           receipt and version; its receipt source), the ``spawn.report`` of that key (filed or failed on
           it; none: working on it, R2c), ``spawn.failed`` without a brief (it never started); an
@@ -1270,6 +1405,12 @@ class Spawner:
         rows = list(rows)
         run_id = self.context.run_id
         spawned = spawned_instances(rows)
+        # Each parent's restart intensity (row 6a A): its child turns and the alerts already delivered.
+        self.child_turns = child_turns(rows)
+        self._alerted = {str(data.get("notice")) for row in rows
+                         if row.get("event") in ("spawn.refused", REBRIEF_REFUSED, REGRANT_REFUSED)
+                         and isinstance(data := row.get("data") or {}, Mapping) and data.get("rule") == RESTART
+                         and data.get("delivered") in (True, "earlier") and data.get("notice")}
         try:
             held = set(json.loads(record_path(run_id).read_text(encoding="utf-8")))
         except (OSError, ValueError):
@@ -1366,7 +1507,7 @@ class Spawner:
                 child.status = "failed"
                 await self._deliver(child, None, RuntimeError(
                     "the run stopped while it was being started, before it was handed its brief"),
-                    key=brief_key(1))
+                    key=brief_key(1), ran=False)
             elif child.go is not None:
                 child.go.set()
         for job in list(self.jobs.values()):
@@ -1405,7 +1546,7 @@ class Spawner:
                     brief = self._brief_of(task)
                 except Exception as exc:  # noqa: BLE001 — its parent is told; nobody is left waiting
                     child.status = "failed"
-                    await self._deliver(child, None, exc, key=str(child.key))
+                    await self._deliver(child, None, exc, key=str(child.key), ran=False)
                 else:
                     child.queue.put_nowait((brief, str(child.key)))
             await self._briefs(child)
@@ -1475,6 +1616,6 @@ class Spawner:
             await monitor.record("run", event, level=level, actor=actor, summary=summary, data=data)
 
 
-__all__ = ["REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
+__all__ = ["ALERT", "RESTART", "restart_alert_text", "restart_refusal_text", "REGRANT", "REGRANT_REFUSED", "channel_tools", "withdrawn_names", "AskRight", "BRIEF_KEY", "Child", "NAME_MAX", "REBRIEF_REFUSED", "RESERVED_NAMES", "brief_key", "spawn_name", "JOB_ANSWER", "JOB_REFUSED", "JOB_TASK", "Job", "OUT_OF_TURNS", "OUT_OF_TURNS_NO_SPAWN", "out_of_turns",
            "SpawnRight", "Spawner", "call_segment", "child_grant", "grant_problem",
            "ModelChoice", "choosable_members", "default_model", "model_choices", "model_problem"]

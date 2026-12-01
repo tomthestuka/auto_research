@@ -27,6 +27,7 @@ tool_retry_cap: 3            # legacy, unused (the ReAct loop self-corrects)
 max_agents: 20               # unit instances one run creates, starting units included
 max_depth: 5                 # generations of spawned units below the starting units (depth 0)
 max_briefs: 3                # briefs a parent hands one child: its spawn's and each rebrief
+restart_intensity: {failures: 3, window: 5}  # a parent 3 of whose last 5 child turns failed spawns and re-briefs no more
 
 # ── ReAct loop caps (per-role step-count backstops; a token/cost budget is the intended future primary guard) ──
 react_loop_cap: 400            # budget-consuming tool iterations per agent loop

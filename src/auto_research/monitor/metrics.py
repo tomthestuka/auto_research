@@ -3,7 +3,8 @@
 What a team spent and what it delivered, so runs of different team shapes compare (a fixed team, a
 team that spawns and asks, a team with an overseer): spawns, jobs, channel texts, waits, tokens and
 cost per instance and per subtree, the reports accepted and the citations they hold by box, and the
-cost of each accepted evidence citation. :func:`run_metrics` is a pure function over ledger rows
+cost of each accepted evidence citation; the roots' subtrees (``roots``) and the spend outside every
+unit (``unattributed``) sum to the run's total. :func:`run_metrics` is a pure function over ledger rows
 (``read_rows``); the run records it at its end as one ``run.metrics`` line (``graph.runtime``), the
 CLI writes it into ``result.json``, ``/status`` shows it, and ``python -m auto_research.monitor
 metrics <ledger dir>`` computes it for any past ledger.
@@ -147,6 +148,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
     sources: dict[str, str] = {}
     calls: dict[str, set[tuple[str, str]]] = {"spawn": set(), "ask": set()}
     spawn = {"refused": {}, "not_started": set(), "started": set(), "outcome": {}}
+    rebriefs_refused: dict[str, int] = {}
     jobs = {"asked": set(), "refused": {}, "outcome": {}}
     messages: dict[str, int] = {}
     waits: dict[tuple[str, str], datetime | None] = {}
@@ -180,6 +182,9 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         elif event == "spawn.refused":
             rule = str(data.get("rule") or "?")
             spawn["refused"][rule] = spawn["refused"].get(rule, 0) + 1
+        elif event == "rebrief.refused":
+            rule = str(data.get("rule") or "?")
+            rebriefs_refused[rule] = rebriefs_refused.get(rule, 0) + 1
         elif event == "spawn.failed" and "definition" in data:  # wired, then failed to start
             spawn["not_started"].add(str(data.get("instance") or actor))
         elif event == "spawn.task":
@@ -272,6 +277,11 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "cost_usd": own["cost_usd"], "calls": own["calls"], "tokens": own["tokens"],
             "by_model_role": own["by_model_role"], "subtree_cost_usd": tree["cost_usd"], "subtree_tokens": tree["tokens"],
         }
+    # The tree's roots (row 6a A): each starting unit, and an instance whose parent the ledger does not
+    # hold; their subtrees and the unattributed spend sum to the run's total.
+    held = set(names)
+    roots = {name: instance_table[name]["subtree_cost_usd"] for name in names
+             if not instance_table[name]["parent"] or instance_table[name]["parent"] not in held}
 
     # -- accepted reports and their citations --------------------------------------------------------
     reports: dict[str, int] = {}
@@ -334,6 +344,8 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
             "not_sent": max(0, len(calls["spawn"]) - sum(spawn["refused"].values())
                             - len(spawn["not_started"] - started) - len(started)),
         },
+        # Re-briefs a parent's call was refused, by rule (row 6a A); the handed ones are spawn.task lines.
+        "rebriefs": {"refused": dict(sorted(rebriefs_refused.items()))},
         "jobs": {
             "requested": len(calls["ask"]),
             "asked": len(jobs["asked"]),
@@ -349,6 +361,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         "llm_calls": total["calls"],
         "tokens": total["tokens"],
         "instances": instance_table,
+        "roots": roots,
         "unattributed": unattributed,
         "attributed_by_role": attributed_by_role,
         "reports": dict(sorted(reports.items())),
@@ -446,7 +459,8 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
         f"not started {spawns.get('not_started', 0)} · filed {spawns.get('filed', 0)} · failed "
         f"{spawns.get('failed', 0)} · open {spawns.get('open', 0)} · not sent {spawns.get('not_sent', 0)} · "
         f"refused {_counts(spawns.get('refused', {}))}",
-        f"  jobs       requested {jobs.get('requested', 0)} · asked {jobs.get('asked', 0)} · answered "
+        f"  rebriefs   refused {_counts((metrics.get('rebriefs') or {}).get('refused', {}))}",
+        f"  jobs      requested {jobs.get('requested', 0)} · asked {jobs.get('asked', 0)} · answered "
         f"{jobs.get('answered', 0)} · failed {jobs.get('failed', 0)} · open {jobs.get('open', 0)} · "
         f"not sent {jobs.get('not_sent', 0)} · refused {_counts(jobs.get('refused', {}))}",
         f"  messages   {_counts(metrics.get('messages', {}))}",
@@ -460,6 +474,10 @@ def render_metrics(metrics: Mapping[str, Any]) -> str:
                      f"subtree {_usd(entry.get('subtree_cost_usd'))}")
     for role, entry in (metrics.get("unattributed") or {}).items():
         lines.append(f"    unattributed {role}: {_usd(entry.get('cost_usd'))}")
+    if metrics.get("roots"):
+        outside = sum(float(e.get("cost_usd", 0.0)) for e in (metrics.get("unattributed") or {}).values())
+        lines.append("  subtrees   " + " · ".join(f"{name} {_usd(cost)}" for name, cost in metrics["roots"].items())
+                     + f" · outside any unit {_usd(outside)}")
     if metrics.get("attributed_by_role"):
         lines.append(f"    {metrics['attributed_by_role']} call(s) from before the instance stamp, given to "
                      "the one instance running their role")

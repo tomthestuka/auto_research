@@ -81,8 +81,10 @@ class UserInterruptionError(RuntimeError):
 #: Inbox kinds a seat is resumed to read (D5): a seat's message, the human's reply, a human steer,
 #: a child unit's filed report or recorded failure (``report``, step 5, put only by the runtime's spawn
 #: registry, ``units.spawn``), the answer to a job the seat asked (``answer``, row RC2, put only by the
-#: same registry). A notice waits for the seat's next turn; a coder's text belongs to the authoring turn.
-WAKING_KINDS = frozenset({"message", "reply", "steer", "report", "answer"})
+#: same registry), an alert (``alert``: a runtime notice that wakes, row 6a A: a child refused a spawn or
+#: re-brief by its restart intensity, put only by the same registry). A notice waits for the seat's next
+#: turn; a coder's text belongs to the authoring turn.
+WAKING_KINDS = frozenset({"message", "reply", "steer", "report", "answer", "alert"})
 
 #: The inbox's ledger events (step 5 R2c; design R1 §1, the channel's row), team ``channel``, actor
 #: the recipient: every text put in an inbox (``{to, msg_id, from, kind, text, handles, noted}``,
@@ -126,7 +128,8 @@ class InboxEntry:
         # report cites, which its parent may cite once shown it), "brief" (a brief a child unit filed
         # with its report, CLAUDE.md §9.8: its document; it grounds nothing), "answer" (the answer to a
         # job the seat asked, or why none came, row RC2; its handles are the receipts the answer cites,
-        # which the asker may cite once shown it).
+        # which the asker may cite once shown it), "alert" (the runtime: a notice that wakes the seat,
+        # rendered as a notice, row 6a A).
         self.kind = kind
         # The put's id on the ledger (``inbox.put``): deterministic where the runtime re-issues the
         # put (``report/<child>/<key>``, ``unanswered/<query id>``), else minted at the put; a put
@@ -139,7 +142,7 @@ class InboxEntry:
         someone wrote (a message, a reply, a steer, a brief) prints each ⟦ or ⟧ as [ or ], so only the
         runtime draws a value's box (main's call F2, 2026-11-28); a child's report and an answer
         carry the boxes the runtime drew (``agents.roles._for_reader``)."""
-        if self.kind not in ("report", "answer", "notice"):
+        if self.kind not in ("report", "answer", "notice", "alert"):
             from auto_research.provenance.bindings import escape_reserved
 
             return self._render(escape_reserved(self.text))
@@ -156,7 +159,7 @@ class InboxEntry:
                 f"[Unanswered] The text from {sender} that reached you as your last turn ended is "
                 "above in this conversation. Read it there and act on it now."
             )
-        if self.kind == "notice":
+        if self.kind in ("notice", "alert"):
             return f"[Notice] {text}{named}"
         if self.kind == "brief":
             return (

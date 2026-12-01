@@ -82,6 +82,7 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   `build_default_preflight(human_handler)`): `check_config_keys` (no retired `orchestration.yaml`
   key, each named with what to do instead; `agent_fs_allow` is read by nothing since step 3 L1d,
   and a root over this repository is refused by `reach_excludes_repo`),
+  `units.run.check_restart_intensity` (`restart_intensity` reads: whole numbers, `1 <= failures <= window`),
   `check_required_env`,
   `models.keys.check_api_key_fallbacks` (an optional `<PROVIDER>_API_KEY_FALLBACK` is usable —
   not blank, not identical to the primary, not set without one; runs right after
@@ -207,7 +208,8 @@ Async-first throughout ([CLAUDE.md §10](../../CLAUDE.md#10-tech-stack--conventi
   and drained once by `drain_inbox(key)` (`drain_steer`, the `/steer` clear, returns the texts); `render()` (a
   written text's ⟦ ⟧ printed as [ ], `provenance.bindings.escape_reserved`; a report's or an answer's boxes kept) is the user
   turn the seat reads; `peek_inbox(key)` lists the waiting entries without draining them, and
-  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`) are the kinds a seat is resumed to read (D5;
+  `WAKING_KINDS` (`message`, `reply`, `steer`, `report`, `answer`, `alert`: a runtime notice that wakes, rendered
+  `[Notice]`, row 6a A) are the kinds a seat is resumed to read (D5;
   `agents/DOCS.md` `TurnOutcome`, `hitl/DOCS.md` `wake`). `fail(exc)` (ruling D6) ends the run with
   a failure raised in a channel task nobody awaits: it sets `fatal` and cancels the registered run
   task, and `run_research` raises `fatal` instead of treating the cancel as a stop. A second
@@ -470,3 +472,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-28 — Phase 3 step 6 K3 follow-up (ruling C1): launch preflight item `toolkit_ci_base` (`sandbox.gate.check_toolkit_ci_base`), after `analysis_probe`: each declared CI job runs once on the launch commit; a failing one refuses the launch.
 - 2026-11-29 — Phase 3 step 6 row K6: the preflight item `author_reviewer_decorrelation` also checks that every unit definition whose grant names `author_tools` has a (coder, co-lead) pair passing the three vendor rules against its model role's first member (`sandbox.review.check_author_reviewer_decorrelation`).
 - 2026-11-30 — Launch preflight item `model_prices` (`observability.prices.check_model_prices`), after `member_capabilities`: model prices from aggregated online sources (user ruling 2026-11-30).
+- 2026-12-01 — Row 6a A: launch preflight item `restart_intensity` (`units.run.check_restart_intensity`), after
+  `config_keys`; `run_control.WAKING_KINDS` gains `alert` (a runtime notice that wakes, rendered `[Notice]`).
