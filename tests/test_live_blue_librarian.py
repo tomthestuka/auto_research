@@ -23,7 +23,7 @@ The monitor ledger, the report and a summary land under ``logs/dev/librarian/<ti
 any assertion runs, so a failure leaves its evidence; the summary names the run folder and the
 ledger folder (report JSONL, receipt store) in the configured runtime dir.
 ``AUTO_RESEARCH_HARNESS=<package>`` runs the seat on another agent runtime (``tests/live_harness.py``;
-on ``openai-codex`` set ``AUTO_RESEARCH_HARNESS_SEAT=analyst_worker`` to borrow an OpenAI member). The knowledge base is a
+on ``openai-codex`` set ``AUTO_RESEARCH_HARNESS_SEAT=analyst`` to borrow an OpenAI member). The knowledge base is a
 private SQLite file in that ``logs/dev`` folder: a test never writes the human's knowledge base.
 """
 

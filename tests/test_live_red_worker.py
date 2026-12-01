@@ -73,7 +73,7 @@ def test_red_worker(tmp_path, monkeypatch, member):
     live_red.stand_in_store(monkeypatch)  # make_bins reads a stored record; the store's servers stood in
     monitor = RunMonitor(chatter=3, jsonl_path=ledger)
     report, raised = None, None
-    with harnessed("analyst_worker", override):
+    with harnessed("analyst", override):  # the models.yaml role every analyst runs (step 6a)
         seated = load_registry().resolve("analyst").handles
         worker = AnalystAgent(model=seated[0 if override is not None else member],
                                     monitor=monitor)  # its prompt loads as production's

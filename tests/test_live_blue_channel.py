@@ -4,9 +4,10 @@ Activate with:
     pytest tests/test_live_blue_channel.py --live -s
     AUTO_RESEARCH_CHANNEL_PAIRS='analyst_lead>analyst_worker_0,reviewer>human' ...   # a subset
 
-**What production behaviour it shows.** The five graph seats (reviewer, librarian, lead, two workers) and
-the run's quick channel wired by production's own run path, as the spawn and ask cells take it: the
-launch, the environments prepared, the run's control, and ``graph.runtime.wire_seats`` (each seat wired by
+**What production behaviour it shows.** Five seats (the configured reviewer, librarian and coordinating
+analyst, and two working analysts under it) and the run's quick channel wired by production's own run
+path, as the spawn and ask cells take it (``tests/live_team.py``): the launch, the environments
+prepared, the run's control, and ``graph.runtime.wire_seats`` (each seat wired by
 ``units.wiring.wire_unit``, the channel's router included, the scripted human as the run's handler), the
 run's own teardown. Real configured models in every seat (the configuration pointer applies, so
 ``AUTO_RESEARCH_SEATS`` does), with the cost meter installed. The human is an in-process scripted
@@ -33,7 +34,6 @@ Artifacts (ledger JSONL, transcript, a ``matrix.json`` record, one verbatim prom
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import os
 import re
@@ -44,7 +44,6 @@ from pathlib import Path
 import pytest
 from dotenv import load_dotenv
 
-from tests import test_live_blue_spawn as spawn_cell
 
 load_dotenv()
 
@@ -84,45 +83,28 @@ async def _scripted_human(query):
     return HumanResponse(query_id=query.id, answer=answer)
 
 
-async def _team_run(run, monitor, body):
-    """Run ``await body(seats, control)`` on the five graph seats wired as ``run_research`` wires them
-    (``spawn_cell.drive``'s launch, environments, control and teardown; ``wire_seats`` builds every seat
-    from the configuration, the scripted human the handler), the run torn down by its own teardown."""
-    from auto_research.graph.runtime import RunLaunch, RunSeats, end_run, prepare_run_environments, wire_seats
-    from auto_research.observability import install_cost_meter
-    from auto_research.provenance.store import install_drift_alert
-    from auto_research.run_control import RunControl
-    from auto_research.storage import check_database_health
+def _topology(run):
+    """The configured team (reviewer, librarian, coordinator without the coding grant) and two working
+    analyst seats under the coordinator."""
+    from auto_research.schemas.topology import Topology
+    from tests import live_team
 
-    monitor.cost_meter = install_cost_meter(run_id=run.run_id, monitor=monitor)
-    install_drift_alert(monitor)
-    launch = RunLaunch(run.run_id, monitor)
-    try:
-        orch = await launch.start()
-        check_database_health()
-        settings, env_error = await prepare_run_environments(run.run_id, orch, monitor)
-        if env_error is not None:
-            raise env_error
-        control = RunControl(ledger=monitor)
-        launch.hold(control)
-        control.register_run_task(asyncio.current_task())
-        seats = RunSeats()
-        async with contextlib.AsyncExitStack() as setup:
-            await wire_seats(seats, run_id=run.run_id, orch=orch, keys=launch.keys, monitor=monitor,
-                             run_control=control, sandbox_settings=settings, closing=setup,
-                             human_handler=_scripted_human)
-            setup.pop_all()  # the run is under way: its own teardown ends it
-        try:
-            named = {"reviewer": seats.reviewer, "librarian_io": seats.io_agent, "analyst_lead": seats.lead,
-                     **{f"analyst_worker_{i}": w for i, w in enumerate(seats.workers)}}
-            return await body({k: named[k] for k in SEATS if k in named}, control)
-        finally:
-            control.register_run_task(None)
-            await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-                          human_handler=_scripted_human, monitor=monitor, spawner=seats.spawner)
-    finally:
-        install_drift_alert(None)
-        await launch.end()
+    return Topology(name="channel_cell", seats=(
+        live_team.configured_seat(run, "reviewer"), live_team.configured_seat(run, "librarian_io"),
+        live_team.no_authoring(live_team.configured_seat(run, "analyst_lead")),
+        live_team.analyst_seat("analyst_worker_0", "analyst_lead"),
+        live_team.analyst_seat("analyst_worker_1", "analyst_lead"),
+    ))
+
+
+async def _team_run(run, monitor, body):
+    """Run ``await body(seats, control)`` on the five seats wired as ``run_research`` wires them
+    (``tests/live_team.py``: the launch, environments, control, ``wire_seats`` with the scripted human as
+    the run's handler, and the run's own teardown)."""
+    from tests import live_team
+
+    async with live_team.open_team(run, monitor, _topology(run), human_handler=_scripted_human) as team:
+        return await body({k: team.unit(k) for k in SEATS}, team.control)
 
 
 async def _first_turn(seat) -> None:
@@ -166,8 +148,11 @@ def _pairs() -> list[tuple[str, str]]:
 def test_ping_matrix_every_ordered_pair_answers_in_its_own_words(tmp_path, monkeypatch):
     from auto_research.monitor import RunMonitor
 
-    monkeypatch.setattr(spawn_cell, "LOG_ROOT", LOG_ROOT)  # this cell's artifacts under logs/dev/E12/
-    run = spawn_cell.spawn_run(tmp_path, monkeypatch, kind="channel")
+    from tests import live_team
+
+    folder = LOG_ROOT / f"{STAMP}_channel"  # this cell's artifacts under logs/dev/E12/
+    folder.mkdir(parents=True, exist_ok=True)
+    run = live_team.team_run(monkeypatch, "channel", folder=folder, report_formats=["jsonl"])
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     results: list[dict] = []
 
@@ -202,7 +187,7 @@ def test_ping_matrix_every_ordered_pair_answers_in_its_own_words(tmp_path, monke
         (run.folder / "matrix.json").write_text(json.dumps(
             {"pairs": results, "cost_usd_total": _cost(monitor), "raised": repr(raised) if raised else None},
             indent=2, default=str))
-        spawn_cell.keep_artifacts(run, monitor=monitor, report=None,
+        live_team.keep_artifacts(run, monitor=monitor, report=None,
                                   record={"run_id": run.run_id, "cost_usd": _cost(monitor)})
 
     if raised is not None:

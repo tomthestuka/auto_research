@@ -189,7 +189,7 @@ def test_a_worker_passes_data_by_reference_and_types_a_parameter_with_its_reason
     # The ledger lives under logs/dev, not tmp_path: pytest prunes its numbered tmpdirs.
     monitor = RunMonitor(chatter=3, jsonl_path=dev_log_path("input-validator", "worker_monitor", ".jsonl"))
     ledger = monitor.jsonl_path
-    with harnessed("analyst_worker", override):
+    with harnessed("analyst", override):  # the models.yaml role every analyst runs (step 6a)
         worker = AnalystAgent(monitor=monitor)  # its model resolves through the seat
         create_run_workspace(monitor.run_id, ["analyst_worker_0"])
         control = RunControl(ledger=monitor)

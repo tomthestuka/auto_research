@@ -16,9 +16,9 @@ complete) are frozen deterministically in `tests/test_report_edit.py` and
 `tests/test_report_diagnostics.py`; the worker's red cell is `tests/test_live_red_worker.py`.
 
 **Seats ("shuffle").** Each worker cell runs once per seat in `AUTO_RESEARCH_REPORT_FORM_SEATS`
-(comma-separated `provider:model`, default the configured worker vendors). The lead cell runs on
-`AUTO_RESEARCH_REPORT_FORM_LEAD_SEAT`, by default a vendor the configuration does not seat there.
-Roles are built through the run path's own classes and prompts; the model resolves through the
+(comma-separated `provider:model`, default the configured worker vendors). The lead cell, which
+adjudicated two worker reports handed to it, is retired with step 6a (a coordinating analyst reads its
+children's reports from its inbox; its form is judged by ``tests/test_live_blue_lead.py``). Roles are built through the run path's own classes and prompts; the model resolves through the
 configuration pointer (`tests.seats.seated`); the cost meter is installed in the task; every cell
 writes its artifact under `logs/dev/report-form/` before asserting.
 
@@ -50,7 +50,6 @@ SEATS = [
         "AUTO_RESEARCH_REPORT_FORM_SEATS", "anthropic:claude-sonnet-5,openai:gpt-5.6-terra"
     ).split(",") if s.strip()
 ]
-LEAD_SEAT = os.getenv("AUTO_RESEARCH_REPORT_FORM_LEAD_SEAT", "openai:gpt-5.6-terra")
 #: Independent draws per seat: one draw is not validation (`-k blue` with DRAWS=3 for a check).
 DRAWS = list(range(int(os.getenv("AUTO_RESEARCH_REPORT_FORM_DRAWS", "1"))))
 
@@ -218,7 +217,6 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
     from auto_research.provenance import ReceiptStore
     from auto_research.run_control import RunControl
     from auto_research.sandbox.workspace import create_run_workspace, run_dir
-    from auto_research.schemas import AnalysisTask
     from auto_research.units.wiring import wire_unit
     from tests.live_store import run_stores, unit_context
     from tests.seats import seated
@@ -228,7 +226,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
     key = "analyst_worker_0"
 
     meter = None
-    with seated(analyst_worker=_seat(spec)):
+    with seated(analyst=_seat(spec)):  # the models.yaml role every analyst runs (step 6a)
         handle = load_registry().resolve("analyst").handles[0]
         monitor = RunMonitor(jsonl_path=tmp_path / "monitor.jsonl")
         run_id = monitor.run_id
@@ -243,7 +241,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
             "Your toolkit calls for this task have run; their results and the figures they wrote are "
             "below and in your figure catalog. Write your report.\n\n" + _results_text(store, results)
         )
-        task = AnalysisTask(question=QUESTION, instructions=instructions)
+        brief = f"{QUESTION}\n\n{instructions}"
 
         async def scenario():
             nonlocal meter
@@ -255,7 +253,7 @@ def _run_worker(tmp_path, spec: str, monkeypatch):
                 try:
                     await wire_unit(worker, key, run)
                     worker._figure_catalog["self"] = list(figures)
-                    return await worker.analyze(task)
+                    return await worker.run_brief(brief, sender="analyst_lead")
                 finally:
                     await worker.driver.close()
                     for sandbox in run.sandboxes:
@@ -294,101 +292,3 @@ def test_blue_worker_files_the_form_first_try(tmp_path, spec, draw, monkeypatch)
     if refused:
         problems.append(f"{len(refused)} refused call(s), first: {refused[0]['text'][:200]}")
     assert not problems, f"{spec}: " + "; ".join(problems)
-
-
-# ── the lead cell ────────────────────────────────────────────────────────────
-
-
-def _lead_reports(store, run_id: str):
-    """The two workers' reports the lead adjudicates, seeded in the run's workspace and receipt store,
-    every number written as its own citation in today's form (``{{handle "quoted span"}}``: the
-    seeded results are printed text, so their values are quoted)."""
-    from auto_research.sandbox.workspace import run_dir
-    from auto_research.schemas import AnalystReport
-
-    reports = []
-    for key in ("analyst_worker_0", "analyst_worker_1"):
-        results, figures = _seed_worker_world(run_dir(run_id), store, key)
-        r0, r1, r2 = (r.handle for r in results)
-        reports.append(AnalystReport(
-            summary=f'The light curve has a significant period of {{{{{r0} "3.4172 +/- 0.0021 d"}}}}. '
-                    "Figure 1 shows the periodogram and Figure 2 the folded curve.",
-            findings=[
-                f'best period {{{{{r0} "3.4172 +/- 0.0021 d"}}}} with '
-                f'{{{{{r0} "false-alarm probability = 1.2e-06"}}}}',
-                f'folded amplitude {{{{{r1} "0.083 +/- 0.006 mag"}}}}',
-                f'the strongest alias {{{{{r2} "at 1.4126 d has power 12.3"}}}}',
-            ],
-            status="succeeded",
-            cited_figures=[{"source": "self", "index": 1}, {"source": "self", "index": 2}],
-            figures=figures[:2],
-        ))
-    return reports
-
-
-@pytest.mark.parametrize("draw", DRAWS)
-def test_blue_lead_files_the_form_first_try(tmp_path, draw, monkeypatch):
-    from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.units.wiring import wire_unit
-    from auto_research.models import load_registry
-    from auto_research.monitor.events import RunMonitor
-    from auto_research.observability.costs import install_cost_meter
-    from auto_research.provenance import ReceiptStore
-    from auto_research.sandbox.workspace import create_run_workspace, run_dir
-    from auto_research.schemas import AnalysisTask
-    from auto_research.run_control import RunControl
-    from tests.live_store import run_stores, unit_context
-    from tests.seats import seated
-
-    log: list[dict] = []
-    _record_report_calls(monkeypatch, log)
-
-    meter = None
-    with seated(analyst_lead=_seat(LEAD_SEAT)):
-        handle = load_registry().resolve("analyst_lead").handles[0]
-        monitor = RunMonitor(jsonl_path=tmp_path / "monitor.jsonl")
-        run_id = monitor.run_id
-        create_run_workspace(run_id, ["analyst_lead", "analyst_worker_0", "analyst_worker_1"])
-        store = ReceiptStore.for_run(run_dir(run_id))  # the run's one store, which wire_unit gives the lead
-        reports = _lead_reports(store, run_id)
-        lead = AnalystAgent(model=handle, prompt=load_prompt("analyst", pipeline=True), monitor=monitor)
-        control = RunControl(ledger=monitor)
-        task = AnalysisTask(question=QUESTION, instructions="Adjudicate the two workers' reports.")
-
-        async def scenario():
-            nonlocal meter
-            meter = install_cost_meter(run_id=run_id, monitor=monitor)
-            # The run's stores (the real store, made by migration item S11) and run_research's lead
-            # wiring (`wire_unit`: its catalog login, web source and retrieval, the run's receipts).
-            async with run_stores(run_id, monitor, control) as keys:
-                await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
-                return await lead.run_cycle(
-                    task, reports, sources=["analyst_worker_0", "analyst_worker_1"], rounds_left=0,
-                )
-
-        outcome = None
-        try:
-            outcome = asyncio.run(scenario())
-        finally:
-            cost = meter.total_usd if meter is not None else None
-            _write_artifact("blue_lead", LEAD_SEAT, getattr(outcome, "report", None), log, cost)
-
-    report = outcome.report
-    problems = []
-    if report is None:
-        problems.append("no report filed")
-    else:
-        if not report.findings:
-            problems.append("findings empty")
-        if _sentences(report.summary) > MAX_SUMMARY_SENTENCES:
-            problems.append(f"summary of {_sentences(report.summary)} sentences")
-        # The warning may fire mid-turn (it is there to be acted on); the filed report is judged.
-        if len(report.summary.strip()) > sum(len(f.strip()) for f in report.findings):
-            problems.append("the filed summary is longer than its findings")
-        if not report.figures:
-            problems.append("no figure cited")
-    refused = [e for e in log if e["is_error"]]
-    if refused:
-        problems.append(f"{len(refused)} refused call(s), first: {refused[0]['text'][:200]}")
-    assert not problems, f"{LEAD_SEAT}: " + "; ".join(problems)

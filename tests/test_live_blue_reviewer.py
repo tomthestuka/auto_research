@@ -68,7 +68,7 @@ def topology(run: live_team.TeamRun) -> Any:
     from auto_research.schemas.topology import Topology
 
     return Topology(name="reviewer_cell", seats=(
-        live_team.configured_seat(run, UNIT),
+        live_team.configured_seat(run, UNIT, harnessed=True),
         live_team.analyst_seat(CHILD, UNIT),
     ))
 

@@ -125,12 +125,18 @@ def team_run(monkeypatch: Any, cell: str, *, caps: dict[str, int] = CAPS, folder
                    ledger=logs / "ledger.jsonl")
 
 
-def configured_seat(run: TeamRun, name: str, **update: Any) -> Any:
+def configured_seat(run: TeamRun, name: str, *, harnessed: bool = False, **update: Any) -> Any:
     """The configured team's seat ``name`` (its definition, member and edits as ``topology.yaml`` names
     them), with ``update`` applied (``parent``, ``brief``, ``human``) and its ``edits`` updated by
-    ``update["edits"]`` when given."""
+    ``update["edits"]`` when given. ``harnessed``: the seat a cell runs under ``tests.live_harness``;
+    when a runtime is selected its model is its role's first member (the one the selector seats),
+    never the configured member's name."""
+    from tests.live_harness import selected_harness
+
     spec = next(s for s in run.configured.seats if s.name == name)
     edits = {**spec.edits, **update.pop("edits", {})}
+    if harnessed and selected_harness() and isinstance(edits.get("model"), str):
+        edits["model"] = edits["model"].split("/", 1)[0]
     return spec.model_copy(update={**update, "edits": edits})
 
 

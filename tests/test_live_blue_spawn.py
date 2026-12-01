@@ -90,7 +90,7 @@ def topology(run: Any) -> Any:
     """The configured reviewer alone, the root: every child it needs it spawns."""
     from auto_research.schemas.topology import Topology
 
-    return Topology(name="spawn_cell", seats=(live_team.configured_seat(run, "reviewer"),))
+    return Topology(name="spawn_cell", seats=(live_team.configured_seat(run, "reviewer", harnessed=True),))
 
 
 def spawn_problems(rows: list[dict], *, report: Any, store: Any, parent: str = "reviewer", run_id: str,
