@@ -853,7 +853,10 @@ state under the data dir).
 - **Grants** (rulings 2026-11-29, replacing 2026-11-22's "any to any"): each unit's grant is an allow-list on its seat
   file (`spawn`, `author_tools`, caps); the starting units' come from the templates, a child's is what its parent passes
   in `spawn(…, grant=)`, a subset of the parent's (more refused; omitted = nothing; an empty `spawn` declares no spawn
-  tool). A unit wanting more asks its parent; it never changes its own grant. A parent may `regrant` an active direct
+  tool). `spawn` follows the grant's spawn list; `rebrief` and `regrant` follow having children (a starting seat under
+  the unit included), so a unit whose spawn list is empty still re-briefs and regrants the children it has, its
+  prompt's rebrief guidance with them (main's ruling, row 6a X); a regrant that empties a spawn list withdraws
+  `rebrief` and `regrant` only while the unit has no children (read at the call, so a resume agrees). A unit wanting more asks its parent; it never changes its own grant. A parent may `regrant` an active direct
   child within its own grant (the whole allow-list, checked as at spawn); it applies at the child's next turn start,
   never mid-turn: a widened tool is declared, a narrowed one stays declared in a kept conversation and is refused
   "withdrawn by <parent>"; work started under the old grant (children, a filed chain's links) keeps running and a
@@ -1050,7 +1053,7 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 | RC | Done (2026-11-24) | **Report categories** (plan rows RC0–RC5): result / brief / job + answer / review verdict; validation as a CI-style pipeline per report class (`report_jobs`, §9.8); typed JSON-line brief blocks; `ask`, a job to an existing unit, with its answer report (§9.7); the co-lead's verdict through its own `turn_end`; `$args` references and their refusal hints (§7); prompts' "How the team talks". | Met: oracle 417 passed / 60 skipped / 3 xfailed; full non-live 4,764 passed, known failures in §13 (logs/dev/rc-final-20261124-*); live LRC: `ask` passes on all three runtimes, worker, lead, reviewer and librarian blue cells and worker and lead red cells pass, $7.98 (`logs/dev/lrc/`); the co-lead verdict cell not yet run. |
 | VB | Done (2026-11-28; live LVB2 passed, $5.59, `logs/dev/lvb2/`) | **Value boxes and lineage** (rows 0–10; rulings 2026-11-24, 2026-11-28): the citing syntax as one `lark` grammar with ⟦ ⟧ reserved (row 0); a typed number is text, the uncited-number refusal, exemptions and hints retired (5); roles and defaults on receipts (3); each cited value in one of four boxes (evidence, choice, fixed, paper) decided by code from the manifest's `returns` (4), drawn only by the runtime for agents (5) and in HTML and LaTeX (7); the lineage job (6); the CI pipeline checks return roles and runs the toolkit's root-level checks (8); prompts (9); launch refuses a tool without roles (10); the toolkit's roles, declared defaults, XSPEC load mark, `group_pha` by record and formal store access (toolkit `9b4dd6f`, `0a28df8`). | Met: each cited value shows its box in every view; an echoed input reads as a choice, a returned constant or default as fixed, and an evidence value with no store end is refused; oracle 424 passed / 61 skipped / 3 xfailed; full non-live 4,907 passed, only the 3 known failures (`logs/dev/vb-merge-20261128/`); live LVB2: every target cell passes ($5.59); PDF, `/data/fzhou` and IXPE-data cells not runnable here. |
 | 6 | Done (2026-11-30; live LV6 passed, $22.04 with reruns, `logs/dev/lv6/`, `logs/dev/step6-close/`) | **Coding pipeline as kind B**: `author_chain` becomes a grant any unit may hold (rows K1–K9, K6b; the grant an allow-list set by the parent; links in parallel through one merge queue and credit pool per toolkit; pinned toolkit views; crash reopen). | Met: a worker holder lands two parallel links through the queue, the second on the first's commit, two `commit` receipts, a peer reads the ruled notice (LV6 $6.23); a reviewer holder lands one (LV6 $6.80); reruns of the channel ($1.12) and lead ($2.86) cells pass; the co-lead's verdicts filed through its own `turn_end` live (12, three Sonnet assessments, no false positive); full non-live 5,191 passed, only the 3 known failures; oracle 424 passed / 61 skipped / 3 xfailed. |
-| 6a | Rows N, M, A, T1, L, S done (2026-12-01); X, LV, D todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
+| 6a | Rows N, M, A, T1, L, S, X done (2026-12-01); LV, D todo | **Topology in code** (user 2026-11-22): one `Topology` data model in `schemas` (seats and their edits, routes, debates, grants, caps), a thin Python builder, YAML/JSON its serialized form, the layout apart; every seat holds an `assign_to` whose values are its children; the agent map edits the same model. | Today's team expressed as `config/topology.yaml`, behaviour parity by §9.3's clauses per seat kind; a second topology launched from code (row X). |
 | 6b | Todo | **Agent map UI** (ruling 2026-11-18), outside the runtime: `ui/server/` (FastAPI), `ui/web/` (React + TypeScript, Vite; Node from conda-forge, npm lockfile, scripts off; built files committed and served, so running needs no Node). It **listens** to `monitor.jsonl` (SSE by sequence) and **talks** only through a `ui` human channel (a Unix socket in the ledger folder: answers, `/steer`, `/status`, `/stop` via `dispatch_command`); the runtime never imports the UI, which imports only `auto_research.schemas` and the channel client. Design view: definitions and the topology file as a map (solid routes, dashed grants), edited by forms from the definitions' JSON Schema, kept in the browser and handed to the launch, which seeds the run folder (§9.4; ruling 2026-11-22), never `config/`, validated by the definition models and the runtime's config check as a subprocess; positions in a layout file. Launch: question, context and constraints start a detached run with `--human ui`. Run view: the instance tree (§9.7), status, messages, cost, per-unit transcript, report. 127.0.0.1 only, a per-launch token exchanged for a cookie, a Host allow-list, strict Origin on writes, a CSP. | A run configured, launched, watched, steered, answered and stopped from the browser; closing the browser or restarting the UI leaves it untouched; spawned units under their parents; one test per security refusal; tests fail on a UI↔runtime import outside the allowed set and on a bundle older than its source. |
 | 7 | Todo | **Live parity run**: one PI question end to end on the generalized unit. | Accepted, with a ledger shaped like Phase 2's. |
 
@@ -1070,8 +1073,8 @@ Each step leaves a **working, documented increment** (DOCS and README updated, c
 - **Step 6a** (plan `tmp_step6a.md`, user rulings 2026-11-30): one `analyst` definition, report and prompt (the role set by
   its brief); a team is a topology of seats (`schemas/topology.py`, starting agents the human's spawns); our own router
   replaces LangGraph (done: row L); names, `rebrief` and brief/report pairing (row N), model at spawn (row M), restart
-  intensity and spend per subtree (row A), the switch (row S) built; left: reviewer-only from code (X), live cells
-  (LV), docs (D).
+  intensity and spend per subtree (row A), the switch (row S), reviewer-only from code and the experiment's arms as
+  topologies (row X) built; left: live cells (LV), docs (D).
 - **Step 6b:** research `tmp_step567_res_ui.md`; the runtime gains only the `ui` HITL connector.
 - **Step 7:** the Faraday rotation question (run `32814459`: 7 tools on `ai-xspec`, $209.90 then); the agents
   re-download and re-process its IXPE data; stop before the live run for the user to place the data (small disk).
@@ -1486,6 +1489,14 @@ delivery fault after a filed report reaches the parent as "ended without a repor
 `tests/test_live_red_lead.py` still drives the pre-switch lead (row LV); a worktree has no `.env`, so a test reading
 the launch's `required_env` sets stand-in keys.
 
+**Rebrief with children (6a row X):** untested: a parent regranted to an empty spawn list with spawned children,
+resumed (`Spawner.restore`'s `_regrant_parent` tail); `analyst.md`'s re-brief paragraph is spanned on `spawn` only,
+so an analyst holding children but no spawn list reads the conventions' rebrief guidance alone; a unit whose own spawn
+list is empty is declared `regrant` with no `spawn` property; a reviewer with an empty spawn list may regrant its
+starting children down to nothing (one call can strip the coordinator's spawn list and pipeline; kept, a parent
+narrowing its child is legitimate). **Flaky under load:** `test_one_exit.py::test_a_resumed_turn_that_spends_its_grace_ends_the_run[auto_research-reviewer]`
+(a `CancelledError` from `Spawner.close` inside `end_run`; passes 8 of 8 alone on an idle machine).
+
 **Invariant freeze** (`tests/invariants/`): the report lock is not separately observable (the batch or resume guard
 refuses first; only its minting of a brief no link closed is frozen); not frozen: `synthetic` propagation,
 `catalog_query` as "a catalog listing"; observed: `search_literature` and `text_search` mint no receipt though
@@ -1717,3 +1728,10 @@ one clause per ruling; detail in git history.
   ruled edits (`test_receipts.py`, `test_reach.py`) plus `test_one_exit`, `test_containment_inputs`, `test_citation`
   adapted to the analyst names, no xfail added or removed (oracle 458 passed / 26 skipped / 4 xfailed: the session leg
   now runs lead clauses, one more case of its existing unknown-tool xfail).
+- 2026-12-01 — 6a row X built: a second topology launched from code (`schemas.topology.reviewer_only()` end to end:
+  launch checks, preflight, wiring, router, human edge, resume; nothing in production assumed the default team's
+  seats); the experiment's arms as topologies F (the configured team, only the coordinator spawning: reviewer's and
+  librarian's spawn lists empty, `max_depth` 1), R (the reviewer alone holding `author_tools: [research_toolkit]`) and
+  RC (R + the overseer), every request carrying the plan's context line; `blind()` learns child names from the ledger.
+  Main's ruling (a): `rebrief` and `regrant` follow having children, `spawn` the grant; `prompts.CHANNEL_TOOLS` gains
+  `rebrief`.

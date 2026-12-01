@@ -298,9 +298,40 @@ def rebrief(leg: int, product: Path, human: "Human") -> dict[str, Any]:
             "human": ["done"]}
 
 
+#: The children the reviewer of :func:`reviewer_only` spawns (their names and receipt sources).
+PAPERS, TABULATOR = "papers", "tabulator"
+
+
+def reviewer_only(leg: int, product: Path, human: "Human") -> dict[str, Any]:
+    """Step 6a row X: a run whose topology is the reviewer alone (``schemas.topology.reviewer_only``). The
+    reviewer builds its team by ``spawn``: a librarian, which files, then an analyst, which runs a toolkit
+    tool and files; the run dies once the analyst's report is in the reviewer's inbox. The resumed
+    reviewer reads it, cites the analyst's receipt in its report, and the human's ``done`` ends the run."""
+    from tests.invariants.drivers import handles_in, handles_shown, report_content, tool_named
+
+    if leg == 1:
+        return {"rev": [("spawn", {"definition": "librarian_io", "name": PAPERS,
+                                   "brief": "Find one paper on band ratios."}), WAIT,
+                        ("spawn", {"definition": "analyst", "name": TABULATOR,
+                                   "brief": f"Run the band position-angle summary on {product} and report it."}),
+                        WAIT],
+                "lib": [("search_literature", {"source": "arxiv", "query": QUESTION}), ("read_paper", {"hit": 1}),
+                        lambda sent: ("write_report", {"content": report_content(
+                            "librarian", support=handles_shown(sent, PAPERS, "p")[-1:])}), END],
+                "w0": [lambda sent: (tool_named(sent, "band_pa_summary"), {"csv_path": str(product),
+                                                                            "src": dict(stored_record())}),
+                       lambda sent: ("write_report", {"content": report_content(
+                           "worker", claim=f"The band ratio is {{{{{handles_shown(sent, TABULATOR, 'r')[0]}#/ratio}}}}.")}),
+                       END]}
+    return {"rev": until(f"[Report from {TABULATOR}]", lambda sent: ("write_report", {"content": report_content(
+                "reviewer", claim=f"The band ratio is {{{{{handles_in(sent.user_text(), TABULATOR, 'r')[0]}#/ratio}}}}.")}),
+                END),
+            "human": ["done"]}
+
+
 SCENARIOS: dict[str, Callable[[int, Path, "Human"], dict[str, Any]]] = {
     "coordinated": coordinated, "spawn": spawn, "human_query": human_query, "stale_kept": stale_kept, "job": job,
-    "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief}
+    "job_queued": job_queued, "pipeline": pipeline, "rebrief": rebrief, "reviewer_only": reviewer_only}
 
 
 # ── the fakes ───────────────────────────────────────────────────────────────────────────────

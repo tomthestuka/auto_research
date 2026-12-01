@@ -128,8 +128,9 @@ ports the guard to other agent SDKs (the step-1 harness plan).
   this one resumed is still in its turn, and in a resumed turn answered without running ("Turn
   ended. Your filed report stands as filed.", accepted); in a resumed turn a `RESUME_CLOSED` name is
   refused. **Spawn (step 5 S1):** a seat holding a spawn right (`Seat.spawn`, the run's
-  `units.spawn.SpawnRight`, given when its definition's grant names any definition to spawn) declares
-  `spawn(definition, name, brief, grant?)`, `regrant(child, grant)` and `rebrief(child, brief)` last
+  `units.spawn.SpawnRight`, given when its grant names any definition to spawn or it has children, row
+  6a X) declares `spawn(definition, name, brief, grant?)` (only when its grant lists a definition),
+  `regrant(child, grant)` and `rebrief(child, brief)` last
   (`SpawnRight.tool_defs()`; the child's allow-list chosen from the seat's own grant, omitted nothing:
   CLAUDE.md §9.7 Grants; the child named by its parent, row 6a N), from the start of its conversation;
   `ChannelGuard` runs each with the call's id (recorded on the child's `unit.spawn` or the re-brief's
@@ -836,3 +837,5 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   the ledger rows' `seq`, which they never carry (`sequence`), so an interrupted regrant was always answered "not
   changed". `guard.jobs.NAMED` holds `brief` (a task brief's problems are listed under `brief · <job>:`).
 - 2026-12-01 — Step 6a row S: `_parent_of` is the unit's pointer else the human (no role map); a spawned unit's fresh-turn fault is its spawner's to deliver; `Inbox` attaches a delivered report's figures (main's ruling (b): R7 on the delivery path).
+- 2026-12-01 — Step 6a row X (main's ruling a): a seat with children holds `rebrief` and `regrant` whatever its spawn
+  list (`SpawnRight.tool_defs` declares `spawn` only for a grant listing a definition).

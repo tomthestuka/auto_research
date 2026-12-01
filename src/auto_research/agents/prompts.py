@@ -101,10 +101,11 @@ def render_note(text: str, tools: Iterable[str]) -> str:
     return "\n\n".join(out).strip()
 
 
-#: The channel tools a unit may hold or not (``units.spawn.channel_tools``; ``ask`` and ``message`` every
-#: unit holds, user ruling 2026-11-30): a prompt describes one only inside a span ``<?<condition> <text>?>``
+#: The channel tools a unit may hold or not (``units.spawn.held_channel``: ``spawn`` by its grant,
+#: ``rebrief`` with it or with children of its own, row 6a X; ``ask`` and ``message`` every unit holds,
+#: user ruling 2026-11-30): a prompt describes one only inside a span ``<?<condition> <text>?>``
 #: (:func:`render_channel`).
-CHANNEL_TOOLS: frozenset[str] = frozenset({"spawn"})
+CHANNEL_TOOLS: frozenset[str] = frozenset({"spawn", "rebrief"})
 #: Every term a span's condition may name: the channel tools a grant decides, and what else a definition
 #: decides that one prompt describes for some units only (step 6a row S, one ``analyst.md``):
 #: ``author_tools`` (the unit holds a coding pipeline) and ``execution`` (it runs tools in its backend).

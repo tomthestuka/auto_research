@@ -420,14 +420,16 @@ SPAWN_TOOL = "spawn"
 
 def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict[str, Any]:
     """The fields of a grant a unit gives a child (``schemas.unit.Grant``, CLAUDE.md §9.7 Grants), each chosen from
-    the unit's own: the definitions it may spawn, the toolkits it may author into, lower caps."""
-    grant: dict[str, Any] = {
-        "spawn": {
+    the unit's own: the definitions it may spawn, the toolkits it may author into, lower caps. A list the
+    unit's own grant leaves empty is no property (no ``enum`` is ever empty: row 6a X, a unit with children
+    and nothing to spawn regrants them)."""
+    grant: dict[str, Any] = {}
+    if children:
+        grant["spawn"] = {
             "type": "array",
             "items": {"type": "string", "enum": list(children)},
             "description": "Definitions the child may spawn, from yours.",
-        },
-    }
+        }
     if author_tools:
         grant["author_tools"] = {
             "type": "array",
