@@ -235,6 +235,24 @@ def _brief(run_id: str, record: dict) -> str:
         "is missing, then file your report and call turn_end."))
 
 
+def _analyst_with(probe) -> tuple[list, str]:
+    """The ``analyst`` role's configured members with ``probe`` added (main's ruling, row 6a LV2 #11): the
+    cell pins only the coordinator seat to it, so the analysts it spawns stay on the role's first
+    member, as configured. Returns (the role's members, the probe's member name); a probe the role
+    already holds is that member, nothing added."""
+    import yaml
+
+    from auto_research.config_paths import models_yaml
+    from tests.seats import configured_seat
+
+    count = len(yaml.safe_load(models_yaml().read_text(encoding="utf-8"))["roles"]["analyst"]["members"])
+    members = [configured_seat("analyst", i) for i in range(count)]
+    same = [m for m in members if (m.provider, m.model) == (probe.provider, probe.model)]
+    if not same:
+        members.append(probe)
+    return members, (same[0] if same else probe).member()["name"]
+
+
 def _decorrelated(provider_name: str) -> dict:
     """Seat overrides that let ``provider_name`` hold the coding pipeline's grant under production's
     vendor rules (row K6: coder ≠ holder, co-lead ≠ holder, coder ≠ co-lead, checked at launch): the
@@ -262,8 +280,9 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
 
     One real coordinator turn on production's run path (``tests/live_team.py``: the launch with the real
     store, ``wire_seats`` on the configured reviewer and coordinator, the run's teardown) over a fresh
-    clone of the configured toolkit (``live_team.toolkit_run``), its seat's member the vendor's
-    (``seats=``, re-pinned on the configured team), its turn the reviewer's brief
+    clone of the configured toolkit (``live_team.toolkit_run``), the vendor's member added to the
+    ``analyst`` role and only the coordinator seat pinned to it (its children stay on the role's first
+    member; main's ruling), its turn the reviewer's brief
     (``live_team.child_turn``) carrying two disagreeing measurements and a tool request: the real
     read-only tool loop, a briefed chain whose coding sessions are stubbed, and a turn that must end on
     a **validated** `turn_end`. This is the cell that asserts the coordinator seat holds on a vendor
@@ -283,7 +302,8 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     from tests.seats import seat
 
     driven = stub_chain_driver(monkeypatch)
-    seats = {"analyst": seat(provider_name, model, parameters=parameters), **_decorrelated(provider_name)}
+    analyst, member = _analyst_with(seat(provider_name, model, parameters=parameters))
+    seats = {"analyst": analyst, **_decorrelated(provider_name)}
     name = f"{provider_name}-{model}".replace("/", "-").replace(":", "-")
     run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{name}", seats=seats, tool_author_cap=2,
                                           folder=dev_log_path("lead-providers", f"cycle_{name}", "").parent)
@@ -309,7 +329,9 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
 
     report, raised = None, None
     try:
-        report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers"), step)
+        coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits={"model": f"analyst/{member}"})
+        report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers",
+                                                                          coordinator=coordinator), step)
     except Exception as exc:  # noqa: BLE001 — recorded, then asserted below
         raised = exc
     record = {

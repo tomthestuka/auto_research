@@ -40,7 +40,12 @@ restate, so a family cannot drift from the run path:
   adds it for a model of its own (`new_roles`, e.g. the pressure cells' auditor). An `analyst=` override
   reaches every analyst: the configured team's seats pinned to an `analyst/<member>` (the coordinator)
   are re-pinned to the override's first member (`topology_config`), and a spawned analyst naming no
-  model runs the role's first member, the override (`units.spawn.default_model`).
+  model runs the role's first member, the override (`units.spawn.default_model`). `--seats` stays
+  role-wide (main's ruling): a cell probing one seat adds its member to the role and pins only that
+  seat (`test_live_lead_providers.py` cell 2: the coordinator on the vendor's member, its children on the
+  role's first, as configured).
+- A live cell sends a control action through the production command (`live_team.Team.command`,
+  `Team.steer`: `dispatch_command` with `command_context`), as the oracle's `Run.command` does.
 - A coding cell works on a fresh clone of the configured toolkit's authoring branch
   (`live_team.toolkit_run`; `AUTO_RESEARCH_LV6_TOOLKIT_BRANCH`/`_COMMIT` choose another) and the real
   store; the coder works in its session's worktree under the run folder (`<run>/authoring/…`).
@@ -62,7 +67,8 @@ Nothing under `src/` imports `tests`.
 - `configured_seat(run, name, *, harnessed, **update)`, `analyst_seat(name, parent, **edits)`,
   `no_authoring(spec)`, `coordinator_team(run, *, name, workers, coordinator)` (the configured reviewer
   and coordinator, `COORDINATOR` = `analyst_lead`).
-- `open_team(run, monitor, topology, *, human_handler)`, `drive(run, monitor, topology, step, …)`.
+- `open_team(run, monitor, topology, *, human_handler)`, `drive(run, monitor, topology, step, …)`;
+  `Team.command(text)`, `Team.steer(instance, text)`, `Team.router(request)`.
 - `child_turn(team, parent, child, brief, *, timeout)`; `watched_child_turn(…, watch, poll_s)` (the
   turn beside a watcher acting through `RunControl`: a steer, a stop); `open_sessions(team)`.
 - `request_brief(request, *, ask)` — a parent's brief carrying a working analyst's tool request.
@@ -96,4 +102,11 @@ Nothing under `src/` imports `tests`.
   by `test_live_blue_reviewer`'s reviewer-only cell with `--seats reviewer=<member>`). A seat override
   naming a role the registry does not hold (the retired `analyst_worker=`, `analyst_lead=`) is refused,
   naming the roles (it was written and read by nothing: the session measured the configured members);
-  `new_roles` names a role a test adds on purpose; the examples read `analyst=`.
+  `new_roles` names a role a test adds on purpose; the examples read `analyst=`. Review
+  (`tmp_review_6a_LV2.md`) fixes: `Team.command`/`Team.steer`; the stop drill stops once, counts only
+  its own coder processes and judges the saved patch (the tree goes with its session); the coder-wait
+  stop latency read from the ledger; lead-providers cell 2 asserts the report's own rules and pins only
+  the coordinator to the vendor (main's ruling); provenance B2 on a measured fit (a listing is
+  navigation); the loader cell names commits from the ledger and decorrelates its seats; B9 checks
+  whole newest figure sets. Residual (accepted): `open_team`'s `/stop` branch is reached only by the
+  paid stop cells.
