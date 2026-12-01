@@ -30,6 +30,17 @@ SEAT_CHECKS = ("database_health", "author_reviewer_decorrelation", "unit_definit
                "reach_excludes_other_toolkits", "toolkit_grants")
 
 
+def test_a_regrant_emptying_the_spawn_list_withdraws_rebrief_and_regrant_only_from_a_unit_without_children():
+    """Main's ruling (row 6a X): ``spawn`` follows the grant, ``rebrief`` and ``regrant`` having children."""
+    from auto_research.schemas.unit import Grant
+    from auto_research.units.spawn import withdrawn_names
+
+    spawning, bare = Grant(spawn=["analyst"]), Grant()
+    assert withdrawn_names(spawning, bare, children=True) == ["spawn"]
+    assert withdrawn_names(spawning, bare) == ["spawn", "regrant", "rebrief"]
+    assert withdrawn_names(bare, spawning, children=True) == withdrawn_names(spawning, spawning) == []
+
+
 def _seat_preflight(monkeypatch) -> None:
     async def checks(*, human_handler=None, monitor=None):
         from auto_research.preflight import Preflight, build_default_preflight
