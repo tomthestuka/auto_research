@@ -87,6 +87,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from auto_research.harness.tools import ToolOutcome
+from auto_research.schemas.topology import NAME_MAX, NAME_RULE, RESERVED_NAMES, instance_name
 from auto_research.units.run import (TURN_FAILED, TURN_FILED, TURN_NOT_RUN, ChildTurn, Run, SpawnRefused,
                                      child_turns)
 
@@ -123,12 +124,8 @@ def restart_alert_text(parent: str, tool: str, failed: Any, window: int, *, huma
             "brief from you then (rebrief) starts its count afresh.")
 
 
-#: Names no child takes (row 6a N): the channel's addresses, the receipt sources the run reserves, and the
-#: run folder's own folders (a child's folder is ``runs/<run>/<name>``: the coding worktrees, the seat files).
-RESERVED_NAMES = frozenset({"human", "coder", "overseer", "input", "self", "authoring", "seats", "inputs"})
-#: A child's name at most (characters).
-NAME_MAX = 40
-_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+# A child's name follows the rule every instance's does (``schemas.topology``: :data:`NAME_MAX`, the names
+# the run reserves, :data:`RESERVED_NAMES`), so a starting seat and a spawned child are named alike.
 
 
 def brief_key(n: int) -> str:
@@ -137,14 +134,13 @@ def brief_key(n: int) -> str:
 
 
 def spawn_name(raw: Any) -> str:
-    """The name a parent gave its child, made an identifier (row 6a N): stripped and lowercased, each run
-    of characters outside ``a-z`` and ``0-9`` one ``_``, ``_`` trimmed from both ends; the result starts
-    with a letter and holds at most :data:`NAME_MAX` characters, else :class:`SpawnRefused` (rule
-    ``name``) states the rule."""
-    name = re.sub(r"[^a-z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
-    if not _NAME.fullmatch(name) or len(name) > NAME_MAX:
-        raise SpawnRefused("name", f"give the child a name of letters, digits and underscores, starting with a "
-                                   f"letter, at most {NAME_MAX} characters ('Disk heating' gives 'disk_heating')")
+    """The name a parent gave its child, made an identifier (row 6a N; ``schemas.topology.instance_name``):
+    stripped and lowercased, each run of characters outside ``a-z`` and ``0-9`` one ``_``, ``_`` trimmed
+    from both ends; the result starts with a letter and holds at most :data:`NAME_MAX` characters, else
+    :class:`SpawnRefused` (rule ``name``) states the rule."""
+    name = instance_name(raw)
+    if name is None:
+        raise SpawnRefused("name", f"give the child a name of {NAME_RULE} ('Disk heating' gives 'disk_heating')")
     return name
 
 #: The asker's inbox text when the asked unit's answer turn spent its caps and grace (user ruling Q1,

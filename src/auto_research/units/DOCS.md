@@ -166,12 +166,13 @@ definition.
   declares `spawn`, `regrant` and `rebrief` (`SpawnRight.tool_defs`, `guard.channel`). A duck-typed seat
   is left out.
 - **Names** (row 6a N, user ruling 2026-11-30): a parent names each child at the spawn;
-  `spawn_name(raw)` makes it an identifier (stripped, lowercased, each run of characters outside
+  `spawn_name(raw)` makes it an identifier (`schemas.topology.instance_name`, the rule a starting seat's
+  name follows too: stripped, lowercased, each run of characters outside
   `a-z0-9` one `_`, `_` trimmed from both ends; it must then match `^[a-z][a-z0-9_]*$` and hold at most
   `NAME_MAX` = 40 characters, else refused `name` with the rule). `Spawner.name_holder(name)` names who
   holds it: an instance of the run (`units.run.holder_text`: a starting unit, a child and its parent, a
   coding group), a unit's receipt source (`Spawner._sources`, source → instance: `rev` is the
-  reviewer's), a name the run reserves (`RESERVED_NAMES`: `human`, `coder`, `overseer`, `input`,
+  reviewer's), a name the run reserves (`RESERVED_NAMES`, held in `schemas.topology`: `human`, `coder`, `overseer`, `input`,
   `self`, and the run folder's own `authoring`, `seats`, `inputs`), a source the run's receipt store holds
   (a resumed run's earlier life), or an entry the run folder already holds (a child's folder is
   `runs/<run>/<name>`); a taken name is
@@ -1293,7 +1294,14 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   seat, an unknown or `name` field, a value that does not validate or resolve, and what the templates'
   launch checks refuse, each naming the seat and the field); `seed(run_id, definitions) -> {instance:
   Seat}` (writes each file, replaced whole, then the record); `read_seats(run_id, instances) ->
-  {instance: Seat}` (against the record); `read_seat(path, *, sha256=None) -> Seat` (refuses a changed
+  {instance: Seat}` (against the record); `topology_definitions(topology, config=None, *, classes=None,
+  members=None) -> {seat: UnitDefinition}` (row 6a T1; a `schemas.topology.Topology`'s starting seats in
+  order; raises `SeatError` naming the seat and the field: a definition that is no team definition of
+  `config/units/` (the run's own `overseer` included), a cap above the run's `orchestration.yaml` value, a
+  seat named as another seat's receipt source, an edit `seat_definitions` refuses, and what `Run.start`
+  refuses for a starting unit under the topology's caps and the run's scope (its grant's caps, its reach,
+  the seat count); no grant is compared with its parent seat's: the starting seats are the human's
+  spawns, main's ruling); `read_seat(path, *, sha256=None) -> Seat` (refuses a changed
   file when `sha256` is given); `pipeline_target(definitions, holders) -> str | None`.
 - `resolve_problems(definition, toolkit_names=None) -> list[str]`: every name of a definition that
   does not resolve (the loader's checks without the stem check), the seat files' check.
@@ -1597,7 +1605,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `tool_defs()`, `mine`,
   `working`, `table`), `Child` (instance, parent, definition, source, unit, status
   `starting|working|filed|failed|stopped|unbriefed`, task, briefs, key, answers, queue, go), `BRIEF_KEY =
-  "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40), `RESERVED_NAMES`,
+  "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40) and `RESERVED_NAMES` (both from `schemas.topology`),
   `REBRIEF_REFUSED` (`rebrief.refused`), `call_segment(call_id)` (a call id as one path segment,
   deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`. Row 6a A: `RESTART`
   (`restart_intensity`), `ALERT` (`alert`), `restart_refusal_text(failed, window, above)`,
@@ -1933,3 +1941,6 @@ Compacted 2026-11-21 (D1); detail in git history.
   widening a child's spawn list is refused under the rule; the alert texts say what starts the count afresh; the
   window checked again before the spawn is recorded. Residual: `ask` stays open, so a refused parent may still
   ask its failing children jobs (user ruling: ask anywhere to anywhere).
+- 2026-12-01 — Row 6a T1: `seats.topology_definitions` (a topology's starting seats checked against the
+  templates and the run's configuration, reusing `seat_definitions` and `Run.start`); `spawn_name` calls
+  `schemas.topology.instance_name`, `NAME_MAX` and `RESERVED_NAMES` moved there (re-exported here).

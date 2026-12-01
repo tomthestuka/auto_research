@@ -220,6 +220,8 @@ SITES: dict[str, str] = {
     "schemas/unit.py::ReachSpec::kw:strict": "no provider schema: a Pydantic field's strict validation",
     "schemas/unit.py::UnitDefinition::kw:strict": "no provider schema: a Pydantic field's strict validation",
     "schemas/unit.py::Grant::kw:strict": "no provider schema: a Pydantic field's strict validation",
+    "schemas/topology.py::SeatSpec::kw:strict": "no provider schema: a Pydantic field's strict validation",
+    "schemas/topology.py::TopologyCaps::kw:strict": "no provider schema: a Pydantic field's strict validation",
     "sandbox/jail.py::_resolver_bind::kw:strict": "no provider schema: Path.resolve(strict=True)",
     "units/runtime.py::session_context.fork::call:fork": "BUILD: the fork's record (CompactionSections)",
     "units/runtimes/claude_agent_sdk.py::ClaudeAgentRuntime.fork::kw:output_format":
