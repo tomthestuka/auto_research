@@ -377,7 +377,9 @@ _SEAM_FIELDS = {"agent_key", "report_dir", "tools", "receipts", "receipt_source"
 def test_every_live_lead_is_wired_by_wire_unit():
     """Main's ruling (S13a): a live cell that drives a real analyst lead gets exactly run_research's
     lead wiring, through `units.wiring.wire_unit`, and restates none of it (no `readonly_tools_for` or
-    `issue_unit_keys` of its own, no seam-owned field set on the lead)."""
+    `issue_unit_keys` of its own, no seam-owned field set on the lead). Since step 6a row LV2 the
+    coordinator cells run on the team harness (`tests/live_team.py`, guarded by
+    `test_role_wiring_seams.py` `_TEAM_CELLS`) and build no analyst here, so fewer cells do."""
     import ast
     from pathlib import Path
 
@@ -407,7 +409,7 @@ def test_every_live_lead_is_wired_by_wire_unit():
                 problems += [f"{where} sets lead.{t.attr} (line {node.lineno})" for t in targets
                              if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
                              and t.value.id == "lead" and t.attr in _SEAM_FIELDS]
-    assert seen >= 9, f"the guard found only {seen} lead builders: it no longer reads the live cells"
+    assert seen >= 4, f"the guard found only {seen} analyst builders: it no longer reads the live cells"
     assert not problems, problems
 
 

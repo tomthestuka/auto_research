@@ -294,6 +294,34 @@ def _worker_tool_request(record: dict) -> AnalystToolRequest:
     )
 
 
+def _decorrelated(lead_seat: SeatOverride | None) -> dict:
+    """The coordinator's seat (``lead_seat``, else as configured) with the co-lead it needs under
+    production's vendor rules (row K6, checked at launch: coder ≠ holder, co-lead ≠ holder, coder ≠
+    co-lead): the configured co-lead, or an Anthropic one when it shares the holder's vendor (the
+    sweep's OpenAI contrast lead against the OpenAI co-lead). A coder sharing the holder's vendor is
+    refused here, naming the rule: the coder is what this cell measures, so it is never swapped."""
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.models import resolve
+
+    if lead_seat is not None:
+        holder = lead_seat.provider
+    else:  # the configured coordinator's member (``config/topology.yaml``)
+        (spec,) = [s for s in launch_topology().seats if s.name == live_team.COORDINATOR]
+        holder = resolve(spec.edits["model"]).handles[0].config.provider
+    coder = _coder_seat().provider
+    if coder == holder:
+        raise ValueError(f"the coder ({coder}) shares the coordinator's vendor ({holder}); production's vendor "
+                         f"rule (coder ≠ holder) refuses that launch: set {LEAD_SEAT_ENV} to another vendor's member")
+    out: dict = {"analyst": lead_seat} if lead_seat is not None else {}
+    colead = resolve("analyst_colead").handles[0].config.provider
+    if colead == holder:
+        if coder == "anthropic" or holder == "anthropic":
+            raise ValueError(f"no co-lead apart from the coordinator ({holder}) and the coder ({coder}) is "
+                             "configured; production's vendor rules refuse that launch")
+        out["analyst_colead"] = seat("anthropic", "claude-opus-5")
+    return out
+
+
 #: What the two analysts reported beside the request (the coordinator's brief carries it).
 _ANALYSTS_SAID = (
     "One analyst computed the per-segment values and their 1-sigma errors, then stopped: combining them "
@@ -371,10 +399,7 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
     jsonl = LOG_DIR / f"chain_cycle_{ts}_monitor.jsonl"
     # Every live test resolves its models through the configuration pointer, so a seat is a written
     # file the registry reads rather than a handle built beside the pipeline.
-    overrides = {"coder": _coder_seat()}
-    lead_seat = _lead_seat()
-    if lead_seat is not None:
-        overrides["analyst"] = lead_seat
+    overrides = {"coder": _coder_seat(), **_decorrelated(_lead_seat())}
     run, toolkit = live_team.toolkit_run(monkeypatch, "chain_cycle", folder=LOG_DIR, seats=overrides,
                                          tool_author_cap=_AUTHOR_BUDGET)
     run.ledger = jsonl
@@ -476,9 +501,9 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
                    for sha in reachable), (
             f"commit {result.commit_sha} is recorded but unreachable in the repository"
         )
-    committed_names = [
-        link.get("proposed_tool_name") for link, r in zip(planned, attempted) if r.status == "committed"
-    ]
+    # The committed tools by name, as each commit recorded it: links open in parallel and close in
+    # completion order (step 6), so a link and a result are never paired by position.
+    committed_names = sorted({str((e.get("data") or {}).get("tool")) for e in events if e.get("event") == "commit"})
     for name in committed_names:
         assert name in manifest, f"{name} committed without a TOOL_MANIFEST entry"
     for result in attempted:

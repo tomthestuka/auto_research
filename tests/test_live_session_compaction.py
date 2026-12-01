@@ -165,6 +165,13 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     assert mid_turn, "the first turn passed its forced line and our compaction never ran"
     opening = sent[sent_before]
     assert 0 < len(opening[1].figures) < len(figures_turn1), "the boundary kept the newest sets"
+    # Ruling B6.3/B8 (`harness.context.keep_newest`): sets are kept or dropped whole, the newest first.
+    # `tk_plot` returns one set of three per call, in the catalog's order.
+    kept = {f.sha256 for f in opening[1].figures}
+    sets = [{f.sha256 for f in figures_turn1[i:i + 3]} for i in range(0, len(figures_turn1), 3)]
+    assert kept <= set().union(*sets), "the boundary carried a figure the first turn did not produce"
+    assert sets[-1] <= kept, "the boundary dropped the newest figure set"
+    assert all(s <= kept or not (s & kept) for s in sets), "the boundary split a figure set"
     turns = list(history.turns_for(log, KEY).values())
     first_sha = figures_turn1[0].sha256
     assert any(f.sha256 == first_sha for f in report2.figures), "round-1 figures stay citable"

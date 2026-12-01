@@ -314,6 +314,7 @@ class Team:
     launch: Any
     human_handler: Any = None
     calls: list[int] = field(default_factory=lambda: [0])
+    _commands: Any = None
 
     @property
     def spawner(self) -> Any:
@@ -321,6 +322,33 @@ class Team:
 
     def unit(self, name: str) -> Any:
         return self.seats.units[name]
+
+    async def command(self, text: str) -> str:
+        """Send the human's slash-command ``text`` (``/stop``, ``/steer <instance> <text>``, ``/status``)
+        through the production command (``hitl.commands.dispatch_command``) with the context
+        ``run_research`` gives a command-capable connector (``graph.runtime.command_context``), as the
+        oracle's ``Run.command`` does (CLAUDE.md §3); returns the command's reply. A ``/stop`` cancels
+        the run task this runs in: :func:`open_team` then runs the stop's cleanup."""
+        from auto_research.hitl.commands import dispatch_command
+
+        return await dispatch_command(text, self._context())
+
+    async def steer(self, instance: str, text: str) -> str:
+        """``/steer <id> <text>`` to ``instance`` through :meth:`command`, its id read from the roster
+        ``/help`` prints (the 1-based position of its row), as a person types it."""
+        ids = [i for i, (_team, key, _model, _summary) in enumerate(self._context().roster(), start=1)
+               if key == instance]
+        if not ids:
+            raise RuntimeError(f"{instance} is not on the run's roster")
+        return await self.command(f"/steer {ids[0]} {text}")
+
+    def _context(self) -> Any:
+        from auto_research.graph.runtime import command_context
+
+        if self._commands is None:
+            self._commands = command_context(self.control, units=lambda: dict(self.spawner.units),
+                                             monitor=self.monitor, run_id=self.run.run_id)
+        return self._commands
 
     def router(self, request: Any) -> Any:
         """The run's router over the root, as ``run_research`` builds it."""
@@ -421,9 +449,9 @@ async def watched_child_turn(team: Team, parent: str, child: str, brief: str, *,
                              watch: Callable[[Team], Awaitable[None]], poll_s: float = 1.0,
                              timeout: float = 5400) -> Any:
     """:func:`child_turn` run beside ``watch(team)``, called every ``poll_s`` seconds while the turn
-    runs: a cell standing in for a person watching the run, who acts only through production's run
-    control (a steer, ``RunControl.add_steer``; a stop, ``RunControl.interrupt``, which cancels the run
-    task this runs in, and :func:`open_team` then runs the stop's cleanup). Returns the child's report."""
+    runs: a cell standing in for a person watching the run, who acts only through the production
+    command (:meth:`Team.command`: ``/steer``; ``/stop``, which cancels the run task this runs in, and
+    :func:`open_team` then runs the stop's cleanup). Returns the child's report."""
     turn = asyncio.create_task(child_turn(team, parent, child, brief, timeout=timeout))
     try:
         while not turn.done():

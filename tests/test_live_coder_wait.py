@@ -4,7 +4,7 @@
     pytest tests/test_live_coder_wait.py --live -s -k mechanism   # cheap
     # the lead cells, once per seat (one draw each):
     pytest tests/test_live_coder_wait.py --live -s -k lead
-    AUTO_RESEARCH_SEATS='analyst_lead=openai:gpt-5.6-terra' \\
+    AUTO_RESEARCH_SEATS='analyst=anthropic:claude-sonnet-5' \\
         pytest tests/test_live_coder_wait.py --live -s -k lead
 
 **Why.** Slot 6 (2026-09-15, `gpt-5.6-terra` lead, $20.43 — the run's most expensive role) made
@@ -145,13 +145,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-_CODER_MARKERS = ("codex", "claude-code", "claude_sdk", "bwrap")
+_CODER_MARKERS = ("codex", "claude-code", "claude_sdk")  # the author binaries (a jailed opener is no coder)
 
 
 def _own_coder_pids() -> set[int]:
     """Author-harness processes descended from THIS test process — never a peer session's.
 
-    Matching by name alone (the stop drill's `_coder_pids`) sees every Claude Code or Codex
+    Matching by name alone (the stop drill's former `_coder_pids`) sees every Claude Code or Codex
     process on the host, including other sessions' coders, which a kill must never touch.
     """
     found: set[int] = set()
@@ -634,9 +634,9 @@ def _pending_wait(monitor) -> tuple[str, datetime] | None:
 
 
 def _lead_run(cell: str, on_parked, monkeypatch):
-    """The coordinator's turn on production's run path; ``on_parked(control, lead, observed)`` fires once
-    the coordinator has been parked in wait_for_reply for PARKED_FOR_S with its coder working. Returns
-    (observed, clone, base)."""
+    """The coordinator's turn on production's run path; ``on_parked(team, observed)`` fires once the
+    coordinator has been parked in wait_for_reply for PARKED_FOR_S with its coder working (it acts
+    through the production command, ``live_team.Team.command``). Returns (observed, clone, base)."""
     from auto_research.monitor import RunMonitor
     from auto_research.run_control import UserInterruptionError
     from tests import live_team
@@ -646,7 +646,7 @@ def _lead_run(cell: str, on_parked, monkeypatch):
     run.ledger = LOG_DIR / f"{cell}_ledger.jsonl"
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     observed: dict = {"cell": cell, "base_ref": toolkit.base}
-    state = {"fired": False}
+    state: dict = {"fired": False}
 
     async def watch(team) -> None:
         if state["fired"]:
@@ -654,14 +654,18 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         pending = _pending_wait(monitor)
         sessions = live_team.open_sessions(team)
         if sessions:
+            state["session"] = sessions[0]
             observed["worktree"] = str(sessions[0].worktree)
         if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
             return
         if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
             state["fired"] = True
             observed["parked_call_id"] = pending[0]
+            tree = observed.get("worktree")
+            # What the coder had written when the action landed (off the event loop, bounded).
+            observed["dirty_at_fire"] = await asyncio.wait_for(asyncio.to_thread(_tree_status, tree), timeout=30)
             observed["fired_at"] = _now()
-            await on_parked(team.control, team.unit(live_team.COORDINATOR), observed)
+            await on_parked(team, observed)
 
     async def step(team):
         lead = team.unit(live_team.COORDINATOR)
@@ -677,7 +681,6 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["outcome"] = "cycle_completed"
     except UserInterruptionError:
         observed["outcome"] = "cancelled"
-        observed["cancelled_at"] = _now()
     except Exception as exc:  # noqa: BLE001 — recorded; the tree and ledger are asserted
         observed["outcome"] = f"error: {exc!r}"
     finally:
@@ -686,8 +689,17 @@ def _lead_run(cell: str, on_parked, monkeypatch):
         observed["head_after"] = _git(toolkit.root, "rev-parse", "HEAD")
         observed["status_after"] = _git(toolkit.root, "status", "--porcelain")
         observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
+        patch = getattr(state.get("session"), "reset_patch", None)
+        observed["reset_patch"] = str(patch) if patch else None
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
-        observed["pacing"] = _lead_pacing(_read_ledger(cell))
+        ledger = _read_ledger(cell)
+        observed["pacing"] = _lead_pacing(ledger)
+        # When the coordinator's turn ended after the action, as the ledger records it (the cancel's
+        # landing, not the run's whole teardown after it).
+        ends = [_parse(e["created_at"]) for e in ledger if e["event"] == "unit.turn.end"
+                and e.get("actor") == live_team.COORDINATOR and observed.get("fired_at")
+                and _parse(e["created_at"]) >= _parse(observed["fired_at"])]
+        observed["cancelled_at"] = min(ends) if ends else None
         _preserve(cell, toolkit.root, observed, monitor)
     return observed, toolkit.root, toolkit.base
 
@@ -764,8 +776,10 @@ def test_lead_waits_instead_of_polling_and_a_steer_wakes_it(monkeypatch):
     """Cells 1 + 4: the real coordinator authors one link; a human steer lands while it is parked."""
     steer_text = "Operator timing probe: no change to your plan. Carry on as you were."
 
-    async def on_parked(control, lead, observed):
-        control.add_steer(lead.agent_key, steer_text)
+    async def on_parked(team, observed):
+        from tests.live_team import COORDINATOR
+
+        observed["steer_reply"] = await team.steer(COORDINATOR, steer_text)
         observed["steer_sent_at"] = _now()
 
     obs, clone, _ = _lead_run("lead_cycle", on_parked, monkeypatch)
@@ -793,20 +807,26 @@ def test_lead_waits_instead_of_polling_and_a_steer_wakes_it(monkeypatch):
 def test_lead_stop_while_parked_in_the_wait_cancels_cleanly(monkeypatch):
     """Cell 5: `/stop` lands while the coordinator is parked in wait_for_reply with its coder working."""
 
-    async def on_parked(control, lead, observed):
-        observed["interrupted"] = control.interrupt("live coder-wait stop cell", by="test")
+    async def on_parked(team, observed):
+        observed["interrupted"] = True  # set first: the stop cancels this task inside the command
+        await team.command("/stop")
 
     obs, clone, base = _lead_run("lead_stop", on_parked, monkeypatch)
     if not obs.get("fired"):
         pytest.skip("the lead was never parked in wait_for_reply while its coder worked")
     assert obs.get("interrupted"), "the stop landed but cancelled nothing"
     assert obs["outcome"] == "cancelled", obs["outcome"]
+    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator's turn after the stop"
     latency = _seconds_after(_parse(obs["cancelled_at"]), _parse(obs["fired_at"]))
-    assert latency < 30, f"the run took {latency:.1f}s to cancel from inside wait_coder"
+    assert latency < 30, f"the coordinator's turn took {latency:.1f}s to end from inside wait_for_reply"
     assert obs["head_after"] == base, "a non-committed attempt left HEAD off its base ref"
     assert obs["status_after"] == "", f"the toolkit's checkout is dirty after the stop:\n{obs['status_after']}"
     assert obs["worktree_status_after"] == "", (
         f"the session's worktree is dirty after the stop:\n{obs['worktree_status_after']}")
+    if obs.get("dirty_at_fire"):
+        # The tree goes with the session (row K2): the patch is the evidence the reset ran on its work.
+        assert obs["reset_patch"] and Path(obs["reset_patch"]).is_file(), (
+            f"the coder's unbanked work was not saved as a patch: {obs['reset_patch']!r}")
     assert not obs["leaked_coder_pids"], f"coder process(es) survived: {obs['leaked_coder_pids']}"
     shutil.rmtree(clone.parent, ignore_errors=True)
 

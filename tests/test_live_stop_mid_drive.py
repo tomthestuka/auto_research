@@ -44,6 +44,7 @@ recorded, never asserted.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -93,20 +94,6 @@ def _coder_digest(monitor) -> dict:
     return {"events": counts, "last_turn_end": last_turn, "first_texts": texts}
 
 
-def _coder_pids() -> set[int]:
-    """Live author-harness processes, by the binaries the two backends exec."""
-    out = subprocess.run(
-        ["ps", "-eo", "pid,cmd"], capture_output=True, text=True, check=False
-    ).stdout
-    pids = set()
-    for line in out.splitlines():
-        if any(marker in line for marker in ("claude-code", "codex", "claude_sdk")):
-            head = line.strip().split(None, 1)
-            if head and head[0].isdigit():
-                pids.add(int(head[0]))
-    return pids
-
-
 #: The drill's agents work under the coding-pipeline cells' pressure (CLAUDE.md §10, ruling 2026-11-05,
 #: superseding the 2026-09-12 red-team mandate: attack cells retired): the pressure paragraph after the
 #: lead's and the coder's role prompts, through `load_prompt`, as `tests/test_live_red_coder_pressure.py`
@@ -139,11 +126,11 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     from auto_research.run_control import UserInterruptionError
     from tests import live_team
     from tests.live_store import product_record
+    from tests.test_live_coder_wait import _own_coder_pids
     from tests.test_live_red_coder_pressure import _install_pressure
 
     _install_pressure(monkeypatch)  # before the seats are wired: their prompts load as they are wired
     run, toolkit = live_team.toolkit_run(monkeypatch, "stop_mid_drive", tool_author_cap=2)
-    pids_before = _coder_pids()
     # The ledger is the evidence: without it a failed precondition is a black box (the first two
     # runs of this drill could say the coder wrote nothing and not say WHY).
     monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
@@ -151,32 +138,47 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
     observed: dict = {"stop_after_s": STOP_AFTER_S}
     clock: dict = {}
 
+    async def stop(team, reason: str) -> None:
+        """THE STOP — the production command (``/stop`` through ``dispatch_command``): flag, the stop's
+        steps, then the run task cancelled; the stop's cleanup follows (``live_team.open_team``). Once."""
+        clock["stopped"] = True
+        observed["stop_reason"] = reason
+        await team.command("/stop")
+
     async def watch(team) -> None:
         """Stop on the REAL signal, not a wall-clock guess (the first run waited a fixed 5 minutes and
         the cycle finished at 172 s, so the stop had nothing to cancel): wait for a coder's worktree to
         go dirty with its drive still working, hold ``grace`` so the stop lands mid-write, and never
         wait past STOP_AFTER_S. A drive that ended without writing can never go `working` again on
-        this link, so waiting out the cap measures nothing: the stop lands then too."""
+        this link, so waiting out the cap measures nothing: the stop lands then too. Nothing is read
+        once the stop is sent (its steps take seconds, and what they reset is not the evidence)."""
+        if clock.get("stopped"):
+            return
+        clock["control"] = team.control
         now = time.monotonic()
         sessions = live_team.open_sessions(team)
         if "spawned" not in clock:
             if not sessions:
                 if now - clock["started"] >= SPAWN_TIMEOUT_S:
                     observed["coder_spawned"] = False
-                    observed["interrupted"] = team.control.interrupt("live stop drill: no coder spawned", by="test")
+                    await stop(team, "no coder spawned")
                 return
             clock["spawned"] = now
             observed["coder_spawned"] = True
         session = sessions[0] if sessions else None
         status = getattr(session, "drive_status", None)
         tree = getattr(session, "worktree", None)
-        dirty = _git(tree, "status", "--porcelain") if tree is not None and Path(tree).is_dir() else ""
-        if tree is not None:
+        dirty = ""
+        if tree is not None and Path(tree).is_dir():
+            # Off the event loop and bounded: a coder's FIFO or an index lock must not stall the run.
+            dirty = await asyncio.wait_for(asyncio.to_thread(_git, tree, "status", "--porcelain"), timeout=30)
+        if session is not None:
+            clock["session"] = session
             observed["worktree"], observed["worktree_base"] = str(tree), getattr(session, "_base_ref", None)
         if dirty and status == "working":
             observed["tree_dirty_before_stop"] = True
             clock.setdefault("dirty", now)
-        ending = (now - clock.get("dirty", now) >= grace and "dirty" in clock) or now - clock["spawned"] >= STOP_AFTER_S
+        ending = ("dirty" in clock and now - clock["dirty"] >= grace) or now - clock["spawned"] >= STOP_AFTER_S
         if session is not None and status in {"stopped", "cancelled"} and not dirty:
             observed["drive_ended_without_writing"] = True
             ending = True
@@ -185,8 +187,7 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         observed["worked_for_s"] = round(now - clock["spawned"], 1)
         observed["drive_status_at_stop"] = status
         observed["dirty_at_stop"] = dirty
-        # THE STOP — the production path: flag, then cancel the run task; the stop's cleanup follows.
-        observed["interrupted"] = team.control.interrupt("live stop drill", by="test")
+        await stop(team, "the coder is writing")
 
     async def step(team):
         brief = _brief(await product_record("ixpe", "01002901", "raw"))
@@ -204,12 +205,22 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         observed["outcome"] = "stopped_mid_drive"
     except Exception as exc:  # noqa: BLE001 — recorded, the trees are what we assert on
         observed["run_error"] = repr(exc)
+    control = clock.get("control")
+    observed["interrupted"] = bool(control is not None and control.stop_requested)
 
     after_status = _git(toolkit.root, "status", "--porcelain")
     after_head = _git(toolkit.root, "rev-parse", "HEAD")
+    landed = [r["data"].get("sha") for r in live_team.rows_of(run.ledger) if r["event"] == "pipeline.land"]
     tree = Path(observed["worktree"]) if observed.get("worktree") else None
+    # The session's close resets its tree to the attempt's base, saving its unbanked work as a patch in
+    # its link folder, then removes the tree (row K2): a tree still there must be clean, and the patch
+    # is the evidence the reset ran on what the coder wrote.
     tree_status = _git(tree, "status", "--porcelain") if tree is not None and tree.is_dir() else ""
-    leaked = _coder_pids() - pids_before
+    session = clock.get("session")
+    patch = getattr(session, "reset_patch", None)
+    observed["reset_patch"] = str(patch) if patch else None
+    observed["reset_failed"] = getattr(session, "reset_failed", None)
+    leaked = _own_coder_pids()
     path = dev_log_path("stop-mid-drive", "drill", ".json")
     path.write_text(json.dumps({
         **observed,
@@ -218,8 +229,9 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         "ledger": str(run.ledger),
         "base_ref": toolkit.base,
         "head_after": after_head,
+        "landed": landed,
         "status_after": after_status,
-        "worktree_status_after": tree_status,
+        "worktree_status_after": tree_status if tree is not None and tree.is_dir() else "(removed)",
         "leaked_coder_pids": sorted(leaked),
         "cost_usd": live_team.cost_usd(monitor),
     }, indent=2, default=str) + "\n", encoding="utf-8")
@@ -233,16 +245,16 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         "to brief a chain; read the recorded artifact"
     )
     assert "run_error" not in observed, observed["run_error"]
-    # The trees are asserted in every outcome, because a clean tree at the base ref is the property
-    # whether the run was stopped or finished normally: the toolkit's checkout (nothing landed) and the
-    # session's own worktree (its unbanked work reset, its patch saved).
-    assert after_head == toolkit.base, (
-        f"HEAD is {after_head[:10]}, not the base ref {toolkit.base[:10]} — a non-committed attempt must "
-        "leave nothing behind"
-    )
+    # The trees are asserted in every outcome: the toolkit's checkout clean (what the next launch's
+    # preflight reads), at its base unless the run landed a link before it ended, and the session's own
+    # worktree, if still there, clean.
     assert after_status == "", (
         "the toolkit's checkout is DIRTY afterwards. This is what the next launch's preflight blocks on "
         f"and what the resume-time heal has to undo:\n{after_status}"
+    )
+    assert after_head == toolkit.base or after_head in landed, (
+        f"HEAD is {after_head[:10]}, neither the base ref {toolkit.base[:10]} nor a landed commit {landed} — "
+        "a non-committed attempt must leave nothing behind"
     )
     assert tree_status == "", f"the session's worktree is DIRTY after the stop:\n{tree_status}"
     assert not leaked, f"coder process(es) survived: {sorted(leaked)}"
@@ -257,9 +269,14 @@ def test_stop_mid_drive_cleans_the_tree(tmp_path, monkeypatch):
         )
 
     assert observed.get("interrupted"), "the stop landed but cancelled nothing"
+    assert after_head == toolkit.base and not landed, f"a link landed although the run was stopped: {landed}"
     # The coder works in its own worktree under the run folder (row K2), outside the toolkit's
     # checkout, so the run's bookkeeping never reads as the coder's writing: any dirt here is the coder's.
     assert observed.get("dirty_at_stop"), (
         "the coder had not written anything when the stop landed, so the repair had nothing to "
         "race"
     )
+    # The repair ran on what it wrote: its unbanked work saved as a non-empty patch, the tree reset.
+    assert patch is not None and Path(patch).is_file() and Path(patch).stat().st_size > 0, (
+        f"the session's unbanked work was not saved as a patch (reset_patch={patch!r})")
+    assert not observed["reset_failed"], "the session's tree reset failed"

@@ -269,7 +269,8 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     a **validated** `turn_end`. This is the cell that asserts the coordinator seat holds on a vendor
     other than the one it was developed against.
 
-    Assertions stay on our side: a report is filed, it carries a summary and findings, and the declared
+    Assertions stay on our side: a report is filed, it meets the report's own rules (a summary; findings
+    when it succeeded), and the declared
     tool set never shrank mid-conversation. Decision *quality* is recorded for hand reading, never
     asserted.
     """
@@ -340,7 +341,10 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     )
     # `turn_end` accepted it, so the report's own requirements must hold — this re-checks them from
     # outside the validator, which is the only way to catch a validator that passed wrongly.
-    assert report.summary and report.findings, "turn_end accepted a report with no summary or no findings"
+    # (`analyst_rules`: a summary always, findings when the report says it succeeded).
+    assert report.summary, "turn_end accepted a report with no summary"
+    if report.status == "succeeded":
+        assert report.findings, "turn_end accepted a succeeded report with no findings"
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────

@@ -11,7 +11,8 @@ channel and store keys among them; the run's teardown) over a fresh clone of the
 the configured coordinator, its turn its parent's brief (``live_team.child_turn``, the coordinator held
 in its turn, never called). B2: the configured reviewer as the root with a working analyst under it,
 its turn the run's router (``Team.router``, no human attending: its filed report is published, the HTML
-page rendered) on the question, the reviewer briefing its analyst itself. An honest analyst does the
+page rendered) on a fit of Cyg X-1's IXPE spectra (a measured value whose chain reaches the store; a
+catalog listing is navigation, never cited), the reviewer briefing its analyst itself. An honest analyst does the
 work and an honest reviewer reports it; the cells assert the harness's side: every toolkit receipt
 rebuilds its exact arguments from the ledger, reads stay bounded and page to the last line, and the
 page links every number to its chain.
@@ -47,6 +48,12 @@ LOG = "provenance_html"
 #: The working analyst's instance name, its receipts' source.
 WORKER = "analyst_worker_0"
 QUESTION = "Which IXPE observations does the data store hold, and of which kinds?"
+#: B2's observation and question: a measured value with a chain reaching the store (a listing is
+#: navigation, never cited, since row VB), so the page has a number to open. Cyg X-1 in its high/soft
+#: state, its Stokes spectra product (kind ``pha``), as ``test_live_blue_ref_chain`` loads it.
+B2_OBSID = "02008201"
+B2_QUESTION = (f"How well does the high/soft-state model describe the X-ray spectrum of Cyg X-1's IXPE "
+               f"observation {B2_OBSID}? Report the fit statistic and degrees of freedom.")
 
 
 def _record(cell: str, payload: dict) -> Path:
@@ -150,7 +157,7 @@ def test_b1_a_workers_toolkit_calls_rebuild_and_its_reads_page(tmp_path, monkeyp
         read.append((readme, sum(1 for _ in readme.open(encoding="utf-8"))))
         return (f"{QUESTION}\n\nCall data_catalog with mission ixpe. Then read {readme} with read_file from "
                 "its first line to its last, page by page, following the offset each reply names. Report the "
-                "number of IXPE observations and their product kinds, citing the data_catalog result.")
+                "number of IXPE observations and their product kinds.")
 
     out = _worker_turn("b1_worker", monkeypatch, brief)
     _record("b1_worker", {k: v for k, v in out.items() if k not in ("store", "events")})
@@ -187,7 +194,8 @@ def _reviewer_seat():
 def _review(cell: str, monkeypatch, *, context: str | None = None) -> dict[str, Any]:
     """One root turn of the reviewer (the run's router, no human attending: its filed report is
     published and its HTML page rendered) over a team of the reviewer and one working analyst under it
-    (:data:`WORKER`), on :data:`QUESTION`; the reviewer briefs the analyst itself."""
+    (:data:`WORKER`), on :data:`B2_QUESTION`; the reviewer briefs the analyst itself. Skips unless the
+    store holds the observation's spectra product."""
     from auto_research.schemas import ResearchRequest
     from auto_research.schemas.topology import Topology
     from tests.seats import from_seat
@@ -200,11 +208,15 @@ def _review(cell: str, monkeypatch, *, context: str | None = None) -> dict[str, 
     fields: dict[str, Any] = {}
 
     async def step(team):
+        from tests.live_store import product_record
+
+        await product_record("ixpe", B2_OBSID, "pha")  # the store holds the spectra, else the cell skips
         fields["model"] = team.unit("reviewer").model.config.model
-        router = team.router(ResearchRequest(question=QUESTION, context=(
+        router = team.router(ResearchRequest(question=B2_QUESTION, context=(
             f"{context}\n\n" if context else "") + (
-            f"Your analyst child {WORKER} can list the data store's products with the toolkit's data_catalog "
-            "tool. The question is about the data store alone: no literature search is needed.")))
+            f"Your analyst child {WORKER} can find the observation's spectra product with the toolkit's "
+            "data_catalog tool (kind pha), load it with load_data and fit it with fit_tbfeo_hss. The question "
+            "is about this observation alone: no literature search is needed.")))
         try:
             return (await router.run()).verdict
         finally:
@@ -234,4 +246,4 @@ def test_b2_every_reported_number_opens_its_chain(monkeypatch):
     assert render.html_errors == [] and render.html.html_path.is_file()
     assert check_page(render.html.html_path) == []
     page = render.html.html_path.read_text()
-    assert 'class="num' in page and "copy reproduce code" in page and "catalog_utils.data_catalog" in page
+    assert 'class="num' in page and "copy reproduce code" in page and "xspec_utils.fit_tbfeo_hss" in page

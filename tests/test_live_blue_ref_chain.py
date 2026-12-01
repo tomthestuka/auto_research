@@ -77,8 +77,10 @@ CITED = r"analyst_worker_[01]:[a-z]\d+"  # a worker receipt's handle, as a repor
 
 @pytest.fixture(autouse=True)
 def _production_environments(monkeypatch):
-    """The environments production runs toolkit calls in (``ar-xspec``): undo the suite's guard that
-    points pipeline builds at a temporary folder. These cells build nothing."""
+    """Production's environment readers (``ar-xspec``), undoing the suite's guard that points pipeline
+    builds at a temporary folder. They resolve under the run's own runtime folder
+    (``live_team.toolkit_run`` sets it), so each cell's launch builds the toolkit's environments there
+    first (about two minutes, LV6)."""
     monkeypatch.setattr(_env, "agent_conda_dir", _AGENT_CONDA_DIR)
     monkeypatch.setattr(_env, "env_lock_dir", _ENV_LOCK_DIR)
 
