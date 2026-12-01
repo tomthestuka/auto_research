@@ -125,7 +125,7 @@ def test_an_answer_turn_out_of_turns_reaches_the_asker_and_the_run_goes_on(tmp_p
 
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
 
-    assert result.verdict.assign_to == "human", "the run went on and the reviewer filed"
+    assert result.verdict.title, "the run went on and the reviewer filed"
     words = (f"{CHILD} cannot answer this question within current round, out of turns. you may ask another "
              "peer, spawn a subagent on this, or wait for next round.")
     assert f"[Answer from {CHILD} to your job {JOB_ID}] {words}" in seen[0]

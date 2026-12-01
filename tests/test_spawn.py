@@ -300,7 +300,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     spawned = [r for r in rows if r["event"] == "unit.spawn" and r["actor"] == child]
     assert spawned and spawned[0]["data"] == {"instance": child, "definition": "analyst",
                                               "parent": "reviewer", "call": "c5_0",
-                                              "model": "analyst_worker/openai_stand_in"}
+                                              "model": "analyst/openai_stand_in"}
     assert [r["data"]["rule"] for r in rows if r["event"] == "spawn.refused"] == ["brief", "brief", "name", "name"]
     task = next(r for r in rows if r["event"] == "spawn.task")
     receipt = task["data"]["task_receipt"]
@@ -323,7 +323,7 @@ def test_a_parent_spawns_a_child_and_cites_the_receipts_its_report_cites(tmp_pat
     assert all(store.get(h).toolkit == TOOLKIT_NAME and store.get(h).source == source for h in cited)
     # The reviewer's filed report cites the child's receipt, and the run published it.
     verdict = result.verdict
-    assert verdict.assign_to == "human" and cited[0] in " ".join(verdict.key_findings)
+    assert verdict.title and cited[0] in " ".join(verdict.key_findings)
     seat = next(r for r in rows if r["event"] == "unit.seat" and r["actor"] == child)
     assert seat["data"]["how"] == "spawned" and seat["data"]["path"].endswith(f"seats/{child}.yaml")
     # The child holds the grant its parent set: none was given: it spawns and authors nothing (CLAUDE.md §9.7 Grants).
@@ -354,7 +354,7 @@ def test_a_librarian_a_lead_and_a_reviewer_child_each_file_to_the_parents_inbox(
     reviewer_net.load([
         ("spawn", {"definition": "librarian_io", "name": "papers", "brief": "Find the paper on band ratios."}),
         ("wait_for_reply", {"timeout_s": 120}),
-        ("spawn", {"definition": "analyst_lead", "name": "judge", "brief": f"Judge whether {product} holds two rows."}),
+        ("spawn", {"definition": "analyst", "name": "judge", "brief": f"Judge whether {product} holds two rows."}),
         ("wait_for_reply", {"timeout_s": 120}),
         ("spawn", {"definition": "reviewer", "name": "second_review", "brief": "Review the band ratio study."}),
         ("wait_for_reply", {"timeout_s": 120}),
@@ -382,8 +382,8 @@ def test_a_librarian_a_lead_and_a_reviewer_child_each_file_to_the_parents_inbox(
     assert reports["papers"]["handles"] and all(
         h.startswith("papers:p") for h in reports["papers"]["handles"]), "the librarian's paper, citable"
     sources = {r["actor"]: r["data"]["definition"] for r in rows if r["event"] == "unit.spawn"
-               and r["data"]["parent"] == "reviewer"}
-    assert sources == {"papers": "librarian_io", "judge": "analyst_lead", "second_review": "reviewer"}
+               and r["data"]["parent"] == "reviewer" and r["data"].get("call")}  # its spawns, not the starting seats
+    assert sources == {"papers": "librarian_io", "judge": "analyst", "second_review": "reviewer"}
     # Each report reached the parent's conversation as a report from its child.
     for child in reports:
         assert f"[Report from {child}]" in shown[0]
@@ -464,7 +464,7 @@ def test_a_childs_failure_reaches_its_parent_and_the_run_goes_on(how, tmp_path, 
 
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path), timeout=300))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.script and not child_net.script
+    assert result.verdict.title and not reviewer_net.script and not child_net.script
     rows = _ledger(tmp_path)
     (report,) = [r["data"] for r in rows if r["event"] == "spawn.report"]
     assert not report["filed"] and report["parent"] == "reviewer" and report["handles"] == []

@@ -451,8 +451,11 @@ def test_the_roles_use_the_shipped_prompts_unmodified(tmp_path):
     from auto_research.agents import AnalystAgent
     from auto_research.agents.prompts import load_prompt
 
-    # The lead's grant adds the coding pipeline's guidance after its own file (row K4).
-    assert AnalystAgent().prompt == load_prompt("analyst_lead", pipeline=True)
+    # The coordinator's grant adds the coding pipeline's guidance after its own file (row K4).
+    from tests.seats import no_call_lead
+
+    assert no_call_lead().prompt == load_prompt("analyst", pipeline=True)
+    assert AnalystAgent().prompt == load_prompt("analyst", execution=True)
     assert load_prompt("coder").strip()  # the coder's prompt is loaded by build_authoring_session
 
 

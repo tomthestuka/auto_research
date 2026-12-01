@@ -1559,7 +1559,8 @@ class Unit(AgentRole):
             earlier=await compaction.earlier_turns(self),
         )
 
-    def attach_figures(self, figures: Sequence[FigureRef]) -> tuple[list[FigureRef], list[dict[str, str | None]]]:
+    def attach_figures(self, figures: Sequence[FigureRef], *, also: Sequence[str] = ()
+                       ) -> tuple[list[FigureRef], list[dict[str, str | None]]]:
         """``(figures to attach to the message showing them, the rest named by handle)`` (R7): a
         child's report's placed figures, as its delivery shows them (step 6a row S).
 
@@ -1567,12 +1568,14 @@ class Unit(AgentRole):
         ``_session_figures``, read by :meth:`_history_seed`; or attached earlier in this session) is
         named in its transcript. The set is then bounded like a boundary's (``images.keep_newest``,
         one set per figure): all while they fit 40k image tokens, else the newest within 20k; every
-        figure left out is named by its receipt handle, which ``view_receipt`` opens. What it attaches
-        is noted as carried."""
+        figure left out is named by its receipt handle, which ``view_receipt`` opens. ``also``: the hashes
+        attached to an earlier message of the same drain. Nothing is noted here: a figure is carried once
+        the message showing it is shown (:meth:`carry_figures`), so a text handed back unshown attaches
+        its figures again when it is shown."""
         from auto_research.agents import images as image_budget
         from auto_research.agents.history import figure_entries
 
-        seen: set[str] = self.__dict__.setdefault("_session_figures", set())
+        seen: set[str] = {*self.__dict__.get("_session_figures", ()), *also}
         fresh: list[FigureRef] = []
         for figure in figures:
             if figure.sha256 not in seen and all(f.sha256 != figure.sha256 for f in fresh):
@@ -1580,12 +1583,15 @@ class Unit(AgentRole):
         kept = image_budget.keep_newest([[f] for f in fresh])
         kept_ids = {id(f) for f in kept}
         left = [f for f in fresh if id(f) not in kept_ids]
-        seen.update(f.sha256 for f in kept)
         named = [
             {"handle": entry["handle"], "caption": entry["ref"].get("caption")}
             for entry in figure_entries(left, self.receipts)
         ]
         return kept, named
+
+    def carry_figures(self, figures: Sequence[FigureRef]) -> None:
+        """Note ``figures`` as carried by the session: the message attaching them was shown."""
+        self.__dict__.setdefault("_session_figures", set()).update(f.sha256 for f in figures)
 
     # ── a turn ──────────────────────────────────────────────────────────────────────────────
 

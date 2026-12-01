@@ -523,6 +523,16 @@ async def check_seat_topology(
             read_seats(run_id, [*(seat.name for seat in topology.seats), *([OVERSEER] if overseer is not None else [])])
         else:
             _seat_definitions(topology, overseer)
+            # The root holding the human edge runs the router's turns (``ReviewerAgent.route_turn``): only a
+            # seat whose definition's class has them may (review S1 1; refused here, before any paid check).
+            from auto_research.units.seats import SeatError
+
+            for seat in topology.seats:
+                cls = UNIT_CLASSES.get(seat.definition)
+                if seat.human and cls is not None and not hasattr(cls, "route_turn"):
+                    raise SeatError(f"seat {seat.name}: human: the seat holding the human edge runs the "
+                                    f"route's turns, which a {seat.definition} unit has not; give it to a "
+                                    "reviewer seat")
     except Exception as exc:
         if monitor is not None:
             await monitor.record("run", "unit.seat.refused", level=1, summary=f"Seats refused: {exc}",
@@ -902,8 +912,13 @@ async def wire_seats(
     for spec in topology.seats:
         if spec.parent is None:
             spawner.start(spec.name, seats.units[spec.name])
-        else:
-            spawner.seat(spec.name, seats.units[spec.name], parent=spec.parent, brief=spec.brief, resume=resume)
+        elif spawner.seat(spec.name, seats.units[spec.name], parent=spec.parent, brief=spec.brief,
+                          resume=resume) is None:
+            # A duck-typed stand-in (a test's): no child of the registry, still counted as its seat, as the
+            # topology check counted it.
+            from auto_research.units.definitions import definition_of
+
+            table.start(definition_of(spec.definition), instance=spec.name, parent=spec.parent)
     if seats.overseer is not None:
         # Off the quick channel (no unit messages or asks it) and counted in no cap: wired with no
         # router, opened on the ledger, held by the spawn registry as its gate.
@@ -1606,7 +1621,7 @@ async def run_research(
 
 
 class ResumeRefused(PreflightError):
-    """A refused resume (``graph.position.resume_refusal``, ``launch_mismatch``, a toolkit the run's
+    """A refused resume (``graph.router.resume_refusal``, ``launch_mismatch``, a toolkit the run's
     receipts name that its contract no longer declares), raised before anything of the run is healed,
     wired or run: its earlier records stand (the CLI keeps a finished run's ``result.json``)."""
 
@@ -1637,7 +1652,7 @@ async def _check_resumed_toolkits(run_id: str, monitor: Any) -> None:
 
 
 async def _refuse_resume(run_id: str, monitor: Any, refusal: str, human_handler: Any) -> None:
-    """A refused resume (``graph.position.resume_refusal``: a ledger recorded before it became the
+    """A refused resume (``graph.router.resume_refusal``: a ledger recorded before it became the
     run's checkpoint, or a finished run), before the launch: recorded on the run's ledger
     (``run.resume.refused``), the channel closed, raised as :class:`ResumeRefused`."""
     await _record(monitor, "run.resume.refused", level=1, summary=f"Resume refused: {refusal}",

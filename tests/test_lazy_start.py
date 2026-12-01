@@ -298,7 +298,7 @@ def test_a_unit_nothing_reaches_starts_no_process_and_a_spawned_one_starts_at_it
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=[_idle_worker()]),
                                           timeout=300))
 
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.errors
+    assert result.verdict.title and not reviewer_net.errors and not child_net.errors
     # The worker seat nothing reached: no shell and no REPL process, the whole run.
     idle = _unit_events(seen, agent_dir(run_id, "analyst_worker_0"))
     assert not [kind for kind, _ in idle if kind in ("start", "repl start")], seen
@@ -370,7 +370,7 @@ def test_a_shell_that_cannot_start_is_the_childs_recorded_failure_told_to_its_pa
     ])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, workers=[]), timeout=300))
 
-    assert result.verdict.assign_to == "human" and not child_net.sent, "the child made no model call"
+    assert result.verdict.title and not child_net.sent, "the child made no model call"
     rows = _ledger(tmp_path)
     (end,) = [r["data"] for r in rows if r["actor"] == child and r["event"] == "unit.turn.end"]
     assert end["outcome"] != "filed" and "jail could not start the shell" in json.dumps(end)

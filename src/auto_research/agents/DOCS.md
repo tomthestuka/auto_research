@@ -544,7 +544,8 @@ named validators (`analyst_report_problems`, `reviewer_turn_problems`,
 
 ## Interfaces / Contracts
 Prompt loading:
-- `load_prompt(role, root=None, runtime=None, tools=()) -> str` loads `prompts/<role>.md` — for a unit role
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, execution=False) -> str`
+  loads `prompts/<role>.md` — for a unit role
   (`UNIT_ROLES`: reviewer, librarian, worker, lead; the overseer, in `UNIT_PROMPT_ROLES` beside them, reads its
   own file alone) `prompts/conventions.md` first, then, for a unit
   on another agent runtime than ours (`runtime`, its member's package; ruling (b) 2026-11-22), that
@@ -696,7 +697,7 @@ Reviewer report surface and check (`reviewer_tools.py`, 2026-09-24; wired into
   runtime prompts must not reference.
 - `prompts_dir(root=None)` — returns an injected prompt root or the repository's
   top-level `prompts/` directory.
-- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them). `render_channel(text, held=None)` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `CHANNEL_TOOLS` = `spawn`; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another tool or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
+- `load_prompt(role, root=None, runtime=None, tools=(), pipeline=False, channel=None, execution=False)` — loads and validates one runtime prompt (a unit on an agent SDK: its runtime note after the conventions, rendered for `tools`; every file rendered for the channel tools `channel` the unit holds, `None` all of them, and for `pipeline` → `author_tools` and `execution`). `render_channel(text, held=None, *, extra=())` replaces each span `<?<condition> <text>?>` (`|` any, `&` all, `!` not held, over `SPAN_TERMS`: `CHANNEL_TOOLS` = `spawn`, plus `author_tools` and `execution` given in `extra`; `ask` and `message` every unit holds, user ruling 2026-11-30) by its text when the condition holds, else by nothing; a condition naming another term or an unclosed span raises `ValueError`. `render_note(text, tools)` keeps each `- [<tool>] ...` note line for a unit holding that tool (`- [any]` lines when any was kept). `runtime_filename(runtime)`, `OWN_RUNTIME`.
 - `CallableModel` — protocol for injected model handles in role tests and
   runtime wrappers.
 - `AgentRole` — the bare loop host (the co-lead, the status monitor) and the base `Unit` extends:

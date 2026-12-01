@@ -305,7 +305,7 @@ def test_a_run_that_spawns_asks_and_cites_is_counted_exactly(tmp_path, monkeypat
     # The child's member is priced, and its first call reports its usage: the run spends $2.
     models = Path(os.environ[CONFIG_DIR_ENV]) / "models.yaml"
     config = yaml.safe_load(models.read_text(encoding="utf-8"))
-    config["roles"]["analyst_worker"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
+    config["roles"]["analyst"]["members"][0]["priceMTk"] = {"input": 1_000_000.0, "output": 0.0}
     models.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     first = ModelResponse(content="", stop="tool_use", usage=ModelUsage(input_tokens=2), tool_calls=[
         ToolCall(id="u0", name="write_report", arguments={"content": report_content("worker", claim=CLAIM)})])

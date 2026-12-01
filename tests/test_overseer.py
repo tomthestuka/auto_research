@@ -387,7 +387,7 @@ def test_a_rejected_spawn_returns_its_reasons_and_the_revised_one_goes(tmp_path,
             "spawn again.") in seen[0]
     rows = _ledger(tmp_path)
     assert [r["data"]["verdict"] for r in rows if r["event"] == "overseer.review"] == ["rejected", "approved"]
-    children = [r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    children = [r["actor"] for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert len(children) == 1, "the rejected hand-out started nothing"
     assert not [r for r in rows if r["event"] == "spawn.refused"]
     # One overseer, one conversation: its second review opens on its first.
@@ -430,10 +430,10 @@ def test_an_ask_and_a_regrant_go_unreviewed(tmp_path, monkeypatch):
 @pytest.mark.slow
 def test_a_spawn_the_caps_refuse_is_never_reviewed(tmp_path, monkeypatch):
     """Main's ruling D4: the run's caps are checked before the overseer, so it never reviews a hand-out
-    the caps would refuse (the starting reviewer and lead fill ``max_agents: 2``)."""
+    the caps would refuse (the starting reviewer, librarian and lead fill ``max_agents: 3``)."""
     from tests.test_spawn import _ledger
 
-    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 2})
+    reviewer_net, child_net, overseer_net, run_id = _overseen(tmp_path, monkeypatch, config={"max_agents": 3})
     reviewer_net.load([
         ("spawn", {"definition": "reviewer", "name": "alpha", "brief": "brief-alpha: review the band ratio study."}),
         *_reviewer_files(),
@@ -470,7 +470,7 @@ def test_a_review_without_a_verdict_is_the_hand_outs_failure(tmp_path, monkeypat
     (review,) = [r["data"] for r in rows if r["event"] == "overseer.review"]
     assert review["verdict"] == "failed" and review["error"].startswith("ReactBudgetExhausted")
     assert "spawn was not run: the overseer's review of it ended without a verdict (ReactBudgetExhausted" in seen[0]
-    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
 
 
 @pytest.mark.slow
@@ -492,7 +492,7 @@ def test_a_run_without_the_overseer_holds_no_seat_gate_or_line_of_it(tmp_path, m
     assert not [r for r in rows if r["event"].startswith("overseer.") or r["actor"] == "overseer"]
     start = next(r for r in rows if r["event"] == "run.start")
     assert "overseer" not in start["data"]
-    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
 
 
 @pytest.mark.slow
@@ -538,7 +538,7 @@ def test_a_review_the_run_stopped_in_is_reissued_at_the_resume_and_performs_noth
     # The overseer's turn went on in its own id; the hand-out was never performed.
     assert not [r for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.start"]
     assert [r["data"]["turn"] for r in later if r["actor"] == "overseer" and r["event"] == "unit.turn.end"] == [turn]
-    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in rows if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert "no child was created" in seen[0]
 
 
@@ -574,5 +574,5 @@ def test_a_review_whose_turn_never_began_is_closed_at_the_resume_without_a_model
     later = _ledger(tmp_path)[len(first):]
     (review,) = [r["data"] for r in later if r["event"] == "overseer.review"]
     assert review["verdict"] == "failed" and review["resumed"] and "before its review began" in review["error"]
-    assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer"]
+    assert not [r for r in later if r["event"] == "unit.spawn" and r["data"].get("parent") == "reviewer" and r["data"].get("call")]
     assert "no child was created" in seen[0]

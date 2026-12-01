@@ -1524,7 +1524,7 @@ class Run:
         report = returned if returned is not None and _accepted_terminal(results) else None
         if report is not None:
             self._report_files[(role, seat)] = (self._written_record(unit, before, report), type(report))
-        handed_on = returned if returned is not None else self._failure_handed(role, error)
+        handed_on = returned if returned is not None else self._failure_handed(role, unit, error, events)
         return TurnResult(
             role=role, unit=unit, source=self.source(role, seat), report=report, error=error,
             run_failure=self.control.fatal, events=events, receipts=self.receipts,
@@ -1533,15 +1533,25 @@ class Run:
             briefs=dict(getattr(self._seat(role, seat), "filed_briefs", None) or {}) if report is not None else {},
         )
 
-    def _failure_handed(self, role: str, error: BaseException | None) -> Any | None:
-        """What a child's turn that filed nothing hands its parent: the runtime's own record of it
-        (``units.spawn.failure_record``), unless the run ended instead (a run incident); the root's hands
-        nothing on (its failure ends the run)."""
-        from auto_research.units.spawn import failure_record
+    def _failure_handed(self, role: str, unit: str, error: BaseException | None, events: list) -> Any | None:
+        """What a child's turn that filed nothing handed its parent, read from what the spawn registry put
+        in the parent's inbox (``inbox.put`` of kind ``report`` from ``unit``, review S2 1): the runtime's
+        own record of the failure (``units.spawn.failure_record``) parsed back from the delivered text; any
+        other text delivered is returned as it is (so a clause on it fails); nothing when the run ended
+        instead (a run incident) or at the root (its failure ends the run)."""
+        from auto_research.run_control import INBOX_PUT
 
         if role == "reviewer" or error is None or self.control.fatal is not None:
             return None
-        return _FailureRecord(**failure_record(error))
+        puts = [e["data"] for e in events if e.get("event") == INBOX_PUT
+                and e["data"].get("from") == unit and e["data"].get("kind") == "report"]
+        if not puts:
+            return None
+        text = str(puts[-1].get("text") or "")
+        marker, tail = "The runtime's record of it:\n", "\nWeigh its work as missing."
+        if marker not in text or not text.endswith(tail):
+            return text
+        return _FailureRecord(**json.loads(text.split(marker, 1)[1][: -len(tail)]))
 
     def _records(self, unit: str) -> dict[Path, tuple[int, int]]:
         """The unit's report records beside the ledger (production writes each role's report into

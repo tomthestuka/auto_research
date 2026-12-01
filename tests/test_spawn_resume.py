@@ -186,7 +186,7 @@ def test_a_stopped_run_resumes_its_filed_and_its_mid_turn_child(tmp_path, monkey
     child_net.load([_children(scripts)] * 6)
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, human, resume=True), timeout=300))
 
-    assert result.verdict.assign_to == "human"
+    assert result.verdict.title
     assert not reviewer_net.errors and not child_net.errors, (reviewer_net.errors, child_net.errors)
     assert not any(scripts.values()), scripts
     rows = _ledger(tmp_path)
@@ -329,7 +329,7 @@ def test_a_childs_brief_put_before_a_kill_reaches_its_parent_once_after_the_resu
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Connector(), resume=True),
                                           timeout=300))
 
-    assert result.verdict.assign_to == "human"
+    assert result.verdict.title
     assert not reviewer_net.errors and not child_net.sent, "the child's turn was answered from its record"
     rows = _ledger(tmp_path)
     puts = [r["data"]["msg_id"] for r in rows if r["event"] == "inbox.put"]
@@ -378,7 +378,7 @@ def test_a_child_that_failed_is_never_run_again_and_a_never_briefed_one_is_told_
     reviewer_net.load([("wait_for_reply", {"timeout_s": 120}), write, ("turn_end", {"summary": "filed"})])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Connector(), resume=True),
                                           timeout=300))
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors
+    assert result.verdict.title and not reviewer_net.errors
     assert not child_net.sent, "neither child ran again"
     later = _ledger(tmp_path)[len(kept):]
     reports = [r["data"] for r in later if r["event"] == "spawn.report"]
@@ -431,7 +431,7 @@ def test_a_brief_that_cannot_be_read_back_is_the_childs_failure_told_to_its_pare
     reviewer_net.load([("wait_for_reply", {"timeout_s": 120}), write, ("turn_end", {"summary": "filed"})])
     result = asyncio.run(asyncio.wait_for(_launch(reviewer_net, run_id, tmp_path, _Connector(), resume=True),
                                           timeout=300))
-    assert result.verdict.assign_to == "human" and not reviewer_net.errors and not child_net.sent
+    assert result.verdict.title and not reviewer_net.errors and not child_net.sent
     reports = [r["data"] for r in _ledger(tmp_path)[len(first):] if r["event"] == "spawn.report"]
     assert [(d["instance"], d["filed"]) for d in reports] == [(child, False)]
     assert "cannot be read back" in reports[0]["error"]

@@ -184,7 +184,7 @@ def _filed():
     return [("write_report", {"content": report_content("worker", claim=CLAIM)}), ("turn_end", {"summary": "filed"})]
 
 
-def _spawn(name: str, definition: str = "analyst_worker", **extra):
+def _spawn(name: str, definition: str = "analyst", **extra):
     return ("spawn", {"definition": definition, "name": name, "brief": f"brief-{name}: count the rows.", **extra})
 
 

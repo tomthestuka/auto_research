@@ -505,17 +505,18 @@ class Inbox(Hook):
         control = self.role.run_control
         if control is None:
             return ()
-        label = self.role.role
-        return [self._injection(entry, label) for entry in control.drain_inbox(self.role.agent_key)]
+        label, attached = self.role.role, []
+        return [self._injection(entry, label, attached) for entry in control.drain_inbox(self.role.agent_key)]
 
-    def _injection(self, entry: Any, label: str) -> Injection:
+    def _injection(self, entry: Any, label: str, attached: list) -> Injection:
         """``entry`` as the model is shown it: its text, and the figures it shows (a child's report's)
         attached as images, each once per session within the image budget (``Unit.attach_figures``,
         R7); a figure left out is named by its receipt handle under the text."""
         text, figures = entry.render(), []
         attach = getattr(self.role, "attach_figures", None)
         if entry.figures and attach is not None:
-            figures, named = attach(entry.figures)
+            figures, named = attach(entry.figures, also=attached)
+            attached.extend(f.sha256 for f in figures)
             if named:
                 text += ("\n\nFigures past this turn's image budget, not attached; view_receipt(handle) "
                          "shows each:\n" + "\n".join(f"- {f['handle']} {f.get('caption') or ''}".rstrip()
@@ -529,8 +530,11 @@ class Inbox(Hook):
         control = self.role.run_control
         if control is not None:
             control.shown(self.role.agent_key, [item.item for item in items], turn=ctx.turn_id)
+        carry = getattr(self.role, "carry_figures", None)
         for item in items:
             self.role._note_inbox(item.item)
+            if item.figures and carry is not None:
+                carry(item.figures)  # carried once shown (review S2 3)
 
     def requeue(self, ctx: LoopContext, items: Sequence[Injection]) -> int:
         for item in items:

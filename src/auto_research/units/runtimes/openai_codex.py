@@ -628,8 +628,10 @@ class CodexRuntime:
                                         _capability(self.member), _limits(self.member), _viewers(self.unit))
             sent = [{"type": "text", "text": c.text} if c.type == "text"
                     else {"type": "image", "url": f"data:{c.mimeType};base64,{c.data}"} for c in content]
-        # Listed before it is sent: Codex may record it before the answer to the steer reaches us.
-        entry = [token, text, False]  # token, text, answered
+        # Listed before it is sent: Codex may record it before the answer to the steer reaches us. Matched
+        # by the text Codex records (``_user_message``: its parts' texts joined, an image part's empty).
+        recorded = "\n".join(str(i.get("text", "")) for i in sent) if isinstance(sent, list) else text
+        entry = [token, recorded, False]  # token, text, answered
         self._steers.append(entry)
         try:
             await asyncio.to_thread(self._client.turn_steer, self._thread, turn, sent)
