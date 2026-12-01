@@ -48,9 +48,13 @@ from auto_research.schemas.toolspec import (
     ToolSpec,
     ValidationDataset,
 )
+from auto_research.schemas.topology import SeatSpec, Topology, TopologyCaps
 from auto_research.schemas.unit import ReachSpec, UnitCaps, UnitDefinition
 
 __all__ = [
+    "SeatSpec",
+    "Topology",
+    "TopologyCaps",
     "AnalysisTask",
     "AnalystReport",
     "AnalystToolRequest",

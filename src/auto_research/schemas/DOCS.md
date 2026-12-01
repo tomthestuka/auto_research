@@ -24,6 +24,11 @@ One module per logical message family:
   `propose_and_pr` outcome).
 - `unit.py` — the unit definition (Phase 3 step 1, C1): the data in `config/units/<name>.yaml`.
   Imports only pydantic; the names it holds are resolved by `auto_research.units` (its DOCS.md).
+- `topology.py` — a run's starting team as data (Phase 3 step 6a, row T1): `Topology`, a tree of
+  `SeatSpec`s under one root holding the human edge, and the run's caps. Imports only pydantic and
+  `schemas.unit`, so the agent map (6b) reads it without the runtime; the checks needing the templates
+  and the run's configuration are `units.seats.topology_definitions` (its DOCS.md). Not wired into the
+  launch yet (row S).
 
 **Every field a model fills carries `Field(description=...)`, and that is load-bearing rather than
 tidy.** A `#` comment never reaches the JSON Schema (or tool `input_schema`) the model is given, so
@@ -153,6 +158,27 @@ carried by **reference** (`FigureRef`), never embedded
   required but `source`; step 5 (user rulings 2026-11-22) adds `grant` and the reach's `network` and
   `environments`, each required (a field nobody names is refused, not defaulted).
   It checks shape only; every name it holds is resolved by `units.definitions.load_definitions`.
+
+- `Topology` (`topology.py`, configuration) is frozen, `extra="forbid"`. **The starting seats are the human's
+  spawns, made before launch** (user ruling 1, 2026-11-30): the human grants every one of them, so a seat's
+  `parent` says whom it reports to and nothing about its rights; **no seat's grant is compared with its
+  parent's** (main's ruling, row T1); a seat's grant is held only to the run's caps and scope, as a launch
+  seat edit is. A debate is no topology concept (a coordinating analyst's behaviour, plan `tmp_step6a.md`).
+  - Checked by the model (data alone; each refusal names the seat and the field and says what to write):
+    a seat's name follows the rule of a spawned child's (`instance_name`, which `units.spawn.spawn_name`
+    calls: a name it leaves unchanged) and is none of `RESERVED_NAMES` (the set spawn refuses, moved here
+    from `units.spawn`); names unique; exactly one root (no parent); every parent a seat; no cycle; `human`
+    on the root only; a `brief`, when given, not blank; each cap a whole number (`max_agents` ≥ 1,
+    `max_depth` ≥ 0, `max_briefs` ≥ 1) or null (the run's).
+  - Checked by `units.seats.topology_definitions(topology, config)` (templates and configuration): a team
+    definition of `config/units/` (not the run's own `overseer`); each cap at most the run's
+    `orchestration.yaml` value (read by `Run.from_config`); each seat its own receipt source (its
+    definition's `source`, else its name; none of `RESERVED_NAMES`), so no two seats mint under one; each seat's `edits` as a
+    launch seat edit (`seat_definitions`, the one validator); each seat started as `Run.start` starts a
+    unit under the topology's caps (its grant's caps, its reach within the run's scope, the seat count).
+  - Serialized form: the model's dump (`model_dump(mode="json")` as YAML or JSON, read back by
+    `model_validate` / `model_validate_json`; `schema_version` 1 is written). JSON Schema:
+    `Topology.model_json_schema()`. No builder: the constructor call is as short (`default_topology()`).
 
 ## Dependencies
 - External: `pydantic>=2`.
@@ -392,6 +418,23 @@ carried by **reference** (`FigureRef`), never embedded
   non-empty `reach.environments` or `all`, require `execution`. Field meanings
   and the roles each one separates: `units/DOCS.md`.
 - `UnitCaps(react_loop: str)` — the `orchestration.yaml` key holding the unit's tool budget.
+- `SeatSpec(name, definition, parent: str | None = None, human: bool = False (strict), brief: str | None = None,
+  edits: dict[str, Any] = {})` — one starting seat (`topology.py`): its instance name, the definition it
+  instantiates, the seat it reports to, the human edge, the human's first brief for it, its field edits.
+- `TopologyCaps(max_agents, max_depth, max_briefs: int | None = None)` — the run's caps under a topology,
+  each at most the run's configured value; null: the run's.
+- `Topology(schema_version: Literal[1] = 1, name, seats: tuple[SeatSpec, ...], caps: TopologyCaps = TopologyCaps())`
+  — a run's starting team; `name` matches `NAME_PATTERN`.
+- `default_topology()` — today's starting team, no edits: `reviewer` (root, human) → `librarian_io`,
+  `analyst_lead` → `analyst_worker_0`, `analyst_worker_1`; config-free, so each worker's member is today
+  the wiring's (by index, `graph.runtime._seat_members`). Planned for row S (main's ruling): the launch
+  builds the default where the configuration is read, naming each worker seat's member explicitly
+  (`model: <role>/<member>` edits), and the member-by-index case goes. A root without the human edge is
+  valid (main's ruling). `reviewer_only()` — the reviewer alone.
+- `instance_name(raw) -> str | None` — `raw` made an instance's name (stripped, lowercased, each run of
+  other characters one `_`, `_` trimmed), `None` when it breaks `NAME_RULE`; `NAME_MAX` (40),
+  `NAME_RULE`, `RESERVED_NAMES` (`human`, `coder`, `overseer`, `input`, `self`, `authoring`, `seats`,
+  `inputs`).
 - `ReachSpec(read: tuple[str, ...], write: tuple[str, ...], stores: tuple[(str, "reader" | "producer"), ...]
   (≤ 1 entry), network: bool (strict), environments: tuple[str, ...] | "all")` — frozen,
   `extra="forbid"`, every field required: the places the unit reads and writes (names resolved per
@@ -479,3 +522,8 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
 - 2026-11-30 — Row 6a N: `TaskBrief` (`brief`), the task brief of `spawn` and `rebrief`, judged at the call by the
   `brief` class's jobs.
 - 2026-11-30 — Row 6a M: `UnitDefinition.model` names a role or one member of it, `<role>/<member>` (pattern; resolved by `models.resolve`).
+- 2026-12-01 — Row 6a T1: `topology.py` (`SeatSpec`, `TopologyCaps`, `Topology`, `default_topology`,
+  `reviewer_only`), exported; the instance-name rule (`instance_name`, `NAME_MAX`, `NAME_RULE`) and
+  `RESERVED_NAMES` moved here from `units.spawn`, which calls them. Rulings (main): structural checks
+  here, template and configuration checks in `units.seats.topology_definitions`; no grant subset
+  between starting seats (the human's spawns).

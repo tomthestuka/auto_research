@@ -11,7 +11,9 @@ launch's checks of the templates would refuse (an unknown seat or field, a value
 or resolve, an executing seat naming other than one toolkit, a reach holding this repository or another
 toolkit, a model role on a runtime the seat cannot run on, a coding pipeline grant whose target no
 executing seat runs or whose vendors no (coder, co-lead) pair passes); :func:`seed` writes the files and the run's seat record (:func:`record_path`, beside the
-checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5);
+checkpoint, out of every unit's reach); :func:`add_seat` writes a spawned unit's (step 5); :func:`topology_definitions` checks a
+``schemas.topology.Topology``'s starting seats against the templates and the run's configuration
+(row 6a T1);
 :func:`read_seats` reads them back on a resume, refusing a seat
 whose file is missing from the record or whose bytes differ from it; :func:`read_seat` reads one (at
 each fresh turn too, against the hash its unit holds); :func:`regrant_seat` writes a new version of
@@ -32,8 +34,10 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from auto_research.schemas.topology import Topology
 from auto_research.schemas.unit import UnitDefinition
-from auto_research.units.definitions import DefinitionError, resolve_problems
+from auto_research.units.definitions import (RUN_ONLY_DEFINITIONS, DefinitionError, load_definitions,
+                                             resolve_problems, units_dir)
 
 #: The ledger event mirroring a seat file's hash (the run's seat record holds it: :func:`record_path`).
 SEAT_EVENT = "unit.seat"
@@ -102,6 +106,64 @@ def seat_definitions(
             raise SeatError(f"seat {instance}: " + "; ".join(problems))
         seats[instance] = definition
     _launch_problems(seats, classes or {}, members or {})
+    return seats
+
+
+def topology_definitions(
+    topology: Topology,
+    config: Mapping[str, Any] | None = None,
+    *,
+    classes: Mapping[str, Any] | None = None,
+    members: Mapping[str, Any] | None = None,
+) -> dict[str, UnitDefinition]:
+    """Each starting seat's definition under ``topology`` (row 6a T1), by seat name in the topology's
+    order, once what the topology's data alone cannot decide holds (``schemas.topology`` checks the rest):
+    each seat names a definition of the configuration's ``units/`` other than the run's own
+    (``RUN_ONLY_DEFINITIONS``); each cap is at most the run's (``config``: ``orchestration.yaml``, default
+    the configured one, read by ``Run.from_config``; ``max_agents``, ``max_depth``, ``max_briefs``); each
+    seat mints under a receipt source of its own (its definition's ``source``, else its name), none the run
+    reserves; each seat's edits pass as a launch seat edit does (:func:`seat_definitions`, with
+    ``classes`` and ``members`` as it takes them); and each seat starts as a starting unit does
+    (``units.run.Run.start`` under the topology's caps and the run's scope: its grant's caps, its reach,
+    the seat count). A starting seat is the human's spawn, so no grant is compared with its parent's.
+    Raises :class:`SeatError` naming the seat and the field."""
+    import dataclasses
+
+    from auto_research.schemas.topology import RESERVED_NAMES
+    from auto_research.units.run import Run, SpawnRefused
+
+    base = Run.from_config(config)
+    caps: dict[str, int] = {}
+    for key in ("max_agents", "max_depth", "max_briefs"):
+        held, asked = getattr(base, key), getattr(topology.caps, key)
+        if asked is not None and asked > held:
+            raise SeatError(f"topology: caps.{key}: give at most the run's {held} (orchestration.yaml {key}), "
+                            f"or null for the run's; {asked} was given")
+        caps[key] = held if asked is None else asked
+    known = load_definitions()
+    team = sorted(set(known) - RUN_ONLY_DEFINITIONS)
+    for seat in topology.seats:
+        if seat.definition not in team:
+            raise SeatError(f"seat {seat.name}: definition: name one of {', '.join(team)}; "
+                            f"{seat.definition} is not a team definition of {units_dir()}")
+    templates = {seat.name: known[seat.definition] for seat in topology.seats}
+    seats = seat_definitions(templates, {seat.name: seat.edits for seat in topology.seats if seat.edits},
+                             classes=classes, members=members)
+    held_by: dict[str, str] = {}  # receipt source -> the seat minting under it (a seat without one: its name)
+    for name, definition in seats.items():
+        source = definition.source or name
+        if source in RESERVED_NAMES:
+            raise SeatError(f"seat {name}: source: the run reserves {source}; give the seat another source")
+        if source in held_by:
+            raise SeatError(f"seat {name}: source: {held_by[source]} mints receipts under {source} already; give "
+                            f"seat {name} a source of its own (edits: source: <name>)")
+        held_by[source] = name
+    run = dataclasses.replace(base, **caps)
+    for name, definition in seats.items():
+        try:
+            run.start(definition, instance=name)
+        except SpawnRefused as exc:
+            raise SeatError(f"seat {name}: {exc}") from exc
     return seats
 
 
@@ -317,4 +379,5 @@ __all__ = [
     "seat_definitions",
     "seats_dir",
     "seed",
+    "topology_definitions",
 ]
