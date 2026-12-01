@@ -216,10 +216,12 @@ def test_the_seat_probe_does_not_hand_roll_a_role_loop():
 
 
 def test_the_seat_probe_uses_the_factories_it_should():
-    """The probe's lead and worker are wired by `wire_unit` (run_research's unit wiring, which builds
-    the lead's loop through `readonly_tools_for` and the worker's backend through `_wire_execution`)."""
-    called = {name for name, _ in _calls_to(_tree(PROBE), ("wire_unit",))}
-    assert called == {"wire_unit"}, "the seat probe never calls wire_unit"
+    """The probe's worker runs on production's run path (the team harness, `tests/live_team.py`:
+    `wire_seats`, whose `wire_unit` builds the worker's backend through `_wire_execution`), never wired
+    by hand (step 6a row LV2)."""
+    tree = _tree(PROBE)
+    assert {name for name, _ in _calls_to(tree, ("drive",))} == {"drive"}, "the seat probe never runs live_team.drive"
+    assert not _calls_to(tree, ("wire_unit", "wire_seats", "attach_channel")), "the seat probe wires a seat itself"
 
 
 def test_the_lead_and_reviewer_loops_differ_the_way_production_says():
@@ -272,11 +274,13 @@ def test_every_unit_has_one_wiring_and_no_role_seam_is_left():
 
 
 def test_the_stop_drill_wires_its_lead_through_the_seam():
-    """The live drill must not restate the lead's wiring; it must ask for production's."""
+    """The live drill must not restate the coordinator's wiring; it must ask for production's (the team
+    harness, `tests/live_team.py`, step 6a row LV2)."""
     drill = Path(__file__).with_name("test_live_stop_mid_drive.py")
     tree = _tree(drill)
-    called = {name for name, _ in _calls_to(tree, ("wire_unit", "readonly_tools_for"))}
-    assert called == {"wire_unit"}, f"the drill hand-rolls the lead's wiring: {sorted(called)}"
+    assert {name for name, _ in _calls_to(tree, ("drive",))} == {"drive"}, "the drill never runs live_team.drive"
+    called = {name for name, _ in _calls_to(tree, ("wire_unit", "readonly_tools_for", "wire_seats"))}
+    assert not called, f"the drill hand-rolls the coordinator's wiring: {sorted(called)}"
 
     # The tell-tale of a hand-rolled equivalent is assigning the attributes the seam owns.
     source = drill.read_text(encoding="utf-8")
@@ -319,7 +323,11 @@ def _restated_fields(tree: ast.AST) -> list[str]:
 #: The live cells that run a team on production's run path (step 6a row LV): each drives it through
 #: ``tests/live_team.py`` and restates no seam-owned field.
 _TEAM_CELLS = ("test_live_blue_lead.py", "test_live_red_lead.py", "test_live_blue_reviewer.py",
-               "test_live_red_reviewer.py", "test_live_blue_spawn.py", "test_live_blue_ask.py")
+               "test_live_red_reviewer.py", "test_live_blue_spawn.py", "test_live_blue_ask.py",
+               # the coding pipeline's cells and the seat cells ported at row LV2
+               "test_live_blue_pipeline_holder.py", "test_live_loader_authoring.py",
+               "test_live_lead_providers.py", "test_live_stop_mid_drive.py", "test_live_red_coder_pressure.py",
+               "test_live_seat_probe.py", "test_live_blue_provenance_html.py", "test_live_blue_ref_chain.py")
 
 
 def test_the_team_harness_wires_through_wire_seats_and_briefs_through_rebrief():
@@ -341,6 +349,15 @@ def test_the_team_cells_drive_the_team_harness_and_restate_nothing(cell):
     assert {name for name, _ in _calls_to(tree, ("drive",))} == {"drive"}, f"{cell} does not run live_team.drive"
     assert not _calls_to(tree, ("wire_unit", "wire_seats", "attach_channel")), f"{cell} wires seats itself"
     assert not _restated_fields(tree), f"{cell} sets seam-owned fields itself: {_restated_fields(tree)}"
+
+
+def test_the_coder_wait_cells_drive_the_coordinator_through_the_team_harness():
+    """Its coordinator cells run the team on production's run path (row LV2); its mechanism cells drive
+    a real authoring session with a channel inbox standing in for the holder (`_LeadInbox`, the
+    session's `lead=`), so it is not a team cell, but it wires no seat by hand."""
+    tree = _tree(Path(__file__).with_name("test_live_coder_wait.py"))
+    assert {name for name, _ in _calls_to(tree, ("drive",))} == {"drive"}, "the coordinator cells do not run live_team.drive"
+    assert not _calls_to(tree, ("wire_unit", "wire_seats", "attach_channel")), "a coder-wait cell wires a seat itself"
 
 
 @pytest.mark.parametrize("cell, builder, role", [

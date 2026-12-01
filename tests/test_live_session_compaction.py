@@ -2,8 +2,8 @@
 at the boundary — on the configured worker model, wired as `graph/runtime.py` wires a worker.
 
 What is real: the worker role and its prompt, `AgentRole._react_loop`, the quick channel, the
-receipt store, the run ledger, the cost meter, the Anthropic adapter with server-side compaction
-(`compact_20260112`) and the configured model. What is faked: the toolkit process only (a
+receipt store, the run ledger, the cost meter, our own compaction (CLAUDE.md §9.12: provider
+compaction is off) and the configured Anthropic model. What is faked: the toolkit process only (a
 `_FakeSandbox` whose `tk_plot` returns a long text and three real PNG figures), which is outside
 the code under test.
 
@@ -12,8 +12,9 @@ compaction trigger is 63,000 tokens) and the task asks for eight plots: ~6k toke
 ~5.4k image tokens each, so the first turn passes the trigger, and its 24 figures (~43k image
 tokens) exceed the 40k budget, so the second turn's opening keeps only the newest whole sets.
 
-Checks: both turns file their report; the first records a provider compaction with its cost; the
-second opens with one transcript carrying fewer figures than the first produced; the second
+Checks: both turns file their report; the first records our own compaction mid-turn (a
+``<unit>.<action>.compaction`` line with its trigger; no provider compaction, which is off, ruling
+B12); the second opens carrying fewer figures than the first produced; the second
 report places a figure produced in the first turn (round-1 figures stay citable); no provider
 error; the ledger rebuild of every call equals what the adapter was sent; spend recorded.
 
@@ -22,8 +23,8 @@ error; the ledger rebuild of every call equals what the adapter was sent; spend 
 Estimated cost on claude-sonnet-5 ($2/$10 per MTok): ~20 calls averaging ~50k prompt tokens,
 mostly cache reads, plus one compaction pass (~65k read): about $1–2.
 
-The B9 cell above predates ruling B12 and §9.12 (provider compaction is off; it asserts a server
-compaction) and awaits its rewrite. The second cell, ``test_live_session_compacts_mid_turn_and_continues_seeded``,
+The B9 cell asserts our own compaction since row 6a LV2 (it asserted a provider compaction, off by
+ruling B12). The second cell, ``test_live_session_compacts_mid_turn_and_continues_seeded``,
 is the SDK runtimes' live compaction (row CX, step 3 LV): ``AUTO_RESEARCH_HARNESS=<sdk>`` selects the
 runtime; measured 2026-11-22 at $0.56 (openai-codex) and $0.99 (claude-agent-sdk).
 """
@@ -83,7 +84,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     load_dotenv()
     monkeypatch.setenv("AUTO_RESEARCH_CONFIG_DIR", str(_config_dir(tmp_path, 70_000)))
 
-    from auto_research.agents import history, images
+    from auto_research.agents import history
     from auto_research.agents.roles import AnalystAgent
     from auto_research.hitl.router import SeatRouter
     from auto_research.models import resolve
@@ -141,6 +142,7 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     )
     # Each brief its parent's (step 6a: one entry for a turn from a brief, `Unit.run_brief`).
     report1 = asyncio.run(worker.run_brief(first, sender="analyst_lead"))
+    first_turn = [json.loads(line) for line in log.read_text().splitlines()]
     figures_turn1 = list(worker._figure_catalog["self"])
     second = (
         "Write a short report on the segments you plotted in your earlier turn, placing the very "
@@ -154,13 +156,16 @@ def test_live_one_seat_two_turns_compaction_and_boundary_eviction(tmp_path, monk
     assert worker.last_filed_form is not None, "turn 2 filed through turn_end"
     assert report1.status != "failed" and report2.status != "failed"
     assert not [r for r in rows if r["event"].endswith(".model_call_failed")], "no overflow"
-    compactions = [r for r in rows if r["event"].endswith(".compaction") and r["data"].get("server")]
-    assert compactions, "the first turn passed 63k tokens and the provider compacted it"
+    # Our own compaction (§9.12), mid-turn in the first turn: a forced or media-pressure line the
+    # unit's own loop recorded; provider compaction is off (B12), so no line carries a server flag.
+    mine = [r for r in rows if r.get("actor") == KEY and r["event"].endswith(".compaction")]
+    assert not [r for r in mine if (r.get("data") or {}).get("server")], "a provider compaction ran"
+    mid_turn = [r for r in first_turn if r.get("actor") == KEY and r["event"].endswith(".compaction")
+                and not r["event"].endswith(".history.compaction") and (r.get("data") or {}).get("trigger")]
+    assert mid_turn, "the first turn passed its forced line and our compaction never ran"
     opening = sent[sent_before]
-    assert opening[1].content.startswith(history.TRANSCRIPT_MARK)
     assert 0 < len(opening[1].figures) < len(figures_turn1), "the boundary kept the newest sets"
     turns = list(history.turns_for(log, KEY).values())
-    assert opening[1].figures == images.keep_newest(history.turn_figure_sets(turns[0].messages))
     first_sha = figures_turn1[0].sha256
     assert any(f.sha256 == first_sha for f in report2.figures), "round-1 figures stay citable"
     rebuilt = [[history.encode_message(m) for m in c.messages] for t in turns for c in t.calls]

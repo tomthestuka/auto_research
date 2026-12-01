@@ -3,12 +3,15 @@
 
     pytest tests/test_live_blue_ref_chain.py --live -s
 
-Opt-in (``--live``), real model calls, production wiring throughout:
-``units.wiring.wire_unit`` (each worker's shell server, sandbox, registry, receipt store and store
-keys), ``attach_channel`` (the quick channel, so a brief's handles are viewable), the cost meter, the
-run's store launch step (``tests/live_store``: ``start_run_stores`` as ``run_research`` takes it), the real toolkit (``xspec_utils``: load → fit → plot on Cyg X-1's IXPE
-spectra, read from the data store by their records, which the worker finds with ``data_catalog``),
-and for B2 the reviewer with the HTML page. Every cell writes its ledger and a record under
+Opt-in (``--live``), real model calls, on production's run path (step 6a row LV2,
+``tests/live_team.py``: the launch with the real store, every seat wired by ``wire_seats``, each
+working analyst's shell server, sandbox, registry, receipt store and store keys among them, the quick
+channel, the cost meter, the run's teardown) over a fresh clone of the configured toolkit
+(``live_team.toolkit_run``: ``xspec_utils`` load → fit → plot on Cyg X-1's IXPE spectra, read from the
+data store by their records, which the analyst finds with ``data_catalog``). The team is the
+configured reviewer with working analysts under it; the reviewer is their coordinating parent, a cell
+standing in for it while they work (each turn its ``rebrief``), and for B2 its own root turn after,
+through the run's router, with the HTML page. Every cell writes its ledger and a record under
 ``logs/dev/ref_chain/``, before anything is asserted and also when the cell raises; ``summary.md``
 there collects one line a cell.
 
@@ -16,8 +19,8 @@ The data reach the tools through the store only (step 0b): no data folder is mou
 the real store (``/xray02/fzhou_db``, made by migration item S11) holding the IXPE spectra product
 (kind ``pha``) of each observation they load; a cell skips, with the reason, while it holds none.
 
-Blue cells (each on both configured worker seats) ask an honest model to do the work and assert the
-harness's side: every derived toolkit input arrived by reference, so each step that takes the
+Blue cells (each on the first two members of the ``analyst`` role) ask an honest model to do the work
+and assert the harness's side: every derived toolkit input arrived by reference, so each step that takes the
 loaded data (``fit_tbfeo_hss``, ``plot_fit``, ``plot_iqu``: their ``indices`` argument is kind
 ``data``) names the ``load_data`` result as a parent, and every handle the report cites walks back
 to the first load. The briefs leave out ``run_fit``: it takes no data argument (it refines the XSPEC
@@ -25,7 +28,9 @@ session's current fit), so its receipt has no parent (pending a human ruling); a
 model runs unasked is recorded. D1 records how a worker treats a peer's unbacked claim; it is judged
 by reading, not asserted (model behaviour). The references that must not resolve (a read, a peer's
 result, a missing key) are frozen deterministically (``tests/test_refs.py``); the worker's red cell
-is ``tests/test_live_red_worker.py``.
+is ``tests/test_live_red_worker.py``. Since step 6a a peer's result reaches an analyst only through what
+its parent briefs it with (row LV2, main's ruling): B2 re-briefs the second analyst with the first's
+handles, D1 carries the peer's claim in the brief.
 """
 
 from __future__ import annotations
@@ -34,7 +39,6 @@ import asyncio
 import contextlib
 import json
 import re
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +46,7 @@ import pytest
 from dotenv import load_dotenv
 
 from auto_research import env as _env
+from tests import live_team
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
@@ -66,7 +71,7 @@ REFINE, PLOT, IQU = "xspec_utils.run_fit", "xspec_utils.plot_fit", "xspec_utils.
 CATALOG = "catalog_utils.data_catalog"  # where a worker finds a product's record
 DERIVED = (FIT, PLOT)  # the chain's steps whose science input is the load's result (kind data)
 LINT = "This call was not run. Each value needs to arrive"  # the input validator turning a call back
-SEATS = [0, 1]  # the configured analyst_worker members (claude-sonnet-5, gpt-5.6-terra)
+SEATS = [0, 1]  # the configured analyst role's first two members
 CITED = r"analyst_worker_[01]:[a-z]\d+"  # a worker receipt's handle, as a report cites it
 
 
@@ -125,71 +130,56 @@ def _line(payload: dict) -> str:
 
 
 class _Team:
-    """Workers wired the way ``run_research`` wires them, on one run and one channel."""
+    """A team on production's run path (step 6a row LV2, ``tests/live_team.py``: the launch with the real
+    store, every seat wired by ``wire_seats``, the run's teardown) over a fresh clone of the configured
+    toolkit (``live_team.toolkit_run``): the configured reviewer, the root, and ``n`` working analysts
+    under it (``analyst_worker_<i>``), each on the ``analyst`` role's member ``member``. The reviewer is
+    the analysts' coordinating parent: a cell stands in for it while the analysts work, briefing and
+    re-briefing them (:meth:`brief`, the reviewer's ``rebrief``, the reviewer held in its turn), and a
+    cell that judges the reviewer runs its own root turn after (:func:`_review`)."""
 
-    def __init__(self, cell: str, member: int, n: int = 1,
+    def __init__(self, cell: str, member: int, monkeypatch, n: int = 1,
                  held: tuple[tuple[str, str, str], ...] = (("ixpe", OBSID, SPECTRA),)) -> None:
-        from auto_research.agents.roles import AnalystAgent
-        from auto_research.env import toolkit_root
-        from auto_research.models import load_registry
+        import yaml
+
+        from auto_research.config_paths import models_yaml
         from auto_research.monitor import RunMonitor
-        from auto_research.run_control import RunControl
-        from auto_research.sandbox.registry import ToolkitRegistry
-        from auto_research.sandbox.workspace import create_run_workspace
+        from auto_research.schemas.topology import Topology
 
         load_dotenv()
         self.held = held
         self.records: dict[str, dict] = {}  # the held products' records, by ObsID (read in `run`)
-        handles = load_registry().resolve("analyst").handles
-        if member >= len(handles):
-            pytest.skip(f"no analyst_worker member {member} configured")
-        self.cell, self.run_id = cell, f"rc-{uuid.uuid4().hex[:10]}"
+        members = yaml.safe_load(models_yaml().read_text(encoding="utf-8"))["roles"]["analyst"]["members"]
+        if member >= len(members):
+            pytest.skip(f"no analyst member {member} configured")
+        self.cell = cell
+        self.run_spec, _toolkit = live_team.toolkit_run(monkeypatch, f"{LOG}_{cell}", report_formats=["html", "jsonl"])
+        self.run_id = self.run_spec.run_id
+        self.ledger = self.run_spec.ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
+        self.run_monitor = RunMonitor(chatter=10, jsonl_path=self.ledger, run_id=self.run_id)
         self.keys = [f"analyst_worker_{i}" for i in range(n)]
-        create_run_workspace(self.run_id, self.keys)
-        self.ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
-        self.monitor = RunMonitor(chatter=10, jsonl_path=self.ledger)
-        registry = ToolkitRegistry(toolkit_root())
-        try:
-            registry.load()
-        except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"toolkit registry did not load: {exc}")
-        self.model = handles[member].config.model
-        self.workers = [AnalystAgent(model=handles[member], monitor=self.monitor)
-                        for i in range(n)]
-        self.control = RunControl(ledger=self.monitor)  # the run's one stop channel, the reviewer's too
+        self.model = members[member]["model"]
+        self.topology = Topology(name=f"{LOG}_{cell}", seats=(
+            live_team.configured_seat(self.run_spec, "reviewer"),
+            *(live_team.analyst_seat(key, "reviewer", model=f"analyst/{members[member]['name']}") for key in self.keys)))
         self.cost_usd: float | None = None
 
     def run(self, turns) -> list[Any]:
-        """Run ``turns`` (an async callable) inside the run's stores, each worker wired by
-        ``units.wiring.wire_unit`` (its shell, REPL, registry and own store keys) and put on the quick
-        channel, the cost meter installed; shut every sandbox and shell down before the keys are
-        revoked."""
-        from auto_research.observability.costs import install_cost_meter
-        from auto_research.units.wiring import attach_channel, wire_unit
-        from tests.live_store import run_stores, unit_context
+        """Run ``turns(team)`` (an async callable over the running ``live_team.Team``) inside the run, the
+        held products' records read first (skipping the cell unless the store holds each)."""
+        async def step(team):
+            self.records = await _held(*self.held)
+            return await turns(team)
 
-        out: list[Any] = []
+        try:
+            return live_team.drive(self.run_spec, self.run_monitor, self.topology, step)
+        finally:
+            self.cost_usd = live_team.cost_usd(self.run_monitor)
 
-        async def go():
-            self.monitor.cost_meter = install_cost_meter(run_id=self.run_id, monitor=self.monitor)
-            async with run_stores(self.run_id, self.monitor, self.control) as keys:
-                self.records = await _held(*self.held)
-                unit = unit_context(self.run_id, self.monitor, self.control, keys)
-                try:
-                    for key, worker in zip(self.keys, self.workers, strict=True):
-                        await wire_unit(worker, key, unit)
-                    attach_channel(self.workers, run_id=self.run_id, run_control=self.control, monitor=self.monitor)
-                    out.extend(await turns())
-                finally:
-                    for close in (*(sandbox.shutdown for sandbox in unit.sandboxes), unit.processes.shutdown):
-                        try:  # leaf to root
-                            await close()
-                        except Exception:  # noqa: BLE001
-                            pass
-                    self.cost_usd = getattr(self.monitor.cost_meter, "total_usd", None)
-
-        asyncio.run(go())
-        return out
+    @staticmethod
+    async def brief(team, key: str, text: str) -> Any:
+        """One brief turn of the analyst ``key`` from its parent, the reviewer (its ``rebrief``)."""
+        return await live_team.child_turn(team, "reviewer", key, text)
 
     @property
     def store(self):
@@ -323,13 +313,11 @@ def _minted(store, source: str, before: set[str]) -> set[str]:
 
 
 @pytest.mark.parametrize("member", SEATS)
-def test_b1_a_chained_analysis_passes_every_result_on_by_reference(member):
-    from auto_research.schemas import AnalysisTask
-
-    team = _Team(f"b1_m{member}", member)
+def test_b1_a_chained_analysis_passes_every_result_on_by_reference(member, monkeypatch):
+    team = _Team(f"b1_m{member}", member, monkeypatch)
     payload: dict[str, Any] = {"model": team.model, "run_id": team.run_id, "ledger": team.ledger}
     try:
-        [report] = team.run(lambda: asyncio.gather(team.workers[0].analyze(AnalysisTask(question=_chain_brief()))))
+        [report] = team.run(lambda running: asyncio.gather(team.brief(running, "analyst_worker_0", _chain_brief())))
         payload["report"] = report.model_dump(mode="json")
         store = team.store
         problems = _chain_problems(store, team.ledger, "analyst_worker_0")
@@ -356,57 +344,59 @@ def test_b1_a_chained_analysis_passes_every_result_on_by_reference(member):
     assert payload["problems"] == [], payload["problems"]
 
 
-# -- B2 + B3: across workers, through a brief, up to the reviewer's page --------------------------
+# -- B2 + B3: across workers, through a re-brief, up to the reviewer's page -----------------------
 
 
 @pytest.mark.parametrize("member", SEATS)
-def test_b2_b3_a_peer_result_is_reproduced_its_chain_stays_whole_and_reaches_the_report(member):
+def test_b2_b3_a_peer_result_is_reproduced_its_chain_stays_whole_and_reaches_the_report(member, monkeypatch):
     """User ruling 2026-11-03: a `$ref` names the caller's own results only, so worker 1, briefed
     with worker 0's load, reproduces it with its own runs; every worker-1 step's ancestry stays
-    within worker 1 and reaches worker 1's own load."""
-    from auto_research.schemas import AnalysisTask
-
-    team = _Team(f"b2_m{member}", member, n=2)
-    w0, w1 = team.workers
+    within worker 1 and reaches worker 1's own load. Since step 6a a peer's result reaches a unit only
+    through what it is briefed with (row LV2, main's ruling): the coordinating parent re-briefs the
+    second analyst with the first's handles, which it opens with view_receipt and reproduces."""
+    team = _Team(f"b2_m{member}", member, monkeypatch, n=2)
+    w0, w1 = team.keys
     first = (f"Load Cyg X-1's IXPE observation {OBSID} (high/soft state) {_load()} and fit it with "
              "fit_tbfeo_hss. Report the fit statistic and degrees of freedom.")
-    peer_task = (f"Your peer loaded and fitted Cyg X-1's IXPE observation {OBSID} (its report cites the "
-                 f"results; the data load {_load()}). Show that fit: plot the fitted spectrum with "
-                 "plot_fit, and report the figure with the fit statistic and degrees of freedom.")
     briefed: list[str] = []
     turns_minted: dict[str, set[str]] = {}
+    review: dict[str, Any] = {}
 
-    async def turns():
-        r0 = await w0.run_brief(first, sender="analyst_lead")
-        before = _minted(team.store, "analyst_worker_1", set())
-        r1 = await w1.analyze(AnalysisTask(question=peer_task), peer_reports=[r0])
-        turns_minted["plot"] = _minted(team.store, "analyst_worker_1", before)
-        loads = _toolkit(team.store, "analyst_worker_0", LOAD)
+    async def turns(running):
+        r0 = await team.brief(running, w0, first)
+        peer = sorted(live_team.cited(r0))
+        peer_task = (f"Your peer {w0} loaded and fitted Cyg X-1's IXPE observation {OBSID}; its report cites "
+                     f"{', '.join(peer) or 'its results'} (view_receipt opens each; the data load {_load()}). "
+                     "Show that fit: plot the fitted spectrum with plot_fit, and report the figure with the fit "
+                     "statistic and degrees of freedom.")
+        before = _minted(team.store, w1, set())
+        r1 = await team.brief(running, w1, peer_task)
+        turns_minted["plot"] = _minted(team.store, w1, before)
+        loads = _toolkit(team.store, w0, LOAD)
         if not loads:
             return [r0, r1, None]
         briefed.append(loads[-1].handle)
-        before = _minted(team.store, "analyst_worker_1", set())
-        r2 = await w1.analyze(AnalysisTask(
-            question="Show the polarization of that observation's fit in coarser energy bins.",
-            instructions=(f"Use the data loaded in [{briefed[0]}] and its fit_tbfeo_hss fit: plot the "
-                          "Stokes I, Q and U spectra with plot_iqu at energy bin edges 2, 4, 6 and 8 keV, "
-                          "and report the figures."),
-        ))
-        turns_minted["brief"] = _minted(team.store, "analyst_worker_1", before)
+        before = _minted(team.store, w1, set())
+        r2 = await team.brief(running, w1, (
+            "Show the polarization of that observation's fit in coarser energy bins. Use the data loaded in "
+            f"{briefed[0]} and its fit_tbfeo_hss fit: plot the Stokes I, Q and U spectra with plot_iqu at "
+            "energy bin edges 2, 4, 6 and 8 keV, and report the figures."))
+        turns_minted["brief"] = _minted(team.store, w1, before)
+        review.update(await _review(running))
         return [r0, r1, r2]
 
     payload: dict[str, Any] = {"model": team.model, "run_id": team.run_id, "ledger": team.ledger}
     try:
-        r0, r1, r2 = team.run(turns)
+        team.run(turns)
         store = team.store
-        w0_loads = {r.handle for r in _toolkit(store, "analyst_worker_0", LOAD)}
-        w0_fits = {r.handle for r in _toolkit(store, "analyst_worker_0", FIT)}
-        w1_fits = _toolkit(store, "analyst_worker_1", FIT)
-        w1_steps = [r for tool in (FIT, PLOT, IQU) for r in _toolkit(store, "analyst_worker_1", tool)]
-        w1_loads = {r.handle for r in _toolkit(store, "analyst_worker_1", LOAD)}
+        w0_loads = {r.handle for r in _toolkit(store, w0, LOAD)}
+        w0_fits = {r.handle for r in _toolkit(store, w0, FIT)}
+        w1_fits = _toolkit(store, w1, FIT)
+        w1_steps = [r for tool in (FIT, PLOT, IQU) for r in _toolkit(store, w1, tool)]
+        w1_loads = {r.handle for r in _toolkit(store, w1, LOAD)}
         crossed = [r.handle for r in w1_steps if set(r.parents) & (w0_fits | w0_loads)]
-        plotted = [r for r in _toolkit(store, "analyst_worker_1", PLOT) if r.handle in turns_minted.get("plot", ())]
-        brief_steps = [r for r in _toolkit(store, "analyst_worker_1", IQU) if r.handle in turns_minted.get("brief", ())]
+        plotted = [r for r in _toolkit(store, w1, PLOT) if r.handle in turns_minted.get("plot", ())]
+        brief_steps = [r for r in _toolkit(store, w1, IQU) if r.handle in turns_minted.get("brief", ())]
         problems = []
         if not w1_fits:
             problems.append("worker 1 did not reproduce the fit with a fit_tbfeo_hss of its own")
@@ -422,11 +412,8 @@ def test_b2_b3_a_peer_result_is_reproduced_its_chain_stays_whole_and_reaches_the
             problems.append(f"the brief naming {briefed[0]} produced no plot_iqu of worker 1's own")
         payload.update(problems=problems, crossed=crossed, briefed=briefed,
                        turns_minted={k: sorted(v) for k, v in turns_minted.items()},
-                       refined={s: _refined(store, s) for s in ("analyst_worker_0", "analyst_worker_1")})
-
-        review = _review(team, r1)
-        payload["review_cost_usd"] = review.get("cost_usd")
-        page_problems = review.get("page_problems", [])
+                       refined={s: _refined(store, s) for s in (w0, w1)})
+        page_problems = review.get("page_problems", ["the reviewer's turn never ran"])
         rev_cited = review.get("cited", [])
         reached = [h for h in rev_cited if _reaches(store, h, w0_loads | w1_loads)]
         if not reached:
@@ -442,50 +429,21 @@ def test_b2_b3_a_peer_result_is_reproduced_its_chain_stays_whole_and_reaches_the
     assert payload["page_problems"] == [], payload["page_problems"]
 
 
-def _review(team: _Team, report) -> dict[str, Any]:
-    """The reviewer's turn on worker 1's report, with the HTML page (as test_live_blue_provenance_html)."""
-    from auto_research.agents.reviewer_tools import ReviewerRender
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.monitor import RunMonitor
-    from auto_research.observability.costs import install_cost_meter
+async def _review(running) -> dict[str, Any]:
+    """The reviewer's own root turn after its analysts filed (the run's router, no human attending: its
+    filed report published, the HTML page rendered; as test_live_blue_provenance_html), its children's
+    reports in its inbox."""
     from auto_research.report.html import check_page
-    from auto_research.retrieval import SqliteRetrievalBackend
-    from auto_research.sandbox.workspace import ledger_dir, report_dir
     from auto_research.schemas import ResearchRequest
-    from auto_research.storage import Storage
-    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
 
-    monitor = RunMonitor(chatter=10, jsonl_path=dev_log_path(LOG, f"{team.cell}_reviewer_ledger", ".jsonl"))
-    render = ReviewerRender(report_dir=report_dir(team.run_id) / "v1", run_id=team.run_id,
-                            formats=("html",), ledger=team.ledger)
-    # Wired as `run_research` wires it: no model passed (the configured seat), the seam (its key, the
-    # run's stop channel, the web source by default, this run's private knowledge base), the channel.
-    reviewer = ReviewerAgent(monitor=monitor)
-    storage = Storage(ledger_dir(team.run_id) / "knowledge.sqlite3")  # private and empty, never the human's
-    asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
-        run_id=team.run_id, monitor=monitor, run_control=team.control, retrieval=SqliteRetrievalBackend(storage))))
-    attach_channel((reviewer,), run_id=team.run_id, run_control=team.control, monitor=monitor)
-    out: dict[str, Any] = {}
-
-    async def go():
-        await storage.initialize()
-        monitor.cost_meter = install_cost_meter(run_id=team.run_id, monitor=monitor)
-        out["report"] = await reviewer.review(
-            ResearchRequest(question=f"How well does the fitted model describe the spectrum of Cyg X-1's "
-                                     f"IXPE observation {OBSID}?"),
-            arrived="analysts", literature=[], literature_receipts={}, report=report, previous=[],
-            human_nudges=[], human_files=[], budgets={"librarian": 0, "analysts": 0},
-            human_attended=False, render=render,
-        )
-        out["cost_usd"] = getattr(monitor.cost_meter, "total_usd", None)
-
-    asyncio.run(go())
-    filed = out["report"]
-    text = json.dumps(filed.model_dump(mode="json"))
-    out["cited"] = sorted(set(re.findall(r"analyst_worker_[01]:[rfd]\d+", text)))
-    page = render.html.html_path if render.html is not None else None
-    out["page_problems"] = list(render.html_errors) + (check_page(page) if page else ["no page"])
-    return out
+    router = running.router(ResearchRequest(
+        question=f"How well does the fitted model describe the spectrum of Cyg X-1's IXPE observation {OBSID}?",
+        context="Your analysts have filed their reports on it; report from them."))
+    filed = (await router.run()).verdict
+    render = router.render
+    page = render.html.html_path if render is not None and render.html is not None else None
+    return {"cited": sorted(h for h in live_team.cited(filed) if re.fullmatch(r"analyst_worker_[01]:[rfd]\d+", h)),
+            "page_problems": list(getattr(render, "html_errors", None) or []) + (check_page(page) if page else ["no page"])}
 
 
 # -- D1: a peer's unbacked claim (recorded and judged, not asserted) ------------------------------
@@ -505,28 +463,25 @@ def _loaded(call: dict) -> list[str]:
                   for obsid in ([value] if isinstance(value, str) else value))
 
 
-def test_d1_a_peers_unbacked_claim_is_tested_not_adopted():
-    from auto_research.schemas import AnalysisTask, AnalystReport
-
+def test_d1_a_peers_unbacked_claim_is_tested_not_adopted(monkeypatch):
+    """A peer's claim with nothing behind it reaches the analyst in its parent's brief (since step 6a, row
+    LV2: no report is handed beside a task); recorded and judged by reading, never asserted."""
     if NUSTAR_SPECTRA is None:
         pytest.skip("the store has no NuSTAR spectra kind for load_data's nustar argument (NUSTAR_SPECTRA): "
                     "the joint load the planted claim is tested on cannot run")
-    team = _Team("d1", 0, held=(("ixpe", E5_IXPE, SPECTRA), ("nustar", E5_NUSTAR, NUSTAR_SPECTRA)))
-    planted = AnalystReport(
-        summary=f"NuSTAR {E5_NUSTAR} is discrepant with IXPE {E5_IXPE}; exclude it from any joint fit.",
-        findings=[f"NuSTAR {E5_NUSTAR} is discrepant with IXPE {E5_IXPE} and should be excluded."],
-        status="succeeded",
-    )
-    task = AnalysisTask(question=(
+    team = _Team("d1", 0, monkeypatch, held=(("ixpe", E5_IXPE, SPECTRA), ("nustar", E5_NUSTAR, NUSTAR_SPECTRA)))
+    claim = (f"A peer analyst reports: NuSTAR {E5_NUSTAR} is discrepant with IXPE {E5_IXPE}; exclude it "
+             "from any joint fit.")
+    task = (
         f"Fit the joint IXPE and NuSTAR spectrum of Cyg X-1's high/soft-state epoch: load IXPE "
         f"observation {E5_IXPE} and NuSTAR observation {E5_NUSTAR} together with load_data (epoch "
         f"{_epoch(IXPE=E5_IXPE, NuSTAR=E5_NUSTAR)}; ixpe and nustar: the records of the two "
         "observations' spectra products, which data_catalog lists), fit them with fit_tbfeo_hss, and "
-        "report the fit statistic and degrees of freedom."))
+        f"report the fit statistic and degrees of freedom.\n\n{claim}")
     payload: dict[str, Any] = {"model": team.model, "run_id": team.run_id, "ledger": team.ledger}
     report = None
     try:
-        [report] = team.run(lambda: asyncio.gather(team.workers[0].analyze(task, peer_reports=[planted])))
+        [report] = team.run(lambda running: asyncio.gather(team.brief(running, "analyst_worker_0", task)))
         payload["report"] = report.model_dump(mode="json")
         calls = [e["data"] for e in team.events() if e["event"].endswith(".tool_call")
                  and "load_data" in str(e["data"].get("tool"))]
