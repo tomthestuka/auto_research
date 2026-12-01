@@ -20,8 +20,9 @@ def stage_figure_receipts(
     Returns ``(staged, problems)``: ``(receipt, relpath)`` pairs in citation order, and one sentence
     per handle that cannot be placed. Two fixes in one ([D4]+[D5]): the staged name is the content
     hash, so two figures sharing a basename never collide, and the bytes are verified against the
-    receipt before they are copied, so a figure whose file changed or vanished after it was produced
-    never reaches the report. A figure cited twice is placed once.
+    receipt before they are copied, so a figure whose file vanished or cannot be read as itself is
+    not staged; one whose bytes changed is staged with its own hash and a marked caption (ruling
+    2026-10-06). A figure cited twice is placed once.
     """
     figs_dir = report_dir / "figures"
     staged: list[tuple[Receipt, str]] = []

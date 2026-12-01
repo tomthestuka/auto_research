@@ -123,8 +123,9 @@ _MAX_LISTED = 8
 #: the full value is one click away in the report, and ``view_receipt`` for a model).
 DISPLAY_DIGITS = 3
 
-#: A typed number with at least this many significant digits that a cited result returned is a
-#: copy: refused with the reference to write.
+#: Significant digits from which a quote restating a returned value is a copy (refused with the
+#: pointer to cite) and below which a bare-number quote is refused. A typed number outside a
+#: citation is text and is not checked (ruling 2026-11-28).
 COPY_MIN_DIGITS = 3
 
 

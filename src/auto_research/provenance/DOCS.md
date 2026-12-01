@@ -110,10 +110,9 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   against the result's returned value (`refs.returned_value`) in the writer's citing scope and
   refuses a flagged result, a text-only one, a missing key or a pointer at a list or dict. The value
   is shown at `DISPLAY_DIGITS` (3) significant digits (`display_value`), the full value one click
-  away on the page. A typed number of `COPY_MIN_DIGITS` (3)+ significant digits that a cited
-  structured result returned (echoed arguments aside) is refused with its reference, and so is a
-  quote of one; an ungrounded number that rounds a returned value is answered with the reference
-  that renders it. Text after a quote is accepted only for a paper: in run faraday-refs-20261026,
+  away on the page. A typed number outside a citation is text (ruling 2026-11-28): shown
+  as typed, never checked or boxed. `COPY_MIN_DIGITS` (3) now gates only a quote that copies a
+  returned value (refused with its pointer) and a bare-number quote below that many digits. Text after a quote is accepted only for a paper: in run faraday-refs-20261026,
   `{{h "key": 2.71}}` read `key` as the quote and hid 46 of 83 numbers in the unchecked locator.
 - **Evidence vs record** (human ruling 2026-09-25: "citing in a report must be to sth it has
   produced, not just read"). Every receipt is a record; only `store.is_evidence(receipt)` receipts
@@ -315,7 +314,7 @@ report prose ──► syntax.parse (citation.lark: lex → parse) ──► Doc
   evidence box only once its chain reaches a store object); a whole cite, a citation with no box and
   a typed number as written; a `⟦`/`⟧` the writer typed prints as `[`/`]`
   (`bindings.escape_reserved(text)`, which channel delivery uses too); `DISPLAY_DIGITS = 3`,
-  `COPY_MIN_DIGITS = 3`.
+  `COPY_MIN_DIGITS = 3` (gates quote copies and bare-number quotes only).
 - `boxes.box_of(lookup, citation) -> Boxed` (`lookup`: the run's store or a lookup over it, read
   through its `.store`; `citation`: anything with `handle`, `pointer`, `quote`, as
   `bindings.bind_cite` gives it, `self:` resolved); `boxes.Boxed(box, why, store_object=None,
@@ -691,3 +690,4 @@ Rulings in force:
 - 2026-11-30 — Run metrics review: a read-only store reads the record's whole lines as they stand
   (`ledger_end`), skips a torn line that ends it and refuses one a whole line follows (damage), as the
   writer refuses it.
+- 2026-12-01 — Docs drift fixed: a typed number is text (2026-11-28); `COPY_MIN_DIGITS` gates only quote copies and bare-number quotes.
