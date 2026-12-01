@@ -1973,3 +1973,8 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-12-01 — Step 6a row X review (`tmp_review_6a_X.md` F1): the withdrawn list is the grant's alone again
   (`withdrawn_names(before, after)`, recorded and replayed alike); `Spawner._not_withdrawn` lets `rebrief` and
   `regrant` through while the unit has children, read at the call, so a resume agrees with the live run.
+- 2026-12-01 — Step 6a row X, main's rulings: review F3 kept as built (residual): a parent whose spawn list is empty
+  holds `regrant` of its children, and a regrant replaces the whole grant within the parent's own, so one call can
+  empty a child's spawn list and its coding pipeline (arm F's reviewer over the coordinator; a parent narrowing its
+  child is legitimate, no arm special case). Untested residual: a parent regranted to an empty spawn list with
+  spawned children, resumed (`restore`'s `_regrant_parent` tail).
