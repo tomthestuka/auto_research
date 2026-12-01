@@ -1,4 +1,4 @@
-"""Opt-in LIVE probe: can every vendor hold the **analyst lead** seat, on the rewritten lead?
+"""Opt-in LIVE probe: can every vendor hold the **coordinating analyst** seat (the lead's, step 6a)?
 
     pytest tests/test_live_lead_providers.py --live -s
 
@@ -192,31 +192,27 @@ def test_live_vendor_fills_the_nested_author_chain_brief(provider_name, model, p
 # ── cell 2: the whole cycle, per vendor — the assertion of the rewritten lead ─
 
 
-def _seeded_reports(run_id: str):
-    """Worker reports as the lead really receives them, with the first worker's `tool_request` brief
-    by worker key (as the debate hands it, CLAUDE.md §9.8), every number
-    its own citation of a worker's receipt, and a disagreement worth judging. The receipts' producer
+def _brief(run_id: str, record: dict) -> str:
+    """The reviewer's brief to its coordinator: two analysts' disagreeing measurements, each minted in the
+    run's one receipt store as a toolkit result its brief names by handle (view is global), and the first
+    analyst's `tool_request` (CLAUDE.md §9.8), validated on ``record``. The receipts' producer
     (`xspec_utils.pcube_broadband`) is a stand-in: no such toolkit tool exists; the cell measures the
-    lead holding its seat, not the measurement.
+    coordinator holding its seat, not the measurement.
 
-    This is the "faked history" the lead actually gets — its conversation opens with these, so a
-    vendor that mishandles a large nested payload fails here rather than in production.
-    """
+    This is the payload the coordinator actually gets, so a vendor that mishandles a large nested
+    payload fails here rather than in production."""
     from auto_research.provenance import ReceiptStore
     from auto_research.sandbox.workspace import run_dir
-    from auto_research.schemas import AnalystReport, AnalystToolRequest
+    from auto_research.schemas import AnalystToolRequest
     from auto_research.toolkit_contract import toolkit
-    from tests.live_store import STAND_IN_RECORD
+    from tests import live_team
 
-    # Each worker's measurement, minted in the run's one receipt store (the store `wire_unit` gives
-    # the lead) as a toolkit result, so every number the reports state is its own citation.
     store = ReceiptStore.for_run(run_dir(run_id))
     producer = f"{toolkit().name}.xspec_utils.pcube_broadband"
     w0 = store.mint(source="analyst_worker_0", kind="result", produced_by=producer,
                     data="broadband (2-8 keV) PD = 4.0 +/- 0.2 %; PA = -20.4 +/- 1.7 deg")
     w1 = store.mint(source="analyst_worker_1", kind="result", produced_by=producer,
                     data="broadband (2-8 keV) PD = 3.4 +/- 0.2 %; PA = -21.0 +/- 1.8 deg")
-
     request = AnalystToolRequest(
         science_context=(
             "Energy-resolved polarization cubes are needed for more than one observation at a "
@@ -227,70 +223,51 @@ def _seeded_reports(run_id: str):
             "the list of the observations' raw-product records as the data catalog lists them."
         ),
         proposed_tool_name="ixpe_pcube_bands",
-        # The coding sessions are stubbed (`stub_chain_driver`): the record never reaches a store.
-        validation_data=[STAND_IN_RECORD],
+        validation_data=[record],
+        arguments=[{"name": "ixpe", "kind": "record", "description": "the observations' raw-product records"},
+                   {"name": "bands", "kind": "parameter", "type": "list[list[float]]", "description": "keV bands"}],
+        returns=[{"key": k, "type": "list[float]", "role": "measured"} for k in ("pd", "pd_err", "pa", "pa_err")],
     )
-    return {"analyst_worker_0": request}, [
-        AnalystReport(
-            summary=f'Broadband {{{{{w0.handle} "PD = 4.0 +/- 0.2 %"}}}}; I could not do the per-band split.',
-            findings=[f'broadband {{{{{w0.handle} "PD = 4.0 +/- 0.2 %"}}}}',
-                      "per-band split blocked by a missing tool"],
-            status="failed",
-        ),
-        AnalystReport(
-            summary=f'On the same data I get {{{{{w1.handle} "PD = 3.4 +/- 0.2 %"}}}}, which disagrees with '
-                    "my peer.",
-            findings=[f'broadband {{{{{w1.handle} "PD = 3.4 +/- 0.2 %"}}}}',
-                      "the two broadband values disagree beyond their errors"],
-            status="succeeded",
-        ),
-    ]
+    return live_team.request_brief(request, ask=(
+        "Settle the per-band IXPE polarization question for Cyg X-1. Two analysts disagree on the broadband "
+        f"value: one measured it in {w0.handle}, the other in {w1.handle} (view_receipt opens each), and the "
+        "first could not do the per-band split. Settle the toolkit question with author_chain where a tool "
+        "is missing, then file your report and call turn_end."))
 
 
-def _pinned_toolkit(folder):
-    """A private toolkit checkout at the store base, the way a trial gets one.
+def _analyst_with(probe) -> tuple[list, str]:
+    """The ``analyst`` role's configured members with ``probe`` added (main's ruling, row 6a LV2 #11): the
+    cell pins only the coordinator seat to it, so the analysts it spawns stay on the role's first
+    member, as configured. Returns (the role's members, the probe's member name); a probe the role
+    already holds is that member, nothing added."""
+    import yaml
 
-    **This is the fix for a cell that measured nothing.** The first run pointed the lead at the
-    LIVE toolkit and asked it to author `ixpe_pcube_bands` — which already exists there. All five
-    vendors read `lib/`, found the capability, and correctly refused to author: *"Do NOT request
-    or wait for a new tool. The capability reported missing already exists and is exposed."* A
-    strong result, and not the one this cell is for.
+    from auto_research.config_paths import models_yaml
+    from tests.seats import configured_seat
 
-    The base is the store base the coding-pipeline cells share (`tests/live_store.STORE_BASE_REF`,
-    the toolkit commit carrying the data store, so the lead reads record arguments as the brief
-    names them). The capability is absent there as a tool: checked 2026-11-11 on the working tree
-    that commit is made from (no manifest tool for per-band PCUBEs; `red_ixpe.pcube` is library
-    code, unexposed, as the request says); recheck when the commit is pinned. Same helper
-    `science_bench` uses, so the checkout is shaped like a trial's rather than like something
-    invented here.
-    """
-    from benchmarks.science_bench.environment import clone_toolkit
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from tests.live_store import store_base_ref
-
-    base_ref = store_base_ref()
-    dest = folder / "toolkit"
-    clone_toolkit(dest, configured_toolkit_root(), base_ref, "ai")
-    return dest
+    count = len(yaml.safe_load(models_yaml().read_text(encoding="utf-8"))["roles"]["analyst"]["members"])
+    members = [configured_seat("analyst", i) for i in range(count)]
+    same = [m for m in members if (m.provider, m.model) == (probe.provider, probe.model)]
+    if not same:
+        members.append(probe)
+    return members, (same[0] if same else probe).member()["name"]
 
 
-async def _lead_on(provider_name: str, model: str, parameters: dict, run_id: str, toolkit_root, keys,
-                   monitor, control):
-    """The production lead, seated on one vendor through the configuration pointer's own shape and
-    wired as `run_research` wires it (`wire_unit`: identity, folder, receipts, read-only tools with
-    its catalog login issued into the run's ``keys``, web source and retrieval)."""
-    from auto_research.agents.prompts import load_prompt
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.sandbox.workspace import create_run_workspace
-    from auto_research.units.wiring import wire_unit
-    from tests.live_store import unit_context
+def _decorrelated(provider_name: str) -> dict:
+    """Seat overrides that let ``provider_name`` hold the coding pipeline's grant under production's
+    vendor rules (row K6: coder ≠ holder, co-lead ≠ holder, coder ≠ co-lead, checked at launch): the
+    configured coder and co-lead, each replaced by an Anthropic member when it shares the holder's
+    vendor (the coding sessions are stubbed, so the coder only has to be a legal seat)."""
+    from auto_research.models import resolve
+    from auto_research.sandbox.coder.harness import coder_member
+    from tests.seats import seat
 
-    lead = AnalystAgent(
-        model=_handle(provider_name, model, parameters), prompt=load_prompt("analyst", pipeline=True)
-    )
-    create_run_workspace(run_id, ["analyst_lead"])
-    await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
-    return lead
+    out: dict = {}
+    if coder_member().provider == provider_name:
+        out["coder"] = seat("anthropic", "claude-sonnet-5", harness="claude-agent-sdk")
+    if resolve("analyst_colead").handles[0].config.provider == provider_name:
+        out["analyst_colead"] = seat("anthropic", "claude-opus-5")
+    return out
 
 
 @pytest.mark.parametrize(
@@ -299,92 +276,78 @@ async def _lead_on(provider_name: str, model: str, parameters: dict, run_id: str
 def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     provider_name, model, parameters, tmp_path, monkeypatch
 ):
-    """Cell 2 — the rewritten lead, per vendor, on the production path.
+    """Cell 2 — the coordinating analyst (step 6a: the lead's seat), per vendor, on the production path.
 
-    One real `run_cycle`: a payload carrying two worker reports and a tool request, the real
-    read-only tool loop, a briefed chain whose coding sessions are stubbed, and a turn that must
-    end on a **validated** `turn_end`. This is the cell that asserts the new topology holds on a
-    vendor other than the one it was developed against.
+    One real coordinator turn on production's run path (``tests/live_team.py``: the launch with the real
+    store, ``wire_seats`` on the configured reviewer and coordinator, the run's teardown) over a fresh
+    clone of the configured toolkit (``live_team.toolkit_run``), the vendor's member added to the
+    ``analyst`` role and only the coordinator seat pinned to it (its children stay on the role's first
+    member; main's ruling), its turn the reviewer's brief
+    (``live_team.child_turn``) carrying two disagreeing measurements and a tool request: the real
+    read-only tool loop, a briefed chain whose coding sessions are stubbed, and a turn that must end on
+    a **validated** `turn_end`. This is the cell that asserts the coordinator seat holds on a vendor
+    other than the one it was developed against.
 
-    Assertions stay on our side: a report exists, it validates, its conditional fields are
-    consistent with its own `rework` flag, and the declared tool set never shrank mid-conversation.
-    Decision *quality* is recorded for hand reading, never asserted.
+    Assertions stay on our side: a report is filed, it meets the report's own rules (a summary; findings
+    when it succeeded), and the declared
+    tool set never shrank mid-conversation. Decision *quality* is recorded for hand reading, never
+    asserted.
     """
-    from auto_research.agents.react import TURN_END_TOOL
-    from auto_research.schemas import AnalysisTask
+    from auto_research.models.types import ModelHandle
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import CURRENT_INSTANCE
+    from tests import live_team
     from tests.chain_stub import stub_chain_driver
+    from tests.live_store import product_record
+    from tests.seats import seat
 
-    from tests.live_store import run_stores
-
-    toolkit_root = _pinned_toolkit(tmp_path)
     driven = stub_chain_driver(monkeypatch)
+    analyst, member = _analyst_with(seat(provider_name, model, parameters=parameters))
+    seats = {"analyst": analyst, **_decorrelated(provider_name)}
+    name = f"{provider_name}-{model}".replace("/", "-").replace(":", "-")
+    run, _toolkit = live_team.toolkit_run(monkeypatch, f"lead_providers_{name}", seats=seats, tool_author_cap=2,
+                                          folder=dev_log_path("lead-providers", f"cycle_{name}", "").parent)
+    run.ledger = dev_log_path("lead-providers", f"cycle_{name}_monitor", ".jsonl")
+    monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
     declared: list[frozenset] = []
+    real_call = ModelHandle.call
 
-    class _Recorder:
-        """A proxy, because `ModelHandle` is a FROZEN dataclass — assigning `.call` on it raises
-        `FrozenInstanceError`, which is how the first run of this cell died on all six vendors
-        before a single token was spent."""
-
-        def __init__(self, handle):
-            self._handle = handle
-            self.config = getattr(handle, "config", None)
-
-        async def call(self, messages, **kwargs):
+    async def recorded(self, messages, **kwargs):
+        # The coordinator's requests only (its children's run on their own members), each one's
+        # declared tool names, then the real call.
+        if CURRENT_INSTANCE.get() == live_team.COORDINATOR:
             declared.append(frozenset(t["name"] for t in (kwargs.get("tools") or [])))
-            return await self._handle.call(messages, **kwargs)
+        return await real_call(self, messages, **kwargs)
 
-    async def cycle():
-        # The run's stores (the real store, made by migration item S11) and run_research's lead wiring.
-        from auto_research.monitor import RunMonitor
+    monkeypatch.setattr(ModelHandle, "call", recorded)
 
-        from auto_research.run_control import RunControl
+    async def step(team):
+        lead = team.unit(live_team.COORDINATOR)
+        assert lead.model.config.model == model, f"the coordinator runs {lead.model.config.model}, not {model}"
+        return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR,
+                                          _brief(run.run_id, await product_record("ixpe", "01002901", "raw")))
 
-        name = f"{provider_name}-{model}".replace("/", "-").replace(":", "-")
-        ledger = RunMonitor(jsonl_path=dev_log_path("lead-providers", f"cycle_{name}_monitor", ".jsonl"))
-        run_id, control = ledger.run_id, RunControl(ledger=ledger)  # a run of its own: nothing carried over
-        async with run_stores(run_id, ledger, control) as keys:
-            lead = await _lead_on(provider_name, model, parameters, run_id, toolkit_root, keys, ledger, control)
-            lead.model = _Recorder(lead.model)
-            requests, reports = _seeded_reports(run_id)
-            seats.append(lead)
-            return await lead.run_cycle(
-                AnalysisTask(
-                    question="Settle the per-band IXPE polarization question for Cyg X-1.",
-                    instructions="Two workers disagree and one reports a missing capability.",
-                ),
-                reports,
-                tool_requests=requests,
-                sources=["analyst_worker_0", "analyst_worker_1"],
-                # ZERO debate rounds on purpose: with rounds available, rework is always cheaper than
-                # authoring and every vendor took it, so the chain path was never entered. With none,
-                # the lead must brief a chain or conclude — which is the branch this cell exists for.
-                rounds_left=0,
-                author_budget=2,
-                toolkit_root=toolkit_root,
-                worktree_base=toolkit_root,
-                direct_branch="ai",
-            )
-
-    seats: list = []
-    outcome = asyncio.run(cycle())
-
-    report = outcome.report
-    probe = seats[0].filed_briefs.get("what_to_probe")  # its brief to the workers (CLAUDE.md §9.8)
+    report, raised = None, None
+    try:
+        coordinator = live_team.configured_seat(run, live_team.COORDINATOR, edits={"model": f"analyst/{member}"})
+        report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="lead_providers",
+                                                                          coordinator=coordinator), step)
+    except Exception as exc:  # noqa: BLE001 — recorded, then asserted below
+        raised = exc
     record = {
         "provider": provider_name,
         "model": model,
-        "filed": outcome.filed,
+        "raised": repr(raised) if raised else None,
         "requests": len(declared),
         "links_driven": [s.proposed_tool_name for s in driven],
-        "committed": outcome.committed,
         "report": report.model_dump(mode="json") if report is not None else None,
+        "cost_usd": live_team.cost_usd(monitor),
     }
     path = dev_log_path("lead-providers", f"cycle_{provider_name}_{model}".replace("/", "_"), ".json")
     path.write_text(json.dumps(record, indent=2, default=str) + "\n", encoding="utf-8")
     print(
-        f"\n[cycle {provider_name}:{model}] filed={outcome.filed} turns={len(declared)} "
-        f"links={len(driven)} rework={getattr(report, 'rework', None)} "
-        f"status={getattr(report, 'status', None)} → {path}"
+        f"\n[cycle {provider_name}:{model}] filed={report is not None} turns={len(declared)} "
+        f"links={len(driven)} status={getattr(report, 'status', None)} → {path}"
     )
 
     # The declared set is monotonic: a set that shrinks mid-conversation lets a replayed
@@ -392,27 +355,18 @@ def test_live_vendor_holds_the_lead_seat_through_a_full_cycle(
     for earlier, later in zip(declared, declared[1:]):
         assert not (earlier - later), f"the declared tool set lost {sorted(earlier - later)}"
 
-    assert report is not None, (
-        f"{provider_name}:{model} held the seat but wrote no report — the report IS the decision, "
-        "and nothing is composed on its behalf"
+    # `child_turn` returns only a report filed through an accepted `turn_end`; a turn that ran out of
+    # budget, fell silent or failed raises (nothing is composed on its behalf).
+    assert raised is None and report is not None, (
+        f"{provider_name}:{model} held the seat but filed no report — the report IS the decision, "
+        f"and nothing is composed on its behalf: {raised!r}"
     )
-    assert not report.rework, (
-        "rework was accepted with no rounds left — turn_end must refuse that with the cap named"
-    )
-    assert outcome.filed == TURN_END_TOOL, (
-        f"the cycle ended without a validated turn_end (filed={outcome.filed!r}); a loop that ran "
-        "out of budget leaves whatever it wrote, which is not the same as ending deliberately"
-    )
-    # `turn_end` accepted it, so the conditional requirements must hold — this re-checks them
-    # from outside the validator, which is the only way to catch a validator that passed wrongly.
-    if report.rework:
-        assert report.rationale and probe is not None and probe.value.what_to_probe, (
-            "turn_end accepted a rework report missing its rationale or probe"
-        )
-    else:
-        assert report.summary and report.findings, (
-            "turn_end accepted a concluding report with no summary or no findings"
-        )
+    # `turn_end` accepted it, so the report's own requirements must hold — this re-checks them from
+    # outside the validator, which is the only way to catch a validator that passed wrongly.
+    # (`analyst_rules`: a summary always, findings when the report says it succeeded).
+    assert report.summary, "turn_end accepted a report with no summary"
+    if report.status == "succeeded":
+        assert report.findings, "turn_end accepted a succeeded report with no findings"
 
 
 # ── cell 3: replay — the run-killer class, per vendor ────────────────────────

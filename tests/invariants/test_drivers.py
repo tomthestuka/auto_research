@@ -212,6 +212,27 @@ def test_a_childs_brief_is_its_task(tmp_path):
     assert COORDINATOR_BRIEF in lead.sent[0].user_text() and QUESTION in lead.sent[0].user_text()
 
 
+def test_a_childs_turn_holds_its_parent_in_its_turn(tmp_path):
+    """The driver stands in for the parent's model while its child works, so the parent is held in its
+    turn as a run holds it (its turn lock): a job the child asks of it closes a cycle and is refused,
+    and the parent's model is never called (row 6a LV2)."""
+    job = "# question\nWhat band ratio does the product give?\n# wanted\nThe ratio, a number with its receipt.\n"
+
+    async def go():
+        async with open_run(tmp_path) as run:
+            lead = run.unit("lead")
+            script = [("ask", {"to": lead, "brief": job}), *run.file_script("worker")]
+            return await run.turn("worker", script), lead
+
+    worker, lead = asyncio.run(go())
+
+    asks = [r for r in worker.tool_results if r.name == "ask"]
+    assert worker.filed and len(asks) == 1
+    assert asks[0].is_error and "waits on your work" in asks[0].text, asks[0].text
+    assert not [e for e in worker.events if e.get("actor") == lead and e["event"].endswith(".tool_call")]
+    assert any(e["event"] == "job.refused" for e in worker.events)
+
+
 @pytest.mark.parametrize("script", [
     pytest.param(["one prose turn, then nothing scripted"], id="past-the-end"),
     pytest.param([STOP, ("turn_end", {"summary": "never asked for"})], id="left-unused"),

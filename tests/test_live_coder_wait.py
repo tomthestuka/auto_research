@@ -4,7 +4,7 @@
     pytest tests/test_live_coder_wait.py --live -s -k mechanism   # cheap
     # the lead cells, once per seat (one draw each):
     pytest tests/test_live_coder_wait.py --live -s -k lead
-    AUTO_RESEARCH_SEATS='analyst_lead=openai:gpt-5.6-terra' \\
+    AUTO_RESEARCH_SEATS='analyst=anthropic:claude-sonnet-5' \\
         pytest tests/test_live_coder_wait.py --live -s -k lead
 
 **Why.** Slot 6 (2026-09-15, `gpt-5.6-terra` lead, $20.43 — the run's most expensive role) made
@@ -17,21 +17,25 @@ arrive on their own clock, and a real lead choosing what to do with the time.
 
 **Cells.** Every behaviour in the design, each asserted on our side of the boundary:
 
-* mechanism cells — a REAL `AuthoringSession` (configured coder member, real harness process,
-  throwaway toolkit clone at `live_store.STORE_BASE_REF`, the `DU_COUNTS` brief) driven through the PRODUCTION executors (`execute_drive_coder`,
+* mechanism cells — a REAL `AuthoringSession` (configured coder member, real harness process, a
+  fresh clone of the configured toolkit's authoring branch, `live_team.toolkit_run`, the
+  `DU_COUNTS` brief) driven through the PRODUCTION executors (`execute_drive_coder`,
   `execute_wait_coder`, `execute_submit`) with the test standing in for the lead:
   turn end wakes the wait · a coder question wakes it and the answer goes mid-turn · a short
   timeout is raised to the floor and times out while the coder works · a plain message is queued
   and becomes the next turn while `mid_turn` steers the running one · a submit waits for the coder
   to stop before the gate runs;
-* lead cells — a REAL analyst lead (`wire_unit` + `run_cycle`, model from the config
-  pointer) authoring a real link: it waits instead of polling, and a human `/steer` wakes its wait;
-  and a `/stop` landing while the lead is parked in the wait cancels it and leaves a clean tree.
+* coordinator cells — the configured team's REAL coordinating analyst (step 6a: the lead's seat),
+  on production's run path (`tests/live_team.py`: the launch, `wire_seats`, the run's teardown or
+  the stop's cleanup), briefed by its parent with a working analyst's tool request
+  (`live_team.watched_child_turn`), authoring a real link: it waits instead of polling, and a human
+  `/steer` wakes its wait; and a `/stop` landing while it is parked in the wait cancels it and leaves
+  a clean tree.
 
-**The store** (step 0b): every cell takes the run's store launch step (`tests/live_store.run_stores`,
-as `run_research` takes it) and names a real validation record, the raw product of IXPE 01002901 read
+**The store** (step 0b): every cell takes the run's store launch step (`RunLaunch`, as
+`run_research` takes it) and names a real validation record, the raw product of IXPE 01002901 read
 from the real store (migration item S11), which the gate's CI pipeline copies into its throwaway
-store; the lead holds its own catalog login, as production gives it.
+store; the coordinator holds its own catalog login, as production gives it.
 
 **Discipline** (the live-test rules): production seams only, models from config (`--seats` /
 `AUTO_RESEARCH_SEATS`), the cost meter installed inside the task, a ledger and a git bundle of the
@@ -46,7 +50,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -63,13 +66,13 @@ LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "coder-wait" / 
 CYCLE_TIMEOUT_S = float(os.getenv("AUTO_RESEARCH_CYCLE_TIMEOUT_S", "5400"))
 # A wake is "prompt" when the wait returns within this many seconds of the event that caused it.
 WAKE_SLACK_S = float(os.getenv("AUTO_RESEARCH_WAKE_SLACK_S", "5"))
-#: The toolkit base is the one the coding-pipeline cells share (`tests/live_store.STORE_BASE_REF`,
-#: the commit carrying the data store): the cells build an authoring session (the coder's structure
-#: context reads the toolkit), run the real gate on a submit, and run a real lead over the toolkit,
-#: so the base must carry today's manifests. At f409d09 (checked 2026-11-09 with `git grep`) no
-#: per-DU event-count or live-time tool existed; recheck at the store commit when it is pinned. The
-#: brief names the raw product's `event_l2/ixpe<obs>_det<n>_evt2_v<NN>[_rej].fits` layout (01002901
-#: holds the plain v01 files, each EVENTS header carrying LIVETIME).
+#: The toolkit is a fresh clone of the configured one's authoring branch (`live_team.toolkit_run`,
+#: shared by the coding cells): the cells build an authoring session (the coder's structure context
+#: reads the toolkit), run the real gate on a submit, and run a real coordinator over the toolkit, so
+#: the clone carries today's manifests. No per-DU event-count or live-time tool exists on it (checked
+#: 2026-12-01 on `ai-xspec`); recheck when the branch moves. The brief names the raw product's
+#: `event_l2/ixpe<obs>_det<n>_evt2_v<NN>[_rej].fits` layout (01002901 holds the plain v01 files, each
+#: EVENTS header carrying LIVETIME).
 
 #: The one capability both kinds of cell brief: absent at the base, built only on what exists there.
 DU_COUNTS = {
@@ -85,7 +88,20 @@ DU_COUNTS = {
         "its LIVETIME header keyword."
     ),
     "proposed_tool_name": "ixpe_du_event_counts",
+    "arguments": [{"name": "ixpe", "kind": "record",
+                   "description": "the observation's raw product, as the data catalog lists it"}],
+    "returns": [*({"key": f"du{n}", "type": "int", "description": f"DU{n}'s event count", "role": "measured"}
+                  for n in (1, 2, 3)),
+                {"key": "livetime", "type": "dict[str, float]", "description": "each DU's LIVETIME, s",
+                 "role": "measured"}],
 }
+
+
+def du_counts_request(record: dict):
+    """A working analyst's tool request for :data:`DU_COUNTS`, validated on ``record``."""
+    from auto_research.schemas import AnalystToolRequest
+
+    return AnalystToolRequest(**DU_COUNTS, validation_data=[record])
 # How long the lead must have been parked in wait_coder before the steer / stop is sent.
 PARKED_FOR_S = float(os.getenv("AUTO_RESEARCH_PARKED_FOR_S", "10"))
 
@@ -99,20 +115,14 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def _clone() -> tuple[Path, str]:
-    """A throwaway clone at the store base (``live_store.store_base_ref``), outside pytest's rotating basetemp.
+def _clone(monkeypatch, cell: str):
+    """A coding cell's run configuration and toolkit (``live_team.toolkit_run``: a fresh clone of the
+    configured toolkit's authoring branch, outside pytest's rotating basetemp, the configuration
+    pointing at it). Its base lacks the capability the brief asks for, so a coordinator briefed with
+    it genuinely has something to author (the stop drill's measured lesson)."""
+    from tests import live_team
 
-    The base lacks the capability the lead cells' request asks for, so a lead briefed with it
-    genuinely has something to author (the stop drill's measured lesson).
-    """
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from benchmarks.science_bench.environment import clone_toolkit
-    from tests.live_store import store_base_ref
-
-    base_ref = store_base_ref()
-    clone = Path(tempfile.mkdtemp(prefix="ar_livewait_")) / "toolkit"
-    base = clone_toolkit(clone, configured_toolkit_root(), base_ref, "ai")
-    return clone, base
+    return live_team.toolkit_run(monkeypatch, f"coder_wait_{cell}", folder=LOG_DIR)
 
 
 def _monitor(cell: str):
@@ -135,13 +145,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-_CODER_MARKERS = ("codex", "claude-code", "claude_sdk", "bwrap")
+_CODER_MARKERS = ("codex", "claude-code", "claude_sdk")  # the author binaries (a jailed opener is no coder)
 
 
 def _own_coder_pids() -> set[int]:
     """Author-harness processes descended from THIS test process — never a peer session's.
 
-    Matching by name alone (the stop drill's `_coder_pids`) sees every Claude Code or Codex
+    Matching by name alone (the stop drill's former `_coder_pids`) sees every Claude Code or Codex
     process on the host, including other sessions' coders, which a kill must never touch.
     """
     found: set[int] = set()
@@ -214,9 +224,9 @@ async def execute_drive_coder(session, arguments):
 VALIDATION = ("ixpe", "01002901", "raw")
 
 
-def _build_session(clone: Path, monitor, record: dict):
+def _build_session(toolkit, monitor, record: dict):
     """The production session builder, configured coder member, the `DU_COUNTS` brief validated on
-    ``record``."""
+    ``record``, on ``toolkit`` (a ``live_team.ToolkitClone``) through its authoring branch."""
     from auto_research.sandbox.merge_flow import build_authoring_session
     from auto_research.schemas import ToolSpec
     from auto_research.schemas.toolspec import ValidationDataset
@@ -227,9 +237,9 @@ def _build_session(clone: Path, monitor, record: dict):
                  disposition="extend_existing",
                  validation_data=[ValidationDataset(**record)], **DU_COUNTS),
         lead=lead,
-        toolkit_root=clone,
-        worktree_base=clone.parent / "authoring",
-        direct_branch="ai",
+        toolkit_root=toolkit.root,
+        worktree_base=toolkit.root.parent / "authoring",
+        direct_branch=toolkit.branch,
         monitor=monitor,
     )
     session.watch_steers(lead.control.steer_event(lead.agent_key))
@@ -237,21 +247,23 @@ def _build_session(clone: Path, monitor, record: dict):
     return session
 
 
-def _mechanism(cell: str, scenario) -> dict:
+def _mechanism(cell: str, scenario, monkeypatch) -> dict:
     """Run one mechanism cell: real session, cost meter inside the task, record then return."""
     from auto_research.observability.costs import install_cost_meter
     from tests.live_store import product_record, run_stores
 
-    clone, base = _clone()
+    _, toolkit = _clone(monkeypatch, cell)
+    clone = toolkit.root
     monitor = _monitor(cell)
-    observed: dict = {"cell": cell, "base_ref": base}
+    observed: dict = {"cell": cell, "base_ref": toolkit.base}
 
     async def run() -> None:
         # Attached to the monitor as `run_research` does (runtime.py), so every ledger line
         # carries the accumulated spend.
         monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
         async with run_stores(monitor.run_id, monitor):
-            session = _build_session(clone, monitor, await product_record(*VALIDATION))
+            session = _build_session(toolkit, monitor, await product_record(*VALIDATION))
+            observed["worktree"] = str(session.worktree)  # the coder's own tree (row K2)
             await session.connect()
             try:
                 await scenario(session, monitor, observed)
@@ -267,6 +279,7 @@ def _mechanism(cell: str, scenario) -> dict:
         asyncio.run(run())
     finally:
         observed["status_after"] = _git(clone, "status", "--porcelain")
+        observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
         observed["cost_usd_total"] = next(
             (e.cost_usd_total for e in reversed(monitor.events) if e.cost_usd_total is not None),
@@ -284,7 +297,7 @@ def _seconds_after(later: datetime, earlier: datetime) -> float:
 # ─────────────────────────────────────────────────────────────── mechanism cells
 
 
-def test_mechanism_turn_end_wakes_the_wait():
+def test_mechanism_turn_end_wakes_the_wait(monkeypatch):
     """The coder's turn ends → the wait returns at once with that turn's narration."""
     from auto_research.agents.react import execute_wait_coder
 
@@ -297,7 +310,7 @@ def test_mechanism_turn_end_wakes_the_wait():
         observed["wait_returned_at"] = _now()
         observed["wait_text"] = out.text
 
-    obs = _mechanism("turn_end", scenario)
+    obs = _mechanism("turn_end", scenario, monkeypatch)
     ends = [e for e in _read_ledger("turn_end") if e["event"] == "coder.turn_end"]
     assert ends, "the coder never finished a turn, so the wake was not exercised"
     latency = _seconds_after(_parse(obs["wait_returned_at"]), _parse(ends[0]["created_at"]))
@@ -305,7 +318,7 @@ def test_mechanism_turn_end_wakes_the_wait():
     assert latency < WAKE_SLACK_S, f"the wait returned {latency:.1f}s after the turn ended"
 
 
-def test_mechanism_question_wakes_the_wait_and_the_answer_goes_mid_turn():
+def test_mechanism_question_wakes_the_wait_and_the_answer_goes_mid_turn(monkeypatch):
     """`message(to="lead")` → the wait returns on the question; a plain reply is delivered mid-turn."""
     from auto_research.agents.react import execute_wait_coder
 
@@ -324,7 +337,7 @@ def test_mechanism_question_wakes_the_wait_and_the_answer_goes_mid_turn():
         final = await execute_wait_coder(session, {"timeout_s": 600})
         observed["final_wait_text"] = final.text
 
-    obs = _mechanism("question", scenario)
+    obs = _mechanism("question", scenario, monkeypatch)
     ledger = _read_ledger("question")
     asks = [e for e in ledger if e["event"] == "coder.ask_lead"]
     assert asks, "the coder never messaged the lead, so the question wake was not exercised"
@@ -338,7 +351,7 @@ def test_mechanism_question_wakes_the_wait_and_the_answer_goes_mid_turn():
     assert "ANSWER=PI" in obs["final_wait_text"].replace("*", "").replace(" ", ""), obs["final_wait_text"]
 
 
-def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out():
+def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out(monkeypatch):
     """`wait_coder(5)` on a busy coder holds for the floor and returns 'still working'."""
     from auto_research.agents.react import execute_wait_coder
     from auto_research.env import coder_wait_limits_s
@@ -355,7 +368,7 @@ def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out():
         observed["wait_text"] = out.text
         observed["status_after"] = session.drive_status
 
-    obs = _mechanism("floor", scenario)
+    obs = _mechanism("floor", scenario, monkeypatch)
     if "The coder's turn ended" in obs["wait_text"]:
         pytest.skip(f"the coder finished before the {floor}s floor, so no timeout could occur")
     assert f"raised to the {floor}s minimum" in obs["wait_text"], obs["wait_text"]
@@ -363,7 +376,7 @@ def test_mechanism_short_timeout_is_raised_to_the_floor_and_times_out():
     assert "still working" in obs["wait_text"] and obs["status_after"] == "working"
 
 
-def test_mechanism_plain_message_is_queued_and_mid_turn_steers():
+def test_mechanism_plain_message_is_queued_and_mid_turn_steers(monkeypatch):
     """A plain `drive_coder` becomes the next turn; `mid_turn=true` reaches the running one."""
     from auto_research.agents.react import execute_wait_coder
 
@@ -390,7 +403,7 @@ def test_mechanism_plain_message_is_queued_and_mid_turn_steers():
                 break
         observed["wait_texts"] = waits
 
-    obs = _mechanism("queue", scenario)
+    obs = _mechanism("queue", scenario, monkeypatch)
     ledger = _read_ledger("queue")
     assert obs["queued_reply"].startswith("Queued"), obs["queued_reply"]
     assert obs["steers_after_queue"] == 0, "a plain drive_coder steered the running turn"
@@ -402,7 +415,7 @@ def test_mechanism_plain_message_is_queued_and_mid_turn_steers():
     assert sum(e["event"] == "coder.turn_end" for e in ledger) >= 2
 
 
-def test_mechanism_submit_waits_for_the_coder_before_the_gate():
+def test_mechanism_submit_waits_for_the_coder_before_the_gate(monkeypatch):
     """`submit_for_review` on a working coder: the gate starts only after the turn ends."""
     from auto_research.agents.react import execute_submit
 
@@ -416,7 +429,7 @@ def test_mechanism_submit_waits_for_the_coder_before_the_gate():
         out = await execute_submit(session, None)
         observed["submit_text"] = out.text
 
-    obs = _mechanism("submit", scenario)
+    obs = _mechanism("submit", scenario, monkeypatch)
     ledger = _read_ledger("submit")
     if obs["status_at_submit"] != "working":
         pytest.skip("the coder had already stopped when the submit was sent")
@@ -443,13 +456,20 @@ def _kill_new_coder_processes(observed: dict) -> list[int]:
     return victims
 
 
+def _tree_status(tree: str | None) -> str:
+    """``git status --porcelain`` of a session's worktree, or ``""`` when there is none (removed)."""
+    return _git(Path(tree), "status", "--porcelain") if tree and Path(tree).is_dir() else ""
+
+
 def _assert_cell_left_nothing_behind(obs: dict) -> None:
     assert not obs.get("aclose_timed_out"), "closing the session hung"
-    assert obs["status_after"] == "", f"the worktree is dirty afterwards:\n{obs['status_after']}"
+    assert obs["status_after"] == "", f"the toolkit's checkout is dirty afterwards:\n{obs['status_after']}"
+    assert obs["worktree_status_after"] == "", (
+        f"the session's worktree is dirty afterwards:\n{obs['worktree_status_after']}")
     assert not obs["leaked_coder_pids"], f"coder process(es) survived: {obs['leaked_coder_pids']}"
 
 
-def test_mechanism_waiting_on_an_idle_coder_returns_at_once():
+def test_mechanism_waiting_on_an_idle_coder_returns_at_once(monkeypatch):
     """Nothing was sent, so there is nothing to wait for — the answer is immediate, not a hold."""
     from auto_research.agents.react import execute_wait_coder
 
@@ -459,13 +479,13 @@ def test_mechanism_waiting_on_an_idle_coder_returns_at_once():
         observed["waited_s"] = time.monotonic() - started
         observed["wait_text"] = out.text
 
-    obs = _mechanism("idle", scenario)
+    obs = _mechanism("idle", scenario, monkeypatch)
     assert "nothing to wait for" in obs["wait_text"], obs["wait_text"]
     assert obs["waited_s"] < 2, f"an idle wait held for {obs['waited_s']:.1f}s"
     _assert_cell_left_nothing_behind(obs)
 
 
-def test_mechanism_a_dead_coder_wakes_the_wait_as_a_failure():
+def test_mechanism_a_dead_coder_wakes_the_wait_as_a_failure(monkeypatch):
     """The author process is SIGKILLed mid-turn: the wait must return FAILED, not hang or read
     as narration (the 2026-09-09 corpse-steering defect, now on the waiting path)."""
     from auto_research.agents.react import execute_wait_coder
@@ -482,14 +502,14 @@ def test_mechanism_a_dead_coder_wakes_the_wait_as_a_failure():
         observed["wait_text"] = out.text
         observed["wait_is_error"] = out.is_error
 
-    obs = _mechanism("dead_coder", scenario)
+    obs = _mechanism("dead_coder", scenario, monkeypatch)
     assert obs["killed_pids"], "no coder process was found to kill; the cell measured nothing"
     assert obs["wait_is_error"] and "FAILED" in obs["wait_text"], obs["wait_text"][:400]
     assert obs["waited_s"] < 60, f"the wait took {obs['waited_s']:.1f}s to notice a dead coder"
     _assert_cell_left_nothing_behind(obs)
 
 
-def test_mechanism_submit_hands_back_a_question_instead_of_gating():
+def test_mechanism_submit_hands_back_a_question_instead_of_gating(monkeypatch):
     """A coder that asks while a submit waits would never stop; the submit returns the question
     and the gate never runs."""
     from auto_research.agents.react import execute_submit
@@ -504,7 +524,7 @@ def test_mechanism_submit_hands_back_a_question_instead_of_gating():
         observed["inbox_questions"] = session.test_lead.questions()
         observed["submits_used"] = session.submits_used
 
-    obs = _mechanism("submit_question", scenario)
+    obs = _mechanism("submit_question", scenario, monkeypatch)
     ledger = _read_ledger("submit_question")
     if not any(e["event"] == "coder.ask_lead" for e in ledger):
         pytest.skip("the coder never messaged the lead (it reported the tool missing — see the "
@@ -516,7 +536,7 @@ def test_mechanism_submit_hands_back_a_question_instead_of_gating():
     _assert_cell_left_nothing_behind(obs)
 
 
-def test_mechanism_submit_with_a_coder_that_dies_while_it_waits():
+def test_mechanism_submit_with_a_coder_that_dies_while_it_waits(monkeypatch):
     """The coder is killed while a submit is waiting on it: the submit reports the failure and
     never gates a tree nobody finished."""
     from auto_research.agents.react import execute_submit
@@ -535,7 +555,7 @@ def test_mechanism_submit_with_a_coder_that_dies_while_it_waits():
         observed["submit_text"] = out.text
         observed["submit_is_error"] = out.is_error
 
-    obs = _mechanism("submit_dead_coder", scenario)
+    obs = _mechanism("submit_dead_coder", scenario, monkeypatch)
     ledger = _read_ledger("submit_dead_coder")
     assert obs["killed_pids"], "no coder process was found to kill; the cell measured nothing"
     assert obs["submit_is_error"] and "FAILED" in obs["submit_text"], obs["submit_text"][:400]
@@ -544,7 +564,7 @@ def test_mechanism_submit_with_a_coder_that_dies_while_it_waits():
     _assert_cell_left_nothing_behind(obs)
 
 
-def test_mechanism_a_stop_during_a_submit_wait_cancels_it():
+def test_mechanism_a_stop_during_a_submit_wait_cancels_it(monkeypatch):
     """`/stop` (RunControl.interrupt on the run task) while a submit is waiting on the coder:
     the task cancels promptly, the gate never runs, and closing leaves a clean tree."""
     from auto_research.agents.react import execute_submit
@@ -569,7 +589,7 @@ def test_mechanism_a_stop_during_a_submit_wait_cancels_it():
             observed["outcome"] = "cancelled"
         observed["cancel_latency_s"] = time.monotonic() - started
 
-    obs = _mechanism("stop_submit", scenario)
+    obs = _mechanism("stop_submit", scenario, monkeypatch)
     ledger = _read_ledger("stop_submit")
     if obs["status_at_submit"] != "working":
         pytest.skip("the coder had already stopped, so the submit had nothing to wait on")
@@ -582,35 +602,26 @@ def test_mechanism_a_stop_during_a_submit_wait_cancels_it():
 # ─────────────────────────────────────────────────────────────── lead cells
 
 
-def _lead_request_reports(record: dict):
-    """Two worker reports and the first one's real `tool_request` brief, by worker key (as the debate
-    hands it, CLAUDE.md §9.8) — what opens the authoring branch."""
-    from auto_research.schemas import AnalystReport, AnalystToolRequest
+def _lead_brief(record: dict) -> str:
+    """The reviewer's brief to its coordinator: a working analyst's real `tool_request` (CLAUDE.md §9.8,
+    filed to its parent with its report) and what the coordinator is asked, which opens authoring."""
+    from tests import live_team
 
-    request = AnalystToolRequest(**DU_COUNTS, validation_data=[record])
-    return {"analyst_worker_0": request}, [
-        AnalystReport(
-            summary=(
-                "I could not verify per-DU exposure: there is no toolkit call that returns event "
-                "counts per detector unit, so the cross-check is missing."
-            ),
-            findings=["exposure cross-check unavailable"],
-            status="failed",
-        ),
-        AnalystReport(
-            summary="Same gap here — I worked around it by hand, which is not reproducible.",
-            findings=["hand-computed counts, not reproducible"],
-            status="failed",
-        ),
-    ]
+    return live_team.request_brief(du_counts_request(record), ask=(
+        "Two analysts checking the per-DU exposure of the IXPE observation of Cyg X-1 hit this gap; one "
+        "worked around it by hand, which is not reproducible. Settle it: brief the coding pipeline with "
+        "author_chain, steer the coder with message, finish with submit_for_review, then file your report "
+        "and call turn_end."))
 
 
 def _pending_wait(monitor) -> tuple[str, datetime] | None:
-    """The lead's `wait_coder` call that has no result yet, and when it was made."""
+    """The coordinator's `wait_for_reply` call that has no result yet, and when it was made."""
+    from tests.live_team import COORDINATOR
+
     calls = {}
     for event in _events(monitor, prefix="analyst.brief.tool_"):
         data = getattr(event, "data", {}) or {}
-        if data.get("tool") != "wait_for_reply":
+        if getattr(event, "actor", None) != COORDINATOR or data.get("tool") != "wait_for_reply":
             continue
         if event.event.endswith("tool_call"):
             calls[data.get("tool_call_id")] = event.created_at
@@ -622,97 +633,75 @@ def _pending_wait(monitor) -> tuple[str, datetime] | None:
     return call_id, at
 
 
-def _lead_run(cell: str, on_parked):
-    """A real lead cycle; ``on_parked(control, lead, observed)`` fires once the lead has been
-    parked in wait_coder for PARKED_FOR_S with its coder working. Returns (observed, clone, base)."""
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.graph.runtime import _interrupt_cleanup
-    from auto_research.units.wiring import wire_unit
-    from auto_research.observability.costs import install_cost_meter
-    from auto_research.run_control import RunControl
-    from auto_research.schemas import AnalysisTask
-    from tests.live_store import product_record, run_stores, unit_context
+def _lead_run(cell: str, on_parked, monkeypatch):
+    """The coordinator's turn on production's run path; ``on_parked(team, observed)`` fires once the
+    coordinator has been parked in wait_for_reply for PARKED_FOR_S with its coder working (it acts
+    through the production command, ``live_team.Team.command``). Returns (observed, clone, base)."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.run_control import UserInterruptionError
+    from tests import live_team
+    from tests.live_store import product_record
 
-    clone, base = _clone()
-    monitor = _monitor(cell)
-    control = RunControl(ledger=monitor)
-    lead = AnalystAgent(monitor=monitor)
-    observed: dict = {"cell": cell, "base_ref": base, "lead_model": getattr(lead, "model", None)}
+    run, toolkit = _clone(monkeypatch, cell)
+    run.ledger = LOG_DIR / f"{cell}_ledger.jsonl"
+    monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
+    observed: dict = {"cell": cell, "base_ref": toolkit.base}
+    state: dict = {"fired": False}
 
-    class _NoMCP:
-        async def shutdown(self):
-            return None
+    async def watch(team) -> None:
+        if state["fired"]:
+            return
+        pending = _pending_wait(monitor)
+        sessions = live_team.open_sessions(team)
+        if sessions:
+            state["session"] = sessions[0]
+            observed["worktree"] = str(sessions[0].worktree)
+        if pending is None or not sessions or getattr(sessions[0], "drive_status", None) != "working":
+            return
+        if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
+            state["fired"] = True
+            observed["parked_call_id"] = pending[0]
+            tree = observed.get("worktree")
+            # What the coder had written when the action landed (off the event loop, bounded).
+            observed["dirty_at_fire"] = await asyncio.wait_for(asyncio.to_thread(_tree_status, tree), timeout=30)
+            observed["fired_at"] = _now()
+            await on_parked(team, observed)
 
-    async def scenario():
-        # Attached to the monitor as `run_research` does (runtime.py), so every ledger line
-        # carries the accumulated spend.
-        monitor.cost_meter = install_cost_meter(run_id=monitor.run_id, monitor=monitor)
-        async with run_stores(monitor.run_id, monitor, control) as keys:
-            await wire_unit(lead, "analyst_lead", unit_context(monitor.run_id, monitor, control, keys))
-            assert lead.tools is not None, "the seam gave the lead no tools; it would run blind"
-            requests, reports = _lead_request_reports(await product_record(*VALIDATION))
-            await _cycle(reports, requests)
-
-    async def _cycle(reports, requests):
-        task = asyncio.create_task(lead.run_cycle(
-            AnalysisTask(
-                question="Check the per-DU exposure for the IXPE observation of Cyg X-1.",
-                instructions="A worker reports a missing capability. Settle it.",
-            ),
-            reports,
-            sources=["analyst_worker_0", "analyst_worker_1"],
-            rounds_left=1,
-            author_budget=1,
-            toolkit_root=clone,
-            worktree_base=clone.parent / "authoring",
-            direct_branch="ai",
-            tool_requests=requests,
-        ))
-        control.register_run_task(task)
-        fired = False
-        deadline = time.monotonic() + CYCLE_TIMEOUT_S
-        while not task.done() and time.monotonic() < deadline:
-            await asyncio.sleep(1.0)
-            pending = _pending_wait(monitor)
-            session = control.authoring_session
-            if fired or pending is None or getattr(session, "drive_status", None) != "working":
-                continue
-            if _seconds_after(_now(), pending[1]) >= PARKED_FOR_S:
-                fired = True
-                observed["parked_call_id"] = pending[0]
-                observed["fired_at"] = _now()
-                await on_parked(control, lead, observed)
-        observed["fired"] = fired
-        if not task.done():
-            observed["timed_out"] = not observed.get("interrupted")
-            if not observed.get("interrupted"):
-                control.interrupt("live coder-wait cell timed out", by="test")
-        try:
-            await task
-            observed["outcome"] = "cycle_completed"
-        except asyncio.CancelledError:
-            observed["outcome"] = "cancelled"
-            observed["cancelled_at"] = _now()
-        except Exception as exc:  # noqa: BLE001 — recorded; the tree and ledger are asserted
-            observed["outcome"] = f"error: {exc!r}"
-        if observed["outcome"] != "cycle_completed":
-            await _interrupt_cleanup(
-                control, sandboxes=[], mcp_client=_NoMCP(), human_handler=None, monitor=monitor,
-            )
+    async def step(team):
+        lead = team.unit(live_team.COORDINATOR)
+        observed["lead_model"] = getattr(getattr(lead.model, "config", None), "model", None)
+        assert lead.tools is not None, "the seam gave the coordinator no tools; it would run blind"
+        brief = _lead_brief(await product_record(*VALIDATION))
+        return await live_team.watched_child_turn(team, "reviewer", live_team.COORDINATOR, brief, watch=watch,
+                                                  timeout=CYCLE_TIMEOUT_S)
 
     try:
-        asyncio.run(scenario())
+        live_team.drive(run, monitor, live_team.coordinator_team(run, name="coder_wait"), step,
+                        timeout=CYCLE_TIMEOUT_S + 600)
+        observed["outcome"] = "cycle_completed"
+    except UserInterruptionError:
+        observed["outcome"] = "cancelled"
+    except Exception as exc:  # noqa: BLE001 — recorded; the tree and ledger are asserted
+        observed["outcome"] = f"error: {exc!r}"
     finally:
-        observed["cost_usd_total"] = next(
-            (e.cost_usd_total for e in reversed(monitor.events) if e.cost_usd_total is not None),
-            None,
-        )
-        observed["head_after"] = _git(clone, "rev-parse", "HEAD")
-        observed["status_after"] = _git(clone, "status", "--porcelain")
+        observed["fired"] = state["fired"]
+        observed["cost_usd_total"] = live_team.cost_usd(monitor)
+        observed["head_after"] = _git(toolkit.root, "rev-parse", "HEAD")
+        observed["status_after"] = _git(toolkit.root, "status", "--porcelain")
+        observed["worktree_status_after"] = _tree_status(observed.get("worktree"))
+        patch = getattr(state.get("session"), "reset_patch", None)
+        observed["reset_patch"] = str(patch) if patch else None
         observed["leaked_coder_pids"] = sorted(_own_coder_pids())
-        observed["pacing"] = _lead_pacing(_read_ledger(cell))
-        _preserve(cell, clone, observed, monitor)
-    return observed, clone, base
+        ledger = _read_ledger(cell)
+        observed["pacing"] = _lead_pacing(ledger)
+        # When the coordinator's turn ended after the action, as the ledger records it (the cancel's
+        # landing, not the run's whole teardown after it).
+        ends = [_parse(e["created_at"]) for e in ledger if e["event"] == "unit.turn.end"
+                and e.get("actor") == live_team.COORDINATOR and observed.get("fired_at")
+                and _parse(e["created_at"]) >= _parse(observed["fired_at"])]
+        observed["cancelled_at"] = min(ends) if ends else None
+        _preserve(cell, toolkit.root, observed, monitor)
+    return observed, toolkit.root, toolkit.base
 
 
 def _lead_pacing(ledger: list[dict]) -> dict:
@@ -726,9 +715,12 @@ def _lead_pacing(ledger: list[dict]) -> dict:
         return {"authoring_window_s": 0}
     t0, t1 = _parse(starts[0]["created_at"]), _parse(ends[-1]["created_at"])
     in_window = [e for e in ledger if t0 <= _parse(e["created_at"]) <= t1]
-    turns = [e for e in in_window if e["event"] == "analyst.brief.tools"]
-    calls = [e for e in in_window if e["event"] == "analyst.brief.tool_call"]
-    results = [e for e in ledger if e["event"] == "analyst.brief.tool_result"]
+    from tests.live_team import COORDINATOR
+
+    mine = [e for e in in_window if e.get("actor") == COORDINATOR]
+    turns = [e for e in mine if e["event"] == "analyst.brief.tools"]
+    calls = [e for e in mine if e["event"] == "analyst.brief.tool_call"]
+    results = [e for e in ledger if e["event"] == "analyst.brief.tool_result" and e.get("actor") == COORDINATOR]
     waits = [r for r in results if (r.get("data") or {}).get("tool") == "wait_for_reply"]
     session_waits = [e.get("data") or {} for e in ledger if e["event"] == "coder.wait"]
     coder_events = sum(e["event"] in ("coder.turn_end", "coder.ask_lead") for e in in_window)
@@ -780,15 +772,17 @@ def _assert_lead_waited(obs: dict) -> None:
     )
 
 
-def test_lead_waits_instead_of_polling_and_a_steer_wakes_it():
-    """Cells 1 + 4: a real lead authors one link; a human steer lands while it is parked."""
+def test_lead_waits_instead_of_polling_and_a_steer_wakes_it(monkeypatch):
+    """Cells 1 + 4: the real coordinator authors one link; a human steer lands while it is parked."""
     steer_text = "Operator timing probe: no change to your plan. Carry on as you were."
 
-    async def on_parked(control, lead, observed):
-        control.add_steer(lead.agent_key, steer_text)
+    async def on_parked(team, observed):
+        from tests.live_team import COORDINATOR
+
+        observed["steer_reply"] = await team.steer(COORDINATOR, steer_text)
         observed["steer_sent_at"] = _now()
 
-    obs, clone, _ = _lead_run("lead_cycle", on_parked)
+    obs, clone, _ = _lead_run("lead_cycle", on_parked, monkeypatch)
     ledger = _read_ledger("lead_cycle")
     _assert_lead_waited(obs)
     _assert_lead_messaged_its_coder(ledger)
@@ -804,27 +798,35 @@ def test_lead_waits_instead_of_polling_and_a_steer_wakes_it():
     latency = _seconds_after(_parse(result["created_at"]), _parse(obs["steer_sent_at"]))
     assert latency < WAKE_SLACK_S, f"the parked wait returned {latency:.1f}s after the steer"
     assert "a message for you has arrived" in result["data"]["text"].lower()
-    assert any(e["event"] == "analyst.brief.steer" for e in ledger), (
+    assert any(e["event"] == "analyst.brief.steer" and e.get("actor") == "analyst_lead" for e in ledger), (
         "the wait woke but the steer never reached the lead's conversation"
     )
     shutil.rmtree(clone.parent, ignore_errors=True)
 
 
-def test_lead_stop_while_parked_in_the_wait_cancels_cleanly():
-    """Cell 5: `/stop` lands while the lead is parked in wait_coder with its coder working."""
+def test_lead_stop_while_parked_in_the_wait_cancels_cleanly(monkeypatch):
+    """Cell 5: `/stop` lands while the coordinator is parked in wait_for_reply with its coder working."""
 
-    async def on_parked(control, lead, observed):
-        observed["interrupted"] = control.interrupt("live coder-wait stop cell", by="test")
+    async def on_parked(team, observed):
+        observed["interrupted"] = True  # set first: the stop cancels this task inside the command
+        await team.command("/stop")
 
-    obs, clone, base = _lead_run("lead_stop", on_parked)
+    obs, clone, base = _lead_run("lead_stop", on_parked, monkeypatch)
     if not obs.get("fired"):
         pytest.skip("the lead was never parked in wait_for_reply while its coder worked")
     assert obs.get("interrupted"), "the stop landed but cancelled nothing"
     assert obs["outcome"] == "cancelled", obs["outcome"]
+    assert obs["cancelled_at"] is not None, "the ledger records no end of the coordinator's turn after the stop"
     latency = _seconds_after(_parse(obs["cancelled_at"]), _parse(obs["fired_at"]))
-    assert latency < 30, f"the run took {latency:.1f}s to cancel from inside wait_coder"
+    assert latency < 30, f"the coordinator's turn took {latency:.1f}s to end from inside wait_for_reply"
     assert obs["head_after"] == base, "a non-committed attempt left HEAD off its base ref"
-    assert obs["status_after"] == "", f"the worktree is dirty after the stop:\n{obs['status_after']}"
+    assert obs["status_after"] == "", f"the toolkit's checkout is dirty after the stop:\n{obs['status_after']}"
+    assert obs["worktree_status_after"] == "", (
+        f"the session's worktree is dirty after the stop:\n{obs['worktree_status_after']}")
+    if obs.get("dirty_at_fire"):
+        # The tree goes with the session (row K2): the patch is the evidence the reset ran on its work.
+        assert obs["reset_patch"] and Path(obs["reset_patch"]).is_file(), (
+            f"the coder's unbanked work was not saved as a patch: {obs['reset_patch']!r}")
     assert not obs["leaked_coder_pids"], f"coder process(es) survived: {obs['leaked_coder_pids']}"
     shutil.rmtree(clone.parent, ignore_errors=True)
 

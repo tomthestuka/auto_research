@@ -288,6 +288,53 @@ def test_a_role_name_that_is_not_an_identifier_goes_through_the_mapping_form():
         assert load_registry().resolve("librarian_io").handles[0].config.model == "gpt-5.6-terra"
 
 
+def test_a_seat_override_reaches_the_configured_team():
+    """The configured team (``config/topology.yaml``) pins each seat to a member; an override of a
+    role re-pins the seats on it, and every other seat runs as configured. The launch reads the
+    written directory through production (``graph.runtime.launch_topology``, its seat check
+    ``check_topology_file``): the coordinator runs the override, never the config-free default
+    topology's first member (row 6a LV2: it ran Sonnet in place of the configured Opus)."""
+    from auto_research.graph.runtime import check_topology_file, configured_topology, launch_topology
+    from auto_research.models import resolve
+
+    configured = {s.name: s for s in configured_topology().seats}
+    pinned = [n for n, s in configured.items() if str(s.edits.get("model", "")).startswith("analyst/")]
+    assert pinned, "the configured team pins no seat to an analyst member: the check below would test nothing"
+    with seated(analyst=seat("anthropic", "claude-opus-5-5")) as directory:
+        assert (directory / "topology.yaml").is_file()
+        team = {s.name: s for s in launch_topology().seats}
+        assert set(team) == set(configured), "the override launched another team than the configured one"
+        for name, spec in team.items():
+            model = resolve(spec.edits["model"]).handles[0].config.model
+            if name in pinned:
+                assert model == "claude-opus-5-5", (name, spec.edits["model"])
+            else:
+                assert spec.edits == configured[name].edits, f"{name} changed though its role was not overridden"
+        check_topology_file()  # the launch's own seat check passes on the written team
+        # A child a parent spawns naming no model runs its role's first member: the override too.
+        from auto_research.units.spawn import default_model
+
+        assert resolve(default_model("analyst")).handles[0].config.model == "claude-opus-5-5"
+    assert {s.name: s.edits for s in launch_topology().seats} == {n: s.edits for n, s in configured.items()}
+
+
+@pytest.mark.parametrize("spec", ["analyst_worker=openai:gpt-5.6-terra", "analyst_lead=openai:gpt-5.6-terra",
+                                  "reviewer=openai:gpt-5.6-terra,auditor=anthropic:claude-opus-5"])
+def test_an_override_of_a_role_no_unit_reads_is_refused_naming_the_roles(spec, tmp_path):
+    """Step 6a retired the worker and lead roles (one ``analyst`` role): an override naming a role the
+    registry does not hold would be written and read by nothing, so the session would measure the
+    configured members. The session's path (``write_config_dir``, as ``--seats`` writes) and ``seated``
+    refuse it, naming the roles; a role a test adds for a model of its own is named in ``new_roles``."""
+    with pytest.raises(ValueError, match="which no unit reads; the roles are .*analyst.*reviewer"):
+        write_config_dir(tmp_path / "session", parse_seats(spec))
+    with pytest.raises(ValueError, match="which no unit reads"):
+        with seated(parse_seats(spec)):
+            pass
+    added = sorted(set(parse_seats(spec)) - {"reviewer"})
+    with seated(parse_seats(spec), new_roles=added):
+        assert load_registry().resolve(added[0]).handles[0].config.provider in {"openai", "anthropic"}
+
+
 def test_seated_refuses_an_empty_override():
     with pytest.raises(ValueError):
         with seated():

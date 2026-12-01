@@ -1712,8 +1712,19 @@ class Run:
         """One brief's turn of the child ``name``: its parent's ``rebrief`` (production's
         ``Spawner.rebrief``, the tool's own entry), the parent held in its turn until the child's report
         or failure is delivered (``spawn.report``, or the child stopped by a run incident); returns its
-        filed report, else raises what ended its turn."""
+        filed report, else raises what ended its turn.
+
+        The parent is held in its turn as a run holds it (its turn lock, the one every entry running a
+        turn of a seat takes, ``agents.roles._one_turn_at_a_time``), and live: a job its child asks of
+        it closes a cycle and is refused (``Spawner._in_turn``), a message to it resumes nothing, and no
+        turn of its own runs while the driver stands in for its model (row 6a LV2, as
+        ``tests/live_team.child_turn``)."""
         child = self.spawner.children[name]
+        async with _held_in_turn(self.spawner.units.get(parent) or self.units.get(parent)):
+            return await self._briefed(parent, name, child, brief)
+
+    async def _briefed(self, parent: str, name: str, child: Any, brief: str) -> Any:
+        """The parent's ``rebrief`` of ``name`` and the wait for its delivery (:meth:`_child_turn`)."""
         self.control.set_live(parent, True)
         try:
             out = await self.spawner.rebrief(parent, name, brief, call=f"driver-{next(self._calls)}")
@@ -1938,6 +1949,19 @@ def take_stop(task: Any) -> bool:
     from auto_research.graph.runtime import take_stop as production
 
     return production(task)
+
+
+@contextlib.asynccontextmanager
+async def _held_in_turn(unit: Any):
+    """``unit`` held in a turn while the driver stands in for its model: its turn lock taken, the one
+    every entry running a turn of a seat takes (``agents.roles._one_turn_at_a_time``: one lock per
+    event loop), so the run reads it as a unit in its turn (``Spawner._in_turn``)."""
+    loop = asyncio.get_running_loop()
+    lock = unit.__dict__.get("_turn_lock")
+    if lock is None or lock[0] is not loop:
+        lock = unit._turn_lock = (loop, asyncio.Lock())
+    async with lock[1]:
+        yield
 
 
 def _check(role: str) -> str:

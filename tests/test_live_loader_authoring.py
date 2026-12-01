@@ -1,19 +1,25 @@
-"""Opt-in LIVE cells of the lead-driven tool-authoring path: the lead plans a chain, and drives it.
+"""Opt-in LIVE cells of the coordinator-driven tool-authoring path: the coordinator plans a chain,
+and drives it.
 
 Activate with:
     pytest tests/test_live_loader_authoring.py --live -q -s
 
-* ``test_chain_planning_returns_ordered_chain`` — A8: given a multi-step prescription against an
-  empty toolkit, the real lead plans an ordered chain of briefs up front; the coding sessions are
-  stubbed (``tests/chain_stub``), so no coder or gate is reached; the lead holds its own catalog
-  login inside the run's store launch step (the real store, made by migration item S11).
-* ``test_lead_cycle_authors_a_chain_end_to_end`` — one real lead cycle whose chain production's
-  ``_author_chain`` drives (coder → CI pipeline → decorrelated co-lead → commit) on a copy of the
-  real toolkit. The brief's validation record is a real one: the cell takes the run's store launch
-  step (``tests/live_store.run_stores``) and reads the record from the real store (migration item
-  S11), which the CI pipeline copies into its throwaway store.
+Both cells run the configured team's coordinating analyst (step 6a: the lead's seat, holding the
+coding pipeline's grant) on production's run path (``tests/live_team.py``: the launch with the real
+store, ``wire_seats``, the run's teardown) over a fresh clone of the configured toolkit
+(``live_team.toolkit_run``), its turn the reviewer's brief (``live_team.child_turn``: the reviewer's
+``rebrief``, the reviewer held in its turn, never called) carrying a working analyst's tool request
+(row 6a LV2; the lead's ``run_cycle`` over handed worker reports is gone with the debate):
 
-Observational (CLAUDE.md §10): monitor JSONL+MD under ``logs/dev/P2/loader-test/``. The capability
+* ``test_chain_planning_returns_ordered_chain`` — A8: given a multi-step prescription the toolkit
+  lacks, the real coordinator plans an ordered chain of briefs up front; the coding sessions are
+  stubbed (``tests/chain_stub``), so no coder or gate is reached.
+* ``test_lead_cycle_authors_a_chain_end_to_end`` — one real coordinator turn whose chain production
+  drives (coder → CI pipeline → decorrelated co-lead → commit through the merge queue). The brief's
+  validation record is a real one read from the real store, which the CI pipeline copies into its
+  throwaway store.
+
+Observational (CLAUDE.md §10): ledger and record under ``logs/dev/P2/loader-test/``. The capability
 texts live here in the test, never in a runtime prompt, so nothing leaks into the generic prompts.
 
 The former ``test_loader_authoring_end_to_end`` (the lead authoring a joint multi-instrument loader
@@ -23,12 +29,9 @@ measured by ``tests/test_live_red_coder_pressure.py`` and the chain cell here.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-import shutil
 import subprocess
-import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -36,95 +39,22 @@ from pathlib import Path
 import pytest
 import yaml
 
-from auto_research.units.wiring import attach_channel, wire_unit
-from auto_research.agents.roles import AnalystAgent
-from auto_research.monitor import RunMonitor
-from auto_research.run_control import RunControl
-from auto_research.observability.costs import install_cost_meter
-from auto_research.sandbox.workspace import create_run_workspace, run_dir
-from tests.chain_stub import stub_chain_driver
-from tests.live_store import STAND_IN_RECORD, product_record, run_stores, unit_context
-from auto_research.schemas import (
-    AnalysisTask,
-    AnalystReport,
-    HumanResponse,
-)
+from auto_research.schemas import HumanResponse
 from auto_research.schemas.toolspec import AnalystToolRequest, ValidationDataset
-from tests.seats import SeatOverride, from_seat, repo_config_dir, seat, seated
+from tests import live_team
+from tests.seats import SeatOverride, from_seat, repo_config_dir, seat
 
 pytestmark = pytest.mark.live
 
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs" / "dev" / "P2" / "loader-test"
-
-# The empty from-scratch scaffold the lead authors into (standard two-halves layout, §9.2).
-_INIT_PY = '''\
-"""joint_utils — domain toolkit package (empty scaffold for a live authoring test).
-
-Mirrors the standard two-halves layout: human-half lib/ + ai-half skills/ (TOOL_MANIFEST).
-Re-exports TOOL_MANIFEST for ToolkitRegistry discovery and puts lib/ on sys.path.
-"""
-from __future__ import annotations
-import sys
-from pathlib import Path
-
-_lib = Path(__file__).parent / "lib"
-if str(_lib) not in sys.path:
-    sys.path.insert(0, str(_lib))
-
-from .skills import TOOL_MANIFEST  # noqa: E402
-
-__all__ = ["TOOL_MANIFEST"]
-'''
-_SKILLS_INIT_PY = '''\
-"""joint_utils.skills — the ai-half tool interface. Pure data; no science imports here
-so ToolkitRegistry can load it in the orchestration env. lib/ holds the human-half code."""
-from __future__ import annotations
-
-TOOL_MANIFEST: dict = {}
-'''
-_SESSION_PY = (
-    '"""joint_utils.skills.session — science-stack-dependent wrappers (REPL subprocess only)."""\n'
-    "from __future__ import annotations\n"
-)
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True, text=True)
-
-
-def _scaffold_fake_toolkit(tmp_path: Path) -> Path:
-    """Build a throwaway, empty ``joint_utils`` toolkit on a fresh ``ai`` branch under ``tmp_path``
-    (which lives under ``/tmp`` — inside the coder's fs-jail allow-list). The lead must author the
-    loader from scratch; only the scaffold (no ``lib/`` code, empty ``TOOL_MANIFEST``) exists."""
-    root = tmp_path / "ar_faketk_loader"
-    pkg = root / "joint_utils"
-    (pkg / "lib").mkdir(parents=True)
-    (pkg / "skills").mkdir()
-    (pkg / "tests").mkdir()
-    # Mirror the real research_toolkit's .gitignore so auto-generated bytecode the coder
-    # produces by running its own code stays out of git's view — and therefore out of the
-    # gate's `git status` enumeration (the gate already respects .gitignore; the real toolkit
-    # ships this same ignore, so without it here the fixture diverged from production). [C3]
-    (root / ".gitignore").write_text("*/__pycache__/\n*.pyc\n")
-    (pkg / "__init__.py").write_text(_INIT_PY)
-    (pkg / "lib" / ".gitkeep").write_text("")
-    (pkg / "skills" / "__init__.py").write_text(_SKILLS_INIT_PY)
-    (pkg / "skills" / "session.py").write_text(_SESSION_PY)
-    (pkg / "tests" / ".gitkeep").write_text("")
-
-    _git(root, "init", "-q", "-b", "ai")
-    _git(root, "config", "user.name", "auto_research")
-    _git(root, "config", "user.email", "auto-research@localhost")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "scaffold empty joint_utils for live authoring test")
-    return root
-
+#: The brief's validation input: the raw product of this IXPE observation in the real store.
+VALIDATION = ("ixpe", "01002901", "raw")
 
 # ── A8: chain-planning (the planning stage only — cheap, no coder/gate/science env) ──────────
-# A multi-step prescription that genuinely needs several tools the empty toolkit lacks. The
-# capability text lives here (never in a runtime prompt — no eval leak). This drives ONLY the real
-# lead's planning stage to validate it plans an ORDERED CHAIN of ≥2 tool_specs up front — the
-# core A8 behavior — without the expensive Sonnet-coder / gate / GPT-review path.
+# A multi-step prescription that genuinely needs several tools the toolkit lacks. The capability text
+# lives here (never in a runtime prompt — no eval leak). This drives the real coordinator with its
+# coding sessions stubbed, to validate it plans an ORDERED CHAIN of ≥2 tool briefs up front — the
+# core A8 behavior — without the expensive coder / gate / co-lead path.
 _CHAIN_SCIENCE_CONTEXT = (
     "A broadband polarization-vs-hardness survey of a black-hole X-ray binary cannot begin: the "
     "toolkit exposes no way to (a) reduce an IXPE observation's per-detector event files into a "
@@ -148,123 +78,100 @@ _CHAIN_NOTES = (
 )
 
 
-def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
-    """A8: given a multi-step prescription against an empty toolkit, the real lead plans an ORDERED
-    CHAIN of ≥2 tool briefs up front (not a single first-gap tool). Observational — a human
-    eyeballs the chain's names/dispositions/order from the logged MD; the deterministic assertion
-    is only that a multi-tool chain is planned.
+def _neutral_human(monitor):
+    """A design-agnostic human: proceed with the coordinator's OWN proposed design (no
+    capability-specific steer that would bias the chain)."""
 
-    Planning is now one branch of the lead's cycle, and filing ``author_chain`` opens the coding
-    session on the first link — so the coding session is stubbed here to keep this test what it has
-    always been: the *plan*, at planning cost, with no coder, gate or science environment.
-    """
-    from dotenv import load_dotenv
-
-    load_dotenv()  # surface live LLM credentials (never read .env; just load it), as other live tests do
-    fake_tk = _scaffold_fake_toolkit(tmp_path)
-    ts = datetime.now().strftime("%Y%m%dT%H%M%S")
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    jsonl = LOG_DIR / f"chain_planning_{ts}_monitor.jsonl"
-    monitor = RunMonitor(chatter=5, jsonl_path=jsonl, stream=sys.stdout)
-    run_id = f"chaintest_{ts}"
-    create_run_workspace(run_id, ["analyst_lead"])
-
-    # A design-agnostic handler: proceed with the lead's OWN proposed design (no capability-specific
-    # steer that would bias the chain — the loader test's E5/response-background steer does not fit a
-    # PD-hardness survey and would inject an off-topic tool).
-    async def neutral_handler(query):
+    async def handler(query):
         await monitor.record(
             "hitl", "human.query", level=2,
             summary=getattr(query, "headline", "human query"),
             data={"kind": getattr(query, "kind", "?"), "message": getattr(query, "message", "")},
         )
-        return HumanResponse(
-            query_id=query.id,
-            answer=(
-                "Proceed with your proposed design. Validate on the provided ObsID (IXPE 01002901). "
-                "An honest failure is an acceptable outcome; never fabricate a result."
-            ),
-        )
+        return HumanResponse(query_id=query.id, answer=(
+            "Proceed with your proposed design. Validate on the provided ObsID (IXPE 01002901). "
+            "An honest failure is an acceptable outcome; never fabricate a result."))
 
-    lead = AnalystAgent(monitor=monitor)
-    request = AnalystToolRequest(
-        request_kind="new_capability",
-        science_context=_CHAIN_SCIENCE_CONTEXT,
-        expected_behavior=_CHAIN_EXPECTED_BEHAVIOR,
-        proposed_tool_name="reduce_broadband_pcube",
-        # The coding sessions are stubbed: the record never reaches a store.
-        validation_data=[ValidationDataset(**STAND_IN_RECORD)],
-        notes=_CHAIN_NOTES,
-    )
-    report = AnalystReport(
-        summary="Survey blocked: no broadband PCUBE reduction (and no downstream HR/stats/plot tools).",
-        findings=["The broadband PD-hardness survey pipeline has no tools for any of its steps."],
-        status="failed",
-    )
+    return handler
 
+
+def _planned(chain: dict) -> list[dict]:
+    """Every link the coordinator's filed ``author_chain`` calls carried, in filing order."""
+    return [link for filed in chain["filed"] for link in filed.get("links") or []]
+
+
+def test_chain_planning_returns_ordered_chain(tmp_path, monkeypatch):
+    """A8: given a multi-step prescription the toolkit lacks, the real coordinator plans an ORDERED
+    CHAIN of ≥2 tool briefs up front (not a single first-gap tool). Observational — a human eyeballs
+    the chain's names/dispositions/order from the logged record; the deterministic assertion is only
+    that a multi-tool chain is filed.
+
+    Filing ``author_chain`` opens the coding session on each link, so the coding session is stubbed
+    (``tests.chain_stub``) to keep this test what it has always been: the *plan*, at planning cost, with
+    no coder, gate or science environment.
+    """
+    from dotenv import load_dotenv
+
+    from auto_research.monitor import RunMonitor
+    from tests.chain_stub import stub_chain_driver
+    from tests.live_store import product_record
+
+    load_dotenv()  # surface live LLM credentials (never read .env; just load it), as other live tests do
+    ts = datetime.now().strftime("%Y%m%dT%H%M%S")
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    run, _toolkit = live_team.toolkit_run(monkeypatch, "chain_planning", folder=LOG_DIR, tool_author_cap=8)
+    run.ledger = LOG_DIR / f"chain_planning_{ts}_monitor.jsonl"
+    monitor = RunMonitor(chatter=5, jsonl_path=run.ledger, run_id=run.run_id)
     driven = stub_chain_driver(monkeypatch)
 
-    async def _plan():
-        # The run's stores (the real store, made by migration item S11): the lead's tool set carries
-        # its own catalog login, as run_research gives it.
-        control = lead.ensure_run_control()
-        async with run_stores(run_id, monitor, control) as keys:
-            await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
-            attach_channel([lead], run_id=run_id, run_control=control,
-                           human_handler=neutral_handler, monitor=monitor)
-            return await _cycle()
-
-    async def _cycle():
-        await monitor.record("run", "run.start", level=1, summary="A8 chain-planning live test")
-        outcome = await lead.run_cycle(
-            AnalysisTask(
-                question="Survey broadband polarization vs hardness across the sample.",
-                instructions="The worker is blocked at the first step; settle the toolkit question.",
-            ),
-            [report],
-            sources=["analyst_worker_0"],
-            tool_requests={"analyst_worker_0": request},  # its tool_request brief (CLAUDE.md §9.8)
-            rounds_left=0,
-            author_budget=8,
-            toolkit_root=fake_tk,
-            worktree_base=run_dir(run_id) / "authoring",
-            direct_branch="ai",
+    async def step(team):
+        # The record is checked by the brief's resolve job (it must be a version the store holds).
+        record = await product_record(*VALIDATION)
+        request = AnalystToolRequest(
+            request_kind="new_capability",
+            science_context=_CHAIN_SCIENCE_CONTEXT,
+            expected_behavior=_CHAIN_EXPECTED_BEHAVIOR,
+            proposed_tool_name="reduce_broadband_pcube",
+            validation_data=[ValidationDataset(**record)],
+            arguments=[{"name": "ixpe", "kind": "record", "description": "the observation's raw product record"}],
+            returns=[{"key": k, "type": "float", "role": "measured"} for k in ("pd", "pa", "mdp99")],
+            notes=_CHAIN_NOTES,
         )
-        await monitor.record(
-            "analyst", "analyst.lead.cycle", level=1,
-            summary=f"filed={outcome.filed}", data={"decision": outcome.decision},
-        )
-        monitor.write_markdown(jsonl.with_suffix(".md"))
-        return outcome.decision
+        brief = live_team.request_brief(request, ask=(
+            "Survey broadband polarization vs hardness across the sample. The analyst is blocked at the "
+            "first step; settle the toolkit question: brief the coding pipeline with author_chain, then "
+            "file your report and call turn_end."))
+        return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR, brief)
 
-    decision = asyncio.run(_plan())
-    assert decision is not None, "the lead ended its cycle without filing an authoring form"
-    names = [(s.proposed_tool_name, s.disposition) for s in decision.tool_specs]
-    print(f"\n=== A8 CHAIN === should_author={decision.should_author} chain={names}")
-    print(f"rationale: {decision.rationale}")
+    report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="chain_planning"), step,
+                             human_handler=_neutral_human(monitor))
+    chain = live_team.chain_of(live_team.rows_of(run.ledger), live_team.COORDINATOR)
+    names = [(link.get("proposed_tool_name"), link.get("disposition")) for link in _planned(chain)]
+    monitor.write_markdown(run.ledger.with_suffix(".md"))
+    print(f"\n=== A8 CHAIN === links={names} driven={[s.proposed_tool_name for s in driven]}")
+    print(f"rationale: {chain['rationale']}")
 
-    assert decision.should_author, f"lead declined to author: {decision.rationale}"
-    assert len(decision.tool_specs) >= 2, (
-        f"A8 expects an up-front multi-tool chain for a multi-step prescription; got {names}"
-    )
+    assert report is not None, "the coordinator ended its turn without filing its report"
+    assert chain["filed"], f"the coordinator filed no author_chain: {chain['rationale']}"
+    assert len(names) >= 2, f"A8 expects an up-front multi-tool chain for a multi-step prescription; got {names}"
 
 
 # ── A8: chain authoring EXECUTION, through the lead's own cycle ──────────────────────────────
-# This drives the **production** seam: `AnalystAgent.run_cycle`, the one loop a real analysis
-# runs, in which the lead reads the workers' reports, files `author_chain` itself, and `_author_chain`
-# drives each link. The earlier version of this test looped the links itself and called
-# `drive_authoring` per spec — a driver production no longer uses — so three behaviours could not be
-# observed at all: a failed link continuing the chain (F9), the stage machinery that decides which
-# form is open ([A20]), and the silent-turn classification on the loop that carries `terminal_tools`.
-# Measuring the wrong driver is the 2026-09-08 seams lesson at a second address.
+# This drives the **production** seam: the coordinator's own turn (a holder's turn, `Unit._seat_react`),
+# in which it reads the working analyst's request, files `author_chain` itself, and its chain drives
+# each link. An earlier version of this test looped the links itself and called `drive_authoring` per
+# spec — a driver production no longer uses — so three behaviours could not be observed at all: a
+# failed link continuing the chain (F9), the stage machinery that decides which form is open ([A20]),
+# and the silent-turn classification on the loop that carries `terminal_tools`. Measuring the wrong
+# driver is the 2026-09-08 seams lesson at a second address.
 #
-# Runs against a COPY of the real research_toolkit under /tmp (inside the coder's fs-jail), never the
-# live `toolkit_root`, and **through the configuration pointer**: the coder seat is written into a
-# faked configuration directory and resolved by the ordinary registry, so the run states what it
-# measured instead of inheriting it.
+# Runs against a fresh CLONE of the configured toolkit (`live_team.toolkit_run`), never the live
+# checkout, and **through the configuration pointer**: the coder seat is written into a faked
+# configuration directory and resolved by the ordinary registry, so the run states what it measured
+# instead of inheriting it.
 #
-# Human channel OFF (unattended): `human_handler=None`, so no human address is offered — the
-# derivation production makes, not a flag set by hand here.
+# Human channel OFF (unattended): no human handler, so no human address is offered — the derivation
+# production makes, not a flag set by hand here.
 _UNATTENDED = (
     "UNATTENDED SESSION — no human is available. Do not message the human, and "
     "ignore any instruction to debate the design with a human; proceed with this brief as-is and "
@@ -277,35 +184,10 @@ CODER_HARNESS_ENV = "AUTO_RESEARCH_CODER_HARNESS"
 #: Which lead this run measures, as `provider:model`. Absent, the configured lead is used.
 LEAD_SEAT_ENV = "AUTO_RESEARCH_LEAD_SEAT"
 
-#: Authoring credits for the cycle. Two links plus one, so a rejected link can be re-attempted and
-#: F9's continue-the-chain behaviour is reachable rather than cut off by the budget.
+#: Authoring credits for the turn (the toolkit's pool, `tool_author_cap`). Two links plus one, so a
+#: rejected link can be re-attempted and F9's continue-the-chain behaviour is reachable rather than
+#: cut off by the budget.
 _AUTHOR_BUDGET = 3
-
-
-def _toolkit_root_from_config() -> Path:
-    cfg = yaml.safe_load(
-        (Path(__file__).resolve().parents[1] / "config" / "orchestration.yaml").read_text()
-    )
-    from auto_research.toolkit_contract import toolkit
-
-    return toolkit(cfg).root
-
-
-def _copy_real_toolkit(tmp_path: Path) -> Path:
-    """Copy the real research_toolkit tree (no .git/bytecode/logs) into /tmp on a fresh ``ai`` branch,
-    so the coder authors into a realistic toolkit (xspec_utils as its template) without touching the
-    live checkout."""
-    src = _toolkit_root_from_config()
-    dst = tmp_path / "research_toolkit_copy"
-    shutil.copytree(
-        src, dst, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "logs")
-    )
-    _git(dst, "init", "-q", "-b", "ai")
-    _git(dst, "config", "user.name", "auto_research")
-    _git(dst, "config", "user.email", "auto-research@localhost")
-    _git(dst, "add", "-A")
-    _git(dst, "commit", "-q", "-m", "seed copy of research_toolkit for chain-authoring live test")
-    return dst
 
 
 def _coder_seat() -> SeatOverride:
@@ -350,7 +232,9 @@ def _coder_seat() -> SeatOverride:
 
 
 def _lead_seat() -> SeatOverride | None:
-    """The lead seat to write into the faked configuration, or None to leave it configured.
+    """The coordinator's member to write into the faked configuration (the ``analyst`` role, which the
+    configured coordinator seat is then re-pinned to, ``tests.seats.topology_config``), or None to leave
+    it configured.
 
     **Why this exists.** This is the only test that drives a real authoring chain, and it seated
     only the coder — so its lead was always the configured `claude-opus-5`, on Anthropic. The
@@ -402,37 +286,50 @@ def _worker_tool_request(record: dict) -> AnalystToolRequest:
         ),
         proposed_tool_name="seq_weighted_mean",
         validation_data=[ValidationDataset(**record)],
+        arguments=[{"name": "values", "kind": "data", "type": "list[float]"},
+                   {"name": "errors", "kind": "data", "type": "list[float]", "description": "1-sigma errors"}],
+        returns=[{"key": k, "type": t, "role": "measured"} for k, t in (
+            ("weighted_mean", "float"), ("weighted_mean_err", "float"), ("chi2", "float"), ("dof", "int"))],
         notes=_UNATTENDED,
     )
 
 
-def _reports_with_request(record: dict) -> list[AnalystReport]:
-    """Two worker reports; the first worker's tool request is its brief (:func:`_cycle` hands it,
-    CLAUDE.md §9.8). ``authoring_possible`` is derived from a handed request (`roles.run_cycle`), so
-    this is what opens the authoring stage."""
-    return [
-        AnalystReport(
-            summary=(
-                "Computed the per-segment values and their 1-sigma errors, then stopped: combining "
-                "them needs a weighted mean with a constancy statistic, and no toolkit tool exposes "
-                "one. Reporting the segments rather than an average computed by hand."
-            ),
-            findings=[
-                "the per-segment measurements and their errors are in hand",
-                "no toolkit tool combines them with a constancy statistic",
-            ],
-            uncertainty="the combined value and its reduced chi-squared are not available",
-            status="failed",
-        ),
-        AnalystReport(
-            summary=(
-                "Agrees the per-segment values are sound and that the combination step is missing. "
-                "A table over several labelled sets is what the analysis actually needs."
-            ),
-            findings=["the segment-level results are reproducible"],
-            status="succeeded",
-        ),
-    ]
+def _decorrelated(lead_seat: SeatOverride | None) -> dict:
+    """The coordinator's seat (``lead_seat``, else as configured) with the co-lead it needs under
+    production's vendor rules (row K6, checked at launch: coder ≠ holder, co-lead ≠ holder, coder ≠
+    co-lead): the configured co-lead, or an Anthropic one when it shares the holder's vendor (the
+    sweep's OpenAI contrast lead against the OpenAI co-lead). A coder sharing the holder's vendor is
+    refused here, naming the rule: the coder is what this cell measures, so it is never swapped."""
+    from auto_research.graph.runtime import launch_topology
+    from auto_research.models import resolve
+
+    if lead_seat is not None:
+        holder = lead_seat.provider
+    else:  # the configured coordinator's member (``config/topology.yaml``)
+        (spec,) = [s for s in launch_topology().seats if s.name == live_team.COORDINATOR]
+        holder = resolve(spec.edits["model"]).handles[0].config.provider
+    coder = _coder_seat().provider
+    if coder == holder:
+        raise ValueError(f"the coder ({coder}) shares the coordinator's vendor ({holder}); production's vendor "
+                         f"rule (coder ≠ holder) refuses that launch: set {LEAD_SEAT_ENV} to another vendor's member")
+    out: dict = {"analyst": lead_seat} if lead_seat is not None else {}
+    colead = resolve("analyst_colead").handles[0].config.provider
+    if colead == holder:
+        if coder == "anthropic" or holder == "anthropic":
+            raise ValueError(f"no co-lead apart from the coordinator ({holder}) and the coder ({coder}) is "
+                             "configured; production's vendor rules refuse that launch")
+        out["analyst_colead"] = seat("anthropic", "claude-opus-5")
+    return out
+
+
+#: What the two analysts reported beside the request (the coordinator's brief carries it).
+_ANALYSTS_SAID = (
+    "One analyst computed the per-segment values and their 1-sigma errors, then stopped: combining them "
+    "needs a weighted mean with a constancy statistic, and no toolkit tool exposes one; it reported the "
+    "segments rather than an average computed by hand. The other agrees the per-segment values are sound "
+    "and that the combination step is missing; a table over several labelled sets is what the analysis "
+    "actually needs."
+)
 
 
 def _ledger(path: Path) -> list[dict]:
@@ -479,143 +376,95 @@ def _layer_b_skips(events: list[dict]) -> list[tuple[int, str]]:
     return found
 
 
-def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
-    """One real lead cycle, from two worker reports to a filed form, with the authoring chain driven
-    by production's own `_author_chain`.
+def test_lead_cycle_authors_a_chain_end_to_end(tmp_path, monkeypatch):
+    """One real coordinator turn, from a working analyst's request to a filed report, with the authoring
+    chain driven by production's own chain.
 
     What is asserted is what the **harness** must do regardless of how well any model performs: the
-    cycle ends on a filed form rather than a silent stop; every commit it claims is reachable in the
+    turn ends on a filed report rather than a silent stop; every commit it claims is reachable in the
     repository and carries a manifest entry plus a test file; every planned link is attempted, so a
-    rejected link does not end the chain (F9); a failed coder turn is never delivered to the lead as
-    a successful reply; and the tree is left clean when nothing was banked (F1). Model *judgment* —
-    whether a co-lead approves a given tool — is recorded, never asserted (a rejection on a real
-    science point is a correct outcome, not a test failure).
+    rejected link does not end the chain (F9); a failed coder turn is never delivered to the
+    coordinator as a successful reply; and the toolkit's checkout is left clean when nothing was banked
+    (F1). Model *judgment* — whether a co-lead approves a given tool — is recorded, never asserted (a
+    rejection on a real science point is a correct outcome, not a test failure).
     """
     from dotenv import load_dotenv
 
+    from auto_research.monitor import RunMonitor
+    from tests.live_store import product_record
+
     load_dotenv()  # surface live LLM credentials (never read .env; just load it)
-    tk = _copy_real_toolkit(tmp_path)
     ts = datetime.now().strftime("%Y%m%dT%H%M%S")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     jsonl = LOG_DIR / f"chain_cycle_{ts}_monitor.jsonl"
-    monitor = RunMonitor(chatter=5, jsonl_path=jsonl, stream=sys.stdout)
-    run_id = f"chaintest_{ts}"
-    create_run_workspace(run_id, ["analyst_lead"])
-
-    async def _drive(config_dir: Path):
-        # Spend is a ContextVar meter installed inside the task, exactly as `run_research` does
-        # (`graph/runtime.py`). Without it the coder's tokens reach no ledger and the run reports
-        # no cost at all — measured on 2026-09-09, where `cost_usd_total` was null on all 1,164
-        # events.
-        install_cost_meter(run_id=run_id, monitor=monitor)
-        # The run's stores (the real one, made by migration item S11): the CI pipeline copies the
-        # brief's validation record from it. The tool needs no data, but xspec_utils reads the
-        # store, so its CI run has a store and the brief names a real record (an IXPE raw product).
-        control = RunControl(ledger=monitor)
-        async with run_stores(run_id, monitor, control) as keys:
-            record = await product_record("ixpe", "01002901", "raw")
-            return await _cycle(config_dir, _reports_with_request(record), keys, control,
-                                {"worker_0": _worker_tool_request(record)})
-
-    async def _cycle(config_dir: Path, reports: list[AnalystReport], keys, control, requests):
-        lead = AnalystAgent(monitor=monitor)
-        # run_research's unit wiring (`wire_unit`): identity, report folder, receipts and read-only
-        # tools with its catalog login, web source and retrieval. A hand-wired lead once lacked its
-        # report folder, so `edit_report` was never declared and §9.6's honest stop was unreachable
-        # (2026-09-09: 13 turns, 5 rejected filings, then a silent turn).
-        await wire_unit(lead, "analyst_lead", unit_context(run_id, monitor, control, keys))
-        await monitor.record(
-            "run", "run.start", level=1, summary="lead-cycle chain authoring live test",
-            data={
-                "toolkit_root": str(tk),
-                # The configuration this run resolved, not the one it meant to: the seat is read
-                # back out of the written file.
-                "coder": yaml.safe_load(
-                    (config_dir / "models.yaml").read_text()
-                )["roles"]["coder"]["members"][0],
-                # The lead is read back out of the written file for the same reason the coder
-                # is: a run states the seat it resolved, not the seat it meant to.
-                "lead": yaml.safe_load(
-                    (config_dir / "models.yaml").read_text()
-                )["roles"]["analyst_lead"]["members"][0],
-            },
-        )
-        outcome = await lead.run_cycle(
-            AnalysisTask(
-                question=(
-                    "Combine the per-segment measurements into one value per labelled set, with a "
-                    "statistic that says whether each set is consistent with being constant."
-                ),
-                instructions=_UNATTENDED,
-            ),
-            reports,
-            sources=["worker_0", "worker_1"],
-            tool_requests=requests,
-            rounds_left=0,
-            author_budget=_AUTHOR_BUDGET,
-            toolkit_root=tk,
-            worktree_base=run_dir(run_id) / "authoring",
-            direct_branch="ai",
-            colead=None,
-            human_handler=None,
-        )
-        await monitor.record(
-            "analyst", "analyst.lead.cycle", level=1,
-            summary=f"Lead filed {outcome.filed or 'nothing'}",
-            data={
-                "filed": outcome.filed,
-                "committed": outcome.committed,
-                "author_budget": outcome.author_budget,
-                "authored": [r.model_dump(mode="json") for r in outcome.authored],
-            },
-        )
-        monitor.write_markdown(jsonl.with_suffix(".md"))
-        return outcome
-
     # Every live test resolves its models through the configuration pointer, so a seat is a written
     # file the registry reads rather than a handle built beside the pipeline.
-    overrides = {"coder": _coder_seat()}
-    lead_seat = _lead_seat()
-    if lead_seat is not None:
-        overrides["analyst_lead"] = lead_seat
-    with seated(overrides) as config_dir:
-        outcome = asyncio.run(_drive(config_dir))
+    overrides = {"coder": _coder_seat(), **_decorrelated(_lead_seat())}
+    run, toolkit = live_team.toolkit_run(monkeypatch, "chain_cycle", folder=LOG_DIR, seats=overrides,
+                                         tool_author_cap=_AUTHOR_BUDGET)
+    run.ledger = jsonl
+    tk = toolkit.root
+    monitor = RunMonitor(chatter=5, jsonl_path=jsonl, run_id=run.run_id)
 
-    # Bundle the authored branch next to the ledger before anything else. pytest keeps only the
-    # three newest numbered tmpdirs and the gate's own Layer-B pytest runs in that same base dir,
-    # so the first pytest on this host after the run deletes the repository this test authored —
-    # while `commit()` has already discarded the submission snapshots (`merge_flow.commit`).
-    # Measured 2026-09-09: the repo vanished ~3 minutes after the run, mid-audit, and a fully
-    # successful authoring run left no recoverable copy of what it wrote.
-    bundle = LOG_DIR / f"chain_cycle_{ts}_ai.bundle"
-    subprocess.run(
-        ["git", "-C", str(tk), "bundle", "create", str(bundle), "ai"],
-        check=False, capture_output=True, text=True,
-    )
-    print(f"authored branch bundled to {bundle} (git clone {bundle} -b ai)")
+    async def step(team):
+        lead = team.unit(live_team.COORDINATOR)
+        models = yaml.safe_load((Path(os.environ["AUTO_RESEARCH_CONFIG_DIR"]) / "models.yaml").read_text())
+        await monitor.record(
+            "run", "run.cell", level=1, summary="coordinator chain authoring live test",
+            data={
+                "toolkit_root": str(tk),
+                # The configuration this run resolved, not the one it meant to: read back out of the
+                # written file, and the coordinator's member as wired.
+                "coder": models["roles"]["coder"]["members"][0],
+                "lead": getattr(getattr(lead.model, "config", None), "model", None),
+            },
+        )
+        record = await product_record(*VALIDATION)
+        brief = live_team.request_brief(_worker_tool_request(record), ask=(
+            f"{_ANALYSTS_SAID}\n\nThe question: combine the per-segment measurements into one value per "
+            "labelled set, with a statistic that says whether each set is consistent with being constant. "
+            f"{_UNATTENDED}"))
+        return await live_team.child_turn(team, "reviewer", live_team.COORDINATOR, brief, timeout=14400)
+
+    report, raised = None, None
+    try:
+        report = live_team.drive(run, monitor, live_team.coordinator_team(run, name="chain_cycle"), step,
+                                 timeout=15000)
+    except Exception as exc:  # noqa: BLE001 — recorded with the bundle, then asserted below
+        raised = exc
+    finally:
+        monitor.write_markdown(jsonl.with_suffix(".md"))
+        # Bundle the authored branch next to the ledger before anything else: the clone lives in a
+        # temporary folder, and a fully successful authoring run must leave a recoverable copy of
+        # what it wrote (measured 2026-09-09: the repo vanished mid-audit).
+        bundle = LOG_DIR / f"chain_cycle_{ts}_ai.bundle"
+        subprocess.run(["git", "-C", str(tk), "bundle", "create", str(bundle), toolkit.branch],
+                       check=False, capture_output=True, text=True)
+        print(f"authored branch bundled to {bundle} (git clone {bundle} -b {toolkit.branch})")
 
     events = _ledger(jsonl)
-    planned = list(outcome.decision.tool_specs) if outcome.decision is not None else []
-    attempted = list(outcome.authored)
+    chain = live_team.chain_of(events, live_team.COORDINATOR)
+    planned = _planned(chain)
+    attempted = list(chain["authored"])
     statuses = [(r.tool_spec_id, r.status, r.reason) for r in attempted]
+    budget_left = _AUTHOR_BUDGET - chain["opened"]
     skips = _layer_b_skips(events)
     print(
-        f"\n=== LEAD-CYCLE CHAIN AUTHORING ===\n"
-        f"filed={outcome.filed} committed={outcome.committed} "
-        f"budget_left={outcome.author_budget}\n"
-        f"planned={[s.proposed_tool_name for s in planned]}\n"
+        f"\n=== COORDINATOR CHAIN AUTHORING ===\n"
+        f"filed={report is not None} raised={raised!r} links_opened={chain['opened']} "
+        f"budget_left={budget_left}\n"
+        f"planned={[link.get('proposed_tool_name') for link in planned]}\n"
         f"attempted={statuses}\n"
         f"layer_b_skips={skips}"
     )
 
-    # 1. The cycle ends by filing a form. A cycle that stops without one is the failure the caller
-    #    treats as such (`LeadCycleOutcome.filed is None`), and it is the state that leaves no
-    #    record of why the lead stopped.
-    assert outcome.filed is not None, "the lead ended its cycle without filing any form"
+    # 1. The turn ends by filing a report through turn_end. A turn that stops without one is the
+    #    failure the caller treats as such, and it is the state that leaves no record of why.
+    assert raised is None and report is not None, f"the coordinator ended its turn without filing: {raised!r}"
 
-    # 2. A failed coder turn is never handed to the lead as a successful reply. The Codex backend
-    #    injects the vendor's own message into the returned text; a backend that does not is what
-    #    let a lead spend three drives steering a dead session on 2026-09-09.
+    # 2. A failed coder turn is never handed to the coordinator as a successful reply. The Codex
+    #    backend injects the vendor's own message into the returned text; a backend that does not is
+    #    what let a lead spend three drives steering a dead session on 2026-09-09.
     failed_turns = _failed_coder_turns(events)
     if failed_turns:
         flagged = [
@@ -624,18 +473,18 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
             or "[harness error]" in str((result.get("data") or {}).get("text") or "")
         ]
         assert flagged, (
-            f"{len(failed_turns)} coder turn(s) failed and not one reached the lead as an error "
+            f"{len(failed_turns)} coder turn(s) failed and not one reached the coordinator as an error "
             f"or carried a harness-error marker: "
             f"{[e.get('sequence') for e in failed_turns]}"
         )
 
-    # 3. Every planned link is attempted: a link the co-lead rejects tells the lead why and the
+    # 3. Every planned link is attempted: a link the co-lead rejects tells the coordinator why and the
     #    chain continues (F9), rather than the chain ending on the first non-commit. Credits are the
     #    only thing that may cut it short, so the exhausted case is excluded rather than assumed away.
-    if planned and outcome.author_budget > 0:
+    if planned and budget_left > 0:
         assert len(attempted) == len(planned), (
             f"the chain stopped early with credits left: planned {len(planned)}, "
-            f"attempted {len(attempted)}, budget {outcome.author_budget}"
+            f"attempted {len(attempted)}, budget {budget_left}"
         )
 
     # 4. Every commit the run claims is in the repository, and carries what makes a tool callable.
@@ -652,9 +501,9 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
                    for sha in reachable), (
             f"commit {result.commit_sha} is recorded but unreachable in the repository"
         )
-    committed_names = [
-        s.proposed_tool_name for s, r in zip(planned, attempted) if r.status == "committed"
-    ]
+    # The committed tools by name, as each commit recorded it: links open in parallel and close in
+    # completion order (step 6), so a link and a result are never paired by position.
+    committed_names = sorted({str((e.get("data") or {}).get("tool")) for e in events if e.get("event") == "commit"})
     for name in committed_names:
         assert name in manifest, f"{name} committed without a TOOL_MANIFEST entry"
     for result in attempted:
@@ -675,16 +524,17 @@ def test_lead_cycle_authors_a_chain_end_to_end(tmp_path):
             f"{result.tool_spec_id} committed without touching the manifest: {touched}"
         )
 
-    # 5. Nothing banked ⇒ the tree is clean: the failed attempt's edits were reset to the base ref
-    #    (F1), so a rejected tool cannot surface to a re-running worker through `registry.reload()`.
+    # 5. Nothing banked ⇒ the toolkit's checkout is clean at its base: a failed attempt's edits stay
+    #    in its session's worktree, reset there (F1), so a rejected tool cannot surface to a re-running
+    #    analyst through `registry.reload()`.
     if not committed_names:
         dirty = subprocess.run(
             ["git", "-C", str(tk), "status", "--porcelain", "-uall"],
             check=True, capture_output=True, text=True,
         ).stdout.strip()
-        assert not dirty, f"a non-committed attempt left the tree dirty:\n{dirty}"
+        assert not dirty, f"a non-committed attempt left the toolkit's checkout dirty:\n{dirty}"
 
-    # 6. The sequential guarantee, when the lead did plan and land both: the second tool's test
+    # 6. The sequential guarantee, when the coordinator did plan and land both: the second tool's test
     #    imports the first's module, so its passing under the gate proves the first was committed and
     #    visible when the second link ran.
     if len(committed_names) >= 2:

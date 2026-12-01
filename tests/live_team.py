@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import shutil
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -156,6 +157,151 @@ def analyst_seat(name: str, parent: str, **edits: Any) -> Any:
     return SeatSpec(name=name, definition="analyst", parent=parent, edits=edits)
 
 
+# -- a coding cell's run: the configured toolkit's clone and the real store -------------------------
+
+#: The toolkit a coding cell clones: this branch of the configured toolkit (default its authoring
+#: branch) at this commit (default the branch's tip).
+BRANCH_ENV, COMMIT_ENV = "AUTO_RESEARCH_LV6_TOOLKIT_BRANCH", "AUTO_RESEARCH_LV6_TOOLKIT_COMMIT"
+#: Orchestration keys a coding cell's configuration sets; every other key is the configuration's.
+_CODING_KEYS = {"runtime_dir", "toolkits", "agent_fs_allow", "test_data"}
+
+
+def _git(cwd: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
+
+
+def fresh_clone(source: Path, branch: str, commit: str | None, dest: Path) -> str:
+    """A clone of ``source``'s ``branch`` at ``commit`` (default: its tip) holding only what that commit
+    reaches: a first no-local single-branch clone, the branch moved to ``commit``, then a second
+    no-local single-branch clone of that one (no reflog, no unreachable object: the configured
+    checkout's reflog holds earlier runs' landed solutions), its ``origin`` removed. Returns its head."""
+    import subprocess
+
+    hop = dest.with_name(dest.name + "-hop")
+    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", branch,
+                    str(source), str(hop)], check=True)
+    if commit:
+        _git(hop, "checkout", "--quiet", "-B", branch, commit)
+    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", branch,
+                    str(hop), str(dest)], check=True)
+    shutil.rmtree(hop)
+    _git(dest, "remote", "remove", "origin")
+    return _git(dest, "rev-parse", "HEAD").strip()
+
+
+@dataclass
+class ToolkitClone:
+    """A coding cell's toolkit: the clone, its branch and the commit it started at."""
+
+    root: Path
+    branch: str
+    base: str
+
+
+def toolkit_run(monkeypatch: Any, cell: str, *, toolkit: str = "research_toolkit", caps: dict[str, int] = CAPS,
+                folder: Path | None = None, seats: Any = None, **overrides: Any) -> tuple[TeamRun, ToolkitClone]:
+    """A coding cell's run (the coding pipeline's cells, step 6a row LV2): the configuration in force
+    (a session's ``--seats`` included: models, topology, unit templates) copied under a neutral
+    temporary folder, its toolkit ``toolkit`` replaced by a fresh clone (:func:`fresh_clone`, at
+    :data:`BRANCH_ENV`/:data:`COMMIT_ENV`), a runtime dir of the run's own, the data sets this host has,
+    ``caps`` and ``overrides`` (e.g. ``tool_author_cap``) as orchestration keys; the real store (the
+    store's servers outlive runs; absent, the cell skips with the store's own refusal,
+    ``live_store.require_store``). ``seats``: seat overrides (role -> ``tests.seats.SeatOverride`` or a
+    list of them) written into the copy as ``tests.seats.seated`` writes them (``write_config_dir``:
+    ``models.yaml``, and ``topology.yaml`` with each overridden seat re-pinned). Logs to ``folder`` when
+    given, else :func:`log_dir`."""
+    import tempfile
+    import uuid
+
+    import yaml
+
+    from auto_research.config_paths import CONFIG_DIR_ENV, config_dir, load_orchestration_config
+    from auto_research.env import RUNTIME_DIR_ENV
+    from auto_research.graph.runtime import configured_topology
+    from tests.invariants import drivers
+    from tests.live_store import require_store
+
+    require_store()
+    source = config_dir()
+    repo = load_orchestration_config()
+    (contract,) = [t for t in repo["toolkits"] if t["name"] == toolkit]
+    branch = os.environ.get(BRANCH_ENV) or contract["authoring_branch"]
+    base = Path(tempfile.mkdtemp(prefix="ar-"))
+    clone = base / "toolkit"
+    head = fresh_clone(Path(contract["root"]), branch, os.environ.get(COMMIT_ENV) or None, clone)
+    config = base / "config"
+    shutil.copytree(source, config, ignore=shutil.ignore_patterns(".env*"))
+    if seats:
+        from tests.seats import write_config_dir
+
+        write_config_dir(config, {role: (list(v) if isinstance(v, list) else [v]) for role, v in seats.items()},
+                         source=source)
+    orch = {k: v for k, v in repo.items() if k not in _CODING_KEYS}
+    orch["runtime_dir"] = str(base / "runtime")
+    orch["toolkits"] = [{**t, "root": str(clone), "authoring_branch": branch} if t["name"] == toolkit else t
+                        for t in repo["toolkits"]]
+    orch["agent_fs_allow"] = [str(clone), *[p for p in repo.get("agent_fs_allow") or []
+                                            if Path(p) != Path(contract["root"]) and Path(p).exists()]]
+    orch["test_data"] = {k: v for k, v in (repo.get("test_data") or {}).items() if Path(v).is_dir()}
+    orch.update({**caps, **overrides})
+    (config / "orchestration.yaml").write_text(yaml.safe_dump(orch, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv(CONFIG_DIR_ENV, str(config))
+    monkeypatch.setenv(RUNTIME_DIR_ENV, str(base / "runtime"))
+    drivers._clear_config_caches()
+    logs = folder or log_dir(cell)
+    run = TeamRun(run_id=f"rp-{uuid.uuid4().hex[:10]}", product=None, configured=configured_topology(),
+                  folder=logs, ledger=logs / "ledger.jsonl")
+    return run, ToolkitClone(root=clone, branch=branch, base=head)
+
+
+def coordinator_team(run: TeamRun, *, name: str = "coding_cell", workers: tuple[Any, ...] = (),
+                     coordinator: Any = None) -> Any:
+    """The configured reviewer (the root, never called unless the cell runs it) and coordinating
+    analyst (its coding pipeline grant as configured, or ``coordinator`` in its place), with
+    ``workers`` (seats, e.g. :func:`analyst_seat`) under it."""
+    from auto_research.schemas.topology import Topology
+
+    return Topology(name=name, seats=(configured_seat(run, "reviewer"),
+                                      coordinator or configured_seat(run, COORDINATOR), *workers))
+
+
+#: The configured team's coordinating analyst (``config/topology.yaml``).
+COORDINATOR = "analyst_lead"
+
+
+def request_brief(request: Any, *, ask: str) -> str:
+    """A parent's brief carrying a working analyst's ``tool_request`` (an ``AnalystToolRequest`` or its
+    data) as that analyst filed it to its parent, then what the parent asks (``ask``)."""
+    data = request.model_dump(mode="json", exclude_none=True) if hasattr(request, "model_dump") else request
+    return (f"An analyst on your team filed this tool request: the toolkit lacks a capability its work "
+            f"needs.\n\n```json\n{json.dumps(data, indent=1, ensure_ascii=False)}\n```\n\n{ask}")
+
+
+def turns_of(rows: list[dict], actor: str) -> list[str]:
+    """``actor``'s turn ids, in order (its ``unit.turn.start`` lines)."""
+    return list(dict.fromkeys(str(r["data"]["turn"]) for r in rows if r.get("actor") == actor
+                              and r["event"] == "unit.turn.start" and (r.get("data") or {}).get("turn")))
+
+
+def chain_of(rows: list[dict], actor: str) -> dict[str, Any]:
+    """What ``actor``'s coding chain did over its turns, read as production reads it
+    (``units.pipeline.recorded_chain`` and ``filed_chains`` per turn): the links it opened, each closed
+    link's result (``MergeFlowResult``), its filed ``author_chain`` calls (each one's links, as
+    filed), the rationale of the last."""
+    from auto_research.units.pipeline import filed_chains, recorded_chain
+
+    out: dict[str, Any] = {"opened": 0, "authored": [], "filed": [], "rationale": None}
+    for turn in turns_of(rows, actor):
+        opened, authored, rationale = recorded_chain(rows, actor, turn)
+        out["opened"] += opened
+        out["authored"] += authored
+        out["filed"] += filed_chains(rows, actor, turn)
+        out["rationale"] = rationale or out["rationale"]
+    return out
+
+
 @dataclass
 class Team:
     """A running team: its run, monitor, control, wired seats (``RunSeats``), configuration and launch."""
@@ -168,6 +314,7 @@ class Team:
     launch: Any
     human_handler: Any = None
     calls: list[int] = field(default_factory=lambda: [0])
+    _commands: Any = None
 
     @property
     def spawner(self) -> Any:
@@ -175,6 +322,33 @@ class Team:
 
     def unit(self, name: str) -> Any:
         return self.seats.units[name]
+
+    async def command(self, text: str) -> str:
+        """Send the human's slash-command ``text`` (``/stop``, ``/steer <instance> <text>``, ``/status``)
+        through the production command (``hitl.commands.dispatch_command``) with the context
+        ``run_research`` gives a command-capable connector (``graph.runtime.command_context``), as the
+        oracle's ``Run.command`` does (CLAUDE.md §3); returns the command's reply. A ``/stop`` cancels
+        the run task this runs in: :func:`open_team` then runs the stop's cleanup."""
+        from auto_research.hitl.commands import dispatch_command
+
+        return await dispatch_command(text, self._context())
+
+    async def steer(self, instance: str, text: str) -> str:
+        """``/steer <id> <text>`` to ``instance`` through :meth:`command`, its id read from the roster
+        ``/help`` prints (the 1-based position of its row), as a person types it."""
+        ids = [i for i, (_team, key, _model, _summary) in enumerate(self._context().roster(), start=1)
+               if key == instance]
+        if not ids:
+            raise RuntimeError(f"{instance} is not on the run's roster")
+        return await self.command(f"/steer {ids[0]} {text}")
+
+    def _context(self) -> Any:
+        from auto_research.graph.runtime import command_context
+
+        if self._commands is None:
+            self._commands = command_context(self.control, units=lambda: dict(self.spawner.units),
+                                             monitor=self.monitor, run_id=self.run.run_id)
+        return self._commands
 
     def router(self, request: Any) -> Any:
         """The run's router over the root, as ``run_research`` builds it."""
@@ -193,10 +367,12 @@ class Team:
 @contextlib.asynccontextmanager
 async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler: Any = None) -> AsyncIterator[Team]:
     """The run launched and its seats wired on ``topology`` (module docstring); torn down by its own
-    teardown (``end_run``, then the launch's end) whatever the block raises."""
+    teardown (``end_run``, then the launch's end) whatever the block raises, or, when a ``/stop``
+    (``RunControl.interrupt``) cancelled the block, by the stop's cleanup (``_interrupt_cleanup``), the
+    block then raising ``UserInterruptionError`` as ``run_research`` does."""
     from auto_research.graph.runtime import (
-        RunLaunch, RunSeats, check_seat_topology, end_run, launch_topology, prepare_run_environments, take_stop,
-        wire_seats,
+        RunLaunch, RunSeats, _interrupt_cleanup, _user_interruption, check_seat_topology, end_run, launch_topology,
+        prepare_run_environments, take_stop, wire_seats,
     )
     from auto_research.observability import install_cost_meter
     from auto_research.provenance.store import install_drift_alert
@@ -224,20 +400,32 @@ async def open_team(run: TeamRun, monitor: Any, topology: Any, *, human_handler:
                              monitor=monitor, run_control=control, sandbox_settings=settings, closing=setup,
                              human_handler=human_handler)
             setup.pop_all()  # the run is under way: its own teardown ends it
+        cleaned = False
         try:
             yield Team(run=run, monitor=monitor, control=control, seats=seats, orch=orch, launch=launch,
                        human_handler=human_handler)
         except asyncio.CancelledError:
+            if control.stop_requested:
+                # A `/stop` (``RunControl.interrupt``) cancels the run task: the stop's own cleanup runs
+                # in this task, leaf to root, and the run ends interrupted, as in `run_research`.
+                outer_pending = take_stop(asyncio.current_task())
+                control.register_run_task(None)
+                cleaned = True
+                await _interrupt_cleanup(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client,
+                                         human_handler=human_handler, monitor=monitor,
+                                         outer_pending=outer_pending, spawner=seats.spawner)
+                raise _user_interruption(control, run.run_id, monitor) from None
             # A run incident (an account-wide failure, a channel failure) cancels the run task to end
             # it, as in `run_research`, which then ends with that failure: so does the cell.
-            if control.fatal is None or control.stop_requested:
+            if control.fatal is None:
                 raise
             take_stop(asyncio.current_task())
             raise control.fatal from None
         finally:
             control.register_run_task(None)
-            await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-                          human_handler=human_handler, monitor=monitor, spawner=seats.spawner)
+            if not cleaned:
+                await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
+                              human_handler=human_handler, monitor=monitor, spawner=seats.spawner)
     finally:
         install_drift_alert(None)
         await launch.end()
@@ -255,6 +443,32 @@ async def child_turn(team: Team, parent: str, child: str, brief: str, *, timeout
             return await _briefed(team, parent, child, held, brief, timeout)
         finally:
             team.control.set_live(parent, False)
+
+
+async def watched_child_turn(team: Team, parent: str, child: str, brief: str, *,
+                             watch: Callable[[Team], Awaitable[None]], poll_s: float = 1.0,
+                             timeout: float = 5400) -> Any:
+    """:func:`child_turn` run beside ``watch(team)``, called every ``poll_s`` seconds while the turn
+    runs: a cell standing in for a person watching the run, who acts only through the production
+    command (:meth:`Team.command`: ``/steer``; ``/stop``, which cancels the run task this runs in, and
+    :func:`open_team` then runs the stop's cleanup). Returns the child's report."""
+    turn = asyncio.create_task(child_turn(team, parent, child, brief, timeout=timeout))
+    try:
+        while not turn.done():
+            await asyncio.wait({turn}, timeout=poll_s)
+            if not turn.done():
+                await watch(team)
+        return turn.result()
+    finally:
+        if not turn.done():
+            turn.cancel()
+            with contextlib.suppress(BaseException):
+                await turn
+
+
+def open_sessions(team: Team) -> list[Any]:
+    """The coding sessions open on the run now (``RunControl.authoring_sessions``, by kind B group)."""
+    return list(team.control.authoring_sessions.values())
 
 
 @contextlib.asynccontextmanager
@@ -523,7 +737,10 @@ def keep_artifacts(run: TeamRun, *, monitor: Any, report: Any, record: dict) -> 
 
 
 __all__ = [
-    "CAPS", "LOG_ROOT", "STORE_RECORD", "Team", "TeamRun", "accepted_turn_ends", "analyst_seat", "child_turn",
-    "cited", "closure", "configured_seat", "cost_usd", "drive", "keep_artifacts", "log_dir", "no_authoring",
-    "open_team", "reviewer_check", "rows_of", "spawn_problems", "spawn_records", "team_run", "tool_results",
+    "BRANCH_ENV", "CAPS", "COMMIT_ENV", "COORDINATOR", "LOG_ROOT", "STORE_RECORD", "Team", "TeamRun",
+    "ToolkitClone", "accepted_turn_ends", "analyst_seat", "chain_of", "child_turn", "cited", "closure",
+    "configured_seat", "coordinator_team", "cost_usd", "drive", "fresh_clone", "keep_artifacts", "log_dir",
+    "no_authoring", "open_team", "request_brief", "reviewer_check", "rows_of", "spawn_problems",
+    "spawn_records", "team_run", "tool_results", "toolkit_run", "turns_of", "open_sessions",
+    "watched_child_turn",
 ]

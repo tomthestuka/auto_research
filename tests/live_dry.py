@@ -33,6 +33,7 @@ proven to its first stage's model call only: a later stage needs a model's answe
 from __future__ import annotations
 
 import contextvars
+import functools
 import ipaddress
 import json
 import os
@@ -210,6 +211,9 @@ def _calling_unit() -> str:
 
 
 def _refuse_turns(cls: type, method: str) -> None:
+    # Wrapped, so it keeps the method's signature: a coding pipeline is checked against its contract's
+    # endpoints when its session is built (``coder.backend.conformance_problems``), before any turn.
+    @functools.wraps(getattr(cls, method))
     async def refused(self: Any, *_args: Any, **_kwargs: Any) -> Any:
         _refuse("model", f"{cls.__name__}.{method}")
 

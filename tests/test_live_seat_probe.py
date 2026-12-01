@@ -14,7 +14,8 @@ those before the batch spends anything.
 The 2026-08-20 lesson binds the design: a probe passed while the coder could not execute a single
 command, because every *stage* was reachable while one *actor* was hobbled. So each cell names the
 capability that seat uses and checks that seat did it — reviewer reads a paper and its figures,
-lead sustains a loop and files a form, worker calls a tool and cites a figure.
+worker calls a tool and opens a figure (the coordinator's seat is `test_live_lead_providers.py`'s, the reviewer's
+filing `test_live_blue_reviewer.py`'s reviewer-only cell with `--seats`, since step 6a row LV2).
 
 **Seats arrive through the configuration pointer, not by hand-built handles.** ``tests.seats``
 writes a whole configuration directory with ``models.yaml`` overridden and every other file copied
@@ -41,7 +42,6 @@ import pytest
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
-from tests.chain_stub import stub_chain_driver
 from tests.dev_logs import dev_log_path
 from tests.seats import from_seat, seated
 
@@ -213,122 +213,27 @@ def test_the_reviewer_seat_receives_a_paper_as_text_and_figures():
     assert read.scientific_critique.strip(), "no critique returned"
 
 
-# ── cell 2: the lead sustains a real cycle and files a form ─────────────────────────────
-
-
-def test_the_lead_seat_sustains_a_real_cycle_and_files_a_form(tmp_path, monkeypatch):
-    """The lead's loop is the longest in the pipeline and the one a weak agentic model fails at.
-
-    Driven through the **real** ``run_cycle`` on the real prompt with the real frozen stimulus, so
-    what is exercised is the loop this seat will actually run. The coding session is stubbed: a
-    real chain link costs $27-45 and the loop above it is what is under test.
-    """
-    from auto_research.agents.react import AUTHOR_CHAIN_TOOL, TURN_END_TOOL
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.models import load_registry
-    from auto_research.sandbox.workspace import create_run_workspace
-    from auto_research.schemas import AnalysisTask, AnalystReport, AnalystToolRequest
-    from auto_research.run_control import RunControl
-    from auto_research.units.wiring import wire_unit
-    from tests.live_store import run_stores, unit_context
-
-    fixture = Path(__file__).parent / "fixtures" / "lead_cycle_reports.json"
-    if not fixture.is_file():
-        pytest.skip(f"the frozen lead stimulus is not on this host: {fixture}")
-    rows = json.loads(fixture.read_text(encoding="utf-8"))["reports"]
-    # The frozen stimulus holds each worker's `tool_request` inside its report, as reports carried it
-    # before the briefs left them (row BR): read back as the brief it now is, on its edge to the lead
-    # by worker key (CLAUDE.md §9.8).
-    sources = ["analyst_worker_0", "analyst_worker_1"]
-    reports = [AnalystReport.model_validate({k: v for k, v in row["report"].items() if k != "tool_request"})
-               for row in rows]
-    requests = {source: AnalystToolRequest.model_validate(row["report"]["tool_request"])
-                for source, row in zip(sources, rows) if row["report"].get("tool_request")}
-
-    driven = stub_chain_driver(monkeypatch)
-
-    lead_seat, _, _ = _demo_seats()
-    figures = _figures()
-
-    with seated(analyst_lead=from_seat(lead_seat)):
-        handle = load_registry().resolve("analyst_lead").handles[0]
-        assert handle.config.model == lead_seat.model
-        recording = _Recording(handle)
-        # The role, its prompt and its tool loop all come from production. `AnalystAgent()`
-        # loads `prompts/analyst_lead.md` itself, and `wire_unit` is the call `run_research` makes
-        # (identity, folder, receipts, read-only tools with the catalog login, web source and
-        # retrieval) — a hand-built provider here once differed from it by five arguments.
-        lead = AnalystAgent(model=recording)
-        toolkit_root = configured_toolkit_root()
-        lead._figure_catalog["analyst_worker_0"] = list(figures)
-
-        async def cycle():
-            # The run's stores (the real store, made by migration item S11) and run_research's lead
-            # wiring.
-            from auto_research.monitor import RunMonitor
-
-            ledger = RunMonitor(jsonl_path=dev_log_path("seat-probe", "lead_stores", ".jsonl"))
-            run_id, control = ledger.run_id, RunControl(ledger=ledger)  # a run of its own: nothing carried over
-            create_run_workspace(run_id, ["analyst_lead"])
-            async with run_stores(run_id, ledger, control) as keys:
-                await wire_unit(lead, "analyst_lead", unit_context(run_id, ledger, control, keys))
-                return await lead.run_cycle(
-                    AnalysisTask(
-                        question=(
-                            "Reproduce the standard IXPE polarimetry result for Cyg X-1 from the "
-                            "observations in the data store, per-DU and combined."
-                        ),
-                        instructions="The workers have reported. Settle the toolkit question, then judge.",
-                    ),
-                    reports,
-                    sources=sources,
-                    tool_requests=requests,
-                    rounds_left=2,
-                    author_budget=3,
-                    toolkit_root=toolkit_root,
-                    worktree_base=toolkit_root,
-                    direct_branch="ai",
-                )
-
-        outcome = asyncio.run(cycle())
-
-    _record(
-        "lead_cycle",
-        {
-            "member": lead_seat.model,
-            "requests": recording.requests,
-            "filed": outcome.filed,
-            "links_driven": len(driven),
-            "tool_calls": len(recording.requests),
-            "decision": outcome.decision.model_dump() if outcome.decision else None,
-        },
-    )
-
-    assert outcome.filed is not None, (
-        "the lead ended its cycle without filing any form — this seat cannot drive the loop"
-    )
-    assert outcome.filed in (
-        TURN_END_TOOL,
-        "request_another_round",
-        "submit_adjudication",
-    )
-    # It must have used the loop, not answered from the seed turn alone.
-    assert len(recording.requests) >= 2, "the lead filed on its first turn without investigating"
-    # The figures must have reached a request: this seat is on a figure-bearing axis.
-    assert any(request["images"] for request in recording.requests), (
-        "no request carried a figure, so the lead judged its workers' plots blind"
-    )
-    if outcome.filed == AUTHOR_CHAIN_TOOL:
-        assert outcome.decision is not None and outcome.decision.tool_specs
-        for spec in outcome.decision.tool_specs:
-            assert spec.target_domain and spec.disposition and spec.validation_data
-
-
 # ── cell 3: the worker calls a real tool and sees a figure ──────────────────────────────
+#
+# Cells 2 (the lead sustains a cycle from a frozen pair of worker reports with their figures attached)
+# and 4 (the reviewer files a rendered report on a handed analysis report) were retired at step 6a row
+# LV2 (main's rulings): a coordinator is handed no reports or figure attachments, and the reviewer
+# reaches its analysis through its children. Their per-seat questions are asked by
+# ``tests/test_live_lead_providers.py`` cell 2 (any member on the coordinator seat) and
+# ``tests/test_live_blue_reviewer.py``'s reviewer-only cell run with ``--seats reviewer=<member>``.
 
 
-def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
+def _request_images(messages: Any, kwargs: dict) -> int:
+    """How many images a request carried: attached to the call, on a message, or on a tool result (a
+    figure ``view_receipt`` opened)."""
+    count = len(kwargs.get("images") or ())
+    for message in messages:
+        count += len(getattr(message, "figures", None) or ())
+        count += sum(len(getattr(part, "figures", None) or ()) for part in getattr(message, "results", None) or ())
+    return count
+
+
+def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path, monkeypatch):
     """The smallest member of the tree, in the seat that does the reduction and reads the plots.
 
     ``qwen3.7-plus`` has no current independent agentic benchmark, so whether it sustains a ReAct
@@ -336,104 +241,80 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
     that would read as a weak worker rather than as an unusable one. Alibaba has no provider-side
     tool search, so its whole catalogue is resident, which is a stated difference from the
     incumbent pair rather than a defect.
+
+    Production's own wiring (step 6a row LV2): a working analyst seat under the configured coordinator
+    on production's run path (``tests/live_team.py``: the launch with the real store, ``wire_seats``,
+    the run's teardown), over a fresh clone of the configured toolkit, the ``analyst`` role seated on
+    the demonstration's worker (``live_team.toolkit_run(seats=)``), its turn its parent's brief
+    (``live_team.child_turn``, the coordinator held in its turn, never called). A previous round's plot
+    reaches it the way a figure reaches any unit since step 6a: a receipt its brief names, which it opens
+    with ``view_receipt``.
     """
     from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.env import toolkit_root as configured_toolkit_root
-    from auto_research.models import load_registry
-    from auto_research.sandbox.registry import ToolkitRegistry
-    from auto_research.sandbox.workspace import create_run_workspace
-    from auto_research.schemas import AnalysisTask, AnalystReport
-    from auto_research.units.wiring import wire_unit
-    from tests.live_store import run_stores, unit_context
+    from auto_research.models.types import ModelHandle
+    from auto_research.monitor import RunMonitor
+    from auto_research.monitor.events import CURRENT_INSTANCE
+    from auto_research.provenance import ReceiptStore
+    from auto_research.sandbox.workspace import run_dir
+    from tests import live_team
 
     _, _, pair = _demo_seats()
     worker_seat = next(m for m in pair.members if m.provider == "dashscope")
-    figures = _figures(limit=1)
+    (figure,) = _figures(limit=1)
+    worker = "analyst_worker_0"
+    run, _toolkit = live_team.toolkit_run(monkeypatch, "seat_probe_worker", seats={"analyst": from_seat(worker_seat)})
+    run.ledger = dev_log_path("seat-probe", "worker_ledger", ".jsonl")
+    monitor = RunMonitor(chatter=10, jsonl_path=run.ledger, run_id=run.run_id)
+    requests: list[dict] = []
+    real_call = ModelHandle.call
 
-    toolkit_root = configured_toolkit_root()
-    registry = ToolkitRegistry(toolkit_root)
-    try:
-        registry.load()
-    except Exception as exc:  # noqa: BLE001 — a science-stack absence is not this probe's subject
-        pytest.skip(f"toolkit registry did not load on this host: {type(exc).__name__}: {exc}")
+    async def recorded(self, messages, **kwargs):
+        # What each of the worker's requests carried: the attachment checks are about the request, and
+        # a test reading only the response cannot see a parameter silently dropped.
+        if CURRENT_INSTANCE.get() == worker:
+            requests.append({"images": _request_images(messages, kwargs), "model": self.config.model,
+                             "tools": [t["name"] for t in (kwargs.get("tools") or [])],
+                             "schema": getattr(kwargs.get("schema"), "__name__", None)})
+        return await real_call(self, messages, **kwargs)
 
-    with seated(analyst_worker=from_seat(worker_seat)):
-        handle = load_registry().resolve("analyst").handles[0]
-        assert handle.config.model == worker_seat.model
-        recording = _Recording(handle)
-        # Production's own wiring, not a look-alike: `AnalystAgent.analyze` runs its inner
-        # ReAct tool loop ONLY when a sandbox and a registry are attached, and otherwise falls
-        # back to a plain structured call. A hand-built worker therefore never calls a tool, and a
-        # probe on one cannot tell a model that will not drive a loop from a model never given one.
-        # `wire_unit` is the same call `run_research` makes (its shell, `bash_exec`, included; the
-        # settings default to the configured ones, so the REPL and the shell are production's).
-        run_id = "seat-probe"
-        create_run_workspace(run_id, ["analyst_worker_0"])
-        worker = AnalystAgent(model=recording)
-        task = AnalysisTask(
-            question=(
-                "Before any reduction, inventory what is available: list the IXPE observations "
-                "the data store holds, and state which tool you would call to produce a 2-8 keV "
-                "polarization cube and what arguments it takes. Then look at the attached figure "
-                "from a previous run and say what it plots."
-            ),
-            instructions=(
-                "Use your tools to answer from what the store and the toolkit hold. Report honestly "
-                "if a capability is missing."
-            ),
+    monkeypatch.setattr(ModelHandle, "call", recorded)
+
+    async def step(team):
+        store = ReceiptStore.for_run(run_dir(run.run_id))
+        plot = store.mint(source=live_team.COORDINATOR, kind="figure", produced_by=figure.produced_by,
+                          path=Path(figure.path), caption=figure.caption, mime_type=figure.mime_type)
+        brief = (
+            "Before any reduction, inventory what is available: list the IXPE observations the data store "
+            "holds, and state which tool you would call to produce a 2-8 keV polarization cube and what "
+            f"arguments it takes. Then open the figure {plot.handle} from a previous round with view_receipt "
+            "and say what it plots. Use your tools to answer from what the store and the toolkit hold, and "
+            "report honestly if a capability is missing."
         )
-        # A peer's figures reach a worker on that peer's *report*, which is the production
-        # channel: `analyze` pulls `report.figures` off every peer report it is handed. Passing
-        # them any other way would exercise a path production does not have.
-        peer = AnalystReport(
-            summary="A previous round produced this diagnostic plot for the same source.",
-            figures=list(figures),
-            status="succeeded",
-        )
-        async def main():
-            # The run's stores and the worker's own keys, as run_research takes them (the real
-            # store, made by migration item S11); revoked after the sandbox closes.
-            from auto_research.monitor import RunMonitor
+        return await live_team.child_turn(team, live_team.COORDINATOR, worker, brief)
 
-            ledger = RunMonitor(jsonl_path=dev_log_path("seat-probe", "worker_stores", ".jsonl"))
-            async with run_stores(run_id, ledger) as keys:
-                run = unit_context(run_id, ledger, None, keys)
-                try:
-                    # Its shell starts as it is wired: a shell that fails to start fails the cell.
-                    await wire_unit(worker, "analyst_worker_0", run)
-                    assert worker.sandbox is not None and worker.registry is not None, (
-                        "the production wiring did not attach a sandbox and a registry"
-                    )
-                    return await worker.analyze(task, peer_reports=[peer])
-                finally:
-                    for close in (*(sandbox.shutdown for sandbox in run.sandboxes), run.processes.shutdown):
-                        try:  # leaf to root
-                            await close()
-                        except Exception:  # noqa: BLE001 — teardown never fails a measured cell
-                            pass
-
-        report = asyncio.run(main())
+    report = live_team.drive(run, monitor, live_team.coordinator_team(
+        run, name="seat_probe_worker", workers=(live_team.analyst_seat(worker, live_team.COORDINATOR),)), step)
 
     _record(
         "worker_loop",
         {
             "member": worker_seat.model,
-            "requests": recording.requests,
+            "requests": requests,
             "status": report.status,
             "summary": report.summary,
             "findings": report.findings,
-            "tools_declared": recording.requests[0]["tools"] if recording.requests else [],
+            "tools_declared": requests[0]["tools"] if requests else [],
+            "cost_usd": live_team.cost_usd(monitor),
         },
     )
 
+    assert requests and {r["model"] for r in requests} == {worker_seat.model}, (
+        f"the worker did not run on the seated member {worker_seat.model}: {requests[:1]}")
     # Per-actor capability, not stage coverage: this seat must have called a tool.
-    assert len(recording.requests) >= 2, (
-        "the worker answered from the seed turn without calling a single tool"
-    )
-    assert recording.requests[0]["tools"], "no tools were declared to the worker"
-    assert any(request["images"] for request in recording.requests), (
-        "no request carried the peer figure, so this seat would judge plots blind"
+    assert len(requests) >= 2, "the worker answered from the seed turn without calling a single tool"
+    assert requests[0]["tools"], "no tools were declared to the worker"
+    assert any(request["images"] for request in requests), (
+        "no request carried the previous round's figure, so this seat would judge plots blind"
     )
     assert report.status in ("succeeded", "failed")  # F9: agent-declared, two values
     assert report.summary.strip(), "the worker produced no report body"
@@ -442,124 +323,26 @@ def test_the_worker_seat_drives_a_tool_loop_and_sees_a_figure(tmp_path):
     #
     # `turn_end` must be OFFERED (F5c): it is how a worker's loop ends now, and a loop with no
     # terminal tool has no way to finish except by falling silent.
-    assert TURN_END_TOOL in recording.requests[0]["tools"], (
-        f"turn_end was not declared to the worker; it had {recording.requests[0]['tools']}"
+    assert TURN_END_TOOL in requests[0]["tools"], (
+        f"turn_end was not declared to the worker; it had {requests[0]['tools']}"
     )
-    assert EDIT_REPORT_TOOL in recording.requests[0]["tools"]
+    assert EDIT_REPORT_TOOL in requests[0]["tools"]
 
-    # **NO REQUEST CARRIED AN OUTPUT SCHEMA** — this is the F5d assertion, and it is the precise
-    # one. The deleted fallback compose was a structured call, so a schema on any request means
-    # the harness composed a report on the model's behalf. That path was the only one that sent a
-    # worker the runtime-owned `figures`/`FigureRef` tree, which `_sanitize_strict` promoted to
-    # *required*, which is how four invented `placeholder_*` digests killed slot 5 one line before
-    # they would have been discarded. If it is gone, no request has a schema.
-    schemas = [r["schema"] for r in recording.requests if r["schema"]]
+    # **NO REQUEST CARRIED AN OUTPUT SCHEMA** — the F5d assertion. The deleted fallback compose was a
+    # structured call, so a schema on any request means the harness composed a report on the model's
+    # behalf (the path that killed slot 5 with four invented `placeholder_*` digests).
+    schemas = [r["schema"] for r in requests if r["schema"]]
     assert not schemas, f"a report was composed on the model's behalf via schema(s) {schemas}"
 
-    # Whether this seat actually ends on the terminal is model behaviour, so it is RECORDED and
-    # only its consequence is asserted: a report exists iff the model wrote one with edit_report,
-    # because nothing writes one for it. A worker that never wrote one gets the honest `failed`.
+    # `child_turn` returns only a report filed through an accepted `turn_end` (nothing writes one for
+    # the model); whether the work succeeded is recorded, and an honest failure still says why.
     _record("worker_turn_end", {
         "member": worker_seat.model,
-        "turn_end_declared": TURN_END_TOOL in recording.requests[0]["tools"],
+        "turn_end_declared": TURN_END_TOOL in requests[0]["tools"],
         "status": report.status,
         "summary_chars": len(report.summary or ""),
         "figures_cited": len(report.figures or []),
-        "requests": len(recording.requests),
+        "requests": len(requests),
     })
     if report.status == "failed" and not (report.figures or []):
-        # Permitted and informative: the seat did not complete the work, which under F9 is a
-        # correct outcome it declares for itself rather than one the harness infers.
         assert report.summary.strip(), "an honest failure must still say what blocked it"
-
-
-def test_the_reviewer_seat_files_a_rendered_report(tmp_path):
-    """The reviewer writes ONE plain-text report in its loop; its `turn_end` renders and compiles it.
-
-    The reviewer as a unit (2026-09-24): no structured output anywhere, and no LaTeX written by
-    the model. The report's numbers are checked against receipts and the runtime typesets it. Two
-    reasons this needs a live cell rather than a deterministic one:
-
-    1. **Model behaviour.** Whether a seat can file a complete, grounded report through
-       `edit_report` + `turn_end` — quoting every number from a receipt — is unmeasured.
-    2. **The contrast arm's reviewer is the model recorded as failing structured output**
-       (`qwen3.8-max`, 2026-08-24: unresolved `$ref` in `list[Model]` fields). This path asks it for
-       tool arguments only.
-
-    Wiring is production's own (`wire_unit`), so a pass means the reviewer's real
-    surface worked, not a look-alike's.
-    """
-    import uuid
-
-    from auto_research.agents.react import EDIT_REPORT_TOOL, TURN_END_TOOL
-    from auto_research.agents.reviewer_tools import READ_PAPER_TOOL, ReviewerRender
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.models import load_registry
-    from auto_research.schemas import AnalystReport, ResearchRequest
-    from auto_research.units.wiring import RunContext, wire_unit
-
-    _, reviewer_seat, _ = _demo_seats()
-    figures = _figures(limit=1)
-    run_id = f"seat-probe-{uuid.uuid4().hex[:8]}"
-
-    with seated(reviewer=from_seat(reviewer_seat)):
-        handle = load_registry().resolve("reviewer").handles[0]
-        assert handle.config.model == reviewer_seat.model
-        recording = _Recording(handle)
-        reviewer = ReviewerAgent(model=recording)
-        # A live ledger, written as it happens: a stalled run must leave the trace of what it was
-        # doing, not only an end-of-test record (a first run stalled 15 min with nothing to read).
-        from auto_research.monitor import RunMonitor
-
-        ledger = dev_log_path("seat-probe", "reviewer_report_ledger", ".jsonl")
-        asyncio.run(wire_unit(reviewer, "reviewer",
-                              RunContext(run_id=run_id, monitor=RunMonitor(chatter=10, jsonl_path=ledger))))
-        print(f"\n[seat-probe] reviewer ledger -> {ledger}")
-        store = reviewer.receipts
-        for figure in figures:
-            store.mint(source="analyst_worker_0", kind="figure", produced_by=figure.produced_by,
-                       path=Path(figure.path), caption=figure.caption, mime_type=figure.mime_type)
-        result = store.mint(source="analyst_worker_0", kind="result", produced_by="xspec_utils.fit",
-                            data="PD = 3.41 +/- 0.14 percent\nPA = -20.3 +/- 1.2 deg\n")
-        report = AnalystReport(
-            summary=f"2-8 keV polarization measured from the May 2022 IXPE observation {{{{{result.handle}}}}}.",
-            findings=[f"PD = 3.41 +/- 0.14 percent {{{{{result.handle}}}}}",
-                      f"PA = -20.3 +/- 1.2 deg {{{{{result.handle}}}}}"],
-            figures=list(figures),
-            status="succeeded",
-        )
-        render = ReviewerRender(report_dir=tmp_path / "report", run_id=run_id)
-        filed = asyncio.run(reviewer.review(
-            ResearchRequest(question="Reproduce the Cyg X-1 May-2022 IXPE polarization."),
-            arrived="analysts", report=report, budgets={"librarian": 0, "analysts": 0},
-            render=render,
-        ))
-
-    tex = render.render.tex_path if render.render is not None else None
-    _record("reviewer_report", {
-        "member": reviewer_seat.model,
-        "requests": recording.requests,
-        "render_attempts": render.attempts,
-        "renderer_errors": render.renderer_errors,
-        "filed": filed.model_dump(mode="json"),
-        "tex_head": tex.read_text(encoding="utf-8")[:400] if tex and tex.is_file() else "",
-    })
-
-    # The tools must have been offered: this seat cannot do the job without them.
-    assert recording.requests, "the reviewer was never called"
-    declared = recording.requests[0]["tools"]
-    for name in (EDIT_REPORT_TOOL, TURN_END_TOOL, READ_PAPER_TOOL):
-        assert name in declared, f"{name} was not declared; got {declared}"
-    assert "open_paper" not in declared and "file_edit" not in declared
-
-    # No output schema anywhere: the report is tool arguments, validated at turn_end.
-    schemas = [r["schema"] for r in recording.requests if r["schema"]]
-    assert not schemas, f"the reviewer still composed through a schema: {schemas}"
-
-    # Per-actor capability: it filed a final report, and the harness rendered what it filed.
-    assert filed.assign_to == "human", "no passes were left, so it had to report to the human"
-    assert render.attempts >= 1 and tex is not None and tex.is_file()
-    # A compile failure here is the renderer's defect, never the seat's.
-    assert not render.renderer_errors, render.renderer_errors
-
-

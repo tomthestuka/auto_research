@@ -11,7 +11,7 @@ member the cell seats, through the configuration pointer (``tests.seats.seated``
 override when it has one, else the role's first configured member whose provider pairs with the
 runtime (``sandbox.coder.harness.HARNESS_ENDPOINTS``: ``claude-agent-sdk`` an Anthropic member,
 ``openai-codex`` an OpenAI one; ``auto_research`` the first member). A role with no such member
-borrows one from the role ``AUTO_RESEARCH_HARNESS_SEAT`` names (e.g. ``analyst_worker`` for the
+borrows one from the role ``AUTO_RESEARCH_HARNESS_SEAT`` names (e.g. ``analyst`` for the
 librarian on ``openai-codex``: the worker's OpenAI member, the librarian's tier); a member, borrowed or
 given, that does not pair is refused here. Code under test resolves the seat through its ordinary
 path (``units.runtime.driver_for``) and the launch's pairing check

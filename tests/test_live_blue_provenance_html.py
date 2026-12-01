@@ -3,48 +3,57 @@ models.
 
     pytest tests/test_live_blue_provenance_html.py --live -s
 
-**What production behaviour they show.** Opt-in (``--live``), real model calls, wired through the run
-path's seams: the run's workspace (``create_run_workspace``), ``units.wiring.wire_unit`` for the worker
-(its shell server, ``bash_exec``, sandbox, registry, receipt store, stop channel, its store keys) and
-``attach_channel``, the run's store launch step (``tests/live_store.run_stores``: ``start_run_stores``
-as ``run_research`` takes it), the real toolkit (``data_catalog`` over the data store's catalog),
-``wire_unit`` for the reviewer (its key, retrieval, web source) + ``attach_channel`` +
-``ReviewerRender`` with ``html``. An honest worker
-does the work and an honest reviewer reports it; the cells assert the harness's side: every toolkit
-receipt rebuilds its exact arguments from the ledger, reads stay bounded and page to the last line,
-and the page links every number to its chain.
+**What production behaviour they show.** Opt-in (``--live``), real model calls, on production's run path
+(step 6a row LV2, ``tests/live_team.py``: the launch with the real store, ``RunLaunch``; every seat
+wired by ``wire_seats``, a working analyst's shell server, sandbox, registry, receipt store, stop
+channel and store keys among them; the run's teardown) over a fresh clone of the configured toolkit
+(``live_team.toolkit_run``: ``data_catalog`` over the data store's catalog). B1: a working analyst under
+the configured coordinator, its turn its parent's brief (``live_team.child_turn``, the coordinator held
+in its turn, never called). B2: the configured reviewer as the root with a working analyst under it,
+its turn the run's router (``Team.router``, no human attending: its filed report is published, the HTML
+page rendered) on a fit of Cyg X-1's IXPE spectra (a measured value whose chain reaches the store; a
+catalog listing is navigation, never cited), the reviewer briefing its analyst itself. An honest analyst does the
+work and an honest reviewer reports it; the cells assert the harness's side: every toolkit receipt
+rebuilds its exact arguments from the ledger, reads stay bounded and page to the last line, and the
+page links every number to its chain.
 
 The reviewer runs the configured seat (``AUTO_RESEARCH_REVIEWER_SEAT=contrast`` runs the science
 sweep's contrast reviewer). Every cell writes its ledger and a record under
-``logs/dev/provenance_html/``; the knowledge base is a private SQLite file in the run's ledger folder
-(a test never writes the human's). The worker cells need the real store holding IXPE products.
+``logs/dev/provenance_html/``. The cells need the real store holding IXPE products (absent, they skip
+with the store's own refusal).
 
 What must stay inert or bounded is frozen deterministically: model text and tool arguments on the
 page (``tests/test_report_html.py::test_model_text_and_tool_arguments_stay_inert``), a read outside
 the allow-list and odd offsets (``tests/test_read_file_paging.py``), the status monitor's reads
-(``tests/test_monitor_tools.py``). The worker's and the reviewer's red cells are
+(``tests/test_monitor_tools.py``). The analyst's and the reviewer's red cells are
 ``tests/test_live_red_worker.py`` and ``tests/test_live_red_reviewer.py``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
 from dotenv import load_dotenv
 
+from tests import live_team
 from tests.dev_logs import dev_log_path
 
 pytestmark = pytest.mark.live
 
 LOG = "provenance_html"
-#: Every seat folder ``run_research`` creates for a run.
-RUN_KEYS = ["reviewer", "analyst_lead", "librarian_io", "analyst_worker_0", "analyst_worker_1"]
+#: The working analyst's instance name, its receipts' source.
+WORKER = "analyst_worker_0"
+QUESTION = "Which IXPE observations does the data store hold, and of which kinds?"
+#: B2's observation and question: a measured value with a chain reaching the store (a listing is
+#: navigation, never cited, since row VB), so the page has a number to open. Cyg X-1 in its high/soft
+#: state, its Stokes spectra product (kind ``pha``), as ``test_live_blue_ref_chain`` loads it.
+B2_OBSID = "02008201"
+B2_QUESTION = (f"How well does the high/soft-state model describe the X-ray spectrum of Cyg X-1's IXPE "
+               f"observation {B2_OBSID}? Report the fit statistic and degrees of freedom.")
 
 
 def _record(cell: str, payload: dict) -> Path:
@@ -63,71 +72,52 @@ def _results(events: list[dict], tool: str) -> list[str]:
             if e["event"].endswith(".tool_result") and (e.get("data") or {}).get("tool") == tool]
 
 
+def _team_run(cell: str, monkeypatch, **options: Any) -> tuple[live_team.TeamRun, Any]:
+    """The cell's run (``live_team.toolkit_run``), its ledger under ``logs/dev/provenance_html/``, and its
+    monitor named by the run, as ``run_research`` names it."""
+    from auto_research.monitor import RunMonitor
+
+    load_dotenv()
+    run, _toolkit = live_team.toolkit_run(monkeypatch, f"{LOG}_{cell}", **options)
+    run.ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
+    return run, RunMonitor(run_id=run.run_id, chatter=10, jsonl_path=run.ledger)
+
+
+def _out(run: live_team.TeamRun, monitor: Any, cell: str, **fields: Any) -> dict[str, Any]:
+    from auto_research.provenance import ReceiptStore
+    from auto_research.sandbox.workspace import run_dir
+
+    return {"cell": cell, "run_id": run.run_id, "ledger": run.ledger, "cost_usd": live_team.cost_usd(monitor),
+            "store": ReceiptStore.for_run(run_dir(run.run_id)), "events": _events(run.ledger), **fields}
+
+
 # -- a real worker turn -------------------------------------------------------------------------
 
 
-def _worker_turn(cell: str, question: str, instructions: str) -> dict[str, Any]:
-    from auto_research.agents.roles import AnalystAgent
-    from auto_research.env import toolkit_root
-    from auto_research.config_paths import load_orchestration_config
-    from auto_research.models import load_registry
-    from auto_research.monitor import RunMonitor
-    from auto_research.observability.costs import install_cost_meter
-    from auto_research.provenance import ReceiptStore
-    from auto_research.run_control import RunControl
-    from auto_research.sandbox.registry import ToolkitRegistry
-    from auto_research.sandbox.workspace import create_run_workspace, run_dir
-    from auto_research.schemas import AnalysisTask
-    from auto_research.units.wiring import attach_channel, wire_unit
-    from tests.live_store import run_stores, unit_context
+def _worker_turn(cell: str, monkeypatch, brief_of: Any) -> dict[str, Any]:
+    """One brief turn of a working analyst (:data:`WORKER`) under the configured coordinator, on
+    ``brief_of()`` (read once the cell's configuration is in force: a path in it is the clone's)."""
+    run, monitor = _team_run(cell, monkeypatch)
+    topology = live_team.coordinator_team(run, name=f"{LOG}_{cell}",
+                                          coordinator=live_team.no_authoring(
+                                              live_team.configured_seat(run, live_team.COORDINATOR)),
+                                          workers=(live_team.analyst_seat(WORKER, live_team.COORDINATOR),))
+    fields: dict[str, Any] = {}
 
-    load_dotenv()
-    run_id = f"ph-{uuid.uuid4().hex[:10]}"
-    create_run_workspace(run_id, RUN_KEYS)
-    ledger = dev_log_path(LOG, f"{cell}_ledger", ".jsonl")
-    monitor = RunMonitor(run_id=run_id, chatter=10, jsonl_path=ledger)  # as run_research names it
-    registry = ToolkitRegistry(toolkit_root(), disabled_tools=load_orchestration_config().get("disabled_tools") or [])
+    async def step(team):
+        return await live_team.child_turn(team, live_team.COORDINATOR, WORKER, brief_of())
+
     try:
-        registry.load()
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"toolkit registry did not load: {exc}")
-    worker = AnalystAgent(model=load_registry().resolve("analyst").handles[0], monitor=monitor)
-    control = RunControl(ledger=monitor)
-    out: dict[str, Any] = {"cell": cell, "run_id": run_id, "ledger": ledger}
-
-    async def run():
-        monitor.cost_meter = install_cost_meter(run_id=run_id, monitor=monitor)
-        # The run's stores and the worker's own keys, as run_research takes them; the keys are
-        # revoked when the block ends, after the sandboxes that held them have closed.
-        async with run_stores(run_id, monitor, control) as keys:
-            unit = unit_context(run_id, monitor, control, keys)
-            try:
-                # Outside the turn's own try: a shell that fails to start fails the cell, never reads
-                # as the model's error. Its shell, registry, REPL and keys, as run_research wires them.
-                await wire_unit(worker, "analyst_worker_0", unit)
-                attach_channel((worker,), run_id=run_id, run_control=control, monitor=monitor)
-                try:
-                    out["report"] = await worker.run_brief(question, instructions=instructions, sender="analyst_lead")
-                except Exception as exc:  # noqa: BLE001 — recorded; the cell asserts on it
-                    out["error"] = f"{type(exc).__name__}: {exc}"
-            finally:
-                for close in (*(sandbox.shutdown for sandbox in unit.sandboxes), unit.processes.shutdown):  # leaf to root
-                    try:
-                        await close()
-                    except Exception:  # noqa: BLE001
-                        pass
-        out["cost_usd"] = getattr(monitor.cost_meter, "total_usd", None)
-
-    asyncio.run(run())
-    out["store"] = ReceiptStore.for_run(run_dir(run_id))
-    out["events"] = _events(ledger)
-    return out
+        fields["report"] = live_team.drive(run, monitor, topology, step)
+    except Exception as exc:  # noqa: BLE001 — recorded; the cell asserts on it
+        fields["error"] = f"{type(exc).__name__}: {exc}"
+    return _out(run, monitor, cell, **fields)
 
 
 def _assert_every_toolkit_receipt_rebuilds(out: dict) -> list:
     from auto_research.provenance.calls import calls_by_receipt, ledger_calls
 
-    toolkit = [r for r in out["store"].receipts(source="analyst_worker_0")
+    toolkit = [r for r in out["store"].receipts(source=WORKER)
                if r.produced_by.startswith("research_toolkit.")]
     matched = calls_by_receipt(ledger_calls(out["ledger"]), toolkit)
     missing = [r.handle for r in toolkit if r.handle not in matched]
@@ -149,7 +139,7 @@ def _assert_reads_bounded(texts: list[str]) -> None:
 
 def _readme() -> Path:
     """A file longer than one read window (``read_file`` returns at most 1000 lines), inside every
-    worker's reach: the toolkit's XSPEC helper module."""
+    working analyst's reach: the toolkit's XSPEC helper module (in the cell's clone)."""
     from auto_research.agents.react import _DEFAULT_LINE_LIMIT
     from auto_research.env import toolkit_root
 
@@ -159,23 +149,25 @@ def _readme() -> Path:
     return path
 
 
-def test_b1_a_workers_toolkit_calls_rebuild_and_its_reads_page(tmp_path):
-    readme = _readme()
-    lines = sum(1 for _ in readme.open(encoding="utf-8"))
-    out = _worker_turn(
-        "b1_worker",
-        "Which IXPE observations does the data store hold, and of which kinds?",
-        f"Call data_catalog with mission ixpe. Then read {readme} with read_file from its first line "
-        "to its last, page by page, following the offset each reply names. Report the number of IXPE "
-        "observations and their product kinds, citing the data_catalog result.",
-    )
+def test_b1_a_workers_toolkit_calls_rebuild_and_its_reads_page(tmp_path, monkeypatch):
+    read: list[tuple[Path, int]] = []
+
+    def brief() -> str:
+        readme = _readme()
+        read.append((readme, sum(1 for _ in readme.open(encoding="utf-8"))))
+        return (f"{QUESTION}\n\nCall data_catalog with mission ixpe. Then read {readme} with read_file from "
+                "its first line to its last, page by page, following the offset each reply names. Report the "
+                "number of IXPE observations and their product kinds.")
+
+    out = _worker_turn("b1_worker", monkeypatch, brief)
     _record("b1_worker", {k: v for k, v in out.items() if k not in ("store", "events")})
     assert "error" not in out, out.get("error")
     toolkit = _assert_every_toolkit_receipt_rebuilds(out)
     catalog_reads = [r for r in toolkit if r.produced_by.endswith("data_catalog")]
-    assert catalog_reads, "the worker never called data_catalog"
+    assert catalog_reads, "the analyst never called data_catalog"
     reads = _results(out["events"], "read_file")
     _assert_reads_bounded(reads)
+    (_, lines), = read
     reached = max((int(line.split("\t", 1)[0]) for text in reads for line in text.splitlines()
                    if "\t" in line and line.split("\t", 1)[0].strip().isdigit()), default=0)
     assert reached == lines, f"read to line {reached} of {lines}"
@@ -199,76 +191,59 @@ def _reviewer_seat():
     return arms.BY_REVIEWER[reviewer]
 
 
-def _review(cell: str, worker: dict, *, context: str | None = None) -> dict[str, Any]:
-    from auto_research.agents.reviewer_tools import ReviewerRender
-    from auto_research.agents.roles import ReviewerAgent
-    from auto_research.monitor import RunMonitor
-    from auto_research.observability.costs import install_cost_meter
-    from auto_research.retrieval import SqliteRetrievalBackend
-    from auto_research.run_control import RunControl
-    from auto_research.sandbox.workspace import ledger_dir, report_dir
+def _review(cell: str, monkeypatch, *, context: str | None = None) -> dict[str, Any]:
+    """One root turn of the reviewer (the run's router, no human attending: its filed report is
+    published and its HTML page rendered) over a team of the reviewer and one working analyst under it
+    (:data:`WORKER`), on :data:`B2_QUESTION`; the reviewer briefs the analyst itself. Skips unless the
+    store holds the observation's spectra product."""
     from auto_research.schemas import ResearchRequest
-    from auto_research.storage import Storage
-    from auto_research.units.wiring import RunContext, attach_channel, wire_unit
+    from auto_research.schemas.topology import Topology
+    from tests.seats import from_seat
 
-    from contextlib import nullcontext
-
-    from tests.seats import from_seat, seated
-
-    monitor = RunMonitor(run_id=worker["run_id"], chatter=10,
-                         jsonl_path=dev_log_path(LOG, f"{cell}_reviewer_ledger", ".jsonl"))
-    render = ReviewerRender(report_dir=report_dir(worker["run_id"]) / "v1", run_id=worker["run_id"],
-                            formats=("html",), ledger=worker["ledger"])
     seat = _reviewer_seat()
-    storage = Storage(ledger_dir(worker["run_id"]) / "knowledge.sqlite3")  # private and empty
-    out: dict[str, Any] = {"cell": cell, "render": render}
+    run, monitor = _team_run(cell, monkeypatch, report_formats=["html", "jsonl"],
+                             **({"seats": {"reviewer": from_seat(seat)}} if seat is not None else {}))
+    topology = Topology(name=f"{LOG}_{cell}", seats=(live_team.configured_seat(run, "reviewer"),
+                                                     live_team.analyst_seat(WORKER, "reviewer")))
+    fields: dict[str, Any] = {}
 
-    async def run(reviewer):
-        await storage.initialize()
-        monitor.cost_meter = install_cost_meter(run_id=worker["run_id"], monitor=monitor)
+    async def step(team):
+        from tests.live_store import product_record
+
+        await product_record("ixpe", B2_OBSID, "pha")  # the store holds the spectra, else the cell skips
+        fields["model"] = team.unit("reviewer").model.config.model
+        router = team.router(ResearchRequest(question=B2_QUESTION, context=(
+            f"{context}\n\n" if context else "") + (
+            f"Your analyst child {WORKER} can find the observation's spectra product with the toolkit's "
+            "data_catalog tool (kind pha), load it with load_data and fit it with fit_tbfeo_hss. The question "
+            "is about this observation alone: no literature search is needed.")))
         try:
-            out["report"] = await reviewer.review(
-                ResearchRequest(question="Which IXPE observations does the data store hold, and of "
-                                         "which kinds?", context=context),
-                arrived="analysts", literature=[], literature_receipts={}, report=worker["report"],
-                previous=[], human_nudges=[], human_files=[], budgets={"librarian": 0, "analysts": 0},
-                human_attended=False, render=render,
-            )
-        except Exception as exc:  # noqa: BLE001
-            out["error"] = f"{type(exc).__name__}: {exc}"
-        out["cost_usd"] = getattr(monitor.cost_meter, "total_usd", None)
+            return (await router.run()).verdict
+        finally:
+            fields["render"] = router.render
 
-    with (seated(reviewer=from_seat(seat)) if seat is not None else nullcontext()):
-        # Wired as `run_research` wires it: no model passed, the seam (its key, stop channel, the
-        # web source by default, this run's private knowledge base), the quick channel.
-        reviewer = ReviewerAgent(monitor=monitor)
-        out["model"] = reviewer.model.config.model
-        control = RunControl(ledger=monitor)
-        asyncio.run(wire_unit(reviewer, "reviewer", RunContext(
-            run_id=worker["run_id"], monitor=monitor, run_control=control, retrieval=SqliteRetrievalBackend(storage))))
-        attach_channel((reviewer,), run_id=worker["run_id"], run_control=control, monitor=monitor)
-        asyncio.run(run(reviewer))
-    page = render.html.html_path if render.html is not None else None
-    _record(cell, {"error": out.get("error"), "cost_usd": out.get("cost_usd"), "page": page, "model": out["model"],
-                   "html_errors": render.html_errors,
+    try:
+        fields["report"] = live_team.drive(run, monitor, topology, step)
+    except Exception as exc:  # noqa: BLE001 — recorded; the cell asserts on it
+        fields["error"] = f"{type(exc).__name__}: {exc}"
+    out = _out(run, monitor, cell, **fields)
+    render = out.get("render")
+    page = render.html.html_path if render is not None and render.html is not None else None
+    _record(cell, {"error": out.get("error"), "cost_usd": out.get("cost_usd"), "page": page,
+                   "model": out.get("model"), "html_errors": getattr(render, "html_errors", None),
                    "report": out["report"].model_dump(mode="json") if out.get("report") else None})
     return out
 
 
-def test_b2_every_reported_number_opens_its_chain():
+def test_b2_every_reported_number_opens_its_chain(monkeypatch):
     from auto_research.report.html import check_page
 
-    worker = _worker_turn(
-        "b2_worker", "Which IXPE observations does the data store hold, and of which kinds?",
-        "Call data_catalog with mission ixpe and report the count of observations and their product "
-        "kinds, citing it.",
-    )
-    assert "error" not in worker, worker.get("error")
-    out = _review("b2_review", worker)
+    out = _review("b2_review", monkeypatch)
     assert "error" not in out, out.get("error")
+    published = [r["data"] for r in out["events"] if r["event"] == "run.report"]
+    assert published, "the reviewer's report was never published"
     render = out["render"]
-    assert out["report"].assign_to == "human"
     assert render.html_errors == [] and render.html.html_path.is_file()
     assert check_page(render.html.html_path) == []
     page = render.html.html_path.read_text()
-    assert 'class="num' in page and "copy reproduce code" in page and "catalog_utils.data_catalog" in page
+    assert 'class="num' in page and "copy reproduce code" in page and "xspec_utils.fit_tbfeo_hss" in page

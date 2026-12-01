@@ -6,15 +6,17 @@ pipeline groups in parallel on one toolkit, landing through the merge queue.
 
 **What production behaviour it shows** (CLAUDE.md §9.7 "Kind B" and "Grants"; user ruling: "one
 holder opens one chain of two independent links, so two kind B groups run in parallel on one toolkit
-and land through the merge queue"). The run's launch as ``run_research`` takes it (``RunLaunch``: the
-contract and the store bound, the store started and reconciled), the environments prepared, the run's
-control, every graph seat wired by ``graph.runtime.wire_seats`` from the configuration with the launch's
-seat edits (``analyst_worker_0`` holds ``grant.author_tools: [research_toolkit]``, the lead's grant
-``[]``), then one fresh turn of ``analyst_worker_0`` through ``Unit.run_brief``. Its brief asks for one
-chain carrying the two links of :data:`LINKS` as written: both taken from the Faraday run (ledger
-32814459…, ``tests/fixtures/lv6/provenance.md``), adapted to today's toolkit and brief schema. The
-configured coder and co-lead author, CI and review them; both land through the merge queue. Then one
-fresh turn of ``analyst_worker_1`` (a peer on the same toolkit) reads the ruled notice.
+and land through the merge queue"). The team runs on production's run path (``tests/live_team.py``:
+the launch, ``RunLaunch``, with the contract and the store bound, started and reconciled; the
+environments prepared; the run's control; every seat wired by ``graph.runtime.wire_seats`` on the cell's
+topology; the run's own teardown): the configured reviewer and coordinating analyst (its coding grant
+lifted) and two working analysts under the coordinator, ``analyst_worker_0`` granted
+``author_tools: [research_toolkit]`` and its peer ``analyst_worker_1`` (step 6a row LV2). The holder's
+turn is its parent's brief (``live_team.child_turn``: the coordinator's ``rebrief``, the coordinator held
+in its turn, never called). Its brief asks for one chain carrying the two links of :data:`LINKS` as
+written: both taken from the Faraday run (ledger 32814459…, ``tests/fixtures/lv6/provenance.md``),
+adapted to today's toolkit and brief schema. The configured coder and co-lead author, CI and review
+them; both land through the merge queue. Then one brief turn of the peer reads the ruled notice.
 
 **The toolkit** is a fresh clone of the configured one (:func:`fresh_clone`), two hops through
 ``git clone --no-local --single-branch`` so it holds no reflog and no object the chosen commit does not
@@ -31,8 +33,9 @@ holder's source; one ``pipeline.chain.notice`` naming both tools as landed, whos
 fresh turn carries in its first message, its start line marking it told. The holder's ``turn_end`` accepted.
 
 **The reviewer variant** (user ruling 2026-11-30: the reviewer and an analyst worker as holding units in the
-live coverage): the same launch with the reviewer seat granted ``author_tools: [research_toolkit]`` (the
-lead's ``[]``) and one fresh reviewer turn through ``Unit.run_brief`` opening ONE chain of the one link
+live coverage): the same launch with the reviewer seat (the root) granted ``author_tools: [research_toolkit]``
+(the coordinator's ``[]``), the peer under the coordinator, and one root turn through the run's router
+(``live_team.Team.router``, no human attending, so its filed report ends the route) opening ONE chain of the one link
 :data:`REVIEWER_LINK` (the parallel landing is the worker cell's); it asserts one ``pipeline.link.open`` by
 the reviewer taking one credit from the toolkit's pool, one landing, one ``commit`` receipt under the
 reviewer's source, and the notice read by the peer worker's next fresh turn. Run it alone with
@@ -46,24 +49,19 @@ Artifacts under ``logs/dev/lv6/<stamp>-<label>/`` (``worker`` or ``reviewer``): 
 
 from __future__ import annotations
 
-from tests.seats import coordinator_definition
-
-import asyncio
 import contextlib
 import json
 import os
 import re
-import shutil
 import subprocess
-import tempfile
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from dotenv import load_dotenv
+
+from tests.live_team import BRANCH_ENV, COMMIT_ENV, fresh_clone
 
 load_dotenv()
 
@@ -71,7 +69,6 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "lv6"
 LOG_ROOT = Path(__file__).resolve().parents[1] / "logs" / "dev" / "lv6"
 LINKS = ("analysis_link", "sympy_link")
 HOLDER, PEER = "analyst_worker_0", "analyst_worker_1"
-BRANCH_ENV, COMMIT_ENV = "AUTO_RESEARCH_LV6_TOOLKIT_BRANCH", "AUTO_RESEARCH_LV6_TOOLKIT_COMMIT"
 CELL_TIMEOUT_S = float(os.getenv("AUTO_RESEARCH_LV6_TIMEOUT_S", "14400"))
 
 #: Commits of the earlier run whose landed tools these links re-ask for (reached by no branch of the
@@ -93,10 +90,6 @@ FORBIDDEN = re.compile(
     r"\bblue\b|benchmark|\btest cell\b",
     re.I,
 )
-
-#: Orchestration keys this cell sets; every other key is the repository's.
-_CELL_KEYS = {"runtime_dir", "toolkits", "agent_fs_allow", "test_data"}
-
 
 # ── the briefs ──────────────────────────────────────────────────────────────────────────────
 
@@ -148,23 +141,6 @@ def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
 
 
-def fresh_clone(source: Path, branch: str, commit: str | None, dest: Path) -> str:
-    """A clone of ``source``'s ``branch`` at ``commit`` (default: its tip) holding only what that commit
-    reaches: a first no-local single-branch clone, the branch moved to ``commit``, then a second
-    no-local single-branch clone of that one (no reflog, no unreachable object), its ``origin``
-    removed. Returns the clone's head."""
-    hop = dest.with_name(dest.name + "-hop")
-    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", branch,
-                    str(source), str(hop)], check=True)
-    if commit:
-        _git(hop, "checkout", "--quiet", "-B", branch, commit)
-    subprocess.run(["git", "clone", "--quiet", "--no-local", "--single-branch", "--branch", branch,
-                    str(hop), str(dest)], check=True)
-    shutil.rmtree(hop)
-    _git(dest, "remote", "remove", "origin")
-    return _git(dest, "rev-parse", "HEAD").strip()
-
-
 def clone_leaks(clone: Path) -> list[str]:
     """What an agent could read in the clone that it should not: an earlier solution's object, a reflog
     entry beyond the clone's own, a remote."""
@@ -180,58 +156,44 @@ def clone_leaks(clone: Path) -> list[str]:
     return problems
 
 
-# ── the configuration ───────────────────────────────────────────────────────────────────────
+# ── the team ────────────────────────────────────────────────────────────────────────────────
 
 
-def cell_config(base: Path, monkeypatch) -> tuple[Path, Path, str]:
-    """The repository's configuration with the cell's toolkit clone, runtime dir and data sets, under the
-    neutral folder ``base``. Returns (config dir, clone, clone head)."""
-    from auto_research.config_paths import CONFIG_DIR_ENV, config_dir, load_orchestration_config
-    from auto_research.env import RUNTIME_DIR_ENV
-    from tests.invariants import drivers
-
-    source = config_dir()
-    repo = load_orchestration_config()
-    (contract,) = [t for t in repo["toolkits"] if t["name"] == "research_toolkit"]
-    branch = os.getenv(BRANCH_ENV) or contract["authoring_branch"]
-    clone = base / "toolkit"
-    head = fresh_clone(Path(contract["root"]), branch, os.getenv(COMMIT_ENV) or None, clone)
-    folder = base / "config"
-    shutil.copytree(source, folder, ignore=shutil.ignore_patterns(".env*"))
-    orch = {k: v for k, v in repo.items() if k not in _CELL_KEYS}
-    orch["runtime_dir"] = str(base / "runtime")
-    orch["toolkits"] = [{**contract, "root": str(clone), "authoring_branch": branch}]
-    orch["agent_fs_allow"] = [str(clone), *[p for p in repo.get("agent_fs_allow") or []
-                                            if Path(p) != Path(contract["root"]) and Path(p).exists()]]
-    orch["test_data"] = {k: v for k, v in (repo.get("test_data") or {}).items() if Path(v).is_dir()}
-    (folder / "orchestration.yaml").write_text(yaml.safe_dump(orch, sort_keys=False), encoding="utf-8")
-    monkeypatch.setenv(CONFIG_DIR_ENV, str(folder))
-    monkeypatch.setenv(RUNTIME_DIR_ENV, str(base / "runtime"))
-    drivers._clear_config_caches()
-    return folder, clone, head
+def _granted(grant: Any) -> dict[str, Any]:
+    """``grant`` (a definition's) with the coding pipeline on the toolkit."""
+    return {**grant.model_dump(mode="json"), "author_tools": ["research_toolkit"]}
 
 
-def seat_edits() -> dict[str, dict[str, Any]]:
-    """The launch's seat edits: the holder granted the toolkit, the lead's grant withdrawn."""
+def worker_topology(run: Any) -> Any:
+    """The configured reviewer and coordinator (its coding grant lifted), and two working analysts under
+    the coordinator: the holder (:data:`HOLDER`, granted the toolkit's coding pipeline) and its peer
+    (:data:`PEER`) on the same toolkit."""
     from auto_research.units.definitions import definition_of
+    from tests import live_team
 
-    lead = coordinator_definition().grant
-    worker = definition_of("analyst").grant
-    return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
-            HOLDER: {"grant": {**worker.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}
+    return live_team.coordinator_team(
+        run, name="holder_cell",
+        coordinator=live_team.no_authoring(live_team.configured_seat(run, live_team.COORDINATOR)),
+        workers=(live_team.analyst_seat(HOLDER, live_team.COORDINATOR, grant=_granted(definition_of("analyst").grant)),
+                 live_team.analyst_seat(PEER, live_team.COORDINATOR)))
 
 
 REVIEWER_LINK = "sympy_link"  # the smaller link: no event list read, one tool
 
 
-def reviewer_seat_edits() -> dict[str, dict[str, Any]]:
-    """The reviewer-holder launch's seat edits: the reviewer granted the toolkit, the lead's grant withdrawn."""
+def reviewer_topology(run: Any) -> Any:
+    """The configured reviewer granted the toolkit's coding pipeline, the coordinator (its grant lifted),
+    and the peer working analyst (:data:`PEER`) under it."""
+    from auto_research.schemas.topology import Topology
     from auto_research.units.definitions import definition_of
+    from tests import live_team
 
-    lead = coordinator_definition().grant
-    reviewer = definition_of("reviewer").grant
-    return {"analyst_lead": {"grant": {**lead.model_dump(mode="json"), "author_tools": []}},
-            "reviewer": {"grant": {**reviewer.model_dump(mode="json"), "author_tools": ["research_toolkit"]}}}
+    reviewer = live_team.configured_seat(run, "reviewer")
+    reviewer = reviewer.model_copy(update={"edits": {**reviewer.edits,
+                                                     "grant": _granted(definition_of("reviewer").grant)}})
+    return Topology(name="reviewer_holder_cell", seats=(
+        reviewer, live_team.no_authoring(live_team.configured_seat(run, live_team.COORDINATOR)),
+        live_team.analyst_seat(PEER, live_team.COORDINATOR)))
 
 
 def reviewer_brief(resolved: dict[str, dict[str, Any]]) -> str:
@@ -317,12 +279,6 @@ def test_the_cells_toolkit_clone_holds_no_earlier_solution(tmp_path):
 # ── live: the cell ──────────────────────────────────────────────────────────────────────────
 
 
-async def _scripted_human(query):
-    from auto_research.schemas import HumanResponse
-
-    return HumanResponse(query_id=query.id, answer="Go ahead as the brief says.")
-
-
 def _rows(ledger: Path) -> list[dict[str, Any]]:
     from auto_research.monitor.events import read_rows
 
@@ -371,90 +327,72 @@ def carried_onto_first(rows: list[dict[str, Any]]) -> bool:
     return False
 
 
-def run_cell(monkeypatch, *, label: str, edits: dict[str, dict[str, Any]], holder_of: Any,
-             brief_of: Any) -> tuple[dict[str, Any], list[dict[str, Any]], list[Any], BaseException | None]:
-    """One run as ``run_research`` launches it (``RunLaunch``, the environments, the run's control, the
-    seats wired by ``wire_seats`` with the launch's seat ``edits``), then one fresh turn of the holder
-    seat (``holder_of(seats)``) through ``Unit.run_brief`` on ``brief_of(resolved links)``, then one fresh
-    turn of the peer worker (:data:`PEER`) on :data:`PEER_BRIEF`. The artifacts are kept under
-    ``logs/dev/lv6/<stamp>-<label>/`` before anything is judged. Returns (record, ledger rows, commit
-    receipts, what the run raised)."""
-    from auto_research.graph.runtime import RunLaunch, RunSeats, end_run, prepare_run_environments, wire_seats
-    from auto_research.monitor import RunMonitor
-    from auto_research.observability import install_cost_meter
-    from auto_research.provenance import ReceiptStore
-    from auto_research.provenance.store import install_drift_alert
-    from auto_research.run_control import RunControl
-    from auto_research.sandbox.merge_queue import LAND_EVENT
-    from auto_research.sandbox.workspace import ledger_dir, run_dir
-    from auto_research.storage import check_database_health
-    from auto_research.units.pipeline import CHAIN_NOTICE, LINK_OPEN, LINK_REFUND
-    from tests.live_store import require_store
+async def holder_child_turn(team: Any, brief: str) -> Any:
+    """The worker holder's turn: its parent's (the coordinator's) brief, through ``rebrief``."""
+    from tests import live_team
 
-    require_store()
+    return await live_team.child_turn(team, live_team.COORDINATOR, HOLDER, brief, timeout=CELL_TIMEOUT_S)
+
+
+async def reviewer_root_turn(team: Any, brief: str) -> Any:
+    """The reviewer holder's turn: the root's turn through the run's router, on a request whose question
+    is the brief; no human attends, so its filed report is published and ends the route."""
+    from auto_research.schemas import ResearchRequest
+
+    return (await team.router(ResearchRequest(question=brief)).run()).verdict
+
+
+def run_cell(monkeypatch, *, label: str, topology_of: Any, holder: str, drive_holder: Any,
+             brief_of: Any) -> tuple[dict[str, Any], list[dict[str, Any]], list[Any], BaseException | None]:
+    """One run on production's run path (``tests/live_team.py``: the launch, the environments, the run's
+    control, the seats of ``topology_of(run)`` wired by ``wire_seats``, the run's own teardown), on a fresh
+    clone of the configured toolkit and the real store (``live_team.toolkit_run``); then one turn of the
+    holder seat ``holder`` (``drive_holder(team, brief)``) on ``brief_of(resolved links)``, then one brief
+    turn of the peer worker (:data:`PEER`) on :data:`PEER_BRIEF` from its parent. The artifacts are kept
+    under ``logs/dev/lv6/<stamp>-<label>/`` before anything is judged. Returns (record, ledger rows,
+    commit receipts, what the run raised)."""
+    from auto_research.monitor import RunMonitor
+    from auto_research.provenance import ReceiptStore
+    from auto_research.sandbox.merge_queue import LAND_EVENT
+    from auto_research.sandbox.workspace import run_dir
+    from auto_research.units.pipeline import CHAIN_NOTICE, LINK_OPEN, LINK_REFUND
+    from tests import live_team
+
     folder = LOG_ROOT / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{label}"
     folder.mkdir(parents=True, exist_ok=True)
-    base = Path(tempfile.mkdtemp(prefix="ar-"))
-    _, clone, head = cell_config(base, monkeypatch)
+    run, toolkit = live_team.toolkit_run(monkeypatch, "pipeline_holder", folder=folder)
+    clone, head = toolkit.root, toolkit.base
     assert clone_leaks(clone) == [], clone_leaks(clone)
-    run_id = uuid.uuid4().hex
-    ledger = ledger_dir(run_id) / "monitor.jsonl"
+    run_id, ledger = run.run_id, run.ledger
     monitor = RunMonitor(chatter=10, jsonl_path=ledger, run_id=run_id)
     record: dict[str, Any] = {"run_id": run_id, "toolkit_head": head, "branch": os.getenv(BRANCH_ENV) or "configured"}
 
-    async def body() -> None:
-        monitor.cost_meter = install_cost_meter(run_id=run_id, monitor=monitor)
-        install_drift_alert(monitor)
-        launch = RunLaunch(run_id, monitor)
+    async def step(team: Any) -> None:
+        brief = brief_of(await resolved_links())
+        (folder / "brief.txt").write_text(brief, encoding="utf-8")
+        # The brief as sent, its store records resolved, names no source or condition (no-leak rule).
+        assert not FORBIDDEN.findall(brief), FORBIDDEN.findall(brief)
+        unit, peer = team.unit(holder), team.unit(PEER)
+        record["holder"], record["holder_source"] = unit.agent_key, unit.source
         try:
-            orch = await launch.start()
-            check_database_health()
-            brief = brief_of(await resolved_links())
-            (folder / "brief.txt").write_text(brief, encoding="utf-8")
-            # The brief as sent, its store records resolved, names no source or condition (no-leak rule).
-            assert not FORBIDDEN.findall(brief), FORBIDDEN.findall(brief)
-            settings, env_error = await prepare_run_environments(run_id, orch, monitor)
-            if env_error is not None:
-                raise env_error
-            control = RunControl(ledger=monitor)
-            launch.hold(control)
-            control.register_run_task(asyncio.current_task())
-            seats = RunSeats()
-            async with contextlib.AsyncExitStack() as setup:
-                await wire_seats(seats, run_id=run_id, orch=orch, keys=launch.keys, monitor=monitor,
-                                 run_control=control, sandbox_settings=settings, closing=setup,
-                                 human_handler=_scripted_human, seat_edits=edits)
-                setup.pop_all()
-            holder, peer = holder_of(seats), seats.workers[1]
-            record["holder"], record["holder_source"] = holder.agent_key, holder.source
-            try:
-                try:
-                    record["holder_report"] = _jsonable(await holder.run_brief(brief, sender="human"))
-                finally:
-                    _dump(holder, folder)
-                try:
-                    record["peer_report"] = _jsonable(await peer.run_brief(PEER_BRIEF, sender="human"))
-                finally:
-                    _dump(peer, folder)
-                    record["peer_first_message"] = _first_message(peer)
-            finally:
-                control.register_run_task(None)
-                await end_run(control, sandboxes=seats.sandboxes, mcp_client=seats.mcp_client, launch=launch,
-                              human_handler=_scripted_human, monitor=monitor, spawner=seats.spawner)
+            record["holder_report"] = _jsonable(await drive_holder(team, brief))
         finally:
-            install_drift_alert(None)
-            await launch.end()
+            _dump(unit, folder)
+        try:
+            record["peer_report"] = _jsonable(await live_team.child_turn(team, live_team.COORDINATOR, PEER,
+                                                                         PEER_BRIEF))
+        finally:
+            _dump(peer, folder)
+            record["peer_first_message"] = _first_message(peer)
 
     raised = None
     try:
-        asyncio.run(asyncio.wait_for(body(), timeout=CELL_TIMEOUT_S))
+        live_team.drive(run, monitor, topology_of(run), step, timeout=CELL_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 — recorded, the artifacts kept, then judged below
         raised = exc
         record["raised"] = f"{type(exc).__name__}: {exc}"
 
     # Preserve before asserting: the ledger, the landed branch, the receipts' commits.
-    if ledger.exists():
-        shutil.copyfile(ledger, folder / "ledger.jsonl")
     with contextlib.suppress(Exception):
         subprocess.run(["git", "-C", str(clone), "bundle", "create", str(folder / "toolkit.bundle"), "--all"],
                        check=True, capture_output=True)
@@ -492,8 +430,8 @@ def test_one_holder_lands_two_parallel_links_through_the_merge_queue(monkeypatch
     from auto_research.sandbox.merge_queue import LAND_EVENT
     from auto_research.units.pipeline import LINK_OPEN
 
-    record, rows, commits, raised = run_cell(monkeypatch, label="worker", edits=seat_edits(),
-                                             holder_of=lambda seats: seats.workers[0], brief_of=holder_brief)
+    record, rows, commits, raised = run_cell(monkeypatch, label="worker", topology_of=worker_topology,
+                                             holder=HOLDER, drive_holder=holder_child_turn, brief_of=holder_brief)
     assert raised is None, record["raised"]
     seq = lambda r: r.get("sequence", 0)  # noqa: E731 — the ledger's own order
     opens = [r for r in rows if r.get("event") == LINK_OPEN]
@@ -528,8 +466,9 @@ def test_the_reviewer_holding_the_grant_lands_one_link_and_a_worker_reads_the_no
     from auto_research.config_paths import load_orchestration_config
     from auto_research.units.pipeline import LINK_OPEN
 
-    record, rows, commits, raised = run_cell(monkeypatch, label="reviewer", edits=reviewer_seat_edits(),
-                                             holder_of=lambda seats: seats.reviewer, brief_of=reviewer_brief)
+    record, rows, commits, raised = run_cell(monkeypatch, label="reviewer", topology_of=reviewer_topology,
+                                             holder="reviewer", drive_holder=reviewer_root_turn,
+                                             brief_of=reviewer_brief)
     assert raised is None, record["raised"]
     opens = [r for r in rows if r.get("event") == LINK_OPEN]
     # One group, opened by the reviewer, one credit taken from the toolkit's pool, none given back.
