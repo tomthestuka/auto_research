@@ -145,14 +145,18 @@ def _authors(*toolkits) -> dict:
 
 def _seats(edits, *, vendors=None, workers: int = 1):
     from auto_research.agents.roles import AnalystLeadAgent, AnalystWorkerAgent, LibrarianIOAgent, ReviewerAgent
-    from auto_research.graph.runtime import _seat_vendors, _templates
+    from types import SimpleNamespace
+
+    from auto_research.graph.runtime import _seat_members, _templates
     from auto_research.units.seats import seat_definitions
 
     classes = {"reviewer": ReviewerAgent, "librarian_io": LibrarianIOAgent, "analyst_lead": AnalystLeadAgent,
                **{f"analyst_worker_{i}": AnalystWorkerAgent for i in range(workers)}}
     templates = _templates(classes)
-    return seat_definitions(templates, edits, classes=classes,
-                            vendors=vendors if vendors is not None else _seat_vendors(templates, edits, {}))
+    members = _seat_members(templates, edits, {})
+    # A seat given only a vendor: a stand-in member of that provider (no model id, so no media to judge).
+    members.update({name: SimpleNamespace(provider=provider) for name, provider in (vendors or {}).items()})
+    return seat_definitions(templates, edits, classes=classes, members=members)
 
 
 def test_the_templates_grant_authoring_to_the_lead_alone():

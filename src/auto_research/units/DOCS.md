@@ -172,11 +172,15 @@ definition.
   refused (`spawn.refused` rule `name`), naming its holder. The name is the child's instance, its
   receipt source and its folder; `unit.spawn` records it (`instance`) with the spawning call, and a
   resume reads both back (`units.run.spawned_instances` gives `(instance, parent, call)`).
-- **A spawn** (`Spawner.spawn(parent, definition_name, name, brief, *, call, grant)`, from the channel's
-  `spawn(definition, name, brief, grant)` with the call's id): an empty brief is answered; the parent's
+- **A spawn** (`Spawner.spawn(parent, definition_name, name, brief, *, call, grant, model)`, from the channel's
+  `spawn(definition, name, brief, grant, model)` with the call's id): an empty brief is answered; the parent's
   grant naming `definition_name` in its `spawn`, then the name (above), then the template holding the
   grant the call sets (`child_grant(grant)`: the `grant` argument validated as a `Grant`; omitted, the empty grant,
-  CLAUDE.md §9.7 Grants), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
+  CLAUDE.md §9.7 Grants), then the model the call chose (row 6a M, `Spawner._on_model`: one of
+  `Spawner.model_choices()`, the template's `model` set to it, `<role>/<member>`; omitted, its role's first member, `Spawner.default_model`, the member it runs, so its grant's checks and its seat file name it;
+  refused `rule: model` by `model_problem`: a runtime that cannot run a unit, `sandbox.coder.harness.member_runtime_problem`; for a
+  child granted `author_tools`, a member off our loop or of a vendor no (coder, co-lead) pair passes against,
+  each answered with the choices passing every one of these checks), then a grant that cannot work refused (`grant_problem`: `author_tools` on a report
   holding no briefs or naming more than one toolkit, a model member off our loop, no vendor pair passing
   against the child's own member, CLAUDE.md §9.7 Grants), then the brief judged by the `brief` class's
   jobs (`_judge_brief`: `TaskBrief`, both stages at the call; refused `rule: brief`, "spawn was not run:
@@ -186,7 +190,8 @@ definition.
   `unit.seat` how `spawned`), its role class (`agents.roles.UNIT_CLASSES`, the one lookup), its
   parent pointer (`Unit.parent_instance`) and receipt source (`Unit.instance_source`: its name; starting
   units unchanged), `run_on_seat`, `wiring.wire_unit(child, name, context)`, its own spawn right,
-  `unit.spawn` with parent and call (`call_segment` of the call's id); its first brief handed through the
+  `unit.spawn` with parent, call (`call_segment` of the call's id) and `model` (its seat file's, row 6a M; the
+  seat file holds the choice, so a resume runs the child on it); its first brief handed through the
   one transport (`Spawner.brief`, key `brief/1`, below). All of this runs in the child's own task, which
   owns its life: wired over processes of its own (`dataclasses.replace(context,
   processes=UnitProcesses(), sandboxes=[])`; none starts at wiring, each at the child's first turn), then
@@ -407,8 +412,10 @@ credential. Nothing under `units/`, `guard/` or `harness/` imports `auto_researc
   K6) whose report files briefs and names one toolkit (`definitions.pipeline_grant_problem`), each
   holder's target, when the run has executing seats, a toolkit one of them runs (a tool it commits
   serves the units on that toolkit), and a (coder, co-lead) pair passing the three vendor rules against
-  the seat's own member (`vendors`: the provider each seat runs on, `graph.runtime._seat_vendors`;
-  `sandbox.review.select_pipeline_pair`).
+  the seat's own member (`members`: the model member each seat runs, `graph.runtime._seat_members`;
+  `sandbox.review.select_pipeline_pair`). No member is refused for the media it takes: any unit may be
+  handed any medium, and the model-input sanitiser withholds what its member cannot take (user ruling
+  2026-11-04; main's ruling on row 6a M).
 - **When:** `graph.runtime.check_seat_topology`, in `run_research` before the preflight (a refusal
   spends nothing and is recorded, `unit.seat.refused`), writes nothing; `graph.runtime.wire_seat_files`,
   called by `wire_seats` (the one production function the run path and the oracle drivers share), writes
@@ -1244,7 +1251,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   Each unit's wiring (`units.wiring.bind_definition`, called first by `wire_unit`) loads its
   definition too, so a bad definition fails at launch, never at a seat's first turn.
 - `units.seats`: `seats_dir(run_id) -> Path`; `record_path(run_id) -> Path`; `seat_definitions(templates,
-  edits=None, *, holders=frozenset(), classes=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
+  edits=None, *, classes=None, members=None) -> {instance: UnitDefinition}` (raises `SeatError`: an unknown
   seat, an unknown or `name` field, a value that does not validate or resolve, and what the templates'
   launch checks refuse, each naming the seat and the field); `seed(run_id, definitions) -> {instance:
   Seat}` (writes each file, replaced whole, then the record); `read_seats(run_id, instances) ->
@@ -1546,7 +1553,7 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
 - `units.run`: `Run` (`teardown_order()`: the run's leaf-to-root order), `Instance`, `SpawnRefused`, `DEFAULT_MAX_AGENTS` (20), `DEFAULT_MAX_DEPTH` (5)
   (step 5; all but the defaults exported from `auto_research.units`).
 - `units.spawn` (step 5 S1): `Spawner(run, context)` (`start`, `async spawn(parent, definition_name, name,
-  brief, *, call, grant=None)`, `children`; R2g: `async restore(rows)`, `async resume_children()`; row 6a
+  brief, *, call, grant=None, model=None)`, `children`, `model_choices()` (row 6a M, read once per run); R2g: `async restore(rows)`, `async resume_children()`; row 6a
   N: `name_holder(name) -> str | None`, `async brief(parent, child, text, *, key, call=None) -> dict`,
   `async rebrief(parent, child, brief, *, call)`), `SpawnRight(spawner, instance, grant)` (`spawn(definition,
   name, brief, *, call, grant)`, `regrant`, `rebrief(child, brief, *, call)`, `tool_defs()`, `mine`,
@@ -1555,6 +1562,16 @@ has no overseer seat, gate, line or cost (the oracle runs off, unchanged).
   "brief"`, `brief_key(n)` (`brief/<n>`), `spawn_name(raw)`, `NAME_MAX` (40), `RESERVED_NAMES`,
   `REBRIEF_REFUSED` (`rebrief.refused`), `call_segment(call_id)` (a call id as one path segment,
   deterministic). `Spawner`, `SpawnRight` exported from `auto_research.units`.
+  Row 6a M: `choosable_members() -> [(<role>/<member>, RoleModelConfig)]` (every member of the unit-facing
+  roles: those `config/units/` runs on, less `RUN_ONLY_DEFINITIONS`', in `models.yaml`'s order);
+  `ModelChoice(name, member, input_usd, output_usd, images)` with `line()` (the spawn tool's line:
+  "- <role>/<member>: <provider> <model id> on <runtime>, $<in> / $<out> per million input / output tokens | price unknown,
+  takes images | text only, no images"); `model_choices()` (prices from `observability.costs.token_rates_for`, the
+  meter's table, `None` when neither litellm nor `priceMTk` prices it; images from `config/model_capabilities.yaml`;
+  read once per run at the first unit granted `spawn`); `default_model(definition_name) -> <role>/<member>`
+  (`Spawner.default_model` caches it per definition);
+  `model_problem(definition, choice, choices) -> str | None`. `SpawnRight.tool_defs` renders the choices and
+  each spawnable definition's default into `spawn`'s optional `model` (`agents.react.spawn_tool_def`).
   Row RC2: `Spawner.units` (every started or wired unit, by instance), `Spawner.jobs`, `async ask(requester,
   to, brief, *, call, peers)`; `AskRight(spawner, instance)` (`ask`, `peers(directory)`, `open`, `waiting`,
   `table`); `Job(id, requester, receiver, task_receipt, status open|answered|failed|stopped, task, sha256)`
@@ -1843,3 +1860,22 @@ Compacted 2026-11-21 (D1); detail in git history.
 - 2026-11-30 — Residual (main's ruling, temporary until row S): a starting seat's later turn that names no task
   receipt (the librarian's pass on the reviewer's follow-up) is stamped with nothing; row S mints the routed brief
   as a `brief`, so every turn then answers a receipt.
+- 2026-11-30 — Row 6a M (user ruling 5): the parent picks the child's model at spawn. `spawn(..., model)` takes one
+  `<role>/<member>` of the unit-facing roles (`choosable_members`, `ModelChoice`, `model_choices`, `default_model`,
+  `model_problem`, `Spawner._on_model`, `Spawner.model_choices`), refused `rule: model` for a kind's media
+  (`Unit.sent_media`, `Unit.missing_media`), a runtime, or a pipeline holder's runtime or vendor; recorded on the
+  seat file and `unit.spawn` (`model`), the overseer's review task names it. A seat's `model` may name a member
+  (`models.resolve`); `seat_definitions` refuses a seat edit naming a member that does not take its kind's media;
+  `run_on_seat` resolves the member.
+- 2026-11-30 — Row 6a M review (`tmp_review_6a_M.md`): B1 a model refusal names the choices passing every check
+  (`_model_reason`), never one check's; B2 a spawn naming no model pins its role's first member (the member it runs)
+  on its definition, so `grant_problem` judges that member, not every member of the role, and its seat file names it;
+  D3 an unpriced member reads "price unknown"; R2 the defaults cached per run and the choices read at wiring.
+- 2026-11-30 — Row 6a M rulings (main): D1 the image rule binds the member every starting seat runs at launch
+  (`seat_definitions(members=)`, `_media_problems` per seat); D2 the overseer's review cost sums its own instance's
+  `cost.call` lines; D4 each spawn choice names its runtime ("<provider> <model id> on <runtime>").
+- 2026-11-30 — Row 6a M (main's ruling, superseding D1 and the first media check): no image rule at launch, spawn or
+  seat edit; any unit may be handed any medium and the sanitiser withholds what a member cannot take (user ruling
+  2026-11-04, the frozen §9.3.9 clause). `Unit.sent_media`, `Unit.missing_media` and `seats._media_problems` removed;
+  the spawn tool still shows each choice's "takes images" or "text only, no images". `seat_definitions(members=)`
+  keeps the member each seat runs for the vendor rules.

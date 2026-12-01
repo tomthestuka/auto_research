@@ -208,8 +208,11 @@ providers by editing YAML alone
   limit would otherwise be breached** — providers already resize server-side to their processing
   tier and bill the smaller version, so client-side downscaling saves no tokens and would cost real
   fidelity on a hi-res-tier model.
-- `ModelRegistry.resolve(role)` returns a `ModelGroupHandle`; callers choose a
-  member with `member(name)` or iterate through `handles`.
+- `ModelRegistry.resolve(name)` returns a `ModelGroupHandle`; callers choose a
+  member with `member(name)` or iterate through `handles`. `name` is a role or one member of it,
+  `<role>/<member>` (a group of that member alone, its `role` the role's): the one resolution every
+  reader of a seat's or a spawn's `model` goes through (row 6a M); member names are unique in a role
+  and hold no `/` or space (`RoleModelGroup`, `RoleModelConfig.name`).
 - **Native structured output and function calling.** `call(..., schema=Model)`
   requests provider-native **structured output** (OpenAI Responses `text.format`
   json_schema, Google `response_schema`, Anthropic `messages.parse(output_format=)`);
@@ -592,12 +595,15 @@ turns on one distinction:
 - The default `models.yaml` comes from `auto_research.config_paths.models_yaml()`, resolved per
   call (never a module-level default, which would be evaluated at import and miss an override set
   afterwards), so a process pointed at another configuration resolves its roles from that one.
-- `ModelRegistry(config: ModelsConfig)` — loaded registry. Method:
-  `resolve(role: str) -> ModelGroupHandle`.
+- `ModelRegistry(config: ModelsConfig)` — loaded registry. Methods:
+  `resolve(name: str) -> ModelGroupHandle` (a role or `<role>/<member>`; `KeyError` naming the unknown
+  role or member), `problem(name) -> str | None` (why `name` resolves to nothing).
+- `split_model(name) -> (role, member | None)`, `model_role(name) -> str` (a `cost.call` line's
+  role), `MEMBER_SEPARATOR` (`/`) — row 6a M.
 - `load_registry(path: str | Path | None = None) -> ModelRegistry` —
   load and validate a registry from YAML.
-- `resolve(role: str, path: str | Path | None = None) ->
-  ModelGroupHandle` — convenience role resolver.
+- `resolve(name: str, path: str | Path | None = None) ->
+  ModelGroupHandle` — convenience resolver of a role or `<role>/<member>`.
 - `provider_for(name: ProviderName) -> ModelProvider` — construct a provider
   adapter for a config provider. A provider outside `CHAT_PROVIDERS` gets a
   `HarnessOnlyProvider`: the role still resolves (for stamps, decorrelation and the launch
@@ -687,3 +693,8 @@ Compacted 2026-11-21 (D1) and 2026-11-30 (by period); detail in git history.
   nullable link fields fail the quick tier.
 - 2026-11-30 — `REQUIRED_ROLES` holds `overseer` (main's ruling D1): its template loads with every unit definition,
   so its role resolves in every configuration, used or not.
+- 2026-11-30 — Row 6a M: `ModelRegistry.resolve` takes a role or `<role>/<member>`; `problem`, `split_model`, `model_role`; member names unique in a role, no `/` or space.
+- 2026-11-30 — Residual (row 6a M, main's ruling): the spawn tool lists each member's price from the meter's own
+  source (`observability.costs.token_rates_for`, litellm first), which for `gpt-5.6-terra` ($2 / $12) and
+  `gpt-5.6-sol` ($4 / $20) differs from `models.yaml`'s `priceMTk` ($5 / $30); one of the two tables is stale,
+  not decided here.

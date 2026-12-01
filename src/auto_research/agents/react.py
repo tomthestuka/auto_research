@@ -449,13 +449,26 @@ def _grant_properties(children: Sequence[str], author_tools: Sequence[str] = ())
     return grant
 
 
-def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) -> dict:
+def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = (), *, models: Sequence[Any] = (),
+                   defaults: Mapping[str, str] | None = None) -> dict:
     """Definition of ``spawn`` — start a child unit of one of ``children`` (the unit's grant's
     ``spawn``) on a brief, holding the grant the unit sets for it within its own (``children`` and
-    ``author_tools``, CLAUDE.md §9.7 Grants); it returns at once with the child's address, and its report arrives
-    in the inbox."""
+    ``author_tools``, CLAUDE.md §9.7 Grants), on a model it may choose (row 6a M: ``models``, the
+    choices ``units.spawn.model_choices`` renders from config, each one line; ``defaults``, each
+    definition's own model as ``<role>/<member>``); it returns at once with the child's address, and its
+    report arrives in the inbox."""
     names = list(children)
     grant = _grant_properties(children, author_tools)
+    model = {}
+    if models:
+        own = "; ".join(f"{name}: {(defaults or {})[name]}" for name in names if name in (defaults or {}))
+        model = {"model": {
+            "type": "string",
+            "enum": [choice.name for choice in models],
+            "description": ("The model the child runs on; leave it out for its definition's own"
+                            + (f" ({own})" if own else "") + ". The choices:\n"
+                            + "\n".join(choice.line() for choice in models)),
+        }}
     return {
         "name": SPAWN_TOOL,
         "description": (
@@ -496,6 +509,7 @@ def spawn_tool_def(children: Sequence[str], author_tools: Sequence[str] = ()) ->
                     "additionalProperties": False,
                     "description": "What the child may do beyond its tools, from your own grant; give only what its brief needs.",
                 },
+                **model,
             },
             "required": ["definition", "name", "brief"],
         },

@@ -57,13 +57,13 @@ def _tokens() -> dict[str, int]:
 
 
 def _spend() -> dict[str, Any]:
-    return {"cost_usd": 0.0, "calls": 0, "tokens": _tokens(), "by_role": {}}
+    return {"cost_usd": 0.0, "calls": 0, "tokens": _tokens(), "by_model_role": {}}
 
 
 def _add_spend(into: dict[str, Any], role: str, cost: float, tokens: Mapping[str, int]) -> None:
     into["cost_usd"] += cost
     into["calls"] += 1
-    into["by_role"][role] = into["by_role"].get(role, 0.0) + cost
+    into["by_model_role"][role] = into["by_model_role"].get(role, 0.0) + cost
     for name in TOKEN_CLASSES:
         into["tokens"][name] += int(tokens.get(name, 0) or 0)
 
@@ -256,8 +256,8 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
                                                if c not in seen]:
             out["cost_usd"] += part["cost_usd"]
             out["calls"] += part["calls"]
-            for role, cost in part["by_role"].items():
-                out["by_role"][role] = out["by_role"].get(role, 0.0) + cost
+            for role, cost in part["by_model_role"].items():
+                out["by_model_role"][role] = out["by_model_role"].get(role, 0.0) + cost
             for token in TOKEN_CLASSES:
                 out["tokens"][token] += part["tokens"][token]
         return out
@@ -270,7 +270,7 @@ def run_metrics(rows: Iterable[Mapping[str, Any]], *, receipts: Any = None,
         instance_table[name] = {
             "definition": entry.get("definition"), "parent": entry.get("parent"),
             "cost_usd": own["cost_usd"], "calls": own["calls"], "tokens": own["tokens"],
-            "by_role": own["by_role"], "subtree_cost_usd": tree["cost_usd"], "subtree_tokens": tree["tokens"],
+            "by_model_role": own["by_model_role"], "subtree_cost_usd": tree["cost_usd"], "subtree_tokens": tree["tokens"],
         }
 
     # -- accepted reports and their citations --------------------------------------------------------

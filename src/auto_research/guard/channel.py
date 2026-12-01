@@ -346,8 +346,10 @@ class Channel:
         with the run's refusal as an error."""
         definition = str(arguments.get("definition") or "")
         brief = str(arguments.get("brief") or "")
+        model = arguments.get("model")
         return await self.seat.spawn.spawn(definition, str(arguments.get("name") or ""), brief, call=call_id,
-                                           grant=arguments.get("grant"))
+                                           grant=arguments.get("grant"),
+                                           model=None if model is None else str(model))
 
     async def ask(self, arguments: Mapping[str, Any], call_id: str) -> ToolOutcome:
         """Ask another unit of the run a job (row RC2): answered at once with the job's id, or with

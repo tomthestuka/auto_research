@@ -163,7 +163,11 @@ class UnitDefinition(BaseModel):
             "absent, it is the instance's name (e.g. analyst_worker_0)."
         ),
     )
-    model: str = Field(description="The models.yaml role whose members back this unit.")
+    model: str = Field(
+        pattern=r"^[^/\s]+(/[^/\s]+)?$",
+        description=("The model the unit runs on, from models.yaml: a role (its first member runs) or one "
+                     "member of it, `<role>/<member>`."),
+    )
     prompt: str = Field(
         description="The unit's prompt file in prompts/; the shared conventions.md is loaded before it.",
     )

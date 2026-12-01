@@ -65,16 +65,16 @@ def seat_definitions(
     edits: Mapping[str, Mapping[str, Any]] | None = None,
     *,
     classes: Mapping[str, Any] | None = None,
-    vendors: Mapping[str, str] | None = None,
+    members: Mapping[str, Any] | None = None,
 ) -> dict[str, UnitDefinition]:
     """Each seat's definition: its template (``templates``, instance -> definition) with its edits
     (``edits``, instance -> field -> value) applied and the whole validated again. Raises
     :class:`SeatError` naming the seat and the field for an unknown seat or field, an edited ``name``
     (a seat instantiates its definition) or a value that does not validate or resolve, and for what
     the launch checks of the templates refuse (:func:`_launch_problems`); ``classes``: each seat's
-    role class, whose ``report_problem`` refuses a report it cannot file; ``vendors``: the provider
-    each seat's model member is from, which a seat holding a coding pipeline grant is checked
-    against (default its model role's first member)."""
+    role class, whose ``report_problem`` refuses a report it cannot file; ``members``: the model member
+    each seat runs (``graph.runtime._seat_members``; default its model's first, ``models.resolve``),
+    whose vendor a seat holding a coding pipeline grant is checked against."""
     edits = edits or {}
     unknown = sorted(set(edits) - set(templates))
     if unknown:
@@ -101,12 +101,12 @@ def seat_definitions(
         if problems:
             raise SeatError(f"seat {instance}: " + "; ".join(problems))
         seats[instance] = definition
-    _launch_problems(seats, classes or {}, vendors or {})
+    _launch_problems(seats, classes or {}, members or {})
     return seats
 
 
 def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, Any],
-                     vendors: Mapping[str, str]) -> None:
+                     members: Mapping[str, Any]) -> None:
     """The launch's checks of the templates, run over the seats (a seat's edit must pass what its
     template passed): ``toolkit_contract.unit_toolkit`` for an executing seat (preflight
     ``toolkit_grants``'s per-unit check; every declared toolkit's checkout is that item's), the reach
@@ -115,7 +115,8 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
     (``report_problem``), and for each seat holding a coding pipeline grant (any seat, row K6): when
     the run has executing seats, a target one of them runs (a tool it commits serves the units on its
     toolkit), and a (coder, co-lead) pair passing the three vendor rules against the seat's own
-    member (``sandbox.review.select_pipeline_pair``; ``vendors``). Raises :class:`SeatError`."""
+    member (``sandbox.review.select_pipeline_pair``; ``members``). Raises :class:`SeatError`."""
+    from auto_research.models import resolve
     from auto_research.sandbox.coder.harness import check_unit_runtimes
     from auto_research.sandbox.review import PipelineVendorRefused, holder_provider, select_pipeline_pair
     from auto_research.toolkit_contract import unit_toolkit
@@ -127,6 +128,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
         cls = classes.get(instance)
         if cls is not None and (problem := cls.report_problem(definition)):
             problems.append(f"seat {instance}: report: {problem}")
+        member = members.get(instance) or resolve(definition.model).handles[0].config
         if definition.execution:
             try:
                 unit_toolkit(definition)
@@ -141,7 +143,7 @@ def _launch_problems(seats: Mapping[str, UnitDefinition], classes: Mapping[str, 
             problems.append(f"seat {instance}: grant.author_tools names {target}, which no executing seat runs "
                             "(its tools serve the units on its toolkit); name a toolkit a worker seat runs")
         try:
-            select_pipeline_pair(vendors.get(instance) or holder_provider(definition), holder=instance)
+            select_pipeline_pair(getattr(member, "provider", None) or holder_provider(definition), holder=instance)
         except PipelineVendorRefused as exc:
             problems.append(f"seat {instance}: grant.author_tools: {exc}")
     for check in (check_reach_excludes_repo, check_reach_excludes_other_toolkits, check_unit_runtimes):

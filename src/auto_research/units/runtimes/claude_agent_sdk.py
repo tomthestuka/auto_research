@@ -58,6 +58,7 @@ from typing import Any
 from auto_research.monitor.events import CURRENT_INSTANCE
 from auto_research.harness.driven import INTERRUPT_TIMEOUT_S
 from auto_research.harness.runtime import Failed, Request, Stopped, TextSampled, ToolResult
+from auto_research.models.registry import model_role
 from auto_research.models.types import (
     ModelMessage,
     ModelResponse,
@@ -939,7 +940,7 @@ class ClaudeAgentRuntime:
         total = ModelUsage(**{field: sum(getattr(u, field) for u in usages) for field in ModelUsage.model_fields})
         token = self._booking_instance()
         try:
-            await meter.record_call(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
+            await meter.record_call(model_role(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role),
                                     self.unit.model.config, total)
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
             pass
@@ -993,7 +994,7 @@ class ClaudeAgentRuntime:
         token = self._booking_instance()
         try:
             await meter.record_session_total(
-                role=getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role,
+                role=model_role(getattr(getattr(self.unit, "definition", None), "model", None) or self.unit.role),
                 member=member.name, provider=member.provider, model=member.model,
                 session_id=key or self._cost_key, cumulative_usd=float(total))
         except Exception:  # noqa: BLE001 — cost accounting never breaks a turn
@@ -1247,17 +1248,21 @@ def check_pdf_pager() -> None:
     """Launch check ``pdf_pager``: a unit on claude-agent-sdk that holds ``read_paper`` reads each
     paper with the CLI's ``Read``, which pages through a PDF with ``pdftoppm``; without it in the
     unit's jail every page range fails and the whole PDF goes to the model (LV2: a librarian over
-    its budget). Refused, naming the package, when a member of such a unit's model role names this
-    runtime and the jail finds no ``pdftoppm``."""
+    its budget). Refused, naming the package, when such a unit may run on a member naming this runtime
+    (a member of its model role, or any member a spawn may choose, ``units.spawn.choosable_members``: a
+    parent picks a child's model at spawn, row 6a M) and the jail finds no ``pdftoppm``."""
     from auto_research.models import load_registry
     from auto_research.units.definitions import TOOL_SETS, load_definitions
+    from auto_research.units.spawn import choosable_members
 
-    roles = load_registry().config.roles
+    registry = load_registry()
+    chosen = any(member.runtime == ClaudeAgentRuntime.name for _name, member in choosable_members())
     readers = sorted(
         definition.name for definition in load_definitions().values()
         if PAPER_TOOL in {tool for name in definition.tool_sets for tool in TOOL_SETS.get(name, ())}
-        and any(member.runtime == ClaudeAgentRuntime.name
-                for member in getattr(roles.get(definition.model), "members", ()))
+        and registry.problem(definition.model) is None
+        and (chosen or any(handle.config.runtime == ClaudeAgentRuntime.name
+                           for handle in registry.resolve(definition.model).handles))
     )
     if not readers or _pager_in_jail():
         return

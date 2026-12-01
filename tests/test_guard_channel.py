@@ -122,8 +122,12 @@ def test_each_seat_declares_the_channel_beside_its_tools_and_a_resume_keeps_the_
     # Step 5: a seat whose grant names definitions to spawn (every shipped one) declares spawn last,
     # offering the child a grant from its own (row K6: the lead's toolkit among its author_tools).
     held = run_definition_grant(role)
-    expected.append(react.spawn_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer"),
-                                         held.author_tools))
+    # Row 6a M: with the run's model choices and each definition's default, rendered from config.
+    from auto_research.units.spawn import default_model, model_choices
+
+    spawnable = ("analyst_lead", "analyst_worker", "librarian_io", "reviewer")
+    expected.append(react.spawn_tool_def(spawnable, held.author_tools, models=model_choices(),
+                                         defaults={name: default_model(name) for name in spawnable}))
     # Row K6b: regrant comes with spawn.
     expected.append(react.regrant_tool_def(("analyst_lead", "analyst_worker", "librarian_io", "reviewer"),
                                            held.author_tools))

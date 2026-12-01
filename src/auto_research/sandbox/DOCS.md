@@ -2380,8 +2380,12 @@ WhatsApp deprecated). No handler and headless raises `HumanInputRequired`. Durab
     asserted decorrelated from the author); `merge_flow.build_authoring_session(..., colead_member=None)`
     passes it (a holder's chosen layout).
   - `coder.harness.pipeline_runtime_problem(definition) -> str | None` — the pipeline's own rule (row K6;
-    row K10 lifts it): a unit holding the grant runs on `auto_research` (every member of its model role); read by
-    `check_unit_runtimes` and at a spawn.
+    row K10 lifts it): a unit holding the grant runs on `auto_research` (every member its `model` resolves to:
+    its role's, or the one `<role>/<member>` names, row 6a M); read by `check_unit_runtimes` and at a spawn.
+  - `coder.harness.member_runtime_problem(role, member) -> str | None` — why a unit cannot run on `member`
+    through the runtime it names (registered, a pairing that exists, its endpoint, its key variable); read by
+    `check_unit_runtimes` (which now counts a definition naming `<role>/<member>` as running only that
+    member) and by a spawn's model check (row 6a M).
   - `review.check_author_reviewer_decorrelation()` — launch-time preflight assertion (no LLM)
     that the `coder` author and `analyst_colead` reviewer are provider-decorrelated; raises
     via `select_decorrelated_member`. Registered in `auto_research.preflight`.
@@ -2582,3 +2586,4 @@ says otherwise.
 - 2026-11-29 — Row K8: `coder.session_start` carries the base the session's tree opened on (`base`), which a resume searches the authoring branch past.
 - 2026-11-30 — `review.check_author_reviewer_decorrelation` raises the `DefinitionError` of definitions that do not
   load (it had read them as none, so a granting template went unchecked; main's ruling).
+- 2026-11-30 — Row 6a M: `member_runtime_problem` extracted from `check_unit_runtimes`; both and `pipeline_runtime_problem` resolve `<role>/<member>`.
